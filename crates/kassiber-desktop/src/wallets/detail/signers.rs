@@ -1399,7 +1399,7 @@ mod tests {
                     }
                 ));
                 a.wallets.detail.selected.insert("test:0".into(), 42);
-                super::super::addresses::scene(&mut a, 1);
+                super::super::addresses::scene(&mut a);
                 #[cfg(feature = "pro")]
                 super::super::draft::scene_address(&mut a, 1);
                 a.prefs.privacy = Privacy::HideAll;

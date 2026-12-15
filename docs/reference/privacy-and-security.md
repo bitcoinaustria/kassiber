@@ -1881,8 +1881,9 @@ the wallet policy. Multisig display can share other signers' public keys
 and prompt for registration. Manual address comparison stays in the dialog.
 Closing it discards the entered text. No address verification is logged.
 
-The address explorer reads local BDK observations. Exporting a CSV links
-the displayed addresses and balances in an unencrypted file. A message
+The address explorer shows local BDK observations in two independently scrollable
+lists, receive above change. Each CSV export links the addresses and balances
+loaded in its list in an unencrypted file. A message
 proof links an address to the exact text and may authenticate you to a
 third party. Reject unfamiliar challenges. Choosing a device for message
 signing sends it the message and derivation path after checking its public

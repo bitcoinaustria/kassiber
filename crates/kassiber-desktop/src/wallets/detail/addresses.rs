@@ -14,9 +14,10 @@ pub(super) const TAG: &str = "wallets.detail.addresses";
 const SIZE: u32 = 50;
 const LIMIT: u32 = 1 << 31;
 
+pub(super) type State = [BranchPage; 2];
+
 #[derive(Default)]
-pub(super) struct State {
-    branch: u32,
+pub(super) struct BranchPage {
     start: u32,
     input: TextEdit,
     page: Option<Value>,
@@ -46,9 +47,10 @@ pub(super) fn open(a: &mut App) {
     d.selected.clear();
     d.tab = Tab::Addresses;
     load(a, 0, 0);
+    load(a, 1, 0);
 }
 
-fn load(a: &mut App, branch: u32, start: u32) {
+fn load(a: &mut App, branch: usize, start: u32) {
     if !active(a) || branch > 1 || start >= LIMIT {
         return;
     }
@@ -56,8 +58,7 @@ fn load(a: &mut App, branch: u32, start: u32) {
     let ticket = a.send_ticket(INSPECTION, args, TAG);
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
-    d.addresses = State {
-        branch,
+    d.addresses[branch] = BranchPage {
         start,
         input: TextEdit::new(start.to_string()),
         pending: Some(ticket),
@@ -66,9 +67,9 @@ fn load(a: &mut App, branch: u32, start: u32) {
     };
 }
 
-fn more(a: &mut App) {
+fn more(a: &mut App, branch: usize) {
     let d = &a.wallets.detail;
-    let s = &d.addresses;
+    let s = &d.addresses[branch];
     if !active(a) || s.pending.is_some() || s.error.is_some() {
         return;
     }
@@ -79,26 +80,25 @@ fn more(a: &mut App) {
     if index >= LIMIT {
         return;
     }
-    let args = json!({"wallet":d.wallet,"action":"addresses","address_page":{"branch":s.branch,"index":index,"count":SIZE}});
+    let args = json!({"wallet":d.wallet,"action":"addresses","address_page":{"branch":branch,"index":index,"count":SIZE}});
     let ticket = a.send_ticket(INSPECTION, args, TAG);
-    a.wallets.detail.addresses.pending = Some(ticket);
+    a.wallets.detail.addresses[branch].pending = Some(ticket);
 }
 
-fn jump(a: &mut App) {
-    let s = &mut a.wallets.detail.addresses;
+fn jump(a: &mut App, branch: usize) {
+    let s = &mut a.wallets.detail.addresses[branch];
     let input = s.input.text.trim();
     if input.bytes().all(|b| b.is_ascii_digit())
         && let Ok(start) = input.parse::<u32>()
         && start < LIMIT
     {
-        let branch = s.branch;
         load(a, branch, start);
     } else {
         s.error = Some(t("connections:explorer.invalid"));
     }
 }
 
-fn valid_page(v: &Value, wallet: &str, branch: u32, start: u32) -> bool {
+fn valid_page(v: &Value, wallet: &str, branch: usize, start: u32) -> bool {
     v["wallet"] == wallet
         && v["branch"] == branch
         && v["start"] == start
@@ -122,26 +122,25 @@ fn valid_page(v: &Value, wallet: &str, branch: u32, start: u32) -> bool {
 }
 
 pub(super) fn reply(a: &mut App, r: &Reply) {
-    if !active(a)
-        || !a
-            .wallets
-            .detail
-            .addresses
-            .pending
-            .as_ref()
-            .is_some_and(|t| t.answers(a))
-    {
+    if !active(a) {
         return;
     }
+    let Some(branch) = a.wallets.detail.addresses.iter().position(|page| {
+        page.pending
+            .as_ref()
+            .is_some_and(|ticket| ticket.answers(a))
+    }) else {
+        return;
+    };
     let d = &mut a.wallets.detail;
-    let s = &mut d.addresses;
+    let s = &mut d.addresses[branch];
     s.pending = None;
     let index = s.start
         + s.page
             .as_ref()
             .and_then(|v| v["rows"].as_array())
             .map_or(0, |v| v.len() as u32);
-    if r.error.is_some() || index >= LIMIT || !valid_page(&r.data, &d.wallet, s.branch, index) {
+    if r.error.is_some() || index >= LIMIT || !valid_page(&r.data, &d.wallet, branch, index) {
         s.error = Some(t("connections:explorer.unavailable"));
         return;
     }
@@ -189,24 +188,24 @@ fn csv(v: &Value, count: usize) -> Option<String> {
     Some(data)
 }
 
-fn save(a: &mut App, tx: &mut Tx) {
+fn save(a: &mut App, tx: &mut Tx, branch: usize) {
     if !active(a) {
         return;
     }
     let d = &a.wallets.detail;
-    let s = &d.addresses;
+    let s = &d.addresses[branch];
     let Some(page) = s.page.as_ref() else { return };
     let token = (a.book_generation, d.wallet.clone(), s.serial);
     let Some(count) = page["rows"].as_array().map(Vec::len) else {
         return;
     };
-    let branch = if s.branch == 0 { "receive" } else { "change" };
+    let branch_name = if branch == 0 { "receive" } else { "change" };
     let end = page["rows"]
         .as_array()
         .and_then(|r| r.last())
         .map(|r| r["index"].to_string())
         .unwrap_or_default();
-    let name = format!("bitcoin-{branch}-{}-{end}.csv", s.start);
+    let name = format!("bitcoin-{branch_name}-{}-{end}.csv", s.start);
     tx.save_file(
         rune::FileDialogOptions {
             file_name: Some(name),
@@ -217,14 +216,13 @@ fn save(a: &mut App, tx: &mut Tx) {
             if !active(a)
                 || token.0 != a.book_generation
                 || token.1 != d.wallet
-                || token.2 != d.addresses.serial
+                || token.2 != d.addresses[branch].serial
             {
                 return;
             }
             let saved = match result {
                 Ok(None) => return,
-                Ok(Some(path)) => d
-                    .addresses
+                Ok(Some(path)) => d.addresses[branch]
                     .page
                     .as_ref()
                     .and_then(|v| csv(v, count))
@@ -239,18 +237,18 @@ fn save(a: &mut App, tx: &mut Tx) {
                     None,
                 );
             } else {
-                a.wallets.detail.addresses.error = Some(t("connections:draft.writeError"));
+                a.wallets.detail.addresses[branch].error = Some(t("connections:draft.writeError"));
             }
         },
     );
 }
 
 #[cfg(feature = "pro")]
-fn inspect(a: &mut App, serial: u64, offset: usize) {
+fn inspect(a: &mut App, branch: usize, serial: u64, offset: usize) {
     if !active(a) {
         return;
     }
-    let s = &a.wallets.detail.addresses;
+    let s = &a.wallets.detail.addresses[branch];
     if serial != s.serial {
         return;
     }
@@ -259,7 +257,7 @@ fn inspect(a: &mut App, serial: u64, offset: usize) {
         return;
     };
     let location =
-        json!({"branch":s.branch,"index":r["index"],"network":v["network"],"address":r["address"]});
+        json!({"branch":branch,"index":r["index"],"network":v["network"],"address":r["address"]});
     super::draft::inspect(a, location);
 }
 
@@ -267,23 +265,37 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     if !active(a) {
         return rune::el();
     }
-    let s = &a.wallets.detail.addresses;
-    let mut tabs = Vec::new();
-    for (branch, label) in [
-        (0, "connections:explorer.deposit"),
-        (1, "connections:explorer.change"),
-    ] {
-        tabs.push(
-            crate::ui::segment(tk, &format!("wa-{branch}"), t(label), s.branch == branch)
-                .on_press(move |a: &mut App| load(a, branch, 0)),
-        );
-    }
+    let height = ((crate::shell::window_h(a) - tk.r(26.)) * 0.5).clamp(tk.r(5.), tk.r(35.));
+    col()
+        .w_full()
+        .gap(tk.r(0.85))
+        .child(branch_panel(
+            a,
+            tk,
+            width,
+            height,
+            0,
+            "connections:explorer.deposit",
+        ))
+        .child(branch_panel(
+            a,
+            tk,
+            width,
+            height,
+            1,
+            "connections:explorer.change",
+        ))
+        .child(ui::helper(tk, &t("connections:explorer.privacy")))
+}
+
+fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize, label: &str) -> El {
+    let s = &a.wallets.detail.addresses[branch];
     let mut tools = row()
         .w_full()
         .center_y()
         .gap(tk.r(0.5))
         .flex_wrap()
-        .child(crate::ui::segmented(tk, tabs))
+        .child(ui::card_title(tk, &t(label)))
         .child(rune::el().grow(1.))
         .child(
             text(t("connections:explorer.index"))
@@ -292,56 +304,87 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
         )
         .child(row().w(tk.r(6.5)).child(ui::input_submit(
             tk,
-            "wa-index",
+            &format!("wa-index-{branch}"),
             &s.input,
             &t("connections:explorer.index"),
             "0",
-            |a| &mut a.wallets.detail.addresses.input,
+            move |a| &mut a.wallets.detail.addresses[branch].input,
             false,
-            jump,
+            move |a| jump(a, branch),
         )))
         .child(
             crate::ui::button::icon_button(
                 tk,
-                "wa-jump",
+                &format!("wa-jump-{branch}"),
                 Variant::Outline,
                 tk.r(2.1),
                 &I::ARROW_RIGHT,
                 tk.r(1.),
                 t("connections:explorer.jump"),
             )
-            .on_press(jump),
+            .on_press(move |a: &mut App| jump(a, branch)),
         );
     if s.page.is_some() {
         tools = tools.child(
             crate::ui::button::icon_button(
                 tk,
-                "wa-csv",
+                &format!("wa-csv-{branch}"),
                 Variant::Ghost,
                 tk.r(2.1),
                 &I::FILE_DOWN,
                 tk.r(1.1),
                 t("connections:explorer.export"),
             )
-            .on_press(save),
+            .on_press(move |a: &mut App, tx: &mut Tx| save(a, tx, branch)),
         );
     }
-    let mut card = col().w_full().gap(tk.r(0.85)).child(tools);
+    let mut card = col()
+        .key(format!("wa-branch-{branch}"))
+        .role("region")
+        .label(t(label))
+        .w_full()
+        .gap(tk.r(0.35))
+        .child(tools);
     if let Some(e) = &s.error {
         card = card.child(ui::strip(tk).child(crate::ui::error_line(tk, e)));
     }
+    let wide = width >= tk.r(47.);
+    let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
+    let mut head = ui::strip(tk)
+        .py(tk.r(0.8))
+        .child(caption("connections:explorer.index").w(tk.r(3.75)))
+        .child(caption("connections:explorer.address").grow(1.));
+    if wide {
+        head = head
+            .child(caption("connections:explorer.activity").w(tk.r(8.)))
+            .child(
+                row()
+                    .w(tk.r(9.))
+                    .justify_end()
+                    .child(caption("connections:explorer.balance")),
+            )
+            .child(rune::el().w(tk.r(1.75)));
+    }
     let Some(page) = &s.page else {
+        let mut placeholder = col().h(height).w_full().clip_y();
         if s.pending.is_some() {
-            card = card
-                .child(ui::strip(tk).child(ui::helper(tk, &t("connections:draft.loadingAddress"))));
+            for _ in 0..(height / tk.r(3.2)).ceil() as usize {
+                placeholder = placeholder.child(
+                    ui::strip(tk)
+                        .h(tk.r(3.2))
+                        .child(ui::skeleton(tk, Some(tk.r(2.)), tk.r(0.7)))
+                        .child(ui::skeleton(tk, Some(tk.r(13.)), tk.r(0.7))),
+                );
+            }
         }
-        return card;
+        return card
+            .child(ui::card(tk).child(head).child(placeholder))
+            .child(rune::el().h(tk.r(1.)));
     };
     let Some(rows) = page["rows"].as_array() else {
         return card;
     };
     let start = s.start;
-    let branch = s.branch;
     let end = start + rows.len() as u32;
     let serial = s.serial;
     let funded = rows
@@ -388,35 +431,18 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
             .font(tk.txs(400.))
             .color(tk.muted_fg),
         );
-    let wide = width >= tk.r(47.);
-    let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
-    let mut head = ui::strip(tk)
-        .py(tk.r(0.8))
-        .child(caption("connections:explorer.index").w(tk.r(3.75)))
-        .child(caption("connections:explorer.address").grow(1.));
-    if wide {
-        head = head
-            .child(caption("connections:explorer.activity").w(tk.r(8.)))
-            .child(
-                row()
-                    .w(tk.r(9.))
-                    .justify_end()
-                    .child(caption("connections:explorer.balance")),
-            )
-            .child(rune::el().w(tk.r(1.75)));
-    }
     let theme = tk.clone();
     let count = rows.len();
     let list = col()
         .key(format!("wa-list-{serial}"))
         .w_full()
-        .h((crate::shell::window_h(a) - tk.r(22.)).clamp(tk.r(14.), tk.r(44.)))
+        .h(height)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
         .child(
             col()
-                .key("wa-addresses")
+                .key(format!("wa-addresses-{branch}"))
                 .w_full()
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
@@ -424,10 +450,7 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                     tk.r(3.2),
                     move |_: &App, i| std::borrow::Cow::Owned(format!("wa-{serial}-{i}")),
                     move |a: &App, i| {
-                        let Some(r) = a
-                            .wallets
-                            .detail
-                            .addresses
+                        let Some(r) = a.wallets.detail.addresses[branch]
                             .page
                             .as_ref()
                             .and_then(|v| v["rows"].get(i))
@@ -440,22 +463,28 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                 .virtual_rows_version((serial, count, wide))
                 .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
                     if range.end + 5 < count
-                        || a.wallets.detail.addresses.serial != serial
+                        || a.wallets.detail.addresses[branch].serial != serial
                         || end >= LIMIT
-                        || a.wallets.detail.addresses.pending.is_some()
+                        || a.wallets.detail.addresses[branch].pending.is_some()
                     {
                         return false;
                     }
-                    more(a);
-                    a.wallets.detail.addresses.pending.is_some()
+                    more(a, branch);
+                    a.wallets.detail.addresses[branch].pending.is_some()
                 }),
         );
-    card.child(ui::card(tk).child(head).child(list))
-        .child(nav)
-        .child(ui::helper(tk, &t("connections:explorer.privacy")))
+    card.child(ui::card(tk).child(head).child(list)).child(nav)
 }
 
-fn address_row(a: &App, tk: &Tk, wide: bool, branch: u32, serial: u64, i: usize, r: &Value) -> El {
+fn address_row(
+    a: &App,
+    tk: &Tk,
+    wide: bool,
+    branch: usize,
+    serial: u64,
+    i: usize,
+    r: &Value,
+) -> El {
     let index = r["index"].to_string();
     let addr = r["address"].as_str().unwrap_or_default();
     let sat = r["balance_sat"].as_u64().unwrap_or_default();
@@ -477,7 +506,7 @@ fn address_row(a: &App, tk: &Tk, wide: bool, branch: u32, serial: u64, i: usize,
         .gap(tk.r(0.75))
         .px(tk.r(1.))
         .py(tk.r(0.85))
-        .key(format!("wa-row-{index}"))
+        .key(format!("wa-row-{branch}-{index}"))
         .border_sides([0., 0., 1., 0.], tk.border.alpha(tk.border.a * 0.55));
     #[cfg(feature = "pro")]
     let line = if a.prefs.experimental_pro {
@@ -540,11 +569,9 @@ fn address_row(a: &App, tk: &Tk, wide: bool, branch: u32, serial: u64, i: usize,
                 tk.r(0.85),
                 tk.muted_fg,
             )))
-            .on_press(move |a: &mut App| inspect(a, serial, i));
+            .on_press(move |a: &mut App| inspect(a, branch, serial, i));
     }
-    #[cfg(not(feature = "pro"))]
-    let _ = (branch, serial);
-    let key = format!("wa-copy-{i}");
+    let key = format!("wa-copy-{serial}-{i}");
     line.child(ui::copy_button(
         tk,
         &key,
@@ -555,31 +582,42 @@ fn address_row(a: &App, tk: &Tk, wide: bool, branch: u32, serial: u64, i: usize,
     ))
 }
 
-pub(super) fn scene(a: &mut App, branch: u32) {
+pub(super) fn scene(a: &mut App) {
     let d = &mut a.wallets.detail;
     d.tab = Tab::Addresses;
     if let super::Read::Ready(inv) = &mut d.utxos {
         inv["freshness"]["active_count"] = json!(5);
         inv["summary"]["count"] = json!(5);
     }
-    let rows=(0..SIZE).map(|i|{
-        #[cfg(feature = "pro")]
-let script=bitcoin::ScriptBuf::from_bytes(vec![0x6a,branch as u8,i as u8]);
-        #[cfg(not(feature = "pro"))]
-let addr=format!("bcrt1qdemo{branch}{i:04}");
-        #[cfg(feature = "pro")]
-let addr=bitcoin::Address::p2wsh(&script,bitcoin::Network::Regtest);
-        let sat=match (branch,i) {(0,0)=>1_500_000,(0,2)=>960_000,(0,4)=>790_000,(1,1)=>365_000,(1,3)=>138_389,_=>0};
-        json!({"index":i,"address":addr.to_string(),"outputs":u8::from(i<8),"coins":u8::from(sat>0),"balance_sat":sat})
-    }).collect::<Vec<_>>();
-    d.addresses = State {
-        branch,
-        input: TextEdit::new("0"),
-        page: Some(
-            json!({"wallet":d.wallet,"network":"regtest","branch":branch,"start":0,"tip":937112,"rows":rows}),
-        ),
-        ..Default::default()
-    };
+    for branch in 0..2 {
+        let rows = (0..SIZE).map(|i| {
+            #[cfg(feature = "pro")]
+            let addr = {
+                let script = bitcoin::ScriptBuf::from_bytes(vec![0x6a, branch as u8, i as u8]);
+                bitcoin::Address::p2wsh(&script, bitcoin::Network::Regtest).to_string()
+            };
+            #[cfg(not(feature = "pro"))]
+            let addr = format!("bcrt1qdemo{branch}{i:04}");
+            let sat = match (branch, i) {
+                (0, 0) => 1_500_000,
+                (0, 2) => 960_000,
+                (0, 4) => 790_000,
+                (1, 1) => 365_000,
+                (1, 3) => 138_389,
+                _ => 0,
+            };
+            json!({"index":i,"address":addr,"outputs":u8::from(i<8),"coins":u8::from(sat>0),"balance_sat":sat})
+        }).collect::<Vec<_>>();
+        d.dialogs += 1;
+        d.addresses[branch] = BranchPage {
+            serial: d.dialogs,
+            input: TextEdit::new("0"),
+            page: Some(
+                json!({"wallet":d.wallet,"network":"regtest","branch":branch,"start":0,"tip":937112,"rows":rows}),
+            ),
+            ..Default::default()
+        };
+    }
 }
 
 #[cfg(test)]
@@ -599,16 +637,29 @@ mod tests {
             a.route = Route("/connections/w".into());
             a.wallets.detail.wallet = "w".into();
             a.wallets.detail.generation = a.book_generation;
-            scene(&mut a, 0);
-            let data = a.wallets.detail.addresses.page.take().unwrap();
-            let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
-            a.wallets.detail.addresses.pending = Some(ticket);
+            scene(&mut a);
+            let mut replies = Vec::new();
+            for branch in 0..2 {
+                let data = a.wallets.detail.addresses[branch].page.take().unwrap();
+                let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
+                a.wallets.detail.addresses[branch].pending = Some(ticket);
+                replies.push((id, data));
+            }
             if closed {
                 clear(&mut a);
             }
-            answer(&mut a, &id, INSPECTION, data);
-            a.pump();
-            assert_eq!(a.wallets.detail.addresses.page.is_none(), closed);
+            for (id, data) in replies.into_iter().rev() {
+                answer(&mut a, &id, INSPECTION, data);
+                a.pump();
+            }
+            for (branch, state) in a.wallets.detail.addresses.iter().enumerate() {
+                assert!(state.pending.is_none());
+                assert!(state.error.is_none());
+                assert_eq!(
+                    state.page.as_ref().map(|p| &p["branch"]),
+                    (!closed).then_some(&json!(branch))
+                );
+            }
             assert!(a.read(INSPECTION).is_none());
         }
     }
@@ -625,8 +676,8 @@ mod tests {
             a.prefs.privacy = Privacy::Normal;
             a.wallets.detail.wallet = "w".into();
             a.wallets.detail.generation = a.book_generation;
-            scene(&mut a, 0);
-            let mut data = a.wallets.detail.addresses.page.clone().unwrap();
+            scene(&mut a);
+            let mut data = a.wallets.detail.addresses[0].page.clone().unwrap();
             let original = csv(&data, 50).unwrap();
             data["start"] = json!(50);
             for (n, item) in data["rows"].as_array_mut().unwrap().iter_mut().enumerate() {
@@ -636,10 +687,10 @@ mod tests {
                 data["tip"] = json!(937113);
             }
             let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
-            a.wallets.detail.addresses.pending = Some(ticket);
+            a.wallets.detail.addresses[0].pending = Some(ticket);
             answer(&mut a, &id, INSPECTION, data);
             a.pump();
-            let state = &a.wallets.detail.addresses;
+            let state = &a.wallets.detail.addresses[0];
             let page = state.page.as_ref().unwrap();
             assert_eq!(state.error.is_some(), changed);
             assert_eq!(
@@ -654,8 +705,8 @@ mod tests {
     fn csv_uses_only_the_requested_branch_and_integer_sats() {
         let mut a = quiet_app();
         a.wallets.detail.wallet = "w".into();
-        scene(&mut a, 1);
-        let mut page = a.wallets.detail.addresses.page.take().unwrap();
+        scene(&mut a);
+        let mut page = a.wallets.detail.addresses[1].page.take().unwrap();
         assert!(valid_page(&page, "w", 1, 0));
         assert!(!valid_page(&page, "w", 0, 0));
         assert!(!valid_page(&page, "w", 1, 50));

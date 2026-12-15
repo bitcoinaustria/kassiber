@@ -176,9 +176,9 @@ pub fn input_submit(
     edit: &TextEdit,
     label: &str,
     placeholder: &str,
-    access: EditFn,
+    access: impl Fn(&mut App) -> &mut TextEdit + 'static,
     secure: bool,
-    submit: fn(&mut App),
+    submit: impl Fn(&mut App) + 'static,
 ) -> El {
     let mut f = text_input(edit, tk.tsm(400.0))
         .key(format!("{key}-field"))

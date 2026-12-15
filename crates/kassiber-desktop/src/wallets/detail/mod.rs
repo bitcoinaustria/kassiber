@@ -1643,12 +1643,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     #[cfg(feature = "pro")]
     ("wallets-pro-addresses", |a| {
         scene_policy(a);
-        addresses::scene(a, 0);
+        addresses::scene(a);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-change", |a| {
         scene_policy(a);
-        addresses::scene(a, 1);
+        addresses::scene(a);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-address-detail", |a| {
@@ -1731,7 +1731,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-workspace-addresses", |a| {
         scene_policy(a);
-        addresses::scene(a, 0);
+        addresses::scene(a);
     }),
     ("wallets-workspace-switch", |a| {
         scene_policy(a);
