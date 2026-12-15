@@ -80,12 +80,12 @@ pub struct State {
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
     /// Incremental Markdown parse and table-measurement cache for answers in this thread.
-    pub(super) md_cache: RefCell<md::Cache>,
+    pub(super) md_cache: md::Cache,
 }
 
 impl State {
     pub(crate) fn take_markdown(&mut self) -> impl Send + use<> {
-        std::mem::take(self.md_cache.get_mut())
+        std::mem::take(&mut self.md_cache)
     }
 }
 

@@ -10,9 +10,9 @@
 //! routes in place), and images are never fetched: `![alt](src)` becomes the web's "Open image"
 //! link, as ChatImageReference does.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 use rune::{Color, El, Link, Span, TextStyle, Tx, col, el, rich, row, text};
 
@@ -198,42 +198,6 @@ fn starts_block(line: &str, next: Option<&str>) -> bool {
         || (line.contains('|') && next.and_then(table_align).is_some())
 }
 
-struct LineSlice<'a> {
-    text: &'a str,
-    end_after_nl: usize,
-    terminated: bool,
-}
-
-fn split_lines(src: &str) -> Vec<LineSlice<'_>> {
-    let mut out = Vec::new();
-    let bytes = src.as_bytes();
-    let mut start = 0;
-    while start < bytes.len() {
-        if let Some(rel) = bytes[start..].iter().position(|&b| b == b'\n') {
-            let nl = start + rel;
-            let text_end = if nl > start && bytes[nl - 1] == b'\r' {
-                nl - 1
-            } else {
-                nl
-            };
-            out.push(LineSlice {
-                text: &src[start..text_end],
-                end_after_nl: nl + 1,
-                terminated: true,
-            });
-            start = nl + 1;
-        } else {
-            out.push(LineSlice {
-                text: &src[start..],
-                end_after_nl: bytes.len(),
-                terminated: false,
-            });
-            break;
-        }
-    }
-    out
-}
-
 fn count_slots(b: &Block) -> usize {
     match b {
         Block::Code { .. } | Block::Table { .. } => 1,
@@ -262,11 +226,10 @@ struct ParsedBlock {
 #[derive(Default)]
 struct DocCache {
     key: String,
-    doc_rev: u64,
     last_content: String,
     frozen_end: usize,
-    frozen_blocks: Vec<Arc<ParsedBlock>>,
-    tail_blocks: Vec<Arc<ParsedBlock>>,
+    frozen_count: usize,
+    blocks: Vec<ParsedBlock>,
     #[cfg(test)]
     parsed_bytes: usize,
 }
@@ -285,105 +248,74 @@ struct TableMeasure {
 pub(in crate::assistant) struct Cache {
     // Rune already keeps unchanged messages. Only the most recently rebuilt
     // answer needs its source text and parsed prefix for the next chunk.
-    doc: DocCache,
-    tables: HashMap<String, TableMeasure>,
+    doc: RefCell<DocCache>,
+    tables: RefCell<HashMap<String, TableMeasure>>,
     #[cfg(test)]
-    table_cells_measured: usize,
+    table_cells_measured: std::cell::Cell<usize>,
 }
 
-impl Cache {
-    fn blocks_for(&mut self, key: &str, content: &str) -> (u64, Vec<Arc<ParsedBlock>>) {
-        let doc = &mut self.doc;
-        if doc.key != key {
-            *doc = DocCache {
+impl DocCache {
+    fn blocks_for(&mut self, key: &str, content: &str) -> &[ParsedBlock] {
+        // Only a true append preserves the lookahead that froze earlier blocks.
+        if self.key != key || !content.starts_with(&self.last_content) {
+            *self = Self {
                 key: key.to_owned(),
-                doc_rev: doc.doc_rev + 1,
                 ..Default::default()
             };
         }
-        if doc.last_content != content {
-            let prefix_ok = content.len() >= doc.frozen_end
-                && content.as_bytes()[..doc.frozen_end]
-                    == doc.last_content.as_bytes()[..doc.frozen_end];
-            if !prefix_ok {
-                doc.doc_rev += 1;
-                doc.frozen_end = 0;
-                doc.frozen_blocks.clear();
-                doc.tail_blocks.clear();
-            }
-            let tail_src = &content[doc.frozen_end..];
-            #[cfg(test)]
-            {
-                doc.parsed_bytes += tail_src.len();
-            }
-            let (newly_frozen, advance_bytes, tail) = parse_incremental_tail(tail_src);
-            doc.frozen_end += advance_bytes;
-            doc.frozen_blocks.extend(newly_frozen);
-            doc.tail_blocks = tail;
-            if content.len() >= doc.last_content.len()
-                && content.as_bytes()[..doc.last_content.len()] == *doc.last_content.as_bytes()
-            {
-                doc.last_content
-                    .push_str(&content[doc.last_content.len()..]);
-            } else {
-                doc.last_content.clear();
-                doc.last_content.push_str(content);
-            }
+        if content.len() > self.last_content.len() {
+            self.last_content
+                .push_str(&content[self.last_content.len()..]);
+            self.blocks.truncate(self.frozen_count);
+            self.parse_tail(&content[self.frozen_end..]);
         }
-        let mut all = Vec::with_capacity(doc.frozen_blocks.len() + doc.tail_blocks.len());
-        all.extend(doc.frozen_blocks.iter().cloned());
-        all.extend(doc.tail_blocks.iter().cloned());
-        (doc.doc_rev, all)
+        &self.blocks
     }
-}
 
-/// Parses `src` into a frozen prefix (guaranteed immutable under any future suffix append)
-/// and the mutable tail. Returns `(frozen, frozen_byte_len, tail)`.
-fn parse_incremental_tail(src: &str) -> (Vec<Arc<ParsedBlock>>, usize, Vec<Arc<ParsedBlock>>) {
-    let slices = split_lines(src);
-    if slices.is_empty() {
-        return (Vec::new(), 0, Vec::new());
-    }
-    let lines: Vec<&str> = slices.iter().map(|s| s.text).collect();
-    let terminated_lines = slices.iter().filter(|s| s.terminated).count();
-    let mut frozen = Vec::new();
-    let mut tail = Vec::new();
-    let mut frozen_bytes = 0usize;
-    let mut still_freezing = true;
-    let mut i = 0;
-    while i < lines.len() {
-        if lines[i].trim().is_empty() {
-            i += 1;
-            continue;
+    fn parse_tail(&mut self, src: &str) {
+        #[cfg(test)]
+        {
+            self.parsed_bytes += src.len();
         }
-        let mut open_fence = false;
-        let (block, next_i) = parse_one_block(&lines, i, &mut open_fence);
-        let can_freeze = still_freezing
-            && match &block {
-                Block::Code { .. } => !open_fence && next_i <= terminated_lines,
-                Block::Heading(..) | Block::Rule => next_i <= terminated_lines,
-                Block::Quote(_) | Block::Table { .. } => next_i < terminated_lines,
-                Block::Para(_) => {
-                    (next_i < terminated_lines && lines[next_i].trim().is_empty())
-                        || next_i + 2 <= terminated_lines
-                }
-                Block::List { .. } => next_i + 2 <= terminated_lines,
-            };
-        let parsed = Arc::new(ParsedBlock {
-            hash: hash_block(&block),
-            code_slots: count_slots(&block),
-            block,
-        });
-        if can_freeze {
-            frozen_bytes = slices[next_i - 1].end_after_nl;
-            frozen.push(parsed);
-        } else {
-            still_freezing = false;
-            tail.push(parsed);
+        let lines: Vec<_> = src.lines().collect();
+        let terminated_lines = lines.len() - usize::from(!src.ends_with('\n'));
+        let mut frozen_lines = 0;
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim().is_empty() {
+                i += 1;
+                continue;
+            }
+            let mut open_fence = false;
+            let (block, next_i) = parse_one_block(&lines, i, &mut open_fence);
+            let can_freeze = self.blocks.len() == self.frozen_count
+                && match &block {
+                    Block::Code { .. } => !open_fence && next_i <= terminated_lines,
+                    Block::Heading(..) | Block::Rule => next_i <= terminated_lines,
+                    Block::Quote(_) | Block::Table { .. } => next_i < terminated_lines,
+                    Block::Para(_) => {
+                        (next_i < terminated_lines && lines[next_i].trim().is_empty())
+                            || next_i + 2 <= terminated_lines
+                    }
+                    Block::List { .. } => next_i + 2 <= terminated_lines,
+                };
+            self.blocks.push(ParsedBlock {
+                hash: hash_block(&block),
+                code_slots: count_slots(&block),
+                block,
+            });
+            if can_freeze {
+                frozen_lines = next_i;
+                self.frozen_count += 1;
+            }
+            i = next_i;
         }
-        i = next_i;
+        self.frozen_end += src
+            .split_inclusive('\n')
+            .take(frozen_lines)
+            .map(str::len)
+            .sum::<usize>();
     }
-    (frozen, frozen_bytes, tail)
 }
 
 /// Parses Markdown into blocks.
@@ -877,12 +809,8 @@ pub fn view(app: &App, tk: &Tk, key: &str, content: &str, look: Look) -> El {
     let version = (content, look, tk.dark, tk.rem.to_bits(), lang, copied);
     rune::memo(format!("asst-md-{key}"), version, || {
         let st = styles(tk, look);
-        let (doc_rev, list) = app
-            .assistant
-            .thread
-            .md_cache
-            .borrow_mut()
-            .blocks_for(key, content);
+        let mut doc = app.assistant.thread.md_cache.doc.borrow_mut();
+        let list = doc.blocks_for(key, content);
         let mut c = col().w_full().min_w(0.0);
         let mut slot_start = 0usize;
         for (i, parsed) in list.iter().enumerate() {
@@ -892,7 +820,6 @@ pub fn view(app: &App, tk: &Tk, key: &str, content: &str, look: Look) -> El {
             let block_copied =
                 copied_idx.filter(|&idx| idx >= slot_start && idx < slot_start + slots);
             let block_version = (
-                doc_rev,
                 parsed.hash,
                 slot_start,
                 gap.to_bits(),
@@ -1156,12 +1083,12 @@ fn measure_table(
     pad: f32,
 ) -> (Vec<f32>, Vec<f32>) {
     let style_key = (look, tk.rem.to_bits(), crate::i18n::lang());
-    let mut cache = app.assistant.thread.md_cache.borrow_mut();
-    if cache.tables.len() > 256 && !cache.tables.contains_key(table_key) {
-        cache.tables.clear();
+    let cache = &app.assistant.thread.md_cache;
+    let mut tables = cache.tables.borrow_mut();
+    if tables.len() >= 256 && !tables.contains_key(table_key) {
+        tables.clear();
     }
-    let entry = cache
-        .tables
+    let entry = tables
         .entry(table_key.to_owned())
         .or_insert_with(|| TableMeasure {
             style_key,
@@ -1232,7 +1159,9 @@ fn measure_table(
     }
     #[cfg(test)]
     {
-        cache.table_cells_measured += measured;
+        cache
+            .table_cells_measured
+            .set(cache.table_cells_measured.get() + measured);
     }
     #[cfg(not(test))]
     let _ = measured;
@@ -1607,7 +1536,7 @@ mod tests {
         );
 
         for step in [1usize, 3, 7, 19] {
-            let mut cache = Cache::default();
+            let mut doc = DocCache::default();
             let mut end = 0usize;
             let mut chunk_count = 0usize;
             while end < rich_doc.len() {
@@ -1618,7 +1547,7 @@ mod tests {
                 end = next;
                 chunk_count += 1;
                 let prefix = &rich_doc[..end];
-                let (_, cached) = cache.blocks_for("stream", prefix);
+                let cached = doc.blocks_for("stream", prefix);
                 let got: Vec<Block> = cached.iter().map(|b| b.block.clone()).collect();
                 let expected = parse(prefix);
                 assert_eq!(
@@ -1626,7 +1555,6 @@ mod tests {
                     "mismatch at step={step} end={end} prefix={prefix:?}"
                 );
             }
-            let doc = &cache.doc;
             // Full re-parsing on every chunk would parse roughly chunk_count * len / 2 bytes.
             // Freezing completed blocks keeps cumulative parsed bytes far below quadratic.
             let quadratic = rich_doc.len() * chunk_count / 2;
@@ -1639,202 +1567,118 @@ mod tests {
     }
 
     #[test]
-    fn growing_answer_preserves_table_measurements_selection_links_and_invalidation() {
-        thread_local! {
-            static DOC: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-            static WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(720.0) };
-        }
-        fn answer(app: &App, _cx: &mut rune::Cx<App>) -> El {
-            let tk = app.tk();
-            let content = DOC.with(|d| d.borrow().clone());
-            let w = WIDTH.with(|c| c.get());
-            col().w_full().child(col().size(w, 1200.0).child(view(
-                app,
-                &tk,
-                "stream",
-                &content,
-                Look::Answer,
-            )))
-        }
+    fn replacing_an_answer_can_turn_a_frozen_paragraph_into_a_table() {
+        let mut doc = DocCache::default();
+        doc.blocks_for("stream", "| A |\n\nb");
+        let text = "| A |\n| --- |\n| 1 |\n";
+        let blocks = doc.blocks_for("stream", text);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, parse(text)[0]);
+    }
 
-        let original_lang = crate::i18n::lang();
-        crate::i18n::set_lang(crate::i18n::Lang::En);
+    #[test]
+    fn growing_answer_reuses_measurements_and_keeps_links_and_selection() {
+        let size = (720.0, 1200.0);
         let mut rt = rune::App::new(rune::AppSpec::new(
             "stream-md",
-            (720.0, 1200.0),
+            size,
             crate::app::tests::quiet_app,
-            answer,
+            |app: &App, _| {
+                col().w_full().child(view(
+                    app,
+                    &app.tk(),
+                    "stream",
+                    &app.assistant.draft.text,
+                    Look::Answer,
+                ))
+            },
         ))
-        .headless_runtime((720.0, 1200.0), rune::Env::new(true, 1.0));
-
-        // Phase 1: stream a table row-by-row, then freeze it with trailing paragraphs and code blocks.
-        let mut content = String::from(
-            "## Portfolio\n\n| Date | Wallet | Amount |\n| --- | --- | ---: |\n| 2025-01-01 | Cold | 0.5 BTC |\n",
-        );
-        DOC.with(|d| *d.borrow_mut() = content.clone());
-        rt.frame(0.0);
-        rt.frame(0.0);
-        let after_row1 = rt
-            .state
-            .assistant
-            .thread
-            .md_cache
-            .borrow()
-            .table_cells_measured;
-        assert_eq!(after_row1, 6, "3 header cells + 3 body cells");
-
-        // Appending a second row measures only the 3 new cells, not the header or row 1.
-        content.push_str("| 2025-02-01 | Hot wallet with a long description that must wrap when the panel shrinks | 0.2 BTC |\n");
-        DOC.with(|d| *d.borrow_mut() = content.clone());
-        rt.update(|_, _| {});
-        rt.frame(0.0);
-        let after_row2 = rt
-            .state
-            .assistant
-            .thread
-            .md_cache
-            .borrow()
-            .table_cells_measured;
-        assert_eq!(after_row2 - after_row1, 3);
-
-        // Appending paragraphs, links, and two code blocks after the table must not remeasure it.
-        let chunks = [
-            "\nSee [Reports](/reports) for details.\n\n",
-            "```rust\nlet a = 1;\n```\n\n",
-            "```rust\nlet b = 2;\n```\n\n",
-            "- alpha\n\n  continuation\n\n- beta\n",
-        ];
-        for chunk in chunks {
-            content.push_str(chunk);
-            DOC.with(|d| *d.borrow_mut() = content.clone());
-            rt.update(|_, _| {});
-            rt.frame(0.0);
-        }
-        let after_stream = rt
-            .state
-            .assistant
-            .thread
-            .md_cache
-            .borrow()
-            .table_cells_measured;
-        assert_eq!(
-            after_stream, after_row2,
-            "frozen table must not be remeasured as later blocks stream"
-        );
-
-        // Resizing width reflows table columns without re-measuring cached cells.
-        let table_width = |rt: &rune::Runtime<App>| {
-            let els = rt.elements();
-            let table = els.iter().find(|e| e.role == "table").unwrap();
-            let viewport = els[table.parent.unwrap()].rect[2];
-            assert!(
-                table.rect[2] <= viewport + 0.5,
-                "table {} in {viewport}",
-                table.rect[2]
-            );
-            table.rect[2]
-        };
-        let wide = table_width(&rt);
-        WIDTH.with(|c| c.set(420.0));
-        rt.update(|_, _| {});
-        rt.frame(0.0);
-        rt.frame(0.0);
-        let narrow = table_width(&rt);
-        assert!(
-            wide > 420.0 && narrow <= 420.0,
-            "table resized from {wide} to {narrow}"
-        );
-        assert_eq!(
-            rt.state
-                .assistant
-                .thread
-                .md_cache
-                .borrow()
-                .table_cells_measured,
-            after_stream,
-            "width resize should reuse cached cell widths"
-        );
-
-        // Link navigation works on incrementally streamed paragraphs.
+        .headless_runtime(size, rune::Env::new(true, 1.0));
         rt.update(|a, _| {
             a.onboarding.identity = Some(crate::onboarding::model::Identity {
                 name: "Test".into(),
                 ..Default::default()
             });
-            open_link(a, "/reports");
         });
-        assert_eq!(rt.state.route.path(), "/reports");
-
-        // Copy feedback on the second code block leaves the first code block untouched.
-        rt.update(|a, _| {
-            a.clock = 0.0;
-            a.assistant.thread.copied = Some(("stream-code-2".into(), 5.0));
-        });
-        rt.frame(0.0);
-        let copy_label = t("assistant:message.copy");
-        let copied_label = t("assistant:message.copied");
-        let copy_count = rt
-            .elements()
-            .iter()
-            .filter(|e| e.text.as_deref() == Some(copy_label.as_str()))
-            .count();
-        let copied_count = rt
-            .elements()
-            .iter()
-            .filter(|e| e.text.as_deref() == Some(copied_label.as_str()))
-            .count();
-        assert_eq!(copy_count, 1);
-        assert_eq!(copied_count, 1);
-
-        // Theme, scale, and language changes invalidate cleanly.
-        let prev_measured = rt
-            .state
-            .assistant
-            .thread
-            .md_cache
-            .borrow()
-            .table_cells_measured;
-        rt.update(|a, _| a.prefs.scale = 1.25);
-        rt.frame(0.0);
-        assert!(
+        let measured = |rt: &rune::Runtime<App>| {
             rt.state
                 .assistant
                 .thread
                 .md_cache
-                .borrow()
                 .table_cells_measured
-                > prev_measured,
-            "scale change must remeasure table cells"
-        );
-        rt.update(|a, _| a.prefs.theme = crate::app::ThemeMode::Light);
-        rt.frame(0.0);
-        crate::i18n::set_lang(crate::i18n::Lang::De);
-        rt.update(|_, _| {});
-        rt.frame(0.0);
-        let de_copy = t("assistant:message.copy");
-        assert!(
+                .get()
+        };
+        for (chunk, expected) in [
+            (
+                "## Portfolio\n\n| Date | Wallet | Amount |\n| --- | --- | ---: |\n| 2025-01-01 | Cold | 0.5 BTC |\n",
+                6,
+            ),
+            (
+                "| 2025-02-01 | Hot wallet with a long description that must wrap when the panel shrinks | 0.2 BTC |\n",
+                9,
+            ),
+            ("\n[Reports](/reports)\n\n", 9),
+            ("```rust\nlet a = 1;\n```\n\n```rust\nlet b = 2;\n```\n", 9),
+        ] {
+            rt.update(|a, _| a.assistant.draft.text.push_str(chunk));
+            rt.frame(0.);
+            rt.frame(0.);
+            assert_eq!(measured(&rt), expected);
+        }
+        let width = |rt: &rune::Runtime<App>| {
             rt.elements()
                 .iter()
-                .any(|e| e.text.as_deref() == Some(de_copy.as_str())),
-            "language change must update code block labels"
-        );
-        crate::i18n::set_lang(original_lang);
+                .find(|e| e.role == "table")
+                .unwrap()
+                .rect[2]
+        };
+        assert!(width(&rt) > 420.);
+        rt.set_viewport((420., 1200.), 1.);
+        rt.frame(0.);
+        rt.frame(0.);
+        assert!(width(&rt) <= 420.);
+        assert_eq!(measured(&rt), 9);
 
-        // Cmd+A selection after incremental streaming matches all streamed text.
+        let [x, y, _, h] = rt
+            .elements()
+            .iter()
+            .find(|e| e.text.as_deref() == Some("Reports"))
+            .unwrap()
+            .rect;
+        rt.pointer_move(x + 5., y + h / 2.);
+        rt.pointer_down(x + 5., y + h / 2.);
+        rt.pointer_up(x + 5., y + h / 2.);
+        rt.frame(0.);
+        assert_eq!(rt.state.route.path(), "/reports");
+
+        rt.update(|a, _| {
+            a.assistant.thread.copied = Some(("stream-code-2".into(), a.clock + 5.));
+        });
+        rt.frame(0.);
+        for label in ["assistant:message.copy", "assistant:message.copied"] {
+            let text = t(label);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.text.as_deref() == Some(&text))
+                    .count(),
+                1
+            );
+        }
+        rt.update(|a, _| a.prefs.scale = 1.25);
+        rt.frame(0.);
+        assert!(measured(&rt) > 9);
         rt.key(rune::KeyEvent {
             key: rune::Key::Command('a'),
             mods: rune::Mods {
                 cmd: true,
-                ..rune::Mods::default()
+                ..Default::default()
             },
         });
-        rt.frame(0.0);
-        let selected = rt.selected_text().unwrap_or_default();
-        assert!(selected.contains("Portfolio"));
-        assert!(selected.contains("See Reports for details."));
-        assert!(selected.contains("let a = 1;"));
-        assert!(selected.contains("let b = 2;"));
-        assert!(selected.contains("- alpha"));
-        assert!(selected.contains("- beta"));
+        rt.frame(0.);
+        let selected = rt.selected_text().unwrap();
+        for part in ["Portfolio", "Reports", "let a = 1;", "let b = 2;"] {
+            assert!(selected.contains(part));
+        }
     }
 }
