@@ -351,9 +351,18 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     }
 
     top = top.children(super::signatures::indicator(app, tk, o));
+    let mut actions = Vec::new();
     #[cfg(feature = "pro")]
-    if let Some(action) = super::bump::action(app, tk, o) {
-        top = top.child(row().grow(1.)).child(action);
+    actions.extend(super::bump::action(app, tk, o));
+    actions.extend(super::graph::analysis_action(app, tk, s(r, "id")));
+    if !actions.is_empty() {
+        top = top.child(row().grow(1.)).child(
+            row()
+                .key("txd-chain-actions")
+                .gap(tk.r(0.25))
+                .center_y()
+                .children(actions),
+        );
     }
 
     // Title (`SheetTitle text-2xl sm:text-3xl font-semibold tabular-nums`, `flex-wrap

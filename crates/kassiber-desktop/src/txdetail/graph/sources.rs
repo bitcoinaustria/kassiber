@@ -1,12 +1,7 @@
 //! Where the graph's data comes from and what each network path would contact, made explicit.
 //!
-//! An improvement over the web requested by the owner ("I don't know when it works and when it
-//! does not"): the web shows "Look up on-chain" only when it could add something and says
-//! nothing otherwise. Here every public-lookup and explorer path states why it is unavailable,
-//! what it would contact before the user consents, and what it returned afterwards. Nothing here
-//! starts traffic: the lookup still goes out only from the button (`approve_lookup`), explorer
-//! links only open from a click, and every fact below comes from reads the panel already makes
-//! (`ui.transactions.graph`, `ui.backends.settings.list`, `ui.network.offline`).
+//! The expanded technical details show the destinations and data involved when a
+//! lookup is offered. A completed local graph needs only its technical facts.
 //!
 //! Gating mirrors TransactionGraphLookup.ts (`hasPublicGraphLookupReference`,
 //! `publicLookupCanAddToGraph`), lib/explorer.ts (configured explorer, public mainnet fallbacks,
@@ -29,25 +24,16 @@ use crate::ui::ic;
 // ---- Strings ----------------------------------------------------------------------------------
 // Backed by `transactions:graph.sources.*`.
 
-fn map_source_key(key: &str) -> String {
-    match key {
-        "short.explorer" => "transactions:graph.sources.short.explorerHost".to_owned(),
-        "short.explorer.none" => "transactions:graph.sources.short.explorerNone".to_owned(),
-        "short.explorer.hidden" => "transactions:graph.sources.short.explorerHidden".to_owned(),
-        other => format!("transactions:graph.sources.{other}"),
-    }
-}
-
 fn s(key: &str) -> String {
-    t(&map_source_key(key))
+    t(&format!("transactions:graph.sources.{key}"))
 }
 
 fn sr(key: &str, args: &[(&str, &str)]) -> String {
-    tr(&map_source_key(key), args)
+    tr(&format!("transactions:graph.sources.{key}"), args)
 }
 
 fn sc(key: &str, count: usize, args: &[(&str, &str)]) -> String {
-    tc(&map_source_key(key), count, args)
+    tc(&format!("transactions:graph.sources.{key}"), count, args)
 }
 
 // ---- Explorer links (lib/explorer.ts) ----------------------------------------------------------
@@ -56,7 +42,6 @@ fn sc(key: &str, count: usize, args: &[(&str, &str)]) -> String {
 pub struct Explorer {
     pub label: String,
     pub url: String,
-    pub configured: bool,
 }
 
 /// Why a reference gets no explorer link.
@@ -197,11 +182,7 @@ pub fn explorer(
     } else {
         sm::host_label(&url)
     };
-    Ok(Explorer {
-        label,
-        url,
-        configured: !configured.is_empty(),
-    })
+    Ok(Explorer { label, url })
 }
 
 /// `explorerForTransaction` on a transaction row.
@@ -287,24 +268,6 @@ pub enum Lookup {
     Filled,
     WalletOffline,
     WalletFailed(String),
-}
-
-impl Lookup {
-    fn short(&self) -> String {
-        match self {
-            Lookup::NotOnChain | Lookup::NoTxid => s("short.lookup.unavailable"),
-            Lookup::Loading => s("short.data.loading"),
-            Lookup::NotNeeded => s("short.lookup.notNeeded"),
-            Lookup::Unsupported | Lookup::LiquidLocal => s("short.lookup.notOffered"),
-            Lookup::Offer { .. } => s("short.lookup.available"),
-            Lookup::Offline { .. } => s("short.lookup.offline"),
-            Lookup::Running => s("short.lookup.running"),
-            Lookup::Done(_) | Lookup::Filled => s("short.lookup.done"),
-            Lookup::Failed(_) | Lookup::WalletFailed(_) => s("short.lookup.failed"),
-            Lookup::Filling => s("short.lookup.running"),
-            Lookup::WalletOffline => s("short.lookup.offline"),
-        }
-    }
 }
 
 /// Offline mode (the title bar's switch) or `KASSIBER_NO_EGRESS`: the daemon refuses every
@@ -825,65 +788,22 @@ pub fn quiet(c: &Ctx, l: &Lookup) -> Option<El> {
     )
 }
 
-/// Where the shown graph's references came from.
-fn data_source(sh: &Shown) -> (&'static str, String) {
-    match &sh.entry {
-        None | Some(Entry::Loading) => ("loading", s("data.loading")),
-        Some(Entry::Failed(e)) => ("none", sr("data.error", &[("error", e)])),
-        Some(Entry::Ready(p)) => {
-            let from_public = matches!(&sh.public, Some(Entry::Ready(q)) if std::rc::Rc::ptr_eq(p, q))
-                && stop_warning(p).is_none();
-            let code = if from_public {
-                "public"
-            } else if sh.auto == AutoState::Filled {
-                "wallet"
-            } else if p.has_warning("cached_reference_graph") {
-                "cache"
-            } else if p.has_warning("local_transaction_reference") {
-                "bookRefs"
-            } else if p.support_level == "graphless" {
-                "none"
-            } else {
-                "book"
-            };
-            (code, s(&format!("data.{code}")))
-        }
+/// Disclose an external source only when it contributed the references on screen.
+fn external_source(sh: &Shown) -> Option<String> {
+    let Some(Entry::Ready(p)) = &sh.entry else {
+        return None;
+    };
+    if matches!(&sh.public, Some(Entry::Ready(q)) if std::rc::Rc::ptr_eq(p, q))
+        && stop_warning(p).is_none()
+    {
+        Some(s("short.data.public"))
+    } else if sh.auto == AutoState::Filled {
+        Some(s("short.data.wallet"))
+    } else if p.has_warning("cached_reference_graph") {
+        Some(s("short.data.cache"))
+    } else {
+        None
     }
-}
-
-fn explorer_line(app: &App, record: &Value, hide: bool) -> (String, String) {
-    if hide {
-        return (s("short.explorer.hidden"), s("explorer.hidden"));
-    }
-    match explorer_for_record(app, record) {
-        Ok(e) if e.configured => (
-            sr("short.explorer", &[("host", &e.label)]),
-            sr("explorer.configured", &[("host", &e.label)]),
-        ),
-        Ok(e) => (
-            sr("short.explorer", &[("host", &e.label)]),
-            sr("explorer.public", &[("host", &e.label)]),
-        ),
-        Err(why) => (
-            s("short.explorer.none"),
-            match why {
-                NoExplorer::NotOnChain | NoExplorer::NoReference => s("explorer.notOnChain"),
-                NoExplorer::UserOff => s("explorer.userOff"),
-                NoExplorer::SetupOff | NoExplorer::BadUrl => s("explorer.setupOff"),
-                NoExplorer::NotMainnet(n) => sr("explorer.notMainnet", &[("network", &n)]),
-            },
-        ),
-    }
-}
-
-fn line(c: &Ctx, key: &str, label: &str, value: String) -> El {
-    let v = text(value)
-        .font(c.tk.txs(400.0))
-        .color(c.tk.fg)
-        .wrap_anywhere()
-        .grow(1.0)
-        .min_w(0.0);
-    line_el(c, key, label, v)
 }
 
 fn line_el(c: &Ctx, key: &str, label: &str, value: El) -> El {
@@ -908,29 +828,38 @@ fn line_el(c: &Ctx, key: &str, label: &str, value: El) -> El {
         .child(row().grow(1.0).min_w(tk.r(14.0)).child(value))
 }
 
-/// "Network & data sources": a folded inset with one summary line, listing every path.
-pub fn panel(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> El {
+/// Keep the graph's technical facts and provenance behind one toggle. Only a
+/// lookup or a cached external source needs a cue while it is folded.
+pub fn technical_details(
+    c: &Ctx,
+    record: &Value,
+    sh: &Shown,
+    l: &Lookup,
+    show_sources: bool,
+) -> Option<El> {
     let tk = c.tk;
     let app = c.app;
     let p = match &sh.entry {
-        Some(Entry::Ready(p)) => Some(p.clone()),
+        Some(Entry::Ready(p)) => Some(p.as_ref()),
         _ => None,
     };
-    let local = match &sh.local {
-        Some(Entry::Ready(p)) => Some(p.clone()),
-        _ => None,
-    };
-    let (code, data) = data_source(sh);
-    let (explorer_short, explorer_long) = explorer_line(app, record, c.hide);
-    let summary = [
-        s(&format!("short.data.{code}")).to_owned(),
-        l.short().to_owned(),
-        explorer_short,
-    ]
-    .join(" · ");
-    let open = app.graph.sources_open;
+    let open = app.graph.details_open;
+    let technical = p.and_then(|p| super::warnings::technical(c, p));
+    let lookup_details = show_sources
+        && matches!(
+            l,
+            Lookup::Offer { .. }
+                | Lookup::Offline { .. }
+                | Lookup::WalletFailed(_)
+                | Lookup::Failed(_)
+        );
+    let source = show_sources.then(|| external_source(sh)).flatten();
+    if technical.is_none() && !lookup_details {
+        return source.map(|source| text(source).font(tk.txs(400.0)).color(tk.muted_fg));
+    }
+    let title = t("transactions:details.technical");
     let head = row()
-        .key("graph-src-toggle")
+        .key("graph-tech-toggle")
         .w_full()
         .gap(tk.r(0.5))
         .px(tk.r(0.75))
@@ -938,9 +867,12 @@ pub fn panel(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> El {
         .center_y()
         .role("button")
         .expanded(open)
-        .label(s("title"))
+        .label(match &source {
+            Some(source) => format!("{title} · {source}"),
+            None => title.clone(),
+        })
         .focusable(true)
-        .on_press(|a: &mut App| a.graph.sources_open = !a.graph.sources_open)
+        .on_press(|a: &mut App| a.graph.details_open = !a.graph.details_open)
         .child(ic(
             if open {
                 &I::CHEVRON_DOWN
@@ -950,18 +882,18 @@ pub fn panel(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> El {
             tk.r(0.875),
             tk.muted_fg,
         ))
-        .child(text(s("title")).font(tk.txs(500.0)).color(tk.fg).shrink())
-        .child(
-            text(summary.clone())
+        .child(text(title).font(tk.txs(500.0)).color(tk.fg).shrink())
+        .children(source.map(|source| {
+            text(source.clone())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0)
-                .help_when_truncated(summary),
-        );
+                .help_when_truncated(source)
+        }));
     let mut out = col()
-        .key("graph-src")
+        .key("graph-tech")
         .w_full()
         .radius(tk.r(0.5))
         .border(1.0, tk.border)
@@ -969,87 +901,80 @@ pub fn panel(c: &Ctx, record: &Value, sh: &Shown, l: &Lookup) -> El {
         .clip_rounded(tk.r(0.5))
         .child(head);
     if !open {
-        return out;
+        return Some(out);
     }
-    let tx = p.as_ref().and_then(|p| p.transaction.clone());
-    let inputs = match &p {
-        Some(p) if p.is_liquid() && p.inputs.iter().any(|n| n.state() == "confidential") => {
-            s("inputs.confidential")
-        }
-        Some(p) if !p.inputs.is_empty() => {
-            let known = p.inputs.iter().filter(|n| n.state() != "missing").count();
-            sr(
-                "inputs.known",
-                &[
-                    ("known", &known.to_string()),
-                    ("count", &p.inputs.len().to_string()),
-                ],
-            )
-        }
-        _ => s("inputs.none"),
-    };
-    let fee = match (&p, &tx) {
-        _ if c.hide => t("transactions:graph.hidden"),
-        (Some(p), Some(tx)) if tx.fee_rate_sat_vb.is_some() || tx.vsize.is_some() => {
-            let mut facts = vec![];
-            if let Some(r) = tx.fee_rate_sat_vb {
-                facts.push(format!("{r} sat/vB"));
-            }
-            if let Some(v) = tx.vsize {
-                facts.push(format!("{} vB", v as i64));
-            }
-            if let Some(f) = p
-                .fee
-                .as_ref()
-                .and_then(|f| f.value_btc.or(f.value_sats.map(|s| s / 1e8)))
-            {
-                facts.insert(0, crate::txdetail::draft::btc_amount(f));
-            }
-            sr("fee.known", &[("facts", &facts.join(" · "))])
-        }
-        (Some(p), _) if p.missing_inputs() > 0 => s("fee.missing"),
-        _ => s("fee.none"),
-    };
-    let confirm = match (
-        tx.as_ref().and_then(|t| t.block_height),
-        record["conf"].as_f64(),
-    ) {
-        (Some(h), _) => sr("confirm.block", &[("height", &format!("{}", h as i64))]),
-        (None, Some(c)) if c > 0.0 => s("confirm.noHeight"),
-        _ if tx.as_ref().is_some_and(|t| t.confirmed_at.is_some()) => s("confirm.noHeight"),
-        _ => s("confirm.pending"),
-    };
-    let investigate = tx.as_ref().is_some_and(|t| {
-        t.chain.is_some()
-            && t.network.is_some()
-            && [&t.txid, &t.external_id]
-                .into_iter()
-                .flatten()
-                .any(|v| v.len() == 64)
-    });
-    let exposure = if investigate {
-        sr(
-            "exposure.local",
-            &[("label", &t("privacyMirror:investigateTransaction"))],
-        )
-    } else {
-        s("exposure.none")
-    };
-    let on_chain = lookup_chain(record).is_some();
-    out = out
-        .child(line(c, "data", &s("row.data"), data))
-        .child(line_el(
+    out = out.children(technical);
+    if lookup_details {
+        let local = match &sh.local {
+            Some(Entry::Ready(local)) => Some(local.as_ref()),
+            _ => p,
+        };
+        out = out.child(line_el(
             c,
             "lookup",
             &s("row.lookup"),
-            body(c, record, local.as_deref().or(p.as_deref()), l),
-        ))
-        .child(line(c, "explorer", &s("row.explorer"), explorer_long));
-    if on_chain {
-        out = out
-            .child(line(c, "inputs", &s("row.inputs"), inputs))
-            .child(line(c, "fee", &s("row.fee"), fee))
-            .child(line(c, "confirm", &s("row.confirm"), confirm));
+            body(c, record, local, l),
+        ));
     }
-    out.child(line(c, "exposure", &s("row.exposure"), exposure))
+    Some(out)
+}
+
+#[cfg(test)]
+#[test]
+fn technical_details_show_lookup_information_only_when_needed() {
+    use super::{ctx, scene_local, shown};
+    use serde_json::json;
+
+    fn render(a: &App, _: &mut rune::Cx<App>) -> El {
+        let record = json!({"id":"row","chain":"bitcoin","explorerId":"ab".repeat(32)});
+        let graph = shown(a, "row");
+        let tk = a.tk();
+        let details = technical_details(
+            &ctx(a, &tk, &record, &graph, ""),
+            &record,
+            &graph,
+            &lookup(a, &record, &graph),
+            true,
+        );
+        col().children(details)
+    }
+
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "Details",
+        (640., 600.),
+        crate::app::tests::quiet_app,
+        render,
+    ))
+    .headless_runtime((640., 600.), rune::Env::new(true, 1.));
+    for (state, needs_lookup) in [("known", false), ("missing", true)] {
+        rt.update(|a, _| {
+            let payload = Payload::parse(&json!({
+                "transaction":{"id":"row","inputCount":1,"outputCount":1},
+                "supportLevel": "partial",
+                "fee":{"valueSats":553},
+                "inputs":[{"valueState":state}], "outputs":[{}]
+            }))
+            .unwrap();
+            scene_local(a, "row", Entry::Ready(std::rc::Rc::new(payload)));
+            a.graph.details_open = true;
+        });
+        rt.frame(1. / 60.);
+        let elements = rt.elements();
+        assert!(
+            elements
+                .iter()
+                .any(|e| e.text.as_deref() == Some(&t("transactions:details.networkFee")))
+        );
+        assert_eq!(
+            elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some("graph-src-lookup")),
+            needs_lookup
+        );
+        assert!(
+            !elements
+                .iter()
+                .any(|e| e.text.as_deref() == Some(&t("transactions:details.inputCount")))
+        );
+    }
 }

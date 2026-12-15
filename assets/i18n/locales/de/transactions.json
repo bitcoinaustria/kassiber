@@ -47,6 +47,7 @@
     "layerTransition": "Bitcoin-Swap"
   },
   "detailHeader": {
+    "openChainAnalysis": "In der Chain-Analyse öffnen",
     "back": "Zurück zur vorherigen Transaktion",
     "valueThen": "Marktwert damals",
     "valueNow": "Marktwert jetzt",
@@ -673,7 +674,7 @@
     "included": "Einbezogen",
     "includedYes": "Einbezogen",
     "includedNo": "Ausgenommen",
-    "technical": "Technischer Graph",
+    "technical": "Technische Details",
     "inputCount": "Inputs",
     "outputCount": "Outputs",
     "networkFee": "Netzwerkgebühr",
@@ -934,8 +935,8 @@
         "addsInputs_other": "die Beträge von {{count}} ausgegebenen Inputs und damit Gebühr und Gebührenrate",
         "sendsTo": "„{{button}}“ sendet die Transaktions-ID {{txid}} und für fehlende Input-Beträge die IDs der ausgegebenen Transaktionen an den ersten dieser Server, der antwortet:",
         "asks": "„{{button}}“ sendet die Transaktions-ID {{txid}} zuerst an {{first}}{{rest}}. Dieser Server sieht deine IP-Adresse; die Freigabe gilt nur für diese Transaktion.",
-        "asksMore_one": ", bei Bedarf danach an {{count}} weiteres konfiguriertes Backend (Netzwerk & Datenquellen nennt es)",
-        "asksMore_other": ", bei Bedarf danach an {{count}} weitere konfigurierte Backends (Netzwerk & Datenquellen nennt sie)",
+        "asksMore_one": ", bei Bedarf danach an {{count}} weiteres konfiguriertes Backend (siehe Technische Details)",
+        "asksMore_other": ", bei Bedarf danach an {{count}} weitere konfigurierte Backends (siehe Technische Details)",
         "footnote": "Dieser Server sieht deine IP-Adresse und den Zeitpunkt der Anfrage. Die Freigabe gilt nur für diese Transaktion; die nächste fragt erneut.",
         "contactsNone": "Kein konfiguriertes {{chain}}-Backend passt zum Netzwerk dieser Transaktion ({{network}}). „{{button}}“ würde das melden, ohne etwas zu kontaktieren.",
         "offline": "Der Offline-Modus ist an, daher ist die Abfrage ausgeschaltet und es wird nichts gesendet. Schalte im Verbindungsbereich der Titelleiste „{{online}}“ ein, um sie zu nutzen.",

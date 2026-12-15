@@ -47,6 +47,7 @@
     "layerTransition": "Bitcoin swap"
   },
   "detailHeader": {
+    "openChainAnalysis": "Open in Chain Analysis",
     "back": "Back to previous transaction",
     "valueThen": "FMV then",
     "valueNow": "marked now",
@@ -653,7 +654,7 @@
     "included": "Included",
     "includedYes": "Included",
     "includedNo": "Excluded",
-    "technical": "Technical graph",
+    "technical": "Technical details",
     "inputCount": "Inputs",
     "outputCount": "Outputs",
     "networkFee": "Network fee",
@@ -914,8 +915,8 @@
         "addsInputs_other": "the amounts of {{count}} spent inputs, and with them the fee and fee rate.",
         "sendsTo": "“{{button}}” sends the transaction id {{txid}}, and for missing input amounts the ids of the transactions it spends, to the first of these that answers:",
         "asks": "“{{button}}” sends the transaction id {{txid}} to {{first}} first{{rest}}. That server sees your IP address; the approval covers this transaction only.",
-        "asksMore_one": ", then if needed {{count}} other configured backend (Network & data sources lists it)",
-        "asksMore_other": ", then if needed {{count}} other configured backends (Network & data sources lists them)",
+        "asksMore_one": ", then if needed {{count}} other configured backend (listed in Technical details)",
+        "asksMore_other": ", then if needed {{count}} other configured backends (listed in Technical details)",
         "footnote": "That server sees your IP address and when you asked. The approval covers this transaction only; the next one asks again.",
         "contactsNone": "No configured {{chain}} backend matches this transaction's network ({{network}}). “{{button}}” would report that without contacting anything.",
         "offline": "Offline mode is on, so the lookup is switched off and nothing is sent. Turn on “{{online}}” in the title bar's connection panel to use it.",

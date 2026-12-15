@@ -1,7 +1,7 @@
 //! The period nav (PeriodPicker + PeriodYearMenu + Export) and the workbench card: six metric
 //! tiles and the flow chart (TransactionWorkbench.tsx).
 
-use rune::{Color, Cx, El, Shadow, col, el, oklch, row, text};
+use rune::{Color, Cx, El, col, el, oklch, row, text};
 use rune_kit::{Placement, popover};
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -
     }
 }
 
-/// The sticky row over the page: period chips and year menu left, Export (or, expanded, the
+/// Page controls: period chips and year menu left, Export (or, expanded, the
 /// table's actions) right.
 pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
@@ -163,15 +163,6 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .fill(tk.background)
-        .sticky_top(0.0)
-        .stuck_shadow(Shadow {
-            y: 6.0,
-            blur: 12.0,
-            spread: -6.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.12 }),
-            ..Shadow::default()
-        })
         .role("toolbar")
         .label(t("transactions:period.auto"))
         // A page narrowed by the detail panel scrolls the chips sideways rather than pushing

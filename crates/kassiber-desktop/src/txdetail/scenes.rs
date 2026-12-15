@@ -23,12 +23,12 @@ fn shell_reads_ready(a: &App) -> bool {
     a.read("ui.network.offline").is_some() && a.read("ui.backends.settings.list").is_some()
 }
 
-/// Opens `id` with the sources panel unfolded, the shell's local reads in.
+/// Opens `id` with the technical details unfolded, the shell's local reads in.
 fn open(a: &mut App, id: &str) {
     super::pump_until(a, shell_reads_ready);
     super::open(a, id, "details");
     super::settle(a);
-    a.graph.sources_open = true;
+    a.graph.details_open = true;
 }
 
 fn set_read(a: &mut App, kind: &str, data: Value) {
@@ -499,7 +499,7 @@ pub const SCENES: &[Scene] = &[
     // A toast over the 3D graph (overlays draw above it).
     ("txd-graph-toast", |a| {
         open(a, fx("full"));
-        a.graph.sources_open = false;
+        a.graph.details_open = false;
         a.toast(
             crate::app::ToastTone::Success,
             &crate::i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
@@ -569,7 +569,7 @@ fn xfer_open(a: &mut App, id: &str, de: bool) {
     a.navigate("/transactions?period=all");
     crate::transactions::prime(a, true);
     open(a, id);
-    a.graph.sources_open = false;
+    a.graph.details_open = false;
     // `--panel-w <pt>` docks the panel that wide; `--panel-max` maximizes it.
     let args = rune::extra_args();
     if let Some(w) = crate::app::flag(args, "--panel-w").and_then(|w| w.parse::<f32>().ok()) {

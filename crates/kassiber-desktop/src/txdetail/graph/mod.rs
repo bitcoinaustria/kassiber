@@ -108,9 +108,7 @@ pub struct GraphUi {
     pub flat: bool,
     /// One lit leg for drawing and list.
     pub active: Option<String>,
-    tech_open: bool,
-    /// "Network & data sources" unfolded.
-    pub sources_open: bool,
+    pub(super) details_open: bool,
     /// The route card's ⋯ menu is open.
     route_menu: bool,
     /// The dev harness's transaction.
@@ -140,8 +138,7 @@ impl Default for GraphUi {
             expanded: false,
             flat: false,
             active: None,
-            tech_open: false,
-            sources_open: false,
+            details_open: false,
             route_menu: false,
             dev_record: None,
             gpu_jobs: Default::default(),
@@ -700,6 +697,37 @@ fn lookup_button(tk: &Tk, key: &str, record_id: String, off: bool) -> El {
     }
 }
 
+/// The header actions apply to the open transaction, even when the graph shows another swap leg.
+pub(super) fn analysis_action(app: &App, tk: &Tk, record_id: &str) -> Option<El> {
+    let (entry, _, _) = pick(&app.graph, record_id, app.graph.public_for(record_id));
+    let Entry::Ready(payload) = entry? else {
+        return None;
+    };
+    let tx = payload.transaction.as_ref()?;
+    let chain = tx.chain.as_deref()?;
+    let network = tx.network.as_deref()?;
+    let txid = [tx.txid.as_deref(), tx.external_id.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let href = format!(
+        "/chain-analysis?chain={chain}&network={network}&subject={}&mode=trace&observer=public",
+        txid.to_ascii_lowercase()
+    );
+    Some(
+        crate::ui::button::icon_button(
+            tk,
+            "graph-investigate",
+            crate::ui::button::Variant::Ghost,
+            tk.r(1.7),
+            &I::SEARCH,
+            tk.r(1.05),
+            t("transactions:detailHeader.openChainAnalysis"),
+        )
+        .on_press(move |a: &mut App| a.navigate(&href)),
+    )
+}
+
 /// The graph card with its sources fold, or None when the record has no graph and nothing on
 /// the panel would change that (no route card, lookup, warning or technical facts).
 pub fn section(
@@ -892,18 +920,12 @@ pub fn section(
             };
         }
     }
-    let mut out = col()
+    let out = col()
         .key("graph-section")
         .w_full()
         .gap(tk.r(0.75))
         .child(card.child(panel));
-    if let Some(tech) = payload.as_ref().and_then(|p| warnings::technical(&c, p)) {
-        out = out.child(tech);
-    }
-    if plain {
-        return Some(out);
-    }
-    Some(out.child(sources::panel(&c, record, &sh, &state)))
+    Some(out.children(sources::technical_details(&c, record, &sh, &state, !plain)))
 }
 
 /// The drawing with its inputs and outputs listed below it, as mempool shows a transaction.
