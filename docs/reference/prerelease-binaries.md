@@ -186,7 +186,7 @@ as `kassiber-cli-aarch64-apple-darwin`; those raw sidecars are not release
 assets.
 
 The desktop legs build the Rune app (`crates/kassiber-desktop`, `cargo build
---release --locked --no-default-features`, so the shipped app refuses Rune's
+--release --locked --no-default-features --features pro`, so the shipped app refuses Rune's
 agent tooling) and package it around the sidecar the CLI leg built and smoked:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`

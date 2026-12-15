@@ -19,6 +19,14 @@ crates/kassiber-desktop/packaging/macos/build-app.sh --kassiber-bin target/relea
 The crate's [README](../../crates/kassiber-desktop/README.md) covers headless
 snapshots, scenes, fixtures, the parity harness and packaging.
 
+[Shared fields](../../crates/kassiber-desktop/src/ui/fields.rs) define the
+surface, edge, focus ring and spacing for form controls. Use the same field
+metrics for Rune Kit inputs and text areas, the editor frame for custom
+content such as grouped addresses, and the select frame for form pickers.
+Compact filters fit a toolbar. Transaction amounts use a taller field so
+the value and its unit remain easy to scan. Search inside an existing
+palette header uses the header as its frame.
+
 The Tauri 2 + React shell it replaced was removed; commit
 `1c8065d4b676675076a8ca593963e2d4a121b43b` is the last that contains it. The
 [original stack decision](../plan/01-stack-decision.md) and
@@ -64,7 +72,7 @@ only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
 closed shows a launcher of them instead. Each launcher row answers to a
 single key (A for the assistant, Q for the review queue, H for Changes, L for
 Logs, D for the latest detail) while no field, dialog or menu has the
-keyboard; a row that cannot open says why. The title-bar toggle shows and
+keyboard; a row that cannot open says why. The **Appearance** menu shows and
 hides the panel and keeps all its tabs, including transaction details and
 their unsaved edits, for when it reopens; explicitly closing a detail that
 opened the panel closes it again. Reopening does not repeat a public graph
@@ -84,7 +92,7 @@ assistant asks for is a row in the conversation; it opens the panel once, and
 if the panel is closed again a notice under the page keeps it one click away
 until it is answered (see [AI](ai.md#tool-use)). The expanded Transactions
 table holds the whole column: the panel (unless a detail opened from the
-table) and bar stay out of view there, and the shortcut, the title-bar toggle,
+table) and bar stay out of view there, and the shortcut, the Appearance menu toggle,
 Ask about this, a page's handoff, a tool approval or a failed turn (whose error
 shows only in the panel) leave the expanded table and show the panel. Opening
 or mounting it reads only
@@ -115,6 +123,11 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
+Welcome also supports [setting up a device](kassiber-pro.md#set-up-another-device)
+from an invitation. Opening the form, pasting and scanning stay local.
+Only **Connect** enables experimental sync and starts the requested connection.
+The validated copy opens through the same approved folder picker flow.
+
 The Welcome screen can open existing local books: the native folder picker
 (Rune's file dialogs) opens near the default state root, accepts either a
 project folder or its `data/` folder, records the approved data root, restarts
@@ -142,7 +155,10 @@ override applies to installed-app CLI forwarding.
 
 The shell draws one 40pt title bar carrying the nav toggle, history buttons,
 book breadcrumb, alpha chip, and shell actions, over a flush side nav and an
-inset page panel (`src/shell/titlebar.rs`). On macOS the window uses an overlay
+inset page panel (`src/shell/titlebar.rs`). The sliders icon opens **Appearance**
+with theme, display currency (BTC or the book's currency) and side panel
+controls. Privacy, network and lock remain directly accessible.
+On macOS the window uses an overlay
 title bar with the traffic lights in that row; only the bar's empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
 presses. Full-window surfaces (dialogs, sheets, the lock screen) start below
@@ -237,7 +253,7 @@ elsewhere).
 Dialogs, confirmations, the palette, and the sync progress card share the
 command palette's treatment: the same faint, unblurred backdrop
 (`dialog_wash` in `src/shell/mod.rs`) and frosted surface (`dialog_blur`).
-Sheets, the right panel's sheet and the Settings modal follow T3 Code instead:
+Sheets, including the right panel's sheet, follow T3 Code:
 an opaque popover (or page) surface over a dimmed, 4px-blurred backdrop
 (`sheet_backdrop`). Backdrops, dialogs and sheets all stay below the macOS
 title bar, and a press on the backdrop closes the dialog or sheet (the Add
@@ -263,17 +279,20 @@ cards, gap between blocks, card padding). The title bar names the page and is
 its heading, so a page does not repeat its name or add an eyebrow line. A page
 shows a title only when the title bar does not already say it, such as a
 settings section or a wallet's name.
-Settings opens as a large modal over the current page, after T3 Code's
-settings: a category rail on the left (an icon rail below `md`), a
-breadcrumb header with the close button, and the category below; Esc, the
-close button or the backdrop returns to the page, which stays mounted
-underneath. Each category keeps its `/settings/<slug>` route so links, the
-native menu, app search and `kassiber://` intents stay typed; the shell turns
-a navigation to one into the modal over the current page without adding a
-history entry (`redirect` in `src/shell/mod.rs`). Leaving the page from inside
-Settings (Open logs, Resume setup) closes it, as does locking the app, and a
-request for Settings made behind the lock screen is dropped rather than shown
-after unlocking.
+Settings takes over the window while keeping the current route and navigation
+history. **Back to app** returns to that route. The sidebar and content scroll
+independently. Categories and nested forms share the same title position and
+content width. Book settings use the same rows as other preferences, with
+explanations beside their controls. The compact editor in Books stacks the fields.
+
+Cmd/Ctrl+F or Cmd/Ctrl+K focuses the local settings search. Enter
+opens its first result. A setting-level result reveals and highlights the row.
+Escape or Back clears the search, returns from a nested form or leaves Settings,
+one step at a time. Leaving an edited form asks before discarding changes.
+
+Each category keeps its `/settings/<slug>` route for links, the native menu,
+app search and `kassiber://` intents. Opening logs, resuming setup or locking
+the app closes Settings. Requests made while locked are dropped.
 
 The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
 everyday actions with their shortcuts, before anything is typed. The
@@ -968,7 +987,7 @@ AI features switch into that preference, writing only when it changed, so
 Settings -> Desktop -> Developer tools carries the early-stage-features switch,
 which is off by default and gates the surfaces that are not finished yet. With
 it off, Network Monitor, Logs, and Settings -> Lightning disappear from the
-side nav, the Settings modal's rail, and app search, while Activity, Custody Gaps, Exit
+side nav, the Settings sidebar, and app search, while Activity, Custody Gaps, Exit
 Calculator, and Privacy Mirror stay in the nav as greyed-out, inert rows. The
 nav treatment is a signpost, not the barrier: every one of those routes carries
 a guard that redirects to Overview (Settings -> Lightning stays shut, and falls
@@ -981,8 +1000,22 @@ same way). The
 choice is stored in the desktop preferences file, so it survives updates;
 `DEV_LOCKED` and `DEV_HIDDEN` in `src/shell/mod.rs` hold the route lists.
 
-The title bar's bell opens the notification list (`src/shell/notifications.rs`)
-in three sections:
+**Activity** combines saved edits with [device transfers](kassiber-pro.md#find-a-completed-transfer)
+from the current book session. The **Device transfers** filter shows the
+same entries as **Sync & devices**, where you can review them even with
+developer tools off. Transfer nicknames apply only to individual transfers.
+With experimental device sync enabled, both pages also offer
+[Book versions](kassiber-pro.md#follow-changes-across-devices). This view
+uses a separately enrolled device name that follows the book. Expand
+a version in Activity to compare field values or review a file rollback.
+Browse saved edits in pages of 50 or select a specific UTC year. Session
+receipts appear on the first page and in the dedicated transfer view.
+Book versions and the searchable device list each show 25 entries at a time.
+The Changes panel and journal status still use saved edits alone.
+
+The title bar's bell appears when the book has a warning, running job or
+recent entry. Clearing the last entry keeps the list open until dismissed.
+The list (`src/shell/notifications.rs`) has three sections:
 
 - **Needs attention**: unresolved conditions, blockers first. A failed book
   refresh and a failed journal run each have their own row with Retry, which
@@ -1432,14 +1465,45 @@ account already holds there, new rows go to the wallet holding most of the
 account, and the import summary and the sync notification say so
 ([imports](imports.md#import-runs-and-rolling-one-back)).
 
+### Wallet icons and automatic updates
+
+Open a wallet's **… → Wallet icon** to choose a symbol or initials and
+a color. **Use default** restores its original artwork. The app builds
+initials from the current name. The tree and wallet view hide custom
+artwork when sensitive data is hidden.
+
+Automatic updates start off. After a successful manual sync, an eligible
+Bitcoin descriptor wallet with an Electrum backend offers two independent
+choices in either mode.
+
+- **Settings → Bitcoin → Refresh on unlock** runs once per selected wallet
+  after a successful unlock. Opening an unencrypted project, switching
+  books or going online later does not trigger a catch-up run. Changing
+  the switch takes effect at the next unlock. Turning it off cancels
+  queued work for that wallet.
+- **Refresh → Start live updates** subscribes for the current wallet
+  session. The first update catches changes since the last sync. Later
+  updates follow block and script notifications. Stop in the same menu.
+  Changing wallets, locking, hiding sensitive data or going offline ends
+  the session. A disconnect requires starting again.
+
+The desktop stores palette choices and unlock preferences under hashed
+book and wallet identifiers on this device. The unlock preference also
+binds the wallet configuration and server. Check the switch again after
+changing either. Neither option authorizes refreshing other sources,
+rebuilding journals or fetching graph references. See
+[network disclosures](privacy-and-security.md#external-requests-complete-list).
+
 ### Refresh all and reports
 
-The title bar refresh (its button and menu, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the
-command palette's Refresh and Full rescan) is an explicit user action: after the book refresh it also
-syncs every exchange wallet with a key, one `ui.connections.exchange.sync`
+The title bar's refresh icon opens a local menu. An eligible wallet or node
+has a separate action for that connection. **Entire book** and **Rescan
+entire book**, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the command palette's
+refresh and rescan actions apply to the active book. After the book refresh
+the app also syncs every exchange wallet with a key, one `ui.connections.exchange.sync`
 each. The sequence belongs to the book the click was made in: each request
 carries that book's `expected_scope`, which the daemon refuses for another
-book, and the sequence stops as soon as the book or daemon session changes. Menu book refreshes, background freshness, startup, and display reads
+book, and the sequence stops as soon as the book or daemon session changes. Opening the menu, background freshness, startup, and display reads
 never contact an exchange ([privacy](privacy-and-security.md)).
 
 The Reports page reads `ui.sources.coverage` for the selected period's end.
@@ -1498,7 +1562,8 @@ cycle runs, the re-reads' answers are held until the last one arrives.
 
 The title bar's book status names one state for the whole book: updating
 (syncing wallets, processing journals, or loading changes), refresh needs
-attention, journals need processing, or up to date. After a cycle it names
+attention, journals need processing, offline, or idle. Idle describes the
+local job state and makes no claim about the latest block. After a cycle it names
 what changed for 30 seconds (new or removed transactions and the balance
 move, masked in privacy mode), and rows the cycle brought in are highlighted
 on Transactions and the Overview's latest transactions for a few seconds. It

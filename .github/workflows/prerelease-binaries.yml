@@ -434,7 +434,7 @@ jobs:
         working-directory: crates/kassiber-desktop
         run: |
           set -euo pipefail
-          cargo build --release --locked --no-default-features
+          cargo build --release --locked --no-default-features --features pro
           echo "RUNE_BIN=$PWD/target/release/kassiber-desktop${{ matrix.exe_ext }}" >> "$GITHUB_ENV"
 
       - name: Package the macOS app and DMG

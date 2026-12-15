@@ -18,6 +18,23 @@ persistence and privacy contracts that the replacement must preserve.
 > boundary, route reasons, persistence representation and privacy contracts
 > are current.
 
+### Optional desktop Electrum subscription
+
+The [desktop wallet controls](desktop.md#wallet-icons-and-automatic-updates)
+can start a separate read-only listener for a previously synced Bitcoin
+descriptor wallet. The listener checks the network genesis before sending
+script hashes. It derives both BDK branches through the used range plus
+the discovery gap, including already revealed addresses, with a ceiling
+of 250,000 scripts per branch. It checks the tip every 30 seconds. A
+60-second renewable lease limits sessions if the desktop goes away.
+
+Hints can schedule an ordinary wallet sync at most once every ten seconds.
+Only that sync updates the book. Notification contents never establish
+balances, confirmation or signature evidence. A failed subscription stops
+and requires a new user action.
+
+### Migration history
+
 The migration started from commit
 `5d232097506c6cab904bd02c5b5e2e94404c5ed4` on
 `codex/dependency-chain-observers`. It is one deliberately broad change set with

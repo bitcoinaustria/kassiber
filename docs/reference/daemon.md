@@ -961,11 +961,31 @@ retried request has no effect.
 
 ## Desktop invoke contract
 
-Both editions require `expected_scope` and an admin session for
+Both modes require `expected_scope` and an admin session for
 `ui.wallets.inspection` and `ui.wallets.configuration`. The paired desktop
 keeps replies out of the shared read cache. These operations are unavailable
 to the CLI, Assistant and MCP. Neither operation can invoke a device, start
 a sync, create a payment or broadcast.
+
+The desktop also uses the admin-only, book-scoped `ui.wallets.watch` in
+both modes. Its local `catalog` returns wallet IDs, backend names and
+opaque bindings. Only `start` with explicit consent and a matching binding
+opens a live Electrum connection. Calls to `poll` renew the lease and
+consume change hints. After a successful refresh, `extend` covers newly
+derived scripts. `stop` revokes the grant. These requests never return
+descriptors or grant payment authority.
+
+For either opted-in update, `ui.wallets.sync` receives the wallet ID,
+`watch_binding` and `process_journals: false`. The admitted plan must
+match one Bitcoin source and the same configured Electrum backend.
+The fetch uses a narrowly scoped grant. Direct fallback and graph
+follow-up are disabled. The Assistant and MCP cannot start a subscription.
+
+In Pro, `ui.wallets.signers` action `inbox` reads up to six saved proposals
+per page in the active profile. It returns counts, revision references
+and observation flags. Up to 32 submitted transaction references can be
+matched to unique local transaction rows. This action never returns PSBTs,
+addresses, amounts or key identities.
 
 `ui.wallets.inspection` accepts the following local actions.
 
@@ -1032,15 +1052,81 @@ and `export` (wallet and matching policy). It also handles explicit
   within each native Bitcoin transaction ID. Ambiguous changes have a null
   `delta_msat`. A group ID is never a payment or sync target.
 
-The [experimental Pro desktop](kassiber-pro.md) and its paired daemon both
-require the `pro` Cargo feature. Five additional admin-only operations require
+The desktop and bundled daemon include [experimental Pro](kassiber-pro.md).
+The desktop supplies the path of its local opt-in marker via
+`KASSIBER_EXPERIMENTAL_PRO_FILE`. The daemon advertises Pro operations
+at startup only when enabled and rechecks the marker for each operation.
+A switch takes effect in the same process. Disabled requests return
+`pro_disabled` before wallet dispatch. All six admin-only operations require
 `expected_scope`. They have no CLI command, Assistant tool or MCP tool.
-USB calls, QR capture and native file paths stay in the desktop.
+USB calls and QR capture stay in the desktop.
+
+The same opt-in file path with the last extension replaced by
+`experimental-sync` or `experimental-sharing` controls the two independent
+device permissions. The daemon checks these on each call and returns
+`exchange_disabled` if missing. The admin-only `ui.books.exchange` needs
+the sync marker and `expected_scope`, including in watch-only mode. It is
+unavailable to CLI, Assistant and MCP. The invitation and session are
+distinct from `ui.wallets.peer`. See [book-set transfer](kassiber-pro.md#transfer-a-book-set).
+
+- `register` records a shared device name (`name`, 1–48 characters) and
+  enables local history for the selected book. `history` returns the local
+  name and up to 25 verified entries in descending sequence order.
+  Pass the returned `next` as exclusive `before` for older entries.
+  `edits: true` includes the existing redacted edit projection where
+  available. Filter by four-digit UTC `year` or `device` (registration
+  sequence). `devices` lists up to 25 latest signed registrations, one per
+  public key, optionally matching `query` against name or fingerprint.
+  Pass its `next` as exclusive `after`. All three actions work offline.
+  Desktop `ui.backup.preview` verifies incoming history, returning
+  `revision_comparison` per tracked book (label and common, local-only
+  and incoming-only counts). If `replaces_versions` is true, including
+  when `unverified_local_history` is true, `ui.backup.apply` requires
+  `acknowledge_local_versions: true` alongside the token and confirmation.
+- `networks` checks the single-set scope and lists local interfaces.
+  `invite` prepares a five-minute invitation. It takes a backup passphrase
+  in `backup_passphrase_secret` for full backups or `setup: true` for a
+  setup or update. The latter accepts an `options` mask (default 15).
+  The bits select attachment files (1), market rates (2), graph data (4)
+  and scan state (8). `join` takes `invitation`. Both
+  operations select `mode` (lan by default, auto, direct or custom).
+  `local` names a LAN interface, a public IPv4 socket on a direct sender,
+  or an independently supplied HTTPS origin for custom relay users.
+  A live panel renews the eight-second lease using `poll`.
+- `confirm` echoes `code`. Only the sender's explicit `share` releases the
+  prepared snapshot after both sides confirm. `save` takes a new native
+  `path` for received bytes. The bytes never enter JSON. These actions,
+  `poll` and `cancel` require the session ID and original book scope.
+  Restore remains a separate backup preview and apply operation.
+- With an open encrypted copy, use `join` with `update: true` for a setup
+  invitation. The confirmed `kassiber/setup/2` channel transports the
+  manifest, missing-block requests and verified blocks. After
+  `update_received`, `preview_update` with the session ID stages the
+  replacement and issues a standard backup preview under `preview`.
+  Only `ui.backup.apply` can install it. For an `interrupted` update or
+  Welcome receive, `join` with a new invitation and the prior session ID
+  in `resume` can reuse blocks for ten minutes. The manifest must match.
+  A cancellation discards the partial copy.
+
+The separate admin-only `ui.onboarding.receive` requires the sync marker
+without an open book. It accepts only setup invitations. `join`, `poll`,
+`confirm` and `cancel` follow the same session protocol. Receipt validates
+and stages the copy for ten minutes. `install` requires the same session,
+a native folder selection in `path` and `database_passphrase_secret`.
+An optional `device` enrolls a fresh local history key for each book.
+Installation can only create a new project subfolder. It cannot replace an
+existing project, export books, or authorize an agent or Bitcoin signer.
+
+Pro operations follow.
 
 - `ui.wallets.policy` reads the book network, previews public signer
   descriptors and addresses, or derives a receive address for a synced
   `wallet`. Receive returns the network, address, external index, threshold,
   key count, USB display eligibility and, when shared, a full derivation path.
+  An optional `next_index` identifies a later external address within
+  the configured gap after the last used index. Pass it as `receive_index`
+  for a local preview and repeat that selector for device display.
+  It cannot be combined with `inspect` or `address_page`.
   Only an explicit second call with matching `display_address`, `network`
   and `index` returns the public `policy` and `accounts` for USB display
   or message signing.
@@ -1054,8 +1140,10 @@ USB calls, QR capture and native file paths stay in the desktop.
   returns only the wallet, network, branch, index, address and `verified`.
   Message operations support native P2WPKH only.
   With `summary: true` and a wallet ID it returns only the wallet
-  ID, threshold and number of keys by default. The unmasked Pro overview
-  adds `include_queue: true` to request optional `queued` progress. This
+  ID, threshold, number of keys and optional key-only `taproot` marker.
+  The unmasked Pro overview adds `include_queue: true` for the local
+  `workspace`, reserved outpoint map `held` and optional `queued` progress
+  with additional entries in `others`. Each progress entry
   contains a revision, recipient or recipient count, sats, network, required
   count and `signed_count`. A saved acceleration also carries the source and
   extra fee. `observed: true` indicates a matching transaction ID in this
@@ -1084,18 +1172,37 @@ USB calls, QR capture and native file paths stay in the desktop.
   `previous` partial PSBT. It merges approvals for that exact proposal,
   refuses completed transactions and returns updated `queued` progress.
   `resume` rebuilds and verifies the review. `discard` deletes the matching
-  entry. Neither operation authorizes broadcast. Another proposal in the
-  same wallet is blocked until the saved one is removed.
+  entry. Neither operation authorizes broadcast. Resume returns the exact
+  saved revision. Up to 64 proposals can coexist per account with distinct
+  inputs and fresh change addresses within the discovery window. Entries
+  without reservation metadata block competing proposals.
+- `ui.wallets.signers` with `action: "organize"` accepts the wallet,
+  workspace revision, kind, subjects and detail. These store coin locks
+  and tags, collection rules, spending preferences and notes. A send policy
+  requires `limit` in satoshis or null. Only an explicit `clear_restriction: true`
+  can retire a legacy destination restriction. The service rejects contact
+  writes and omits previous contact details from its responses. Notes also
+  require the proposal to rebuild to the named transaction ID. The
+  response contains the updated workspace. Inspection and configuration
+  cannot use this operation.
 - `ui.wallets.draft` takes a wallet ID, an `outpoint` and optional
   `additional` outpoints for up to 128 confirmed inputs. Set `recipient`
   and integer string `amount_sat`, or use `send_max: true` without an
   amount for one destination. For a batch, supply an ordered `recipients`
   array of 2–3,225 objects with only `recipient` and `amount_sat`.
   The maximum signed weight and PSBT size can impose lower limits.
+  Optional `subtract_fee_from` is one zero-based recipient index (0 for a
+  single recipient). It excludes sweeps and fee bumps. The request supplies
+  gross amounts. The review binds the same index and reports net amounts
+  and the fee. Reconstruct the gross amount by adding the fee back to
+  that recipient only. Exact gross funding needs no change.
   Supply exactly one fee string, `sat_vb` (1–100 with tenths allowed) or
   `fee_sat` (whole sats). Only batches accept `batch_fee_limit_sat`, up
   to 10,000,000 sats. The default is 10,000 sats. The 10% cap still
   applies. Optional `rbf: false` disables explicit RBF signalling.
+  An optional integer `lock_height` from 1 to 499999999 sets BDK's
+  absolute block height. `waiting_height` blocks submission when the
+  chosen height exceeds the synced tip. Bumps reject this override.
   A local batch estimate can set `fee_preview: true` without a limit or
   review ID. This has no `review_id` or PSBT and grants no signing, saving
   or submission authority. The desktop asks for a separate slider gesture
@@ -1109,9 +1216,11 @@ USB calls, QR capture and native file paths stay in the desktop.
   and name revision. Labels and fingerprints alone cannot verify a signature.
   Repeating a proposal with its `review_id` returns the revalidated
   unsigned `psbt` as a byte array and the native SegWit `proposal_txid`.
-  A local BDK suggestion uses `selection` (`largest` or `oldest`) and
+  A local BDK suggestion uses `selection` (`largest`, `oldest` or `privacy`) and
   `candidates` (up to 500 outpoints) instead of explicit inputs. It cannot
-  use `send_max` or `review_id`. Review the selected inputs separately.
+  use `send_max` or `review_id`. Privacy limits largest-first selection to
+  the script with the largest aggregate candidate value. Review the
+  selected inputs separately.
   A separate local request containing only `wallet` and `price` converts
   EUR or USD `minor` units at an exact cached BTC rate. Set
   `basis_points` to the adjustment from −9,999 to 10,000, or zero. Supply `as_of` for the preceding
@@ -1124,7 +1233,8 @@ USB calls, QR capture and native file paths stay in the desktop.
   wallet outputs and any RBF option, without PSBT bytes or a review ID.
   For a new proposal add the matching outer `wallet` and one fee field.
   Inside `fee_bump`, use `method: "rbf"` with an optional single
-  `additional` confirmed outpoint, or `method: "cpfp"` with one eligible
+  `additional` confirmed outpoint, `method: "cancel"` to return funds
+  to a new internal destination, or `method: "cpfp"` with one eligible
   `vout`. A rate applies to the whole package for CPFP. A fixed fee is
   always the fee of the new transaction. BDK reconstructs the original
   recipients or selects a fresh internal destination. Client-supplied
@@ -1132,6 +1242,42 @@ USB calls, QR capture and native file paths stay in the desktop.
   The review binds `acceleration`, including the original witness ID,
   fee, size, selected output, extra fee and total package cost. Signing,
   saving and submission use the same review contract as other proposals.
+- `ui.wallets.peer` requires Pro, the sharing marker and an explicit
+  `action`. With `purpose: "queue"`, the scope is the open book.
+  `networks`, `invite` and `join` use the device transfer route controls
+  with a separate `kassiber-queue:1:` invitation. `confirm` binds the
+  comparison code. Both peers must `share` the current local offer token.
+  A role-specific TLS exporter check binds the book and network before
+  either queue is sent. `poll` returns the outgoing list or local preview.
+  `apply` requires its exact token and repeats the preview under a write
+  lock. The preview rolls back. Apply commits atomically. Duplicate
+  approvals leave the local revision intact. Each device applies separately.
+  `cancel` discards the exchange. A later `resume` takes the wallet and
+  saved revision and can include a volatile partial for the ordinary
+  signature import flow. The queue protocol never returns the wire bundle.
+- For a single PSBT, `ui.wallets.peer` requires `wallet` instead. Only
+  `networks` lists private interfaces. `invite` takes the selected `local`
+  IPv4 address and `review_id`, while `join` takes an `invitation`. A new
+  exchange replaces the in-memory session for the open book. Subsequent
+  `poll`, `confirm`, `share` and `cancel` calls must match the session,
+  workspace, profile and wallet. The desktop renews the eight-second lease
+  only from the visible exchange. The hard limit is five minutes.
+  `confirm` echoes the displayed comparison code. Once both sides confirm,
+  the inviter can `share` the original `proposal` and optional `previous`
+  signatures. The daemon rebuilds the PSBT and checks the bound review.
+  The terminal `received` response carries a Base64 PSBT for explicit
+  inspection. `sent` acknowledges transport only. Neither persists trust.
+- `ui.wallets.signatures` with only `wallet` and `open` in the scoped
+  payload rebuilds an external PSBT v0 from current wallet inputs and
+  requires identical unsigned bytes. Repeat the resulting proposal with
+  `external: true`, fixed fee, original input order and either a positive
+  `lock_height` or `zero_lock: true`. Key-only Taproot requires external
+  BIP371 signatures with default sighash and rejects hardware requests.
+  With `proposal`, optional `previous` and `document: "privacy"` the same
+  method returns local aggregate indicators and `seen`, the zero-based
+  positions of outputs matching scripts in other transactions observed
+  in this wallet. No historical transaction IDs are returned. A document language
+  of `de` or `en` requests a hex PDF after the same revalidation.
 - `ui.wallets.signatures` reconstructs the `proposal`, verifies `previous`
   and incoming `signed` PSBT bytes, and returns verified signer fingerprints
   and a merged PSBT. Accepted new signatures record a snapshot of signer
@@ -1147,7 +1293,7 @@ USB calls, QR capture and native file paths stay in the desktop.
 - `ui.wallets.broadcast` requires the reviewed proposal, complete `previous`
   PSBT, matching `txid`, `confirmation` and explicit `confirm: "SEND"`.
   The desktop supplies that token only after the user completes the
-  confirmation slider for the current review. For RBF and CPFP the
+  confirmation slider for the current review. For RBF, cancellation and CPFP the
   daemon also checks the original transaction and its mempool status
   and, when applicable, the tracked output on that Electrum session.
   Recheck failure stops submission. Never retry a lost response automatically.

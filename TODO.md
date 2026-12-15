@@ -8,16 +8,23 @@ lasting contract in its owning reference. Git history retains prior checkpoints.
 
 ## Kassiber Pro
 
-- [ ] Add a local contact book for Bitcoin payments. Let users search by
-  name and choose a network-specific address for a single recipient or
-  a batch row. Support multiple addresses per contact, flag changed or
-  previously used addresses and reject network mismatches. Show the full
-  address alongside the name at review. Test that editing a contact leaves
-  existing drafts and signed transactions unchanged.
-- [ ] Extend the single saved [Pro draft](docs/reference/kassiber-pro.md)
-  with atomic input and change reservations. Test competing proposals,
-  restart, cancellation, reorgs and externally spent inputs before enabling
-  multiple outstanding drafts.
+- [ ] Deferred — revisit a payment address book, recipient templates and
+  reminders only after defining address rotation and identity verification.
+- [ ] Exercise simultaneous proposals across a real reorg and hardware
+  signing interruption. Verify recovery with competing external spends.
+- [ ] Deferred — revisit Miniscript spending paths, Taproot multisig and
+  MuSig2 when stable library and hardware workflows are available.
+- [ ] Verify signing queue exchange between two physical devices with
+  complementary partial signatures, differing local observations and an
+  interrupted transfer. Exercise LAN, direct Internet and both relay modes.
+- [ ] Verify LAN PSBT and encrypted book-set transfers on two physical devices including
+  macOS local network permission, camera scan, disconnect and book switch.
+  Verify new-device setup across separate networks using automatic Iroh
+  connectivity, a direct public UDP socket and a dedicated HTTPS relay.
+  Test selective updates and interrupted transfers on multi-GiB projects.
+  Evaluate per-book selection, two-way conflict handling, shared approvals
+  and revocation before considering durable pairings. Keep file and QR
+  exchange independent and offline by default.
 - [ ] Verify cross-wallet files, PSBT v2, BSMS, animated BBQr, BC-UR and USB exchange with physical single-sig and multisig
   devices on test funds. Check at least two account indices from each
   device and match the receive and change paths after grouping and

@@ -2,15 +2,24 @@
 
 Pro is an **experimental Bitcoin wallet for external signers**. It can submit
 a real mainnet payment. Use a disposable test book and test funds while
-physical device and firmware testing is outstanding. The default build stays
-watch-only. Neither build has a software spending key store.
+physical device and firmware testing is outstanding. Spending keys stay on external signers.
+
+## Enable Pro
+
+One desktop app starts in watch-only mode. Open **Settings → Experimental** and
+turn on **Kassiber Pro**. The full wordmark changes to **KASSIBER PRO**.
+The collapsed sidebar shows the same **K** in both modes.
+The setting applies immediately to every book on this device. It does not
+connect to a peer, start a sync, access a signer or submit a transaction.
+
+Finish or close the current wallet action before switching back. Save any
+proposal you want to keep. Switching off hides payment actions and the queue.
+Re-enable Pro to resume saved proposals in the same book. Wallets, public
+account setup and signature history remain available in watch-only mode.
 
 ## Run locally
 
 Follow the [desktop prerequisites](../../crates/kassiber-desktop/README.md#run-it).
-Pass `--pro` first. The launcher builds the paired debug binaries in `target/pro`.
-The full wordmark reads **KASSIBER PRO** beside the **ALPHA** banner. There is no edition switch
-in the standard app.
 
 ### Try the offline demos
 
@@ -20,10 +29,10 @@ internet access for the pinned Rust toolchain, crates and Rune. Neither demo
 needs a node, a device or a download of the repository's test data.
 
 ```bash
-bash crates/kassiber-desktop/scripts/run.sh --pro --demo-signet --lang de
+bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 ```
 
-This opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
+Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
 to see its verified witness, transaction graph and RBF and CPFP options. Use
 **All wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
@@ -33,7 +42,7 @@ cannot sign a new transaction with those keys in Kassiber. Never fund these
 addresses or use this configuration for a real wallet.
 
 ```bash
-bash crates/kassiber-desktop/scripts/run.sh --pro --demo --lang de
+bash crates/kassiber-desktop/scripts/run.sh --demo --lang de
 ```
 
 This opens **Wallets & sources** in the [bundled demo book](demo.md). Its
@@ -41,7 +50,7 @@ address-based Bitcoin wallets are useful for inspecting a long history.
 Use the Signet demo above to create a transaction.
 
 Both commands start with a fresh private directory under `/tmp` and isolated
-preferences. They set `KASSIBER_NO_EGRESS=1` for the running app and daemon.
+preferences, including a fresh watch-only default. They set `KASSIBER_NO_EGRESS=1` for the running app and daemon.
 Each run prints its directory in the terminal. The directory can be removed
 after closing the app. Use `--lang en` for English.
 
@@ -50,7 +59,7 @@ after closing the app. Use `--lang en` for English.
 To inspect a disposable book offline, run the following from the repository root.
 
 ```bash
-KASSIBER_NO_EGRESS=1 crates/kassiber-desktop/scripts/run.sh --pro --data-root /path/to/copy/data
+KASSIBER_NO_EGRESS=1 crates/kassiber-desktop/scripts/run.sh --data-root /path/to/copy/data
 ```
 
 The example blocks sync and broadcast. USB and local file actions work
@@ -60,9 +69,10 @@ There is no hosted signing service, device bridge, Python or Java runtime.
 
 ## Add a wallet
 
-Public setup and configuration exchange work in **both desktop editions**.
-The regular build remains watch-only. Selecting a source does not open USB,
-start a camera or sync. The category menu sits next to search.
+Public setup and configuration exchange work in **both modes**. Selecting a source does not open USB,
+start a camera or sync. In wide windows, pick a category on the left, search the
+source list in the middle and choose the import method on the right.
+In narrow windows the category menu sits next to search.
 
 1. Open a book bound to a Bitcoin network. Select **Wallets & sources → Add wallet**.
    In **Add connection**, select a hardware wallet under **Wallets**, then
@@ -192,7 +202,7 @@ participate through compatible public exports and binary PSBT files.
 
 ## Group accounts under a wallet
 
-In either edition, open a Bitcoin account and choose **… → Group accounts**.
+In either mode, open a Bitcoin account and choose **… → Group accounts**.
 Name the wallet and select the other accounts that belong under it. A group
 can contain 2 to 256 active accounts in the same book and Bitcoin network.
 Kassiber never assumes two accounts belong together from a name, device or
@@ -207,7 +217,8 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- To switch accounts, select the current account name. Choose
+- To switch accounts, expand the wallet in the sidebar and select an account.
+  Select **All accounts** inside the group for its combined overview. Choose
   **Manage accounts** to change membership, rename the wallet or dissolve
   the group. Dissolving keeps every underlying account and its history.
 - Choose **Add account** to read another public account. When the selected
@@ -224,9 +235,25 @@ receive, spend or inspect its signatures.
 
 ## Wallet details
 
-In both editions, opening an on-chain wallet replaces the main sidebar
-with wallet navigation. Select the wallet name to switch wallets, or
-**All wallets** to return to the full list of wallets and sources.
+In both modes, **Wallets & sources** sits beside the main navigation icons.
+Expand a BTCPay store or an account group to choose a wallet. A wallet that
+receives payments from several stores appears under each one. The selected
+entry opens its own navigation and all entries share the same history.
+The count beside a store or an account group shows how many wallets or
+accounts it contains. Hover over a wallet to see its type and read-only
+status. Invoice-only methods stay in **All wallets**. Search by name, type
+or network, or choose **All wallets** for the full list, including backends.
+
+Open the circular arrows in the title bar to choose **Just this wallet**
+or **Entire book**. The latter refreshes the active book, including its
+configured exchange APIs, as does Cmd/Ctrl+R. A Lightning node with an
+existing snapshot offers **Just this node**. Opening the menu starts no
+requests. For optional Electrum updates, see
+[wallet icons and automatic updates](desktop.md#wallet-icons-and-automatic-updates).
+
+On narrow windows the sidebar folds to icons. Use the sidebar toggle to
+open the tree. The privacy modes hide the tree. On a compact on-chain
+wallet page the wallet name opens the wallet switcher.
 Select the balance to switch units. The overview shows the booked balance,
 its history from the first available observation and up to four recent
 transactions. A single balance appears as a point. Short histories use
@@ -235,13 +262,13 @@ shorter ranges and **All** available. The chart uses local book data.
 **Details** holds sync coverage and its controls. Errors, checks and
 warnings about missing history stay visible on the wallet.
 
-On supported Bitcoin descriptors, both editions show **Addresses** and
+On supported Bitcoin descriptors, both modes show **Addresses** and
 **Signers**. The overview shows the threshold and key count. The saved
 draft and transaction rows show counts without names or fingerprints.
 Open an individual transaction to see the key labels recorded at each
 local check. Open **Signers** to manage the current names and see recent
 evidence. Masking sensitive data hides these details.
-Both editions can export the public configuration. Pro adds payment actions
+Both modes can export the public configuration. Pro adds payment actions
 on eligible accounts.
 Liquid stays watch-only. Lightning and exchange connections keep their
 source-specific pages.
@@ -257,7 +284,7 @@ payment beside the history. Unmatched proposals retain their local checks.
 
 ## Receive and verify an address
 
-Both editions display Bitcoin addresses in groups of four characters from
+Both modes display Bitcoin addresses in groups of four characters from
 the start, keeping the final shorter group. Check the whole address, including
 the last group. Address copy actions, QR codes, CSV exports and PSBTs keep
 the original bytes. You can paste a continuous address or its grouped form
@@ -266,9 +293,12 @@ list, paste one per line.
 
 Choose **Receive** to see a QR code, the whole address grouped in fours,
 the network and the receive index. A common BIP84 or BIP48 origin also
-shows the full path. The QR and **Copy address** use the original address
-without spaces. BDK derives the unused address from the last local sync.
-It can repeat until a payment is seen. It is not reserved.
+shows the full path. Selecting the QR code, the address or **Copy address**
+copies the same address without spaces. BDK derives the unused address
+from the last local sync. **Next address** moves forward within the
+configured gap limit beyond the last observed deposit. This only changes
+the preview. It does not reserve addresses or extend the scan range.
+Reopening Receive can show a previously shared address.
 
 Choose **Verify address** before sharing. Check the same wallet, network
 and index on a trusted device. For a manual comparison, enter its address
@@ -293,7 +323,7 @@ outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
 
-In either edition, **Page as CSV** saves just the current page to a new unencrypted file,
+In either mode, **Page as CSV** saves just the current page to a new unencrypted file,
 with network, branch, index, address, observed and unspent output counts
 and balance in sats. Keep it private. In Pro, open a row to compare the address,
 copy it or see its QR and derivation. **Select coins** opens a payment
@@ -316,41 +346,73 @@ Select **Send** on the wallet or start with confirmed BTC outputs in
 **UTXOs**. The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
-On a wide window the amount, destinations and total are on the left.
-The right side starts with coin selection and fees. During signing it
-shows the keys, USB devices and external PSBT exchange beside the same
-transaction details. On a narrow window these sections stack, with the
-signing options first. The bottom action bar stays in view while you scroll.
+The wallet sidebar stays available while editing. Leaving the editor
+discards unsaved edits. Review and signing use the focused view.
+On wide windows the editor scrolls independently of the preview on the
+right. The preview shows the recipient total, fee, total debit and review
+action. Narrow windows put the preview below the form and keep the total
+debit and review action in the bottom bar. Editing a transaction hides its
+previous total and graph until a matching local preview is available.
+Expand **Network fee** for fee options and mempool estimates. Open
+**Coin control and options** to inspect inputs, RBF signalling and spending rules.
+During signing, wide windows show keys, USB devices and PSBT exchange
+beside the transaction details. Narrow windows show signing options first.
+The bottom action bar stays in view while you scroll.
 
 ### Create Transaction
 
 - **Recipients.** Enter a Bitcoin address and whole sats or BTC with up
   to eight decimals. Changing the unit preserves the exact value. Addresses
   appear in groups of four. Copy, QR codes, files and PSBTs use the original
-  strings. **Max** sends the selected inputs less the fee to one recipient,
-  with no change. Fixed amounts require a separate non-dust change output.
-- **Fiat.** Enter an EUR or USD amount with up to two decimals. Spot uses
-  the latest locally stored rate. **Refresh spot** requests a live rate
-  only when online and with market-rate access enabled. **Historical** uses
+  strings. Use the scan icon in the address field for a QR code.
+  The wallet icon (**My wallets**) fills the unused receive
+  address of another configured Bitcoin descriptor on the same network
+  from its local sync. Check the full destination before signing.
+  **Add recipient** creates another recipient. **Import** opens the batch importer.
+  **Max** sends manually selected inputs less the fee to one recipient.
+- By default the sender pays the fee on top of the entered amount.
+  Under **Network fee**, choose **Subtract network fee from amount**
+  to deduct it from the recipient's payout. With multiple recipients the
+  checkbox appears on each row. Selecting another row moves the deduction to
+  that row. The preview shows the net payment and total debit. An exact
+  match can have zero change. Dust change or a dust payout blocks review.
+- **Fiat.** The unit menu inside the amount field offers **sat**, **BTC**
+  and the open book’s currency if it is **EUR** or **USD**. Other books
+  offer the two Bitcoin units. Enter up to two fiat decimals. Spot uses
+  the latest locally stored rate. The amount field stays in place. Its
+  readout shows the adjusted rate and equivalent in the last selected
+  Bitcoin unit. **Refresh spot** requests a live rate
+  only when online and with market-rate access enabled. Open **Adjust rate**
+  for a premium, discount or historical quote. **Historical** uses
   a UTC date and time and the last stored sample at or before that instant.
   Compare its actual timestamp and source. No interpolation or automatic
   historical download occurs. Premium and discount adjust the price of
-  one BTC. A higher price yields fewer sats for the same invoice. **Apply**
+  one BTC. A higher price yields fewer sats for the same invoice. **Apply amount**
   rounds once to the nearest sat, with halves rounded up, and fixes the
-  amount. Later rate changes leave it untouched. The conversion note stays
+  amount. **Back** discards the pending conversion. Both actions sit under
+  the exchange rate. Reviewing the transaction
+  is a separate action. Later rate changes leave the amount untouched. The conversion note stays
   in this editor and review. The PSBT and queue use sats.
-- **Inputs.** Select confirmed coins manually across pages, up to 128 inputs
+- **Inputs.** With no preselected coins, **Largest first** asks BDK to use
+  the largest confirmed coins first. **One address** restricts the proposal to
+  the address with the highest combined candidate balance. If it cannot
+  fund the transaction, the editor never adds coins from another address.
+  This limits address linkage but provides no anonymity guarantee.
+  Both modes work within the loaded pool of up to 500 coins. Choose
+  **Manual** to select confirmed coins across pages, up to 128 inputs
   in a transaction. The editor and review show five at a time. Changing
   pages preserves the full selection. With no selection, **Largest first** or **Oldest first**
   asks BDK to suggest coins only from the displayed candidate pool of up to
   500 coins. Check and adjust the selection. Combining inputs publicly links
-  their histories. No draft reserves inputs or change.
-- **Network fee.** Use the slider or enter 1–100 sat/vB to one decimal
+  their histories. Held drafts reserve inputs and newly allocated change
+  in this account. The editor excludes reserved and locked coins.
+- **Network fee.** Expand the row to enter 1–100 sat/vB to one decimal
   place, initially 2 sat/vB. Alternatively enter a fixed total in sats.
   **Fetch fees & mempool** asks the wallet's named Electrum server for
   estimates and a fee histogram. Select a target to apply its rate.
+  Expand **Mempool** to inspect the available block estimates.
   Kassiber checks the exact fee locally. For a batch above 10,000 sats,
-  slide to review the displayed amount. The absolute limits are 10,000
+  use the review button showing the exact fee. The absolute limits are 10,000
   sats for one recipient or a CPFP child and 10,000,000 sats for a batch.
   The fee must also stay within 10% of the amount sent and 100 sat/vB
   using the conservative signed size. A device may have stricter rules.
@@ -358,8 +420,10 @@ signing options first. The bottom action bar stays in view while you scroll.
   is on by default. Turning it off cannot guarantee that an unconfirmed
   transaction will never be replaced.
 - **Preview.** With valid fields and selected inputs, BDK calculates the
-  transaction locally. Expand **Transaction graph** beneath the total to
-  inspect the same graph as in transaction detail. Selecting an individual
+  transaction locally. Expand **Transaction graph** below the total to see
+  inputs, change and the same flow as in transaction detail. The graph
+  opens automatically at review for ordinary sends.
+  Selecting an individual
   input reveals its page. No graph lookup runs. Large sides are grouped
   visually, keeping change and fee separate. Each recipient and input
   remains inspectable.
@@ -393,12 +457,51 @@ original transaction ID, the new fee and the additional cost.
   child. A fixed amount sets the child's own fee. The original transaction
   is unchanged. The child has its own signatures and transaction ID.
 
-Both use **Review Transaction**, PSBT export, external signing and the
+- **Attempt cancellation** builds a higher-fee replacement that returns
+  the value to a new internal address, less the fee. It requires a fresh
+  quorum. The original can still confirm first.
+
+All three use **Review Transaction**, PSBT export, external signing and the
 separate broadcast slider. A competing saved proposal must be resolved
 first. An unknown fee, an unconfirmed ancestor, an existing descendant
 or an ambiguous change output can make an action unavailable. Sync and
 check the original again if it was confirmed, replaced or spent elsewhere.
-Neither method guarantees relay or confirmation.
+Relay and confirmation are never guaranteed.
+
+### Recipients and spending rules
+
+Open **Choose recipient** in a recipient row to scan an address or choose
+another local wallet on the same network. Paste or scan a Bitcoin URI to review its
+address, optional amount, label and message. Only **Apply** fills the row.
+Kassiber rejects unsupported required parameters, ambiguous amounts and
+network mismatches. It never follows links from an invoice.
+
+Check the full destination independently. Labels from invoices and batch
+files apply to the current transaction and do not verify a recipient.
+
+In **UTXOs**, select coins to lock them, assign a colored collection or
+consolidate multiple coins into a new self-transfer proposal. A collection
+can automatically lock every member, including future change assigned to
+it during review. A blank collection name targets untagged coins.
+Use **Block height and spending limit** to set a per-transaction debit limit including the
+fee. A recipient restriction enabled in an earlier preview stays in force
+until you select **Remove previous recipient restriction** and save.
+The core rechecks these settings on each rebuild. Anyone who can edit this book can
+also change these preferences. Other coordinators cannot see or enforce them.
+
+The optional transaction block height in this section sets Bitcoin
+`nLockTime`. Height H allows confirmation from block H+1. A blank field
+leaves the choice to BDK. A future transaction can be signed and exported.
+Keep the signed PSBT, sync once the chain reaches H, then open the PSBT
+again. Submission requires an explicit confirmation. This setting neither
+locks a coin against other transactions nor creates a spending policy.
+
+**Check privacy locally** estimates input links, matches against known
+receive addresses and missing history from the local book. It marks
+recipient scripts already seen in this account's other transactions.
+Absence of a match cannot establish an address is new. Review also
+accepts a private note and a collection for change. Notes follow the
+transaction ID. A replacement has a new ID.
 
 ### Batch transactions
 
@@ -419,7 +522,8 @@ and paging leave every recipient in the transaction in source order.
 For three or more recipients the review and signing pages show the total
 including fees, change, inputs and last sync above the list.
 CSV export includes the entire list, with
-amounts in sats. Labels are local to the editor and CSV.
+entered amounts in sats before any deduction. CSV does not store fee settings.
+Labels are local to the editor and CSV.
 
 The editor accepts up to 3,225 recipients. Script sizes, input count,
 the 400,000 weight-unit standard transaction limit and the 128 KiB PSBT
@@ -440,7 +544,7 @@ and QR formats may have lower limits. Split the list if needed.
    QR or clipboard. A key counts only after verification on every input.
    Check all outputs independently on the signer.
 3. Save partial signatures with **Hold for later**. Editing or discarding
-   unsaved signatures requires a separate slider confirmation. Exported
+   unsaved signatures requires a separate confirmation button. Exported
    copies stay valid.
 4. **Broadcast Transaction** shows the final transaction ID and server.
    Drag the confirmation handle to the right end and release, or use the
@@ -451,17 +555,39 @@ and QR formats may have lower limits. Split the list if needed.
 
 ## Waiting for signatures
 
+Open the bell for saved proposals across the active book. Choose an entry
+to select its revision in the wallet, then **Resume** to review it.
+The bell shows approval counts and local conflict warnings. Signer names
+stay in the wallet's signer and transaction views. When another transaction
+spends a reserved input, the proposal stays available for inspection and
+removal. An RBF proposal can still reference its own original spend.
+
+While the editor is open the desktop defers automatic refresh work and
+keeps pending display updates until the editor closes. A live subscription
+can still receive hints. Signing and broadcasting still require current
+inputs. Use **Hold for later** before leaving the wallet or locking.
+
+After server acknowledgement the desktop tracks up to 32 recent submissions
+in memory for the current book session. A subsequent sync can show an
+unconfirmed observation or report confirmation. A reorganization can
+return an entry to pending. The bell does no polling of external services.
+
 Select **Hold for later** at review or after importing partial signatures.
 The wallet shows the saved amount, destination and signature count. For
 acceleration it shows the original transaction ID and additional cost.
 Choose **Resume** to rebuild the payment and recheck all saved signatures.
 This returns to review. It never prompts a device or broadcasts automatically.
-Share the PSBT by file, clipboard or animated QR. There is no network transport between
-signers. Choose **Hold for later** again to save new partial signatures.
+Share the PSBT by file, clipboard, animated QR or a [one-time local
+connection](#send-a-psbt-to-another-device). Choose **Hold for later**
+again to save new partial signatures. To exchange saved proposals for the
+active book, [sync the signing queue](#sync-the-signing-queue).
 Closing or masking can lose unsaved progress. The queue never saves a fully
 signed payment. Protect [book backups](privacy-and-security.md) like PSBTs.
 
-One pending payment blocks other drafts in that wallet. A sync, a change
+An account can hold up to 64 disjoint proposals, subject to the change
+discovery window. Each reserves its inputs and fresh internal address.
+Removing another draft leaves the original change address pinned. Older
+entries without reservation metadata remain exclusive. A sync, a change
 to book inputs or a signer rename can invalidate the saved review. Check
 any shared copies before choosing **Remove from queue** and reviewing a
 new payment. Removing a proposal cannot revoke exported copies or erase
@@ -471,22 +597,293 @@ match without changing the saved approvals. A transaction ID alone does
 not identify the witness. Check the transaction before removing the draft.
 
 There are no input or change reservations across wallets or external tools.
-Avoid competing transactions. Taproot spending and Liquid PSET signing
-are unsupported.
+Avoid competing transactions. Pro accepts imported key-only Taproot
+descriptors with matching public branches for external PSBT signing.
+USB operations for these accounts, Taproot script paths, MuSig2,
+general Miniscript spending and Liquid PSET signing remain unavailable.
+
+## Transfer a book set
+
+Use **Settings → Experimental → Device sync** on the sender. This works
+in watch-only mode. Opening **Sync & devices** makes no network requests.
+Each transfer is manual and goes in one direction. Use it only with trusted
+devices. Agree which device holds the version to keep before updating.
+
+### Set up another device
+
+1. On the first device open **Sync & devices → Invite device**. The encrypted
+   database must contain exactly one set. All books in it travel together,
+   including public wallet configurations, transactions, PSBTs, notes,
+   document references and version history. Under **Additional data** choose
+   whether to include attachment files, cached market prices, transaction
+   graph data and blockchain scan state. All four start selected. Recorded
+   prices remain part of the book. Configure backends and AI providers
+   separately on each device.
+2. Select a route below and choose **Create invitation**. Keep the QR and
+   invitation private. They expire after five minutes.
+3. On the new device choose **Connect a device** in Welcome. Scan or paste
+   the invitation and review the route. **Connect** enables experimental
+   device sync locally and initiates the connection. No account is needed.
+4. Compare all three groups on a trusted channel and confirm on both devices.
+   Disconnect on any difference. Explicitly send the books on the first device.
+5. Check the set and count. Choose a new local database password with at
+   least 12 characters. An optional device name enrolls this device in the
+   version history of every incoming book. Choose a local parent folder
+   within ten minutes. Kassiber creates a fresh project subfolder and opens
+   the normal encrypted book picker. Unlock it with the new password.
+
+The original database password stays on the first device. Existing books
+remain untouched. Repeating Welcome setup creates another independent copy.
+
+### Update an existing copy
+
+1. On the device with the desired version choose **Invite device** again.
+   Select the data and connection route. Create a fresh invitation.
+2. On the other device unlock the corresponding encrypted project and
+   choose **Sync & devices → Start sync**. Both the database instance and
+   book set must match. Connect, compare the code, confirm on both devices
+   and choose **Send books** on the source.
+3. Check how much data was transferred and reused. Choose **Review update**.
+   Compare the histories and check for local work, including pending PSBTs
+   and attachments. Only some types of changes appear in the history.
+4. **Applying replaces the entire set.** Cancel to keep working on the
+   local copy. To proceed, acknowledge any local history warning and
+   confirm with `RESTORE`. The previous local state goes to recovery.
+   Kassiber keeps the local database password, backend and AI settings,
+   chats and local device keys. Excluding attachments keeps local files.
+   Excluded caches and scan state will need rebuilding. There is no
+   automatic merge, background access or permanent pairing.
+
+Kassiber compares blocks over the encrypted connection and requests only
+missing content. A change can affect several blocks. Both devices still
+read local data and need temporary disk space for encrypted block storage.
+Allow additional space for the staged copy and recovery. Setup and updates
+allow up to 8 GiB of encoded data, 65,536 blocks of at most 256 KiB and
+128 MiB per field, with additional row and file-count limits. A transfer
+can run for up to two hours from session start. Keep both views open.
+
+After an interrupted transfer choose **New invitation** on the receiver.
+Reinvite within ten minutes from the unchanged source with the same data
+selection and confirm the new code on both devices. The receiver can reuse
+verified blocks in the current session. A changed snapshot requires a fresh
+start. Closing the view or restarting discards the partial transfer.
+
+### Connection options for books
+
+- **Local network** is the default. Both peers need the same private IPv4
+  subnet and UDP connectivity. No external service participates.
+- **Internet · automatic** uses n0's public Iroh relays to connect and can
+  switch to a direct path. Iroh [advises against public relays for confidential
+  data](https://docs.iroh.computer/iroh-services/relays/public#privacy-and-security).
+  Prefer LAN, a direct connection or a relay you control for sensitive books.
+- **Internet · direct only** needs a public IPv4 address and reachable UDP
+  port from 1024 through 65535 on the sender. Enter them as `IPv4:port`.
+  Forward the same port if needed. No discovery, relay or automatic mapping.
+- **Custom relay** requires a working Iroh relay with trusted HTTPS.
+  Enter the same HTTPS origin on both devices. The operator controls the
+  service and sees connection metadata. No public relay fallback.
+
+### What a relay can see
+
+The [Iroh privacy guide](https://docs.iroh.computer/concepts/security-privacy#what-can-a-relay-see)
+describes what both public and custom relay operators can observe. They can
+associate IP addresses and temporary endpoint IDs, see which endpoints
+exchange traffic, and measure when and how many bytes they forward. Kassiber
+creates a fresh endpoint key for each session. IP addresses and timing can
+still link separate sessions. A relay cannot read book names, wallet data,
+device nicknames or attachments inside the end-to-end encrypted transfer.
+
+After a direct connection succeeds, the relay no longer sees traffic on that
+path. It cannot reliably determine the total transfer size or duration.
+Direct peers can see each other's IP addresses. The documentation link in
+Kassiber opens in the system browser only when clicked.
+
+### Transfer a backup to an existing installation
+
+Enable device sync on the receiver too. This full backup can include
+credentials stored in the database. Only send it to a device you control.
+Both devices need an open book and exactly one book set in the active
+database. The sender needs an encrypted database. The copy contains the
+database, including wallet and proposal data, and the entire attachments
+directory. It excludes the separate backend and settings files. The
+encrypted archive must fit in 64 MiB. For larger transfers use a backup file.
+
+1. Choose **Sync & devices → Prepare**. Check the set and book count.
+   Enter a separate backup password twice. Choose a connection route
+   and select **Create invitation**. This prepares the snapshot and opens
+   a five-minute session. Keep the invitation private.
+2. On the other device choose **Enter invitation**. Paste the invitation
+   and select **Connect**. Compare the three groups of characters in
+   person and confirm on both devices. Disconnect if any character differs.
+3. Choose **Send backup** on the sender. The connection closes after
+   transfer. There is no account, permanent device access or background sync.
+4. Choose **Save and preview** and a new `.kassiber` file outside the active
+   container. Enter the backup password and the sender's database password
+   to preview the copy. Neither password travels with the invitation.
+
+**Restoring replaces the whole target database and attachments.** Existing
+backend and settings files move into the recovery copy. Check the source
+and destination in the preview before confirming with `RESTORE`. Cancel to
+keep the saved archive without applying it.
+
+### Find a completed transfer
+
+During code comparison you can give the other device a local name for
+this transfer. **Sync & devices** shows the last three transfers for
+the open book session. Expand the list to see earlier ones. With developer
+tools enabled, **Open activity** shows the same transfers alongside
+saved book edits. Choose **Device transfers** to see just the session's
+transfers. Edit filters and Undo apply only to saved edits.
+
+A receipt records a send, receive or two-way queue exchange. Saving and restoring a book, checking
+a PSBT and signing a transaction are separate actions. The name is your
+own label and cannot identify who edited the book or signed a transaction.
+
+### Follow changes across devices
+
+Open **Settings → Sync & devices → Book versions** for the selected book.
+Enter a device name you are comfortable sharing with everyone who receives
+the book. Enabling history starts with this device registration. Earlier
+edits stay in Activity without a retroactive device attribution. Repeat on
+each device after receiving the book. Renaming a device affects future
+entries. The history continues locally when device sync is switched off.
+
+Choose **Devices** to search the latest registered name or key fingerprint
+and open that key's history, including entries under older names. These are
+historical registrations. They convey no access or online status. Filter
+by UTC year to find older changes. Both lists show 25 items per page.
+The list groups changes by local day and preserves their recorded order
+even when device clocks differ. Expand a change and choose **Device
+signature verified** to see its key fingerprint and SHA-256 digest.
+The history records transaction metadata edits and reversals, wallet connection
+changes such as adding a BTCPay store, and supported file imports and their
+rollbacks. An imported exchange CSV produces one entry for the batch.
+Automatic BTCPay, exchange and chain observations produce no authored
+versions. A device name identifies the key used to record a change.
+It cannot establish which person performed it. Changes made to a tracked
+book before this device is enrolled are marked as unattributed.
+
+- Expand an edit to open the transaction history. With developer tools
+  enabled, **Activity → Book versions** also shows the edit and its source
+  inline. Undo records a new change. If a selected field has since changed,
+  review the latest edit first.
+- For an import with remaining rows, review the rollback plan and confirm
+  deletion separately. A rollback can remove related records. Entries
+  remain in the history after the underlying data is gone, without a
+  link to deleted details. Connections have no direct undo here.
+- Book transfer and backup restore carry these versions with the book.
+  The desktop preview compares common history and versions unique to
+  each copy. Local-only versions or an unverifiable local history require
+  separate acknowledgement before replacement. The previous database
+  is saved for recovery. Diverging copies are never merged automatically.
+
+These versions cover selected actions. Identical histories can still have
+different balances, sync results or other book data. Individual versions
+are not restorable snapshots. See [key handling and limitations](privacy-and-security.md#book-history-keys).
+
+## Sync the signing queue
+
+Enable **Pro** and **Share transactions** under **Settings → Experimental**
+on both devices. Open the same book on each. A [setup copy](#set-up-another-device)
+preserves its identity. Two separately created books with matching names
+or descriptors cannot exchange queues. Both copies need the wallet and
+current local Bitcoin observations. Device sync is a separate permission.
+
+1. Choose **Settings → Sync & devices → Signing queue**. With pending drafts
+   you can also use the two arrows in the notification bell. One side can
+   start with an empty queue.
+2. On one device choose **Prepare**, select the local network, automatic
+   route, direct Internet or your own relay and create an invitation.
+   On the other choose **Enter invitation**, scan or paste it, check the
+   route and connect. Compare all three groups of the code over a trusted
+   channel and confirm on each screen. Disconnect if any character differs.
+3. Review the outgoing list on each device. **Exchange** releases all
+   listed drafts for this book, including amounts, addresses, input
+   details and any partial signatures. Both devices must release their
+   lists. The invitation and session expire after five minutes.
+4. Review the incoming list. Each device chooses **Apply changes**
+   independently. This adds new drafts and verified approvals locally.
+   The activity receipt records the exchange even if you decline to save.
+   An invalid, stale, already observed or conflicting entry is skipped.
+   No existing draft is deleted. A draft removed on one device can
+   reappear in a later preview if the other still has a copy.
+5. Open a draft from the bell and choose **Resume**. When the combined
+   signatures reach the threshold, the additional partial stays in memory
+   for the open book only. Choose **Check signatures** after reviewing the
+   transaction. Export the result or explicitly confirm broadcast before
+   locking or quitting, or repeat the exchange later. The stored partial
+   on each device stays intact.
+
+This is a manual two-way exchange. Unlocking a book, updating wallet
+observations and opening the bell never contact another device.
+Each exchange accepts up to 256 queue entries and 16 MiB per side.
+Each encoded entry is limited to 1 MiB and each partial PSBT to 128 KiB.
+For an individual proposal, use the separate transfer below.
+
+## Send a PSBT to another device
+
+Enable **Settings → Experimental → Share transactions** on both devices.
+File and QR exchange work with this switch off. Device sync is independent.
+
+
+Both people need Kassiber Pro with the corresponding Bitcoin wallet already
+set up. Use two devices on the same private IPv4 subnet. Each side chooses
+its own local book. The session covers one PSBT in that book and wallet.
+Other books in the set, queue entries, signer names and history stay local.
+No account, device directory or persistent pairing is required.
+
+The local connection requires hybrid key exchange (X25519 and ML-KEM-768).
+Comparing the code verifies the connection. Only signatures from keys in
+the wallet's signing policy count toward the threshold.
+
+1. On the sending device, review the transaction. Choose **Request signature**
+   in the signing step or **Export PSBT → Invite device** and create an
+   invitation on the local IP address you want to use.
+   The invitation expires after five minutes. Share it privately.
+2. On the second device, select the matching wallet. Choose **Create
+   transaction → Open PSBT → Receive from device**. For a returning signature,
+   choose **Receive from device** on the existing signing page instead.
+   Scan the invitation or paste it. Check the local destination and choose
+   **Connect**. Scanning the invitation alone makes no connection.
+3. Compare all three groups on both screens in person or over a trusted call.
+   Each side independently derives the same code from this encrypted
+   connection. If anything differs, disconnect. Confirm on both devices.
+4. Review the transaction again and choose **Send PSBT now**. Delivery
+   acknowledges receipt of bytes only. The receiver chooses **Review PSBT**
+   or **Check signatures** to run the usual wallet checks. Neither device
+   signs or broadcasts automatically.
+
+To send a partial signature back, start a new invitation in the other
+direction. To keep the progress, save the proposal locally. Switching books,
+locking or leaving the exchange ends the session. A lost connection can
+leave delivery uncertain. Check the other device before trying again.
+Offline mode, a blocked UDP port or Wi-Fi client isolation may prevent
+pairing. File and QR exchange remain available.
 
 ## Exchange with another wallet
 
+In a blank transaction choose **Open PSBT** to review another coordinator's
+proposal by file, QR, clipboard or a local Pro connection. Every input must belong to this wallet.
+Kassiber re-derives previous outputs, fee and change, and requires BDK to
+reproduce the unsigned transaction byte for byte. Supported layouts are
+a single drain output or recipients followed by fresh local change, with
+supported sequences, block-height locktime and fee limits. Mixed-wallet
+inputs, other change positions and time-based locks are rejected. Only
+verified signatures are merged. Opening a PSBT grants no broadcast authority.
+
 **Export** is available before signing, between signatures and after quorum.
+Choose **More PSBT formats** for v2, Base64 and hex files.
 Every option revalidates the transaction. Files are created at new paths only.
 
 | Format | Use |
 | --- | --- |
-| PSBT · Binary | Standard BIP174 PSBT v0 file (`.psbt`). Use this unless the receiving wallet specifies another encoding. |
+| Save PSBT file | Standard BIP174 PSBT v0 file (`.psbt`). Use this unless the receiving wallet specifies another encoding. |
 | PSBT v2 | Binary BIP370 file. Export checks a round trip back to the reviewed v0 PSBT. |
 | PSBT · Base64 | Standard padded Base64 text (`.psbt.txt`). |
 | Copy PSBT | Copy Base64 to the system clipboard. Other apps may read it. |
 | PSBT · Hex | Hex text encoding of the same PSBT (`.psbt.hex`). |
 | Animated QR | Scan the [BBQr](https://github.com/coinkite/BBQr/blob/master/BBQr.md) sequence with a compatible reader. Frames use hex encoding and PSBT type. BC-UR uses CBOR-wrapped `crypto-psbt`. |
+| Transaction record · PDF | A review copy with destinations, amounts, fee, network and transaction ID. It provides no evidence of submission or confirmation. |
 | Signed transaction · Hex | After quorum only. The finalized transaction including witnesses (`transaction.hex`) can be broadcast by another wallet or node. |
 
 **Load signed PSBT** recognizes binary, Base64 and hex files with a decoded
@@ -501,8 +898,8 @@ signatures can broadcast it.
 
 ## Signers and history
 
-In either edition, open **Signature history** on a Bitcoin descriptor
-wallet with matching native SegWit P2WPKH or P2WSH sortedmulti branches. Choose
+In either mode, open **Signature history** on a Bitcoin descriptor
+wallet with matching P2WPKH, P2WSH sortedmulti or key-only Taproot branches. Choose
 **Signers → Edit** beside a fingerprint to name a key, rename it or clear its label.
 Names must be distinct when present, with a maximum of 40 characters. A
 rename invalidates the open payment review. Earlier entries retain the names
@@ -521,7 +918,7 @@ of local observations.
 
 These are two checks of one transaction. If a team exchanged every PSBT
 elsewhere, the second check can stand on its own. Opening the detail reads
-saved records only. In either edition, verification uses local BDK data
+saved records only. In either mode, verification uses local BDK data
 and requires a current sync, all previous outputs in this account, complete
 witnesses and the same valid signing quorum on every input. An incoming
 payment, mixed-wallet transaction or missing witness cannot establish that
@@ -571,9 +968,9 @@ before opening the same book with an older release.
 
 ## Verification and trust
 
-Both builds pin `bdk_wallet` to **4.0.0-alpha.0**. This prerelease keeps
+Both modes use `bdk_wallet` to **4.0.0-alpha.0**. This prerelease keeps
 public descriptors in the wallet and removes the built-in signer. The
-standard build uses BDK for observation, local address inspection and
+watch-only mode uses BDK for observation, local address inspection and
 checking the signatures of observed spends. Pro uses the same wallet
 state for PSBT construction. Kassiber checks previous outputs, sighash
 types and signatures independently. Recheck these boundaries and existing
@@ -586,8 +983,9 @@ state, scripts and exact values. BDK builds the transaction using the selected
 coins. A digest covers the PSBT, review, profile, instance, journal version,
 observer epoch and tip. Every round reproduces that proposal.
 
-The core imports only verified ECDSA SIGHASH_ALL signatures for the expected
-keys. Every input needs the same signing quorum. rust-bitcoin computes
+The core checks ECDSA SIGHASH_ALL for native SegWit v0 and Schnorr
+SIGHASH_DEFAULT for key-only Taproot. The latter requires a single
+64-byte key-path signature per input and rejects annexes or script paths. Every input needs the same signing quorum. rust-bitcoin computes
 sighashes and Miniscript finalizes and checks the transaction. Signatures
 prove authorization by keys. A file cannot prove that a particular physical
 device produced them. Confirmation binds the signed bytes and resolved

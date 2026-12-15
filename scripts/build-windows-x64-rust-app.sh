@@ -85,7 +85,7 @@ run "$ROOT/scripts/package-cli-archive.sh" --binary "$binary" \
 
 # The Rune desktop (without agent tooling) around this exact binary: the
 # installers stage it as the sidecar and as the PATH copy (bin/kassiber.exe).
-run bash -c 'cd crates/kassiber-desktop && cargo build --release --locked --no-default-features'
+run bash -c 'cd crates/kassiber-desktop && cargo build --release --locked --no-default-features --features pro'
 run "$ROOT/crates/kassiber-desktop/packaging/windows/build-installers.sh" \
   --rune-bin "${CARGO_TARGET_DIR:-$ROOT/crates/kassiber-desktop/target}/release/kassiber-desktop.exe" \
   --kassiber-bin "$binary" --build-info "$work/BUILD_INFO.json" \

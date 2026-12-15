@@ -66,15 +66,22 @@ Machine mode returns structured JSON and requests interaction instead of prompti
 ## Privacy
 
 Accounting state is stored locally. Wallet sync, release checks, and remote AI
-can contact external services when authorized. Standard Kassiber is watch-only.
-Both editions can [import public accounts](docs/reference/kassiber-pro.md#add-a-wallet)
+can contact external services when authorized. Kassiber starts in watch-only mode.
+You can [import public accounts](docs/reference/kassiber-pro.md#add-a-wallet)
 from hardware wallets, name keys and [verify who signed a Bitcoin transaction](docs/reference/kassiber-pro.md#signers-and-history)
 using local observations. A name labels a key and cannot establish the operator's identity.
-The experimental [Pro desktop](docs/reference/kassiber-pro.md) supports
-external Bitcoin signers and explicit broadcast. Spending keys stay outside
-both builds. [Try Pro offline](docs/reference/kassiber-pro.md#try-the-offline-demos)
-with synthetic transactions and public test keys. To use a book on another device, move an
-encrypted backup archive; a file-sync tool can carry the archive, but never
+Enable [Kassiber Pro](docs/reference/kassiber-pro.md) under **Settings → Experimental**
+to use external Bitcoin signers and explicit broadcast. This experimental
+setting applies to all books on this device. Spending keys stay outside Kassiber. [Try Pro offline](docs/reference/kassiber-pro.md#try-the-offline-demos)
+with synthetic transactions and public test keys. For a container with one book set, enable
+[Device sync](docs/reference/kassiber-pro.md#transfer-a-book-set) to send a
+manual encrypted copy over the local network or an explicitly selected
+Internet route, even in watch-only mode. On a new device, choose **Connect a
+device** on the welcome screen to create an independent copy. Choose which
+attachments and caches to include by category. For later transfers, **Start
+sync** requests missing blocks and previews a whole-set replacement.
+Changes made on different devices require manual reconciliation.
+You can also move an encrypted backup archive manually. A file-sync tool can carry the archive, but never
 file-sync a live project directory while it is open.
 
 Optional SQLCipher encryption protects the project database. Attachments,

@@ -980,14 +980,30 @@ Network partitions bind the selected rows into the plan digest and copy
 only memberships for selected accounts. A remaining single account can
 still be ungrouped. Existing books without this group retain their layout.
 
+The optional `book_revisions` group creates the per-profile revision
+table and device lookup index on explicit enrollment. Reading history does
+not change the schema. Enrollment has no accounting or journal effect.
+An append commits with its corresponding mutation. The first entry in
+each enrolled book starts a new chain, without a backfill. Full backups
+carry these rows. Network partitions omit them. Ordinary data reset keeps
+the history while wiping a book removes its rows. Older builds unaware
+of the group refuse the database. See [book versions](kassiber-pro.md#follow-changes-across-devices).
+
+The companion `book_revision_lookup` group adds three indexes for
+device, UTC year and combined history filters on the next revision write.
+Existing histories remain readable without these indexes. A partial or
+modified group fails admission. Device copies rebuild known schema variants
+from local definitions and check the schema digest and foreign keys before
+preview. The transfer never supplies executable schema statements.
+
 The `bitcoin_signers` group adds `bitcoin_signer_events` and its wallet
 index on the first saved name or [verified signature](kassiber-pro.md#signers-and-history)
-in either edition. The companion `bitcoin_signer_lookup` group contains
+in either mode. The companion `bitcoin_signer_lookup` group contains
 two indexes for transaction ID and current-name lookups. A book with the
 original signer schema alone is admitted and adds both indexes on its
 next signer write. A partial or drifted index group fails admission.
 Review, unsigned export and listing an unnamed wallet leave the layout
-unchanged. Both current builds admit the group. Older Rust builds refuse
+unchanged. Both modes admit the group. Older Rust builds refuse
 books containing it. These append-only records have no journal, custody,
 ownership or report effect and do not advance the journal input version.
 Reset book data keeps the history. Wiping the book or deleting its wallet
@@ -995,11 +1011,22 @@ removes the records. Network partition exports bind the selected wallets'
 records into the plan digest and include only those records.
 
 The optional `bitcoin_proposals` table is created on the first explicit
-**Hold for later**. Both current builds accept it. Older builds may refuse
+**Hold for later**. Both modes accept it. Older builds may refuse
 the book. It holds a single reviewed proposal, revision, progress summary
 and optional partial PSBT per wallet. A normal reset keeps the row but can
 invalidate its review. Wiping the book or deleting the wallet removes it.
 Network partition exports omit pending payments. Full backups include them.
+
+The optional `bitcoin_workspace` group adds `bitcoin_pending` for additional
+reviewed proposals and `bitcoin_workspace_events` for wallet-local locks,
+collections, spending rules and transaction notes. It is
+created atomically on the first additional save or explicit metadata edit.
+Reservations live in proposal progress. Entries without them retain the
+old exclusive behavior. Metadata revisions retain earlier values, including
+legacy recipient records. They do not advance journal inputs or grant ownership.
+Both modes admit the schema. Older builds may refuse it. A normal reset
+preserves these rows. Deleting their wallet or wiping the book removes them.
+Full backups include these tables. Network partitions omit their contents.
 
 ## Testnet4 network bindings
 
