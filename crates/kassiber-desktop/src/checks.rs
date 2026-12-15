@@ -556,5 +556,3 @@ fn tree_size(node: &Value) -> (usize, usize) {
     }
     size
 }
-
-mod performance;

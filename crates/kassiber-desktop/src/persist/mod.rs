@@ -600,13 +600,6 @@ pub fn on_quit(app: &mut App, _: &mut Tx) {
     crate::osleaks::on_quit();
 }
 
-#[cfg(test)]
-pub(crate) fn test_store(path: PathBuf) -> Store {
-    let mut s = Store::default();
-    s.path = Some(path);
-    s
-}
-
 impl Drop for Store {
     /// A run that ends without a close or quit (a headless script) still keeps its last
     /// settled change, retrying a failed background save once synchronously.

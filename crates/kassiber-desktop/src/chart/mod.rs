@@ -906,15 +906,6 @@ fn daily_and_intraday_share_history_but_anchor_markers_to_their_own_balances() {
     assert_eq!(again.markers[0].ev.as_ref().unwrap().marker_bal, 2.);
 }
 
-#[cfg(test)]
-pub(crate) fn pan_sample(ui: &mut ChartUi, offset: usize) {
-    let lo = (19_500 + offset) as f64 * data::DAY_MS;
-    ui.brush[0] = Some(Win {
-        lo,
-        hi: lo + 365.0 * data::DAY_MS,
-    });
-}
-
 #[test]
 fn changing_range_updates_the_window_and_preserves_intraday_stops_only_in_thirty_days() {
     let s = Snapshot::parse(&serde_json::json!({
