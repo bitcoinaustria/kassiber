@@ -378,7 +378,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     let ink = if done { tk.good.solid } else { orange(tk) };
     let pct_text = mask(pct(progress), hide_shares);
     let shown_progress = (!hide_shares).then_some(progress);
-    let pace = pace(&age::points(s), age::today(app));
+    let pace = pace(age::points(s), age::today(app));
     let left_text = if done {
         reached()
     } else {
@@ -549,7 +549,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
 pub fn open_sheet(a: &mut App) {
     let stack = a
         .snapshot()
-        .map(|s| hm::display_balance_btc(s, &hm::Extras::parse(a.read("ui.overview.snapshot"))))
+        .map(|s| hm::display_balance_btc(s, &s.extras))
         .unwrap_or(0.0);
     let sats = target(a, stack).unwrap_or_else(|| suggest(stack));
     let mut e = TextEdit::new(goal_text(sats));

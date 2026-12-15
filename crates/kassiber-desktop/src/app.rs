@@ -1578,6 +1578,7 @@ impl App {
         sh.probes.clear();
         sh.probing = false;
         sh.search = rune::TextEdit::new("");
+        sh.clear_search_cache();
     }
 
     /// A successful book switch (`ui.profiles.switch`, `ui.projects.select`): a new session, as

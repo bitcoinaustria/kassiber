@@ -949,6 +949,7 @@ static SCENES: &[crate::app::Scene] = &[
             c.missing_price_count = 2.0;
             c.basis_uncovered_msat = Some(150_000_000_000.0);
             c.earliest_incomplete_at = Some("2025-03-01T00:00:00Z".into());
+            s.invalidate_derived();
         }
         a.chart.popup = Some(chart::ChartPopup::BasisGap(chart::View::Compact, 1));
     }),

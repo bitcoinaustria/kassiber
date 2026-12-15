@@ -108,6 +108,8 @@ pub struct ShellUi {
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
     pub search: TextEdit,
+    palette: std::cell::RefCell<Option<search::Palette>>,
+    search_cache: std::cell::RefCell<search::ResultsCache>,
     pub search_sel: usize,
     /// The last `ui.transactions.resolve` answer for a txid-like query: (query, transaction).
     pub resolved: Option<(String, Value)>,
@@ -155,6 +157,8 @@ impl Default for ShellUi {
             extras_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
+            palette: Default::default(),
+            search_cache: Default::default(),
             search_sel: 0,
             resolved: None,
             resolving: None,
@@ -182,6 +186,10 @@ impl Default for ShellUi {
 impl ShellUi {
     pub fn close_popups(&mut self) {
         self.popup = None;
+    }
+
+    pub(crate) fn clear_search_cache(&mut self) {
+        self.search_cache.get_mut().clear();
     }
 
     pub fn toggle(&mut self, p: Popup) {
