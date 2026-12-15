@@ -247,6 +247,12 @@ impl Payment {
         })
     }
 
+    /// A package target is translated to an exact child fee after sizing.
+    /// Keep the ordinary recipient, dust, change and budget checks.
+    pub(super) fn set_package_fee(&mut self, fee: u64) {
+        self.fee = Fee::Absolute(Amount::from_sat(fee));
+    }
+
     /// Suggestions have no review authority. Restrict BDK to the exact pool
     /// shown by this wallet or address. Check the actual selection again below.
     pub fn create(
@@ -561,4 +567,44 @@ pub(super) fn max_vbytes(wallet: &Wallet, psbt: &Psbt) -> Result<u64> {
         wu += 1 + weight.to_wu();
     }
     Ok(bitcoin::Weight::from_wu(wu).to_vbytes_ceil())
+}
+
+// Cheap, advisory facts for a live quote. Never feed these heuristics back
+// into the payment intent, change selection or the review commitment.
+pub(super) fn privacy_hints(
+    outputs: &[bitcoin::TxOut],
+    points: &[OutPoint],
+    org: &Value,
+    mine: &Value,
+) -> Value {
+    let groups = points
+        .iter()
+        .filter_map(|op| {
+            org["coin"][op.to_string()]["tag"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut external = 0;
+    let mut round = false;
+    let mut distinctive_change = false;
+    let mut mixed = false;
+    let mut scripts = std::collections::BTreeSet::new();
+    let mut repeated = false;
+    for (i, out) in outputs.iter().enumerate() {
+        let is_round = out.value.to_sat() >= 100_000 && out.value.to_sat().is_multiple_of(100_000);
+        if mine[i] == true {
+            distinctive_change |= !is_round;
+        } else {
+            external += 1;
+            round |= is_round;
+            repeated |= !scripts.insert(&out.script_pubkey);
+        }
+        mixed |= out.script_pubkey.is_witness_program()
+            != outputs[0].script_pubkey.is_witness_program()
+            || out.script_pubkey.witness_version() != outputs[0].script_pubkey.witness_version()
+            || out.script_pubkey.len() != outputs[0].script_pubkey.len();
+    }
+    json!({"groups":groups.len()>1,"batch":external>1,"mixed":mixed && external>0,
+        "round":outputs.len()==2 && external==1 && round && distinctive_change,"repeated":repeated})
 }

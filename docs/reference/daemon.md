@@ -1310,6 +1310,14 @@ Pro operations follow.
   `verify` requires the displayed `policy` digest and a transaction ID. It
   checks the local BDK witness and records the verified key set. These
   actions make no network calls.
+- Pro-only `ui.wallets.signers` action `health` takes `wallet`, `policy`
+  and `fingerprint`. It returns a fresh nonce, message, path and USB
+  capability. Supply the nonce with `device: true` for the BIP84 public
+  display material or with a compact Base64 `signature` to verify the
+  reconstructed message against the selected account's child at `0/0`.
+  The desktop binds replies to the live request and nonce. The daemon
+  keeps no challenge state and writes no receipt. The Pro summary with
+  `include_queue` includes the policy digest as `policy_id` for reminders.
 - The same `ui.wallets.signers` method accepts `queue`, `resume` and
   `discard` with a wallet ID and the saved proposal's `revision` (null
   for initial save). `queue` rechecks the reviewed `proposal` and any
@@ -1319,7 +1327,10 @@ Pro operations follow.
   entry. Neither operation authorizes broadcast. Resume returns the exact
   saved revision. Up to 64 proposals can coexist per account with distinct
   inputs and fresh change addresses within the discovery window. Entries
-  without reservation metadata block competing proposals.
+  without reservation metadata block competing proposals. In wallet
+  views `held` maps each reserved outpoint to its proposal ID or `true`
+  when unavailable. A conflicting proposal includes the distinct valid
+  spending IDs in `conflict_txids`. The bell receives only the conflict flag.
 - `ui.wallets.signers` with `action: "organize"` accepts the wallet,
   workspace revision, kind, subjects and detail. These store coin locks
   and tags, collection rules, spending preferences and notes. A send policy
@@ -1375,14 +1386,22 @@ Pro operations follow.
   the displayed `row` and `txid` resolves the current unconfirmed Bitcoin
   observation. The response includes the original fee and size, eligible
   wallet outputs and any RBF option, without PSBT bytes or a review ID.
+  A reserved output or RBF option includes `reserved_by` with the IDs
+  of matching drafts, possibly empty for older records. Other drafts
+  remain private to the queue.
   For a new proposal add the matching outer `wallet` and one fee field.
   Inside `fee_bump`, use `method: "rbf"` with an optional single
   `additional` confirmed outpoint, `method: "cancel"` to return funds
   to a new internal destination, or `method: "cpfp"` with one eligible
-  `vout`. A rate applies to the whole package for CPFP. A fixed fee is
-  always the fee of the new transaction. BDK reconstructs the original
-  recipients or selects a fresh internal destination. Client-supplied
-  recipients, original fee, size and free-form input lists are refused.
+  `vout` for a transfer to a fresh internal destination. These methods
+  refuse client-supplied recipients.
+  For a single payment from an unconfirmed output use `method: "spend"`
+  with one eligible `vout`. Supply the outer `recipient` and either
+  `amount_sat` (optionally with `subtract_fee_from: 0`) or `send_max: true`.
+  The selected output must be the only input. For both child methods a
+  rate applies to the whole package. A fixed fee is always the fee of
+  the new transaction. All methods refuse client-supplied original fees,
+  sizes and free-form input lists.
   The review binds `acceleration`, including the original witness ID,
   fee, size, selected output, extra fee and total package cost. Signing,
   saving and submission use the same review contract as other proposals.
@@ -1420,7 +1439,10 @@ Pro operations follow.
   With `proposal`, optional `previous` and `document: "privacy"` the same
   method returns local aggregate indicators and `seen`, the zero-based
   positions of outputs matching scripts in other transactions observed
-  in this wallet. No historical transaction IDs are returned. A document language
+  in this wallet except the original being replaced. The desktop requests
+  this once on review. Live draft previews expose only inexpensive
+  `hints` about output patterns and coin collections for this check.
+  No historical transaction IDs are returned. A document language
   of `de` or `en` requests a hex PDF after the same revalidation.
 - `ui.wallets.signatures` reconstructs the `proposal`, verifies `previous`
   and incoming `signed` PSBT bytes, and returns verified signer fingerprints

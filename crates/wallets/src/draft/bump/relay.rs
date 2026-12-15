@@ -53,7 +53,7 @@ pub(in crate::draft) fn preflight(
         {
             parent.input.len()
         }
-        Some("cpfp")
+        Some("cpfp" | "spend")
             if inputs.len() == 1
                 && tracked == Some(inputs[0].previous_output.vout)
                 && inputs[0].previous_output.txid == parent.compute_txid() =>

@@ -821,3 +821,61 @@ fn signed_bsms_roundtrip_and_first_address_binding() {
     ))
     .is_err());
 }
+
+#[test]
+fn signer_test_is_fresh_bound_to_one_key_and_read_only() {
+    use bitcoin::{
+        base64::{engine::general_purpose::STANDARD, Engine},
+        hashes::Hash,
+    };
+    for multi in [true, false] {
+        let (master, key) = simulated(42, multi);
+        let (_, other) = simulated(43, multi);
+        let signers = if multi {
+            json!([key, other])
+        } else {
+            json!([key])
+        };
+        let (tmp, _) = book(false);
+        let v=setup::preview(&tmp,&json!({"network":"signet","signers":signers,"required":signers.as_array().unwrap().len()})).unwrap();
+        let (receive, change) = v["material"].as_str().unwrap().split_once('\n').unwrap();
+        let db = empty();
+        fixture::populate(&db, Some("signet"), receive.to_owned(), change.to_owned());
+        let before = db.total_changes();
+        let check = |req: &Value| signers::dispatch(&db, req);
+        let list = check(&json!({"wallet":"w","action":"list"})).unwrap();
+        let mut req = json!({"action":"health","wallet":"w","policy":list["policy"],"fingerprint":key["fingerprint"]});
+        assert!(signers::inspection(&db, &req).is_err());
+        let challenge = check(&req).unwrap();
+        let again = check(&req).unwrap();
+        assert_ne!(again["nonce"], challenge["nonce"]);
+        assert!(challenge.get("psbt").is_none() && challenge.get("accounts").is_none());
+        assert_eq!(challenge["usb"], !multi);
+        req["nonce"] = challenge["nonce"].clone();
+        req["device"] = json!(true);
+        assert_eq!(check(&req).is_ok(), !multi);
+        req.as_object_mut().unwrap().remove("device");
+        let secp = Secp256k1::new();
+        let path: DerivationPath = challenge["path"].as_str().unwrap().parse().unwrap();
+        let child = master.derive_priv(&secp, &path).unwrap();
+        let msg = bitcoin::sign_message::signed_msg_hash(challenge["message"].as_str().unwrap());
+        let sig = secp.sign_ecdsa_recoverable(
+            &bitcoin::secp256k1::Message::from_digest(msg.to_byte_array()),
+            &child.private_key,
+        );
+        req["signature"] =
+            json!(STANDARD
+                .encode(bitcoin::sign_message::MessageSignature::new(sig, true).serialize()));
+        assert_eq!(check(&req).unwrap()["verified"], true);
+        for (field, val) in [
+            ("nonce", &again["nonce"]),
+            ("policy", &again["nonce"]),
+            ("fingerprint", &other["fingerprint"]),
+        ] {
+            let mut bad = req.clone();
+            bad[field] = val.clone();
+            assert!(check(&bad).is_err());
+        }
+        assert_eq!(db.total_changes(), before);
+    }
+}

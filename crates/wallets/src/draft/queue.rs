@@ -2,7 +2,7 @@
 //! transaction-scoped reservation check. Only partial signatures are stored.
 use super::*;
 use kassiber_store::optional::{self, BITCOIN_PROPOSALS, BITCOIN_WORKSPACE};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) mod sync;
 const LIMIT: usize = 64;
@@ -43,7 +43,7 @@ fn conflict() -> AppError {
 }
 #[derive(Default)]
 pub(super) struct Reservations {
-    pub blocked: BTreeSet<OutPoint>,
+    pub blocked: BTreeMap<OutPoint, Option<bitcoin::Txid>>,
     changes: BTreeSet<String>,
     pinned: Option<String>,
 }
@@ -61,6 +61,7 @@ pub(super) fn guard(
             r.pinned = address;
             continue;
         }
+        let txid = p["proposal_txid"].as_str().and_then(|s| s.parse().ok());
         // Existing books without reservation metadata keep the exclusive slot.
         for point in p["inputs"]
             .as_array()
@@ -72,6 +73,7 @@ pub(super) fn guard(
                     .as_str()
                     .and_then(|s| s.parse().ok())
                     .ok_or_else(stale)?,
+                txid,
             );
         }
         if let Some(address) = address {
@@ -81,8 +83,24 @@ pub(super) fn guard(
     Ok(r)
 }
 impl Reservations {
+    // Limit acceleration reads to reservations touching this specific option.
+    // An empty array still means reserved when an old proposal lacks an ID.
+    pub fn annotate(&self, option: &mut Value, points: impl Iterator<Item = OutPoint>) {
+        let mut ids = BTreeSet::<bitcoin::Txid>::new();
+        let mut held = false;
+        for point in points {
+            if let Some(id) = self.blocked.get(&point) {
+                held = true;
+                ids.extend(id);
+            }
+        }
+        if held {
+            option["reserved_by"] = json!(ids);
+        }
+    }
+
     pub fn check(&self, points: &[OutPoint]) -> Result<()> {
-        if points.iter().any(|p| self.blocked.contains(p)) {
+        if points.iter().any(|p| self.blocked.contains_key(p)) {
             return Err(conflict());
         }
         Ok(())
@@ -198,15 +216,31 @@ fn observed(conn: &Connection, profile: &str, id: &str, entry: &Entry) -> Result
         }
     }
 
-    if item["observed"] != true && competing(conn, profile, id, &entry.progress)? {
-        item["conflict"] = json!(true);
+    if item["observed"] != true {
+        let (blocked, ids) = conflicts(conn, profile, id, &entry.progress)?;
+        if blocked {
+            item["conflict"] = json!(true);
+            item["conflict_txids"] = json!(ids);
+        }
     }
     Ok(item)
 }
 
 fn competing(conn: &Connection, profile: &str, id: &str, p: &Value) -> Result<bool> {
+    Ok(conflicts(conn, profile, id, p)?.0)
+}
+
+// Malformed local evidence must still block resuming, but is never display text.
+fn conflicts(
+    conn: &Connection,
+    profile: &str,
+    id: &str,
+    p: &Value,
+) -> Result<(bool, BTreeSet<bitcoin::Txid>)> {
+    let mut ids = BTreeSet::new();
+    let mut blocked = false;
     let Some(inputs) = p["inputs"].as_array() else {
-        return Ok(false);
+        return Ok((blocked, ids));
     };
     if inputs.len() > 128 {
         return Err(stale());
@@ -222,13 +256,17 @@ fn competing(conn: &Connection, profile: &str, id: &str, p: &Value) -> Result<bo
         for by in spent {
             let txid = by.map_err(database_error)?;
             if p["proposal_txid"] != txid
-                && !(p["fee_bump"]["method"] == "rbf" && p["fee_bump"]["txid"] == txid)
+                && !(matches!(p["fee_bump"]["method"].as_str(), Some("rbf" | "cancel"))
+                    && p["fee_bump"]["txid"] == txid)
             {
-                return Ok(true);
+                blocked = true;
+                if let Ok(id) = txid.parse::<bitcoin::Txid>() {
+                    ids.insert(id);
+                }
             }
         }
     }
-    Ok(false)
+    Ok((blocked, ids))
 }
 
 // The bell never receives partial signatures, addresses, amounts or key identities.
@@ -334,7 +372,11 @@ pub(super) fn held(conn: &Connection, profile: &str, id: &str) -> Result<Value> 
     for row in entries(conn, profile, id)? {
         if let Some(inputs) = row.progress["inputs"].as_array() {
             for p in inputs {
-                held.insert(p.as_str().ok_or_else(stale)?.to_owned(), json!(true));
+                let reservation = row.progress["proposal_txid"]
+                    .as_str()
+                    .and_then(|s| s.parse::<bitcoin::Txid>().ok())
+                    .map_or(json!(true), |txid| json!(txid));
+                held.insert(p.as_str().ok_or_else(stale)?.to_owned(), reservation);
             }
         }
     }

@@ -354,23 +354,27 @@ fn commitment(b: &Value, tx: &Transaction, review: &Value) -> String {
 /// Report only positions in the already reviewed transaction. Never expose
 /// unrelated scripts or earlier transaction identities to the editor.
 #[cfg(feature = "pro")]
-pub(super) fn reused_outputs(wallet: &Wallet, psbt: &Psbt) -> Vec<usize> {
+pub(super) fn reused_outputs(
+    wallet: &Wallet,
+    psbt: &Psbt,
+    replaced: Option<bitcoin::Txid>,
+) -> Vec<usize> {
     let id = psbt.unsigned_tx.compute_txid();
-    let mut pending = psbt
-        .unsigned_tx
-        .output
-        .iter()
-        .enumerate()
-        .map(|(index, out)| (out.script_pubkey.as_script(), index))
-        .collect::<BTreeMap<_, _>>();
+    let mut pending = BTreeMap::<_, Vec<usize>>::new();
+    for (index, out) in psbt.unsigned_tx.output.iter().enumerate() {
+        pending
+            .entry(out.script_pubkey.as_script())
+            .or_default()
+            .push(index);
+    }
     let mut matched = Vec::new();
     for tx in wallet.transactions() {
-        if tx.tx_node.txid == id {
+        if tx.tx_node.txid == id || Some(tx.tx_node.txid) == replaced {
             continue;
         }
         for out in &tx.tx_node.tx.output {
             if let Some(position) = pending.remove(out.script_pubkey.as_script()) {
-                matched.push(position);
+                matched.extend(position);
             }
         }
         if pending.is_empty() {
@@ -410,7 +414,15 @@ pub fn inspect(
                         &network,
                         instance.as_deref(),
                     )?;
-                    reused_outputs(&wallet, &decode(&review["psbt"])?)
+                    // An RBF necessarily carries the original recipient forward.
+                    let replaced = if review["fee_bump"]["method"] == "rbf" {
+                        review["fee_bump"]["txid"]
+                            .as_str()
+                            .and_then(|v| v.parse().ok())
+                    } else {
+                        None
+                    };
+                    reused_outputs(&wallet, &decode(&review["psbt"])?, replaced)
                 };
                 let graph = crate::psbt_privacy::history::capture(conn, &profile)?;
                 let proposal = crate::psbt_privacy::Proposal::decode(

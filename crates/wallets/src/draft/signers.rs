@@ -5,6 +5,8 @@ use super::*;
 use kassiber_store::optional::{self, BITCOIN_SIGNERS};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(feature = "pro")]
+mod health;
 mod transactions;
 
 type Names = BTreeMap<String, String>;
@@ -424,6 +426,7 @@ pub(super) fn summary(
         result["names"] = json!(roster.names);
     }
     if include_queue {
+        result["policy_id"] = json!(roster.policy);
         result["workspace"] = organize::read(conn, &roster.profile, id)?;
         result["held"] = queue::held(conn, &roster.profile, id)?;
     }
@@ -437,6 +440,9 @@ pub(super) fn summary(
 
 #[cfg(feature = "pro")]
 pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "health" {
+        return kassiber_setup::networks::read_snapshot(conn, || health::check(conn, args));
+    }
     if args["action"] == "inbox" {
         return kassiber_setup::networks::read_snapshot(conn, || queue::inbox(conn, args));
     }

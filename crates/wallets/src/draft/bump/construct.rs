@@ -13,9 +13,12 @@ impl Parent {
         extra: Option<u64>,
         fresh: &Address,
     ) -> Result<Built> {
-        let child = matches!(self.method, Method::Child(_));
+        let child = matches!(self.method, Method::Child(_) | Method::Spend(_));
+        if let Method::Spend(index) = self.method {
+            return self.spend(wallet, args, index, fresh);
+        }
         let (destination, payees, inputs, tracked) = match self.method {
-            Method::Options => return Err(invalid()),
+            Method::Options | Method::Spend(_) => return Err(invalid()),
             Method::Cancel => {
                 let r = self.replacement.as_ref().ok_or_else(unavailable)?;
                 if r.inputs.len() > payment::MAX_INPUTS || !wallet.is_mine(fresh.script_pubkey()) {
@@ -98,11 +101,77 @@ impl Parent {
             budget,
         );
         let mut amounts = intent.inspect(&psbt, &destination, total, max_vbytes)?;
+        self.annotate(&mut amounts, args, requested, max_vbytes, tracked, fee_sat);
+        Ok(Built {
+            psbt,
+            input_values: inputs,
+            amounts,
+            max_vbytes,
+        })
+    }
+
+    // A normal single-recipient payment from one explicitly selected mempool
+    // output. Never turn a self-only CPFP or replacement into a payment.
+    fn spend(
+        &self,
+        wallet: &mut Wallet,
+        args: &Value,
+        vout: u32,
+        change: &Address,
+    ) -> Result<Built> {
+        let coin = self.outputs.get(&vout).ok_or_else(unavailable)?;
+        let point = OutPoint::new(self.id, vout);
+        let mut payment = Payment::parse(args, wallet.network())?;
+        let requested = Fee::parse(args, payment::DEFAULT_BUDGET)?;
+        let create = |wallet: &mut Wallet, payment: &Payment| {
+            payment.create(wallet, &[point], change, &payment::Selection::Manual)
+        };
+        payment.set_package_fee(0);
+        let probe = create(wallet, &payment)?;
+        let size = payment::max_vbytes(wallet, &probe)?;
+        let fee_sat = self.cost(requested, size, true)?;
+        payment.set_package_fee(fee_sat);
+        let psbt = create(wallet, &payment)?;
+        let max_vbytes = payment::max_vbytes(wallet, &psbt)?;
+        if size != max_vbytes
+            || psbt.unsigned_tx.input.len() != 1
+            || psbt.unsigned_tx.input[0].previous_output != point
+            || psbt.inputs.len() != 1
+            || psbt.inputs[0].witness_utxo.as_ref() != self.tx.output.get(vout as usize)
+        {
+            return Err(stale());
+        }
+        let mut amounts = payment.inspect(&psbt, change, coin.value, max_vbytes)?;
+        self.annotate(
+            &mut amounts,
+            args,
+            requested,
+            max_vbytes,
+            Some(vout),
+            fee_sat,
+        );
+        Ok(Built {
+            psbt,
+            input_values: vec![coin.value.to_sat()],
+            amounts,
+            max_vbytes,
+        })
+    }
+
+    fn annotate(
+        &self,
+        amounts: &mut Value,
+        args: &Value,
+        requested: Fee,
+        max_vbytes: u64,
+        tracked: Option<u32>,
+        fee_sat: u64,
+    ) {
+        let child = matches!(self.method, Method::Child(_) | Method::Spend(_));
         if let Fee::Rate(n) = requested {
-            amounts
-                .as_object_mut()
-                .ok_or_else(stale)?
-                .remove("absolute_fee");
+            if let Some(obj) = amounts.as_object_mut() {
+                obj.remove("absolute_fee");
+            }
             if n % 10 == 0 {
                 amounts["sat_vb"] = json!(n / 10);
             } else {
@@ -118,12 +187,6 @@ impl Parent {
             "total_fee_sat":if child { fee_sat+self.fee } else { fee_sat },
             "total_max_vbytes":if child { max_vbytes+self.size() } else { max_vbytes },
         });
-        Ok(Built {
-            psbt,
-            input_values: inputs,
-            amounts,
-            max_vbytes,
-        })
     }
 
     fn cost(&self, requested: Fee, size: u64, child: bool) -> Result<u64> {
@@ -161,7 +224,7 @@ impl Parent {
 
     fn build(&self, wallet: &mut Wallet, change: &Address, fee: u64) -> Result<Psbt> {
         let mut b = match self.method {
-            Method::Options => return Err(invalid()),
+            Method::Options | Method::Spend(_) => return Err(invalid()),
             Method::Cancel => {
                 let mut b = wallet.build_fee_bump(self.id).map_err(|_| unavailable())?;
                 b.set_recipients(vec![])
@@ -234,7 +297,7 @@ impl Parent {
                     return Err(funds());
                 }
             }
-            Method::Options => return Err(invalid()),
+            Method::Options | Method::Spend(_) => return Err(invalid()),
         }
         Ok(psbt)
     }

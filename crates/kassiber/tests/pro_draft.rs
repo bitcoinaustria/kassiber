@@ -74,6 +74,7 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     assert_eq!(review["kind"], "ui.wallets.draft", "{review}");
     let review = &review["data"];
     assert_eq!(review["input_sat"], 200000);
+    assert_eq!(review["hints"]["batch"], false);
     assert!(review.get("psbt").is_none());
     args["review_id"] = review["review_id"].clone();
     let exported = ask(&desk, &args);
@@ -160,6 +161,10 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
     );
     assert_eq!(summary["data"]["queued"]["revision"], *rev);
     assert_eq!(summary["data"]["queued"]["signed_count"], 0);
+    assert_eq!(
+        summary["data"]["held"][args["outpoint"].as_str().unwrap()],
+        review["proposal_txid"]
+    );
     for field in ["signed_by", "names", "fingerprints"] {
         assert!(summary["data"].get(field).is_none());
         assert!(summary["data"]["queued"].get(field).is_none());
@@ -281,6 +286,15 @@ fn public_key_review_creates_a_descriptor_wallet_without_sync() {
         &json!({"summary":true,"wallet":id,"expected_scope":scope}),
     );
     assert_eq!(summary["data"], json!({"wallet":id,"required":1,"total":1}));
+    let test = json!({"wallet":id,"action":"health","policy":roster["data"]["policy"],
+        "fingerprint":"aa00bb11","expected_scope":scope});
+    let first = call(&desk, kind, &test);
+    let second = call(&desk, kind, &test);
+    assert_eq!(first["data"]["path"], "m/84'/1'/0'/0/0");
+    assert_eq!(first["data"]["usb"], true);
+    assert_ne!(first["data"]["nonce"], second["data"]["nonce"]);
+    assert!(!first.to_string().contains("tpub"));
+    assert!(first["data"].get("psbt").is_none());
     let detail = call(
         &desk,
         "ui.wallets.policy",

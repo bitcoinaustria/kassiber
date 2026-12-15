@@ -432,7 +432,7 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
             if hardware {
                 return Err(invalid());
             }
-            return Ok(parent.options(id, &network_id, &args["fee_bump"]));
+            return Ok(parent.options(id, &network_id, &args["fee_bump"], &reservations));
         }
         let extra = pool
             .first()
@@ -466,7 +466,7 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         let candidates = pool
             .iter()
             .copied()
-            .filter(|p| !reservations.blocked.contains(p) && !locked(p))
+            .filter(|p| !reservations.blocked.contains_key(p) && !locked(p))
             .collect::<Vec<_>>();
         if candidates.is_empty() {
             return Err(stale());
@@ -637,6 +637,12 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         .iter()
         .map(|out| wallet.is_mine(out.script_pubkey.clone()))
         .collect::<Vec<_>>());
+    review["hints"] = payment::privacy_hints(
+        &psbt.unsigned_tx.output,
+        &points,
+        &organization,
+        &review["wallet_outputs"],
+    );
     review["review_id"] = json!(review_id);
     Ok(review)
 }

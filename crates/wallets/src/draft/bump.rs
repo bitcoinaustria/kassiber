@@ -36,6 +36,7 @@ enum Method {
     Replace(Option<OutPoint>),
     Cancel,
     Child(u32),
+    Spend(u32),
 }
 
 pub(super) struct Request {
@@ -61,6 +62,14 @@ impl Request {
             .ok_or_else(invalid)?;
         if source["txid"] != txid.to_string()
             || outer.keys().any(|k| {
+                if source["method"] == "spend"
+                    && matches!(
+                        k.as_str(),
+                        "recipient" | "amount_sat" | "send_max" | "subtract_fee_from"
+                    )
+                {
+                    return false;
+                }
                 !matches!(
                     k.as_str(),
                     "fee_bump"
@@ -86,12 +95,20 @@ impl Request {
                     .ok_or_else(invalid)?;
                 Method::Replace(Some(point))
             }
-            Some(m) if m == "cpfp" && fields.len() == 4 => {
+            Some(m) if (m == "cpfp" || m == "spend") && fields.len() == 4 => {
                 let vout = source["vout"]
                     .as_u64()
                     .and_then(|n| u32::try_from(n).ok())
                     .ok_or_else(invalid)?;
-                Method::Child(vout)
+                if m == "spend" {
+                    if outer.contains_key("batch_fee_limit_sat") || !outer.contains_key("recipient")
+                    {
+                        return Err(invalid());
+                    }
+                    Method::Spend(vout)
+                } else {
+                    Method::Child(vout)
+                }
             }
             _ => return Err(invalid()),
         };
@@ -398,11 +415,22 @@ impl Parent {
         self.tx.vsize() as u64
     }
 
-    pub(super) fn options(&self, id: &str, network: &str, source: &Value) -> Value {
-        let outputs = self.outputs.iter().map(|(vout,coin)| json!({
+    pub(super) fn options(
+        &self,
+        id: &str,
+        network: &str,
+        source: &Value,
+        reservations: &queue::Reservations,
+    ) -> Value {
+        let txid = self.tx.compute_txid();
+        let outputs = self.outputs.iter().map(|(vout,coin)| {
+            let mut item=json!({
             "vout":vout,"amount_sat":coin.value.to_sat(),"address":coin.address.to_string(),"change":coin.change
-        })).collect::<Vec<_>>();
-        let rbf = self.replacement.as_ref().map(|r|json!({
+        });
+            reservations.annotate(&mut item, std::iter::once(OutPoint::new(txid,*vout)));
+            item
+        }).collect::<Vec<_>>();
+        let mut rbf = self.replacement.as_ref().map(|r|json!({
             "outpoints":self.tx.input.iter().map(|i|i.previous_output.to_string()).collect::<Vec<_>>(),
             "input_values_sat": r.inputs,"recipient_count":r.payees.len(),
             "recipients":r.payees.iter().map(|(a,v)| json!({"recipient":a.to_string(),"amount_sat":v.to_sat()})).collect::<Vec<_>>(),
@@ -410,6 +438,9 @@ impl Parent {
             "change_sat":r.change.map(|n|self.tx.output[n as usize].value.to_sat()),
             "can_add": r.inputs.len() < payment::MAX_INPUTS
         }));
+        if let Some(option) = &mut rbf {
+            reservations.annotate(option, self.tx.input.iter().map(|i| i.previous_output));
+        }
         json!({"wallet":id,"network":network,"fee_bump":source,"parent_fee_sat":self.fee,
             "parent_vbytes":self.size(),"rbf":rbf,"outputs":outputs})
     }

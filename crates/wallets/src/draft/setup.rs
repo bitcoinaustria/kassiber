@@ -63,7 +63,11 @@ fn bsms_key(source: &str, main: bool) -> Result<&str> {
     Ok(origin)
 }
 
-fn key(row: &Value, main: bool, multi: bool) -> Result<(Fingerprint, DerivationPath, Xpub)> {
+pub(super) fn key(
+    row: &Value,
+    main: bool,
+    multi: bool,
+) -> Result<(Fingerprint, DerivationPath, Xpub)> {
     let source = row["key"]
         .as_str()
         .filter(|s| s.len() <= 32768)
@@ -409,6 +413,22 @@ fn verify_message(
     message: &str,
     proof: &str,
 ) -> Result<()> {
+    let recovered = recover_message(message, proof, true)?;
+    let derived = Address::p2wpkh(&bitcoin::CompressedPublicKey(recovered.inner), network);
+    if &derived != address {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+// A signer test proves control of an exact compressed key, without
+// asserting an address type. Address proofs still require native SegWit.
+#[cfg(feature = "pro")]
+pub(super) fn recover_message(
+    message: &str,
+    proof: &str,
+    native_only: bool,
+) -> Result<bitcoin::PublicKey> {
     use bitcoin::{
         base64::{engine::general_purpose::STANDARD, Engine},
         sign_message::{signed_msg_hash, MessageSignature},
@@ -417,22 +437,21 @@ fn verify_message(
         return Err(invalid());
     }
     let mut raw = STANDARD.decode(proof).map_err(|_| invalid())?;
-    if raw.len() != 65 || !(39..=42).contains(&raw[0]) || STANDARD.encode(&raw) != proof {
+    if raw.len() != 65
+        || !(31..=42).contains(&raw[0])
+        || (native_only && raw[0] < 39)
+        || STANDARD.encode(&raw) != proof
+    {
         return Err(invalid());
     }
-    raw[0] -= 8;
-    let recovered = MessageSignature::from_slice(&raw)
+    raw[0] = 31 + (raw[0] - 31) % 4;
+    MessageSignature::from_slice(&raw)
         .map_err(|_| invalid())?
         .recover_pubkey(
             &bitcoin::secp256k1::Secp256k1::verification_only(),
             signed_msg_hash(message),
         )
-        .map_err(|_| invalid())?;
-    let derived = Address::p2wpkh(&bitcoin::CompressedPublicKey(recovered.inner), network);
-    if &derived != address {
-        return Err(invalid());
-    }
-    Ok(())
+        .map_err(|_| invalid())
 }
 
 fn location(value: &Value) -> Result<(u32, KeychainKind, u32)> {

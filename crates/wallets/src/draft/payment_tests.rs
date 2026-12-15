@@ -465,6 +465,10 @@ fn separate_proposals_reserve_inputs_and_keep_their_own_change() {
     let two = hold(&b).unwrap();
     assert_eq!(two["queued"]["others"][0], one["queued"]);
     assert_eq!(two["held"].as_object().unwrap().len(), 2);
+    assert_eq!(
+        two["held"][b["outpoint"].as_str().unwrap()],
+        second["proposal_txid"]
+    );
     let action = |s: &str, p: &Value| {
         signers::dispatch(
             &c,
@@ -480,6 +484,16 @@ fn separate_proposals_reserve_inputs_and_keep_their_own_change() {
     assert_eq!(resumed["change"], second["change"]);
     assert_eq!(resumed["revision"], two["queued"]["revision"]);
     assert!(action("discard", &one).is_err());
+    let other = "ab".repeat(32);
+    c.execute(
+        "UPDATE wallet_utxos SET spent_by=? WHERE outpoint=?",
+        params![other, b["outpoint"].as_str().unwrap()],
+    )
+    .unwrap();
+    let queued = queue::for_wallet(&c, "p", "w").unwrap().unwrap();
+    assert_eq!(queued["conflict_txids"], json!([other]));
+    assert_eq!(inbox()["items"][0].as_object().unwrap().len(), 6);
+    assert!(action("resume", &two).is_err());
     c.execute(
         "UPDATE wallet_utxos SET spent_by='other' WHERE outpoint=?",
         [b["outpoint"].as_str().unwrap()],
@@ -708,16 +722,20 @@ fn previous_outputs_are_matched_by_script_in_review_order() {
     let (c, mut args) = book(false);
     let wallet = setup::synced(&c, "p", "w", "signet", None).unwrap();
     let (_, mut p) = export(&c, &mut args);
-    assert!(signatures::reused_outputs(&wallet, &p).is_empty());
+    assert!(signatures::reused_outputs(&wallet, &p, None).is_empty());
     p.unsigned_tx.output[0].script_pubkey = p.inputs[0]
         .witness_utxo
         .as_ref()
         .unwrap()
         .script_pubkey
         .clone();
-    assert_eq!(signatures::reused_outputs(&wallet, &p), vec![0]);
+    assert_eq!(signatures::reused_outputs(&wallet, &p, None), vec![0]);
     p.unsigned_tx.output.swap(0, 1);
-    assert_eq!(signatures::reused_outputs(&wallet, &p), vec![1]);
+    assert_eq!(signatures::reused_outputs(&wallet, &p, None), vec![1]);
+    let original = p.unsigned_tx.input[0].previous_output.txid;
+    assert!(signatures::reused_outputs(&wallet, &p, Some(original)).is_empty());
+    p.unsigned_tx.output[0] = p.unsigned_tx.output[1].clone();
+    assert_eq!(signatures::reused_outputs(&wallet, &p, None), vec![0, 1]);
 }
 
 #[test]
@@ -744,4 +762,34 @@ fn confirmation_tracking_follows_local_observations_and_reorganizations() {
     )
     .unwrap();
     assert_eq!(status()[0]["confirmed"], false);
+}
+
+#[test]
+fn quote_hints_distinguish_batches_change_and_named_groups() {
+    let (c, mut args) = book(false);
+    let (_, p) = export(&c, &mut args);
+    let mut outputs = p.unsigned_tx.output;
+    outputs[0].value = Amount::from_sat(200_000);
+    outputs[1].value = Amount::from_sat(12345);
+    let mut op = p.unsigned_tx.input[0].previous_output;
+    let first = op;
+    op.vout += 1;
+    let tags =
+        json!({"coin":{(first.to_string()):{"tag":"Savings"},(op.to_string()):{"tag":"Other"}}});
+    let hints = |outputs: &[bitcoin::TxOut], mine: Value| {
+        payment::privacy_hints(outputs, &[first, op], &tags, &mine)
+    };
+    let a = hints(&outputs, json!([false, true]));
+    assert_eq!(a["round"], true);
+    assert_eq!(a["groups"], true);
+    assert_eq!(a["batch"], false);
+    assert_eq!(hints(&outputs, json!([true, true]))["round"], false);
+    outputs[0].script_pubkey =
+        bitcoin::ScriptBuf::from_bytes(vec![0x51, 32].into_iter().chain([0; 32]).collect());
+    let b = hints(&outputs, json!([false, false]));
+    assert_eq!(b["mixed"], true);
+    assert_eq!(b["batch"], true);
+    assert_eq!(b["round"], false);
+    outputs[1] = outputs[0].clone();
+    assert_eq!(hints(&outputs, json!([false, false]))["repeated"], true);
 }

@@ -161,7 +161,11 @@ impl Book {
     fn args(&self, method: &str) -> Value {
         let mut a = self.query();
         a["fee_bump"]["method"] = json!(method);
-        if method == "cpfp" {
+        if method == "spend" {
+            a["recipient"] = json!("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+            a["send_max"] = json!(true);
+        }
+        if matches!(method, "cpfp" | "spend") {
             a["fee_bump"]["vout"] = json!(1);
         }
         a["wallet"] = json!("w");
@@ -316,6 +320,17 @@ fn rbf_and_cpfp_new_quorums_exact_fees_and_resumable_queue() {
                 );
                 assert!(item["queued"].get("psbt").is_none());
                 assert!(item["queued"].get("partial").is_none());
+                let options = b.options();
+                let (held, free) = if child {
+                    (&options["outputs"][0], &options["rbf"])
+                } else {
+                    (&options["rbf"], &options["outputs"][0])
+                };
+                assert_eq!(
+                    held["reserved_by"],
+                    json!([item["queued"]["proposal_txid"]])
+                );
+                assert!(free.get("reserved_by").is_none());
                 let resumed = signers::dispatch(
                     &b.conn,
                     &json!({"action":"resume","wallet":"w",
@@ -371,6 +386,114 @@ fn incoming_uses_selected_output_only_and_requires_complete_fee_evidence() {
     assert!(prepare(&b.conn, &args).is_err());
     let plain = json!({"wallet":"w","outpoint":review["outpoint"],"recipient":review["recipient"],"amount_sat":"20000","sat_vb":"3"});
     assert!(prepare(&b.conn, &plain).is_err());
+}
+
+#[test]
+fn explicit_mempool_spend_pays_the_named_recipient_and_prices_the_package() {
+    for mode in ["normal", "max", "deduct", "fixed"] {
+        let b = incoming(true);
+        let mut args = b.args("cpfp");
+        args["recipient"] = json!("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+        args["amount_sat"] = json!("20000");
+        assert!(prepare(&b.conn, &args).is_err());
+        args["fee_bump"]["method"] = json!("spend");
+        match mode {
+            "max" => {
+                args.as_object_mut().unwrap().remove("amount_sat");
+                args["send_max"] = json!(true);
+            }
+            "deduct" => args["subtract_fee_from"] = json!(0),
+            "fixed" => {
+                args.as_object_mut().unwrap().remove("sat_vb");
+                args["fee_sat"] = json!("1400");
+            }
+            _ => {}
+        }
+        let (r, psbt) = export(&b.conn, &mut args);
+        assert_eq!(r["recipient"], args["recipient"]);
+        assert_eq!(r["wallet_outputs"][0], false);
+        assert_eq!(r["input_sat"], 40000);
+        let fee = r["fee_sat"].as_u64().unwrap();
+        assert_eq!(r["acceleration"]["total_fee_sat"], fee + 250);
+        if mode == "fixed" {
+            assert_eq!(fee, 1400);
+        } else {
+            assert_eq!(
+                fee + 250,
+                (65 * r["acceleration"]["total_max_vbytes"].as_u64().unwrap()).div_ceil(10)
+            );
+        }
+        assert_eq!(
+            r["amount_sat"],
+            match mode {
+                "max" => 40000 - fee,
+                "deduct" => 20000 - fee,
+                _ => 20000,
+            }
+        );
+        let signed = external(&psbt, b.keys[0]);
+        assert!(signatures::checked(
+            &b.conn,
+            &json!({"proposal":args,"signed":signed.serialize()}),
+            false
+        )
+        .unwrap()
+        .1
+        .is_some());
+        for (field, val) in [
+            ("outpoint", r["outpoint"].clone()),
+            ("selection", json!("largest")),
+            ("batch_fee_limit_sat", json!("20000")),
+            ("recipient", r["change"].clone()),
+            ("recipients", json!([])),
+        ] {
+            let mut bad = args.clone();
+            bad[field] = val;
+            assert!(prepare(&b.conn, &bad).is_err(), "{field}");
+        }
+        args["fee_bump"]["vout"] = json!(0);
+        assert!(prepare(&b.conn, &args).is_err());
+    }
+}
+
+#[test]
+fn partial_multisig_spend_resumes_with_the_same_recipient_change_and_package() {
+    let b = sent(true, true, true);
+    let mut args = b.args("spend");
+    args.as_object_mut().unwrap().remove("send_max");
+    args["amount_sat"] = json!("20000");
+    let (review, psbt) = export(&b.conn, &mut args);
+    assert_eq!(psbt.unsigned_tx.output.len(), 2);
+    let partial = external(&psbt, b.keys[0]);
+    let saved = signers::dispatch(
+        &b.conn,
+        &json!({"action":"queue","wallet":"w","proposal":args,"previous":partial.serialize()}),
+    )
+    .unwrap();
+    let item = &saved["queued"];
+    assert_eq!(item["recipient"], args["recipient"]);
+    assert_eq!(item["amount_sat"], 20000);
+    assert_eq!(item["signed_count"], 1);
+    assert_eq!(
+        b.options()["outputs"][0]["reserved_by"],
+        json!([item["proposal_txid"]])
+    );
+    let resumed = signers::dispatch(
+        &b.conn,
+        &json!({"action":"resume","wallet":"w","revision":item["revision"]}),
+    )
+    .unwrap();
+    for key in [
+        "review_id",
+        "recipient",
+        "amount_sat",
+        "change",
+        "fee_bump",
+        "acceleration",
+    ] {
+        assert_eq!(resumed[key], review[key], "{key}");
+    }
+    assert_eq!(resumed["signed_by"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -490,7 +613,7 @@ fn relay_values(b: &Book, review: &Value) -> (Value, Value, Value) {
 #[test]
 fn relay_requires_same_witness_unconfirmed_without_ancestors_and_unspent_output() {
     let b = sent(false, true, true);
-    for method in ["cpfp", "rbf"] {
+    for method in ["cpfp", "rbf", "spend"] {
         let (review, psbt) = export(&b.conn, &mut b.args(method));
         for condition in [
             "match",
@@ -561,7 +684,12 @@ fn relay_requires_same_witness_unconfirmed_without_ancestors_and_unspent_output(
 #[test]
 fn relay_only_after_confirmation_on_the_bound_fake_server() {
     use kassiber_net::{test_support::FakeElectrum, Gate, Ledger, Offline};
-    for (method, extra) in [("rbf", false), ("cpfp", false), ("rbf", true)] {
+    for (method, extra) in [
+        ("rbf", false),
+        ("cpfp", false),
+        ("spend", false),
+        ("rbf", true),
+    ] {
         let b = sent(false, !extra, true);
         let mut args = b.args(method);
         if extra {
@@ -675,6 +803,17 @@ fn cancel_is_a_fresh_self_transfer_with_a_new_quorum() {
             .unwrap()
             .1
             .is_some());
+            let item = signers::dispatch(
+                &b.conn,
+                &json!({"wallet":"w","action":"queue","proposal":a}),
+            )
+            .unwrap();
+            assert!(item["queued"]["conflict"].is_null());
+            assert!(signers::dispatch(
+                &b.conn,
+                &json!({"wallet":"w","action":"resume","revision":item["queued"]["revision"]})
+            )
+            .is_ok());
             a["fee_bump"]["additional"] = json!(b.extra);
             assert!(prepare(&b.conn, &a).is_err());
         }
