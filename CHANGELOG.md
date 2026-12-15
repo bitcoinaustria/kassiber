@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-alpha.6
+
+### Added
+
+- Review, recover, and erase encrypted extension histories, with previews for records and journal exports ([#1033](https://github.com/bitcoinaustria/kassiber/pull/1033)).
+- Review and manage local extensions in Desktop, and prepare prompts for coding agents from chat, the CLI, or MCP ([#1034](https://github.com/bitcoinaustria/kassiber/pull/1034)).
+
+### Fixed
+
+- Open encrypted books with the cached-rate-age migration without showing an unsupported storage layout error ([`c87d4de73`](https://github.com/bitcoinaustria/kassiber/commit/c87d4de735a07e34533cb481c629a3c52b2ddcfd)).
+- Keep Overview charts responsive when hovering the legend or viewing long date ranges ([`fa69c9d59`](https://github.com/bitcoinaustria/kassiber/commit/fa69c9d59d467a4d5652aeb590d99ebca29c2925)).
+
 ## 1.0.0-alpha.5
 
 ### Added
