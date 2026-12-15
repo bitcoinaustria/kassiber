@@ -26,16 +26,39 @@ are policy choices other tools may make differently
 ([policy choices](tax-engine.md#policy-choices)).
 
 Tax countries come from one registry ([tax countries](tax-countries.md)).
-Every country other than `generic` and `at` is a selectable **preview**
+Every country other than `generic`, `at` and `none` is a selectable **preview**
 country: the United States ([specification](tax-country-us.md)),
 [Germany](tax-country-de.md), [Switzerland](tax-country-ch.md), the
 [United Kingdom](tax-country-gb.md), [Spain](tax-country-es.md),
 [Ireland](tax-country-ie.md), [Japan](tax-country-jp.md), and, with generic
 rules on their legal tax years, [Australia](tax-country-au.md),
 [New Zealand](tax-country-nz.md), [India](tax-country-in.md) and
-[South Africa](tax-country-za.md).
+[South Africa](tax-country-za.md). `none` is a book with no tax residence
+and no capital gains tax ([specification](tax-country-none.md)).
 
 ## Book settings
+
+Open **Settings → Book settings** or use **Book settings** in Reports.
+Search settings by keyword (for example, FIFO) to open the corresponding
+editor. Each row shows the current value. Open **Gains and losses** to choose how purchases are matched to
+sales and whether wallets share cost basis. The book's country determines
+which choices are available. Open **Maximum price age and review options** for the age limit on
+cached prices. Review the effects of tax changes before applying them.
+If you only rename the book, **Save** updates the name directly.
+
+Use [tax scenarios](tax-variants.md) to compare methods, global and wallet
+pools, groups and custom lot choices on the same journal inputs. Each
+settings read includes `default_method`, `default_pool_scope`,
+`journal_input_version` and `max_rate_age_minutes`. Applied policy changes
+appear in `history`, and saved planning rules in `variants`, when present.
+
+`kassiber profiles configure --max-rate-age-minutes 60 --dry-run` previews
+a tighter cache limit. Choose 1–1440 minutes, with 1440 as the default.
+On journal processing a cached sample must be at or before confirmation
+(otherwise occurrence) and within the limit, including its endpoint.
+An expired sample loses its review acceptance. A legacy cache price
+without a timestamp needs a fresh lookup. A missing rate leaves the
+valuation unresolved. Explicit transaction prices are preserved.
 
 Every setting of any book, not only the open one, is read and changed in one
 place:
@@ -303,6 +326,20 @@ Calculation semantics version 8 introduced this order. The one-shot
 book, so journals built before it read as stale ("journal calculation
 semantics changed") until the next rebuild; input markers, retained journals
 and filed snapshots are unchanged until then.
+
+## Loan collateral
+
+Confirmed [collateral marks](../plan/12-collateralized-loans.md) preserve
+the original basis and acquisition date. Reconciliation counts exact principal
+in msat by book, asset and explicit loan link. A separately identified miner
+fee is excluded from principal even when included in the outgoing amount.
+An outstanding pledge by itself is allowed. A return without a matching link,
+a return exceeding the earlier balance, invalid or excluded legs, or a nonzero
+balance after a return raises `loan_return_unresolved` for strict reports.
+Transaction list previews and CSV/XLSX exports remain available as drafts.
+They disclose the hold and withhold cost basis and gain or loss.
+Check the original marks and links and book
+any further returns. Kassiber cannot infer the reason for a shortfall.
 
 ## Transfers
 

@@ -20,7 +20,7 @@ pub fn dialog(
     has_data: bool,
     layer: &mut Vec<El>,
 ) -> El {
-    let body = card(app, cx, tk, s, View::Expanded, has_data, layer);
+    let body = card(app, cx, tk, s, View::Expanded, has_data, tk.card, layer);
     col()
         .key("chart-dialog")
         .pin(

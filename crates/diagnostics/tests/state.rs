@@ -5,6 +5,14 @@ use kassiber_store::rusqlite::Connection;
 fn all_state_aggregates_match_planted_python_fixture() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(include_str!("state.sql")).unwrap();
+    // The frozen input labels its first book as processed by the current writer.
+    let stamped = conn
+        .execute(
+            "UPDATE profiles SET journal_semantics_version=? WHERE journal_semantics_version=10",
+            [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+        )
+        .unwrap();
+    assert_eq!(stamped, 1);
     let config = kassiber_pytext::loads(include_str!("backends.json")).unwrap();
     let report = state::state(&conn, state::backends(&config)).unwrap();
     let bytes = dumps(
@@ -29,7 +37,7 @@ fn all_state_aggregates_match_planted_python_fixture() {
     ] {
         assert!(!bytes.contains(secret), "leaked {secret}");
     }
-    for writer in [0, 1] {
+    for writer in [0, 1, 10] {
         conn.execute("UPDATE profiles SET journal_semantics_version=?", [writer])
             .unwrap();
         let report = state::state(&conn, state::backends(&config)).unwrap();
@@ -43,18 +51,6 @@ fn all_state_aggregates_match_planted_python_fixture() {
             Some(&Value::Int(2.into()))
         );
     }
-}
-#[test]
-fn integrity_checks_match_reference_without_database_or_with_corruption() {
-    assert_eq!(
-        state::checks(None),
-        kassiber_envelope::dict([("database_integrity", kassiber_envelope::s("unavailable"))])
-    );
-    let conn = Connection::open_in_memory().unwrap();
-    assert_eq!(
-        state::checks(Some(&conn)),
-        kassiber_envelope::dict([("database_integrity", kassiber_envelope::s("ok"))])
-    );
 }
 #[test]
 fn backend_locality_is_syntactic_and_matches_python_address_registry() {

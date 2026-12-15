@@ -20,6 +20,32 @@ pub fn calendar_key(profile_id: &str) -> String {
     format!("tax.calendar.profile.{profile_id}")
 }
 
+pub fn rate_age_key(id: &str) -> String {
+    format!("tax.rate_age.profile.{id}")
+}
+
+pub const MAX_RATE_AGE_MINUTES: i64 = 1440;
+
+fn check_age(raw: &str) -> Result<i64> {
+    raw.parse::<i64>()
+        .ok()
+        .filter(|n| (1..=MAX_RATE_AGE_MINUTES).contains(n))
+        .ok_or_else(|| {
+            AppError::new(
+                "validation",
+                "Maximum cached rate age must be 1 to 1440 minutes.",
+            )
+        })
+}
+
+pub fn rate_age_minutes(conn: &Connection, id: &str) -> Result<i64> {
+    setting(conn, &rate_age_key(id))?
+        .as_deref()
+        .map(check_age)
+        .transpose()
+        .map(|age| age.unwrap_or(MAX_RATE_AGE_MINUTES))
+}
+
 /// A book's stored choices: its tax year's first day and its zone, each
 /// `None` for its country's.
 type Stored = (Option<String>, Option<String>);
@@ -210,7 +236,10 @@ fn store_calendar(
 /// Removes the stored calendars of books that no longer exist.
 pub(crate) fn forget_deleted(conn: &Connection) -> Result<()> {
     conn.execute(
-        "DELETE FROM settings WHERE key LIKE 'tax.calendar.profile.%' AND substr(key, 22) NOT IN (SELECT id FROM profiles)",
+        "DELETE FROM settings WHERE (key LIKE 'tax.calendar.profile.%' AND substr(key, 22) NOT IN (SELECT id FROM profiles))
+         OR (key GLOB 'tax.rate_age.profile.*' AND substr(key, 22) NOT IN (SELECT id FROM profiles))
+         OR (key LIKE 'tax.history.profile.%' AND substr(key, 21) NOT IN (SELECT id FROM profiles))
+         OR (key LIKE 'tax.variants.profile.%' AND substr(key, 22) NOT IN (SELECT id FROM profiles))",
         [],
     )
     .map_err(sql_error)?;
@@ -224,6 +253,9 @@ pub(crate) fn copy_calendar(conn: &Connection, source: &str, target: &str) -> Re
     let target_profile = one(conn, "SELECT * FROM profiles WHERE id=?", [target])?;
     if text(&source_profile, "tax_country") != text(&target_profile, "tax_country") {
         return Ok(());
+    }
+    if let Some(raw) = setting(conn, &rate_age_key(source))? {
+        set_setting(conn, &rate_age_key(target), &raw)?;
     }
     if let Some(raw) = setting(conn, &calendar_key(source))? {
         set_setting(conn, &calendar_key(target), &raw)?;
@@ -414,7 +446,87 @@ pub fn settings(conn: &Connection, profile: &Value) -> Result<Value> {
     if let Some(invalid) = readable.invalid {
         replace(&mut projection, "calendar_invalid", invalid);
     }
+    replace(
+        &mut projection,
+        "max_rate_age_minutes",
+        Value::from(rate_age_minutes(conn, &id)?),
+    );
+    replace(
+        &mut projection,
+        "journal_input_version",
+        get(profile, "journal_input_version")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    if country.code == "at" {
+        replace(&mut projection,"pool_notice",s("Kassiber averages across wallets. Check the grouping by address or wallet under sections 2 and 6 KryptowährungsVO before filing."));
+    }
+    replace(&mut projection, "default_method", s(country.default_method));
+    replace(
+        &mut projection,
+        "default_pool_scope",
+        s(country.default_pool_scope),
+    );
+    for (field, key) in [
+        ("history", format!("tax.history.profile.{id}")),
+        ("variants", format!("tax.variants.profile.{id}")),
+    ] {
+        if let Some(raw) = setting(conn, &key)? {
+            let entries = kassiber_pytext::loads(&raw)
+                .map_err(|_| AppError::new("validation", "Unreadable book policy history."))?;
+            if !matches!(entries, Value::List(_)) {
+                return Err(AppError::new("validation", "Invalid book policy history."));
+            }
+            replace(&mut projection, field, entries);
+        }
+    }
     Ok(projection)
+}
+
+/// The active policy, without derived UI state, labels or previous revisions.
+pub fn policy_snapshot(settings: &Value) -> Value {
+    dict(
+        CHANGE_KEYS
+            .iter()
+            .copied()
+            .filter(|key| *key != "label")
+            .map(|key| (key, get(settings, key).cloned().unwrap_or(Value::Null))),
+    )
+}
+
+pub(crate) fn record_change(
+    conn: &Connection,
+    before: &Value,
+    sources: &dyn Sources,
+) -> Result<()> {
+    let id = text(before, "profile_id");
+    let row = one(conn, "SELECT * FROM profiles WHERE id=?", [&id])?;
+    let after = settings(conn, &row)?;
+    let (old, new) = (policy_snapshot(before), policy_snapshot(&after));
+    if old == new {
+        return Ok(());
+    }
+    let mut history = match get(before, "history") {
+        Some(Value::List(list)) => list.clone(),
+        _ => vec![],
+    };
+    history.push(dict([
+        ("revision", Value::from(history.len() as i64 + 1)),
+        ("recorded_at", s(sources.now(conn)?)),
+        (
+            "input_version",
+            get(&row, "journal_input_version")
+                .cloned()
+                .unwrap_or(Value::Null),
+        ),
+        ("before", old),
+        ("after", new),
+    ]));
+    set_setting(
+        conn,
+        &format!("tax.history.profile.{id}"),
+        &networks::json(&Value::List(history), true, true)?,
+    )
 }
 
 /// One field's change in a preview.
@@ -436,6 +548,7 @@ pub const CHANGE_KEYS: &[&str] = &[
     "bitcoin_rail_carrying_value",
     "tax_year_start",
     "timezone",
+    "max_rate_age_minutes",
 ];
 
 /// Changes any of a book's settings (`profiles.configure`, and
@@ -462,7 +575,12 @@ pub fn configure(conn: &Connection, args: &Value, sources: &dyn Sources) -> Resu
     let id = text(&before, "id");
     let before_settings = settings(conn, &before)?;
     kassiber_store::begin_write_savepoint(conn, "book_settings_change").map_err(sql_error)?;
-    let outcome = apply(conn, args, &before, sources);
+    let outcome = apply(conn, args, &before).and_then(|result| {
+        if !dry_run {
+            record_change(conn, &before_settings, sources)?;
+        }
+        Ok(result)
+    });
     let outcome = match outcome {
         Ok(result) if dry_run => {
             let after = one(conn, "SELECT * FROM profiles WHERE id=?", [id.as_str()])?;
@@ -481,7 +599,7 @@ pub fn configure(conn: &Connection, args: &Value, sources: &dyn Sources) -> Resu
 }
 
 /// Applies a change inside the caller's savepoint.
-fn apply(conn: &Connection, args: &Value, before: &Value, sources: &dyn Sources) -> Result<Value> {
+fn apply(conn: &Connection, args: &Value, before: &Value) -> Result<Value> {
     let id = text(before, "id");
     let start = requested(args, "tax_year_start")?;
     let zone = requested(args, "timezone")?;
@@ -502,17 +620,19 @@ fn apply(conn: &Connection, args: &Value, before: &Value, sources: &dyn Sources)
         ("profile", s(id.as_str())),
     ]);
     let mut any_column = false;
-    for key in CHANGE_KEYS
-        .iter()
-        .filter(|key| !matches!(**key, "tax_year_start" | "timezone"))
-    {
+    for key in CHANGE_KEYS.iter().filter(|key| {
+        !matches!(
+            **key,
+            "tax_year_start" | "timezone" | "max_rate_age_minutes"
+        )
+    }) {
         if let Some(value) = optional(args, key) {
             replace(&mut columns, key, value.clone());
             any_column = true;
         }
     }
     let result = if any_column {
-        profiles::execute(conn, "profiles.set", &columns, sources)?
+        profiles::update(conn, &columns)?
     } else {
         Value::Null
     };
@@ -554,8 +674,22 @@ fn apply(conn: &Connection, args: &Value, before: &Value, sources: &dyn Sources)
     };
     store_calendar(conn, &id, country, book)?;
     let bumped = text(before, "journal_input_version") != text(&after, "journal_input_version");
-    if (before_invalid || before_calendar != book) && !bumped {
-        // The tax years the journals stored are cut differently now.
+    let mut age_changed = false;
+    if let Some(age) = optional(args, "max_rate_age_minutes") {
+        if !matches!(age, Value::Int(_)) {
+            return Err(AppError::new(
+                "validation",
+                "Maximum cached rate age must be an integer.",
+            ));
+        }
+        let minutes = check_age(&py_str(age))?;
+        age_changed = minutes != rate_age_minutes(conn, &id)?;
+        if age_changed {
+            set_setting(conn, &rate_age_key(&id), &minutes.to_string())?;
+        }
+    }
+    if (age_changed || before_invalid || before_calendar != book) && !bumped {
+        // A new calendar or pricing limit changes the journal inputs.
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?",[id.as_str()]).map_err(sql_error)?;
     }
     // `profiles get`'s projection after both writes, with what `profiles
@@ -565,6 +699,13 @@ fn apply(conn: &Connection, args: &Value, before: &Value, sources: &dyn Sources)
     let mut result = profiles::details_of(conn, &w, &p)?;
     if let Some(holds) = get(&set_result, "price_currency_holds") {
         replace(&mut result, "price_currency_holds", holds.clone());
+    }
+    if optional(args, "max_rate_age_minutes").is_some() {
+        replace(
+            &mut result,
+            "max_rate_age_minutes",
+            Value::from(rate_age_minutes(conn, &id)?),
+        );
     }
     if reset {
         replace(&mut result, "tax_calendar_reset", Value::Bool(true));
@@ -596,6 +737,7 @@ fn preview(
         "bitcoin_rail_carrying_value",
         "tax_year_start",
         "timezone",
+        "max_rate_age_minutes",
     ] {
         let from = get(before_settings, key).cloned().unwrap_or(Value::Null);
         let to = get(&after_settings, key).cloned().unwrap_or(Value::Null);

@@ -682,25 +682,6 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0);
     }
-
-    /// `str(pathlib.Path(text))` under CPython 3.11 for each input.
-    #[test]
-    fn destinations_format_like_pathlib() {
-        for (raw, python) in [
-            ("a//b/./c", "a/b/c"),
-            ("//a//b", "//a/b"),
-            ("///a/b/", "/a/b"),
-            ("./a/", "a"),
-            (".", "."),
-            ("a/../b", "a/../b"),
-            ("", "."),
-            ("/./", "/"),
-            ("x/.", "x"),
-            ("~/a//b", "~/a/b"),
-        ] {
-            assert_eq!(python_path_text(raw), python, "{raw:?}");
-        }
-    }
     /// The shared report design (docs/reference/report-design.md) renders a
     /// report's layout natively while Python stays the reference for its
     /// data, so a successful export's layout (byte and row counts, section

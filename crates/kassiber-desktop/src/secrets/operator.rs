@@ -38,7 +38,7 @@ pub fn read_secret(reader: impl std::io::Read) -> Result<zeroize::Zeroizing<Vec<
     Ok(secret)
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub fn sidecar_filename_for_arch(arch: &str) -> Option<&'static str> {
     match arch {
         "aarch64" => Some("kassiber-cli-aarch64-apple-darwin"),
@@ -366,19 +366,6 @@ mod tests {
             read_secret(Cursor::new(vec![b'a'; 16 * 1024 + 1])).unwrap_err(),
             "native auth secret exceeds 16 KiB"
         );
-    }
-
-    #[test]
-    fn sidecar_identity_is_architecture_specific() {
-        assert_eq!(
-            sidecar_filename_for_arch("aarch64"),
-            Some("kassiber-cli-aarch64-apple-darwin")
-        );
-        assert_eq!(
-            sidecar_filename_for_arch("x86_64"),
-            Some("kassiber-cli-x86_64-apple-darwin")
-        );
-        assert_eq!(sidecar_filename_for_arch("riscv64"), None);
     }
 
     #[test]

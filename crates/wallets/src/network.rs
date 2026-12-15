@@ -25,7 +25,7 @@ pub(crate) fn binding(
     .optional()
     .map_err(database_error)
 }
-fn standard_network(environment: &str, chain: &str) -> Option<&'static str> {
+pub(crate) fn standard_network(environment: &str, chain: &str) -> Option<&'static str> {
     match (environment, chain) {
         ("main", "bitcoin") => Some("main"),
         ("main", "liquid") => Some("liquidv1"),

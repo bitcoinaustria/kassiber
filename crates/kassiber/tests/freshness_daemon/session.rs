@@ -654,6 +654,29 @@ pub fn replay_session(
     }
     assert_requests_recorded(name, &prepared.tape);
     let after = value(session, "after");
+    let mut current;
+    // These journal jobs publish new journals. Pin the expected required
+    // and built stamps without touching the actual profile or other sessions.
+    let after = if name.starts_with("test_journal_") && !matches!(after, Value::Null) {
+        current = after.clone();
+        let Value::List(mut rows) = value(after, "profiles").clone() else {
+            unreachable!()
+        };
+        for row in &mut rows {
+            let Value::List(fields) = row else {
+                unreachable!()
+            };
+            assert_eq!(
+                fields[12..14],
+                [Value::Int(10.into()), Value::Int(10.into())]
+            );
+            fields[12..14].fill(Value::Int(11.into()));
+        }
+        kassiber_envelope::set(&mut current, "profiles", Value::List(rows));
+        &current
+    } else {
+        after
+    };
     if !matches!(after, Value::Null) {
         assert_same_book(
             &format!("{name} session {index}"),

@@ -274,9 +274,8 @@ fn superseding_and_recreating_with_fresh_leg_ids_plans() {
     }
 }
 
-/// The bug class: whatever uncoded failure a review operation meets (here a
-/// refusing trigger stands in for a constraint the plan's checks did not
-/// anticipate) reaches the assistant coded, with a hint, never as a bare
+/// The bug class: whatever uncoded failure a review operation meets (here
+/// a malformed stored fee) reaches the assistant coded, with a hint, never as a bare
 /// `tool_error`, and the CLI coded the same way.
 #[test]
 fn an_unanticipated_review_failure_reaches_the_assistant_coded() {
@@ -284,6 +283,9 @@ fn an_unanticipated_review_failure_reaches_the_assistant_coded() {
     book.db()
         .execute_batch("UPDATE transactions SET fee='none' WHERE id='breez-close'")
         .unwrap();
+    // The change can trigger the one-time reviewed-fee migration. Complete
+    // that open before capturing the input version for the assistant's plan.
+    cli(&book.desk, &["status"]);
     let result = book.plan(json!([{"type": "custody_component", "request": {
         "action": "revise", "component_id": book.component, "activate": true,
         "reason": "Corrected bridge",

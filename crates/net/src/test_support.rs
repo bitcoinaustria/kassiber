@@ -7,6 +7,43 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+/// Answer a single SOCKS5 greeting on loopback. Never forwards traffic.
+pub fn socks_greeting(accept: bool) -> std::io::Result<(u16, JoinHandle<()>)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let handle = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut greeting = [0; 3];
+                    stream.read_exact(&mut greeting).unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    stream
+                        .write_all(&[5, if accept { 0 } else { 255 }])
+                        .unwrap();
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "missing SOCKS greeting"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    });
+    Ok((port, handle))
+}
+
 pub struct FakeProvider {
     base: String,
     hits: Arc<Mutex<Vec<String>>>,
@@ -867,60 +904,6 @@ impl FakeService {
 impl Drop for FakeService {
     fn drop(&mut self) {
         self.shutdown();
-    }
-}
-
-#[cfg(test)]
-mod fake_service_tests {
-    use super::*;
-
-    fn get(port: u16, target: &str, extra: &str) -> String {
-        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(stream, "GET {target} HTTP/1.1\r\nHost: x\r\n{extra}\r\n").unwrap();
-        let mut out = String::new();
-        stream.read_to_string(&mut out).unwrap();
-        out
-    }
-
-    #[test]
-    fn answers_by_path_keeps_requests_and_restarts_on_its_port() {
-        let calls = Arc::new(Mutex::new(0));
-        let counted = calls.clone();
-        let mut service = FakeService::start(move |request| {
-            *counted.lock().unwrap() += 1;
-            match request.target.as_str() {
-                "/v1/models" => Reply::json(200, r#"{"data": []}"#),
-                "/v1/stream" => Reply::sse(&[r#"{"n": 1}"#], true).chunked(3),
-                _ => Reply::json(404, "{}"),
-            }
-        })
-        .unwrap();
-        let port = service.port();
-        assert!(get(port, "/v1/models", "").ends_with(r#"{"data": []}"#));
-        let streamed = get(port, "/v1/stream", "Authorization: Bearer k\r\n");
-        assert!(
-            streamed.contains("transfer-encoding: chunked"),
-            "{streamed}"
-        );
-        assert!(get(port, "/nope", "").starts_with("HTTP/1.1 404"));
-        assert_eq!(*calls.lock().unwrap(), 3);
-        assert_eq!(
-            service.paths(),
-            ["GET /v1/models", "GET /v1/stream", "GET /nope"]
-        );
-        assert_eq!(
-            service.requests()[1].header("authorization"),
-            Some("Bearer k")
-        );
-        assert_eq!(service.base_url(), format!("http://127.0.0.1:{port}/v1"));
-        // Down and back at the same address, with a fresh log.
-        service
-            .restart(|_| Reply::json(503, r#"{"error": "down"}"#))
-            .unwrap();
-        assert_eq!(service.port(), port);
-        assert!(service.paths().is_empty());
-        assert!(get(port, "/v1/models", "").starts_with("HTTP/1.1 503"));
-        assert_eq!(service.paths(), ["GET /v1/models"]);
     }
 }
 

@@ -303,6 +303,29 @@ impl Fetch {
         )
     }
 
+    pub(crate) fn new_with_overlap(
+        conn: &Connection,
+        profile_id: &str,
+        wallet_id: &str,
+        backend: &Value,
+        force_full: bool,
+        version: &str,
+        shared_overlap: Option<Arc<source_overlap::ProfileOverlap>>,
+    ) -> Result<Self> {
+        Self::prepare(
+            conn,
+            profile_id,
+            wallet_id,
+            backend,
+            force_full,
+            version,
+            Overrides {
+                shared_overlap,
+                ..Overrides::default()
+            },
+        )
+    }
+
     /// `_prepare_negative_balance_repairs`' widened fetch: the same wallet
     /// and backend, forced, with `negative_balance_rescan_gap_limit`. It keeps
     /// the original's stored Electrum graphs, as Python's repair wallet does.
@@ -341,6 +364,7 @@ impl Fetch {
                 history: Some(json!({})),
                 checkpoint: Some(checkpoint.clone()),
                 in_savepoint: true,
+                ..Overrides::default()
             },
         )
     }
@@ -370,7 +394,15 @@ impl Fetch {
             history,
             checkpoint: given,
             in_savepoint,
+            shared_overlap,
         } = overrides;
+        let capture_overlap = |wallet_id: &str, label: &str, kind: &str, config: &Value| {
+            if let Some(shared) = shared_overlap.as_ref() {
+                Overlap::for_wallet(Arc::clone(shared), wallet_id, label, kind, config)
+            } else {
+                Overlap::capture(conn, profile_id, wallet_id, label, kind, config)
+            }
+        };
         let resolved = backend;
         let routed = routed(resolved);
         let backend = &routed;
@@ -434,7 +466,7 @@ impl Fetch {
             }
             let label = kassiber_envelope::py_str(field(&wallet, "label"));
             let (route, transport) = silent::Route::prepare(backend, &config, wallet_id, &label)?;
-            let overlap = Overlap::capture(conn, profile_id, wallet_id, &label, &kind, &config)?;
+            let overlap = capture_overlap(wallet_id, &label, &kind, &config)?;
             return Ok(Self {
                 identity: Arc::new(()),
                 scope,
@@ -505,7 +537,7 @@ impl Fetch {
         let plan = descriptors::load(&config).map_err(descriptors::Error::into_app)?;
         let Some(plan) = plan else {
             let label = kassiber_envelope::py_str(field(&wallet, "label"));
-            let overlap = Overlap::capture(conn, profile_id, wallet_id, &label, &kind, &config)?;
+            let overlap = capture_overlap(wallet_id, &label, &kind, &config)?;
             return Self::address_list(AddressList {
                 config: &config,
                 given: resolved,
@@ -560,7 +592,7 @@ impl Fetch {
             offline_targets(&plan, &checkpoint)?
         };
         let label = kassiber_envelope::py_str(field(&wallet, "label"));
-        let overlap = Overlap::capture(conn, profile_id, wallet_id, &label, &kind, &config)?;
+        let overlap = capture_overlap(wallet_id, &label, &kind, &config)?;
         // `_apply_source_overlap_preflight` with the operation's index.
         let dropped = overlap.dropped(&targets, &plan.chain, &plan.network, true);
         let kept = source_overlap::keep(&targets, &dropped);
@@ -827,6 +859,15 @@ impl Fetch {
     pub fn captured_config(&self) -> &str {
         &self.captured_config
     }
+    pub(crate) fn overlap_fingerprint(&self) -> [u8; 32] {
+        self.overlap.profile_fingerprint()
+    }
+    pub(crate) fn force_full(&self) -> bool {
+        self.force_full
+    }
+    pub(crate) fn given_backend(&self) -> &Value {
+        &self.given
+    }
 
     fn permission_error(&self, error: kassiber_net::Error) -> AppError {
         let mut envelope = error.app_error();
@@ -1028,11 +1069,28 @@ impl Fetch {
         start_time: u64,
         progress: &mut dyn FnMut(Value) -> Result<()>,
     ) -> Result<Value> {
+        self.run_with_pool_and_progress(
+            gate, scope, consent, deadline, control, start_time, None, progress,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_with_pool_and_progress(
+        &self,
+        gate: &Gate,
+        scope: &Scope,
+        consent: Option<&FetchConsent>,
+        deadline: Instant,
+        control: &dyn Control,
+        start_time: u64,
+        http_pool: Option<Arc<kassiber_net::HttpPool>>,
+        progress: &mut dyn FnMut(Value) -> Result<()>,
+    ) -> Result<Value> {
         // `fetch_wallet_backend`'s `started`: Python reports the fetch's own
         // wall time, which publication extends to the whole sync.
         let started = Instant::now();
         let mut fetched = self.run_timed(
-            gate, scope, consent, deadline, control, start_time, progress,
+            gate, scope, consent, deadline, control, start_time, http_pool, progress,
         )?;
         let elapsed = json!(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
         fetched["elapsed_ms"] = elapsed.clone();
@@ -1051,6 +1109,7 @@ impl Fetch {
         deadline: Instant,
         control: &dyn Control,
         start_time: u64,
+        http_pool: Option<Arc<kassiber_net::HttpPool>>,
         progress: &mut dyn FnMut(Value) -> Result<()>,
     ) -> Result<Value> {
         let cancel = &ProgressControl {
@@ -1143,6 +1202,7 @@ impl Fetch {
                 proof,
                 deadline,
                 cancel,
+                http_pool,
                 &mut records,
             )? {
                 Compatible::Skipped(skipped) => return Ok(skipped),
@@ -1218,7 +1278,16 @@ impl Fetch {
                 }
                 updates.clear();
                 let reason = "source_overlap_dependency_discovery";
-                match self.compatible(reason, gate, scope, proof, deadline, cancel, &mut records)? {
+                match self.compatible(
+                    reason,
+                    gate,
+                    scope,
+                    proof,
+                    deadline,
+                    cancel,
+                    http_pool,
+                    &mut records,
+                )? {
                     Compatible::Skipped(skipped) => return Ok(skipped),
                     Compatible::Fetched { meta, targets } => {
                         reported = targets;
@@ -1262,13 +1331,14 @@ impl Fetch {
         proof: &FetchConsent,
         deadline: Instant,
         cancel: &dyn Control,
+        shared_pool: Option<Arc<kassiber_net::HttpPool>>,
         records: &mut Vec<Value>,
     ) -> Result<Compatible> {
-        let http_pool = Arc::new(kassiber_net::HttpPool::new());
-        let targets =
+        let http_pool = shared_pool.unwrap_or_else(|| Arc::new(kassiber_net::HttpPool::new()));
+        let (targets, prefetched) =
             if let Some(discovery) = self.compatibility.as_ref().filter(|_| self.plan.is_some()) {
                 let grant = DiscoveryConsent::for_fetch(discovery, proof.transport()?);
-                let discovered = discovery.run_with_pool(
+                let discovered = discovery.run_for_fetch(
                     gate,
                     scope,
                     Some(&grant),
@@ -1277,9 +1347,7 @@ impl Fetch {
                     Some(http_pool.clone()),
                     |_| {},
                 )?;
-                let online = discovered["targets"]
-                    .as_array()
-                    .ok_or_else(|| fallback("discovery_targets"))?;
+                let online = &discovered.targets;
                 // Deeper online targets must not introduce an overlap the
                 // finite preflight horizon could not see.
                 let dropped = self
@@ -1290,11 +1358,19 @@ impl Fetch {
                     cancel.check(deadline)?;
                     return Ok(Compatible::Skipped(self.skipped(online.len())));
                 }
-                // Discovery's `history_cache` is always empty, so the stored
-                // graphs are the whole cache Python merges.
-                targets
+                let prefetched = crate::acquisition::Prefetched {
+                    esplora_tip_hash: discovered.esplora_tip_hash,
+                    esplora_stats: discovered.esplora_stats,
+                    electrum_client: discovered.electrum_client,
+                    electrum_tip: discovered.electrum_tip,
+                    electrum_statuses: discovered.electrum_statuses,
+                };
+                (targets, prefetched)
             } else {
-                self.targets.clone()
+                (
+                    self.targets.clone(),
+                    crate::acquisition::Prefetched::default(),
+                )
             };
         let action = Acquisition::new_cached(
             scope.clone(),
@@ -1312,7 +1388,7 @@ impl Fetch {
             .collect();
         let backend = text(&self.backend["name"]);
         let liquid = self.chain == "liquid";
-        let acquired = action.run_with_history_and_pool(gate, scope, Some(&grant), deadline, cancel, Some(http_pool), |_| {}, &mut |history| {
+        let acquired = action.run_with_prefetched(gate, scope, Some(&grant), deadline, cancel, Some(http_pool), prefetched, |_| {}, &mut |history| {
             // Liquid records decode the raw transactions after acquisition.
             if liquid {
                 return Ok(());
@@ -1374,9 +1450,20 @@ impl Fetch {
     }
 }
 
+/// Whether the backend's TLS trust is a shipped certificate: its endpoint has
+/// one and `insecure` (which `Backend::new` prefers) is off.
+fn shipped_certificate(backend: &Value) -> bool {
+    let insecure = [backend.get("insecure"), backend["config"].get("insecure")]
+        .into_iter()
+        .flatten()
+        .any(|v| crate::config::boolean(Some(v)).unwrap_or(true));
+    !insecure && kassiber_chain::shipped_certificates::covers(text(&backend["url"]))
+}
+
 /// `bdk_compatibility_reason` for a Bitcoin Electrum backend: `bdk_electrum`
 /// takes no proxy (Kassiber's `socks5h` keeps DNS inside Tor) and no custom
-/// trust store. Python reads the flat backend keys.
+/// trust store, so a server with a shipped certificate is `custom_ca` too.
+/// Python reads the flat backend keys.
 fn electrum_reason(backend: &Value) -> &'static str {
     let value = |key: &str| {
         [backend.get(key), backend["config"].get(key)]
@@ -1387,7 +1474,7 @@ fn electrum_reason(backend: &Value) -> &'static str {
     };
     if value("tor_proxy") || value("proxy") || onion(text(&backend["url"])) {
         "proxy_transport"
-    } else if value("certificate") {
+    } else if value("certificate") || shipped_certificate(backend) {
         "custom_ca"
     } else {
         ""
@@ -1614,6 +1701,8 @@ struct Overrides {
     /// Preparation inside the publication's savepoint (the after-apply
     /// rescan), which the ordinary route forbids.
     in_savepoint: bool,
+    /// Profile-wide overlap evidence shared across wallets in one batch.
+    shared_overlap: Option<Arc<source_overlap::ProfileOverlap>>,
 }
 
 /// The target fields publication reads: the ownership re-check's, and the

@@ -557,3 +557,58 @@ fn zero_long_term_days_read_as_the_default_everywhere() {
     assert!(snapshot.contains("\"taxLongTermDays\": 365"), "{snapshot}");
     assert!(!snapshot.contains(" 0 day long-term"), "{snapshot}");
 }
+
+#[test]
+fn rate_age_changes_are_versioned_only_when_applied() {
+    let f = Fixture::seed();
+    let version = f.version();
+    let read = || f.run("profiles.settings", dict::<&str>([]));
+    assert_eq!(text(&read(), "max_rate_age_minutes"), "1440");
+    for age in ["0", "1441", "1.1", "-1"] {
+        assert_eq!(
+            f.fail(
+                "profiles.configure",
+                dict([("max_rate_age_minutes", s(age))])
+            )
+            .code,
+            "validation"
+        );
+    }
+    let change = |dry| {
+        f.run(
+            "profiles.configure",
+            dict([
+                ("max_rate_age_minutes", Value::from(60_i64)),
+                ("dry_run", Value::Bool(dry)),
+            ]),
+        )
+    };
+    assert_eq!(fields(&change(true)), ["max_rate_age_minutes"]);
+    assert!(get(&read(), "history").is_none());
+    assert_eq!(f.version(), version);
+    change(false);
+    change(false);
+    assert_eq!(f.version(), version + 1);
+    let stale = f.fail(
+        "ui.profiles.update",
+        dict([
+            ("profile_id", s(text(&f.profile(), "id"))),
+            ("expected_input_version", Value::from(version)),
+            ("max_rate_age_minutes", Value::from(30_i64)),
+        ]),
+    );
+    assert_eq!(stale.code, "stale_input");
+    let current = read();
+    let Some(Value::List(history)) = get(&current, "history") else {
+        panic!()
+    };
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        text(get(&history[0], "before").unwrap(), "max_rate_age_minutes"),
+        "1440"
+    );
+    assert_eq!(
+        text(get(&history[0], "after").unwrap(), "max_rate_age_minutes"),
+        "60"
+    );
+}

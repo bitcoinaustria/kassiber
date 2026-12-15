@@ -94,6 +94,9 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "platform-lightning-off-chain-v1",
                     crate::semantics::OWN_LIGHTNING_HASH,
                     "bark-custody-parity-v1",
+                    "reviewed-residual-network-fee-v1",
+                    "shared-transactions-v1",
+                    crate::semantics::RATE_WINDOW_AUDIT,
                     crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]
                 .contains(&id.as_str()))
@@ -616,6 +619,40 @@ mod tests {
         let conn = current_schema();
         conn.execute_batch("INSERT INTO schema_migration_audits VALUES('at-fee-consumed-regime-v1','at-fee-consumed-regime-v1',1,'{}','fixed')").unwrap();
         verify(&conn).unwrap();
+    }
+    /// Every audit name `semantics.rs` can write must pass this gate, or the
+    /// build that writes it cannot reopen the book (alpha.5's rate window).
+    #[test]
+    fn every_audit_the_semantic_migrations_write_is_admitted() {
+        let source = include_str!("semantics.rs");
+        let source = &source[..source.find("#[cfg(test)]").unwrap()];
+        let mut names = BTreeSet::new();
+        for literal in source.split('"').skip(1).step_by(2) {
+            let versioned = literal.rsplit_once("-v").is_some_and(|(stem, v)| {
+                !stem.is_empty() && !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
+            });
+            if versioned
+                && literal
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                names.insert(literal);
+            }
+        }
+        assert!(
+            names.contains(crate::semantics::RATE_WINDOW_AUDIT),
+            "{names:?}"
+        );
+        assert!(names.len() > 20, "{names:?}");
+        for name in names {
+            let conn = current_schema();
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migration_audits VALUES(?1,?1,1,'{}','fixed')",
+                [name],
+            )
+            .unwrap();
+            verify(&conn).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
     }
     #[test]
     fn historical_layout_uses_normalized_gate_and_still_refuses_constraint_drift() {

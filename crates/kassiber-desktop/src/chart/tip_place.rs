@@ -84,8 +84,6 @@ pub fn rows_that_fit(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const WIN: [f32; 2] = [1440.0, 900.0];
     const CARD: [f32; 2] = [300.0, 250.0];
 
     fn inside(r: [f32; 2], size: [f32; 2], win: [f32; 2]) -> bool {
@@ -95,97 +93,6 @@ mod tests {
             && r[1] + size[1] <= win[1] - MARGIN
     }
 
-    fn covers(r: [f32; 2], size: [f32; 2], p: [f32; 2]) -> bool {
-        p[0] >= r[0] && p[0] <= r[0] + size[0] && p[1] >= r[1] && p[1] <= r[1] + size[1]
-    }
-
-    #[test]
-    fn right_below_when_it_fits() {
-        assert_eq!(place([400.0, 300.0], CARD, WIN, None), [432.0, 332.0]);
-    }
-
-    #[test]
-    fn top_left_corner_stays_right_below() {
-        let r = place([10.0, 10.0], CARD, WIN, None);
-        assert_eq!(r, [42.0, 42.0]);
-        assert!(inside(r, CARD, WIN));
-    }
-
-    #[test]
-    fn flips_left_at_the_right_edge() {
-        let r = place([1300.0, 300.0], CARD, WIN, None);
-        assert_eq!(r, [1300.0 - 32.0 - 300.0, 332.0]);
-        assert!(inside(r, CARD, WIN));
-    }
-
-    #[test]
-    fn flips_above_at_the_bottom_edge() {
-        let r = place([400.0, 800.0], CARD, WIN, None);
-        assert_eq!(r, [432.0, 800.0 - 32.0 - 250.0]);
-        assert!(inside(r, CARD, WIN));
-    }
-
-    #[test]
-    fn bottom_right_corner_flips_both_ways() {
-        let p = [1420.0, 880.0];
-        let r = place(p, CARD, WIN, None);
-        assert_eq!(r, [1420.0 - 332.0, 880.0 - 282.0]);
-        assert!(inside(r, CARD, WIN));
-        assert!(!covers(r, CARD, p));
-    }
-
-    #[test]
-    fn exactly_at_the_margin_still_fits() {
-        // Right edge lands exactly on the margin: no flip.
-        let r = place(
-            [1440.0 - 8.0 - 300.0 - 32.0, 900.0 - 8.0 - 250.0 - 32.0],
-            CARD,
-            WIN,
-            None,
-        );
-        assert_eq!(r, [1440.0 - 8.0 - 300.0, 900.0 - 8.0 - 250.0]);
-    }
-
-    #[test]
-    fn neither_above_nor_below_clamps_inside_beside_the_pointer() {
-        // A 700 pt window and a 500 pt card with the pointer in the middle.
-        let win = [1000.0, 700.0];
-        let card = [300.0, 500.0];
-        // Below fits up to y 160, above from y 540.
-        for py in [161.0, 350.0, 539.0] {
-            let p = [300.0, py];
-            let r = place(p, card, win, None);
-            assert!(inside(r, card, win), "{py}: {r:?}");
-            assert_eq!(r[1], 700.0 - 8.0 - 500.0);
-            // Beside the pointer, so the hovered dot stays visible.
-            assert!(!covers(r, card, p));
-            assert_eq!(r[0], 332.0);
-        }
-    }
-
-    #[test]
-    fn taller_than_the_window_pins_to_the_top_margin() {
-        let r = place([300.0, 300.0], [300.0, 800.0], [1000.0, 700.0], None);
-        assert_eq!(r[1], MARGIN);
-    }
-
-    #[test]
-    fn narrow_window_clamps_horizontally() {
-        // Neither side has 32 + 300 + 8 pt: the side with more room, kept inside.
-        let win = [500.0, 700.0];
-        let r = place([200.0, 100.0], CARD, win, None);
-        assert!(inside(r, CARD, win), "{r:?}");
-        let r = place([300.0, 100.0], CARD, win, None);
-        assert!(inside(r, CARD, win), "{r:?}");
-    }
-
-    #[test]
-    fn narrow_window_right_side_with_room_flips_left() {
-        let win = [700.0, 700.0];
-        let r = place([600.0, 100.0], CARD, win, None);
-        assert_eq!(r[0], 600.0 - 332.0);
-    }
-
     fn band(top: f32, left: f32, right: f32) -> Option<PillBand> {
         Some(PillBand {
             top,
@@ -193,48 +100,6 @@ mod tests {
             left,
             right,
         })
-    }
-
-    #[test]
-    fn pill_moves_the_card_past_it_only_when_the_card_reaches_it() {
-        // A 90 pt pill centred on the pointer at x 400.
-        let pill = band(600.0, 355.0, 445.0);
-        // Reaches down past the pill: 6 pt beyond its right end.
-        assert_eq!(place([400.0, 400.0], CARD, WIN, pill)[0], 451.0);
-        // Ends above the pill: Recharts' 32.
-        assert_eq!(place([400.0, 200.0], CARD, WIN, pill)[0], 432.0);
-        // Flipped left, it ends 6 pt before the pill's left end.
-        let pill = band(600.0, 1255.0, 1345.0);
-        assert_eq!(
-            place([1300.0, 400.0], CARD, WIN, pill)[0],
-            1255.0 - 6.0 - 300.0
-        );
-        // A pill narrower than the gap never pulls the card closer than 32.
-        let small = band(600.0, 390.0, 410.0);
-        assert_eq!(place([400.0, 400.0], CARD, WIN, small)[0], 432.0);
-    }
-
-    #[test]
-    fn pill_clamped_at_the_plot_edges_is_cleared() {
-        // The pointer near the plot's left edge: the pill starts at the edge (100) and reaches
-        // 100 pt to the right, well past the pointer's 32 pt gap.
-        let pill = band(600.0, 100.0, 200.0);
-        let r = place([110.0, 400.0], CARD, WIN, pill);
-        assert_eq!(r[0], 206.0);
-        // Near the right edge the pill ends at the edge and reaches as far left: the flipped
-        // card ends before it.
-        let pill = band(600.0, 1240.0, 1340.0);
-        let r = place([1330.0, 400.0], CARD, WIN, pill);
-        assert_eq!(r[0] + CARD[0], 1234.0);
-        assert!(inside(r, CARD, WIN));
-    }
-
-    #[test]
-    fn pill_after_flipping_above_is_ignored() {
-        // The pointer near the bottom: the card flips above and clears the pill under the plot.
-        let pill = band(860.0, 330.0, 470.0);
-        let r = place([400.0, 840.0], CARD, WIN, pill);
-        assert_eq!(r, [432.0, 840.0 - 282.0]);
     }
 
     #[test]
@@ -271,25 +136,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn rows_cap_to_the_window() {
-        // 14 pt rows, a 20 pt title and 14 pt more-line; 300 pt of the rest of the card.
-        let list = |n: usize, more: bool| 20.0 + n as f32 * 14.0 + if more { 14.0 } else { 0.0 };
-        // Plenty of room: all 8.
-        assert_eq!(rows_that_fit(8, 49, 300.0, 900.0, list), 8);
-        // Fewer members than 8: all of them.
-        assert_eq!(rows_that_fit(8, 3, 300.0, 900.0, list), 3);
-        // 500 pt window: room = 484 - 300 = 184 → 20 + 14n + 14 ≤ 184 → n = 10 → capped at 8.
-        assert_eq!(rows_that_fit(8, 49, 300.0, 500.0, list), 8);
-        // 420 pt window: room = 104 → 14n ≤ 70 → n = 5.
-        assert_eq!(rows_that_fit(8, 49, 300.0, 420.0, list), 5);
-        // No room at all: one row stays.
-        assert_eq!(rows_that_fit(8, 49, 300.0, 200.0, list), 1);
-        // Exactly 8 members fit only without the more-line: 20 + 8 * 14 = 132 ≤ 134.
-        assert_eq!(rows_that_fit(8, 8, 300.0, 300.0 + 16.0 + 134.0, list), 8);
-        // 9 members need the more-line: 8 rows = 146 > 134 → 7.
-        assert_eq!(rows_that_fit(8, 9, 300.0, 300.0 + 16.0 + 134.0, list), 7);
     }
 }

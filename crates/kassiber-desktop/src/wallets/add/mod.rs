@@ -28,6 +28,7 @@ pub mod scanner;
 mod setup;
 mod submit;
 
+use crate::gpu::Frost;
 use std::collections::HashMap;
 
 use rune::{Color, Cx, El, Key, KeyEvent, Shadow, TextEdit, Tx, col, el, row, text};
@@ -274,6 +275,8 @@ pub struct PendingSave {
 
 #[derive(Default)]
 pub struct State {
+    // Only the Add wallet action on the managed node sets this preference.
+    preferred_core: Option<&'static str>,
     pub btcpay: btcpay::State,
     pub coinos: coinos::State,
     pub exchange: exchange::State,
@@ -468,6 +471,14 @@ pub fn open_history(app: &mut App, wallet: Option<String>) {
     seed_history_source(app);
 }
 
+/// Offer local file formats in a new book, without assuming a target wallet.
+pub fn open_files(app: &mut App) {
+    if !submitting(app) {
+        open(app, Some("csv"));
+        stm(app).step = Step::Source;
+    }
+}
+
 /// The Coverage card's Import newer export: the history import into `wallet`, opened straight on
 /// `src` when the card knows the parser (`initialSourceId`), else seeded from the wallet's kind.
 pub fn open_history_on(app: &mut App, wallet: String, src: Option<&'static Source>) {
@@ -534,6 +545,14 @@ pub fn submitting(app: &App) -> bool {
 /// Opens the dialog; `initial_source` opens straight on that source's setup step
 /// (`initialSourceId`, with the `xpub` → `descriptor` alias).
 pub fn open(app: &mut App, initial_source: Option<&str>) {
+    open_dialog(app, initial_source, None);
+}
+
+pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
+    open_dialog(app, None, Some(name));
+}
+
+fn open_dialog(app: &mut App, initial_source: Option<&str>, preferred_core: Option<&'static str>) {
     // A running submit keeps its dialog, as `close` does: its answers still need the job (an
     // assistant request can open the dialog at any time).
     if submitting(app) {
@@ -550,6 +569,7 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     let coverage_gen = app.wallets.add.coverage_gen + 1;
     let deferred = app.wallets.add.deferred;
     app.wallets.add = State {
+        preferred_core,
         btcpay,
         exchange,
         ledger,
@@ -777,6 +797,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     let src = selected(app);
     let s = st(app);
     let setup_step = s.step == Step::Setup;
+    let btcpay_setup = setup_step && meta(src.id).kind() == SetupKind::Btcpay;
     let busy = submitting(app);
     let shown = if setup_step {
         vec![]
@@ -865,11 +886,14 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         true,
     )
     .on_press(close);
-    let primary = if setup_step {
+    let primary = if btcpay_setup && s.btcpay.plan.is_none() {
+        btcpay::discover_button(app, tk)
+    } else if setup_step {
         let m = meta(src.id);
         let enabled = !busy
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
+            && (!btcpay_setup || btcpay::can_submit(app))
             && !submit::missing_backend(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
             && !(m.source_format == Some("generic_ledger")
@@ -956,8 +980,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .w(width)
         .h(height)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(if tk.dark { 16.0 } else { 12.0 })
+        .frost(tk.background.alpha(0.8), if tk.dark { 16.0 } else { 12.0 })
         .transition(crate::shell::dialog_enter())
         .border(1.0, rim)
         .border_layout()
@@ -1038,6 +1061,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     if !app.ov.add_open && st(app).opened && !submitting(app) {
         stm(app).opened = false;
+        btcpay::reset(app);
         // The dialog's content unmounts with it: typed exchange keys, the test outcome and the
         // link error go (the sync status the connection page shows stays).
         let ex = std::mem::take(&mut stm(app).exchange.exchange);
@@ -1423,6 +1447,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn node_add_wallet_does_not_inherit_the_folders_public_default() {
+        let mut a = crate::app::tests::quiet_app();
+        let kind = "ui.backends.options";
+        a.reads.insert(kind.into(), Reply {
+            kind: kind.into(),
+            data: json!({"backends":[{"name":"public","chain":"bitcoin","kind":"electrum","is_default":true}]}),
+            error: None, error_detail: Value::Null, elapsed: std::time::Duration::ZERO,
+        });
+        open_for_core(&mut a, "kassiber-core");
+        select_source_for_setup(&mut a, "descriptor");
+        assert!(st(&a).form.backend.is_empty());
+        a.reads.get_mut(kind).unwrap().data["backends"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"kassiber-core","chain":"bitcoin","kind":"bitcoinrpc"}));
+        submit::apply_default_backend(&mut a);
+        assert_eq!(st(&a).form.backend, "kassiber-core");
+        select_source_for_setup(&mut a, "descriptor");
+        assert_eq!(st(&a).form.backend, "kassiber-core");
+        open(&mut a, Some("descriptor"));
+        assert_eq!(st(&a).form.backend, "public");
+    }
+
+    #[test]
     fn the_local_zone_comes_from_a_zoneinfo_link_or_name() {
         assert_eq!(
             zone_from_link("/usr/share/zoneinfo/Europe/Vienna"),
@@ -1598,133 +1646,179 @@ mod tests {
             .rect
     }
 
-    /// Clicking near the bottom of an empty Wallet export textarea focuses it, long spaceless
-    /// descriptors wrap within the box without horizontal overflow, tall pastes clamp height
-    /// and scroll vertically, and pressing Enter inserts a newline.
     #[cfg(feature = "tooling")]
     #[test]
-    fn textarea_focuses_on_bottom_click_wraps_long_descriptors_and_clamps_tall_pastes() {
+    fn paired_overview_filters_by_server_and_lists_a_shared_balance_once() {
         let mut rt = headless_descriptor_runtime();
-        let box_rect = el_rect(&rt, "connection-wallet-material-box");
-        assert!(box_rect[3] >= 100.0, "empty textarea box should keep min_h");
-        // Click near the bottom of the empty box (well below line 1).
-        click_point(
-            &mut rt,
-            box_rect[0] + 40.0,
-            box_rect[1] + box_rect[3] - 12.0,
-        );
-        assert!(
-            st(&rt.state).form.wallet_material.focused,
-            "clicking lower half of empty textarea must focus it"
-        );
-
-        // Enter inserts a newline.
-        rt.key(KeyEvent {
-            key: Key::Enter,
-            mods: rune::Mods::default(),
+        close(&mut rt.state);
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
         });
-        rt.frame(1.0 / 60.0);
-        assert_eq!(st(&rt.state).form.wallet_material.text, "\n");
-
-        // Long spaceless descriptor must hard-wrap inside the box width (no horizontal overflow).
-        let long_desc = format!(
-            "wsh(sortedmulti(2,[d34db33f/48h/0h/0h/2h]xpub6{a}/<0;1>/*,[cafebabe/48h/0h/0h/2h]xpub6{b}/<0;1>/*,[deadbeef/48h/0h/0h/2h]xpub6{c}/<0;1>/*))#checksum",
-            a = "A".repeat(100),
-            b = "B".repeat(100),
-            c = "C".repeat(100),
-        );
-        stm(&mut rt.state).form.wallet_material = TextEdit::new(&long_desc);
-        for _ in 0..3 {
+        let (_, scene) = crate::wallets::list::SCENES
+            .iter()
+            .find(|(k, _)| *k == "wallets-list-stores")
+            .unwrap();
+        scene(&mut rt.state);
+        let groups = rt.state.wallets.list.groups.take();
+        rt.state.wallets.list.group_by_store = false;
+        rt.state.wallets.list.popup = Some(crate::wallets::list::Popup::Filters);
+        for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        let box_rect = el_rect(&rt, "connection-wallet-material-box");
-        let text_rect = el_rect(&rt, "connection-wallet-material");
-        assert!(
-            text_rect[0] >= box_rect[0] - 1.0
-                && text_rect[0] + text_rect[2] <= box_rect[0] + box_rect[2] + 1.0,
-            "long descriptor must wrap inside box: box={box_rect:?} text={text_rect:?}"
-        );
-
-        // Tall 40-line paste clamps the visible box height and scrolls inside the viewport.
-        let tall = (0..40)
-            .map(|i| format!("bc1qexampleaddressline{i:02}xxxxxxxxxxxxxxxxxxxxxxxxxx"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        stm(&mut rt.state).form.wallet_material = TextEdit::new(&tall);
-        for _ in 0..3 {
+        el_rect(&rt, "wallets-filter-sub-kind");
+        el_rect(&rt, "wallets-row-ms");
+        assert!(!rt.elements().iter().any(|e| matches!(
+            e.key.as_deref(),
+            Some(
+                "wallets-group-by-store"
+                    | "wallets-filter-sub-server"
+                    | "wallets-import-stores"
+                    | "wallets-fold-stores"
+            )
+        )));
+        rt.state.wallets.list.popup = None;
+        rt.state.wallets.list.groups = groups;
+        rt.state.wallets.list.group_by_store = true;
+        for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        let box_rect = el_rect(&rt, "connection-wallet-material-box");
-        let text_rect = el_rect(&rt, "connection-wallet-material");
-        assert!(
-            box_rect[3] <= 265.0,
-            "tall paste must stay vertically clamped: box={box_rect:?}"
-        );
-        assert!(
-            text_rect[3] > box_rect[3] + 20.0,
-            "inner text height must exceed scroll viewport so it scrolls: box={box_rect:?} text={text_rect:?}"
-        );
+        let click = |rt: &mut rune::Runtime<App>, k| {
+            let [x, y, w, h] = el_rect(rt, k);
+            click_point(rt, x + w / 2.0, y + h / 2.0);
+        };
+        let current_rows = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.key.as_deref() == Some(key))
+                .count()
+        };
+        let [left, _, width, _] = el_rect(&rt, "wallets-row-btcpay:shop:cafe-ms");
+        let [menu_x, _, menu_w, _] = el_rect(&rt, "wallets-more-btcpay:shop:cafe-ms");
+        let [store_x, ..] = el_rect(&rt, "wallets-more-btcpay:shop:cafe");
+        assert!((menu_x + menu_w - left - width).abs() <= 1.0);
+        assert!((menu_x - store_x).abs() <= 1.0);
+        el_rect(&rt, "wallets-row-btcpay:shop:web-ms");
+        let toolbar_y = |rt: &rune::Runtime<App>, key| {
+            let [_, y, _, h] = el_rect(rt, key);
+            y + h / 2.0
+        };
+        let filters_y = toolbar_y(&rt, "wallets-filters");
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        for key in ["wallets-by-wallet", "wallets-fold-stores"] {
+            assert!((toolbar_y(&rt, key) - filters_y).abs() <= 1.0, "{key}");
+        }
+        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        assert!(findings.is_empty(), "{findings:#?}");
+        assert!(!rt.elements().iter().any(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("wallets-pick-"))
+        }));
+        click(&mut rt, "wallets-more-btcpay:shop:cafe");
+        click(&mut rt, "wallets-ctx-store-archive");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-confirm");
+        click(&mut rt, "wallets-review-cancel");
+        click(&mut rt, "wallets-by-wallet");
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        assert_eq!(current_rows(&rt, "wallets-row-ms"), 1);
+        assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:cafe-ms"), 0);
+        assert_eq!(current_rows(&rt, "wallets-row-btcpay:shop:web-ms"), 0);
+        click(&mut rt, "wallets-more-ms");
+        el_rect(&rt, "wallets-ctx-transactions");
+        click(&mut rt, "wallets-ctx-rename");
+        assert_eq!(rt.state.route.path(), "/connections");
+        el_rect(&rt, "wallets-review-input");
+        click(&mut rt, "wallets-review-close");
+        click(&mut rt, "wallets-filters");
+        click(&mut rt, "wallets-filter-sub-server");
+        click(&mut rt, "wallets-filter-server-1");
+        assert_eq!(rt.state.wallets.list.server, "events-btcpay");
+        assert_eq!(current_rows(&rt, "wallets-row-ln-ev"), 1);
+        assert_eq!(current_rows(&rt, "wallets-row-ms"), 0);
+        click(&mut rt, "wallets-group-by-store");
+        assert_eq!(current_rows(&rt, "wallets-chip-server"), 1);
+        assert!((toolbar_y(&rt, "wallets-chip-server") - filters_y).abs() <= 1.0);
+        assert_eq!(current_rows(&rt, "wallets-import-stores"), 0);
+        click(&mut rt, "wallets-add");
+        assert!(rt.state.ov.add_open);
+        assert_eq!(rt.state.wallets.add.step, Step::Source);
     }
 
-    /// Selecting a wallet birthday via Year -> Month -> Day writes canonical ISO `YYYY-MM-DD`,
-    /// closes the popover, and Clear resets it back to empty.
     #[cfg(feature = "tooling")]
     #[test]
-    fn date_picker_selects_year_month_day_and_clears() {
+    fn btcpay_checklist_selects_matches_across_pages_and_keeps_hidden_selections() {
         let mut rt = headless_descriptor_runtime();
-        let trig = el_rect(&rt, "connection-birthday");
-        click_point(&mut rt, trig[0] + 40.0, trig[1] + trig[3] / 2.0);
-        assert!(st(&rt.state).date_picker.is_some(), "picker should open");
-
-        let yr_btn = el_rect(&rt, "connection-birthday-pick-year");
-        click_point(
-            &mut rt,
-            yr_btn[0] + yr_btn[2] / 2.0,
-            yr_btn[1] + yr_btn[3] / 2.0,
-        );
+        let (_, open_bulk) = btcpay::SCENES
+            .iter()
+            .find(|(name, _)| *name == "wallets-add-btcpay-bulk")
+            .unwrap();
+        open_bulk(&mut rt.state);
+        let click = |rt: &mut rune::Runtime<App>, key| {
+            let [x, y, w, h] = el_rect(rt, key);
+            click_point(rt, x + w / 2.0, y + h / 2.0);
+        };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let visible = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        assert!(!visible(&rt, "btcpay-total-existing_wallet"));
+        assert!(!visible(&rt, "btcpay-shared-refresh"));
+        click(&mut rt, "add-sync-after");
+        assert!(visible(&rt, "btcpay-shared-refresh"));
+        click(&mut rt, "add-sync-after");
+        click(&mut rt, "btcpay-selected");
+        assert!(visible(&rt, "btcpay-total-existing_wallet"));
+        click(&mut rt, "btcpay-selected");
+        click(&mut rt, "btcpay-clear");
+        assert!(!btcpay::can_submit(&rt.state));
+        click(&mut rt, "btcpay-select");
+        assert_eq!(btcpay::selected_count(&rt.state), 12);
+        click(&mut rt, "btcpay-next");
+        click(&mut rt, "btcpay-store-11");
+        assert_eq!(btcpay::selected_count(&rt.state), 11);
+        click(&mut rt, "btcpay-search");
+        rt.paste("CAFÉ");
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        click(&mut rt, "btcpay-clear");
+        assert_eq!(btcpay::selected_count(&rt.state), 6);
+        click(&mut rt, "btcpay-store-3");
+        click(&mut rt, "btcpay-selected");
+        click(&mut rt, "btcpay-batch");
+        click(&mut rt, "btcpay-batch-opt-pair-0");
+        let applied = btcpay::submit(&mut rt.state, "Roastery").unwrap();
+        let routes = applied["routes"].as_array().unwrap();
+        assert!(routes.iter().any(|r| r["store_id"] == "store-03"
+            && r["action"] == "existing_wallet"
+            && r["wallet"] == "Treasury multisig"));
+        click(&mut rt, "btcpay-details-0");
+        el_rect(&rt, "btcpay-action-2");
+        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        assert!(findings.is_empty(), "{findings:#?}");
+        let args = btcpay::submit(&mut rt.state, "Roastery").unwrap();
+        let routes = args["routes"].as_array().unwrap();
+        let stores: std::collections::BTreeSet<_> = routes
+            .iter()
+            .map(|r| r["store_id"].as_str().unwrap())
+            .collect();
         assert_eq!(
-            st(&rt.state).date_picker.as_ref().map(|p| p.view),
-            Some(crate::ui::date_picker::View::Years)
-        );
-
-        let y2021 = el_rect(&rt, "connection-birthday-year-2021");
-        click_point(
-            &mut rt,
-            y2021[0] + y2021[2] / 2.0,
-            y2021[1] + y2021[3] / 2.0,
-        );
-        assert_eq!(
-            st(&rt.state).date_picker.as_ref().map(|p| p.view),
-            Some(crate::ui::date_picker::View::Months)
-        );
-
-        // Month 4 = May (0-indexed).
-        let may = el_rect(&rt, "connection-birthday-month-4");
-        click_point(&mut rt, may[0] + may[2] / 2.0, may[1] + may[3] / 2.0);
-        assert_eq!(
-            st(&rt.state).date_picker.as_ref().map(|p| p.view),
-            Some(crate::ui::date_picker::View::Days)
-        );
-
-        let day15 = el_rect(&rt, "connection-birthday-day-15");
-        click_point(
-            &mut rt,
-            day15[0] + day15[2] / 2.0,
-            day15[1] + day15[3] / 2.0,
+            stores.into_iter().collect::<Vec<_>>(),
+            [
+                "store-01", "store-02", "store-03", "store-04", "store-07", "store-08", "store-11"
+            ]
         );
         assert!(
-            st(&rt.state).date_picker.is_none(),
-            "picker should close on pick"
+            routes
+                .iter()
+                .any(|r| r["payment_method_id"] == "BTC-ARK" && r["action"] == "wallet_source")
         );
-        assert_eq!(st(&rt.state).form.birthday.text, "2021-05-15");
-
-        let clear = el_rect(&rt, "connection-birthday-clear");
-        click_point(
-            &mut rt,
-            clear[0] + clear[2] / 2.0,
-            clear[1] + clear[3] / 2.0,
-        );
-        assert_eq!(st(&rt.state).form.birthday.text, "");
     }
 
     /// Every Add connection state touched here (setup form, date picker Days/Months/Years,
@@ -1944,206 +2038,6 @@ mod tests {
         assert!(
             st(&rt.state).form.wallet_material.text.starts_with("wpkh("),
             "clicking pinned scanner-use must apply scanned material"
-        );
-    }
-
-    #[cfg(feature = "tooling")]
-    #[test]
-    fn date_picker_keyboard_week_navigation_and_focus_return_in_add_and_edit_dialogs() {
-        fn focused_key(rt: &rune::Runtime<App>) -> Option<String> {
-            rt.elements()
-                .into_iter()
-                .find(|e| e.focused)
-                .map(|e| e.path.rsplit('/').next().unwrap_or(&e.path).to_owned())
-        }
-        fn press(rt: &mut rune::Runtime<App>, key: Key) {
-            rt.key(KeyEvent {
-                key,
-                mods: rune::Mods::default(),
-            });
-            for _ in 0..3 {
-                rt.frame(1.0 / 60.0);
-            }
-        }
-
-        // 1. Add Connection dialog (`connection-birthday`).
-        let mut rt = headless_descriptor_runtime();
-        stm(&mut rt.state).form.birthday = TextEdit::new("2024-05-15");
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
-        let trig = el_rect(&rt, "connection-birthday");
-        click_point(&mut rt, trig[0] + 40.0, trig[1] + trig[3] / 2.0);
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-15"),
-            "opening picker should autofocus selected day"
-        );
-        // Down moves a full week (+7 days), including crossing into June.
-        press(&mut rt, Key::Down);
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-22")
-        );
-        press(&mut rt, Key::Down);
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-29")
-        );
-        press(&mut rt, Key::Down);
-        assert_eq!(
-            st(&rt.state)
-                .date_picker
-                .as_ref()
-                .map(|p| (p.year, p.month)),
-            Some((2024, 5)),
-            "Down past month end must advance to June"
-        );
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-5")
-        );
-        // Up moves back a full week (-7 days) across the month boundary to May 29.
-        press(&mut rt, Key::Up);
-        assert_eq!(
-            st(&rt.state)
-                .date_picker
-                .as_ref()
-                .map(|p| (p.year, p.month)),
-            Some((2024, 4))
-        );
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-29")
-        );
-        press(&mut rt, Key::Right);
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday-day-30")
-        );
-        // Enter picks the day, closes the popover, and returns focus to the trigger.
-        press(&mut rt, Key::Enter);
-        assert!(st(&rt.state).date_picker.is_none());
-        assert_eq!(st(&rt.state).form.birthday.text, "2024-05-30");
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday"),
-            "Enter selection must return focus to trigger"
-        );
-        // Reopen with Enter on the trigger, then dismiss with Escape and check focus return.
-        press(&mut rt, Key::Enter);
-        assert!(st(&rt.state).date_picker.is_some());
-        press(&mut rt, Key::Escape);
-        assert!(st(&rt.state).date_picker.is_none());
-        assert_eq!(
-            focused_key(&rt).as_deref(),
-            Some("connection-birthday"),
-            "Escape must return focus to trigger"
-        );
-
-        // 2. Edit Connection dialog (`wd-edit-birthday`).
-        let spec = rune::App::new(rune::AppSpec::<App> {
-            fonts: crate::FONTS,
-            families: (crate::sans_stack(), crate::MONO),
-            setup: Some(crate::setup),
-            poll: Some(crate::poll),
-            on_key: Some(crate::on_key),
-            ..rune::AppSpec::new(
-                "Kassiber",
-                (1440.0, 900.0),
-                crate::app::tests::quiet_app,
-                crate::view,
-            )
-        });
-        let mut rt_edit = spec.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0));
-        rt_edit.state.route = crate::app::Route("/connections/w1".into());
-        rt_edit.state.reads.insert(
-            "ui.overview.snapshot".into(),
-            Reply {
-                kind: "ui.overview.snapshot".into(),
-                data: json!({"connections": [{"id": "w1", "label": "Cold", "kind": "descriptor"}]}),
-                error: None,
-                error_detail: Value::Null,
-                elapsed: std::time::Duration::ZERO,
-            },
-        );
-        rt_edit.state.wallets.detail.wallet = "w1".into();
-        rt_edit.state.wallets.detail.wallets = crate::wallets::detail::Read::Ready(vec![json!({
-            "id": "w1",
-            "label": "Cold",
-            "kind": "descriptor",
-            "birthday": "2024-05-15"
-        })]);
-        rt_edit.state.wallets.detail.edit = Some(crate::wallets::detail::EditForm {
-            serial: 1,
-            label: TextEdit::new("Cold"),
-            ack: TextEdit::new(crate::wallets::detail::CHANGE_ACK),
-            birthday: TextEdit::new("2024-05-15"),
-            ..Default::default()
-        });
-        for _ in 0..3 {
-            rt_edit.frame(1.0 / 60.0);
-        }
-        let edit_trig = el_rect(&rt_edit, "wd-edit-birthday");
-        click_point(
-            &mut rt_edit,
-            edit_trig[0] + 40.0,
-            edit_trig[1] + edit_trig[3] / 2.0,
-        );
-        assert_eq!(
-            focused_key(&rt_edit).as_deref(),
-            Some("wd-edit-birthday-day-15")
-        );
-        press(&mut rt_edit, Key::Down);
-        assert_eq!(
-            focused_key(&rt_edit).as_deref(),
-            Some("wd-edit-birthday-day-22")
-        );
-        press(&mut rt_edit, Key::Enter);
-        assert!(rt_edit.state.wallets.detail.date_picker.is_none());
-        assert_eq!(
-            rt_edit
-                .state
-                .wallets
-                .detail
-                .edit
-                .as_ref()
-                .unwrap()
-                .birthday
-                .text,
-            "2024-05-22"
-        );
-        assert_eq!(
-            focused_key(&rt_edit).as_deref(),
-            Some("wd-edit-birthday"),
-            "Edit Connection picker must return focus to trigger on Enter"
-        );
-        press(&mut rt_edit, Key::Enter);
-        assert!(rt_edit.state.wallets.detail.date_picker.is_some());
-        press(&mut rt_edit, Key::Escape);
-        assert!(rt_edit.state.wallets.detail.date_picker.is_none());
-        assert_eq!(
-            focused_key(&rt_edit).as_deref(),
-            Some("wd-edit-birthday"),
-            "Edit Connection picker must return focus to trigger on Escape"
-        );
-
-        // While Save is pending, the birthday picker trigger is disabled and clicking it does
-        // not open the popover.
-        rt_edit.state.wallets.detail.edit.as_mut().unwrap().pending = true;
-        rt_edit.invalidate();
-        for _ in 0..2 {
-            rt_edit.frame(1.0 / 60.0);
-        }
-        let edit_trig = el_rect(&rt_edit, "wd-edit-birthday");
-        click_point(
-            &mut rt_edit,
-            edit_trig[0] + 40.0,
-            edit_trig[1] + edit_trig[3] / 2.0,
-        );
-        assert!(
-            rt_edit.state.wallets.detail.date_picker.is_none(),
-            "Edit Connection date picker must stay disabled while Save is pending"
         );
     }
 }

@@ -18,6 +18,8 @@ pub mod dialogs;
 pub mod effects;
 #[cfg(feature = "pro")]
 mod experimental;
+mod extensions;
+pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
 pub mod market;
 pub mod model;
 pub mod network;
@@ -60,101 +62,107 @@ pub const AI: usize = 7;
 pub const DATA: usize = 8;
 pub const TERMINAL: usize = 9;
 pub const DEVELOPER: usize = 10;
-/// The open book's settings (country, tax year, cost basis, review options): last in the array
-/// so stored indexes keep their meaning.
+/// Keep existing section indexes stable when adding new pages.
 pub const BOOK: usize = 11;
 pub const EXPERIMENTAL: usize = 12;
 pub const SYNC: usize = 13;
+pub const EXTENSIONS: usize = 14;
 
 /// The rail order; `app.shell.settings_section` indexes it.
-pub static SECTIONS: [Section; 14] = [
+pub static SECTIONS: [Section; 15] = [
     Section {
         slug: "appearance",
         key: "appearance",
-        group: "general",
+        group: "app",
         icon: &I::PALETTE,
     },
     Section {
         slug: "market",
         key: "market",
-        group: "general",
+        group: "connections",
         icon: &I::CHART_LINE,
     },
     Section {
         slug: "bitcoin",
         key: "bitcoin",
-        group: "data",
+        group: "connections",
         icon: &I::BITCOIN,
     },
     Section {
         slug: "lightning",
         key: "lightning",
-        group: "data",
+        group: "connections",
         icon: &I::ZAP,
     },
     Section {
         slug: "liquid",
         key: "liquid",
-        group: "data",
+        group: "connections",
         icon: &I::DROPLETS,
     },
     Section {
         slug: "privacy",
         key: "privacy",
-        group: "privacySecurity",
+        group: "app",
         icon: &I::EYE,
     },
     Section {
         slug: "security",
         key: "lock",
-        group: "privacySecurity",
+        group: "app",
         icon: &I::LOCK,
     },
     Section {
         slug: "ai",
         key: "ai",
-        group: "general",
+        group: "connections",
         icon: &I::BOT,
     },
     Section {
         slug: "data",
         key: "storage",
-        group: "dataGroup",
+        group: "system",
         icon: &I::HARD_DRIVE,
     },
     Section {
         slug: "terminal",
         key: "terminal",
-        group: "desktop",
+        group: "system",
         icon: &I::TERMINAL,
     },
     Section {
         slug: "developer",
         key: "developer",
-        group: "desktop",
+        group: "system",
         icon: &I::WRENCH,
     },
     Section {
         slug: "book",
         key: "book",
-        group: "dataGroup",
+        group: "book",
         icon: &I::BOOK_OPEN,
     },
     Section {
         slug: "experimental",
         key: "experimental",
-        group: "desktop",
+        group: "system",
         icon: &I::FLASK_CONICAL,
     },
     Section {
         slug: "sync",
         key: "sync",
-        group: "dataGroup",
+        group: "book",
         icon: &I::NETWORK,
+    },
+    Section {
+        slug: "extensions",
+        key: "extensions",
+        group: "app",
+        icon: &I::PLUG,
     },
 ];
 
-const GROUPS: [&str; 5] = ["general", "dataGroup", "data", "privacySecurity", "desktop"];
+const GROUPS: [&str; 4] = ["book", "app", "connections", "system"];
 
 /// `SETTINGS_SECTION_FOR_SLUG`: canonical slugs and the older menu aliases.
 pub fn section_for_slug(slug: &str) -> Option<usize> {
@@ -174,6 +182,7 @@ pub fn section_for_slug(slug: &str) -> Option<usize> {
         "terminal" | "desktop" => TERMINAL,
         "developer" | "logs" => DEVELOPER,
         "book" | "books" | "tax" => BOOK,
+        "extensions" => EXTENSIONS,
         _ => return None,
     })
 }
@@ -248,7 +257,7 @@ impl Default for LocalPrefs {
 #[derive(Default)]
 pub struct Ui {
     pub prefs: LocalPrefs,
-    query: rune::TextEdit,
+    pub query: rune::TextEdit,
     /// The open select's trigger key.
     pub select: Option<String>,
     /// A copy button showing its check: (key, until).
@@ -258,7 +267,7 @@ pub struct Ui {
     /// A search result's row: washed until `highlight_until`.
     pub highlight: Option<&'static str>,
     pub highlight_until: f64,
-    /// Requested by a search result; revealed once its section shows (stale after 3 s).
+    /// Book links wait for the local read or review. Other search jumps expire after 3 s.
     pub pending_anchor: Option<(&'static str, f64)>,
     /// Reads made for this opening: (section loaded last, page was open).
     pub was_open: bool,
@@ -282,6 +291,8 @@ pub struct Ui {
     pub ai: ai::AiUi,
     pub agents: ai::Agents,
     pub terminal: desktop::Terminal,
+    extensions: extensions::State,
+    pub(crate) extension_write: Option<extensions::WriteReceipt>,
     pub backend: backend::BackendForm,
     /// The request (kind + arguments) of each backend connection test in flight, oldest first;
     /// kept outside the form, which starts over when it opens.
@@ -362,11 +373,15 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     // A search result scrolls its row into view once the section shows it.
     if let Some((anchor, at)) = app.settings.pending_anchor {
-        if app.clock - at > 3.0 {
+        let book_link = search::section_of(anchor) == Some(BOOK);
+        if book_link && current(app) != BOOK || !book_link && app.clock - at > 3.0 {
             app.settings.pending_anchor = None;
         } else if search::section_of(anchor) == Some(current(app))
             && search::anchor_ready(app, anchor)
         {
+            if current(app) == BOOK {
+                crate::reports::books::settings::reveal_profile(app, anchor);
+            }
             if let Some(key) = search::reveal_key(app, anchor) {
                 app.settings.open.insert(key, true);
             }
@@ -376,7 +391,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             app.settings.pending_anchor = None;
             tx.wake_after(std::time::Duration::from_millis(1550));
             changed = true;
-        } else {
+        } else if !book_link {
             tx.wake_after(std::time::Duration::from_millis(100));
         }
     }
@@ -411,6 +426,13 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// The work of `poll` that needs no `Tx` (also run by `prime`).
 fn step(app: &mut App) -> bool {
+    if app.locked
+        || app.prefs.hide_sensitive()
+        || !app.shell.settings_open
+        || current(app) != EXTENSIONS
+    {
+        app.settings.extensions.clear_if_active();
+    }
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
@@ -486,6 +508,7 @@ fn leave_section(app: &mut App, sec: usize) {
         }
         PRIVACY => s.privacy_filter = None,
         BOOK => crate::reports::books::settings::close_page(app),
+        EXTENSIONS => s.extensions = Default::default(),
         AI => {
             s.ai.update_error = None;
             s.ai.ack_error = None;
@@ -522,20 +545,23 @@ fn load_section(app: &mut App, sec: usize) {
         AI => ai::load(app),
         DATA => {
             send(app, "status", json!({"storage": true}), "settings.storage");
+            data::load_points(app);
         }
         TERMINAL => desktop::load_terminal(app),
-        BOOK if !try_open_book_page(app) => {
-            app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+        BOOK => {
+            let profiles = crate::reports::books::model::parse(
+                app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
+            );
+            if !open_book_page(app, &profiles) {
+                app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
+            }
         }
         _ => {}
     }
 }
 
 /// Settings › Book: the open book's settings, from the book list the shell already reads.
-fn try_open_book_page(app: &mut App) -> bool {
-    let p = crate::reports::books::model::parse(
-        app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
-    );
+fn open_book_page(app: &mut App, p: &crate::reports::books::model::Profiles) -> bool {
     let Some(pr) = p.profile(&p.active_workspace, &p.active_profile) else {
         return false;
     };
@@ -547,6 +573,7 @@ fn try_open_book_page(app: &mut App) -> bool {
 /// Only complete that initial load while the same empty pane is still visible.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     effects::on_reply(app, tag, r);
+    extensions::on_reply(app, tag, r);
     if tag == "app.profiles"
         && r.error.is_none()
         && showing(app)
@@ -554,7 +581,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         && app.settings.loaded == Some(BOOK)
         && !app.reports.books.form.page
     {
-        try_open_book_page(app);
+        open_book_page(app, &crate::reports::books::model::parse(&r.data));
     }
     #[cfg(feature = "pro")]
     if tag == devices::TAG {
@@ -678,6 +705,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
+    app.settings.extensions = Default::default();
     app.shell.settings_open = false;
     app.settings.query = Default::default();
     app.settings.pending_anchor = None;
@@ -758,7 +786,13 @@ pub fn prime(app: &mut App) {
     }
     subpage::settle(app);
     // A requested anchor is revealed without the scroll (the snapshot shows the wash).
-    if let Some((a, _)) = app.settings.pending_anchor.take() {
+    if let Some((a, _)) = app.settings.pending_anchor
+        && (current(app) != BOOK || search::anchor_ready(app, a))
+    {
+        app.settings.pending_anchor = None;
+        if current(app) == BOOK {
+            crate::reports::books::settings::reveal_profile(app, a);
+        }
         if let Some(key) = search::reveal_key(app, a) {
             app.settings.open.insert(key, true);
         }
@@ -943,6 +977,7 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
         AI => ai::view(app, tk, layer),
         DATA => data::view(app, tk, layer),
         TERMINAL => desktop::terminal_view(app, tk),
+        EXTENSIONS => extensions::view(app, tk, layer),
         BOOK => crate::reports::books::settings::page_view(app, tk, layer),
         _ => desktop::developer_view(app, tk),
     }
@@ -1027,13 +1062,7 @@ fn matches_query(app: &App) -> Vec<search::Result> {
     if query.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<_> = search::results(app)
-        .into_iter()
-        .filter(|hit| {
-            let haystack = hit.keywords.to_lowercase();
-            query.split_whitespace().all(|word| haystack.contains(word))
-        })
-        .collect();
+    let mut hits = search::matching(app, &query);
     hits.sort_by_key(|hit| {
         let title = hit.title.to_lowercase();
         (
@@ -1344,6 +1373,34 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-ai", |a| open_scene(a, AI)),
     ("settings-data", |a| open_scene(a, DATA)),
     ("settings-terminal", |a| open_scene(a, TERMINAL)),
+    ("settings-extensions", |a| open_scene(a, EXTENSIONS)),
+    #[cfg(test)]
+    ("settings-extension-review", extensions::review_scene),
+    #[cfg(test)]
+    ("settings-extension-form", extensions::form_scene),
+    #[cfg(test)]
+    ("settings-extension-record", extensions::record_scene),
+    #[cfg(test)]
+    ("settings-extension-receipt", extensions::receipt_scene),
+    #[cfg(test)]
+    ("settings-extension-check-history", |a| {
+        extensions::check_file_scene(a, false)
+    }),
+    #[cfg(test)]
+    ("settings-extension-check-export", |a| {
+        extensions::check_file_scene(a, true)
+    }),
+    #[cfg(test)]
+    ("settings-extension-permissions", |a| {
+        extensions::record_scene(a);
+        a.settings.open.insert("ext-permissions".into(), true);
+    }),
+    #[cfg(test)]
+    ("settings-extension-manage", extensions::manage_scene),
+    #[cfg(test)]
+    ("settings-extension-erase", extensions::erase_scene),
+    #[cfg(test)]
+    ("settings-extension-upgrade", extensions::upgrade_scene),
     ("settings-developer", |a| open_scene(a, DEVELOPER)),
     ("settings-developer-dev", |a| {
         a.prefs.developer_tools = true;

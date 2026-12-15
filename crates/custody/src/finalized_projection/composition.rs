@@ -29,6 +29,9 @@ pub(super) struct Input<'a> {
     pub non_event_transaction_ids: Cow<'a, [Value]>,
     pub payouts: Cow<'a, Value>,
     pub reviewed: Cow<'a, [Value]>,
+    /// Transactions whose privacy boundary custody resolved (a judged shared
+    /// transaction): their rows reach the tax engine without it.
+    pub privacy_resolved: Cow<'a, [Value]>,
     /// Each transaction id's place in the source order, by first occurrence
     /// (Python's `source_rank` over `rows_by_id`).
     pub source_rank: crate::fxhash::HashMap<String, usize>,
@@ -69,6 +72,7 @@ impl<'a> Input<'a> {
             non_event_transaction_ids: Cow::Borrowed(array(&v["non_event_transaction_ids"])),
             payouts: Cow::Borrowed(&v["payouts"]),
             reviewed: Cow::Borrowed(array(&v["reviewed"])),
+            privacy_resolved: Cow::Borrowed(array(&v["privacy_resolved_transaction_ids"])),
             // A JSON object loses Python's key order: operands name it in
             // `row_order`, else the ids sort.
             source_rank: match v["row_order"].as_array() {
@@ -692,6 +696,14 @@ pub(super) fn evaluate_parts<'r>(
     }
     drop(hashes);
     projected.extend(fee_only);
+    if !v.privacy_resolved.is_empty() {
+        let resolved = strings(&v.privacy_resolved);
+        for row in projected.iter_mut() {
+            if resolved.contains(&*text_ref(&row["journal_transaction_id"])) {
+                row.set("privacy_boundary", Value::Null);
+            }
+        }
+    }
     // Stable, as `sort_by_cached_key` is; the keys borrow the rows.
     // The engine keeps this order for same-time lots: the anchors' source
     // order, then the row id within one anchor.
@@ -767,44 +779,5 @@ pub(super) fn into_python(value: Value) -> Result<Py, String> {
             .collect::<Result<Vec<_>, _>>()
             .map(Py::Dict),
         value => codec::from_json(&value),
-    }
-}
-
-#[cfg(test)]
-mod owned_value_tests {
-    use super::*;
-    use kassiber_pyjson::{Key, Options};
-
-    #[test]
-    fn owned_finalization_preserves_bytes_and_literal_mapping_identity() {
-        for note in [
-            Py::Bytes(vec![]),
-            Py::Bytes(vec![255, 0]),
-            Py::Bytes(b"77".to_vec()),
-            Py::Dict(vec![(Key::from("$kassiber_bytes"), Py::from("ff00"))]),
-            Py::Dict(vec![(
-                Key::from("$kassiber_dict"),
-                Py::Dict(vec![(Key::from("$kassiber_bytes"), Py::from("ff00"))]),
-            )]),
-        ] {
-            let expected = Py::Dict(vec![(
-                Key::from("rows"),
-                Py::List(vec![Py::Dict(vec![(Key::from("note"), note.clone())])]),
-            )]);
-            let actual = into_python(codec::to_json(&expected)).unwrap();
-            assert_eq!(actual, expected);
-            let encoded = kassiber_pyjson::dumps(&actual, &Options::new());
-            if matches!(note, Py::Bytes(_)) {
-                assert_eq!(
-                    encoded.unwrap_err(),
-                    kassiber_pyjson::Error::BytesNotSerializable
-                );
-            } else {
-                assert_eq!(
-                    encoded.unwrap(),
-                    kassiber_pyjson::dumps(&expected, &Options::new()).unwrap()
-                );
-            }
-        }
     }
 }

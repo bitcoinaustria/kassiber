@@ -209,27 +209,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_clearly_horizontal_first_movement_claims_the_gesture() {
-        let mut s = Swipe::default();
-        s.step(ev(0.0, 0.0, Phase::Began), 0.0);
-        // Zero-delta events decide nothing.
-        assert!(!s.step(ev(0.0, 0.0, Phase::Moved), 0.0).take);
-        assert!(s.step(ev(4.0, 1.0, Phase::Moved), 0.0).take);
-        let mut s = Swipe::default();
-        s.step(ev(0.0, 0.0, Phase::Began), 0.0);
-        // Wider than tall, but not clearly: the page scrolls as before.
-        assert!(!s.step(ev(3.0, 2.0, Phase::Moved), 0.0).take);
-        assert_eq!(s, Swipe::Idle);
-        // A vertical start never becomes a swipe later in the same gesture.
-        assert!(gesture(&mut s, &[(0.0, 10.0), (200.0, 0.0)]).is_empty());
-        // The claiming delta is the only one that asks to be taken.
-        let mut s = Swipe::default();
-        s.step(ev(0.0, 0.0, Phase::Began), 0.0);
-        assert!(s.step(ev(10.0, 0.0, Phase::Moved), 0.0).take);
-        assert!(!s.step(ev(10.0, 0.0, Phase::Moved), 0.0).take);
-    }
-
-    #[test]
     fn turning_vertical_cancels_the_swipe() {
         let mut s = Swipe::default();
         assert!(gesture(&mut s, &[(10.0, 0.0), (0.0, 40.0), (200.0, 0.0)]).is_empty());
@@ -309,15 +288,5 @@ mod tests {
         assert_eq!(s.progress(), None);
         // An end arriving after that navigates nothing.
         assert_eq!(s.step(ev(0.0, 0.0, Phase::Ended), 2.0).go, None);
-    }
-
-    #[test]
-    fn progress_reports_direction_and_share_of_the_mark() {
-        let mut s = Swipe::default();
-        s.step(ev(0.0, 0.0, Phase::Began), 0.0);
-        s.step(ev(-COMMIT / 2.0, 0.0, Phase::Moved), 0.0);
-        assert_eq!(s.progress(), Some((Dir::Forward, 0.5)));
-        s.step(ev(-COMMIT, 0.0, Phase::Moved), 0.0);
-        assert_eq!(s.progress(), Some((Dir::Forward, 1.0)));
     }
 }

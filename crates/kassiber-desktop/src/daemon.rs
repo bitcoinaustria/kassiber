@@ -713,6 +713,7 @@ struct Process {
     spawned_at: Instant,
     /// A terminal record arrived: the process served something.
     answered: bool,
+    started_node: bool,
     source: &'static str,
 }
 
@@ -941,6 +942,7 @@ impl Process {
             ready,
             spawned_at: Instant::now(),
             answered: false,
+            started_node: false,
             source: cmd.source,
         })
     }
@@ -981,7 +983,13 @@ impl Drop for Process {
     fn drop(&mut self) {
         if !self.is_broken() {
             let _ = self.write(&json!({"request_id": "shutdown", "kind": "daemon.shutdown"}));
-            let deadline = Instant::now() + Duration::from_millis(500);
+            // Give Core time to flush its chain state, including on slow disks.
+            let deadline = Instant::now()
+                + if self.started_node {
+                    Duration::from_secs(35)
+                } else {
+                    Duration::from_millis(500)
+                };
             while Instant::now() < deadline {
                 if let Ok(Some(_)) = self.child.lock().unwrap().try_wait() {
                     self.broken.store(true, Ordering::SeqCst);
@@ -1331,6 +1339,7 @@ impl Supervisor {
         } else {
             json!({"request_id": request_id, "kind": kind, "args": args})
         };
+        p.started_node |= kind == "ui.node.start";
         match p.write(&line) {
             Ok(()) => Ok(p.pgen),
             Err(e) => {

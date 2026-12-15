@@ -1614,6 +1614,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
+name = "encodify"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab7f638cb35e10aa08efd439d11ddcbeef7d52dd987c4956a6ff2cc1061020f3"
+dependencies = [
+ "memchr",
+ "simdutf8",
+]
+
+[[package]]
 name = "endi"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2261,6 +2271,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 dependencies = [
  "foldhash",
+]
+
+[[package]]
+name = "hashify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04a037b1848eada162d6534c206770180e6bfc0eaa97292250c3e7179d8b1f73"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -3345,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "kassiber"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 dependencies = [
  "flate2",
  "kassiber-ai",
@@ -3356,10 +3377,13 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extension-sdk",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-journals",
  "kassiber-net",
+ "kassiber-node",
  "kassiber-operator",
  "kassiber-ownership",
  "kassiber-paths",
@@ -3447,6 +3471,7 @@ dependencies = [
  "kassiber-daemon",
  "kassiber-diagnostics",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-ipc",
  "kassiber-mcp",
@@ -3468,10 +3493,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "kassiber-clock-shim"
+name = "kassiber-commerce"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "kassiber-extension-sdk",
+ "serde",
+ "time",
 ]
 
 [[package]]
@@ -3506,9 +3533,11 @@ dependencies = [
  "kassiber-ai",
  "kassiber-backup",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-mcp",
  "kassiber-net",
+ "kassiber-node",
  "kassiber-operator",
  "kassiber-paths",
  "kassiber-pyjson",
@@ -3549,6 +3578,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "kassiber-extension-sdk"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "kassiber-extensions"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "kassiber-backup",
+ "kassiber-commerce",
+ "kassiber-extension-sdk",
+ "kassiber-ipc",
+ "kassiber-paths",
+ "kassiber-wallets",
+ "num-bigint",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "time",
+ "wasmi",
+ "wasmparser",
+ "zeroize",
+]
+
+[[package]]
 name = "kassiber-imports"
 version = "0.1.0"
 dependencies = [
@@ -3563,6 +3625,7 @@ dependencies = [
 name = "kassiber-ipc"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "libc",
  "serde_json",
  "tempfile",
@@ -3635,6 +3698,30 @@ dependencies = [
  "toml_edit 0.25.17+spec-1.1.0",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "kassiber-node"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bitcoin",
+ "flate2",
+ "getrandom 0.4.3",
+ "kassiber-chain",
+ "kassiber-envelope",
+ "kassiber-ipc",
+ "kassiber-net",
+ "kassiber-paths",
+ "kassiber-pyjson",
+ "kassiber-setup",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -3823,6 +3910,7 @@ dependencies = [
  "kassiber-transactions",
  "kassiber-wallets",
  "kassiber-xlsx",
+ "mail-parser",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -3863,26 +3951,6 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
-]
-
-[[package]]
-name = "kassiber-session-replay"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "flate2",
- "kassiber-ownership",
- "kassiber-paths",
- "kassiber-store",
- "libc",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "zip",
 ]
 
 [[package]]
@@ -3947,6 +4015,7 @@ dependencies = [
 name = "kassiber-test-support"
 version = "0.1.0"
 dependencies = [
+ "kassiber-xlsx",
  "tempfile",
 ]
 
@@ -3955,6 +4024,7 @@ name = "kassiber-transactions"
 version = "0.1.0"
 dependencies = [
  "fancy-regex 0.20.0",
+ "kassiber-custody",
  "kassiber-envelope",
  "kassiber-paths",
  "kassiber-pydecimal",
@@ -3994,6 +4064,7 @@ dependencies = [
  "bdk_chain",
  "bdk_core",
  "bdk_wallet",
+ "bip39",
  "bitcoin",
  "elements-miniscript",
  "flate2",
@@ -4330,6 +4401,18 @@ name = "mac-addr"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3d25b0e0b648a86960ac23b7ad4abb9717601dec6f66c165f5b037f3f03065f"
+
+[[package]]
+name = "mail-parser"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cf90f9a98c022f60db5c29f57aad3c844136cfd850dff03ddf4ddc692fea06d"
+dependencies = [
+ "encodify",
+ "hashify",
+ "memchr",
+ "simdutf8",
+]
 
 [[package]]
 name = "matchers"

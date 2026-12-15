@@ -106,6 +106,14 @@ years and currencies are taken from the tax authorities' own pages
 [India](tax-country-in.md), [South Africa](tax-country-za.md)); none has
 vectors yet, which a reviewer's worked cases would add.
 
+`none` is no country: a book with **no tax residence**, so no capital gains
+are taxed ([specification](tax-country-none.md)). It is not a preview (no
+country's law applies), has `rules = NoTax`, the profile's currency, `Never`
+(no holding period), the generic methods and pool scopes, UTC with any
+supported zone and the locked calendar year, generic engine rules, and only
+the `open_positions` generator. Gains are still computed, for information
+and for a later residence.
+
 A book's tax calendar is its country's unless the country lets it choose
 ([book settings](tax.md#book-settings)): `Country::book_calendar`
 validates a book's choice and `BookCalendar` (`crates/tax-countries/src/book.rs`)
@@ -126,7 +134,7 @@ Vienna calendar (`timezone`), German reports (`locale`), cross-asset carry
 rules (`rules == Austria`: Alt/Neu, Kennzahlen, the E 1kv, the exit tax's
 regimes). For `generic` and `at` every answer equals the old branch, so
 numbers, stored rows and exports are unchanged; the parity suites checked it,
-and their frozen goldens and recorded sessions still do.
+and their frozen goldens still do.
 
 ### What reads it
 

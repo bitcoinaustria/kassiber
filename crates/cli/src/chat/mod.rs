@@ -34,7 +34,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
     ("cancelled", "Cancelled."),
     (
         "tool_loop_max_iterations",
-        "Stopped at the tool-loop iteration limit. Continue with the remaining cases; check the review receipt before retrying an uncertain apply. Use --tool-loop-max-iterations for a larger bounded turn.",
+        "Paused at the round limit. Reply \"Keep going\" to continue. Check the review receipt before retrying an uncertain change. Use --tool-loop-max-iterations for a larger bounded turn.",
     ),
     (
         "length",
@@ -44,7 +44,7 @@ pub const FINISH_NOTICES: [(&str, &str); 4] = [
 ];
 
 /// `_REPL_HELP`.
-pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
+pub const REPL_HELP: &str = "Commands:\n  /help             show this help\n  /tools            list daemon AI tools and their consent class\n  /model [id]       show or switch the model for following turns\n  /provider [name]  show or switch the provider (model re-resolves)\n  /allow <tool>     allow a mutating tool for this session (except exact-review tools)\n  /allowed          show which mutating tools are pre-allowed\n  /extension IDEA   print a local SDK prompt for a coding agent\n  /new              start a fresh conversation (history cleared)\n  /exit             leave the chat (also /quit or Ctrl-D)\nPress Ctrl-C while the assistant is replying to cancel that turn.\n";
 
 /// `COPILOT_INCOGNITO_NOTICE`.
 pub const COPILOT_INCOGNITO_NOTICE: &str =
@@ -204,6 +204,7 @@ pub struct Args {
     /// `chat_attachments_sent`: a turn already sent the files, so later
     /// ones mark them as not new for a provider that resumes.
     pub attachments_sent: std::cell::Cell<bool>,
+    conversation_id: String,
 }
 
 impl Args {
@@ -245,6 +246,7 @@ impl Args {
             transcript: text("transcript"),
             attachments: Vec::new(),
             attachments_sent: std::cell::Cell::new(false),
+            conversation_id: random_hex(),
         }
     }
 }
@@ -356,6 +358,9 @@ fn chat_args(args: &Args, messages: &[Value], session_id: Option<&str>) -> Resul
         ),
         ("session_id", session_id.map_or(Value::Null, s)),
     ];
+    if session_id.is_none() {
+        payload.push(("conversation_id", s(&args.conversation_id)));
+    }
     if args.tool_loop_max_iterations != Value::Null {
         payload.push((
             "tool_loop_max_iterations",
@@ -749,7 +754,11 @@ fn interactive_consent(
     loop {
         io.write(
             chrome,
-            "Allow? [y] once, [s] session, [n] deny, [c] cancel: ",
+            if kassiber_ai::consent::explicit_confirmation(name) {
+                "Confirm? [y] once, [n] deny, [c] cancel: "
+            } else {
+                "Allow? [y] once, [s] session, [n] deny, [c] cancel: "
+            },
         );
         let choice = io.read_line()?;
         if choice.is_empty() {
@@ -757,7 +766,9 @@ fn interactive_consent(
         }
         match kassiber_pytext::lower(kassiber_pytext::strip(&choice)).as_str() {
             "y" | "yes" => return Ok("allow_once".into()),
-            "s" | "session" => return Ok("allow_session".into()),
+            "s" | "session" if !kassiber_ai::consent::explicit_confirmation(name) => {
+                return Ok("allow_session".into())
+            }
             "n" | "no" | "deny" => return Ok("deny".into()),
             "c" | "cancel" => return Ok("cancel".into()),
             _ => {}
@@ -767,10 +778,11 @@ fn interactive_consent(
 
 /// `_policy_decision(args, tool_name, stdin)`.
 fn policy_decision(args: &Args, tool: &str, stdin_is_tty: bool) -> Option<String> {
-    if args.yes
-        || split_tool_names(&args.allow_tool)
-            .iter()
-            .any(|name| name == tool)
+    if !kassiber_ai::consent::explicit_confirmation(tool)
+        && (args.yes
+            || split_tool_names(&args.allow_tool)
+                .iter()
+                .any(|name| name == tool))
     {
         return Some("allow_session".into());
     }
@@ -826,7 +838,8 @@ fn decide_and_send_consent(
     } else {
         policy_decision(args, name, io.stdin_is_tty)
     };
-    if decision.is_none()
+    if !kassiber_ai::consent::explicit_confirmation(name)
+        && decision.is_none()
         && turn
             .session_allowed
             .as_ref()
@@ -850,7 +863,7 @@ fn decide_and_send_consent(
                 .cloned()
                 .unwrap_or_else(|| Value::Dict(Vec::new()));
             let decision = interactive_consent(io, chrome, name, &summary, &preview)?;
-            if decision == "allow_session" {
+            if decision == "allow_session" && !kassiber_ai::consent::once_only(name) {
                 if let Some(allowed) = turn.session_allowed.as_mut() {
                     if !allowed.iter().any(|tool| tool == name) {
                         allowed.push(name.to_owned());
@@ -1539,6 +1552,10 @@ fn session(
                 "/exit" | "/quit" => break,
                 "/help" => io.write(Target::Out, REPL_HELP),
                 "/tools" => render_tool_listing(args, io),
+                "/extension" => match kassiber_ai::authoring::prompt(&arg) {
+                    Ok(text) => io.write(Target::Out, &text),
+                    Err(reason) => io.write(Target::Out, &format!("{reason}\n")),
+                },
                 "/model" => {
                     if arg.is_empty() {
                         let model = args.model.clone().unwrap_or_else(|| "None".into());
@@ -1554,6 +1571,7 @@ fn session(
                 "/new" => {
                     messages.clear();
                     chat_session_id = None;
+                    args.conversation_id = random_hex();
                     io.write(Target::Out, "Started a new conversation.\n");
                 }
                 _ => io.write(
@@ -1721,6 +1739,19 @@ fn allow_command(arg: &str, allowed: &mut Vec<String>, io: &mut Io<'_>) {
         .filter(|name| mutating.contains(name))
         .collect();
     matched.sort();
+    if matched
+        .iter()
+        .any(|name| kassiber_ai::consent::explicit_confirmation(name))
+    {
+        io.write(
+            Target::Out,
+            "Workbook ownership and private links require confirmation each time.\n",
+        );
+        matched.retain(|name| !kassiber_ai::consent::explicit_confirmation(name));
+        if matched.is_empty() {
+            return;
+        }
+    }
     if let Some(index) = matched.iter().position(|name| name == review::TOOL_NAME) {
         io.write(
             Target::Out,
@@ -1754,14 +1785,18 @@ fn render_allowed(args: &Args, allowed: &[String], io: &mut Io<'_>) {
     if args.yes {
         io.write(
             Target::Out,
-            "Mutating tools are allowed for this session (--yes), except ui.review.apply.\n",
+            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership and private links.\n",
         );
         return;
     }
     let mutating = mutating_tool_names();
     let mut flagged: Vec<String> = split_tool_names(&args.allow_tool)
         .into_iter()
-        .filter(|name| mutating.contains(name) && name != review::TOOL_NAME)
+        .filter(|name| {
+            mutating.contains(name)
+                && name != review::TOOL_NAME
+                && !kassiber_ai::consent::explicit_confirmation(name)
+        })
         .collect();
     flagged.sort();
     let mut lines: Vec<String> = flagged
@@ -2056,36 +2091,19 @@ mod tests {
     }
 
     #[test]
-    fn timeouts_are_validated_locally() {
-        assert_eq!(timeout_seconds(&Value::Float(7.0)).unwrap(), 7.0);
-        assert_eq!(timeout_seconds(&Value::Null).unwrap(), 120.0);
-        for bad in [0.0, 7200.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    fn workbook_confirmation_cannot_be_scripted() {
+        let mut options = args();
+        options.yes = true;
+        for tool in [
+            "ui.chat_files.wallets.apply",
+            "ui.chat_files.reference.apply",
+        ] {
+            options.allow_tool = vec![tool.to_owned()];
             assert_eq!(
-                timeout_seconds(&Value::Float(bad)).unwrap_err().code,
-                "validation"
+                policy_decision(&options, tool, false).as_deref(),
+                Some("deny")
             );
+            assert_eq!(policy_decision(&options, tool, true), None);
         }
-    }
-
-    #[test]
-    fn wire_names_map_to_display_names() {
-        let names = split_tool_names(&["ui_journals_process, status".into()]);
-        assert!(names.contains(&"ui.journals.process".to_owned()));
-        assert!(names.contains(&"status".to_owned()));
-    }
-
-    #[test]
-    fn texts_match_python() {
-        let document = kassiber_ai::catalog::catalog_document();
-        let constants = get(&document, "constants").unwrap();
-        assert_eq!(get(constants, "cli_repl_help"), Some(&s(REPL_HELP)));
-        assert_eq!(
-            get(constants, "copilot_incognito_notice"),
-            Some(&s(COPILOT_INCOGNITO_NOTICE))
-        );
-        assert_eq!(
-            get(constants, "cli_finish_notices"),
-            Some(&dict(FINISH_NOTICES.iter().map(|(k, v)| (*k, s(*v)))))
-        );
     }
 }

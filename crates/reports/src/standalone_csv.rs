@@ -81,9 +81,14 @@ pub(super) fn project(
                     reasons.push("Reports are blocked by unresolved custody quantity.".into());
                 }
             }
-            "custody_quantity_unresolved" => reasons.push(error.message),
+            "custody_quantity_unresolved" | "loan_return_unresolved" => reasons.push(error.message),
             "app_error" if error.message == STALE => (),
             _ => return Err(error),
+        }
+        if error.code.starts_with("custody_")
+            && kassiber_transactions::loans::needs_review(conn, &id)?
+        {
+            reasons.push("A collateral return needs review.".into());
         }
     }
     let selected = match value(args, "wallets") {

@@ -5,6 +5,7 @@
 //! a partially moved tree. Observers are explicit, never environment selected.
 use crate::{durable, Error, ErrorKind, Result};
 use kassiber_ownership::{OwnerKind, OwnerLease, OwnerNamespace};
+use kassiber_paths::{DB_FILENAME, LEGACY_DB_FILENAME};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
@@ -46,19 +47,27 @@ fn safe(path: &Path) -> Result<()> {
     })
 }
 pub fn targets(data: &Path) -> Result<Vec<(&'static str, PathBuf)>> {
+    let legacy = kassiber_paths::resolve_database_path(data).ends_with(LEGACY_DB_FILENAME);
+    layout_targets(data, legacy)
+}
+
+// Archive and pre-restore member names are stable. Only live paths use
+// the open project's filename, including all of SQLite's sidecars.
+fn layout_targets(data: &Path, legacy: bool) -> Result<Vec<(&'static str, PathBuf)>> {
     let data = kassiber_paths::canonicalize_allow_missing(data)?;
-    let state = if data.file_name().is_some_and(|n| n == "data") {
-        data.parent().ok_or_else(invalid)?
+    let database = if legacy {
+        LEGACY_DB_FILENAME
     } else {
-        &data
+        DB_FILENAME
     };
+    let state = state_root(&data)?;
     Ok(NAMES
         .iter()
         .map(|name| {
             (
                 *name,
-                if name.starts_with("kassiber.sqlite3") {
-                    data.join(name)
+                if let Some(suffix) = name.strip_prefix(DB_FILENAME) {
+                    data.join(format!("{database}{suffix}"))
                 } else {
                     state.join(name)
                 },
@@ -79,8 +88,15 @@ fn staging_root(staging: &Path) -> Result<PathBuf> {
         _ => Ok(staging),
     }
 }
+fn state_root(data: &Path) -> Result<&Path> {
+    if data.file_name().is_some_and(|n| n == "data") {
+        data.parent().ok_or_else(invalid)
+    } else {
+        Ok(data)
+    }
+}
 fn state(data: &Path) -> Result<PathBuf> {
-    Ok(targets(data)?[4].1.parent().ok_or_else(invalid)?.to_owned())
+    Ok(state_root(&kassiber_paths::canonicalize_allow_missing(data)?)?.to_owned())
 }
 pub fn pending(data: &Path) -> Result<bool> {
     let marker = state(data)?.join(JOURNAL);
@@ -275,8 +291,12 @@ fn read(state: &Path, data: &Path) -> Result<Value> {
         .strip_prefix(".restore-install-")
         .ok_or_else(invalid)?;
     let recovery = journal["recovery"].as_str();
-    if journal["version"].as_u64() != Some(1)
-        || journal["data_root"] != json!(kassiber_paths::canonicalize_allow_missing(data)?)
+    match journal["version"].as_u64() {
+        Some(1) if journal.get("database").is_none() => {}
+        Some(2) if journal["database"] == LEGACY_DB_FILENAME => {}
+        _ => return Err(invalid()),
+    }
+    if journal["data_root"] != json!(kassiber_paths::canonicalize_allow_missing(data)?)
         || token.is_empty()
         || !token
             .bytes()
@@ -327,15 +347,20 @@ fn move_entry(
 }
 
 pub fn recover(data: &Path, observer: &mut impl FnMut(&str) -> Result<()>) -> Result<()> {
-    let targets = targets(data)?;
     let state = state(data)?;
+    let journal = pending(data)?.then(|| read(&state, data)).transpose()?;
+    // The database can be absent between the save and install renames.
+    // Re-resolving its name then would roll back to the wrong live path.
+    let targets = match &journal {
+        Some(intent) => layout_targets(data, intent["version"] == 2)?,
+        None => targets(data)?,
+    };
     for (_, target) in &targets {
         safe(target)?;
     }
-    if !pending(data)? {
+    let Some(journal) = journal else {
         return Ok(());
-    }
-    let journal = read(&state, data)?;
+    };
     let original = names(&journal, "original", &NAMES)?;
     let incoming = names(&journal, "incoming", &INCOMING)?;
     let prepared = state.join(journal["prepared"].as_str().ok_or_else(invalid)?);
@@ -384,14 +409,14 @@ fn install_observed(
     data: &Path,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<Option<PathBuf>> {
-    let targets = targets(data)?;
     let state = state(data)?;
-    for (_, target) in &targets {
-        safe(target)?;
-    }
     let staging = &staging_root(staging)?;
     safe(staging)?;
     recover(data, observer)?;
+    let targets = targets(data)?;
+    for (_, target) in &targets {
+        safe(target)?;
+    }
     durable::directory(&state)?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".restore-install-");
@@ -456,6 +481,12 @@ fn install_observed(
         durable::sync_directory(&state)?;
         observer("restore.artifacts_dir_sync")?;
         let mut journal = json!({"version":1,"data_root":kassiber_paths::canonicalize_allow_missing(data)?,"prepared":prepared.file_name().and_then(|n|n.to_str()),"recovery":recovery.as_ref().and_then(|p|p.file_name()).and_then(|n|n.to_str()),"original":original,"incoming":incoming,"phase":"pending"});
+        if targets[0].1.ends_with(LEGACY_DB_FILENAME) {
+            // Older recovery code must refuse this intent rather than
+            // replaying it against the current filename.
+            journal["version"] = json!(2);
+            journal["database"] = json!(LEGACY_DB_FILENAME);
+        }
         publish(&state, &journal, observer)?;
         published = true;
         for (name, target) in &targets {
@@ -764,6 +795,29 @@ mod tests {
         }));
         assert!(killed.is_err());
         data
+    }
+    #[test]
+    fn interrupted_legacy_restore_recovers_the_same_database_and_sidecars() {
+        let root = tempfile::tempdir().unwrap();
+        let (data, stage) = setup(root.path(), true);
+        let legacy = layout_targets(&data, true).unwrap();
+        for (name, path) in &legacy[..4] {
+            fs::rename(data.join(name), path).unwrap();
+        }
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            install_observed(&stage, &data, &mut |point| {
+                if point == "restore.before_install.kassiber.sqlite3" {
+                    panic!("live files moved");
+                }
+                Ok(())
+            })
+        }));
+        assert!(interrupted.is_err() && !legacy[0].1.exists());
+        recover(&data, &mut |_| Ok(())).unwrap();
+        for (name, path) in &legacy[..4] {
+            assert!(!data.join(name).exists());
+            assert_eq!(fs::read_to_string(path).unwrap(), format!("old {name}"));
+        }
     }
     #[test]
     fn rollback_is_repeatable_at_every_recovery_boundary() {

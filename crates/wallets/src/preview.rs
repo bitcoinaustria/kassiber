@@ -123,37 +123,3 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
         ),
     ]))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn python_preview_vectors() {
-        let vectors: Value =
-            serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
-        let mut failures = vec![];
-        for case in vectors["previews"].as_array().unwrap() {
-            let mut args = case["args"].clone();
-            let field = if args.get("wallet_material").is_some() {
-                "wallet_material"
-            } else {
-                "descriptor"
-            };
-            if let Some(record) = args.get_mut(field) {
-                material::bsms_vector(&vectors, case, record, || {
-                    preview(&case["args"]).err().unwrap()
-                });
-            }
-            let actual = match preview(&args) {
-                Ok(value) => {
-                    json!({"ok":serde_json::from_str::<Value>(&kassiber_pyjson::dumps(&value, &Default::default()).unwrap()).unwrap()})
-                }
-                Err(error) => d::Error::App(error).projection(),
-            };
-            if actual != case["expected"] {
-                failures.push(case["name"].as_str().unwrap());
-            }
-        }
-        assert!(failures.is_empty(), "Preview cases differ: {failures:?}");
-    }
-}

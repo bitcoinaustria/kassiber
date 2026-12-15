@@ -3,7 +3,9 @@
 # Adding any dependency or alias requires a networking/feature review.
 apple-native-keyring-store keychain
 base64
+bip39
 block2
+chacha20poly1305 alloc
 core-foundation
 dirs
 fancy-regex
@@ -16,6 +18,7 @@ kassiber-custody timing
 kassiber-daemon test-kinds pro
 kassiber-envelope
 kassiber-net test-observer test-support peer
+kassiber-node
 kassiber-ownership
 kassiber-paths
 kassiber-pdf
@@ -29,9 +32,10 @@ kassiber-secrets native-keyring test-hooks
 kassiber-store test-hooks test-version
 kassiber-tax-core
 kassiber-tax-countries
-kassiber-test-support
+kassiber-test-support xlsx
 keyring-core
 libc
+mail-parser
 nix user fs feature resource signal
 num-bigint
 num-integer
@@ -69,7 +73,7 @@ typst
 typst-layout
 typst-pdf
 windows-native-keyring-store
-windows-sys Win32_Foundation Win32_Storage_FileSystem Win32_UI_Shell Win32_Security Win32_Security_Authorization Win32_System_Threading Win32_System_Memory Win32_System_Pipes Win32_System_IO Win32_System_Console
+windows-sys Win32_Foundation Win32_Storage_FileSystem Win32_UI_Shell Win32_Security Win32_Security_Authorization Win32_System_Threading Win32_System_Memory Win32_System_Pipes Win32_System_IO Win32_System_Console Win32_System_Registry Win32_Security_Isolation Win32_System_JobObjects
 zbus-secret-service-keyring-store rt-tokio-crypto-rust
 zeroize
 # kassiber-net-only transport/parser dependencies; the crate owns the connector.
@@ -189,3 +193,11 @@ minicbor alloc
 image png jpeg
 quircs
 v4l
+
+# Offline WebAssembly extensions. No WASI or host imports.
+kassiber-extension-sdk
+kassiber-commerce
+kassiber-extensions
+wasmi
+wasmparser
+time parsing

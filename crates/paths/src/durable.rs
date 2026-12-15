@@ -34,23 +34,7 @@ pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
-        let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-        let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-        if source[..source.len() - 1].contains(&0) || target[..target.len() - 1].contains(&0) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "path contains NUL",
-            ));
-        }
-        // SAFETY: live UTF-16 paths. Omitting MOVEFILE_REPLACE_EXISTING keeps
-        // publication exclusive; WRITE_THROUGH requests durable completion.
-        if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
+        move_write_through(source, target, false)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -62,9 +46,80 @@ pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(windows)]
+fn move_write_through(source: &Path, target: &Path, replace: bool) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+    if source[..source.len() - 1].contains(&0) || target[..target.len() - 1].contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains NUL",
+        ));
+    }
+    // Never allow a cross-volume copy/delete fallback.
+    let mut flags = MOVEFILE_WRITE_THROUGH;
+    if replace {
+        flags |= MOVEFILE_REPLACE_EXISTING;
+    }
+    // SAFETY: both UTF-16 buffers are NUL-terminated and live throughout the call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), flags) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Publish a same-directory temporary file with a write-through rename.
+/// Only request replacement after locking and verifying the old revision.
+#[cfg(windows)]
+pub fn publish_write_through(
+    staged: tempfile::NamedTempFile,
+    target: &Path,
+    replace: bool,
+) -> io::Result<()> {
+    // keep clears FILE_ATTRIBUTE_TEMPORARY. Re-arm cleanup until the move
+    // succeeds, since the staged artifact may contain plaintext.
+    let (file, path) = staged.keep().map_err(|e| e.error)?;
+    let mut source = tempfile::TempPath::try_from_path(path)?;
+    file.sync_all()?;
+    move_write_through(&source, target, replace)?;
+    source.disable_cleanup(true);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn write_through_creation_is_exclusive_and_replacement_clears_temporary_attributes() {
+        use std::{io::Write, os::windows::fs::MetadataExt};
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_TEMPORARY;
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("history.age");
+        let stage = |bytes: &[u8]| {
+            let mut file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+            file.write_all(bytes).unwrap();
+            file
+        };
+        publish_write_through(stage(b"one"), &target, false).unwrap();
+        let conflict = stage(b"unexpected");
+        let temporary = conflict.path().to_owned();
+        assert!(publish_write_through(conflict, &target, false).is_err());
+        assert!(!temporary.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"one");
+        publish_write_through(stage(b"two"), &target, true).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        assert_eq!(
+            target.metadata().unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+            0
+        );
+    }
+
     #[test]
     fn publication_never_replaces_an_existing_copy() {
         let root = tempfile::tempdir().unwrap();

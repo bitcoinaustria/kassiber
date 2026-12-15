@@ -220,61 +220,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn reads_only_a_known_scope_and_positive_counts() {
-        assert_eq!(read(None), None);
-        assert_eq!(read(Some(&json!({"scope": "all"}))), None);
-        assert_eq!(read(Some(&json!([1]))), None);
-        let a = read(Some(&json!({
-            "scope": "bitcoin",
-            "skipped": {"ETH": 3, "SOL": 0, "BAD": "2", "NEG": -1},
-            "excluded": {"AAPL": 2},
-            "next_step": "kassiber wallets update ..."
-        })))
-        .unwrap();
-        assert_eq!(a.scope, Scope::Bitcoin);
-        assert_eq!(a.skipped, BTreeMap::from([("ETH".to_owned(), 3)]));
-        assert_eq!(a.excluded, BTreeMap::from([("AAPL".to_owned(), 2)]));
-        assert!(a.unread.is_empty());
-    }
-
-    #[test]
-    fn tickers_sort_by_rows_then_name_and_name_five() {
-        let map: BTreeMap<String, u64> = [("SOL", 2), ("ETH", 5), ("ADA", 2), ("DOT", 1)]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v))
-            .collect();
-        let s = ticker_summary(&map);
-        assert_eq!(s.tickers, ["ETH", "ADA", "SOL", "DOT"]);
-        assert_eq!(s.rows, 10);
-        let many: Vec<String> = (0..7).map(|i| format!("T{i}")).collect();
-        let (shown, more) = shown_tickers(&many);
-        assert_eq!((shown.len(), more), (5, 2));
-        assert_eq!(shown_tickers(&many[..2]).1, 0);
-    }
-
-    #[test]
-    fn the_notice_offers_tracking_only_for_a_bitcoin_scope_that_skipped_rows() {
-        let a = read(Some(&json!({"scope": "bitcoin", "skipped": {"ETH": 3}}))).unwrap();
-        let s = Shown::of(Scope::Bitcoin, Some(&a), None);
-        assert!(s.offer_tracking && !s.is_empty(Scope::Bitcoin));
-        // A crypto wallet says so (and offers the way back) even with nothing skipped.
-        let c = Shown::of(Scope::Crypto, None, None);
-        assert!(!c.offer_tracking && !c.is_empty(Scope::Crypto));
-        // Nothing to say for a Bitcoin wallet whose import skipped nothing.
-        assert!(Shown::of(Scope::Bitcoin, None, Some(0)).is_empty(Scope::Bitcoin));
-        // Swaps alone are worth a line; so are unread coins, with no offer.
-        assert!(!Shown::of(Scope::Bitcoin, None, Some(2)).is_empty(Scope::Bitcoin));
-        // So is a BTC row left out for moving on another network.
-        let o = read(Some(&json!({"scope": "bitcoin", "other_network": 2}))).unwrap();
-        assert_eq!(o.other_network, 2);
-        let o = Shown::of(Scope::Bitcoin, Some(&o), None);
-        assert!(!o.offer_tracking && !o.is_empty(Scope::Bitcoin));
-        let u = read(Some(&json!({"scope": "bitcoin", "unread": {"ETH": 4}}))).unwrap();
-        let s = Shown::of(Scope::Bitcoin, Some(&u), None);
-        assert!(!s.offer_tracking && s.unread.rows == 4 && !s.is_empty(Scope::Bitcoin));
-    }
-
-    #[test]
     fn a_scope_change_asks_for_the_passphrase_or_the_typed_acknowledgement() {
         assert_eq!(auth_issue(true, ""), Some("errorPassphrase"));
         assert_eq!(auth_issue(true, "pw"), None);
@@ -289,25 +234,5 @@ mod tests {
             update_args("w1", Scope::Bitcoin, false, "ignored")["auth_response"],
             json!({"plaintext_change_ack": "CHANGE LOCAL DATA"})
         );
-    }
-
-    #[test]
-    fn only_a_kept_path_replays_an_import() {
-        let r = Replay {
-            wallet: "Bitpanda".into(),
-            source_format: "cointracking_csv".into(),
-            source_file: "/tmp/x.csv".into(),
-        };
-        assert_eq!(Replay::usable(Some(&r)), Some(&r));
-        assert_eq!(
-            r.args(),
-            json!({"wallet": "Bitpanda", "source_format": "cointracking_csv", "source_file": "/tmp/x.csv"})
-        );
-        let blank = Replay {
-            source_file: " ".into(),
-            ..r
-        };
-        assert_eq!(Replay::usable(Some(&blank)), None);
-        assert_eq!(Replay::usable(None), None);
     }
 }

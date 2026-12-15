@@ -32,8 +32,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     let draft = draft_mode(args);
     let (report, document) = project(conn, args, sources)?;
-    let bytes = kassiber_xlsx::render(&document)
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let bytes = report_design::render_workbook(&document)?;
     Ok(Prepared {
         files: vec![File {
             name: "report.xlsx".into(),

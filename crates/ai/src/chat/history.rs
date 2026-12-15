@@ -6,7 +6,7 @@
 //!
 //! Callers own the connection; nothing here opens a socket.
 
-use kassiber_envelope::{dict, get, AppError};
+use kassiber_envelope::{dict, get, set, AppError};
 use kassiber_pyjson::{dumps, Key, Options, PyStr, Value};
 use kassiber_store::rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -297,24 +297,84 @@ pub fn append_exchange(
     ]))
 }
 
-/// `append_messages(...)` without committing: prior user/assistant turns of
-/// a branched or edited chat, with the notices of the answers they copy.
+/// The only local recovery fields copied into a branch or an error reply.
+pub(super) fn copy_recovery(from: &Value, to: &mut Value) {
+    if let Some(point @ Value::Str(_)) = get(from, "restore_point") {
+        set(to, "restore_point", point.clone());
+        if let Some(actions @ Value::List(_)) = get(from, "write_actions") {
+            set(to, "write_actions", actions.clone());
+        }
+    }
+}
+
+/// Skip the empty replies omitted by the desktop when branching.
+fn next_visible(rows: &mut kassiber_store::rusqlite::Rows<'_>) -> Result<Option<Value>, AppError> {
+    while let Some(row) = rows.next().map_err(database_error)? {
+        let m = message_dict(row)?;
+        if get(&m, "content") != Some(&s(""))
+            || get(&m, "provenance")
+                .and_then(|p| get(p, "restore_point"))
+                .is_some()
+        {
+            return Ok(Some(m));
+        }
+    }
+    Ok(None)
+}
+
+/// Prior user/assistant turns of a branched or edited chat, without committing.
 pub fn append_messages(
     conn: &Connection,
     session_id: &str,
     messages: &[Value],
     notices: &[(usize, Vec<&'static str>)],
+    source: Option<&PyStr>,
 ) -> Result<usize, AppError> {
+    let mut statement = conn.prepare(
+        "SELECT m.* FROM ai_chat_messages m
+         JOIN ai_chat_sessions src ON src.id=m.session_id
+         JOIN ai_chat_sessions dst ON dst.workspace_id=src.workspace_id AND dst.profile_id=src.profile_id
+         WHERE src.id=? AND dst.id=? ORDER BY m.seq"
+    ).map_err(database_error)?;
+    let mut original = source
+        .map(|id| statement.query(params![text_param(id), session_id]))
+        .transpose()
+        .map_err(database_error)?;
     let mut seq = next_seq(conn, session_id)?;
     let timestamp = now_iso();
     let mut appended = 0;
     for (index, message) in messages.iter().enumerate() {
+        let saved = match &mut original {
+            Some(rows) => next_visible(rows)?.filter(|m| {
+                get(m, "role") == get(message, "role")
+                    && get(m, "content") == get(message, "content")
+            }),
+            None => None,
+        };
+        if saved.is_none() {
+            original = None;
+        }
         let role = match get(message, "role") {
             Some(Value::Str(role)) if role.is("user") || role.is("assistant") => role.clone(),
             _ => continue,
         };
+        let mut provenance = Value::Dict(Vec::new());
+        let mut finish = None;
+        if let Some(m) = saved.filter(|_| role.is("assistant")) {
+            if let Some(p) = get(&m, "provenance") {
+                copy_recovery(p, &mut provenance);
+            }
+            if get(&m, "finish_reason") == Some(&s("error")) {
+                finish = Some("error");
+            }
+        }
         let content = match get(message, "content") {
-            Some(Value::Str(content)) if content.code_points().next().is_some() => content,
+            Some(Value::Str(content))
+                if content.code_points().next().is_some()
+                    || get(&provenance, "restore_point").is_some() =>
+            {
+                content
+            }
             _ => continue,
         };
         let phases = if role.is("assistant") {
@@ -326,16 +386,18 @@ pub fn append_messages(
         } else {
             None
         };
-        let provenance = phases
-            .map(|phases| {
-                stored_json(&dict([(
-                    "notices",
-                    Value::List(phases.iter().map(s).collect()),
-                )]))
-            })
+        if let Some(phases) = phases {
+            set(
+                &mut provenance,
+                "notices",
+                Value::List(phases.iter().map(s).collect()),
+            );
+        }
+        let provenance = kassiber_envelope::truthy(&provenance)
+            .then(|| stored_json(&provenance))
             .transpose()?;
         conn.execute(
-            "INSERT INTO ai_chat_messages(id, session_id, seq, role, content, tool_calls_json, provenance_json, finish_reason, created_at) VALUES(?, ?, ?, ?, ?, NULL, ?, NULL, ?)",
+            "INSERT INTO ai_chat_messages(id, session_id, seq, role, content, tool_calls_json, provenance_json, finish_reason, created_at) VALUES(?, ?, ?, ?, ?, NULL, ?, ?, ?)",
             params![
                 uuid4(conn)?,
                 session_id,
@@ -343,6 +405,7 @@ pub fn append_messages(
                 text_param(&role),
                 text_param(content),
                 provenance,
+                finish,
                 timestamp
             ],
         )
@@ -483,6 +546,7 @@ pub struct Persist {
     pub model: PyStr,
     /// `_ai_chat_seed_prefix(messages)` when `seed_history`, else empty.
     pub seed_prefix: Vec<Value>,
+    pub seed_session_id: Option<PyStr>,
     pub seed_notices: Vec<(usize, Vec<&'static str>)>,
     /// `_chat_message_attachments(runtime)`.
     pub user_attachments: Vec<Value>,
@@ -542,7 +606,13 @@ pub fn persist(
                     Some(&request.model),
                 )?;
                 if !request.seed_prefix.is_empty() {
-                    append_messages(conn, &id, &request.seed_prefix, &request.seed_notices)?;
+                    append_messages(
+                        conn,
+                        &id,
+                        &request.seed_prefix,
+                        &request.seed_notices,
+                        request.seed_session_id.as_ref(),
+                    )?;
                 }
                 PyStr::from(id)
             }
@@ -594,134 +664,57 @@ mod tests {
     }
 
     #[test]
-    fn titles_collapse_whitespace_and_cut_at_80() {
-        assert_eq!(
-            session_title_from_prompt(&text("  What\n changed\tthis week? ")),
-            text("What changed this week?")
-        );
-        assert_eq!(session_title_from_prompt(&text(" \n ")), text("Chat"));
-        let long = "word ".repeat(30);
-        let title = session_title_from_prompt(&text(&long));
-        let title = title.as_str().unwrap();
-        assert_eq!(title.chars().count(), 80);
-        assert!(title.ends_with("word…"));
-        // rstrip before the ellipsis.
-        let spaced = format!("{}  tail", "a".repeat(78));
-        assert_eq!(
-            session_title_from_prompt(&text(&spaced)).as_str().unwrap(),
-            format!("{}…", "a".repeat(78))
-        );
-    }
-
-    #[test]
-    fn auto_policy_persists_only_into_encrypted_books() {
+    fn branch_only_inherits_recovery_from_the_same_books_matching_prefix() {
         let conn = book();
-        assert_eq!(history_mode(&conn).unwrap(), "auto");
-        assert!(!history_enabled(&conn, false).unwrap());
-        assert!(history_enabled(&conn, true).unwrap());
-        set_history_mode(&conn, "off").unwrap();
-        assert!(!history_enabled(&conn, true).unwrap());
-        set_history_mode(&conn, "on").unwrap();
-        assert!(history_enabled(&conn, false).unwrap());
-        let error = set_history_mode(&conn, "bogus").unwrap_err();
-        assert_eq!(error.code, "validation");
-        conn.execute(
-            "UPDATE settings SET value = 'weird' WHERE key = ?",
-            [HISTORY_SETTING],
-        )
-        .unwrap();
-        assert_eq!(history_mode(&conn).unwrap(), "auto");
-    }
-
-    /// `ChatHistorySeedTest.test_seeded_prefix_round_trips_via_get_session`.
-    #[test]
-    fn seeded_prefix_round_trips_via_get_session() {
-        let conn = book();
-        let id = create_session(
-            &conn,
-            "w1",
-            "p1",
-            &text("branched chat"),
-            Some("ollama"),
-            Some(&text("qwen")),
-        )
-        .unwrap();
-        let message =
-            |role: &str, content: &str| dict([("role", s(role)), ("content", s(content))]);
-        append_messages(
-            &conn,
-            &id,
-            &[
-                message("user", "seed question"),
-                message("assistant", "seed answer"),
-                message("system", "ignored"),
-                message("assistant", ""),
-            ],
-            &[(1, vec!["fast_mode_unavailable"])],
-        )
-        .unwrap();
+        let create =
+            |profile| create_session(&conn, "w1", profile, &text("Chat"), None, None).unwrap();
+        let source = text(&create("p1"));
+        let recovery = dict([
+            ("restore_point", s("local")),
+            ("write_actions", Value::List(vec![s("edit")])),
+        ]);
+        let mut provenance = recovery.clone();
+        set(&mut provenance, "other", s("private"));
         append_exchange(
             &conn,
             "p1",
-            &text(&id),
+            &source,
             &Exchange {
-                user_content: &text("follow-up"),
-                assistant_content: &text("reply"),
-                provenance: None,
-                finish_reason: None,
+                user_content: &text("change"),
+                assistant_content: &text(""),
+                provenance: Some(&provenance),
+                finish_reason: Some("error"),
                 provider: None,
                 model: None,
                 user_attachments: &[],
             },
         )
         .unwrap();
-        let stored = get_session(&conn, "p1", &text(&id), true).unwrap();
-        assert_eq!(get(&stored, "message_count"), Some(&Value::from(4usize)));
-        let Some(Value::List(messages)) = get(&stored, "messages") else {
-            panic!()
-        };
-        let pairs: Vec<(String, String)> = messages
-            .iter()
-            .map(|m| {
-                (
-                    kassiber_envelope::py_str(get(m, "role").unwrap()),
-                    kassiber_envelope::py_str(get(m, "content").unwrap()),
-                )
-            })
-            .collect();
-        assert_eq!(
-            pairs,
-            [
-                ("user", "seed question"),
-                ("assistant", "seed answer"),
-                ("user", "follow-up"),
-                ("assistant", "reply"),
-            ]
-            .map(|(a, b)| (a.to_owned(), b.to_owned()))
-        );
-        assert_eq!(
-            get(&messages[1], "provenance"),
-            Some(&dict([(
-                "notices",
-                Value::List(vec![s("fast_mode_unavailable")])
-            )]))
-        );
-        let listed = list_sessions(&conn, "p1", 0).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(get(&listed[0], "message_count"), Some(&Value::from(4i64)));
-        assert!(get_session(&conn, "p1", &text(&id), false)
-            .map(|v| get(&v, "message_count").is_none())
-            .unwrap());
-        let missing = get_session(&conn, "p2", &text(&id), false).unwrap_err();
-        assert_eq!(missing.code, "not_found");
-        assert_eq!(
-            get(&delete_session(&conn, "p1", &text(&id)).unwrap(), "deleted"),
-            Some(&s(&id))
-        );
-        assert_eq!(
-            clear_sessions(&conn, "p1").unwrap(),
-            dict([("deleted", Value::from(0i64))])
-        );
+        for (profile, prompt, matches) in [
+            ("p1", "change", true),
+            ("p1", "different", false),
+            ("p2", "change", false),
+        ] {
+            let id = create(profile);
+            let messages = [
+                dict([("role", s("user")), ("content", s(prompt))]),
+                dict([
+                    ("role", s("assistant")),
+                    ("content", s("")),
+                    ("provenance", dict([("restore_point", s("forged"))])),
+                ]),
+            ];
+            let count = append_messages(&conn, &id, &messages, &[], Some(&source)).unwrap();
+            assert_eq!(count, if matches { 2 } else { 1 });
+            if matches {
+                let saved = get_session(&conn, profile, &text(&id), true).unwrap();
+                let Some(Value::List(rows)) = get(&saved, "messages") else {
+                    panic!()
+                };
+                assert_eq!(get(&rows[1], "provenance"), Some(&recovery));
+                assert_eq!(get(&rows[1], "finish_reason"), Some(&s("error")));
+            }
+        }
     }
 
     #[test]
@@ -738,6 +731,7 @@ mod tests {
             provider: "local".into(),
             model: text("m"),
             seed_prefix: Vec::new(),
+            seed_session_id: None,
             seed_notices: Vec::new(),
             user_attachments: vec![dict([
                 ("filename", s("Kraken.csv")),

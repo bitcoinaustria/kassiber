@@ -546,7 +546,7 @@ impl Plan {
         backend: impl FnMut(&Connection, &str) -> Result<Json>,
     ) -> Result<Value> {
         self.run(
-            conn, options, sources, handler, observer, clock, backend, false,
+            conn, options, sources, handler, observer, clock, backend, false, false,
         )
     }
 
@@ -564,8 +564,11 @@ impl Plan {
         clock: &dyn Fn(i64) -> Result<String>,
         backend: impl FnMut(&Connection, &str) -> Result<Json>,
         automatic: bool,
+        validated: bool,
     ) -> Result<Value> {
-        self.validate(conn, backend)?;
+        if !validated {
+            self.validate(conn, backend)?;
+        }
         if self.captured.profiles.is_empty() && self.captured.workspace.is_none() {
             // Python spreads the snapshot after these keys, so they lead.
             let mut result = dict([
@@ -976,7 +979,7 @@ impl Plan {
 
     #[allow(clippy::too_many_arguments)]
     pub fn execute_native(
-        self,
+        mut self,
         conn: &mut Connection,
         options: &execution::Options,
         sources: &mut dyn Sources,
@@ -1014,6 +1017,14 @@ impl Plan {
             return Err(fallback("freshness_journal_refresh"));
         }
         let proof = super::native::Consent::consume(consent, &self)?;
+        let mut prepared_fetches = std::collections::HashMap::new();
+        // When `wallets_sync` is false, `direct_sync` can never run; reuse the
+        // `Fetch` actions already prepared by `Plan::new` in `Native::discover`.
+        if !self.request.wallets_sync {
+            for action in &mut self.actions {
+                prepared_fetches.extend(action.take_prepared_fetches());
+            }
+        }
         let resolver = std::cell::RefCell::new(&mut backend);
         let native = super::native::Native::new(
             &self,
@@ -1026,7 +1037,8 @@ impl Plan {
             version,
             backends,
             |conn, name| resolver.borrow_mut()(conn, name),
-        )?;
+        )?
+        .with_prepared_fetches(prepared_fetches);
         let mut handler = Combined { native, journals };
         let result = self.run(
             conn,
@@ -1037,6 +1049,7 @@ impl Plan {
             &execution::retry_time,
             |conn, name| resolver.borrow_mut()(conn, name),
             proof.report_read,
+            true,
         );
         proof.finish_graph_grants(conn, result.is_ok(), |conn, name| {
             resolver.borrow_mut()(conn, name)

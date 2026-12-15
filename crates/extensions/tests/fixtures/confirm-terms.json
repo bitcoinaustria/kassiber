@@ -1,0 +1,4 @@
+{
+  "due_msat": "1200000000",
+  "payment_instructions": "Request a fresh Bitcoin payment destination from us over our agreed private channel."
+}

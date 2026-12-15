@@ -570,7 +570,29 @@ pub fn inspect_with_error<E: From<AppError>>(
                 })
             })
             .collect();
-        let waiting = waiting_roots(&held, &details);
+        let mut waiting = waiting_roots(&held, &details);
+        // A shared transaction may have a held row in every involved wallet.
+        // Coalesce before paging, so one question never spans several pages.
+        let mut representatives = BTreeMap::new();
+        let mut duplicates = BTreeMap::new();
+        for (id, reason) in &reasons {
+            if reason == &s("shared_transaction_residual_unclassified") {
+                let txid = text(&details[id], "txid");
+                if txid.is_empty() {
+                    continue;
+                }
+                let first = representatives.entry(txid).or_insert_with(|| id.clone());
+                if first != id {
+                    duplicates.insert(id.clone(), first.clone());
+                }
+            }
+        }
+        for root in waiting.values_mut() {
+            if let Some(first) = duplicates.get(root) {
+                *root = first.clone();
+            }
+        }
+        waiting.extend(duplicates);
         // Transactions whose own stored price is coarse.
         let coarse: BTreeSet<String> = rows(
             conn,
@@ -630,11 +652,36 @@ pub fn inspect_with_error<E: From<AppError>>(
                 "waiting_count",
                 waiting_counts.get(*id).copied().unwrap_or(0).into(),
             );
+            if reason == "custody_quantity_unresolved" {
+                if let Some(ids @ Value::List(_)) = get(&details[*id], "gap_ids") {
+                    set(&mut case, "gap_ids", ids.clone());
+                    operations.insert(0, s("custody_gap"));
+                }
+            }
             if text(&details[*id], "blocker_code") == "reviewed_residual_suspense" {
                 if let Some(pair) = pairs.get(*id) {
                     set(&mut case, "pair", pair_evidence(conn, id, pair)?);
                     operations.insert(0, s("unpair"));
                 }
+            }
+            if reason == "shared_transaction_residual_unclassified" {
+                // In particular, keep the lists of outpoints inside custody.
+                let question = project(
+                    &details[*id],
+                    &[
+                        "txid",
+                        "own_in_msat",
+                        "own_out_msat",
+                        "residual_msat",
+                        "total_fee_msat",
+                        "suggested_classification",
+                        "group_key",
+                        "wallets",
+                        "stale_answer_id",
+                    ],
+                );
+                set(&mut case, "shared_transaction", question);
+                operations = vec![s("shared_residual_classification")];
             }
             if reason == "privacy_hop_unresolved"
                 && matches!(
@@ -645,7 +692,21 @@ pub fn inspect_with_error<E: From<AppError>>(
                 // A collaborative receipt custody found provable apart from
                 // its classification: classifying its net amount (an
                 // acquisition review) clears the hold.
-                operations.insert(0, s("kind_override"));
+                if let Some(amount @ Value::Int(_)) = get(&details[*id], "receipt_msat") {
+                    operations = vec![s("kind_override")];
+                    set(&mut case, "receipt_msat", amount.clone());
+                } else {
+                    operations.insert(0, s("kind_override"));
+                    if let Some(receipt) = rows(
+                        conn,
+                        "SELECT amount FROM transactions WHERE profile_id=? AND id=?",
+                        [scope.profile_id, id.as_str()],
+                    )?
+                    .first()
+                    {
+                        set(&mut case, "receipt_msat", value(receipt, "amount"));
+                    }
+                }
             }
             if reason == "bisq_trade_review_required" {
                 // A held Bisq trade: review what it moved, or exclude a row
@@ -751,7 +812,7 @@ pub fn inspect_with_error<E: From<AppError>>(
         } else {
             vec![]
         };
-        Ok(dict([
+        let mut page = dict([
             ("schema_version", 1.into()),
             ("workspace_id", value(&profile, "workspace_id")),
             ("profile_id", value(&profile, "id")),
@@ -772,7 +833,31 @@ pub fn inspect_with_error<E: From<AppError>>(
             ("next_cursor", next),
             ("waiting_count", waiting.len().into()),
             ("recent_receipts", Value::List(receipts)),
-        ]))
+        ]);
+        if cursor.is_none() {
+            let gaps = super::gap_snapshot::recent_resolved(conn, scope)?;
+            if !gaps.is_empty() {
+                set(&mut page, "resolved_gaps", Value::List(gaps));
+            }
+        }
+        if cursor.is_none()
+            && kassiber_store::optional::present(conn, kassiber_store::optional::SHARED_ANSWERS)
+                .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let answers = rows(
+                conn,
+                "SELECT txid,residual_msat,classification,payment_msat,revision,created_at
+                 FROM shared_transaction_answers a WHERE profile_id=? AND action='answer'
+                 AND revision=(SELECT MAX(revision) FROM shared_transaction_answers b
+                   WHERE b.profile_id=a.profile_id AND b.txid=a.txid)
+                 ORDER BY created_at DESC,txid LIMIT 100",
+                [scope.profile_id],
+            )?;
+            if !answers.is_empty() {
+                set(&mut page, "shared_answers", Value::List(answers));
+            }
+        }
+        Ok(page)
     })();
     if let Some(transaction) = read {
         transaction.rollback().map_err(sql::error)?;

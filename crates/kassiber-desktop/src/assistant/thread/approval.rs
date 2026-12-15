@@ -19,7 +19,11 @@ use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
-const PLAN_BOUND: [&str; 3] = [
+const WALLET_CONFIRM: &str = "ui.chat_files.wallets.apply";
+const LINK_CONFIRM: &str = "ui.chat_files.reference.apply";
+const PLAN_BOUND: [&str; 5] = [
+    WALLET_CONFIRM,
+    LINK_CONFIRM,
     "ui.wallets.import_attachment.apply",
     "ui.wallets.import_document.apply",
     "ui.imports.rollback",
@@ -45,7 +49,9 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 12] = [
+const OPERATION_TYPES: [&str; 14] = [
+    "shared_residual_classification",
+    "undo_shared_residual",
     "price_override",
     "exclude",
     "custody_component",
@@ -242,6 +248,112 @@ pub fn plan_body(app: &App, tk: &Tk, name: &str, preview: &Value) -> El {
     let hide = app.prefs.hide_sensitive();
     let mut c = col().w_full().gap(tk.r(1.0));
     let mut dl = col().w_full().gap(tk.r(0.5));
+    if name == WALLET_CONFIRM || name == LINK_CONFIRM {
+        let detail = |label: &str, raw: String| {
+            let value = if hide {
+                "••••".to_string()
+            } else {
+                raw
+            };
+            fact(
+                tk,
+                &t(label),
+                text(value).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere(),
+            )
+        };
+        if name == LINK_CONFIRM {
+            return dl
+                .child(detail(
+                    "assistant:consent.workbook.host",
+                    text_of(&plan["host"]),
+                ))
+                .child(detail(
+                    "assistant:consent.workbook.source",
+                    format!("{} · {}", text_of(&plan["sheet"]), text_of(&plan["cell"])),
+                ))
+                .child(detail(
+                    "assistant:consent.workbook.payment",
+                    format!(
+                        "{} · {} · {} · {}",
+                        text_of(&plan["wallet"]),
+                        text_of(&plan["date"]),
+                        custody_msat(&plan["amount"], &text_of(&plan["asset"])),
+                        text_of(&plan["transaction"])
+                    ),
+                ))
+                .child(detail(
+                    "assistant:consent.workbook.txid",
+                    text_of(&plan["txid"]),
+                ));
+        }
+        for w in plan["wallets"].as_array().into_iter().flatten() {
+            let at = &w["found_at"];
+            dl = dl
+                .child(detail(
+                    "assistant:consent.workbook.wallet",
+                    format!(
+                        "{} · {} · {}",
+                        text_of(&w["key"]),
+                        text_of(&w["label"]),
+                        text_of(&w["network"])
+                    ),
+                ))
+                .child(detail(
+                    "assistant:consent.workbook.source",
+                    format!("{} · {}", text_of(&at["sheet"]), text_of(&at["cell"])),
+                ))
+                .child(detail(
+                    "assistant:consent.workbook.scripts",
+                    w["script_types"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(text_of)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ));
+            let account = &w["resolved_account"];
+            if account.is_object() {
+                dl = dl.child(detail(
+                    "assistant:consent.workbook.account",
+                    format!(
+                        "{} · {}",
+                        text_of(&account["code"]),
+                        text_of(&account["label"])
+                    ),
+                ));
+            }
+            for origin in w["origins"].as_array().into_iter().flatten() {
+                dl = dl.child(detail(
+                    "assistant:consent.workbook.fingerprint",
+                    text_of(&origin["fingerprint"]),
+                ));
+            }
+            for address in w["first_receive_addresses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                dl = dl.child(detail(
+                    "assistant:consent.workbook.address",
+                    text_of(&address["address"]),
+                ));
+            }
+            for issue in ["blockers", "warnings"] {
+                for warning in w[issue].as_array().into_iter().flatten() {
+                    let code = warning["code"].as_str().unwrap_or_default();
+                    let key = format!("assistant:consent.workbook.checks.{code}");
+                    let message = if crate::i18n::has(&key) {
+                        tr(&key, &[("wallet", &text_of(&warning["wallet"]))])
+                    } else {
+                        text_of(&warning["message"])
+                    };
+                    dl = dl.child(detail("assistant:consent.workbook.check", message));
+                }
+            }
+        }
+        return dl;
+    }
     if name == "ui.imports.rollback" {
         dl = dl.child(fact(
             tk,
@@ -503,7 +615,41 @@ fn attested_fee(artifact: &Value, index: usize) -> Option<Value> {
         .cloned()
 }
 
-fn operation_view(tk: &Tk, op: &Value, attested: Option<&Value>, hide: bool) -> El {
+fn shared_answer<'a>(artifact: &'a Value, op: &Value, id: &Value) -> Option<&'a Value> {
+    let side = if op["type"] == "undo_shared_residual" {
+        "before"
+    } else {
+        "after"
+    };
+    artifact[side]["shared_transactions"]
+        .as_array()?
+        .iter()
+        .find(|row| row["txid"] == *id)?
+        .get("answer")
+}
+
+fn shared_split(answer: &Value) -> Option<String> {
+    use crate::custody::model::{exact, msat_sats};
+    let fee = exact(&answer["network_fee_msat"])?;
+    let other = match answer["classification"].as_str()? {
+        "external_loss" => exact(&answer["residual_msat"])?,
+        "service_fee" | "external_payment" => exact(&answer["payment_msat"])?,
+        "network_fee" => 0,
+        _ => return None,
+    };
+    Some(tr(
+        "sourceFunds:origin.feeSplit",
+        &[("fee", &msat_sats(fee)), ("other", &msat_sats(other))],
+    ))
+}
+
+fn operation_view(
+    tk: &Tk,
+    op: &Value,
+    artifact: &Value,
+    attested: Option<&Value>,
+    hide: bool,
+) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
     let title = if OPERATION_TYPES.contains(&ty) {
@@ -538,7 +684,57 @@ fn operation_view(tk: &Tk, op: &Value, attested: Option<&Value>, hide: bool) -> 
         li = li.child(mono(text_of(&op["gap_id"])));
     }
     let detail: Vec<String> = match ty {
-        "custody_gap" => vec![text_of(&op["action"]), text_of(&op["classification"])],
+        "shared_residual_classification" | "undo_shared_residual" => {
+            let mut parts = Vec::new();
+            if let Some(c) = op["classification"].as_str() {
+                parts.push(t(&format!("sourceFunds:origin.choices.{c}")));
+                if c == "external_loss" {
+                    li = li.child(
+                        text(t("sourceFunds:origin.lossWarning"))
+                            .font(tk.tsm(500.0))
+                            .color(tk.warn.text)
+                            .wrap(),
+                    );
+                }
+            }
+            if let Some(ids) = op["txids"].as_array() {
+                parts.push(tc("assistant:review.op.transactions", ids.len(), &[]));
+                for id in ids {
+                    li = li.child(mono(text_of(id)));
+                    if let Some(answer) = shared_answer(artifact, op, id)
+                        && let Some(split) = shared_split(answer)
+                    {
+                        li = li.child(crate::ui::sensitive(split, tk.txs(400.0), tk.fg, hide));
+                    } else if !op["amount_msat"].is_null() {
+                        li = li.child(crate::ui::sensitive(
+                            custody_msat(&op["amount_msat"], "BTC"),
+                            tk.txs(400.0).mono(),
+                            tk.fg,
+                            hide,
+                        ));
+                    }
+                }
+            }
+            parts
+        }
+        "custody_gap" => {
+            let action = match op["action"].as_str() {
+                Some("create" | "revise") => t("sourceFunds:origin.bridge"),
+                Some("reopen") => t("sourceFunds:origin.undo"),
+                Some("classify_residual") => t("custodyGaps:residual.title"),
+                _ => text_of(&op["action"]),
+            };
+            let class = text_of(&op["classification"]);
+            let key = format!("custodyGaps:residual.options.{class}.label");
+            vec![
+                action,
+                if crate::i18n::has(&key) {
+                    t(&key)
+                } else {
+                    class
+                },
+            ]
+        }
         "kind_override" => vec![
             op["kind"]
                 .as_str()
@@ -865,7 +1061,7 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
         .label(tc("assistant:review.operations", ops.len(), &[]))
         .child(h4(tk, tc("assistant:review.operations", ops.len(), &[])));
     for (i, op) in ops.iter().enumerate().take(6) {
-        list = list.child(operation_view(tk, op, attested_fee(a, i).as_ref(), hide));
+        list = list.child(operation_view(tk, op, a, attested_fee(a, i).as_ref(), hide));
     }
     if ops.len() > 6 {
         let rest: Vec<(Value, Option<Value>)> = ops[6..]
@@ -881,7 +1077,7 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
             move || {
                 let mut c = col().w_full();
                 for (op, fee) in &rest {
-                    c = c.child(operation_view(tk, op, fee.as_ref(), hide));
+                    c = c.child(operation_view(tk, op, a, fee.as_ref(), hide));
                 }
                 c
             },
@@ -1088,7 +1284,11 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     let kind = if r.name == "ui.review.apply" {
         "review"
     } else if PLAN_BOUND.contains(&r.name.as_str()) {
-        if r.name == "ui.imports.rollback" {
+        if r.name == WALLET_CONFIRM {
+            "wallets"
+        } else if r.name == LINK_CONFIRM {
+            "reference"
+        } else if r.name == "ui.imports.rollback" {
             "rollback"
         } else {
             "import"
@@ -1114,6 +1314,8 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         .as_ref()
         .is_some_and(|p| p["status"].as_str() == Some("applied"));
     let approve = t(match kind {
+        "wallets" => "assistant:consent.workbook.own",
+        "reference" => "assistant:consent.workbook.save",
         "review" if applied => "assistant:consent.apply.returnReceipt",
         "review" => "assistant:consent.apply.confirm",
         "import" => "assistant:consent.plan.confirmImport",
@@ -1122,6 +1324,8 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         _ => "assistant:consent.allow",
     });
     let reason = match kind {
+        "wallets" => Some(t("assistant:consent.workbook.ownership")),
+        "reference" => Some(t("assistant:consent.workbook.privacy")),
         "review" => Some(t("assistant:consent.apply.description")),
         "tool" => None,
         _ => Some(t("assistant:consent.plan.description")),
@@ -1149,11 +1353,14 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .pt(2.0)
                 .child(
-                    text(
-                        native
-                            .as_ref()
-                            .map_or_else(|| r.summary.clone(), |n| n.title()),
-                    )
+                    text(native.as_ref().map_or_else(
+                        || match kind {
+                            "wallets" => t("assistant:consent.workbook.walletTitle"),
+                            "reference" => t("assistant:consent.workbook.linkTitle"),
+                            _ => r.summary.clone(),
+                        },
+                        |n| n.title(),
+                    ))
                     .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
                     .color(tk.fg)
                     .wrap_anywhere(),
@@ -1180,6 +1387,14 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         .pl(if native.is_some() { tk.r(1.875) } else { 0.0 })
         .pb(tk.r(0.25))
         .gap(tk.r(0.375));
+    if matches!(kind, "wallets" | "reference") && app.prefs.hide_sensitive() {
+        body = body.child(
+            text(t("assistant:consent.workbook.hidden"))
+                .font(tk.txs(500.0))
+                .color(tk.fg)
+                .wrap(),
+        );
+    }
     if let Some(reason) = reason {
         body = body.child(
             text(reason)
@@ -1345,6 +1560,9 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 _ => false,
             }),
         // A pair attesting its shortfall waits for the exact fee it would book.
+        "wallets" | "reference" => {
+            !app.prefs.hide_sensitive() && r.arguments_preview["status"].as_str() == Some("ready")
+        }
         "tool" => super::action::attested_fee_ready(app, &r.name, &r.arguments_preview),
         _ => r.arguments_preview["status"].as_str() == Some("ready"),
     };
@@ -1601,6 +1819,19 @@ mod tests {
         // A close with no shortfall is listed without an amount: no fee is shown.
         assert!(attested_fee(&a, 2).unwrap()["network_fee_msat"].is_null());
         assert_eq!(custody_msat(&json!(359_000), "BTC"), "0.00000359 BTC");
+    }
+
+    #[test]
+    fn a_shared_answer_uses_the_planned_split_and_undo_uses_the_prior_one() {
+        let answer =
+            json!({"classification":"service_fee","network_fee_msat":102000,"payment_msat":200000});
+        let a = json!({"before":{"shared_transactions":[{"txid":"a","answer":answer}]},"after":{"shared_transactions":[{"txid":"b","answer":answer}]}});
+        let classify = json!({"type":"shared_residual_classification"});
+        let undo = json!({"type":"undo_shared_residual"});
+        assert!(shared_answer(&a, &classify, &json!("a")).is_none());
+        let split = shared_split(shared_answer(&a, &classify, &json!("b")).unwrap()).unwrap();
+        assert!(split.contains("102 sats") && split.contains("200 sats"));
+        assert_eq!(shared_answer(&a, &undo, &json!("a")), Some(&answer));
     }
 
     #[test]

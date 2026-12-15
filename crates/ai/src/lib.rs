@@ -15,6 +15,7 @@
 //! without a consent bound to the call.
 
 pub mod analysis;
+pub mod authoring;
 pub mod broker;
 pub mod catalog;
 pub mod chat;
@@ -46,6 +47,7 @@ pub mod transport;
 pub mod undo;
 pub mod validate;
 pub mod visuals;
+pub mod workbook;
 
 use kassiber_envelope::AppError;
 

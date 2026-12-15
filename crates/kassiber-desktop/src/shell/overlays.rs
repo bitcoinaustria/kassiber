@@ -86,7 +86,8 @@ fn ink2(tk: &Tk) -> Color {
 /// (`crate::art`): the wordmark, the app's passphrase field with reveal, Touch ID and the unlock
 /// button in it (or "Open books" for a plaintext book), one line under it with the error or the
 /// book's own state, the Touch ID notes, and the ways out at the bottom.
-pub fn lock_screen(app: &App, tk: &Tk) -> El {
+pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    /// `WORDMARK_COLUMNS * MARK_CELL`: the wordmark's width.
     const MARK_CELL: f32 = 4.0;
     let form_w = super::wordmark::columns(app.prefs.experimental_pro) as f32 * MARK_CELL;
     let required = app.passphrase_required();
@@ -313,29 +314,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     .on_press(open_other_books);
     // The demo book opens from here too (a separate local copy; Leave demo comes back to this
     // lock screen's books).
-    let demo = {
-        let busy = app.demo.busy() || l.submitting;
-        let label = t(if app.demo.busy() {
-            "onboarding:start.tryDemo.titleOpening"
-        } else {
-            "onboarding:start.tryDemo.title"
-        });
-        let d = button::button(
-            tk,
-            "sh-lock-demo",
-            Variant::Link,
-            Size::Sm,
-            Some(&I::FLASK_CONICAL),
-            &label,
-            !busy,
-        )
-        .help(t("onboarding:start.tryDemo.tooltip"));
-        if busy {
-            d
-        } else {
-            d.on_press(crate::demo::start)
-        }
-    };
+    let demo = crate::demo::chooser(app, tk, layer, l.submitting, true);
     // `m-auto`: centred in the panel, scrolling to the wordmark in a short window.
     let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     let footer = if l.submitting {

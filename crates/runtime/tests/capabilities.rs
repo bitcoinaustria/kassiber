@@ -44,6 +44,21 @@ fn tables_match_python() {
     // Rust-only commands (docs/reference/rust-shell.md#rust-only-commands)
     // carry their siblings' capability; Python has no entry for them.
     let rust_only = [
+        ("ext.new", "wallets.ledger-template"),
+        ("ext.install", "wallets.ledger-template"),
+        ("ext.uninstall", "imports.rollback"),
+        ("ext.validate", "commands.describe"),
+        ("ext.prompt", "commands.describe"),
+        ("ext.test", "commands.describe"),
+        ("ext.list", "commands.describe"),
+        ("ext.run", "commands.describe"),
+        ("ext.preview", "commands.describe"),
+        ("ext.apply", "wallets.ledger-template"),
+        ("ext.recover", "commands.describe"),
+        ("ext.share", "wallets.ledger-template"),
+        ("ext.upgrade", "wallets.ledger-template"),
+        ("ext.erase", "imports.rollback"),
+        ("ext.report", "transactions.list"),
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
         ("wallets.import-coinosv3", "wallets.import-phoenix"),
@@ -143,6 +158,21 @@ fn tables_match_python() {
         ("ui.onboarding.receive", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
         ("ui.wallets.peer", "wallets.reveal_descriptor"),
+        ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
+        ("ui.extensions.run", "ui.wallets.ledger_preview"),
+        ("ui.extensions.preview", "ui.wallets.ledger_preview"),
+        ("ui.extensions.apply", "ui.attachments.add"),
+        ("ui.extensions.share", "ui.attachments.add"),
+        ("ui.extensions.upgrade", "ui.attachments.add"),
+        ("ui.extensions.erase", "ui.imports.rollback"),
+        ("ui.extensions.recover", "ui.backup.export"),
+        // Node status reads cached state. Location, startup and session controls
+        // require the same operator permission as changing offline mode.
+        ("ui.node.status", "ui.network.offline"),
+        ("ui.node.location", "ui.network.offline.set"),
+        ("ui.node.login", "ui.network.offline.set"),
+        ("ui.node.start", "ui.network.offline.set"),
+        ("ui.node.stop", "ui.network.offline.set"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",
@@ -186,6 +216,8 @@ fn tables_match_python() {
             "ui.connections.btcpay.create",
         ),
         ("ui.sources.attest_coverage", "ui.loans.mark"),
+        ("ui.loans.review", "ui.loans.list"),
+        ("ui.loans.apply", "ui.loans.mark"),
         ("ui.journals.verify", "ui.journals.snapshot"),
         // Backend certificate trust (docs/reference/backends.md#self-signed-certificates):
         // fetching is an explicit connection test, trusting is admin.
@@ -200,6 +232,10 @@ fn tables_match_python() {
             "ui.documents.import_report",
         ),
         ("ui.documents.statement_imports", "ui.documents.list"),
+        (
+            "ui.source_funds.evidence.inspect",
+            "ui.source_funds.evidence.list",
+        ),
         ("ui.documents.rollback_statement", "ui.imports.rollback"),
         (
             "ui.source_funds.bank_lines.list",
@@ -234,6 +270,9 @@ fn tables_match_python() {
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
         // A backend's network answers: an explicit probe like a connection test.
         ("ui.backends.query", "ui.backends.electrum.test"),
+        // Project-wide recovery requires the same authority as backup preview and apply.
+        ("ui.backup.checkpoints", "ui.backup.preview"),
+        ("ui.backup.checkpoint_remove", "ui.backup.apply"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),

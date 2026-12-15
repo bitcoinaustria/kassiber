@@ -15,6 +15,7 @@ fn fixture() -> Connection {
     .unwrap();
     conn
 }
+
 fn error(e: AppError) -> Py {
     dict([
         ("code", s(e.code)),
@@ -27,6 +28,7 @@ fn error(e: AppError) -> Py {
 fn dump(v: &Py) -> String {
     kassiber_pyjson::dumps(v, &Options::new().sort_keys(true)).unwrap()
 }
+
 #[test]
 fn python_document_provider_vectors() {
     let Py::List(cases) = kassiber_pytext::loads(include_str!(
@@ -94,6 +96,7 @@ fn python_document_provider_vectors() {
         assert_eq!(dump(&actual), dump(expected), "{operation} {index}");
     }
 }
+
 #[test]
 fn document_transport_errors_keep_ai_contract_and_redact_diagnostics() {
     let error = http::transport_error(

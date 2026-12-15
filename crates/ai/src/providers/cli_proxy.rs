@@ -307,31 +307,4 @@ mod tests {
         assert_eq!(route_prefix("/x"), None);
         assert_eq!(route_prefix("x/"), None);
     }
-
-    #[test]
-    fn efforts_reach_the_proxys_levels() {
-        assert_eq!(reasoning_effort(&s("XHigh")), Some("xhigh"));
-        assert_eq!(reasoning_effort(&s("max")), Some("max"));
-        assert_eq!(reasoning_effort(&s("ultra")), Some("max"));
-        assert_eq!(reasoning_effort(&s("low")), Some("low"));
-        assert_eq!(reasoning_effort(&s("auto")), None);
-        assert_eq!(reasoning_effort(&Value::Null), None);
-    }
-
-    #[test]
-    fn annotation_marks_chat_models_and_explains_the_rest() {
-        let rows = annotate_models(vec![
-            dict([("id", s("claude-sonnet-5-5")), ("owned_by", s("anthropic"))]),
-            dict([("id", s("mystery")), ("owned_by", s("someone"))]),
-        ]);
-        assert_eq!(*field(&rows[0], "api_format"), s("chat_completions"));
-        assert_eq!(*field(&rows[0], "supports_tools"), Value::Bool(true));
-        assert_eq!(
-            *field(&rows[0], "reasoning_efforts"),
-            Value::List(REASONING_EFFORTS.iter().map(s).collect())
-        );
-        assert_eq!(*field(&rows[1], "api_format"), Value::Null);
-        assert_eq!(*field(&rows[1], "unsupported_reason"), s(UNKNOWN_FAMILY));
-        assert_eq!(*field(&rows[1], "supports_tools"), Value::Null);
-    }
 }

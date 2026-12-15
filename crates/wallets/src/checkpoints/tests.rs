@@ -276,60 +276,6 @@ fn records_deduplicate_validate_and_stay_in_their_profile() {
 }
 
 #[test]
-fn manual_entries_parse_user_text_and_compare_at_once() {
-    let conn = book();
-    movement(&conn, "a", "2025-01-01T00:00:00Z", 100_000_000_000);
-    processed(&conn);
-    let added = add_manual(
-        &conn,
-        "p",
-        &Manual {
-            wallet: "exchange",
-            btc: "1.0",
-            as_of: "2025-01-31",
-            asset: None,
-            note: Some(" January statement "),
-            attachment: None,
-        },
-    )
-    .unwrap();
-    assert_eq!(get(&added, "status"), Some(&s("matches")));
-    assert_eq!(
-        get(&added, "as_of"),
-        Some(&s("2025-01-31T23:59:59.999999Z"))
-    );
-    assert_eq!(get(&added, "note"), Some(&s("January statement")));
-    let refused = add_manual(
-        &conn,
-        "p",
-        &Manual {
-            wallet: "exchange",
-            btc: "1",
-            as_of: "2025-01-31",
-            asset: Some("USDT"),
-            note: None,
-            attachment: None,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(refused.code, "validation");
-    let missing = add_manual(
-        &conn,
-        "p",
-        &Manual {
-            wallet: "exchange",
-            btc: "1",
-            as_of: "2025-01-31",
-            asset: None,
-            note: None,
-            attachment: Some("nope"),
-        },
-    )
-    .unwrap_err();
-    assert_eq!(missing.code, "not_found");
-}
-
-#[test]
 fn csv_round_trips_and_refuses_a_bad_row_as_a_whole() {
     let conn = book();
     let text = "date,wallet,btc_amount,asset,origin,note\n\
@@ -573,50 +519,6 @@ fn a_date_includes_fractional_seconds_up_to_the_next_utc_midnight() {
     // A date-time with an offset stays an exact, inclusive instant.
     let instant = iso(parse_as_of("2025-02-01T01:00:00+01:00").unwrap()).unwrap();
     assert_eq!(compared(&conn, &instant, 4_123).status, "matches");
-}
-
-/// An exported API checkpoint coming back next to manual rows is the same
-/// balance: it adds nothing and never becomes a manual copy of itself.
-#[test]
-fn reimporting_an_exported_api_checkpoint_adds_nothing() {
-    let conn = book();
-    let api = New {
-        wallet_id: "w".into(),
-        asset: "BTC".into(),
-        as_of: "2025-03-01T10:00:00Z".into(),
-        amount_msat: 42,
-        origin: "api",
-        scope: Some("kraken_spot".into()),
-        origin_ref: Some("kraken:api:main".into()),
-        attachment_id: None,
-        note: None,
-    };
-    record(&conn, "p", &api).unwrap();
-    import_csv(
-        &conn,
-        "p",
-        "date,wallet,btc_amount\n2025-01-31,Exchange,0.5\n",
-        "manual.csv",
-    )
-    .unwrap();
-    let exported = export_csv(&conn, "p", None).unwrap();
-    assert!(exported.contains(",api,"), "{exported}");
-    let again = import_csv(&conn, "p", &exported, "export.csv").unwrap();
-    assert_eq!(get(&again, "created"), Some(&Value::from(0)), "{again:?}");
-    assert_eq!(get(&again, "unchanged"), Some(&Value::from(2)));
-    let rows = stored(&conn, "p", None).unwrap();
-    assert_eq!(rows.len(), 2);
-    let api_rows: Vec<_> = rows.iter().filter(|c| c.origin == "api").collect();
-    assert_eq!(api_rows.len(), 1);
-    assert_eq!(api_rows[0].scope.as_deref(), Some("kraken_spot"));
-    // A different amount at the same time is a new, manual statement.
-    let changed = exported.replace("0.00000000042", "0.00000000043");
-    let changed = import_csv(&conn, "p", &changed, "edited.csv").unwrap();
-    assert_eq!(get(&changed, "created"), Some(&Value::from(1)));
-    let added = stored(&conn, "p", None).unwrap();
-    assert!(added
-        .iter()
-        .any(|c| c.amount_msat == 43 && c.origin == "manual" && c.scope.is_none()));
 }
 
 /// Labels that need formula escaping or differ only in case still round

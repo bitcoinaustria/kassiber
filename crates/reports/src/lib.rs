@@ -66,15 +66,20 @@ pub mod source_funds_cases;
 mod source_funds_coverage;
 pub mod source_funds_disclosure;
 mod source_funds_explorers;
+pub mod source_funds_grades;
+mod source_funds_history;
+pub mod source_funds_inspect;
 pub mod source_funds_links;
 pub mod source_funds_mutations;
 mod source_funds_order;
+mod source_funds_path;
 pub mod source_funds_pdf;
 pub mod source_funds_projection;
 mod source_funds_reads;
 pub mod source_funds_recipients;
 pub mod source_funds_report;
 pub mod source_funds_review;
+mod source_funds_statement;
 mod source_funds_suggest;
 pub mod source_funds_svg;
 mod source_funds_text;
@@ -474,6 +479,10 @@ fn require_context(conn: &Connection, profile: &Value, austrian: bool) -> Result
         return Err(AppError::new("custody_quantity_unresolved", "Reports are blocked by unresolved custody quantity.")
             .with_hint("Review the custody quantity issues before relying on tax or portfolio reports. Later basis is not final.")
             .with_details(dict([("blocked_from",blocked_from),("issues",Value::List(issues.into_iter().take(20).collect()))])));
+    }
+    if kassiber_transactions::loans::needs_review(conn, &id)? {
+        return Err(AppError::new("loan_return_unresolved", "A collateral return needs review.")
+            .with_hint("Check the linked sends and returns in Transactions. Resolve the difference before using final reports."));
     }
     let active: i64 = conn
         .query_row(

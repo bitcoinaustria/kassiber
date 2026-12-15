@@ -435,9 +435,9 @@ local or cached reference asks the user's backends natively
   complete answer is cached and wins.
 - The graph cache uses Python's schema version 2 (10719a7d5) for reads and
   writes, here and in the background graph worker, which read and wrote
-  version 1 before. That mismatch had kept
-  `test_product_automatic_graph_lookup_matches_reference` and fifteen
-  `tests/test_rust_freshness_graph.py` cases failing at the base commit; the
+  version 1 before. That mismatch had kept the automatic graph lookup
+  product test and fifteen `tests/test_rust_freshness_graph.py` cases
+  failing at the base commit; the
   Electrum repro test now expects Python's refusal of mismatched bytes.
 
 A Core RPC backend in the list followed on the chain branch
@@ -610,7 +610,7 @@ Liquid targets, and LWK's dependency-discovery overlap falls back to it.
   values stay evidence and confidential foreign ones stay script-only; the
   claim and refund witness links) and `_liquid_utxo_record_from_output`.
   `Plan::liquid_blinding_secret` matches embit's SLIP-77 derivation
-  (`liquid_blinding_secrets_match_embit_slip77`).
+  (`liquid_blinding_secrets_match_python_vectors`).
 - Block headers: Elements headers are longer than 80 bytes; the timestamp is
   read from bytes 68..72 as Python's `block_header_timestamp` does.
 
@@ -717,9 +717,8 @@ Evidence: `test_address_list_rescan_after_apply_matches_python` and
 prospective overlay counts; Esplora rescans at gap 500, BDK never does) in
 `tests/test_rust_wallet_sync_gaps.py`, and
 `test_rescan_starts_from_the_published_checkpoint` (a dropped receive the
-first pass retracts is not retracted again) and
-`test_native_freshness_rescan_after_apply_matches_python`, each comparing
-envelopes and stored bytes. Mutations: `routing-rescan-*` and
+first pass retracts is not retracted again), each comparing envelopes and
+stored bytes. Mutations: `routing-rescan-*` and
 `freshness-rescan-after-apply`, all killed; `fetch-transaction`,
 `fetch-history-repair-inherits`, `fetch-overlap-partial-electrum` (moved
 by E1) and `service-preapply-backend`, `service-apply-cancel`,
@@ -728,8 +727,7 @@ by E1) and `service-preapply-backend`, `service-apply-cancel`,
 Comparing a freshness job on Electrum showed the native compatibility
 Electrum route without Python's `backend_fetch` progress events (status
 round, history round); `cached_electrum` now emits both
-(`test_native_freshness_electrum_address_list_matches_python`,
-`freshness-progress-electrum-*`).
+(`freshness-progress-electrum-*`).
 
 ### C8: report-read refresh without a backend (Q7)
 

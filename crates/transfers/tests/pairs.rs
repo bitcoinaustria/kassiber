@@ -1,3 +1,5 @@
+#[path = "support/rate_age.rs"]
+mod rate_age;
 mod support;
 
 use kassiber_envelope::{dict, get, py_str, s};
@@ -81,11 +83,10 @@ fn component_reviews_match_python_complete_database_rows_and_refusals() {
 }
 #[test]
 fn gap_reviews_match_python_complete_database_rows_and_refusals() {
-    run_sequences(include_str!("gaps.json"));
-}
-#[test]
-fn gap_worklists_match_python_without_changing_database_rows() {
-    run_sequences(include_str!("gap_worklists.json"));
+    run_sequences_with_fixture(
+        include_str!("gaps.json"),
+        rate_age::fixture(include_str!("gaps.json")),
+    );
 }
 #[test]
 fn gap_apply_rolls_back_late_failure_and_preserves_outer_transaction() {
@@ -190,6 +191,25 @@ fn a_gap_residual_classifies_as_an_attested_network_fee() {
         &fixed(&py_str(field(create, "id")), &py_str(field(create, "now"))),
     )
     .unwrap();
+    // Discovery can no longer see the consumed endpoints. The live first
+    // page still offers the bridge, including its outstanding residual.
+    let reviewed = || {
+        let page = kassiber_journals::review_workflow::cases(
+            c,
+            &scope,
+            &dict::<&str>([]),
+            "2025-06-02T00:00:00Z",
+        )
+        .unwrap();
+        let bridges = list(field(&page, "resolved_gaps"));
+        assert_eq!(bridges.len(), 1);
+        assert_eq!(field(&bridges[0], "gap_id"), &gap);
+        assert_eq!(field(&bridges[0], "status"), &s("resolved"));
+        assert_eq!(field(&bridges[0], "residual_msat"), &Value::Int(100.into()));
+        assert!(get(&bridges[0], "snapshot_json").is_none());
+        bridges[0].clone()
+    };
+    assert!(get(&reviewed(), "residual_classification").is_none());
     // A review plan names the gap's exact fee before consent.
     let version = c
         .query_row(
@@ -245,6 +265,13 @@ fn a_gap_residual_classifies_as_an_attested_network_fee() {
     .unwrap();
     assert_eq!(field(&classified, "classification"), &s("network_fee"));
     assert_eq!(
+        field(
+            field(&reviewed(), "residual_classification"),
+            "classification"
+        ),
+        &s("network_fee")
+    );
+    assert_eq!(
         field(&classified, "custody_state"),
         &s("external_confirmed")
     );
@@ -281,7 +308,10 @@ fn a_gap_residual_classifies_as_an_attested_network_fee() {
 }
 
 fn run_sequences(input: &str) {
-    let fixture = kassiber_pytext::loads(input).unwrap();
+    run_sequences_with_fixture(input, kassiber_pytext::loads(input).unwrap());
+}
+
+fn run_sequences_with_fixture(input: &str, fixture: Value) {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(dir.path(), None).unwrap();
     let c = book.connection();

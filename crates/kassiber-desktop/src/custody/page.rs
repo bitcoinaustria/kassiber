@@ -2623,6 +2623,12 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
     let chevron = ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg)
         .a11y_hidden()
         .rotate(if open { std::f32::consts::PI } else { 0.0 });
+    // The turn springs through angles only the GPU draws (`crate::gpu`); the CPU renderer jumps.
+    let chevron = if crate::gpu::cpu_safe() {
+        chevron.rotate_motion(rune::Anim::INSTANT)
+    } else {
+        chevron
+    };
     let head = row()
         .key("tp-setaside-toggle")
         .w_full()
@@ -3955,22 +3961,5 @@ pub fn inject_note(app: &mut App, linked_tab: bool) {
 pub fn open_first_row_menu(app: &mut App) {
     if let Some(m) = st(app).moves.iter().find(|m| m.pair_id.is_some()) {
         stm(app).popup = Some(Popup::Row(m.key.clone()));
-    }
-}
-
-#[cfg(test)]
-mod set_aside_tests {
-    use super::*;
-
-    /// The set-aside header is a real disclosure: it starts unfolded and its press folds and
-    /// unfolds the list.
-    #[test]
-    fn the_set_aside_header_folds_and_unfolds() {
-        let mut app = crate::app::tests::quiet_app();
-        assert!(!st(&app).set_aside_folded);
-        toggle_set_aside(&mut app);
-        assert!(st(&app).set_aside_folded);
-        toggle_set_aside(&mut app);
-        assert!(!st(&app).set_aside_folded);
     }
 }

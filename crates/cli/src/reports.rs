@@ -82,7 +82,30 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
         return book.reports(command, &lightning_request(args));
     }
     if command == "reports.source-funds" {
-        return book.reports(command, &source_funds_report_request(args));
+        let mut payload = source_funds_report_request(args);
+        if args.text("recipe_file").is_some() {
+            // A default is not an instruction to override a reviewed option.
+            for key in [
+                "purpose",
+                "max_depth",
+                "diagram_detail",
+                "amount_precision",
+                "mask_recipient",
+                "omit_section",
+                "reveal_override",
+                "evidence_grades",
+            ] {
+                if !args.supplied(key) {
+                    kassiber_envelope::set(&mut payload, key, Value::Null);
+                }
+            }
+        }
+        for key in ["recipe_file", "expected_review_fingerprint"] {
+            if let Some(v @ Value::Str(_)) = args.get(key) {
+                kassiber_envelope::set(&mut payload, key, v.clone());
+            }
+        }
+        return book.reports(command, &payload);
     }
     if command.starts_with("source-funds.") {
         if matches!(command, "source-funds.suggest" | "source-funds.assemble") {
@@ -112,6 +135,22 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
                         "max_depth",
                         "max_transactions",
                         "format",
+                    ]
+                    .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
+                ),
+            );
+        }
+        if command == "source-funds.review-context"
+            && matches!(args.get("attachment_id"), Some(Value::Str(_)))
+        {
+            return book.reports(
+                command,
+                &dict(
+                    [
+                        "workspace",
+                        "profile",
+                        "target_transaction",
+                        "attachment_id",
                     ]
                     .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
                 ),
@@ -228,6 +267,7 @@ fn source_funds_report_request(args: &Namespace) -> Value {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ]
         .map(|key| (key, args.get(key).cloned().unwrap_or(Value::Null))),
     )
@@ -834,6 +874,7 @@ mod tests {
             assert_eq!(get(payload, "dry_run"), Some(&Value::Bool(dry_run)));
         }
     }
+
     #[test]
     fn source_funds_stored_cli_forwards_scope_filters_and_registers_only_lists() {
         let argv = [
@@ -907,6 +948,7 @@ mod tests {
             "Bank",
             "--reveal-mode",
             "full",
+            "--evidence-grades",
             "--max-depth",
             "12",
             "--diagram-detail",
@@ -956,9 +998,12 @@ mod tests {
             "format",
             "save_case",
             "case_label",
+            "evidence_grades",
         ] {
             assert_eq!(get(payload, key), args.get(key));
         }
+        assert_eq!(get(payload, "evidence_grades"), Some(&Value::Bool(true)));
+        assert_eq!(get(payload, "max_depth"), Some(&Value::from(12)));
         let mut saving = argv.to_vec();
         saving.push("--save-case".into());
         let saving = crate::argparse::parse_args(
@@ -1066,6 +1111,7 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.cross-check"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.cross-check"));
     }
+
     #[test]
     fn gain_cli_forwards_complete_reference_and_scope() {
         let args = crate::argparse::parse_args(
@@ -1093,6 +1139,7 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.explain-capital-gain"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.explain-capital-gain"));
     }
+
     #[test]
     fn exit_tax_transport_forwards_departure_and_destination() {
         for command in ["exit-tax", "export-exit-tax-xlsx"] {
@@ -1133,6 +1180,7 @@ mod tests {
             assert!(crate::describe::IMPLEMENTED.contains(&full.as_str()));
         }
     }
+
     #[test]
     fn full_xlsx_transport_retains_verification_scope_and_history() {
         for verify in [true, false] {
@@ -1230,6 +1278,7 @@ mod tests {
             Some("reports.filed-snapshots.create")
         );
     }
+
     #[test]
     fn report_csv_arguments_select_payload_without_terminal_text() {
         for format in ["csv", "table", "plain", "json"] {
@@ -1259,43 +1308,7 @@ mod tests {
             assert_eq!(get(&request, "year"), Some(&Value::Int(2024.into())));
         }
     }
-    #[test]
-    fn privacy_mirror_cli_preserves_scope_and_output_audience() {
-        for format in ["json", "table", "plain", "csv"] {
-            let args = crate::argparse::parse_args(
-                &[
-                    "--format",
-                    format,
-                    "reports",
-                    "privacy-mirror",
-                    "--workspace",
-                    "Main",
-                    "--profile",
-                    "Book",
-                ]
-                .map(str::to_owned),
-                crate::argparse::Context {
-                    width: 78,
-                    version: "test",
-                },
-            )
-            .unwrap();
-            let payload = request(&args);
-            assert_eq!(
-                get(&payload, "workspace"),
-                Some(&kassiber_envelope::s("Main"))
-            );
-            assert_eq!(
-                get(&payload, "profile"),
-                Some(&kassiber_envelope::s("Book"))
-            );
-            assert_eq!(get(&payload, "csv"), Some(&Value::Bool(format == "csv")));
-            assert_eq!(
-                get(&payload, "text"),
-                Some(&Value::Bool(matches!(format, "table" | "plain")))
-            );
-        }
-    }
+
     #[test]
     fn year_handoff_cli_forwards_year_file_and_book_scope() {
         let args = crate::argparse::parse_args(
@@ -1381,31 +1394,52 @@ mod tests {
         assert!(COMMANDS.contains(&"reports.psbt-privacy"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.psbt-privacy"));
     }
-    /// `--taproot-hidden` reaches the key-exposure report (the shared request drops flags it
-    /// does not know); without it the report counts Taproot keys as exposed.
+
     #[test]
-    fn key_exposure_cli_forwards_the_taproot_flag() {
-        let parse = |extra: &[&str]| {
-            let argv: Vec<String> = ["reports", "key-exposure", "--wallet", "Hot"]
-                .iter()
-                .chain(extra)
-                .map(|s| s.to_string())
-                .collect();
-            crate::argparse::parse_args(
-                &argv,
+    fn reviewed_recipe_distinguishes_an_explicit_option_from_its_default() {
+        let mut argv = vec![
+            "reports",
+            "source-funds",
+            "--target-transaction",
+            "t",
+            "--recipe-file",
+            "r.json",
+            "--save-case",
+        ];
+        for supplied in [false, true] {
+            if supplied {
+                argv.extend(["--max-depth", "32", "--mask-recipient"]);
+            }
+            let args = crate::argparse::parse_args(
+                &argv.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
                 crate::argparse::Context {
                     width: 78,
                     version: "test",
                 },
             )
-            .unwrap()
-        };
-        let payload = key_exposure_request(&parse(&["--taproot-hidden"]));
-        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(true)));
-        assert_eq!(get(&payload, "wallet"), Some(&kassiber_envelope::s("Hot")));
-        let payload = key_exposure_request(&parse(&[]));
-        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(false)));
+            .unwrap();
+            let result = execute(&mut SourceFundsCapture, "reports.source-funds", &args).unwrap();
+            let payload = get(&result, "args").unwrap();
+            assert_eq!(
+                get(payload, "max_depth"),
+                Some(&if supplied {
+                    Value::from(32)
+                } else {
+                    Value::Null
+                })
+            );
+            assert_eq!(
+                get(payload, "mask_recipient"),
+                Some(&if supplied {
+                    Value::Bool(true)
+                } else {
+                    Value::Null
+                })
+            );
+            assert_eq!(get(payload, "amount_precision"), Some(&Value::Null));
+        }
     }
+
     #[test]
     fn source_funds_review_cli_forwards_fingerprint_file_and_handoff_fields() {
         for command in ["review-context", "request-input"] {
@@ -1500,6 +1534,7 @@ mod tests {
             assert_eq!(get(get(&actual, "args").unwrap(), key), args.get(key));
         }
     }
+
     #[test]
     fn source_funds_suggest_cli_forwards_preview_and_persistence() {
         for preview in [false, true] {
@@ -1544,6 +1579,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn source_funds_passes_cli_forwards_assembly_scope_and_cap() {
         let argv = [

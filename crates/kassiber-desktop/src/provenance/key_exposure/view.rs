@@ -42,7 +42,8 @@ fn shell(tk: &Tk) -> El {
 fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     let label = t("keyExposure:refresh");
     let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
-    if refreshing {
+    // A spin turns through angles only the GPU draws (`crate::gpu`).
+    if refreshing && !crate::gpu::cpu_safe() {
         glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
     }
     let b = crate::ui::button::sized_surface(

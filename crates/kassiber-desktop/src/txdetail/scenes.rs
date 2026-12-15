@@ -152,6 +152,23 @@ fn signatures(a: &mut App, expanded: bool, example: Example) {
 }
 
 pub const SCENES: &[Scene] = &[
+    ("tx-classify", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        if let Some(id) = crate::app::flag(rune::extra_args(), "--tx") {
+            super::open(a, &id, "classify");
+            super::settle(a);
+        } else {
+            super::scene_open(a, "classify", |r| r.amount_sat < 0.0 && !r.internal);
+        }
+        super::collateral::start(a);
+        super::pump_until(a, |app| {
+            app.detail
+                .open
+                .as_ref()
+                .is_none_or(|o| o.collateral.ticket.is_none())
+        });
+    }),
     ("txd-open", open_args),
     #[cfg(feature = "pro")]
     ("txd-accelerate", |a| {

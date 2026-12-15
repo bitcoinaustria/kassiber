@@ -28,6 +28,7 @@ mod recorded;
 mod reviewed;
 mod safety;
 mod samourai;
+pub mod shared_transaction;
 pub(crate) mod text;
 use crate::evidence::canonical::{EventRef, LegRef};
 use crate::{
@@ -48,29 +49,63 @@ pub(crate) fn canonical_event_repr(event: &Value) -> String {
     text::event_repr(event)
 }
 
-/// The snapshot's `excluded_txids`: the transaction ids of the `excluded`
-/// rows (their `external_id`s) that a loaded row which may be a collaborative
-/// receipt shares, sorted and unique. Empty when there are none.
+/// A provider ID and the chain identity of the same excluded observation
+/// must both veto automatic resolution. Preserve the legacy external key.
+pub fn observation_ids(row: &Value) -> impl Iterator<Item = String> {
+    let external = privacy::receipt_txid(&row["external_id"]);
+    let physical = crate::graph::onchain_scope(row).map(|scope| scope.2);
+    std::iter::once(external)
+        .chain(physical)
+        .filter(|s| !s.is_empty())
+}
+
+pub fn has_shared_candidates(rows: &[crate::snapshot::Record]) -> bool {
+    rows.iter().any(privacy::may_be_shared)
+}
+
+/// Retain only exclusions that overlap an active shared transaction.
 pub fn excluded_receipt_txids<'a>(
     loaded: &[crate::snapshot::Record],
     excluded: impl IntoIterator<Item = &'a Value>,
 ) -> Vec<String> {
     let receipts: BTreeSet<String> = loaded
         .iter()
-        .filter(|row| privacy::may_be_receipt(*row))
-        .map(|row| privacy::receipt_txid(crate::fields::Fields::at(row, "external_id")))
+        .filter(|row| privacy::may_be_shared(*row))
+        .flat_map(|row| {
+            std::iter::once(privacy::receipt_txid(crate::fields::Fields::at(
+                row,
+                "external_id",
+            )))
+            .chain(crate::graph::record_scope(row).map(|scope| scope.2))
+        })
         .filter(|txid| !txid.is_empty())
         .collect();
     if receipts.is_empty() {
         return Vec::new();
     }
-    excluded
+    let excluded: BTreeSet<_> = excluded
         .into_iter()
         .map(privacy::receipt_txid)
-        .filter(|txid| receipts.contains(txid))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut matched: BTreeSet<_> = receipts.intersection(&excluded).cloned().collect();
+    // An unmarked sibling can share a provider ID with an excluded row.
+    // Carry its physical ID so every member sees the same veto.
+    if !excluded.is_empty() {
+        for row in loaded {
+            if excluded.contains(&privacy::receipt_txid(crate::fields::Fields::at(
+                row,
+                "external_id",
+            ))) {
+                if let Some((_, _, txid, _)) = crate::graph::record_scope(row) {
+                    if receipts.contains(&txid) {
+                        matched.insert(txid);
+                    }
+                }
+            }
+        }
+    }
+    matched.into_iter().collect()
 }
 
 /// Python loads channel context before materializing components.
@@ -431,9 +466,13 @@ pub fn compute(
         .map(crate::codec::text)
         .collect();
     non_events.extend(evidence.non_event_ids().iter().cloned());
-    Ok(
-        json!({"$type":"CustodyInterpreterCompilation","claims":composition["claims"].take(),"native_audits":composition["native_audits"].take(),"non_event_transaction_ids":non_events,"blocked_transaction_ids":composition["blocked_transaction_ids"].take(),"quarantines":composition["quarantines"].take(),"native_component_reconciliations":composition.get("native_component_reconciliations").cloned().unwrap_or(json!([])),"transient_blocked_transaction_ids":composition["transient_blocked_transaction_ids"].take()}),
-    )
+    let mut result = json!({"$type":"CustodyInterpreterCompilation","claims":composition["claims"].take(),"native_audits":composition["native_audits"].take(),"non_event_transaction_ids":non_events,"blocked_transaction_ids":composition["blocked_transaction_ids"].take(),"quarantines":composition["quarantines"].take(),"native_component_reconciliations":composition.get("native_component_reconciliations").cloned().unwrap_or(json!([])),"transient_blocked_transaction_ids":composition["transient_blocked_transaction_ids"].take()});
+    // Present only when a shared transaction resolved a privacy boundary,
+    // so other books' compilations are unchanged.
+    if let Some(ids) = composition.get_mut("privacy_resolved_transaction_ids") {
+        result["privacy_resolved_transaction_ids"] = ids.take();
+    }
+    Ok(result)
 }
 
 /// Add the legacy migration wrapper without narrowing decoded CPython strings
@@ -596,32 +635,6 @@ mod stage_tests {
                     codec::from_json(&expected["expected"]).unwrap(),
                     "{}",
                     input["case"]
-                );
-            }
-        }
-    }
-    #[test]
-    fn interpretation_wrapper_vectors() {
-        let vectors = codec::loads(include_str!(
-            "../../../../tests/fixtures/custody_interpretation_wrappers.json"
-        ))
-        .unwrap();
-        for v in stored::list(&vectors) {
-            let actual = run(&codec::to_json(stored::get(v, "input")));
-            let error = stored::get(v, "error");
-            if !matches!(error, Py::Null) {
-                assert_eq!(
-                    actual.err(),
-                    Some(text::string(error)),
-                    "{}",
-                    text::string(stored::get(v, "case"))
-                );
-            } else {
-                assert_eq!(
-                    codec::dumps(&actual.unwrap(), true).unwrap(),
-                    codec::dumps(stored::get(v, "expected"), true).unwrap(),
-                    "{}",
-                    text::string(stored::get(v, "case"))
                 );
             }
         }

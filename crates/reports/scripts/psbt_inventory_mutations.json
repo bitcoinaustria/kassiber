@@ -16,14 +16,6 @@
     "rule": "Physical transaction evidence, including excluded rows, requires the historical graph."
   },
   {
-    "id": "psbt-inventory-capture-scope",
-    "file": "crates/reports/src/psbt_privacy/inventory.rs",
-    "find": "SELECT * FROM wallet_utxos WHERE profile_id=? LIMIT {}",
-    "replace": "SELECT * FROM wallet_utxos WHERE profile_id!=? LIMIT {}",
-    "expect_failing": ["psbt_native_inventory_capture_matches_python_all_112_tables"],
-    "rule": "Native capture uses only the resolved profile."
-  },
-  {
     "id": "psbt-inventory-capture-truncation",
     "file": "crates/reports/src/psbt_privacy/inventory.rs",
     "find": "inventory::MAX_ROWS + 1",

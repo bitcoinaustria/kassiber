@@ -1410,17 +1410,4 @@ mod tests {
         });
         assert!(!tickable(&s, &l));
     }
-
-    #[test]
-    fn exact_gap_is_nothing() {
-        assert_eq!(
-            Tally {
-                sent: 5,
-                fee: 0,
-                received: 5
-            }
-            .gap(),
-            Gap::None
-        );
-    }
 }

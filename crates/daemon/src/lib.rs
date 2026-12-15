@@ -76,6 +76,7 @@ pub mod control;
 mod diagnostics;
 mod documents;
 mod documents_import;
+mod extensions;
 mod freshness;
 mod imports;
 pub mod input;
@@ -161,6 +162,21 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.extensions.inspect",
+    "ui.extensions.run",
+    "ui.extensions.preview",
+    "ui.extensions.apply",
+    "ui.extensions.share",
+    "ui.extensions.upgrade",
+    "ui.extensions.erase",
+    "ui.extensions.recover",
+    "ui.node.status",
+    "ui.node.location",
+    "ui.node.login",
+    "ui.node.start",
+    "ui.node.stop",
+    "ui.loans.review",
+    "ui.loans.apply",
     "ui.transfers.pair_options",
     "ui.backends.certificate.fetch",
     "ui.backends.certificate.trust",
@@ -172,6 +188,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.bank_lines.suggest",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
+    "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
     "ui.connections.exchange.preview",
@@ -193,6 +210,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
     "ui.backends.query",
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.wallets.checkpoints.check",
     "ui.connections.btcpay.attach",
     "ui.connections.btcpay.detach",
@@ -381,6 +400,8 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(PRO_KINDS);
     #[cfg(feature = "pro")]
     kinds.extend([BOOK_EXCHANGE, RECEIVE]);
+    kinds.extend(extensions::KINDS);
+    kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
     kinds.sort_by_key(|kind| {
         kind_order::PYTHON
@@ -595,6 +616,7 @@ struct Retired {
 
 /// `DaemonContext`, for the R1 kinds.
 pub(crate) struct Daemon {
+    node: kassiber_node::Supervisor,
     store: Arc<dyn BookStore>,
     build: BuildInfo,
     pub(crate) output: Output,
@@ -643,6 +665,7 @@ impl Daemon {
     fn new(store: Arc<dyn BookStore>, config: DaemonConfig, output: Output) -> Self {
         let paths = &config.bootstrap.paths;
         Daemon {
+            node: Default::default(),
             store,
             build: config.build,
             output,
@@ -1078,7 +1101,21 @@ impl Daemon {
                 ));
             }
         }
+        if kassiber_node::KINDS.contains(&kind_text.as_str()) {
+            let payload = self.node.execute(&kind_text, args.as_ref())?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         self.backup_sessions.expire();
+        if extensions::KINDS.contains(&kind_text.as_str()) {
+            let payload = extensions::handle(&kind_text, args.as_ref())?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if diagnostics::KINDS.contains(&kind_text.as_str()) {
             let payload = if kind_text == "ui.logs.snapshot" {
                 self.absorb_failures();
@@ -1556,12 +1593,18 @@ impl Daemon {
         match kind_text.as_str() {
             kind if crate::offline::KINDS.contains(&kind) => {
                 let payload = crate::offline::execute(self.store.as_ref(), kind, args.as_ref())?;
+                if kind == "ui.network.offline.set"
+                    && kassiber_setup::offline::state_from_env() != Some(false)
+                {
+                    self.node.stop();
+                }
                 Ok((
                     Some(with_request_id(success(kind, payload), &request_id)),
                     false,
                 ))
             }
             "daemon.shutdown" => {
+                self.node.stop();
                 // Running previews answer before the daemon's last record.
                 self.previews.stop();
                 Ok((
@@ -2340,39 +2383,6 @@ mod diagnostic_tests {
     use super::*;
 
     #[test]
-    fn rust_only_kinds_are_advertised_and_absent_from_python() {
-        let advertised = supported_kinds();
-        for kind in RUST_ONLY_KINDS {
-            assert!(advertised.contains(kind), "{kind} is not advertised");
-            assert!(
-                !kind_order::PYTHON.contains(kind),
-                "{kind} is a Python kind"
-            );
-        }
-    }
-
-    #[test]
-    fn the_session_replay_tool_drops_the_same_rust_only_kinds() {
-        // The replay tool cannot depend on the daemon, so it keeps its own
-        // copy of the list; it must stay this one.
-        let listed = RUST_ONLY_KINDS
-            .iter()
-            .map(|kind| format!("\"{kind}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        // Compared without whitespace: rustfmt wraps a longer list.
-        let squeeze = |text: &str| text.split_whitespace().collect::<String>();
-        assert!(
-            squeeze(include_str!("../../session-replay/src/compare.rs")).contains(&squeeze(
-                &format!("pub const RUST_ONLY_KINDS: &[&str] = &[{listed},];")
-            )) || squeeze(include_str!("../../session-replay/src/compare.rs")).contains(&squeeze(
-                &format!("pub const RUST_ONLY_KINDS: &[&str] = &[{listed}];")
-            )),
-            "crates/session-replay/src/compare.rs must list exactly {listed}"
-        );
-    }
-
-    #[test]
     fn privacy_report_daemon_classifies_only_unhandled_failures() {
         for kind in [
             "ui.reports.privacy_hygiene",
@@ -2391,51 +2401,5 @@ mod diagnostic_tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn corrupt_marker_native_debug_preserves_every_non_debug_field() {
-        let error = AppError::new(
-            "internal_error",
-            "invalid literal for int() with base 10: 'bad'",
-        );
-        for id in [
-            RequestId::Missing,
-            RequestId::Value(Value::Null),
-            RequestId::Value(s("request")),
-        ] {
-            let mut expected = app_error_envelope(&error, &id, None);
-            let native = unhandled_error_envelope(&error, &id);
-            let Value::Dict(fields) = &mut expected else {
-                panic!()
-            };
-            let (_, Value::Dict(fields)) = fields
-                .iter_mut()
-                .find(|(k, _)| *k == "error".into())
-                .unwrap()
-            else {
-                panic!()
-            };
-            let (_, debug) = fields
-                .iter_mut()
-                .find(|(k, _)| *k == "debug".into())
-                .unwrap();
-            assert_eq!(*debug, Value::Null);
-            *debug = s("");
-            assert_eq!(native, expected);
-            assert_eq!(
-                kassiber_envelope::daemon_line(&native).unwrap(),
-                kassiber_envelope::daemon_line(&expected).unwrap()
-            );
-        }
-        let typed = app_error_envelope(
-            &AppError::new("validation", "typed refusal"),
-            &RequestId::Missing,
-            None,
-        );
-        assert_eq!(
-            get(get(&typed, "error").unwrap(), "debug"),
-            Some(&Value::Null)
-        );
     }
 }

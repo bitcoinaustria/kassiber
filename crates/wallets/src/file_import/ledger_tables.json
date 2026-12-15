@@ -60,6 +60,8 @@
     ],
     "amount": [
       "amount",
+      "amount (btc)",
+      "amount [btc]",
       "amount btc",
       "amount sats",
       "betrag",

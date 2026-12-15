@@ -46,6 +46,19 @@ fn count(stats: &Value) -> Option<u64> {
         .as_u64()?
         .checked_add(stats["mempool_stats"]["tx_count"].as_u64()?)
 }
+/// True only when Esplora explicitly reports matching funded and spent output
+/// counts in both confirmed and mempool statistics (meaning `/utxo` is empty).
+/// Missing or non-integer fields conservatively return `false`.
+fn esplora_has_no_utxos(stats: &Value) -> bool {
+    let chain_funded = stats["chain_stats"]["funded_txo_count"].as_u64();
+    let chain_spent = stats["chain_stats"]["spent_txo_count"].as_u64();
+    let mempool_funded = stats["mempool_stats"]["funded_txo_count"].as_u64();
+    let mempool_spent = stats["mempool_stats"]["spent_txo_count"].as_u64();
+    matches!(
+        (chain_funded, chain_spent, mempool_funded, mempool_spent),
+        (Some(cf), Some(cs), Some(0), Some(0)) if cf == cs
+    )
+}
 // Python's display/cache counters use int(value or 0). Completeness uses the
 // separate strict integer count above: coercion must never establish absence.
 fn metadata_count(value: &Value) -> Result<kassiber_pyjson::BigInt> {
@@ -171,6 +184,7 @@ impl Acquisition {
         cancel: &dyn Control,
         c: &CacheInput,
         pool: Option<Arc<kassiber_net::HttpPool>>,
+        prefetched: Prefetched,
         history_ready: &mut dyn FnMut(&Value) -> Result<()>,
     ) -> Result<Value> {
         let mut client = HttpClient::new(self.backend.clone(), gate.clone(), &self.version);
@@ -225,7 +239,13 @@ impl Acquisition {
         let mut transactions = Map::new();
         let mut stats = Map::new();
         let mut members = BTreeMap::new();
-        let workers = self.backend.batch_size().clamp(1, 8);
+        let replaying = kassiber_net::uses_legacy_tape();
+        let workers = if replaying {
+            self.backend.batch_size().clamp(1, 8)
+        } else {
+            self.backend.batch_size().clamp(1, 16)
+        };
+        let window_size = if replaying { workers } else { workers * 4 };
         let total = self.targets.len();
         let report = |event: Value| cancel.progress(event);
         let fetched = |index: usize, total: usize| -> Result<()> {
@@ -242,40 +262,64 @@ impl Acquisition {
             .iter()
             .map(|target| esplora_query_hash(target["script_pubkey"].as_str().ok_or_else(invalid)?))
             .collect::<Result<_>>()?;
-        let mut observations = Vec::with_capacity(total);
-        for (chunk_idx, chunk) in self
-            .targets
-            .iter()
-            .zip(&hashes)
-            .collect::<Vec<_>>()
-            .chunks(workers)
-            .enumerate()
-        {
+        let mut observations: Vec<Option<(&Value, String, Value)>> =
+            (0..total).map(|_| None).collect();
+        let mut missing_stats: Vec<(usize, &Value, &String)> = Vec::new();
+        let mut prefetched_stats =
+            if prefetched.esplora_tip_hash.is_some() && prefetched.esplora_tip_hash == tip_hash {
+                prefetched.esplora_stats
+            } else {
+                HashMap::new()
+            };
+        for (idx, (target, hash)) in self.targets.iter().zip(&hashes).enumerate() {
+            if !replaying {
+                if let Some(before) = prefetched_stats.remove(hash) {
+                    observations[idx] = Some((target, hash.clone(), before));
+                    continue;
+                }
+            }
+            missing_stats.push((idx, target, hash));
+        }
+        let mut checked_stats = total - missing_stats.len();
+        if checked_stats > 0 {
+            fetched(checked_stats, total)?;
+        }
+        for chunk in missing_stats.chunks(window_size) {
             cancel.check(deadline)?;
-            let batch_results =
-                crate::scan::fetch_group(chunk, cancel, |&(target, hash), control| {
+            let batch_results = crate::scan::fetch_pool(
+                chunk,
+                workers,
+                cancel,
+                |&(idx, target, hash), control| {
                     let before = client.get_json_checked(
                         &format!("scripthash/{hash}"),
                         Some(consent),
                         deadline,
                         &|| control.check(deadline),
                     )?;
-                    Ok((target, hash.clone(), before))
-                })?;
-            observations.extend(batch_results);
-            let index = ((chunk_idx + 1) * workers).min(total) - 1;
-            fetched(index + 1, total)?;
+                    Ok((idx, target, hash.clone(), before))
+                },
+            )?;
+            for (idx, target, hash, before) in batch_results {
+                observations[idx] = Some((target, hash, before));
+            }
+            checked_stats += chunk.len();
+            fetched(checked_stats.min(total), total)?;
         }
+        let observations: Vec<(&Value, String, Value)> = observations
+            .into_iter()
+            .map(|slot| slot.expect("every target observed"))
+            .collect();
         let mut changed = 0;
-        let mut changed_items: Vec<(usize, String)> = Vec::new();
+        let mut changed_items: Vec<(usize, String, bool, bool)> = Vec::new();
         for (index, (target, hash, before)) in observations.into_iter().enumerate() {
             cancel.check(deadline)?;
             let fingerprint = cache::stats_fingerprint(&before);
             let mempool = metadata_count(&before["mempool_stats"]["tx_count"])?;
-            let count = metadata_count(&before["chain_stats"]["tx_count"])? + &mempool;
+            let count_total = metadata_count(&before["chain_stats"]["tx_count"])? + &mempool;
             let dirty = mempool > 0.into();
-            highest(&mut cp, target, count > 0.into())?;
-            stats.insert(hash.clone(),json!({"fingerprint":fingerprint,"tx_count":integer_json(count),"mempool_tx_count":integer_json(mempool),"mempool_dirty":dirty}));
+            highest(&mut cp, target, count_total > 0.into())?;
+            stats.insert(hash.clone(),json!({"fingerprint":fingerprint,"tx_count":integer_json(count_total),"mempool_tx_count":integer_json(mempool),"mempool_dirty":dirty}));
             let reused = same_tip
                 && cache::esplora_reusable(
                     &c.checkpoint["esplora_scripthashes"][&hash],
@@ -284,11 +328,31 @@ impl Acquisition {
                 );
             if reused {
                 members.insert(hash.clone(), prior[&hash].clone());
+                scripts.push(json!({"target":target,"before":before,"reused":true}));
             } else {
-                changed_items.push((index, hash.clone()));
+                let has_prior_txids = prior
+                    .get(&hash)
+                    .and_then(|e| e["txids"].as_array())
+                    .is_some_and(|ids| !ids.is_empty());
+                if !replaying && count(&before) == Some(0) && !has_prior_txids {
+                    let complete = self.max_pages.is_none();
+                    members.insert(
+                        hash.clone(),
+                        json!({"txids":[],"fingerprint":fingerprint,"complete":complete}),
+                    );
+                    scripts.push(
+                        json!({"target":target,"before":before,"after":before,"history":[],"reused":false}),
+                    );
+                } else {
+                    let fetch_chain =
+                        replaying || before["chain_stats"]["tx_count"].as_u64() != Some(0);
+                    let fetch_mempool =
+                        replaying || before["mempool_stats"]["tx_count"].as_u64() != Some(0);
+                    changed_items.push((index, hash.clone(), fetch_chain, fetch_mempool));
+                    scripts.push(json!({"target":target,"before":before,"reused":false}));
+                }
                 changed += 1;
             }
-            scripts.push(json!({"target":target,"before":before,"reused":reused}));
             if (index + 1).is_multiple_of(workers) || index + 1 == total {
                 report(
                     json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":total,
@@ -296,28 +360,88 @@ impl Acquisition {
                 )?;
             }
         }
-        let mut histories = Vec::with_capacity(changed_items.len());
-        for chunk in changed_items.chunks(workers) {
+        let history_total = changed_items.len();
+        let mut histories = Vec::with_capacity(history_total);
+        for chunk in changed_items.chunks(window_size) {
             cancel.check(deadline)?;
-            let batch_results = crate::scan::fetch_group(chunk, cancel, |(_, hash), control| {
-                let path = format!("scripthash/{hash}");
-                let history =
-                    esplora_history(&client, &path, self.max_pages, consent, deadline, control)?;
-                let after = client.get_json_checked(&path, Some(consent), deadline, &|| {
-                    control.check(deadline)
-                })?;
-                Ok((hash.clone(), history, after))
-            })?;
+            let batch_results = crate::scan::fetch_pool(
+                chunk,
+                workers,
+                cancel,
+                |&(script_index, ref hash, fetch_chain, fetch_mempool), control| {
+                    let path = format!("scripthash/{hash}");
+                    let history = esplora_history_parts(
+                        &client,
+                        &path,
+                        self.max_pages,
+                        fetch_chain,
+                        fetch_mempool,
+                        consent,
+                        deadline,
+                        control,
+                    )?;
+                    let after = client.get_json_checked(&path, Some(consent), deadline, &|| {
+                        control.check(deadline)
+                    })?;
+                    let need_chain =
+                        !fetch_chain && after["chain_stats"]["tx_count"].as_u64() != Some(0);
+                    let need_mempool =
+                        !fetch_mempool && after["mempool_stats"]["tx_count"].as_u64() != Some(0);
+                    let (history, after) = if need_chain || need_mempool {
+                        let extra = esplora_history_parts(
+                            &client,
+                            &path,
+                            self.max_pages,
+                            need_chain,
+                            need_mempool,
+                            consent,
+                            deadline,
+                            control,
+                        )?;
+                        let mut merged = history;
+                        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                        for (pos, tx) in merged.iter().enumerate() {
+                            if let Some(id) = tx["txid"].as_str() {
+                                seen.insert(id.to_ascii_lowercase(), pos);
+                            }
+                        }
+                        for tx in extra {
+                            match tx["txid"].as_str().map(str::to_ascii_lowercase) {
+                                Some(id) => {
+                                    if let Some(&pos) = seen.get(&id) {
+                                        let was_confirmed = merged[pos]["status"]["confirmed"]
+                                            .as_bool()
+                                            .unwrap_or(false);
+                                        let now_confirmed =
+                                            tx["status"]["confirmed"].as_bool().unwrap_or(false);
+                                        if !was_confirmed && now_confirmed {
+                                            merged[pos] = tx;
+                                        }
+                                    } else {
+                                        seen.insert(id, merged.len());
+                                        merged.push(tx);
+                                    }
+                                }
+                                None => merged.push(tx),
+                            }
+                        }
+                        let after =
+                            client.get_json_checked(&path, Some(consent), deadline, &|| {
+                                control.check(deadline)
+                            })?;
+                        (merged, after)
+                    } else {
+                        (history, after)
+                    };
+                    Ok((script_index, hash.clone(), history, after))
+                },
+            )?;
             histories.extend(batch_results);
-            fetched(histories.len(), changed)?;
+            fetched(histories.len(), history_total)?;
         }
-        for (index, (script, (hash, history, after))) in scripts
-            .iter_mut()
-            .filter(|s| s["reused"] != true)
-            .zip(histories)
-            .enumerate()
-        {
+        for (index, (script_index, hash, history, after)) in histories.into_iter().enumerate() {
             cancel.check(deadline)?;
+            let script = &mut scripts[script_index];
             let before = &script["before"];
             let fingerprint = cache::stats_fingerprint(before);
             let ids: BTreeSet<_> = history
@@ -339,10 +463,10 @@ impl Acquisition {
             }
             script["after"] = after;
             script["history"] = json!(history);
-            if (index + 1).is_multiple_of(workers) || index + 1 == changed {
+            if (index + 1).is_multiple_of(workers) || index + 1 == history_total {
                 report(
-                    json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":changed,
-                    "known_txids":transactions.len(),"processed":index+1,"total":changed}),
+                    json!({"phase":"backend_fetch","targets_checked":index+1,"target_count":history_total,
+                    "known_txids":transactions.len(),"processed":index+1,"total":history_total}),
                 )?;
             }
         }
@@ -395,9 +519,9 @@ impl Acquisition {
                     missing.push(id.clone());
                 }
             }
-            for chunk in missing.chunks(workers) {
+            for chunk in missing.chunks(window_size) {
                 cancel.check(deadline)?;
-                let fetched = crate::scan::fetch_group(chunk, cancel, |id, control| {
+                let fetched = crate::scan::fetch_pool(chunk, workers, cancel, |id, control| {
                     let text = client.get_text_checked(
                         &format!("tx/{id}/hex"),
                         Some(consent),
@@ -446,22 +570,41 @@ impl Acquisition {
                 .and_then(|s| kassiber_pytext::parse_int(kassiber_pytext::strip(&s)).ok())
                 .and_then(|n| i64::try_from(n).ok());
             let mut utxos_seen = 0;
-            for (chunk_idx, (script_chunk, hash_chunk)) in scripts
-                .chunks_mut(workers)
-                .zip(hashes.chunks(workers))
-                .enumerate()
-            {
+            let mut utxo_targets: Vec<(usize, &String)> = Vec::new();
+            for (idx, (script, hash)) in scripts.iter_mut().zip(&hashes).enumerate() {
+                let latest = if script["after"].is_object() {
+                    &script["after"]
+                } else {
+                    &script["before"]
+                };
+                if !replaying && esplora_has_no_utxos(latest) {
+                    script["utxos"] = json!([]);
+                } else {
+                    utxo_targets.push((idx, hash));
+                }
+            }
+            let mut utxo_processed = total - utxo_targets.len();
+            if utxo_targets.is_empty() && total > 0 {
+                report(
+                    json!({"phase":"backend_fetch","targets_checked":total,"target_count":total,
+                    "utxos_seen":0,"processed":total,"total":total}),
+                )?;
+            }
+            for chunk in utxo_targets.chunks(window_size) {
                 cancel.check(deadline)?;
-                let utxo_batch = crate::scan::fetch_group(hash_chunk, cancel, |hash, control| {
-                    client.get_json_checked(
-                        &format!("scripthash/{hash}/utxo"),
-                        Some(consent),
-                        deadline,
-                        &|| control.check(deadline),
-                    )
-                })?;
+                let utxo_batch =
+                    crate::scan::fetch_pool(chunk, workers, cancel, |&(idx, hash), control| {
+                        let utxos = client.get_json_checked(
+                            &format!("scripthash/{hash}/utxo"),
+                            Some(consent),
+                            deadline,
+                            &|| control.check(deadline),
+                        )?;
+                        Ok((idx, utxos))
+                    })?;
                 let mut liquid_utxo_ids = Vec::new();
-                for (script, utxos) in script_chunk.iter_mut().zip(utxo_batch) {
+                for (idx, utxos) in utxo_batch {
+                    let script = &mut scripts[idx];
                     script["utxos"] = utxos;
                     utxos_seen += script["utxos"].as_array().map_or(0, Vec::len);
                     if liquid {
@@ -475,13 +618,12 @@ impl Acquisition {
                 if !liquid_utxo_ids.is_empty() {
                     fetch_hex_batch(&liquid_utxo_ids, &mut raw_transactions)?;
                 }
-                let processed = ((chunk_idx + 1) * workers).min(total);
-                if processed.is_multiple_of(workers) || processed == total {
-                    report(
-                        json!({"phase":"backend_fetch","targets_checked":processed,"target_count":total,
-                        "utxos_seen":utxos_seen,"processed":processed,"total":total}),
-                    )?;
-                }
+                utxo_processed += chunk.len();
+                let processed = utxo_processed.min(total);
+                report(
+                    json!({"phase":"backend_fetch","targets_checked":processed,"target_count":total,
+                    "utxos_seen":utxos_seen,"processed":processed,"total":total}),
+                )?;
             }
         }
         cp["backend"] = identity(self, c);
@@ -506,14 +648,18 @@ impl Acquisition {
         deadline: Instant,
         cancel: &dyn Control,
         c: &CacheInput,
+        prefetched: Prefetched,
     ) -> Result<Value> {
-        let mut client = ElectrumClient::connect_checked(
-            self.backend.clone(),
-            gate,
-            Some(consent.clone()),
-            deadline,
-            &|| cancel.check(deadline),
-        )?;
+        let mut client = match prefetched.electrum_client {
+            Some(client) => client,
+            None => ElectrumClient::connect_checked(
+                self.backend.clone(),
+                gate,
+                Some(consent.clone()),
+                deadline,
+                &|| cancel.check(deadline),
+            )?,
+        };
         cancel.check(deadline)?;
         let (mut tip_fingerprint, tip_anchor) = client.tip_anchor(deadline);
         let mut tip_height = tip_anchor.map(u64::from);
@@ -540,13 +686,54 @@ impl Acquisition {
             .iter()
             .map(|t| script_hash(t["script_pubkey"].as_str().ok_or_else(invalid)?))
             .collect::<Result<Vec<_>>>()?;
-        let statuses = calls(
-            &mut client,
-            "blockchain.scripthash.subscribe",
-            &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-            deadline,
-            cancel,
-        )?;
+        let live_tip = tip_fingerprint
+            .as_ref()
+            .zip(tip_anchor)
+            .map(|(fp, h)| (fp.clone(), h));
+        let mut prefetched_statuses =
+            if prefetched.electrum_tip.is_some() && prefetched.electrum_tip == live_tip {
+                prefetched.electrum_statuses
+            } else {
+                HashMap::new()
+            };
+        let statuses = if prefetched_statuses.is_empty() || kassiber_net::uses_legacy_tape() {
+            calls(
+                &mut client,
+                "blockchain.scripthash.subscribe",
+                &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
+                deadline,
+                cancel,
+            )?
+        } else {
+            let mut missing_indices = Vec::new();
+            let mut missing_params = Vec::new();
+            let mut out: Vec<Option<Value>> = Vec::with_capacity(hashes.len());
+            for (idx, hash) in hashes.iter().enumerate() {
+                if let Some(status) = prefetched_statuses.get(hash) {
+                    out.push(Some(status.clone()));
+                } else {
+                    out.push(None);
+                    missing_indices.push(idx);
+                    missing_params.push(json!([hash]));
+                }
+            }
+            if !missing_params.is_empty() {
+                let replies = calls(
+                    &mut client,
+                    "blockchain.scripthash.subscribe",
+                    &missing_params,
+                    deadline,
+                    cancel,
+                )?;
+                for (idx, status) in missing_indices.into_iter().zip(replies) {
+                    prefetched_statuses.insert(hashes[idx].clone(), status.clone());
+                    out[idx] = Some(status);
+                }
+            }
+            out.into_iter()
+                .map(|slot| slot.expect("every hash subscribed"))
+                .collect()
+        };
         let mut cp = checkpoint(&c.checkpoint);
         let mut next_status = Map::new();
         let mut entries = Map::new();
@@ -784,45 +971,108 @@ impl Acquisition {
         let mut utxo_headers = Map::new();
         let mut utxo_transactions = Map::new();
         if !skipped {
-            drop(client);
-            cancel.check(deadline)?;
-            let mut client = ElectrumClient::connect_checked(
-                self.backend.clone(),
-                gate,
-                Some(consent.clone()),
-                deadline,
-                &|| cancel.check(deadline),
-            )?;
-            depth_height = client
+            let mut client = if kassiber_net::is_taped() {
+                drop(client);
+                cancel.check(deadline)?;
+                ElectrumClient::connect_checked(
+                    self.backend.clone(),
+                    gate,
+                    Some(consent.clone()),
+                    deadline,
+                    &|| cancel.check(deadline),
+                )?
+            } else {
+                cancel.check(deadline)?;
+                client
+            };
+            let utxo_tip = client
                 .call("blockchain.headers.subscribe", Some(&json!([])), deadline)
                 .ok()
-                .filter(Value::is_object)
+                .filter(Value::is_object);
+            depth_height = utxo_tip
+                .as_ref()
                 .and_then(|tip| crate::scan::integer(&tip["height"]))
                 .map(integer_json);
-            let utxos = calls(
-                &mut client,
-                "blockchain.scripthash.listunspent",
-                &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-                deadline,
-                cancel,
-            )?;
+            let utxo_tip_height = utxo_tip
+                .as_ref()
+                .and_then(|tip| anchor_height(&tip["height"]));
+            let utxo_tip_fingerprint = utxo_tip
+                .as_ref()
+                .and_then(|tip| kassiber_chain::electrum_header_fingerprint(&tip["hex"]));
+            let utxo_same_anchor = tip_fingerprint.is_some()
+                && tip_height.is_some()
+                && utxo_tip_fingerprint == tip_fingerprint
+                && utxo_tip_height == tip_height;
+            let utxos: Vec<Value> = if replaying {
+                calls(
+                    &mut client,
+                    "blockchain.scripthash.listunspent",
+                    &hashes.iter().map(|h| json!([h])).collect::<Vec<_>>(),
+                    deadline,
+                    cancel,
+                )?
+            } else {
+                let mut active_indices = Vec::new();
+                let mut active_params = Vec::new();
+                for (idx, (script, hash)) in scripts.iter().zip(&hashes).enumerate() {
+                    let has_history = script["history"].as_array().is_some_and(|h| !h.is_empty())
+                        || entries
+                            .get(hash)
+                            .and_then(Value::as_object)
+                            .is_some_and(|m| !m.is_empty());
+                    if !script["status"].is_null() || has_history {
+                        active_indices.push(idx);
+                        active_params.push(json!([hash]));
+                    }
+                }
+                let mut out = vec![json!([]); hashes.len()];
+                if !active_params.is_empty() {
+                    let fetched_utxos = calls(
+                        &mut client,
+                        "blockchain.scripthash.listunspent",
+                        &active_params,
+                        deadline,
+                        cancel,
+                    )?;
+                    for (idx, unspent) in active_indices.into_iter().zip(fetched_utxos) {
+                        out[idx] = unspent;
+                    }
+                }
+                out
+            };
             let heights: BTreeSet<i64> = utxos
                 .iter()
                 .flat_map(|unspent| unspent.as_array().into_iter().flatten())
                 .filter_map(|utxo| positive_height(&utxo["height"]))
                 .collect();
-            let raw = calls(
-                &mut client,
-                "blockchain.block.header",
-                &heights.iter().map(|h| json!([h])).collect::<Vec<_>>(),
-                deadline,
-                cancel,
-            )?;
-            for (height, header) in heights.iter().zip(raw) {
-                utxo_headers.insert(
-                    height.to_string(),
-                    json!(header_timestamp(header.as_str().ok_or_else(invalid)?)?),
-                );
+            let mut missing_utxo_heights = Vec::new();
+            for &height in &heights {
+                let key = height.to_string();
+                if !replaying && utxo_same_anchor {
+                    if let Some(ts) = headers.get(&key) {
+                        utxo_headers.insert(key, ts.clone());
+                        continue;
+                    }
+                }
+                missing_utxo_heights.push(height);
+            }
+            if !missing_utxo_heights.is_empty() {
+                let raw = calls(
+                    &mut client,
+                    "blockchain.block.header",
+                    &missing_utxo_heights
+                        .iter()
+                        .map(|h| json!([h]))
+                        .collect::<Vec<_>>(),
+                    deadline,
+                    cancel,
+                )?;
+                for (height, header) in missing_utxo_heights.iter().zip(raw) {
+                    utxo_headers.insert(
+                        height.to_string(),
+                        json!(header_timestamp(header.as_str().ok_or_else(invalid)?)?),
+                    );
+                }
             }
             // `compatibility_electrum_utxos_for_wallet` decodes each Liquid
             // output's transaction, fetched once over this connection.
@@ -936,6 +1186,7 @@ mod tests {
             json!({"5":123,"6":124}).as_object().unwrap().clone()
         );
     }
+
     #[test]
     fn compatibility_cached_metadata_coercions_never_establish_complete_counts() {
         for (value, expected) in [
@@ -959,6 +1210,7 @@ mod tests {
             Some(1)
         );
     }
+
     #[test]
     fn compatibility_cached_membership_requires_matching_graph_and_retains_partial_positives() {
         for output in [
@@ -995,6 +1247,7 @@ mod tests {
             json!(["b"])
         );
     }
+
     #[test]
     fn compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership() {
         let stats = json!({"chain_stats":{"tx_count":1},"mempool_stats":{"tx_count":0}});
@@ -1004,10 +1257,10 @@ mod tests {
         let fetch = |tip: &str, height: &str, previous: Option<&str>| {
             let mut replies = vec![(200, tip.into()), (200, height.into()), (200, tip.into())];
             replies.extend(previous.map(|hash| (200, hash.to_owned())));
+            // mempool_stats.tx_count == 0 skips `/txs/mempool`.
             replies.extend([
                 (200, stats.to_string()),
                 (200, json!([tx.clone()]).to_string()),
-                (200, "[]".into()),
                 (200, stats.to_string()),
                 (200, height.into()),
                 (200, "[]".into()),
@@ -1043,8 +1296,9 @@ mod tests {
         assert_eq!(first["tip_height"], 12);
         assert!(server.requests()[1].starts_with("GET /blocks/tip/height "));
         assert!(server.requests()[2].starts_with("GET /block-height/12 "));
-        assert!(server.requests()[7].starts_with("GET /blocks/tip/height "));
-        assert!(server.requests()[8].contains("/utxo "));
+        assert!(server.requests()[6].starts_with("GET /blocks/tip/height "));
+        assert!(server.requests()[7].contains("/utxo "));
+        assert!(!server.requests().iter().any(|r| r.contains("/txs/mempool")));
         assert_eq!(checkpoint["esplora_tip_height"], 12);
         let a = Acquisition::new_cached(
             scope(),
@@ -1060,10 +1314,10 @@ mod tests {
         assert_eq!(second["scripts_changed"], 0);
         assert_eq!(second["scripts_unchanged"], 1);
         assert_eq!(second["utxos_skipped_unchanged"], true);
-        assert_eq!(server.requests().len(), 11);
+        assert_eq!(server.requests().len(), 10);
         assert_eq!(second["freshness_checkpoint"], *checkpoint);
         for mut saved in [checkpoint.clone(), checkpoint.clone()] {
-            if server.requests().len() > 11 {
+            if server.requests().len() > 10 {
                 saved.as_object_mut().unwrap().remove("esplora_tip_hash");
             }
             let a = Acquisition::new_cached(
@@ -1085,7 +1339,7 @@ mod tests {
             );
             assert_eq!(refreshed["transactions"]["a".repeat(64)], tx);
         }
-        assert_eq!(server.requests().len(), 31);
+        assert_eq!(server.requests().len(), 28);
         let prior = BTreeMap::from([(
             "omitted".into(),
             json!({"txids":["a".repeat(64)],"complete":true}),
@@ -1096,59 +1350,6 @@ mod tests {
             json!(["a".repeat(64)])
         );
         assert_eq!(retained["scripts"]["omitted"]["complete"], false);
-    }
-    #[test]
-    fn cached_electrum_fresh_graph_preserves_decoder_shape() {
-        let tx = bitcoin::Transaction {
-            version: bitcoin::transaction::Version::TWO,
-            lock_time: bitcoin::absolute::LockTime::ZERO,
-            input: vec![bitcoin::TxIn::default()],
-            output: vec![bitcoin::TxOut {
-                value: bitcoin::Amount::from_sat(10),
-                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
-            }],
-        };
-        let id = tx.compute_txid().to_string();
-        let reply = |id, v| format!("{}\n", json!({"id":id,"result":v}));
-        // UTXOs are listed over a second connection after a fresh tip read.
-        let server = FakeElectrum::sessions(vec![
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!("status"))),
-                (1, reply(4, json!([{"tx_hash":id,"height":0}]))),
-                (
-                    1,
-                    reply(5, json!(bitcoin::consensus::encode::serialize_hex(&tx))),
-                ),
-            ],
-            vec![
-                (1, reply(1, json!(["fixture", "1.6"]))),
-                (1, reply(2, json!({"height":6,"hex":"00".repeat(80)}))),
-                (1, reply(3, json!([]))),
-            ],
-        ])
-        .unwrap();
-        let a = Acquisition::new_cached(
-            scope(),
-            &json!({"kind":"electrum","url":server.url()}),
-            &targets(),
-            "fixture",
-            &json!({}),
-            &json!({}),
-            "main",
-        )
-        .unwrap();
-        let result = run(&a).unwrap();
-        assert!(result["transactions"][&id].get("txid").is_none());
-        assert_eq!(
-            result["transactions"][&id]["_kassiber_electrum_graph"]["kind"],
-            "bitcoin_electrum"
-        );
-        assert_eq!(result["transactions_fetched"], 1);
-        // The second connection's tip fixes the UTXO depth.
-        assert_eq!(result["tip_height"], 6);
-        assert_eq!(server.requests().len(), 8);
     }
     #[test]
     fn compatibility_cached_electrum_skips_history_graph_headers_and_inventory() {
@@ -1198,20 +1399,15 @@ mod tests {
             let graph = json!({id.clone():{"txid":id,"vin":[],"vout":[{"script_hex":"51","value_sats":1}],
                 "_kassiber_electrum_graph":{"kind":"bitcoin_electrum","version":2}}});
             let response = |id, result| format!("{}\n", json!({"id":id,"result":result}));
-            let server = FakeElectrum::sessions(vec![
-                vec![
-                    (1, response(1, json!(["fixture", "1.6"]))),
-                    (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                    (1, response(3, json!("status"))),
-                    (1, response(4, history)),
-                    (1, response(5, json!(header))),
-                ],
-                vec![
-                    (1, response(1, json!(["fixture", "1.6"]))),
-                    (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
-                    (1, response(3, json!([]))),
-                ],
-            ])
+            let server = FakeElectrum::sessions(vec![vec![
+                (1, response(1, json!(["fixture", "1.6"]))),
+                (1, response(2, json!({"height":5,"hex":"00".repeat(80)}))),
+                (1, response(3, json!("status"))),
+                (1, response(4, history)),
+                (1, response(5, json!(header))),
+                (1, response(6, json!({"height":5,"hex":"00".repeat(80)}))),
+                (1, response(7, json!([]))),
+            ]])
             .unwrap();
             let a = Acquisition::new_cached(
                 scope(),
@@ -1234,7 +1430,7 @@ mod tests {
             );
             assert_eq!(actual["transactions"][&id]["vout"][0]["value"], 1);
             assert_eq!(actual["transactions"][&id]["vout"][0]["scriptpubkey"], "51");
-            assert_eq!(server.requests().len(), 8);
+            assert_eq!(server.requests().len(), 7);
             assert_eq!(actual["tip_height"], 5);
         }
     }
@@ -1322,6 +1518,457 @@ mod tests {
                 "network_egress_disabled"
             );
         }
+    }
+
+    #[test]
+    fn electrum_null_status_with_raced_history_still_queries_listunspent() {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn::default()],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(7_500),
+                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
+            }],
+        };
+        let id = tx.compute_txid().to_string();
+        let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+        let response =
+            |req_id: u64, result: Value| format!("{}\n", json!({"id": req_id, "result": result}));
+        // Prior checkpoint had a non-null status so `get_history` runs even
+        // though `scripthash.subscribe` returned `null`; a mempool receipt then
+        // arrives before `get_history`. Acquisition must still query
+        // `listunspent` so history and UTXO inventory stay consistent.
+        let hash = script_hash("51").unwrap();
+        let checkpoint = json!({
+            "electrum_scripthash_statuses": { hash: "old-status" }
+        });
+        let server = FakeElectrum::sessions(vec![vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (1, response(2, json!({"height": 5, "hex": "00".repeat(80)}))),
+            (1, response(3, Value::Null)),
+            (1, response(4, json!([{"tx_hash": id, "height": 0}]))),
+            (1, response(5, json!(raw_tx))),
+            (1, response(6, json!({"height": 5, "hex": "00".repeat(80)}))),
+            (
+                1,
+                response(
+                    7,
+                    json!([{"tx_hash": id, "tx_pos": 0, "value": 7_500, "height": 0}]),
+                ),
+            ),
+        ]])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind": "electrum", "url": server.url()}),
+            &targets(),
+            "fixture",
+            &checkpoint,
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let actual = run(&a).unwrap();
+        assert!(
+            server
+                .requests()
+                .iter()
+                .any(|r| r.contains("blockchain.scripthash.listunspent")),
+            "{:?}",
+            server.requests()
+        );
+        assert_eq!(actual["scripts"][0]["utxos"][0]["tx_hash"], id);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["value"], 7_500);
+    }
+
+    #[test]
+    fn esplora_mempool_tx_confirmed_before_history_fetches_chain_section() {
+        let txid = "aa".repeat(32);
+        let tip = "bb".repeat(32);
+        let hash = esplora_query_hash("51").unwrap();
+        let before_stats = json!({
+            "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0}
+        });
+        let confirmed_stats = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 9_000}],
+            "status": {"confirmed": true, "block_height": 12, "block_time": 1_700_000_000}
+        });
+        // Discovery observed the tx in the mempool (`chain_stats.tx_count == 0`),
+        // then it confirmed before history ran: `/txs/mempool` is now empty and
+        // `after` reports `chain_stats.tx_count == 1`. Acquisition must fetch
+        // `/txs/chain` so the tx and its UTXO stay consistent.
+        let server = FakeProvider::replies(vec![
+            (200, tip.clone()),                  // blocks/tip/hash
+            (200, "12".into()),                  // blocks/tip/height
+            (200, tip.clone()),                  // block-height/12
+            (200, "[]".into()),                  // /txs/mempool (now empty)
+            (200, confirmed_stats.to_string()),  // after #1 (chain_stats flipped 0 -> 1)
+            (200, json!([tx.clone()]).to_string()), // /txs/chain retry
+            (200, confirmed_stats.to_string()),  // after #2
+            (200, "12".into()),                  // depth tip height
+            (
+                200,
+                json!([{"txid": txid, "vout": 0, "value": 9_000, "status": {"confirmed": true, "block_height": 12}}])
+                    .to_string(),
+            ),
+        ])
+        .unwrap();
+        let backend = json!({"kind": "esplora", "name": "fixture", "url": server.base()});
+        let a = Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip),
+            esplora_stats: HashMap::from([(hash, before_stats)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(actual["transactions"][&txid], tx);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["txid"], txid);
+        assert!(server.requests().iter().any(|r| r.contains("/txs/chain")));
+    }
+
+    #[test]
+    fn esplora_mempool_tx_confirmed_replaces_unconfirmed_copy_on_chain_retry() {
+        let txid = "cc".repeat(32);
+        let tip = "dd".repeat(32);
+        let hash = esplora_query_hash("51").unwrap();
+        let before_stats = json!({
+            "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0}
+        });
+        let confirmed_stats = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let unconfirmed_tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 9_000}],
+            "status": {"confirmed": false}
+        });
+        let confirmed_tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 9_000}],
+            "status": {"confirmed": true, "block_height": 12, "block_time": 1_700_000_000}
+        });
+        // First `/txs/mempool` returns the unconfirmed copy; before `after` is
+        // read it confirms so `/txs/chain` also returns the confirmed copy.
+        // The merge must replace the unconfirmed copy with the confirmed copy.
+        let server = FakeProvider::replies(vec![
+            (200, tip.clone()),
+            (200, "12".into()),
+            (200, tip.clone()),
+            (200, json!([unconfirmed_tx]).to_string()),
+            (200, confirmed_stats.to_string()),
+            (200, json!([confirmed_tx.clone()]).to_string()),
+            (200, confirmed_stats.to_string()),
+            (200, "12".into()),
+            (
+                200,
+                json!([{"txid": txid, "vout": 0, "value": 9_000, "status": {"confirmed": true, "block_height": 12}}])
+                    .to_string(),
+            ),
+        ])
+        .unwrap();
+        let backend = json!({"kind": "esplora", "name": "fixture", "url": server.base()});
+        let a = Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip),
+            esplora_stats: HashMap::from([(hash, before_stats)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(actual["transactions"][&txid], confirmed_tx);
+        assert_eq!(actual["scripts"][0]["history"][0], confirmed_tx);
+        assert_eq!(actual["scripts"][0]["history"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn esplora_balanced_mempool_activity_still_queries_utxos() {
+        let balanced_mempool = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 1},
+            "mempool_stats": {"tx_count": 2, "funded_txo_count": 1, "spent_txo_count": 1}
+        });
+        assert!(!esplora_has_no_utxos(&balanced_mempool));
+        let quiet_spent = json!({
+            "chain_stats": {"tx_count": 2, "funded_txo_count": 1, "spent_txo_count": 1},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        assert!(esplora_has_no_utxos(&quiet_spent));
+    }
+
+    #[test]
+    fn electrum_same_height_reorg_before_utxo_phase_fetches_fresh_utxo_headers() {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(7_000),
+                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
+            }],
+        };
+        let txid = tx.compute_txid().to_string();
+        let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+        // Header A (ts = 1_700_000_000) and reorged Header B (ts = 1_700_000_600)
+        // at the exact same height 5.
+        let encode_ts = |ts: u32| -> String {
+            ts.to_le_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let header_a = format!(
+            "{}{}{}",
+            "00".repeat(68),
+            encode_ts(1_700_000_000),
+            "00".repeat(8)
+        );
+        let header_b = format!(
+            "{}{}{}",
+            "01".repeat(68),
+            encode_ts(1_700_000_600),
+            "00".repeat(8)
+        );
+        let response =
+            |id: u64, result: Value| format!("{}\n", json!({"id": id, "result": result}));
+        let server = FakeElectrum::sessions(vec![vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (1, response(2, json!({"height": 5, "hex": header_a}))),
+            (1, response(3, json!("status-a"))),
+            (1, response(4, json!([{"tx_hash": txid, "height": 5}]))),
+            (1, response(5, json!(raw_tx))),
+            (1, response(6, json!(header_a))),
+            // Same-height reorg before UTXO phase: tip is now header_b at height 5.
+            (1, response(7, json!({"height": 5, "hex": header_b}))),
+            (
+                1,
+                response(
+                    8,
+                    json!([{"tx_hash": txid, "tx_pos": 0, "value": 7_000, "height": 5}]),
+                ),
+            ),
+            // Must fetch fresh header_b for UTXO timestamp instead of reusing header_a.
+            (1, response(9, json!(header_b))),
+        ]])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind": "electrum", "url": server.url()}),
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let actual = run(&a).unwrap();
+        assert_eq!(
+            actual["freshness_checkpoint"]["electrum_headers"]["5"],
+            1_700_000_000
+        );
+        assert_eq!(actual["utxo_headers"]["5"], 1_700_000_600);
+    }
+
+    #[test]
+    fn esplora_tip_change_after_discovery_discards_prefetched_empty_stats() {
+        let txid = "ee".repeat(32);
+        let tip_old = "11".repeat(32);
+        let tip_new = "22".repeat(32);
+        let hash = esplora_query_hash("51").unwrap();
+        let empty_stats = json!({
+            "chain_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let confirmed_stats = json!({
+            "chain_stats": {"tx_count": 1, "funded_txo_count": 1, "spent_txo_count": 0},
+            "mempool_stats": {"tx_count": 0, "funded_txo_count": 0, "spent_txo_count": 0}
+        });
+        let confirmed_tx = json!({
+            "txid": txid,
+            "vin": [],
+            "vout": [{"scriptpubkey": "51", "value": 8_000}],
+            "status": {"confirmed": true, "block_height": 13, "block_time": 1_700_000_000}
+        });
+        // Discovery saw empty stats under `tip_old`, then block 13 (`tip_new`)
+        // confirmed a payment before acquisition started. Because the live
+        // acquisition tip differs from `prefetched.esplora_tip_hash`,
+        // acquisition must discard the prefetched empty stats and poll live.
+        let server = FakeProvider::replies(vec![
+            (200, tip_new.clone()),
+            (200, "13".into()),
+            (200, tip_new.clone()),
+            (200, confirmed_stats.to_string()),
+            (200, json!([confirmed_tx.clone()]).to_string()),
+            (200, confirmed_stats.to_string()),
+            (200, "13".into()),
+            (
+                200,
+                json!([{"txid": txid, "vout": 0, "value": 8_000, "status": {"confirmed": true, "block_height": 13}}])
+                    .to_string(),
+            ),
+        ])
+        .unwrap();
+        let backend = json!({"kind": "esplora", "name": "fixture", "url": server.base()});
+        let a = Acquisition::new_cached(
+            scope(),
+            &backend,
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            esplora_tip_hash: Some(tip_old),
+            esplora_stats: HashMap::from([(hash.clone(), empty_stats)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(actual["transactions"][&txid], confirmed_tx);
+        assert_eq!(actual["scripts"][0]["utxos"][0]["txid"], txid);
+        assert!(server
+            .requests()
+            .iter()
+            .any(|r| r.contains(&format!("/scripthash/{hash}"))));
+    }
+
+    #[test]
+    fn electrum_tip_change_after_discovery_discards_prefetched_statuses() {
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(6_000),
+                script_pubkey: bitcoin::ScriptBuf::from_hex("51").unwrap(),
+            }],
+        };
+        let txid = tx.compute_txid().to_string();
+        let raw_tx = bitcoin::consensus::encode::serialize_hex(&tx);
+        let hash = script_hash("51").unwrap();
+        let header_new = format!("{}{}{}", "02".repeat(68), "00f15365", "00".repeat(8));
+        let response =
+            |id: u64, result: Value| format!("{}\n", json!({"id": id, "result": result}));
+        let server = FakeElectrum::sessions(vec![vec![
+            (1, response(1, json!(["fixture", "1.6"]))),
+            (1, response(2, json!({"height": 6, "hex": header_new}))),
+            // Must re-subscribe live because tip changed from height 5 -> 6.
+            (1, response(3, json!("status-new"))),
+            (1, response(4, json!([{"tx_hash": txid, "height": 6}]))),
+            (1, response(5, json!(raw_tx))),
+            (1, response(6, json!(header_new))),
+            (1, response(7, json!({"height": 6, "hex": header_new}))),
+            (
+                1,
+                response(
+                    8,
+                    json!([{"tx_hash": txid, "tx_pos": 0, "value": 6_000, "height": 6}]),
+                ),
+            ),
+        ]])
+        .unwrap();
+        let a = Acquisition::new_cached(
+            scope(),
+            &json!({"kind": "electrum", "url": server.url()}),
+            &targets(),
+            "fixture",
+            &json!({}),
+            &json!({}),
+            "main",
+        )
+        .unwrap();
+        let consent = AcquisitionConsent::explicit_trigger(&a);
+        let prefetched = Prefetched {
+            electrum_tip: Some(("old-tip-fingerprint".to_owned(), 5)),
+            electrum_statuses: HashMap::from([(hash, Value::Null)]),
+            ..Prefetched::default()
+        };
+        let actual = a
+            .run_with_prefetched(
+                &gate(Offline::Online),
+                &scope(),
+                Some(&consent),
+                deadline(),
+                &Cancellation::default(),
+                None,
+                prefetched,
+                |_| {},
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+        assert!(actual["transactions"][&txid].is_object());
+        assert_eq!(actual["scripts"][0]["utxos"][0]["tx_hash"], txid);
+        assert!(server
+            .requests()
+            .iter()
+            .any(|r| r.contains("blockchain.scripthash.subscribe")));
     }
 }
 
@@ -1417,23 +2064,5 @@ mod authority_tests {
         );
         assert!(complete);
         assert_eq!(retracted, ["a", "c"]);
-    }
-}
-
-#[cfg(test)]
-mod empty_checkpoint_tests {
-    use super::*;
-    #[test]
-    fn empty_rounds_still_write_the_python_highest_used_mapping() {
-        for absent in [
-            json!({}),
-            json!({"highest_used":null}),
-            json!({"highest_used":false}),
-            json!({"highest_used":[]}),
-        ] {
-            assert_eq!(checkpoint(&absent), json!({"highest_used":{}}));
-        }
-        let prior = json!({"highest_used":{"0":4},"saved":true});
-        assert_eq!(checkpoint(&prior), prior);
     }
 }

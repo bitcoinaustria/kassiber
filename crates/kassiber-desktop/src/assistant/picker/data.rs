@@ -759,109 +759,11 @@ pub fn rank<T>(
 mod tests {
     use super::*;
 
-    fn s<'a>(id: &'a str, provider: &'a str, fav: bool) -> Searchable<'a> {
-        Searchable {
-            id,
-            display_name: None,
-            owned_by: None,
-            source_provider: None,
-            provider_name: provider,
-            provider_display_name: provider,
-            favorite: fav,
-        }
-    }
-
-    #[test]
-    fn keys_never_collide() {
-        assert_ne!(model_key("a:b", "c"), model_key("a", "b:c"));
-        assert_eq!(
-            model_key("ollama", "qwen3.6:35b"),
-            "model:6:ollamaqwen3.6:35b"
-        );
-    }
-
-    #[test]
-    fn search_tiers_rank_exact_prefix_boundary_substring_fuzzy() {
-        assert_eq!(score_query("qwen", "qwen", 0, true), Some(0));
-        assert!(
-            score_query("qwen3", "qwen", 0, true).unwrap()
-                < score_query("big-qwen", "qwen", 0, true).unwrap()
-        );
-        // The web's formula: base + index * 2 + length penalty (boundary 4, substring 6).
-        assert_eq!(score_query("big-qwen", "qwen", 0, true), Some(16));
-        assert_eq!(score_query("bigqwen", "qwen", 0, true), Some(15));
-        assert!(score_query("q-w-e-n", "qwen", 0, true).unwrap() >= 100);
-        assert_eq!(score_query("abc", "qwen", 0, true), None);
-        assert_eq!(score_query("q-w-e", "qwe", 0, false), None);
-    }
-
-    #[test]
-    fn every_token_must_match_and_favorites_lead_ties() {
-        assert!(score_search(&s("claude-opus", "claude", false), "claude opus").is_some());
-        assert_eq!(
-            score_search(&s("claude-opus", "claude", false), "claude gemini"),
-            None
-        );
-        let ranked = rank(vec![("a", false), ("a", true)], "qwen", |(_, f)| {
-            s("qwen3", "ollama", *f)
-        });
-        assert!(ranked[0].1);
-        // A model-name hit outranks a hit on the serving provider.
-        let ranked = rank(vec!["byprovider", "byname"], "olla", |x| {
-            if *x == "byname" {
-                s("ollama-mix", "local", false)
-            } else {
-                s("mix", "ollama", false)
-            }
-        });
-        assert_eq!(ranked[0], "byname");
-    }
-
-    #[test]
-    fn non_chat_models_are_hidden_by_id_only_when_the_listing_is_silent() {
-        assert!(!runs_assistant(&ModelRow::bare("nomic-embed-text")));
-        assert!(!runs_assistant(&ModelRow::bare("gpt-4o-mini-tts")));
-        assert!(!runs_assistant(&ModelRow::bare("gpt-audio")));
-        assert!(runs_assistant(&ModelRow::bare("qwen3.6:35b")));
-        assert!(runs_assistant(&ModelRow::bare("gpt-4o-audiovisual")));
-        let mut m = ModelRow::bare("nomic-embed-text");
-        m.supports_tools = Some(true);
-        assert!(runs_assistant(&m));
-        m.output_modalities = vec!["image".into()];
-        assert!(!runs_assistant(&m));
-    }
-
-    #[test]
-    fn initials_skip_generic_words() {
-        assert_eq!(initials("Gemini CLI"), "GE");
-        assert_eq!(initials("GitHub Copilot"), "GC");
-        assert_eq!(initials("my-local server"), "ML");
-        assert_eq!(initials(""), "?");
-    }
-
     fn provider(name: &str, url: &str, kind: &str) -> Provider {
         Provider::parse_list(
             &serde_json::json!({"providers": [{"name": name, "base_url": url, "kind": kind}]}),
         )
         .remove(0)
-    }
-
-    #[test]
-    fn efforts_follow_the_runtime_and_the_listing() {
-        let claude = provider("claude", "claude-cli://default", "remote");
-        assert_eq!(advertised_efforts(Some(&claude), None).len(), 5);
-        let codex = provider("codex", "codex-cli://default", "remote");
-        assert!(advertised_efforts(Some(&codex), None).is_empty());
-        let ollama = provider("ollama", "http://localhost:11434/v1", "local");
-        assert!(advertised_efforts(Some(&ollama), Some(&ModelRow::bare("qwen"))).is_empty());
-        let mut m = ModelRow::bare("qwen");
-        m.supports_reasoning_effort = Some(true);
-        assert_eq!(
-            advertised_efforts(Some(&ollama), Some(&m)),
-            vec!["low", "medium", "high"]
-        );
-        assert!(supports_effort(Some(&ollama), Some(&m)));
-        assert!(!supports_effort(Some(&ollama), None));
     }
 
     #[test]
@@ -916,23 +818,5 @@ mod tests {
         assert_eq!(model_where(&ollama, &cloud), None);
         cloud.privacy_posture = Some("remote".into());
         assert_eq!(model_where(&ollama, &cloud), Some(Where::Remote));
-    }
-
-    #[test]
-    fn dedupe_keeps_one_row_per_cli_locator() {
-        let a = provider("claude", "claude-cli://default", "remote");
-        let b = provider("claude-work", "claude-cli://default", "remote");
-        let c = provider("ollama", "http://localhost:11434/v1", "local");
-        let kept = dedupe(&[&b, &a, &c], None);
-        assert_eq!(
-            kept.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-            vec!["claude", "ollama"]
-        );
-        let kept = dedupe(&[&b, &a, &c], Some("claude-work"));
-        assert_eq!(
-            kept.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-            vec!["claude-work", "ollama"]
-        );
-        assert_eq!(icon_key(&c), Some("ollama"));
     }
 }

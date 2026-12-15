@@ -16,6 +16,20 @@ fn expand(vectors: &Value, case: &Value, side: &str) -> Value {
     for (table, rows) in case[side].as_object().unwrap() {
         result[table]["rows"] = rows.clone();
     }
+    // These arithmetic probes predate the requirement to date cached
+    // values. Supply the timestamp of their single quote on both sides
+    // so they still exercise backfill, validation and rollback of existing
+    // amounts. Undated rows are tested separately below.
+    if case["name"].as_str().unwrap().starts_with("pricing/") {
+        for row in result["transactions"]["rows"].as_array_mut().unwrap() {
+            if row[18] == "rates_cache" && row[24].is_null() {
+                let samples = case["before"]["rates_cache"].as_array().unwrap();
+                assert_eq!(samples.len(), 1);
+                row[24] = samples[0][2].clone();
+            }
+        }
+    }
+    support::rate_age_stamp(&mut result);
     result
 }
 
@@ -61,8 +75,22 @@ impl Sources for Tapes<'_> {
 #[test]
 fn native_process_real_prebuild_matches_complete_python_books_and_lifecycle_tapes() {
     let vectors = vectors();
+    let mut scoped_outcomes = std::collections::BTreeSet::new();
     for case in vectors["cases"].as_array().unwrap() {
-        for scoped in [false, true] {
+        // Every case runs through `process_native`. The scoped service entry
+        // differs only in how it resolves the profile, so it runs once per
+        // distinct phase sequence and outcome.
+        let outcome = (
+            case["phases"].to_string(),
+            case["error"]["code"].to_string(),
+            case["error"]["family"].to_string(),
+        );
+        let scopes: &[bool] = if scoped_outcomes.insert(outcome) {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        for &scoped in scopes {
             let c = Connection::open_in_memory().unwrap();
             support::load(&c, &expand(&vectors, case, "before"));
             let sources = Tapes::new(case);
@@ -144,6 +172,48 @@ fn native_process_real_prebuild_matches_complete_python_books_and_lifecycle_tape
             assert!(c.is_autocommit());
         }
     }
+}
+
+#[test]
+fn native_process_replaces_an_undated_cache_value_from_the_sample() {
+    let vectors = vectors();
+    let case = vectors["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "pricing/legacy-amount-skipped-for-existing-value")
+        .unwrap();
+    let mut before = vectors["base"].clone();
+    for (table, rows) in case["before"].as_object().unwrap() {
+        before[table]["rows"] = rows.clone();
+    }
+    let c = Connection::open_in_memory().unwrap();
+    support::load(&c, &before);
+    let sources = Tapes::new(case);
+    let result = process::process_native(
+        &c,
+        |_| Ok(case["profile"].clone()),
+        kassiber_pydecimal::Context::RP2,
+        &sources,
+        &mut |_| {},
+        &mut (),
+    )
+    .unwrap();
+    assert_eq!(result.payload["auto_priced"], 1);
+    result.after_reply().unwrap();
+    let (amount, value, sample): (String, String, String) = c
+        .query_row(
+            "SELECT amount,fiat_value_exact,pricing_timestamp FROM transactions WHERE id='t'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(amount, "1_000");
+    assert_eq!(sample, "2025-01-01T00:00:00Z");
+    assert_eq!(
+        value.parse::<kassiber_pydecimal::Decimal>().unwrap(),
+        "0.00043210123456789012345678901234568".parse().unwrap()
+    );
 }
 
 #[test]

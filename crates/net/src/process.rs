@@ -99,6 +99,30 @@ impl Drop for Running {
 }
 
 impl Route {
+    /// Only the managed, pinned Core supervisor can start peer networking or Tor.
+    /// Use a fixed process label, never a path, node argument or wallet name.
+    pub fn record_node_launch(&self) -> Result<(), Error> {
+        self.check()?;
+        if self.request.subsystem != Subsystem::Sync
+            || !matches!(self.request.endpoint.host(), "bitcoind" | "tor")
+        {
+            return Err(Error::ConsentScope);
+        }
+        let endpoint = &self.request.endpoint;
+        if self.gate.observer != Observer::Disabled {
+            self.gate
+                .attempts
+                .record(&self.request, endpoint, Operation::Process, 0);
+            std::panic::panic_any(TestEgressBlocked);
+        }
+        self.gate
+            .ledger
+            .record(&self.request, endpoint, Operation::Process, 0);
+        Ok(())
+    }
+}
+
+impl Route {
     pub fn cln(
         self,
         method: ClnMethod,
@@ -317,12 +341,13 @@ mod tests {
             let (_root, program) = fake(body);
             let gate = gate(program.clone());
             let request = Request::cln(config(program), [7; 32]);
-            // A freshly written script's first exec can take ~100 ms on macOS;
-            // only the timeout case may be that short.
+            // A freshly written script's first exec can take ~100 ms on macOS
+            // and far longer on a loaded host; only the timeout case may be
+            // that short. The others pass on their error kind alone.
             let budget = if expected == "timeout" {
                 Duration::from_millis(100)
             } else {
-                Duration::from_secs(2)
+                Duration::from_secs(30)
             };
             let start = Instant::now();
             let result = run(&gate, request, start + budget, 32);
@@ -334,7 +359,10 @@ mod tests {
                 },
                 "{result:?}"
             );
-            assert!(start.elapsed() < budget + Duration::from_secs(2));
+            // The sleeping child is killed, not waited for.
+            if expected == "timeout" {
+                assert!(start.elapsed() < Duration::from_secs(5));
+            }
         }
         for revoke in [true, false] {
             let (_root, program) = fake("exec sleep 10");

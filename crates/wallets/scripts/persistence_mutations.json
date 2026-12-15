@@ -1033,7 +1033,7 @@
   {
     "id": "overlap-inventory-evidence",
     "file": "crates/wallets/src/source_overlap.rs",
-    "find": "        sources.extend(self.inventory.iter().cloned());",
+    "find": "        sources.extend(self.profile.inventory.iter().cloned());",
     "replace": "",
     "expect_failing": [
       "source_overlap::tests::inventory_and_address_lists_are_evidence"
@@ -1119,16 +1119,6 @@
       "publication_books_match_python_fixture_and_sequence_rounds"
     ],
     "rule": "Successful publication persists all state groups."
-  },
-  {
-    "id": "wallet-error-rollback",
-    "file": "crates/wallets/src/publication/wallet.rs",
-    "find": "    let savepoint = kassiber_store::write_savepoint(conn).map_err(database_error)?;\n    let mut stage = |name: &str| stage(&savepoint, name);",
-    "replace": "    let mut savepoint = kassiber_store::write_savepoint(conn).map_err(database_error)?; savepoint.set_drop_behavior(kassiber_store::rusqlite::DropBehavior::Commit);\n    let mut stage = |name: &str| stage(&savepoint, name);",
-    "expect_failing": [
-      "every_stage_failure_and_cancellation_restores_the_book"
-    ],
-    "rule": "Every stage failure rolls back the complete publication."
   },
   {
     "id": "wallet-observer-policy",

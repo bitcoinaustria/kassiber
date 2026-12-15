@@ -146,6 +146,32 @@ pub fn record_tool_usage(state: &mut Value, tool: &PyStr, result: &Value) {
     if let Some(used) = list_entry(state, "tools_used") {
         used.push(Value::Str(tool.clone()));
     }
+    // Keep successful write calls in order, including repeated calls. Only
+    // transaction-history references are retained for navigation. Never save
+    // executable undo arguments or copies of the user's evidence here.
+    if matches!(get(state, "restore_point"), Some(Value::Str(_)))
+        && crate::catalog::get_tool_py(tool)
+            .is_some_and(|entry| entry.kind_class == crate::catalog::KindClass::Mutating)
+    {
+        let mut action = dict([("tool", Value::Str(tool.clone()))]);
+        let undo = get(result, "envelope")
+            .and_then(|env| get(env, "data"))
+            .and_then(|data| get(data, "undo"));
+        if let Some(args) = undo
+            .filter(|hint| get(hint, "tool") == Some(&s("ui_transactions_history_revert")))
+            .and_then(|hint| get(hint, "arguments"))
+        {
+            if let (Some(tx @ Value::Str(_)), Some(event @ Value::Str(_))) =
+                (get(args, "transaction"), get(args, "event"))
+            {
+                set(&mut action, "transaction", tx.clone());
+                set(&mut action, "event", event.clone());
+            }
+        }
+        if let Some(actions) = list_entry(state, "write_actions") {
+            actions.push(action);
+        }
+    }
     for key in ["auto_journal_process", "auto_sync"] {
         if let Some(envelope @ Value::Dict(_)) = get(result, key) {
             record_provenance_envelope(state, &envelope.clone(), true);

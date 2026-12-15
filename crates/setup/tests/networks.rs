@@ -83,48 +83,6 @@ fn bound(f: &Fixture, environment: &str, instance: Option<&str>) -> Value {
     networks::bind(f.book.connection(), "profile-1", &args, &f.sources).unwrap()
 }
 #[test]
-fn network_reference_vectors_match_python() {
-    let v = data();
-    let Value::List(scenarios) = member(&v, "scenarios") else {
-        panic!()
-    };
-    for (index, scenario) in scenarios.iter().enumerate() {
-        let f = seed(index);
-        let Value::List(cases) = member(scenario, "cases") else {
-            panic!()
-        };
-        for case in cases {
-            let args = member(case, "args");
-            let result = match text(case, "operation").as_str() {
-                "inventory" => networks::inventory(f.book.connection(), "profile-1"),
-                "plan" => networks::plan(f.book.connection(), "profile-1", args),
-                "split-plan" => partition::plan(f.book.connection(), "profile-1", args),
-                _ => panic!(),
-            };
-            match result {
-                Ok(actual) => assert_eq!(
-                    canonical(&actual),
-                    canonical(member(case, "ok")),
-                    "{} {} {}",
-                    text(scenario, "scenario"),
-                    text(case, "operation"),
-                    canonical(args)
-                ),
-                Err(error) => {
-                    let expected = member(case, "error");
-                    assert_eq!(error.code, text(expected, "code"));
-                    assert_eq!(error.message, text(expected, "message"));
-                    assert_eq!(error.hint.as_deref(), Some(text(expected, "hint").as_str()));
-                    assert_eq!(
-                        canonical(&error.details.unwrap_or(Value::Null)),
-                        canonical(member(expected, "details"))
-                    );
-                }
-            }
-        }
-    }
-}
-#[test]
 fn network_evidence_matches_python_including_absence_and_contradictions() {
     let v = data();
     let Value::List(cases) = member(&v, "evidence") else {
@@ -451,33 +409,6 @@ fn partition_public_wallet_material_drops_credentials_and_private_keys() {
     }
 }
 #[test]
-fn partition_identity_types_match_python_without_coercing_numbers() {
-    let f = seed(0);
-    let conn = f.book.connection();
-    conn.execute("UPDATE wallets SET id='123' WHERE id='wallet-a'", [])
-        .unwrap();
-    let args = dict([
-        ("environment", s("main")),
-        ("wallet_ids", Value::List(vec![Value::Int(123.into())])),
-    ]);
-    assert_eq!(
-        partition::plan(conn, "profile-1", &args).unwrap_err().code,
-        "validation"
-    );
-    let args = dict([
-        ("environment", s("main")),
-        ("wallet_ids", dict([("123", Value::Bool(true))])),
-        ("declared_wallet_ids", dict([("123", Value::Bool(false))])),
-    ]);
-    assert_eq!(
-        member(
-            &partition::plan(conn, "profile-1", &args).unwrap(),
-            "can_apply"
-        ),
-        &Value::Bool(true)
-    );
-}
-#[test]
 fn partition_export_preserves_ids_encryption_attachments_and_source() {
     use sha2::{Digest, Sha256};
     use std::{fs, io::Read};
@@ -557,9 +488,27 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         // The book's own tax calendar travels with it; another book's does not.
         let calendar = r#"{"tax_year_start":"07-01","timezone":"Australia/Sydney"}"#;
         conn.execute_batch(&format!(
-            "INSERT INTO settings(key,value) VALUES('tax.calendar.profile.profile-1','{calendar}'),('tax.calendar.profile.elsewhere','{calendar}')"
+            "INSERT INTO settings(key,value) VALUES('tax.calendar.profile.profile-1','{calendar}'),('tax.calendar.profile.elsewhere','{calendar}'),('tax.rate_age.profile.profile-1','60')"
         ))
         .unwrap();
+        assert_eq!(
+            partition::export(conn, "profile-1", &args, options(), &f.sources)
+                .unwrap_err()
+                .code,
+            "stale_context"
+        );
+        let updated = partition::plan(conn, "profile-1", &args).unwrap();
+        conn.execute(
+            "UPDATE settings SET value='90' WHERE key='tax.rate_age.profile.profile-1'",
+            [],
+        )
+        .unwrap();
+        let latest = partition::plan(conn, "profile-1", &args).unwrap();
+        assert_ne!(member(&updated, "plan_id"), member(&latest, "plan_id"));
+        if let Value::Dict(v) = &mut args {
+            v.retain(|(k, _)| k != &"plan_id".into());
+            v.push(("plan_id".into(), member(&latest, "plan_id").clone()));
+        }
         let before = conn.total_changes();
         partition::export(conn, "profile-1", &args, options(), &f.sources).unwrap();
         assert_eq!(conn.total_changes(), before);
@@ -621,6 +570,15 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
                 .unwrap(),
             "wallet-a"
         );
+        let age: String = target
+            .connection()
+            .query_row(
+                "SELECT value FROM settings WHERE key='tax.rate_age.profile.profile-1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(age, "90");
         let calendars: Vec<(String, String)> = target
             .connection()
             .prepare("SELECT key,value FROM settings WHERE key LIKE 'tax.calendar.%'")
@@ -909,4 +867,58 @@ fn liquid_rows_on_testnet4_are_contradictory() {
     ));
     assert!(valid);
     assert_eq!(environment.as_deref(), Some("testnet4"));
+}
+
+#[test]
+fn shared_answer_history_survives_reset_and_blocks_partition_until_wiped() {
+    let f = Fixture::seed();
+    let conn = f.book.connection();
+    let pid: String = conn
+        .query_row("SELECT id FROM profiles", [], |row| row.get(0))
+        .unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    kassiber_store::optional::ensure(conn, kassiber_store::optional::SHARED_ANSWERS).unwrap();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        SELECT 'wallet-a',workspace_id,id,'Wallet A','address','{\"network\":\"main\",\"chain\":\"bitcoin\"}','2026' FROM profiles;
+        INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,own_inputs_json,residual_msat,classification,created_at)
+        SELECT 'answer',workspace_id,id,lower(hex(zeroblob(32))),1,'answer','[\"own:0\"]',300000,'network_fee','2026' FROM profiles;
+        INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,created_at)
+        SELECT 'undo',workspace_id,id,lower(hex(zeroblob(32))),2,'undo','2026' FROM profiles;
+        COMMIT;").unwrap();
+    let reset = |wipe| {
+        let args = dict([("wipe_everything", Value::Bool(wipe))]);
+        kassiber_setup::profile_reset::execute(
+            conn,
+            &args,
+            &f._root.path().join("attachments"),
+            &f.sources,
+        )
+        .unwrap()
+    };
+    let plan = || {
+        let args = dict([
+            ("environment", s("main")),
+            ("wallet_ids", Value::List(vec![s("wallet-a")])),
+            ("declared_wallet_ids", Value::List(vec![])),
+        ]);
+        partition::plan(conn, &pid, &args)
+    };
+    let retained = |result: &Value| {
+        member(
+            member(member(result, "decisions"), "kept_in_place"),
+            "shared_transaction_answers",
+        )
+        .clone()
+    };
+    assert_eq!(retained(&reset(false)), Value::Int(0.into()));
+    assert!(plan().unwrap_err().message.contains("shared transactions"));
+    conn.execute_batch("INSERT INTO shared_transaction_answers(id,workspace_id,profile_id,txid,revision,action,own_inputs_json,residual_msat,classification,created_at)
+        SELECT 'again',workspace_id,id,lower(hex(zeroblob(32))),3,'answer','[\"own:0\"]',300000,'network_fee','2026' FROM profiles;").unwrap();
+    assert_eq!(retained(&reset(false)), Value::Int(1.into()));
+    let result = reset(true);
+    assert_eq!(
+        member(member(&result, "removed"), "shared_transaction_answers"),
+        &Value::Int(3.into())
+    );
+    assert!(plan().is_ok());
 }

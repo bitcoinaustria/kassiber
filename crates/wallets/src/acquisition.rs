@@ -11,7 +11,7 @@ use kassiber_chain::{Backend, ElectrumClient, HttpClient};
 use kassiber_envelope::AppError;
 use kassiber_net::{Consent, Gate};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -88,6 +88,18 @@ fn field<'a>(config: &'a Value, name: &str) -> Option<&'a Value> {
         .get(name)
         .filter(|v| !v.is_null() && v.as_str() != Some(""))
         .or_else(|| config.get("config").and_then(|v| v.get(name)))
+}
+
+/// Live observations carried from `CompatibilityDiscovery::run_for_fetch` into
+/// `Acquisition` so a single wallet fetch does not repeat scripthash polls or
+/// open duplicate Electrum connections.
+#[derive(Default)]
+pub(crate) struct Prefetched {
+    pub esplora_tip_hash: Option<String>,
+    pub esplora_stats: HashMap<String, Value>,
+    pub electrum_client: Option<ElectrumClient>,
+    pub electrum_tip: Option<(String, u32)>,
+    pub electrum_statuses: HashMap<String, Value>,
 }
 
 impl Acquisition {
@@ -238,6 +250,32 @@ impl Acquisition {
         deadline: Instant,
         cancel: &dyn Control,
         pool: Option<Arc<kassiber_net::HttpPool>>,
+        progress: impl FnMut(Value),
+        history: &mut dyn FnMut(&Value) -> Result<()>,
+    ) -> Result<Value> {
+        self.run_with_prefetched(
+            gate,
+            scope,
+            consent,
+            deadline,
+            cancel,
+            pool,
+            Prefetched::default(),
+            progress,
+            history,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_with_prefetched(
+        &self,
+        gate: &Gate,
+        scope: &Scope,
+        consent: Option<&AcquisitionConsent>,
+        deadline: Instant,
+        cancel: &dyn Control,
+        pool: Option<Arc<kassiber_net::HttpPool>>,
+        prefetched: Prefetched,
         mut progress: impl FnMut(Value),
         history: &mut dyn FnMut(&Value) -> Result<()>,
     ) -> Result<Value> {
@@ -275,10 +313,11 @@ impl Acquisition {
                 cancel,
                 cache,
                 pool,
+                prefetched,
                 history,
             ),
             (Protocol::Electrum, Some(cache)) => {
-                self.cached_electrum(gate, &proof.transport, deadline, cancel, cache)
+                self.cached_electrum(gate, &proof.transport, deadline, cancel, cache, prefetched)
             }
             (Protocol::Esplora, None) => {
                 self.esplora(gate, &proof.transport, deadline, cancel, &mut progress)
@@ -519,12 +558,28 @@ fn esplora_history(
     deadline: Instant,
     cancel: &dyn Control,
 ) -> Result<Vec<Value>> {
+    esplora_history_parts(
+        client, path, max_pages, true, true, consent, deadline, cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn esplora_history_parts(
+    client: &HttpClient,
+    path: &str,
+    max_pages: Option<usize>,
+    fetch_chain: bool,
+    fetch_mempool: bool,
+    consent: &Consent,
+    deadline: Instant,
+    cancel: &dyn Control,
+) -> Result<Vec<Value>> {
     let mut transactions = vec![];
     let mut seen = BTreeSet::new();
     let mut cursors = BTreeSet::new();
     let mut cursor = None;
     let mut pages = 0;
-    while max_pages.is_none_or(|limit| pages < limit) {
+    while fetch_chain && max_pages.is_none_or(|limit| pages < limit) {
         cancel.check(deadline)?;
         let path = cursor.as_ref().map_or_else(
             || format!("{path}/txs/chain"),
@@ -549,14 +604,16 @@ fn esplora_history(
         cursor = Some(last);
         pages += 1;
     }
-    cancel.check(deadline)?;
-    for tx in array(client.get_json_checked(
-        &format!("{path}/txs/mempool"),
-        Some(consent),
-        deadline,
-        &|| cancel.check(deadline),
-    )?)? {
-        retain_transaction(&tx, &mut seen, &mut transactions)?;
+    if fetch_mempool {
+        cancel.check(deadline)?;
+        for tx in array(client.get_json_checked(
+            &format!("{path}/txs/mempool"),
+            Some(consent),
+            deadline,
+            &|| cancel.check(deadline),
+        )?)? {
+            retain_transaction(&tx, &mut seen, &mut transactions)?;
+        }
     }
     Ok(transactions)
 }

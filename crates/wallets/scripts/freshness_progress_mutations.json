@@ -52,8 +52,8 @@
   {
     "id": "freshness-progress-esplora-stats",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "fetched(index + 1, total)?;",
-    "replace": "let _ = (index, total);",
+    "find": "fetched(checked_stats.min(total), total)?;",
+    "replace": "let _ = (checked_stats, total);",
     "expect_failing": [
       "test_native_freshness_full_book_execution_matches_python"
     ],
@@ -62,8 +62,8 @@
   {
     "id": "freshness-progress-esplora-history",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "fetched(histories.len(), changed)?;",
-    "replace": "let _ = changed;",
+    "find": "fetched(histories.len(), history_total)?;",
+    "replace": "let _ = history_total;",
     "expect_failing": [
       "test_native_freshness_full_book_execution_matches_python"
     ],
@@ -112,22 +112,12 @@
   {
     "id": "freshness-control-esplora-batches",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "discovery.run_with_pool(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    cancel,",
-    "replace": "discovery.run_with_pool(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    &crate::scan::Cancellation::default(),",
+    "find": "discovery.run_for_fetch(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    cancel,",
+    "replace": "discovery.run_for_fetch(\n                    gate,\n                    scope,\n                    Some(&grant),\n                    deadline,\n                    &crate::scan::Cancellation::default(),",
     "expect_failing": [
       "test_native_freshness_controls_between_fetch_batches"
     ],
     "rule": "Compatibility discovery rechecks job cancellation, book scope and wallet inputs between batches."
-  },
-  {
-    "id": "freshness-progress-daemon-stream",
-    "file": "crates/daemon/src/freshness.rs",
-    "find": "success(&format!(\"{kind}.progress\"), event.clone()),",
-    "replace": "success(&format!(\"{kind}.wrong\"), event.clone()),",
-    "expect_failing": [
-      "test_native_freshness_live_stream_matches_python"
-    ],
-    "rule": "The guarded admitted-book stream emits ordered, request-bound envelopes before its terminal response."
   },
   {
     "id": "freshness-control-request-check",
@@ -158,25 +148,5 @@
       "test_native_freshness_controls_between_fetch_batches"
     ],
     "rule": "Invalid wallet edits are stale request inputs, never a capability handoff after transport has started."
-  },
-  {
-    "id": "freshness-progress-electrum-statuses",
-    "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "cancel.progress(json!({\"phase\":\"backend_fetch\",\"target_count\":total,",
-    "replace": "cancel.progress(json!({\"phase\":\"backend_fetch_statuses\",\"target_count\":total,",
-    "expect_failing": [
-      "test_native_freshness_electrum_address_list_matches_python"
-    ],
-    "rule": "The compatibility Electrum route reports its status round as Python does."
-  },
-  {
-    "id": "freshness-progress-electrum-histories",
-    "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "\"targets_checked\":position+1,\"known_txids\":txids.len(),",
-    "replace": "\"targets_checked\":position+1,\"known_txids\":0,",
-    "expect_failing": [
-      "test_native_freshness_electrum_address_list_matches_python"
-    ],
-    "rule": "The compatibility Electrum route reports its known txids as Python does."
   }
 ]

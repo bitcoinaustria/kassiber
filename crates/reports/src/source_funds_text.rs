@@ -134,6 +134,52 @@ pub fn render(report: &Value) -> Result<String> {
         lines.extend(paragraphs.iter().map(py_str));
         lines.push(String::new());
     }
+    let grades = list(value(report, "evidence_grades"), "breakdown");
+    if !grades.is_empty() {
+        lines.extend(["Evidence Grades".into(), "---------------".into()]);
+        table(
+            &mut lines,
+            &["Grade", "Amount", "Share"],
+            grades
+                .iter()
+                .map(|r| {
+                    vec![
+                        text(r, "grade"),
+                        number(value(r, "amount")),
+                        super::source_funds_grades::display_share(
+                            r,
+                            value(value(report, "allocations"), "target_amount_msat"),
+                            report_design::Lang::En,
+                        ),
+                    ]
+                })
+                .collect(),
+            &[20, 12, 12],
+            &[1, 2],
+        );
+        lines.push(String::new());
+    }
+    let rounds = list(report, "shared_transactions");
+    if !rounds.is_empty() {
+        lines.extend([
+            "Shared transactions (BTC)".into(),
+            "-------------------------".into(),
+        ]);
+        for r in rounds {
+            lines.push(format!(
+                "{}  {}  {} in, {} out, {} network fee, {} paid, {} received  {}",
+                text(r, "occurred_at"),
+                fallback(r, "txid"),
+                number(value(r, "own_in")),
+                number(value(r, "own_out")),
+                number(value(r, "network_fee")),
+                number(value(r, "disposal")),
+                number(value(r, "acquisition")),
+                text(r, "classification").replace('_', " ")
+            ));
+        }
+        lines.push(String::new());
+    }
     let sources = list(report, "data_sources");
     if !sources.is_empty() {
         lines.extend(["Data Sources".into(), "------------".into()]);
@@ -214,7 +260,17 @@ pub fn render(report: &Value) -> Result<String> {
                 format!("Gross upstream demand:   {gross}"),
             ]);
             let explanation = value(allocations, "route_difference_explanation");
-            if text(explanation, "kind") == "network_fees" {
+            if text(explanation, "kind") == "booked_custody" {
+                let asset = fallback(allocations, "asset");
+                lines.push(format!(
+                    "That is {} {asset} plus {} {asset} of network fees, {} {asset} booked as disposals, {} {asset} moved to your other wallets and {} {asset} used along the route without reaching the target.",
+                    number(value(allocations, "target_amount")),
+                    number(value(explanation, "fee")),
+                    number(value(explanation, "disposal")),
+                    number(value(explanation, "own_wallet")),
+                    number(value(explanation, "not_continued")),
+                ));
+            } else if text(explanation, "kind") == "network_fees" {
                 let hops = int(explanation, "hop_count");
                 lines.push(format!("That is {} {} plus {} {} of network fees recorded on {hops} disclosed transaction{}.",number(value(allocations,"target_amount")),fallback(allocations,"asset"),number(value(explanation,"fee")),fallback(allocations,"asset"),if hops==1{""}else{"s"}));
             } else if truthy(value(allocations, "route_difference")) {

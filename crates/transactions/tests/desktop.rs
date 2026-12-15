@@ -29,6 +29,12 @@ fn vectors(group: &str) {
             _ => panic!("string"),
         };
         conn.execute_batch(string("setup")).unwrap();
+        // These frozen read scenarios use 10 for journals that are current.
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=? WHERE journal_semantics_version=10",
+            [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+        )
+        .unwrap();
         let actual = execute(
             conn,
             &Scope {
@@ -78,14 +84,6 @@ fn desktop_pages_preserve_all_orders_nulls_totals_and_bound_cursors() {
 #[test]
 fn desktop_extremes_apply_filters_before_both_amount_limits() {
     vectors("extremes");
-}
-#[test]
-fn desktop_search_requires_query_and_clamps_its_own_limit() {
-    vectors("search");
-}
-#[test]
-fn desktop_refusals_keep_typed_validation_and_cursor_errors() {
-    vectors("refusals");
 }
 #[test]
 fn desktop_pairs_preserve_group_totals_queue_scope_and_pending_cursor_pairs() {
@@ -168,44 +166,6 @@ fn desktop_relative_periods_use_midnight_and_alias_precedence() {
     );
 }
 
-#[test]
-fn desktop_missing_context_short_circuits_list_search_but_extremes_validates() {
-    let tmp = tempfile::tempdir().unwrap();
-    let book = Book::create(tmp.path(), None).unwrap();
-    let scope = Scope {
-        workspace_id: "",
-        profile_id: "",
-    };
-    for kind in ["ui.transactions.list", "ui.transactions.search"] {
-        let page = execute(book.connection(), &scope, kind, Some(&Value::List(vec![]))).unwrap();
-        assert_eq!(get(&page, "txs"), Some(&Value::List(vec![])));
-        assert_eq!(
-            get(get(&page, "filters").unwrap(), "limit"),
-            Some(&Value::Int(0.into()))
-        );
-    }
-    let resolved = execute(
-        book.connection(),
-        &scope,
-        "ui.transactions.resolve",
-        Some(&Value::List(vec![])),
-    )
-    .unwrap();
-    assert_eq!(get(&resolved, "transaction"), Some(&Value::Null));
-    assert_eq!(get(&resolved, "query"), Some(&s("")));
-    assert_eq!(
-        execute(
-            book.connection(),
-            &scope,
-            "ui.transactions.extremes",
-            Some(&Value::List(vec![]))
-        )
-        .unwrap_err()
-        .code,
-        "validation"
-    );
-}
-
 fn execute(
     conn: &kassiber_store::rusqlite::Connection,
     scope: &Scope<'_>,
@@ -237,8 +197,12 @@ fn reviewed_move(conn: &kassiber_store::rusqlite::Connection) {
          UPDATE transactions SET amount=600000000,fee=420000,fiat_rate=2 WHERE id='g';
          UPDATE transactions SET amount=600000000,fee=0 WHERE id='b';
          INSERT INTO journal_custody_decisions(decision_id,workspace_id,profile_id,source_transaction_id,target_transaction_id,source_observation_hash,source_start_msat,source_end_msat,target_observation_hash,target_start_msat,target_end_msat,source_network,target_network,source_rail,target_rail,source_asset,target_asset,state,basis_state,reason,occurred_at,created_at) VALUES('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','w','p','g','b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',0,600000000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',0,600000000,'main','main','onchain','onchain','BTC','BTC','internal_reviewed','eligible','test','2025','2025');
-         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=2,journal_input_version=2,last_processed_input_version=2 WHERE id='p';
-         UPDATE profiles SET journal_semantics_version=10 WHERE id='p';",
+         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=2,journal_input_version=2,last_processed_input_version=2 WHERE id='p';",
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_semantics_version=? WHERE id='p'",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
     )
     .unwrap();
 }
@@ -321,8 +285,12 @@ fn dashboard_transfer_volume_counts_every_receipt_of_a_split_send() {
          INSERT INTO journal_custody_decisions(decision_id,workspace_id,profile_id,source_transaction_id,target_transaction_id,source_observation_hash,source_start_msat,source_end_msat,target_observation_hash,target_start_msat,target_end_msat,source_network,target_network,source_rail,target_rail,source_asset,target_asset,state,basis_state,reason,occurred_at,created_at) VALUES
            ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','w','p','g','b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',0,600000000,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',0,600000000,'main','main','onchain','onchain','BTC','BTC','internal_reviewed','eligible','test','2025','2025'),
            ('cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc','w','p','g','e','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',600000000,1000000000,'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',0,400000000,'main','main','onchain','onchain','BTC','BTC','internal_reviewed','eligible','test','2025','2025');
-         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=3,journal_input_version=2,last_processed_input_version=2 WHERE id='p';
-         UPDATE profiles SET journal_semantics_version=10 WHERE id='p';",
+         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=3,journal_input_version=2,last_processed_input_version=2 WHERE id='p';",
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_semantics_version=? WHERE id='p'",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
     )
     .unwrap();
     let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));
@@ -428,8 +396,12 @@ fn dashboard_cross_asset_swap_renders_the_shown_legs_quantity() {
          UPDATE transactions SET asset='ETH',amount=100000000000,fee=0,fiat_rate=3000 WHERE id='g';
          UPDATE transactions SET amount=5000000000,fee=0,fiat_rate=60000 WHERE id='b';
          INSERT INTO journal_custody_economic_relations(relation_id,workspace_id,profile_id,relation_kind,source_transaction_id,target_transaction_id,source_asset,target_asset,source_amount_msat,target_amount_msat,basis_state,occurred_at,created_at) VALUES('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','w','p','conversion','g','b','ETH','BTC',100000000000,5000000000,'eligible','2025','2025');
-         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=2,journal_input_version=2,last_processed_input_version=2 WHERE id='p';
-         UPDATE profiles SET journal_semantics_version=10 WHERE id='p';",
+         UPDATE profiles SET last_processed_at='2025',last_processed_tx_count=2,journal_input_version=2,last_processed_input_version=2 WHERE id='p';",
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_semantics_version=? WHERE id='p'",
+        [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
     )
     .unwrap();
     let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));

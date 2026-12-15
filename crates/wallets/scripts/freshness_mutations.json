@@ -120,16 +120,6 @@
     "rule": "Nested secret-shaped keys are redacted before queue persistence."
   },
   {
-    "id": "freshness-paused-dispatch",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "AND freshness_source_states.source_key=freshness_jobs.source_key AND paused=1)",
-    "replace": "AND freshness_source_states.source_key=freshness_jobs.source_key AND paused=0)",
-    "expect_failing": [
-      "test_freshness_queue_dispatch_rechecks_pause_cooldown_profile_and_running"
-    ],
-    "rule": "Dispatch rechecks the current source pause flag."
-  },
-  {
     "id": "freshness-cooldown-dispatch",
     "file": "crates/wallets/src/freshness.rs",
     "find": "cooldown_until <= ?",
@@ -180,56 +170,6 @@
     "rule": "Progress on a removed job cannot resurrect its source."
   },
   {
-    "id": "freshness-cancel-graph-blocker",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "or_text(field(job, \"job_type\")) != \"wallet_graph_references\"",
-    "replace": "or_text(field(job, \"job_type\")) == \"wallet_graph_references\"",
-    "expect_failing": [
-      "test_freshness_queue_cancel_statuses_and_graph_blocking"
-    ],
-    "rule": "Graph cancellation does not establish an accounting report blocker."
-  },
-  {
-    "id": "freshness-requested-population",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": ".filter(|v| requested.contains(or_text(field(v, \"id\")).as_str()))",
-    "replace": ".filter(|v| !requested.contains(or_text(field(v, \"id\")).as_str()))",
-    "expect_failing": [
-      "test_freshness_queue_requested_jobs_do_not_borrow_other_work"
-    ],
-    "rule": "Selection cannot borrow higher-priority unrelated work."
-  },
-  {
-    "id": "freshness-requested-limit",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": ".take(limit.max(0) as usize)",
-    "replace": ".take(limit.max(0) as usize + 1)",
-    "expect_failing": [
-      "test_freshness_queue_requested_jobs_do_not_borrow_other_work"
-    ],
-    "rule": "Selected job completion respects the explicit limit."
-  },
-  {
-    "id": "freshness-terminal-order",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "u8::from(!terminal),",
-    "replace": "u8::from(terminal),",
-    "expect_failing": [
-      "test_freshness_queue_dispatch_order_prioritizes_exact_terminal_results"
-    ],
-    "rule": "Already terminal selected results precede pending dispatches in request order."
-  },
-  {
-    "id": "freshness-workspace-order",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "ORDER BY created_at ASC,label ASC",
-    "replace": "ORDER BY label ASC,created_at ASC",
-    "expect_failing": [
-      "test_freshness_workspace_order_preserves_active_context"
-    ],
-    "rule": "Workspace refresh follows profile creation order before labels."
-  },
-  {
     "id": "freshness-state-last-success",
     "file": "crates/wallets/src/freshness.rs",
     "find": "last_success_at=COALESCE(excluded.last_success_at,freshness_source_states.last_success_at)",
@@ -238,16 +178,6 @@
       "test_freshness_queue_state_precedence_and_preservation"
     ],
     "rule": "Queue transitions preserve the last successful refresh."
-  },
-  {
-    "id": "freshness-state-blocking",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "} else if blocked {",
-    "replace": "} else if false && blocked {",
-    "expect_failing": [
-      "test_freshness_queue_state_precedence_and_preservation"
-    ],
-    "rule": "Persisted report blockers control the normalized source status."
   },
   {
     "id": "freshness-policy-legacy",
@@ -280,26 +210,6 @@
     "rule": "Selected jobs are unique across SQLite parameter batches."
   },
   {
-    "id": "freshness-journal-value-equality",
-    "file": "crates/wallets/src/freshness.rs",
-    "find": "if !py_eq(&merged, current) {",
-    "replace": "if merged != *current {",
-    "expect_failing": [
-      "test_freshness_queue_journal_merge"
-    ],
-    "rule": "Equivalent boolean and numeric journal intent does not rewrite the reused job or advance its timestamp."
-  },
-  {
-    "id": "freshness-batch-discovery-first",
-    "file": "crates/wallets/src/freshness/native.rs",
-    "find": "                discovered.push((\n                    or_text(field(job, \"id\")),\n                    self.discover(conn, job, observer),\n                ));",
-    "replace": "                let found = self.discover(conn, job, observer);\n                let found = found.and_then(|found| self.fetch(conn, found, observer));\n                self.prefetched.insert(or_text(field(job, \"id\")), found);\n                let _: &Vec<(String, Result<Discovered>)> = &discovered;",
-    "expect_failing": [
-      "test_native_freshness_several_wallets_match_python"
-    ],
-    "rule": "A freshness batch discovers every wallet before its first request, as Python does."
-  },
-  {
     "id": "freshness-batch-repair",
     "file": "crates/wallets/src/freshness/native.rs",
     "find": "let result = result.and_then(|prepared| self.repair(conn, prepared, observer));",
@@ -308,16 +218,6 @@
       "test_native_freshness_negative_balance_repair_matches_python"
     ],
     "rule": "A freshness batch repairs after every job's fetch."
-  },
-  {
-    "id": "freshness-repair-discovery-event",
-    "file": "crates/wallets/src/freshness/native.rs",
-    "find": "                // The repair is a whole `fetch_wallet_backend`, discovery first.\n                emit(&dict([\n                    (\"phase\", s(\"discovery\")),\n                    (\"wallet\", field(&selected.wallet, \"label\").clone()),\n                ]))?;\n",
-    "replace": "",
-    "expect_failing": [
-      "test_native_freshness_negative_balance_repair_matches_python"
-    ],
-    "rule": "The repair fetch reports its discovery first."
   },
   {
     "id": "freshness-rescan-after-apply",

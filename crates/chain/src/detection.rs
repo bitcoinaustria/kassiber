@@ -38,13 +38,38 @@ pub(crate) fn validate_cookie(config: &Value) -> Result<()> {
         return Err(AppError::new("validation","Bitcoin Core cookie-file credentials can only be used with a loopback RPC URL")
             .with_hint("Use username/password auth for remote Core RPC, or point the cookie-file backend at localhost."));
     }
-    let path = resolve(&expand(path)?)?;
+    let path = expand(path)?;
+    if managed_cookie(config, &path)? {
+        return Ok(());
+    }
+    let path = resolve(&path)?;
     let root = resolve(&bitcoin_dir()?)?;
     if path.file_name().is_none_or(|n| n != ".cookie") || !path.starts_with(root) {
         return Err(AppError::new("validation","Desktop Bitcoin Core cookie-file credentials must point at a default .bitcoin cookie file")
             .with_hint("Use a cookie path under ~/.bitcoin ending in .cookie, or use username/password auth for non-standard Core data directories."));
     }
     Ok(())
+}
+/// Recheck the binding when probing or using a saved book, including a book
+/// edited outside the desktop or moved from another computer.
+pub(crate) fn managed_cookie(config: &Value, path: &Path) -> Result<bool> {
+    if !path.ends_with("bitcoin-core/main/.cookie") {
+        return Ok(false);
+    }
+    let expected = kassiber_paths::Context::from_env()
+        .map_err(|_| app("Managed Bitcoin Core is unavailable"))?
+        .native_state_root()
+        .join("bitcoin-core/main/.cookie");
+    if path != expected
+        || config::value(config, &["url"]) != Some(kassiber_paths::MANAGED_CORE_URL)
+        || config::value(config, &["tor_proxy", "proxy"]).is_some()
+        || !kassiber_paths::canonicalize_allow_missing(path).is_ok_and(|p| p == expected)
+    {
+        return Err(app(
+            "The managed Bitcoin Core cookie requires its direct local endpoint",
+        ));
+    }
+    Ok(true)
 }
 fn resolve(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {

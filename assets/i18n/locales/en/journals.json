@@ -249,6 +249,11 @@
         "why": "More than 1 % (at least 2,500 sats) of this transfer is explained neither by the receipt nor by the fee.",
         "provide": "If part went to another wallet of yours, connect it; otherwise link the correct receipt or record the difference."
       },
+      "sharedDifference": {
+        "title": "Shared transaction needs an answer",
+        "why": "Your wallets put in more than they received. The records alone cannot tell how much went to fees or to someone else.",
+        "provide": "Check the difference in Source of Funds. Leave it open if you’re unsure."
+      },
       "privacyHopReceipt": {
         "title": "Shared receipt needs a classification",
         "why": "This wallet left this shared transaction (a Payjoin, for example) with more than it put in. The chain does not show what the other party paid you for.",
@@ -562,6 +567,7 @@
       "importHistory": "Import history",
       "setPrice": "Enter price",
       "classify": "Classify",
+      "classifySharedDifference": "Review difference",
       "pairTransfer": "Open matching tools",
       "reviewCustodyGap": "Review custody gap",
       "attachEvidence": "Attach evidence",

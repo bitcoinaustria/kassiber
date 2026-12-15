@@ -241,7 +241,11 @@ pub fn tx_signed_amount(r: &Value) -> String {
         "outgoing" => "-",
         _ => "",
     };
-    let v = f(r, "amount")
+    // The collapsed row amount is only the fee. Match Transactions and
+    // show what moved when selecting a transfer as a report target.
+    let v = crate::transactions::model::Paired::parse(r.get("pair"), None)
+        .map(|pair| pair.moved_btc)
+        .or_else(|| f(r, "amount"))
         .or_else(|| f(r, "amountSat").map(|x| x / 1e8))
         .or_else(|| f(r, "amount_msat").map(|x| x / 1e11));
     match v {
@@ -452,6 +456,20 @@ pub fn link_form_from(link: &Value) -> LinkForm {
     }
 }
 
+/// A change correction belongs only to the amounts that were inspected.
+pub fn change_correction(report: &Value, link: &Value) -> Option<String> {
+    let finding = arr(&report["explain_gates"], "blockers").iter().find(|f| {
+        f["code"] == "stale_structural_lineage"
+            && f["ref"] == link["id"]
+            && f["expected_allocation_amount_msat"] == link["allocation_amount_msat"]
+            && f["expected_from_allocation_amount_msat"] == link["from_allocation_amount_msat"]
+    })?;
+    let amount = &finding["suggested_from_allocation_amount_msat"];
+    let debit = amount.as_i64()?;
+    (debit > 0 && debit < link["from_allocation_amount_msat"].as_i64()?)
+        .then(|| amount_input(amount))
+}
+
 /// `linkReviewPayload`: only what the reviewer deliberately changed, bound to the inspected
 /// amounts; a rejection never carries an allocation.
 pub fn link_review_payload(link: &Value, form: &LinkForm, state: &str) -> Value {
@@ -562,15 +580,21 @@ pub fn auto_assemble_key(profile: &str, target: &str, input_version: Option<i64>
     )
 }
 
-/// `shouldAutoAssemble`: once per attempt, only with no reviewed history, never while busy.
+/// Resume incomplete routes once per book revision. Never replace a reviewed declaration.
 pub fn should_auto_assemble(
     target: &str,
-    reviewed_edges: usize,
+    report: &Value,
     busy: bool,
     key: &str,
     done: &HashSet<String>,
 ) -> bool {
-    !target.is_empty() && !busy && !done.contains(key) && reviewed_edges == 0
+    !target.is_empty()
+        && !busy
+        && !done.contains(key)
+        && (arr(&report["graph"], "edges").is_empty()
+            || arr(&report["explain_gates"], "blockers")
+                .iter()
+                .any(|b| matches!(s(b, "code"), "missing_history" | "privacy_hop_unresolved")))
 }
 
 // ---- Findings (findingCopy.ts) ----------------------------------------------------------------
@@ -654,6 +678,8 @@ pub struct GEdge {
     pub title: String,
     /// A deferred privacy hop: warning colour, dashed.
     pub warning: bool,
+    pub grade: String,
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -753,6 +779,16 @@ pub fn provenance_graph(
             ll
         };
         let warning = e["deferred_privacy_hop"].as_bool() == Some(true);
+        let grade = s(e, "evidence_grade").to_owned();
+        let shared = e["shared_transaction"] == true;
+        let mut label = if shared {
+            role_label("shared_transaction")
+        } else {
+            label
+        };
+        if !grade.is_empty() {
+            label = format!("{label} · {}", role_label(&grade));
+        }
         let asset = {
             let a = s(e, "asset");
             if a.is_empty() { "BTC" } else { a }
@@ -777,6 +813,8 @@ pub fn provenance_graph(
             label,
             title,
             warning,
+            grade,
+            shared,
         });
     }
     g.subject = g
@@ -787,7 +825,7 @@ pub fn provenance_graph(
     g
 }
 
-/// `layoutEvidenceGraph`: stable breadth-first levels (graph units), 265 apart, rows 90 apart.
+/// Stable topological levels (graph units), 265 apart, rows 90 apart.
 pub struct Layout {
     pub pos: HashMap<String, (f32, f32)>,
     pub width: f32,
@@ -824,9 +862,16 @@ pub fn layout(g: &Graph) -> Layout {
     while i < queue.len() {
         let id = queue[i];
         for next in adj.get(id).cloned().unwrap_or_default() {
-            if !level.contains_key(next) {
-                let l = (level[id] + 1).min(50);
-                level.insert(next, l);
+            // A payout may split into branches of different lengths. Place a
+            // merged destination after the last parent, not the first one.
+            let l = level[id] + 1;
+            level
+                .entry(next)
+                .and_modify(|v| *v = (*v).max(l))
+                .or_insert(l);
+            let remaining = indeg.get_mut(next).expect("known edge target");
+            *remaining -= 1;
+            if *remaining == 0 {
                 queue.push(next);
             }
         }
@@ -886,6 +931,34 @@ mod tests {
     }
 
     #[test]
+    fn change_correction_is_an_explicit_edit_of_the_inspected_link() {
+        let l = link(
+            json!({"method":"utxo_spend", "state":"reviewed","from_allocation_amount_msat":5500}),
+        );
+        let report = json!({"explain_gates":{"blockers":[{"code":"stale_structural_lineage","ref":"link-1",
+            "expected_allocation_amount_msat":1234,"expected_from_allocation_amount_msat":5500,
+            "suggested_from_allocation_amount_msat":2345}]}});
+        let mut form = link_form_from(&l);
+        assert!(
+            link_review_payload(&l, &form, "reviewed")
+                .get("from_allocation_amount")
+                .is_none()
+        );
+        form.from_allocation_amount = change_correction(&report, &l).unwrap();
+        let payload = link_review_payload(&l, &form, "reviewed");
+        assert_eq!(payload["from_allocation_amount"], "0.00000002345");
+        assert_eq!(payload["expected_from_allocation_amount_msat"], 5500);
+        assert!(
+            change_correction(
+                &report,
+                &link(json!({"id":"other","from_allocation_amount_msat":5500}))
+            )
+            .is_none()
+        );
+        assert!(change_correction(&report, &link(json!({}))).is_none());
+    }
+
+    #[test]
     fn reviewing_is_not_editing() {
         let l = link(json!({}));
         let p = link_review_payload(&l, &link_form_from(&l), "reviewed");
@@ -938,21 +1011,25 @@ mod tests {
     #[test]
     fn auto_assembly_rules() {
         let none = HashSet::new();
-        assert!(should_auto_assemble("tx-1", 0, false, "k", &none));
-        assert!(!should_auto_assemble("tx-1", 3, false, "k", &none));
-        assert!(!should_auto_assemble("tx-1", 0, true, "k", &none));
-        assert!(!should_auto_assemble("", 0, false, "k", &none));
+        let empty = json!({"graph":{"edges":[]}});
+        let mut partial = json!({"graph":{"edges":[{}]},"explain_gates":{"warnings":[{"code":"missing_history"}]}});
+        assert!(should_auto_assemble("tx-1", &empty, false, "k", &none));
+        assert!(!should_auto_assemble("tx-1", &partial, false, "k", &none));
+        partial["explain_gates"]["blockers"] = json!([{"code":"missing_history"}]);
+        assert!(should_auto_assemble("tx-1", &partial, false, "k", &none));
+        assert!(!should_auto_assemble("tx-1", &empty, true, "k", &none));
+        assert!(!should_auto_assemble("", &empty, false, "k", &none));
         let seen: HashSet<String> = [auto_assemble_key("book", "tx-1", Some(7))].into();
         assert!(!should_auto_assemble(
             "tx-1",
-            0,
+            &partial,
             false,
             &auto_assemble_key("book", "tx-1", Some(7)),
             &seen
         ));
         assert!(should_auto_assemble(
             "tx-1",
-            0,
+            &partial,
             false,
             &auto_assemble_key("book", "tx-1", Some(8)),
             &seen
@@ -988,55 +1065,6 @@ mod tests {
     }
 
     #[test]
-    fn query_args_and_scope() {
-        let mut fl = Filters {
-            query: " old-tx ".into(),
-            ..Filters::default()
-        };
-        fl.flow = "transfer".into();
-        fl.status = "review".into();
-        fl.network = "liquid".into();
-        fl.asset = "LBTC".into();
-        fl.wallet = "Cold".into();
-        assert_eq!(
-            target_query_args(&fl, 0, 0),
-            json!({"limit": 100, "sort": "occurred-at", "order": "desc", "query": "old-tx", "flow": "transfer", "status": "review", "network": "liquid", "asset": "LBTC", "wallet": "Cold"})
-        );
-        assert_eq!(
-            target_query_args(&Filters::default(), 0, 0),
-            json!({"limit": 100, "sort": "occurred-at", "order": "desc"})
-        );
-        let now = 1_788_609_600_000; // 2026-09-05T12:00:00Z
-        let y = target_query_args(
-            &Filters {
-                date: "yesterday".into(),
-                ..Filters::default()
-            },
-            now,
-            0,
-        );
-        assert_eq!(y["since"], "2026-09-04T00:00:00.000Z");
-        assert_eq!(y["until"], "2026-09-04T23:59:59.999Z");
-        let o = target_query_args(
-            &Filters {
-                date: "older".into(),
-                ..Filters::default()
-            },
-            now,
-            0,
-        );
-        assert!(o.get("since").is_none() && o.get("until").is_some());
-        assert_ne!(
-            draft_key("db:/one", "w", "p"),
-            draft_key("db:/one", "w", "q")
-        );
-        assert_ne!(
-            draft_key("db:/one", "w", "p"),
-            draft_key("db:/two", "w", "p")
-        );
-    }
-
-    #[test]
     fn journey_gates() {
         assert!(can_approve(true, true, false, false, Some("fp")));
         assert!(!can_approve(false, true, false, false, Some("fp")));
@@ -1047,31 +1075,6 @@ mod tests {
         assert!(!is_reviewed(true, true, Some("new"), Some("old")));
         assert!(!is_reviewed(false, true, Some("same"), Some("same")));
         assert!(is_reviewed(true, true, Some("same"), Some("same")));
-    }
-
-    #[test]
-    fn finding_copy() {
-        let missing = json!({"code": "missing_history", "severity": "blocker", "message": "The path stops at a transaction without a reviewed root source or missing-history attestation.", "next_step": {"headline": "Attach a root source or attest the gap", "action": "open_source_creator"}});
-        let (title, msg, next) = finding_keys(&missing);
-        assert_eq!(
-            title.as_deref(),
-            Some("sourceFunds:findings.missing_history.title")
-        );
-        assert!(msg.is_some() && next.is_some());
-        let unknown = json!({"code": "missing_history", "message": "A new precise diagnostic", "next_step": {"headline": "A newly supplied instruction"}});
-        let (_, msg, next) = finding_keys(&unknown);
-        assert!(msg.is_none() && next.is_none());
-        let amb = json!({"code": "ambiguous_allocation", "message": "The selected amount cannot follow the reviewed allocation ratio in exact millisatoshis."});
-        assert_eq!(
-            finding_keys(&amb).1.as_deref(),
-            Some(
-                "sourceFunds:findings.ambiguous_allocation.messages.selectedAmountNotExactlyRepresentable"
-            )
-        );
-        assert_eq!(
-            finding_keys(&json!({"code": "future_finding", "message": "x"})),
-            (None, None, None)
-        );
     }
 
     #[test]
@@ -1102,6 +1105,22 @@ mod tests {
         assert!(provenance_graph(&dangling, &id, &id, &id).edges.is_empty());
         let l = layout(&g);
         assert!(l.pos["tx:c"].0 > l.pos["tx:b"].0);
+        let mut merged = flow;
+        merged["edges"] = json!([
+            {"id":"short","from":"source:a","to":"tx:c","evidence_grade":"declared_source"},
+            {"id":"long","from":"source:a","to":"tx:b","evidence_grade":"owner_declared_gap"},
+            {"id":"join","from":"tx:b","to":"tx:c","evidence_grade":"owner_confirmed","shared_transaction":true}
+        ]);
+        let g = provenance_graph(&merged, &id, &id, &id);
+        let l = layout(&g);
+        assert!(l.pos["tx:c"].0 > l.pos["tx:b"].0);
+        assert_eq!(g.edges[1].grade, "owner_declared_gap");
+        assert!(g.edges[2].shared && !g.edges[2].warning);
+        assert!(
+            g.edges[2]
+                .title
+                .contains("shared_transaction · owner_confirmed")
+        );
     }
 
     #[test]
@@ -1109,6 +1128,9 @@ mod tests {
         let r = json!({"id": "x", "direction": "outbound", "amount": 0.5, "wallet": "W", "occurred_at": "2025-01-02T03:04:05Z", "external_id": "abc"});
         assert_eq!(tx_flow(&r), "outgoing");
         assert_eq!(tx_signed_amount(&r), "-0.50000000 BTC");
+        let pair =
+            json!({"internal":true,"amountSat":0,"pair":{"type":"transfer","inAmountSat":2445896}});
+        assert_eq!(tx_signed_amount(&pair), "0.02445896 BTC");
         assert_eq!(tx_label(&r), "2025-01-02 · W · outbound · abc");
         assert_eq!(short_id("0123456789abcdefghij"), "0123456789...efghij");
         assert_eq!(format_datetime("2025-01-02T03:04:05Z"), "2025-01-02 03:04");

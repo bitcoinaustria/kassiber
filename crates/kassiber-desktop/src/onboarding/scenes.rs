@@ -34,11 +34,7 @@ fn de(a: &mut App) {
 
 fn custom_electrum(a: &mut App) {
     setup_at(a, 1);
-    let f = &mut a.onboarding.form;
-    f.backend_mode = Some(BackendMode::Custom);
-    f.backend_kind = BackendKind::Electrum;
-    f.backend_name = TextEdit::new("");
-    f.backend_host = TextEdit::new("");
+    super::choose_existing(a);
 }
 
 fn security_filled(a: &mut App) {
@@ -161,7 +157,55 @@ fn import_long_unlocked(a: &mut App) {
     }]}));
 }
 
+// A fresh book with the managed backend. No installation or network requests.
+fn node_overview(a: &mut App, stage: &str) {
+    let kind = "ui.backends.settings.list";
+    let data = json!({"backends":[{
+        "name":"kassiber-core", "kind":"bitcoinrpc", "url":"http://127.0.0.1:38329",
+        "chain":"bitcoin", "network":"main"
+    }]});
+    a.reads.insert(
+        kind.into(),
+        crate::app::Reply {
+            kind: kind.into(),
+            data,
+            error: None,
+            error_detail: serde_json::Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        },
+    );
+    super::node::preview(a, stage);
+    a.onboarding.node.setup = false;
+}
+
+fn rpc_overview(a: &mut App) {
+    a.onboarding
+        .identity
+        .get_or_insert_with(Default::default)
+        .backend_setup_mode = Some("custom".into());
+    let kind = "ui.backends.settings.list";
+    a.reads.insert(kind.into(), crate::app::Reply {
+        kind: kind.into(),
+        data: json!({"backends":[{"name":"home-node", "kind":"bitcoinrpc", "url":"http://127.0.0.1:8332",
+            "chain":"bitcoin", "network":"main", "is_default":true, "has_cookiefile":false}]}),
+        error: None, error_detail: serde_json::Value::Null, elapsed: std::time::Duration::ZERO,
+    });
+}
+
 pub static SCENES: &[crate::app::Scene] = &[
+    ("onboarding-rpc-overview", rpc_overview),
+    ("onboarding-rpc-editor", |a| {
+        rpc_overview(a);
+        super::node::add_credentials(a);
+    }),
+    ("onboarding-rpc-review", |a| {
+        review(a);
+        super::choose_existing(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+        a.onboarding.form.backend_url = TextEdit::new("http://127.0.0.1:8332");
+    }),
+    ("onboarding-node-overview", |a| node_overview(a, "syncing")),
+    ("onboarding-node-ready", |a| node_overview(a, "synced")),
     ("onboarding-start", welcome),
     #[cfg(all(feature = "pro", feature = "tooling"))]
     ("onboarding-join", |a| {
@@ -177,6 +221,10 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-copy", |a| {
         welcome(a);
         crate::settings::devices::sample(a, "preview")
+    }),
+    ("onboarding-demo-choice", |a| {
+        welcome(a);
+        a.demo.chooser = Some("onb-demo");
     }),
     ("onboarding-start-light", |a| {
         light(a);
@@ -225,9 +273,114 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.select = Some("onb-tax-country".into());
     }),
     ("onboarding-sync", |a| setup_at(a, 1)),
+    ("onboarding-node", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        super::node::prime(a);
+    }),
+    ("onboarding-node-disk-risk", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.status =
+            json!({"stage":"idle","login_available":true,"installed":false,"available_gb":67});
+        a.onboarding.node.warned = true;
+    }),
+    ("onboarding-node-archive", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.status = json!({"stage":"idle","login_available":true,"installed":false,"available_gb":1500,"data_dir":"/home/alex/.local/share/kassiber/bitcoin-core/main"});
+    }),
+    ("onboarding-node-background", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "syncing");
+        let node = &mut a.onboarding.node;
+        node.status["background"] = json!(true);
+        node.status["autostart"] = json!(true);
+        node.status["tor_installed"] = json!(true);
+    }),
+    ("onboarding-node-external", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.status = json!({"stage":"idle","login_available":true,"installed":false,"available_gb":1820,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Kassiber Bitcoin Core"});
+    }),
+    ("onboarding-node-detached", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.status = json!({"stage":"drive","installed":true,"autostart":true,"pruned":false,
+            "location_id":"preview","data_dir":"/Volumes/Bitcoin SSD/Kassiber Bitcoin Core"});
+    }),
+    ("onboarding-node-direct", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.direct = true;
+        a.onboarding.node.status =
+            json!({"stage":"idle","login_available":true,"installed":false,"available_gb":1500});
+    }),
+    ("onboarding-node-tor-unavailable", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.existing_tor = true;
+        a.onboarding.node.status =
+            json!({"stage":"tor","tor_only":true,"installed":false,"available_gb":1500});
+    }),
+    ("onboarding-node-tor-install", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "tor_download");
+        a.onboarding.node.status["installed"] = json!(false);
+    }),
+    ("onboarding-node-tor-connect", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "tor_connecting");
+        a.onboarding.node.status["installed"] = json!(false);
+    }),
+    ("onboarding-node-tor-bridge", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "tor_bridge");
+        a.onboarding.node.status["installed"] = json!(false);
+    }),
+    ("onboarding-node-unknown", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "syncing");
+        a.onboarding.node.unknown = true;
+    }),
+    ("onboarding-node-syncing", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "syncing");
+    }),
+    ("onboarding-node-downloading", |a| {
+        setup_at(a, 1);
+        super::node::preview(a, "downloading");
+    }),
+    ("onboarding-node-review", |a| {
+        review(a);
+        super::node::preview(a, "syncing");
+    }),
+    ("onboarding-node-error", |a| {
+        review(a);
+        super::node::preview(a, "download");
+    }),
+    ("onboarding-node-pruned", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.pruned = true;
+        super::node::prime(a);
+    }),
     ("onboarding-sync-default", |a| {
         setup_at(a, 1);
         a.onboarding.form.backend_mode = Some(BackendMode::Default);
+    }),
+    ("onboarding-sync-public-server", |a| {
+        setup_at(a, 1);
+        let f = &mut a.onboarding.form;
+        f.backend_mode = Some(BackendMode::Default);
+        f.public_server = Some("electrum-blockstream");
+        f.include_liquid = true;
+    }),
+    ("onboarding-sync-public-server-list", |a| {
+        setup_at(a, 1);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        a.onboarding.select = Some("onb-public-server".into());
     }),
     ("onboarding-sync-light", |a| {
         light(a);
@@ -240,6 +393,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.form.backend_mode = Some(BackendMode::Default);
     }),
     ("onboarding-sync-custom", custom_electrum),
+    ("onboarding-sync-rpc", |a| {
+        custom_electrum(a);
+        super::choose_protocol(a, BackendKind::BitcoinRpc);
+    }),
+    ("onboarding-sync-advanced", |a| {
+        custom_electrum(a);
+        a.onboarding.advanced_connection = true;
+    }),
     ("onboarding-sync-custom-onion", |a| {
         custom_electrum(a);
         let f = &mut a.onboarding.form;
@@ -325,7 +486,12 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("onboarding-security-credentials", |a| {
         setup_at(a, 3);
-        a.onboarding.migrate_open = true;
+        a.onboarding.can_migrate_credentials = true;
+        a.onboarding.form.migrate_credentials = true;
+    }),
+    ("onboarding-review-credentials", |a| {
+        review(a);
+        a.onboarding.can_migrate_credentials = true;
     }),
     ("onboarding-review", review),
     ("onboarding-review-light", |a| {
@@ -385,3 +551,423 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.import_error = Some("Choose a Kassiber project folder containing data/kassiber.sqlite3, or choose the data folder itself.".into());
     }),
 ];
+
+#[cfg(all(test, feature = "tooling"))]
+fn setup_runtime(size: (f32, f32)) -> rune::Runtime<App> {
+    let app = rune::App::new(rune::AppSpec::<App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
+    });
+    let mut rt = app.headless_runtime(size, rune::Env::new(true, 1.));
+    super::enter_welcome_with(&mut rt.state, false);
+
+    rt.state.onboarding.flow = super::Flow::Setup;
+    rt
+}
+
+#[cfg(all(test, feature = "tooling"))]
+fn click(rt: &mut rune::Runtime<App>, key: &str) {
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn managed_node_tor_checkbox_is_independent_of_pruning() {
+    let mut rt = setup_runtime((900., 640.));
+    rt.state.onboarding.step = 1;
+    let node = &mut rt.state.onboarding.node;
+    node.setup = true;
+    node.status = json!({"stage":"tor","installed":false,"available_gb":1500});
+    assert!(!node.direct && !node.pruned);
+    click(&mut rt, "node-tor-source");
+    assert!(rt.state.onboarding.node.existing_tor);
+    click(&mut rt, "node-tor-source");
+    assert!(!rt.state.onboarding.node.existing_tor);
+    click(&mut rt, "node-tor-only");
+    assert!(rt.state.onboarding.node.direct);
+    assert!(!rt.state.onboarding.node.pruned);
+    click(&mut rt, "node-prune");
+    click(&mut rt, "node-tor-only");
+    assert!(!rt.state.onboarding.node.direct);
+    assert!(rt.state.onboarding.node.pruned);
+    click(&mut rt, "onb-back");
+    assert!(!rt.state.onboarding.node.setup);
+    assert_eq!(rt.state.onboarding.step, 1);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn disconnected_drive_offers_a_check_without_an_install_or_start() {
+    let mut rt = setup_runtime((900., 640.));
+    rt.state.onboarding.step = 1;
+    let node = &mut rt.state.onboarding.node;
+    node.setup = true;
+    node.status = json!({"stage":"drive","pruned":false,"location_id":"test","data_dir":"/Volumes/SSD/Kassiber Bitcoin Core"});
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("node-check-drive").is_some());
+    for key in [
+        "node-start",
+        "node-folder",
+        "node-default",
+        "node-risk",
+        "node-prune",
+    ] {
+        assert!(rt.find(key).is_none());
+    }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn existing_node_can_change_protocol_and_return_to_offline_setup() {
+    let mut rt = setup_runtime((1280., 840.));
+    rt.state.onboarding.step = 1;
+    click(&mut rt, "onb-sync-custom");
+    assert_eq!(
+        rt.state.onboarding.form.backend_mode,
+        Some(BackendMode::Custom)
+    );
+    assert!(rt.state.onboarding.form.backend_host.text.is_empty());
+    click(&mut rt, "onb-protocol-bitcoinrpc");
+    let f = &mut rt.state.onboarding.form;
+    assert_eq!(f.backend_kind, BackendKind::BitcoinRpc);
+    assert!(f.backend_url.text.is_empty());
+    f.backend_url = TextEdit::new("http://127.0.0.1:8332");
+    f.core_ref = Some((f.backend_url.text.clone(), "local".into()));
+    click(&mut rt, "onb-protocol-esplora");
+    let f = &rt.state.onboarding.form;
+    assert_eq!(f.backend_kind, BackendKind::Esplora);
+    assert!(f.backend_url.text.is_empty() && f.core_ref.is_none());
+    click(&mut rt, "onb-protocol-electrum");
+    click(&mut rt, "onb-advanced");
+    assert!(rt.state.onboarding.advanced_connection);
+    click(&mut rt, "onb-back");
+    assert_eq!(rt.state.onboarding.step, 1);
+    assert_eq!(rt.state.onboarding.form.backend_mode, None);
+    click(&mut rt, "onb-sync-custom");
+    click(&mut rt, "onb-other");
+    click(&mut rt, "onb-sync-skip");
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn short_windows_keep_navigation_visible_and_named_in_both_languages() {
+    for lang in [Lang::En, Lang::De] {
+        let size = (900., 640.);
+        let mut rt = setup_runtime(size);
+        rt.state.prefs.lang = lang;
+        for step in 0..super::STEPS.len() {
+            rt.update(|a, _| {
+                a.onboarding.step = step;
+                if step == 1 {
+                    super::node::preview(a, "downloading");
+                }
+            });
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let elements = rt.elements();
+            for key in ["onb-back", "onb-continue"] {
+                let [x, y, w, h] = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .expect("wizard button")
+                    .rect;
+                assert!(
+                    x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= size.0 && y + h <= size.1,
+                    "{key} clipped on step {step}"
+                );
+            }
+            let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &elements);
+            assert!(findings.is_empty(), "step {step}: {findings:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn manual_rpc_handoff_uses_the_new_backend_even_beside_an_existing_node() {
+    let mut a = crate::app::tests::quiet_app();
+    rpc_overview(&mut a);
+    a.locked = false;
+    a.onboarding.node.setup_backend = Some("new-node".into());
+    let rows = a.reads.get_mut("ui.backends.settings.list").unwrap().data["backends"]
+        .as_array_mut()
+        .unwrap();
+    let mut new = rows[0].clone();
+    new["name"] = json!("new-node");
+    new["is_default"] = json!(false);
+    rows.push(new);
+    rows.push(json!({"name":"kassiber-core", "kind":"bitcoinrpc", "url":"http://127.0.0.1:38329", "chain":"bitcoin", "network":"main", "has_cookiefile":true}));
+    super::node::add_credentials(&mut a);
+    assert_eq!(a.settings.backend.initial.as_ref().unwrap().id, "new-node");
+}
+
+#[cfg(test)]
+#[test]
+fn manual_rpc_handoff_targets_only_the_unconfigured_default() {
+    let mut a = crate::app::tests::quiet_app();
+    rpc_overview(&mut a);
+    a.locked = false;
+    assert!(super::node::has_next_action(&a));
+    super::node::add_credentials(&mut a);
+    let form = &a.settings.backend;
+    assert!(a.shell.settings_open && form.open);
+    assert_eq!(form.initial.as_ref().unwrap().id, "home-node");
+    assert_eq!(form.auth, "basic");
+    assert!(form.auth_val.text.is_empty() && form.auth_val2.text.is_empty());
+    assert_eq!(form.test, "idle");
+    for (flag, value) in [
+        ("has_cookiefile", true),
+        ("has_username", true),
+        ("has_auth_header", true),
+        ("is_default", false),
+    ] {
+        rpc_overview(&mut a);
+        a.reads.get_mut("ui.backends.settings.list").unwrap().data["backends"][0][flag] =
+            json!(value);
+        assert!(!super::node::has_next_action(&a), "{flag}");
+    }
+}
+
+// A reproducible UI state walk. Use the real Rune layout, hit testing and
+// accessibility tree. No click in this walk can request an install or a probe.
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn randomized_setup_controls_and_interruptions() {
+    let mut seed = 0x5eed_c0de_u32;
+    let mut pick = |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % limit
+    };
+    let stages = [
+        "idle",
+        "tor",
+        "tor_download",
+        "tor_verifying",
+        "tor_connecting",
+        "tor_bridge",
+        "tor_timeout",
+        "starting",
+        "downloading",
+        "verifying",
+        "syncing",
+        "synced",
+        "stopping",
+        "stopped",
+        "drive",
+        "unsupported",
+        "download",
+        "offline",
+        "exited",
+        "storage",
+        "checking_tor",
+    ];
+    let sizes = [
+        (900., 640.),
+        (980., 700.),
+        (1024., 768.),
+        (1280., 840.),
+        (1440., 1000.),
+    ];
+    let mut rt = setup_runtime(sizes[0]);
+    let mut issues = std::collections::BTreeSet::new();
+    let mut clicks = 0;
+    for round in 0..96 {
+        let size = sizes[pick(sizes.len())];
+        let stage = stages[if round < stages.len() {
+            round
+        } else if round % 4 == 0 {
+            0
+        } else {
+            pick(stages.len())
+        }];
+        let lang = [Lang::En, Lang::De][pick(2)];
+        let gb = [0, 49, 50, 999, 1000, 4000][pick(6)];
+        let custom = pick(2) == 0 || stage == "drive";
+        let path = format!(
+            "/Volumes/{}/Kassiber Bitcoin Core",
+            "A".repeat([8, 128, 255][pick(3)])
+        );
+        rt.set_viewport(size, 1.);
+        rt.update(|a, _| {
+            a.prefs.lang = lang;
+            let ui = &mut a.onboarding;
+            ui.step = 1;
+            ui.node = Default::default();
+            ui.node.setup = true;
+            ui.node.next = a.clock + 3600.;
+            ui.node.pruned = pick(2) == 0;
+            ui.node.status = json!({"stage":stage,"background":pick(2)==0,"login_available":true,"available_gb":gb,"installed":pick(2)==0,
+                "pruned":if stage=="drive" || pick(2)==0 {Some(ui.node.pruned)}else{None},
+                "location_id":custom.then_some("test"),"data_dir":path,"percent":pick(101)});
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+        for f in crate::checks::a11y_findings(&rt.accessibility_json(), &elements) {
+            issues.insert(format!("{stage}: {f}"));
+        }
+        let visible = |key: &str| elements.iter().any(|e| e.key.as_deref() == Some(key));
+        assert!(visible("onb-back"));
+
+        assert_eq!(
+            [
+                "node-start",
+                "node-risk",
+                "onb-continue",
+                "node-check-drive"
+            ]
+            .iter()
+            .filter(|key| visible(key))
+            .count(),
+            1,
+            "{stage}"
+        );
+        for e in &elements {
+            let Some(key) = e.key.as_deref() else {
+                continue;
+            };
+            let [x, y, w, h] = e.rect;
+            if ![x, y, w, h].iter().all(|n| n.is_finite())
+                || (key.starts_with("node-") && (x < 0. || x + w > size.0 + 1.))
+            {
+                issues.insert(format!("{stage}: {key} out of bounds"));
+            }
+            if matches!(
+                key,
+                "onb-back" | "onb-continue" | "node-start" | "node-risk" | "node-check-drive"
+            ) && (y < 0. || y + h > size.1 + 1.)
+            {
+                issues.insert(format!("{stage}: {key} clipped"));
+            }
+        }
+        if matches!(stage, "drive" | "unsupported")
+            && ["node-start", "node-risk", "node-prune", "node-use-pruning"]
+                .iter()
+                .any(|key| visible(key))
+        {
+            issues.insert(format!("{stage}: unusable setup controls"));
+        }
+        if stage == "idle" && size.1 >= 840. {
+            for _ in 0..3 {
+                let key = [
+                    "node-tor-only",
+                    "node-tor-source",
+                    "node-prune",
+                    "node-use-pruning",
+                    "node-keep",
+                    "node-login",
+                ][pick(6)];
+                if !rt
+                    .find(key)
+                    .is_some_and(|(_, y)| y > 0. && y < size.1 - 100.)
+                {
+                    continue;
+                }
+                let n = &rt.state.onboarding.node;
+                let before = (
+                    n.direct,
+                    n.existing_tor,
+                    n.pruned,
+                    n.keep_running,
+                    n.sign_in,
+                );
+                click(&mut rt, key);
+                let n = &rt.state.onboarding.node;
+                let after = (
+                    n.direct,
+                    n.existing_tor,
+                    n.pruned,
+                    n.keep_running,
+                    n.sign_in,
+                );
+                let mut expected = before;
+                match key {
+                    "node-tor-only" => {
+                        expected.0 ^= true;
+                        expected.4 = false;
+                    }
+                    "node-tor-source" => {
+                        expected.1 ^= true;
+                        expected.4 = false;
+                    }
+                    "node-keep" => expected.3 ^= true,
+                    "node-login" => expected.4 ^= true,
+                    _ => expected.2 ^= true,
+                }
+                if after != expected {
+                    issues.insert(format!("{stage}: {key} did not toggle independently"));
+                }
+                clicks += 1;
+            }
+        }
+        click(&mut rt, "onb-back");
+        if rt.state.onboarding.step == 0 {
+            click(&mut rt, "onb-continue");
+            assert_eq!(
+                rt.state.onboarding.step, 1,
+                "round {round}: lost the node page"
+            );
+        }
+    }
+    assert!(clicks > 5);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn login_and_current_session_are_independent_and_back_does_not_stop_a_background_job() {
+    let mut rt = setup_runtime((1280., 1000.));
+    let ui = &mut rt.state.onboarding;
+    ui.step = 1;
+    ui.node.setup = true;
+    ui.node.status = json!({"stage":"idle","login_available":true,"available_gb":1500});
+    click(&mut rt, "node-keep");
+    assert!(rt.state.onboarding.node.keep_running && !rt.state.onboarding.node.sign_in);
+    click(&mut rt, "node-login");
+    assert!(rt.state.onboarding.node.sign_in && rt.state.onboarding.node.keep_running);
+    click(&mut rt, "node-tor-only");
+    assert!(!rt.state.onboarding.node.sign_in && rt.state.onboarding.node.keep_running);
+    assert!(rt.find("node-login").is_none());
+    rt.update(|a, _| {
+        super::node::preview(a, "syncing");
+        a.onboarding.node.status["background"] = json!(true);
+    });
+    click(&mut rt, "onb-back");
+    let ui = &rt.state.onboarding;
+    assert!(!ui.node.setup && ui.form.core_ref.is_none());
+    assert_eq!(ui.node.status["stage"], "syncing");
+    assert_eq!(ui.step, 1);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn reviewing_low_storage_is_local_and_changes_invalidate_the_warning() {
+    let mut rt = setup_runtime((900., 640.));
+    let ui = &mut rt.state.onboarding;
+    ui.step = 1;
+    ui.node.setup = true;
+    ui.node.status = json!({"stage":"idle","login_available":true,"available_gb":49});
+    click(&mut rt, "node-risk");
+    assert!(rt.state.onboarding.node.warned);
+    assert!(!super::node::in_progress(&rt.state.onboarding));
+    click(&mut rt, "node-tor-only");
+    assert!(rt.state.onboarding.node.direct && !rt.state.onboarding.node.warned);
+    assert!(!super::node::in_progress(&rt.state.onboarding));
+}

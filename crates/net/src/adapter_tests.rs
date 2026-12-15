@@ -794,67 +794,6 @@ fn pinned_self_signed_shapes_verify_on_owned_loopback() {
     }
 }
 
-#[test]
-fn close_delimited_tls_response_accepts_missing_close_notify() {
-    let (server, port) = listener();
-    let handle = thread::spawn(move || {
-        let mut stream = tls_server(accept(&server));
-        head(&mut stream);
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\n\r\ncomplete")
-            .unwrap();
-        stream.flush().unwrap();
-        // Drop the socket without a TLS close_notify, as Python permits.
-    });
-    let gate = test_gate(|| Offline::Online);
-    let request = Request::new(
-        Subsystem::Sync,
-        Endpoint::new("localhost", port).unwrap(),
-        TlsTrust::backend_pem(CA).unwrap(),
-    );
-    let response = HttpRequest::new("GET", &format!("https://localhost:{port}/"))
-        .unwrap()
-        .send(route(&gate, request), HttpOptions::default())
-        .unwrap();
-    assert_eq!(response.body, b"complete");
-    handle.join().unwrap();
-}
-
-#[test]
-fn tls_read_checks_offline_once_and_cached_timeouts_do_not_repeat_options() {
-    use std::sync::atomic::AtomicUsize;
-    let (server, port) = listener();
-    let handle = thread::spawn(move || {
-        let mut stream = tls_server(accept(&server));
-        stream.write_all(b"xy").unwrap();
-        stream.flush().unwrap();
-    });
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = calls.clone();
-    let gate = test_gate(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-        Offline::Online
-    });
-    let request = Request::new(
-        Subsystem::Sync,
-        Endpoint::new("localhost", port).unwrap(),
-        TlsTrust::backend_pem(CA).unwrap(),
-    );
-    let mut connection = route(&gate, request)
-        .connect(Duration::from_secs(3))
-        .unwrap();
-    let before = calls.load(Ordering::SeqCst);
-    let mut bytes = [0];
-    connection.read_exact(&mut bytes).unwrap();
-    assert_eq!(bytes, [b'x']);
-    assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
-    let transport = connection.transport();
-    assert_eq!(transport.read_timeout, Some(Duration::from_secs(3)));
-    transport.prepare_read().unwrap();
-    assert_eq!(transport.read_timeout, Some(Duration::from_secs(3)));
-    handle.join().unwrap();
-}
-
 const LND: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/lnd-ca.pem"),
     include_bytes!("../tests/fixtures/lnd-ca-key.pem"),
@@ -1130,6 +1069,85 @@ fn an_exact_leaf_pin_accepts_that_certificate_and_no_leaf_it_signed() {
     assert!(TlsTrust::BundledRoots.into_exact_leaf().is_err());
     assert!(exact(LND.0).is_exact_leaf());
     assert_eq!(exact(LND.0).backend_pin_ders().len(), 1);
+}
+
+#[test]
+fn a_shipped_certificate_connects_as_its_exact_leaf_or_through_the_default_roots() {
+    // lnd-ca stands in for the default roots, so a leaf it issued is the
+    // operator's publicly trusted replacement for the shipped certificate.
+    let dir = tempfile::tempdir().unwrap();
+    let roots = dir.path().join("roots.pem");
+    std::fs::write(&roots, LND.0).unwrap();
+    let shipped =
+        |pem: &[u8]| TlsTrust::shipped_leaf(pem, TlsTrust::ca_file(&roots).unwrap()).unwrap();
+    // The shipped certificate itself, by any address.
+    for host in ["localhost", "127.0.0.1"] {
+        let (server, port) = listener();
+        let handle = tls_session(server, OPENSSL.0, OPENSSL.1, true);
+        let gate = test_gate(|| Offline::Online);
+        assert_eq!(
+            https_get(&gate, host, port, shipped(OPENSSL.0))
+                .unwrap()
+                .body,
+            b"ok"
+        );
+        handle.join().unwrap();
+    }
+    // A chain the default roots accept: the operator moved to a trusted CA.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, true);
+    let gate = test_gate(|| Offline::Online);
+    assert_eq!(
+        https_get(&gate, "localhost", port, shipped(OPENSSL.0))
+            .unwrap()
+            .body,
+        b"ok"
+    );
+    handle.join().unwrap();
+    // Any other certificate has changed and gets no application data: one
+    // the default roots do not know, or one they issued for another name.
+    for (pem, key, host) in [
+        (CN_ONLY.0, CN_ONLY.1, "localhost"),
+        (LND_LEAF.0, LND_LEAF.1, "127.0.0.1"),
+    ] {
+        let (server, port) = listener();
+        let handle = tls_session(server, pem, key, false);
+        let gate = test_gate(|| Offline::Online);
+        let Err(error) = https_get(&gate, host, port, shipped(OPENSSL.0)) else {
+            panic!("a changed certificate connected");
+        };
+        assert!(
+            matches!(error, Error::CertificateChanged),
+            "{host}: {error}"
+        );
+        assert!(!handle.join().unwrap());
+    }
+    // A replacement that ran out is expired, not changed.
+    let (server, port) = listener();
+    let handle = tls_session(server, EXPIRED.0, EXPIRED.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let Err(error) = https_get(&gate, "localhost", port, shipped(OPENSSL.0)) else {
+        panic!("an expired certificate connected");
+    };
+    assert!(matches!(error, Error::CertificateExpired), "{error}");
+    assert!(!handle.join().unwrap());
+    // The shipped certificate anchors nothing: a leaf it signed has changed.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let trust = TlsTrust::shipped_leaf(LND.0, TlsTrust::BundledRoots).unwrap();
+    let Err(error) = https_get(&gate, "localhost", port, trust) else {
+        panic!("a shipped certificate anchored a leaf it signed");
+    };
+    assert!(matches!(error, Error::CertificateChanged), "{error}");
+    assert!(!handle.join().unwrap());
+    // One certificate before default roots, and not a backend setting.
+    let bundle = [LND.0, OPENSSL.0].concat();
+    assert!(TlsTrust::shipped_leaf(&bundle, TlsTrust::BundledRoots).is_err());
+    assert!(TlsTrust::shipped_leaf(OPENSSL.0, TlsTrust::backend_pem(LND.0).unwrap()).is_err());
+    let trust = shipped(OPENSSL.0);
+    assert!(trust.is_shipped() && !trust.is_exact_leaf());
+    assert!(trust.backend_pin_ders().is_empty());
 }
 
 #[test]

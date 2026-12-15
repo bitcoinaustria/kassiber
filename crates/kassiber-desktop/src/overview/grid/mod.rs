@@ -342,7 +342,7 @@ pub fn tile(
             h - frame::pad_top(tk) - frame::pad_bottom(tk),
             cx.layout_size("btc-activity").map(|m| m[1]),
         ));
-        return shell.child(crate::chart::view(app, cx, tk, s, layer));
+        return shell.child(crate::chart::view(app, cx, tk, s, tk.card, layer));
     }
     let x = super::holdings_model::Extras::parse(app.read("ui.overview.snapshot"));
     let body = match id {
@@ -568,7 +568,7 @@ fn cell(
         });
     }
     // The wiggle: a small turn about the centre, alternating; neighbours turn opposite ways.
-    let angle = if editing && drag.is_none() && !app.ov.reduced.get() {
+    let angle = if editing && drag.is_none() && !app.ov.reduced.get() && !crate::gpu::cpu_safe() {
         let a = 1.6 / (w.max(h) / 2.0);
         if i.is_multiple_of(2) == e.flip { a } else { -a }
     } else {
@@ -614,19 +614,21 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         MenuTarget::Widget(id) if app.ov.layout.contains(id) => widget_entries(app, tk, id),
         _ => page_entries(),
     };
+    // The trigger can be outside the accessibility tree while the grid
+    // refreshes. Give the open menu its own localized name as well.
+    let name = match target {
+        MenuTarget::Widget(id) if app.ov.layout.contains(id) => title(app, id),
+        _ => copy::grid_aria(),
+    };
     let (anchor, placement) = match (app.ov.menu_at, target) {
         (Some((x, y)), _) => {
             // The pointer's place anchors the menu and names it (the widget, or the grid).
-            let name = match target {
-                MenuTarget::Widget(id) if app.ov.layout.contains(id) => title(app, id),
-                _ => copy::grid_aria(),
-            };
             layer.push(
                 rune::el()
                     .key("ov-ctx")
                     .absolute(x, y)
                     .size(1.0, 1.0)
-                    .label(name),
+                    .label(name.clone()),
             );
             ("ov-ctx".to_owned(), Placement::BottomStart)
         }
@@ -652,6 +654,7 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         tk,
         layer,
         "ov-menu",
+        name,
         &anchor,
         tk.r(15.0),
         app.ov.menu_sub,

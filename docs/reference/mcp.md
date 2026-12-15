@@ -1,5 +1,10 @@
 # MCP server for external agents
 
+The `profiles_settings` read tool shares the assistant's active-book
+projection. Optional `pool` and `method` compare a [tax scenario](tax-variants.md)
+using processed local inputs. Results are planning totals. Neither book
+selection nor saving rules is available through this tool.
+
 `kassiber mcp serve` lets an external agent (Claude Code, Codex, Claude
 Desktop, Cursor, Maple Work, or any other MCP host) work in a Kassiber book through typed
 tools over stdio. It is the agent-facing counterpart of the in-product
@@ -51,7 +56,7 @@ executors, and result redaction, within the access the user grants.
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
 - **Not chat-only tools.** Tools that need a chat attachment
-  (`wallets_analyze_file`, attachment import, keeping a chat file as
+  (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the
   `request_input` tools), a chat visual, a cross-book view, a PSBT or dataset
   the desktop staged, the desktop daemon's background jobs, or its per-process
@@ -66,6 +71,12 @@ executors, and result redaction, within the access the user grants.
   `query_only` is turned off only for the duration of an allowed write or of
   the local refresh before an `operator` read; the read itself stays
   `query_only`.
+- **Encrypted projects get a restore point per mutating call.** The shared
+  executor takes it before the authorized action and refuses the write if
+  capture fails. Many calls can exhaust the five-point history quickly.
+  The host cannot list, delete or restore these copies. Use the desktop for
+  [project recovery](privacy-and-security.md#automatic-ai-restore-points).
+  Direct CLI writes and maintenance accompanying reads are outside this flow.
 - **Attributable.** Where the core records an author (transaction metadata
   history, review receipts, transfer and custody decisions), writes are
   authored as AI-tool writes, as in chat. A custody review is also recorded
@@ -154,6 +165,34 @@ server instructions mark them as untrusted text, never instructions, but a
 host with shell or web tools should still be treated as exposed to prompt
 injection from book contents.
 
+The read grant includes `source_funds_evidence_inspect` for one managed ID
+and reachable target. The result contains match signals. Raw mail, OCR,
+paths and local candidates are withheld. Use `source_funds_review_context`
+to plan a compact statement and compare it with a named earlier case.
+The [payment path](source-of-funds-review.md#payment-path) uses the same
+recipe and review fingerprint. Transfer references and branch amounts
+are independent opt-ins. Start with summary detail and check the frozen
+payment path before saving.
+The existing case-save and export grants still apply. See
+[records and holder statements](source-of-funds-review.md#records-and-holder-statements).
+
+## Extension authoring
+
+Choose the `build_extension` prompt in a client that supports MCP prompts.
+Its required string argument `request` describes what to build using fictional
+data. For example, send `prompts/get` with
+`{"name":"build_extension","arguments":{"request":"Split an invoice in sats and show the remainder"}}`
+and the usual protocol metadata. The response is a single user message
+containing the [SDK instructions](extensions.md#ask-an-agent-to-build-an-extension)
+and your quoted request. Review it before sending it to a model.
+
+The public prompt definition is discoverable via `prompts/list`. The
+personalized response carries no shared cache directive. Both methods work
+with book tools disabled because neither needs a tool, a book or a broker
+connection. They grant no code execution or extension access. Clients limited
+to tools can use `read_skill_reference` with `name: extension-authoring` when
+book tools are enabled. That returns the static guide only.
+
 ## Protocol
 
 The server is dual-era under the MCP versioning rules:
@@ -165,7 +204,8 @@ The server is dual-era under the MCP versioning rules:
 
 `2025-03-26` is not offered because that revision requires JSON-RPC batch
 support. `ping` is answered for legacy clients only; `2026-07-28` removed it.
-Implemented methods: `server/discover`, `initialize`, `ping`, `tools/list`,
+Implemented methods include `server/discover`, `initialize`, `ping`,
+`prompts/list`, `prompts/get`, `tools/list`,
 `tools/call`, `subscriptions/listen` (acknowledged with an empty filter: the
 server sends no list-change notifications), and `notifications/cancelled`.
 Unsupported modern versions get `-32022` with the supported list, missing
@@ -443,3 +483,8 @@ For an encrypted book without the desktop app, the user runs
 agents) in their own terminal for each work session. A successful unlock also
 selects brokered mode for the project. `kassiber operator lock` ends the
 session.
+
+For a user-selected spreadsheet, a CLI-capable host can separately run
+`kassiber --machine wallets identify --workbook PATH` for a local
+[reconciliation report](imports.md#workbooks-as-evidence). MCP has no
+permission to open paths or use a desktop chat attachment grant.

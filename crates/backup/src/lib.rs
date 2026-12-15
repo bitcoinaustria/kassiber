@@ -1,6 +1,7 @@
 //! The Python backup format: a SQLCipher hot copy and count-checked sidecars
 //! in a tar archive inside an age envelope. No provider or Python dispatch.
 pub mod archive;
+pub mod checkpoint;
 pub mod desktop;
 mod encryption;
 #[cfg(feature = "test-hooks")]
@@ -136,23 +137,11 @@ fn export_inner(
     // Backup paths are project-local even when bootstrap used --env-file.
     let env = paths.config_root.join("backends.env");
     let settings = &paths.settings_file;
-    for (source, name) in [
-        (&env, "config/backends.env"),
-        (settings, "config/settings.json"),
-    ] {
-        if workspace.is_none() && source.exists() {
-            archive::append_file(&mut tar, source, name)?;
-        }
-    }
-    let mut manifest = manifest(
-        paths,
-        created,
-        count,
-        workspace.is_none() && env.exists(),
-        workspace.is_none() && settings.exists(),
-        refs,
-        version,
-    )?;
+    let has_env =
+        workspace.is_none() && archive::append_optional(&mut tar, &env, "config/backends.env")?;
+    let has_settings = workspace.is_none()
+        && archive::append_optional(&mut tar, settings, "config/settings.json")?;
+    let mut manifest = manifest(paths, created, count, has_env, has_settings, refs, version)?;
     if workspace.is_some() {
         // Device-local paths and catalog details are not needed to restore.
         if let Value::Dict(fields) = &mut manifest {

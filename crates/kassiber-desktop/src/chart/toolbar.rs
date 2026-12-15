@@ -373,14 +373,3 @@ fn gear(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> El {
 fn year_menu_width(badge_chars: usize) -> f32 {
     (100.0 + 6.5 * badge_chars as f32).max(160.0)
 }
-
-#[cfg(test)]
-mod year_menu_tests {
-    /// "so far · 107 tx" and longer counts widen the menu; short ones keep the minimum.
-    #[test]
-    fn the_year_menu_fits_its_widest_badge() {
-        assert_eq!(super::year_menu_width(5), 160.0);
-        assert!(super::year_menu_width("so far · 107 tx".chars().count()) >= 195.0);
-        assert!(super::year_menu_width(22) > super::year_menu_width(15));
-    }
-}

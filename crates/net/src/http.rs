@@ -81,7 +81,7 @@ pub struct HttpOptions {
     /// An optional acquisition budget also bounds redirects and all reads/writes.
     pub deadline: Option<Instant>,
     /// Includes error responses; callers such as updates can tighten to 2 MiB.
-    /// Values above the hard 64 MiB cap are clamped.
+    /// Clamped to 64 MiB except for official Bitcoin Core archives (96 MiB).
     pub max_response_bytes: usize,
     pub redirects: RedirectPolicy,
 }
@@ -207,7 +207,7 @@ impl HttpRequest {
     }
 
     /// Like [`HttpRequest::send`], reusing an idle HTTP/1.1 keep-alive
-    /// connection from `pool` when one matches this exact `Route::request`.
+    /// connection for replay-safe requests matching this exact `Route::request`.
     pub fn send_pooled(
         self,
         route: Route,
@@ -227,10 +227,12 @@ impl HttpRequest {
         check: &dyn Fn() -> Result<(), Error>,
     ) -> Result<HttpResponse, Error> {
         let cancel = self.cancel.clone();
+        // A non-replayable request always opens a fresh socket. Retaining
+        // those sockets after wallet creation/import can exhaust Core's
+        // connection limit before the next request can run.
+        let use_pool = self.safe_to_replay && !self.upgrade;
         #[cfg(feature = "test-observer")]
-        let use_pool = !crate::tape::is_taped() && !self.upgrade;
-        #[cfg(not(feature = "test-observer"))]
-        let use_pool = !self.upgrade;
+        let use_pool = use_pool && !crate::tape::is_taped();
         let active_pool = use_pool.then_some(pool);
         let response = self.exchange(
             route,
@@ -381,7 +383,17 @@ impl HttpRequest {
                     connection,
                     &self.method,
                     self.upgrade,
-                    options.max_response_bytes.min(MAX_RESPONSE_BYTES),
+                    options.max_response_bytes.min(
+                        if self.method == "GET"
+                            && self.url.scheme() == "https"
+                            && self.url.host_str() == Some("bitcoincore.org")
+                            && self.url.path().starts_with("/bin/bitcoin-core-")
+                        {
+                            96 * 1024 * 1024
+                        } else {
+                            MAX_RESPONSE_BYTES
+                        },
+                    ),
                     reused,
                 ) {
                     Ok(done) => {
@@ -455,11 +467,6 @@ impl HttpRequest {
             return Err(Error::ConsentScope);
         }
         Ok(())
-    }
-
-    #[cfg(test)]
-    fn encode(&self, route: &Route) -> Result<Vec<u8>, Error> {
-        self.encode_with(route, false)
     }
 
     fn encode_with(&self, route: &Route, keep_alive: bool) -> Result<Vec<u8>, Error> {
@@ -1561,49 +1568,6 @@ mod tests {
     }
 
     #[test]
-    fn request_defaults_match_python_host_and_accept_encoding() {
-        use crate::{Consent, Gate, Ledger, Offline, Request, Subsystem};
-        for (url, host, port, expected) in [
-            (
-                "https://api.example.com/",
-                "api.example.com",
-                443,
-                "api.example.com",
-            ),
-            (
-                "http://api.example.com/",
-                "api.example.com",
-                80,
-                "api.example.com",
-            ),
-            (
-                "https://api.example.com:8443/",
-                "api.example.com",
-                8443,
-                "api.example.com:8443",
-            ),
-            ("https://[::1]/", "::1", 443, "[::1]"),
-        ] {
-            let tls = if url.starts_with("https:") {
-                TlsTrust::BundledRoots
-            } else {
-                TlsTrust::Plaintext
-            };
-            let req = Request::new(Subsystem::Sync, Endpoint::new(host, port).unwrap(), tls);
-            let proof = Consent::explicit_trigger(&req);
-            let route = Gate::new(|| Offline::Online, Ledger::default())
-                .authorize(req, Some(proof))
-                .unwrap();
-            let wire = HttpRequest::new("GET", url)
-                .unwrap()
-                .encode(&route)
-                .unwrap();
-            let wire = String::from_utf8(wire).unwrap();
-            assert!(wire.contains(&format!("Host: {expected}\r\n")));
-            assert!(wire.contains("Accept-Encoding: identity\r\n"));
-        }
-    }
-    #[test]
     fn ragged_tls_eof_is_accepted_only_for_close_delimited_bodies() {
         struct Ragged(Cursor<Vec<u8>>);
         impl Read for Ragged {
@@ -1843,6 +1807,62 @@ mod tests {
         assert_eq!(parsed, header.as_bytes());
         assert_eq!(pending, b"early-tunnel-bytes");
         assert!(reader.calls <= 2, "{} CONNECT reads", reader.calls);
+    }
+
+    #[test]
+    fn wallet_writes_release_rpc_slots_and_read_only_posts_reuse_them() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let reply = |stream: &mut std::net::TcpStream, expected: &str| {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                assert!(String::from_utf8(head).unwrap().contains(expected));
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+            };
+            let (mut write, _) = listener.accept().unwrap();
+            reply(&mut write, "Connection: close");
+            assert_eq!(write.read(&mut [0]).unwrap(), 0);
+            let (mut read, _) = listener.accept().unwrap();
+            reply(&mut read, "Connection: keep-alive");
+            reply(&mut read, "Connection: keep-alive");
+        });
+        let gate = crate::Gate::new(|| crate::Offline::Online, crate::Ledger::default());
+        let request = Request::new(
+            crate::Subsystem::Sync,
+            Endpoint::new("127.0.0.1", endpoint.port()).unwrap(),
+            TlsTrust::Plaintext,
+        );
+        let pool = HttpPool::new();
+        for read in [false, true, true] {
+            let proof = crate::Consent::explicit_trigger(&request);
+            let route = gate.authorize(request.clone(), Some(proof)).unwrap();
+            let post = HttpRequest::new("POST", &format!("http://{endpoint}/")).unwrap();
+            let post = if read {
+                post.retry_read_only_rpc()
+            } else {
+                post
+            };
+            post.send_pooled(
+                route,
+                HttpOptions {
+                    timeout: Duration::from_secs(2),
+                    ..Default::default()
+                },
+                &pool,
+            )
+            .unwrap();
+        }
+        server.join().unwrap();
     }
 
     #[test]

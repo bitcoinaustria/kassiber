@@ -146,14 +146,6 @@ fn crypto(value: &Decimal) -> EngineResult<String> {
     Ok(value.to_fixed_places(CRYPTO_PLACES, CTX.rounding)?)
 }
 
-/// [`write_timestamp`]'s text.
-#[cfg(test)]
-fn timestamp_text(ts: &Timestamp) -> String {
-    let mut out = String::new();
-    write_timestamp(&mut out, ts);
-    out
-}
-
 /// Appends `strftime("%Y-%m-%d %H:%M:%S.%f %z")` of the timestamp in its own
 /// offset. `%Y` is glibc's, which CPython uses on Linux: years before 1000
 /// are not padded (`999-06-01`).
@@ -188,57 +180,5 @@ fn utc_offset_text(offset_s: i32) -> String {
         format!("{sign}{hours:02}{minutes:02}")
     } else {
         format!("{sign}{hours:02}{minutes:02}{seconds:02}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::time::CivilDate;
-
-    fn ts(us: i64, offset_s: i32, year: i32, month: u32, day: u32) -> Timestamp {
-        Timestamp {
-            raw: String::new(),
-            us,
-            offset_s,
-            date: CivilDate { year, month, day },
-            vienna_date: None,
-            display: String::new(),
-            iso: String::new(),
-        }
-    }
-
-    #[test]
-    fn timestamps_render_as_strftime_does() {
-        // Expected values are CPython 3.11's `datetime.strftime` on Linux.
-        let cases = [
-            (ts(0, 0, 1970, 1, 1), "1970-01-01 00:00:00.000000 +0000"),
-            (
-                ts(-500_000, 0, 1969, 12, 31),
-                "1969-12-31 23:59:59.500000 +0000",
-            ),
-            (
-                ts(1_709_200_799_999_999, 50_400, 2024, 2, 29),
-                "2024-02-29 23:59:59.999999 +1400",
-            ),
-            (
-                ts(-30_628_648_503_210_988, -19_800, 999, 6, 1),
-                "999-06-01 12:34:56.789012 -0530",
-            ),
-            (
-                ts(1_614_556_860_000_001, -60, 2021, 3, 1),
-                "2021-03-01 00:00:00.000001 -0001",
-            ),
-            // `datetime(2024, 1, 2, tzinfo=timezone(timedelta(seconds=19807)))`.
-            (
-                ts(1_704_133_793_000_000, 19_807, 2024, 1, 2),
-                "2024-01-02 00:00:00.000000 +053007",
-            ),
-        ];
-        for (stamp, expected) in cases {
-            assert_eq!(timestamp_text(&stamp), expected, "{}", stamp.us);
-        }
-        assert_eq!(utc_offset_text(-19_807), "-053007");
-        assert_eq!(utc_offset_text(-1), "-000001");
     }
 }

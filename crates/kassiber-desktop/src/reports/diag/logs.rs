@@ -378,6 +378,7 @@ fn header(app: &App, records: &[&Record], filter: String, redaction: String) -> 
     logstore::Header {
         app_version: app_version(app),
         os: os_label().into(),
+        gpu: crate::gpu::summary(),
         generated_at: logstore::now_iso(),
         time_range: logstore::time_range(records),
         active_filter: filter,

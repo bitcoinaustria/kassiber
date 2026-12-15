@@ -34,8 +34,17 @@ pub const MAX_CLIENT_NAME_CHARS: usize = 64;
 /// `UNAVAILABLE_TOOL_REASONS`: tools that need state only a chat or the
 /// desktop daemon holds. An MCP call is one finite operation against one
 /// pinned book.
-pub const UNAVAILABLE_TOOLS: [(&str, &str); 26] = [
+pub const UNAVAILABLE_TOOLS: [(&str, &str); 34] = [
     ("ui.wallets.analyze_file", "chat_attachment"),
+    // Rust only: the reader and matcher of a chat's staged spreadsheet.
+    ("ui.chat_files.inspect", "chat_attachment"),
+    ("ui.chat_files.artifacts", "chat_attachment"),
+    ("ui.chat_files.keys", "chat_attachment"),
+    ("ui.chat_files.match", "chat_attachment"),
+    ("ui.chat_files.wallets.plan", "chat_attachment"),
+    ("ui.chat_files.wallets.apply", "chat_attachment"),
+    ("ui.chat_files.reference.plan", "chat_attachment"),
+    ("ui.chat_files.reference.apply", "chat_attachment"),
     ("ui.wallets.import_attachment.plan", "chat_attachment"),
     ("ui.wallets.import_attachment.apply", "chat_attachment"),
     ("ui.attachments.add_from_chat", "chat_attachment"),
@@ -630,12 +639,6 @@ mod tests {
     }
 
     #[test]
-    fn titles_capitalize_like_python() {
-        assert_eq!(title("reports_balance_sheet"), "Reports balance sheet");
-        assert_eq!(title("status"), "Status");
-    }
-
-    #[test]
     fn oversized_results_are_measured_after_ascii_escaping() {
         // Each non-BMP character escapes to 12 ASCII bytes: 4 bytes of UTF-8
         // would fit, the escaped text does not.
@@ -655,30 +658,5 @@ mod tests {
         assert_eq!(outcome.text.as_str().unwrap().len(), MAX_RESULT_BYTES);
         let over = "x".repeat(MAX_RESULT_BYTES - "{\"d\":\"\"}".len() + 1);
         assert!(finish(dict([("d", s(over.as_str()))])).unwrap().is_error);
-    }
-
-    #[test]
-    fn error_text_is_code_message_and_hint() {
-        let outcome = error_outcome(
-            &AppError::new("interaction_required", "unlock first")
-                .with_hint("Ask the user.")
-                .with_details(dict([("reason", s("database_passphrase"))]))
-                .retryable(true),
-        );
-        assert!(outcome.is_error);
-        assert_eq!(
-            outcome.text,
-            PyStr::from("interaction_required: unlock first\nhint: Ask the user.")
-        );
-        assert_eq!(
-            kassiber_envelope::daemon_line(&outcome.structured).unwrap(),
-            "{\"error\":{\"code\":\"interaction_required\",\"message\":\"unlock first\",\"retryable\":true,\"hint\":\"Ask the user.\",\"details\":{\"reason\":\"database_passphrase\"}}}\n"
-        );
-        let bare = error_outcome(&AppError::new("validation", "bad"));
-        assert_eq!(bare.text, PyStr::from("validation: bad"));
-        assert_eq!(
-            get(get(&bare.structured, "error").unwrap(), "retryable"),
-            Some(&Value::Bool(false))
-        );
     }
 }

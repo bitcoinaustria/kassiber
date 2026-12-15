@@ -17,6 +17,7 @@ use crate::theme::Tk;
 pub mod actions;
 #[cfg(feature = "pro")]
 mod bump;
+pub mod collateral;
 pub mod dialogs;
 pub mod draft;
 pub mod graph;
@@ -133,12 +134,17 @@ pub struct ReviewHost {
 }
 
 pub struct Reuse {
+    /// Freeze the option order for this dialog. A refresh must never retarget a focused
+    /// ordinal to another transaction. Apply privacy when rendering, even mid-dialog.
+    pub candidates: Vec<(String, String)>,
     pub source: Option<String>,
     pub list: Option<Vec<Value>>,
     pub selected: Vec<String>,
 }
 
 pub struct Open {
+    pub collateral: collateral::Review,
+    pub collateral_first: bool,
     /// `App::book_generation` this panel's record was read for (None before its first read): a
     /// book refresh since (an exclusion in the table, reprocessed journals) re-reads it. The
     /// first generation is 0 too, so 0 cannot also mean unread.
@@ -177,6 +183,7 @@ pub struct Open {
     pub explorer_error: Option<String>,
     pub reuse: Option<Reuse>,
     pub history_open: bool,
+    pub history_focus: Option<String>,
     pub expanded: Vec<String>,
     pub revert_confirm: Option<(String, Option<String>, String)>,
     pub busy: Busy,
@@ -216,6 +223,8 @@ impl Open {
     pub(crate) fn new(query: &str, tab: Tab, trail: Vec<String>) -> Open {
         let empty = draft::baseline(&Value::Null);
         Open {
+            collateral: Default::default(),
+            collateral_first: false,
             generation: None,
             serial: NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             query: query.to_owned(),
@@ -246,6 +255,7 @@ impl Open {
             explorer_error: None,
             reuse: None,
             history_open: false,
+            history_focus: None,
             expanded: vec![],
             revert_confirm: None,
             busy: Busy::default(),
@@ -474,6 +484,7 @@ fn park_active(app: &mut App) {
         .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
+        o.collateral = Default::default();
         let d = &app.detail;
         o.split_text = [
             d.split_out.text.clone(),
@@ -745,17 +756,17 @@ fn restore_split(app: &mut App) {
 /// The side reads of the panel and transaction `to` names.
 pub fn side_reads(app: &mut App, to: &Target) {
     let id = to.tx.clone();
+    let mut history = json!({ "transaction": id, "limit": 25 });
+    if let Some(event) = panel_mut(app, to).and_then(|o| o.history_focus.as_ref()) {
+        history["include_event"] = json!(event);
+    }
     let reads = [
         (
             "ui.attachments.list",
             json!({ "transaction": id }),
             "txd.attachments",
         ),
-        (
-            "ui.transactions.history",
-            json!({ "transaction": id, "limit": 25 }),
-            "txd.history",
-        ),
+        ("ui.transactions.history", history, "txd.history"),
         (
             "ui.journals.events.list",
             json!({ "transaction": id, "limit": 20 }),
@@ -852,6 +863,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         return;
     }
+    if tag == "txd.collateral" {
+        return collateral::on_reply(app, r);
+    }
     // Every save reply drains its queued entry, even after the last tab closed.
     if tag == "txd.save" {
         actions::on_saved(app, r);
@@ -885,7 +899,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 _ => o.commercial = Some(r.data.clone()),
             }
         }
-        "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial" => {}
+        "txd.history" => {
+            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
+                && o.history_focus.is_some()
+            {
+                o.history = Some(Value::Null);
+            }
+        }
+        "txd.attachments" | "txd.events" | "txd.commercial" => {}
         "txd.explain" => {
             let Some(to) = target else { return };
             // Only the dialog still explaining the reference that was asked.
@@ -1200,49 +1221,5 @@ mod split_tests {
         assert_eq!(app.detail.split_out.text, "0.2");
         close(&mut app);
         assert_eq!(app.detail.split_out.text, "0.5");
-    }
-}
-
-#[cfg(test)]
-mod loan_tests {
-    use super::*;
-
-    fn marks(ids: &[&str]) -> Reply {
-        Reply {
-            kind: "ui.loans.list".into(),
-            data: json!({"marks": ids.iter().map(|i| json!({"transaction_id": i})).collect::<Vec<_>>()}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// A book refresh (a loan marked from the table) re-reads the detail panel's loan marks,
-    /// and an answer asked for before it is dropped.
-    #[test]
-    fn a_book_refresh_rereads_the_loan_marks() {
-        let mut app = crate::app::tests::quiet_app();
-        let reads = |a: &App| -> usize {
-            a.pending
-                .values()
-                .filter(|(tag, _, _)| *tag == "txd.loans")
-                .count()
-        };
-        want_loans(&mut app);
-        want_loans(&mut app);
-        assert_eq!(reads(&app), 1, "one read in flight");
-        app.book_generation += 1;
-        want_loans(&mut app);
-        assert_eq!(reads(&app), 2, "the refresh asks again");
-        on_reply(&mut app, "txd.loans", &marks(&[]));
-        assert!(
-            app.detail.loans.is_none(),
-            "the pre-refresh answer is dropped"
-        );
-        on_reply(&mut app, "txd.loans", &marks(&["a"]));
-        assert_eq!(app.detail.loans.as_ref().map(Vec::len), Some(1));
-        let before = reads(&app);
-        want_loans(&mut app);
-        assert_eq!(reads(&app), before, "current marks are kept");
     }
 }

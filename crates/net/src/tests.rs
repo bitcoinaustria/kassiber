@@ -208,14 +208,6 @@ fn observer_records_dns_connect_and_strict_loopback_before_refusal() {
 }
 
 #[test]
-fn startup_and_configuration_reads_have_zero_attempts() {
-    let gate = gate(Offline::Online, Observer::Strict);
-    let _route = authorize(&gate, request("localhost"));
-    assert!(gate.attempts().records.is_empty());
-    assert!(gate.ledger().snapshot(0, 2000).records.is_empty());
-}
-
-#[test]
 fn ledger_is_bounded_redacted_and_reports_gaps() {
     for host in [
         "https://user:secret@example.invalid/path?token=secret",

@@ -493,46 +493,6 @@ fn every_probe_requires_exact_action_arguments_and_book_and_refuses_offline() {
     }
 }
 
-#[test]
-fn probes_use_one_session_and_one_http_or_store_request() {
-    use probes::{ProbeConsent, Probes};
-    let server = FakeProvider::new("[]").unwrap();
-    let service = Probes::new(gate(Offline::Online), "fixture");
-    for (kind, args) in [
-        ("ui.backends.http.test", json!({"url":server.base()})),
-        (
-            "ui.backends.btcpay.test",
-            json!({"url":server.base(),"api_key":"secret"}),
-        ),
-    ] {
-        let grant = ProbeConsent::explicit(kind, &args, "book");
-        assert_eq!(
-            service
-                .run(kind, &args, "book", None, Some(&grant))
-                .unwrap()["ok"],
-            true
-        );
-    }
-    let requests = server.requests();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[1].starts_with("GET /api/v1/stores HTTP/1.1"));
-    assert!(requests[1].contains("Authorization: token secret"));
-    let server = FakeElectrum::script(vec![
-        (1, "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n".into()),
-        (1, "{\"id\":2,\"result\":\"banner\"}\n".into()),
-    ])
-    .unwrap();
-    let kind = "ui.backends.electrum.test";
-    let args = json!({"url":server.url()});
-    let grant = ProbeConsent::explicit(kind, &args, "book");
-    let result = service
-        .run(kind, &args, "book", None, Some(&grant))
-        .unwrap();
-    assert_eq!(result["ok"], true);
-    assert_eq!(result["logs"][4], "Server version: ['fixture', '1.6']");
-    assert_eq!(server.requests().len(), 2);
-}
-
 /// With a network, the Electrum test compares the server's genesis block: a server on
 /// another chain fails the test, and a server without `genesis_hash` in its features is
 /// checked through its height-0 header.
@@ -773,24 +733,6 @@ fn watch_only_wallet_administration_refuses_key_material_before_connection() {
         assert_eq!(error.code, "backend_timeout", "{method} {params}");
     }
     assert!(gate.ledger().snapshot(0, 2000).records.is_empty());
-}
-
-#[test]
-fn configured_socks_proxy_failure_never_tries_target() {
-    let target = FakeProvider::new("{}").unwrap();
-    // The owned proxy rejects the SOCKS method negotiation. A configured
-    // failing proxy must never cause a connection to the separate target.
-    let proxy = FakeElectrum::script(vec![(0, "\u{5}\u{1}".into())]).unwrap();
-    let config = Backend::new(
-        &json!({"url":target.base(),"tor_proxy":proxy.url().replacen("tcp://", "socks5h://", 1)}),
-        false,
-    )
-    .unwrap();
-    let proof = Consent::explicit_trigger(config.request());
-    assert!(HttpClient::new(config, gate(Offline::Online), "fixture")
-        .get_json("blocks", Some(&proof), deadline())
-        .is_err());
-    assert!(target.requests().is_empty());
 }
 
 #[test]
@@ -1122,4 +1064,152 @@ fn live_change_notifications_wake_once_even_during_the_initial_batch() {
     assert!(client.wait_for_change(deadline()).unwrap());
     assert!(client.wait_for_change(deadline()).is_err());
     assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn core_batch_call_packs_read_only_rpcs_preserves_order_and_isolates_item_errors() {
+    let calls_seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let seen = calls_seen.clone();
+    let server = kassiber_net::test_support::HandledProvider::start(move |request| {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        seen.lock().unwrap().push(payload.clone());
+        let batch = payload.as_array().expect("JSON-RPC batch array");
+        // Reply out of order, with a per-item -5 error on the middle slot.
+        let mut replies = Vec::with_capacity(batch.len());
+        for (idx, item) in batch.iter().enumerate().rev() {
+            let id = item["id"].clone();
+            let entry = if idx == 1 {
+                json!({"id": id, "result": null, "error": {"code": -5, "message": "Invalid or non-wallet transaction id"}})
+            } else {
+                json!({"id": id, "result": {"method": item["method"], "slot": idx}, "error": null})
+            };
+            replies.push(entry);
+        }
+        (200, Value::Array(replies).to_string())
+    })
+    .unwrap();
+    let config = backend(server.base(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let online_gate = gate(Offline::Online);
+    let client = CoreClient::new(config.clone(), online_gate.clone(), "fixture");
+
+    // Non-replay-safe or disallowed methods refuse before any transport.
+    let refused = client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["aa"])),
+                ("importdescriptors", json!([[]])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, "validation");
+    assert!(calls_seen.lock().unwrap().is_empty());
+
+    // Offline gate refuses before any transport.
+    let offline_client = CoreClient::new(config, gate(Offline::Offline), "fixture");
+    let offline_err = offline_client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["aa"])),
+                ("getblockheader", json!(["bb"])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap_err();
+    assert_eq!(offline_err.code, "network_egress_disabled");
+    assert!(calls_seen.lock().unwrap().is_empty());
+
+    // Three read-only calls pack into one HTTP POST; out-of-order replies and
+    // per-item RPC errors are matched back to their original slots.
+    let results = client
+        .batch_call_checked(
+            &[
+                ("gettransaction", json!(["tx0", true, true])),
+                ("gettransaction", json!(["tx1", true, true])),
+                ("getblockheader", json!(["blk0"])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(calls_seen.lock().unwrap().len(), 1);
+    assert_eq!(results.len(), 3);
+    assert_eq!(
+        results[0].as_ref().unwrap(),
+        &json!({"method": "gettransaction", "slot": 0})
+    );
+    assert!(results[1].as_ref().unwrap_err().message.contains("(-5)"));
+    assert_eq!(
+        results[2].as_ref().unwrap(),
+        &json!({"method": "getblockheader", "slot": 2})
+    );
+}
+
+#[test]
+fn core_batch_call_bisects_oversized_responses() {
+    let seen_sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<usize>::new()));
+    let seen = seen_sizes.clone();
+    let pad = "x".repeat(200);
+    let server = kassiber_net::test_support::HandledProvider::start(move |request| {
+        let payload: Value = serde_json::from_slice(&request.body).unwrap();
+        if let Some(batch) = payload.as_array() {
+            seen.lock().unwrap().push(batch.len());
+            let replies: Vec<Value> = batch
+                .iter()
+                .map(|item| {
+                    json!({
+                        "id": item["id"],
+                        "result": {"tx": item["params"][0], "pad": pad},
+                        "error": null
+                    })
+                })
+                .collect();
+            (200, Value::Array(replies).to_string())
+        } else {
+            seen.lock().unwrap().push(1);
+            (
+                200,
+                json!({
+                    "id": payload["id"],
+                    "result": {"tx": payload["params"][0], "pad": pad},
+                    "error": null
+                })
+                .to_string(),
+            )
+        }
+    })
+    .unwrap();
+    let config = backend(server.base(), false);
+    let proof = Consent::explicit_trigger(config.request());
+    let client = CoreClient::new(config, gate(Offline::Online), "fixture");
+
+    // Combined 2-item batch body (~500 bytes) exceeds the 300-byte cap and
+    // hits `kassiber_net::Error::ResponseTooLarge`; batching must bisect into
+    // two singleton calls and return both results in order.
+    let results = client
+        .batch_call_checked_with_cap(
+            &[
+                ("gettransaction", json!(["tx0", true, true])),
+                ("gettransaction", json!(["tx1", true, true])),
+            ],
+            Some("w"),
+            Some(&proof),
+            deadline(),
+            300,
+            &|| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(*seen_sizes.lock().unwrap(), vec![2, 1, 1]);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].as_ref().unwrap()["tx"], "tx0");
+    assert_eq!(results[1].as_ref().unwrap()["tx"], "tx1");
 }

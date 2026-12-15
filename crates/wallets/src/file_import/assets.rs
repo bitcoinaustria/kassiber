@@ -317,6 +317,13 @@ fn not_crypto(code: &str, row: &str) -> AppError {
     .with_hint("Kassiber imports BTC and, in a wallet whose asset_scope is crypto, other crypto assets; check the row in the source.")
 }
 
+/// An explicitly crypto-classified observation may use this canonical ticker
+/// in a generic import draft. The destination wallet still checks its scope.
+pub fn accepts_crypto_ticker(code: &str) -> bool {
+    matches!(code, "BTC" | "LBTC")
+        || matches!(tax_platform::ticker(code), tax_platform::Ticker::Crypto)
+}
+
 /// Refuses a row of a format without its own asset tally (generic CSV/JSON,
 /// BTCPay) whose `asset` the wallet does not hold: Bitcoin and Liquid asset
 /// ids always pass, another crypto ticker only in the `crypto` scope (the

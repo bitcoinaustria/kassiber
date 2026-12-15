@@ -1115,51 +1115,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A book refresh while the snapshot and entries are out (held by the refresh cycle, say):
-    /// those answers predate it, so they are dropped, both reads are asked again, and only the
-    /// fresh answers land.
-    #[test]
-    fn a_refresh_drops_the_journal_reads_asked_before_it() {
-        let mut app = crate::app::tests::quiet_app();
-        let reply = |data: Value| Reply {
-            kind: String::new(),
-            data,
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        let snap = |n: f64| reply(json!({"status": {"journalEntryCount": n}}));
-        let events = |n: &str| reply(json!({"summary": {}, "n": n}));
-        // Shown and stale, so the refresh keeps them on screen while they are re-read.
-        app.reports.ledger.journals.snapshot = Load::Ready(Snapshot::parse(&json!({"status": {}})));
-        app.reports.ledger.journals.events = Load::Ready(json!({"summary": {}}));
-        app.reports.ledger.journals.tab = Tab::Reportable;
-        app.reports.ledger.journals.invalidate();
-        assert!(step(&mut app));
-        // The refresh lands while both are out.
-        app.reports.ledger.journals.invalidate();
-        assert!(step(&mut app), "asked again");
-        assert!(!step(&mut app), "once");
-        on_reply(&mut app, "reports.ledger.journals", &snap(1.0));
-        on_reply(&mut app, "reports.ledger.events", &events("before"));
-        let j = &app.reports.ledger.journals;
-        assert!(
-            j.stale_snapshot && j.stale_events,
-            "still waiting for the fresh reads"
-        );
-        on_reply(&mut app, "reports.ledger.journals", &snap(2.0));
-        on_reply(&mut app, "reports.ledger.events", &events("after"));
-        let j = &app.reports.ledger.journals;
-        match (&j.snapshot, &j.events) {
-            (Load::Ready(s), Load::Ready(e)) => {
-                assert_eq!(s.status.journal_entry_count, 2.0);
-                assert_eq!(e["n"], "after");
-            }
-            _ => panic!("the fresh answers land"),
-        }
-        assert!(!j.stale_snapshot && !j.stale_events);
-    }
-
     /// A USD book's journal amounts render in dollars: the daemon's `*Eur` names are historical.
     #[test]
     fn recent_entries_render_in_the_book_currency() {

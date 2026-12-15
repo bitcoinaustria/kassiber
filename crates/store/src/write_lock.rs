@@ -18,7 +18,8 @@ use rusqlite::{
 
 /// Changes nothing; requesting the writer lock is its only effect. No row
 /// matches, so no trigger fires, no page is dirtied and commit writes nothing.
-const RESERVE: &str = "UPDATE settings SET value = value WHERE 0";
+/// MCP pins the active scope by shadowing settings with a temporary table.
+const RESERVE: &str = "UPDATE main.settings SET value = value WHERE 0";
 
 /// The reservation statement, prepared while no transaction of ours is open,
 /// or `None` when this connection needs none: it already holds the writer,
@@ -66,15 +67,18 @@ pub struct WriteLock<'c> {
     conn: &'c Connection,
     name: &'static str,
     open: bool,
+    outermost: bool,
 }
 
 impl<'c> WriteLock<'c> {
     pub fn begin(conn: &'c Connection, name: &'static str) -> rusqlite::Result<Self> {
+        let outermost = conn.is_autocommit();
         begin_write_savepoint(conn, name)?;
         Ok(Self {
             conn,
             name,
             open: true,
+            outermost,
         })
     }
 
@@ -84,13 +88,25 @@ impl<'c> WriteLock<'c> {
 
     /// Releases the savepoint: commits when it is the outermost transaction.
     pub fn commit(mut self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(&format!("RELEASE {}", self.name))?;
         self.open = false;
-        self.conn.execute_batch(&format!("RELEASE {}", self.name))
+        Ok(())
     }
 
     pub fn rollback(mut self) -> rusqlite::Result<()> {
+        self.undo()?;
         self.open = false;
-        self.conn.execute_batch(&rollback(self.name))
+        Ok(())
+    }
+
+    fn undo(&self) -> rusqlite::Result<()> {
+        // RELEASE can still need an exclusive lock after ROLLBACK TO.
+        // Only end the transaction if we opened it.
+        if self.outermost {
+            self.conn.execute_batch("ROLLBACK")
+        } else {
+            self.conn.execute_batch(&rollback(self.name))
+        }
     }
 }
 
@@ -105,7 +121,7 @@ impl std::ops::Deref for WriteLock<'_> {
 impl Drop for WriteLock<'_> {
     fn drop(&mut self) {
         if self.open {
-            let _ = self.conn.execute_batch(&rollback(self.name));
+            let _ = self.undo();
         }
     }
 }
@@ -160,6 +176,7 @@ mod tests {
     use super::*;
     use crate::{Book, OpenOptions};
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -197,6 +214,48 @@ mod tests {
         holder
     }
 
+    /// Busy-handler calls on the connection under test in
+    /// `write_openers_wait_for_a_held_writer_and_deferred_ones_fail_at_once`
+    /// (the only test that installs `count_wait`).
+    static WAITS: AtomicUsize = AtomicUsize::new(0);
+
+    fn count_wait(_: i32) -> bool {
+        WAITS.fetch_add(1, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(1));
+        true
+    }
+
+    /// Another connection takes the writer and keeps it until `release`
+    /// says so or, with `release` unset, until the connection under test has
+    /// waited for it (its busy handler ran). A bounded fallback keeps a
+    /// regression from hanging the test binary.
+    fn hold_writer_until(
+        root: &Path,
+        passphrase: Option<&str>,
+        release: Option<mpsc::Receiver<()>>,
+    ) -> thread::JoinHandle<()> {
+        let (root, passphrase) = (root.to_owned(), passphrase.map(str::to_owned));
+        let (held, wait) = mpsc::channel();
+        WAITS.store(0, Ordering::SeqCst);
+        let holder = thread::spawn(move || {
+            let other = open(&root, passphrase.as_deref());
+            other.connection().execute_batch("BEGIN IMMEDIATE").unwrap();
+            held.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            match release {
+                Some(release) => drop(release.recv_timeout(Duration::from_secs(30))),
+                None => {
+                    while WAITS.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                }
+            }
+            other.connection().execute_batch("COMMIT").unwrap();
+        });
+        wait.recv().unwrap();
+        holder
+    }
+
     fn probe(conn: &Connection) -> Option<String> {
         conn.query_row("SELECT value FROM settings WHERE key='probe'", [], |r| {
             r.get(0)
@@ -223,25 +282,30 @@ mod tests {
             let mut book = book(&root, passphrase);
             let conn = book.connection();
 
-            // The race: a deferred savepoint that reads first is refused at once.
-            let holder = hold_writer(&root, passphrase);
+            // Count busy-handler calls instead of timing: a waiting opener
+            // runs the handler, a refused upgrade never does.
+            conn.busy_handler(Some(count_wait)).unwrap();
+
+            // The race: a deferred savepoint that reads first is refused at
+            // once, without waiting for the writer.
+            let (release, released) = mpsc::channel();
+            let holder = hold_writer_until(&root, passphrase, Some(released));
             conn.execute_batch("SAVEPOINT bare").unwrap();
             conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();
-            let started = Instant::now();
             let error = conn
                 .execute("INSERT INTO settings(key,value) VALUES('probe','bare')", [])
                 .unwrap_err();
             assert!(busy(&error), "{error}");
-            assert!(started.elapsed() < HOLD / 2);
+            assert_eq!(WAITS.load(Ordering::SeqCst), 0);
             conn.execute_batch("ROLLBACK TO bare; RELEASE bare")
                 .unwrap();
+            release.send(()).unwrap();
             holder.join().unwrap();
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             begin_write_savepoint(conn, "reserved").unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             conn.query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();
             conn.execute(
@@ -257,10 +321,9 @@ mod tests {
                 Some("savepoint")
             );
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             let tx = write_transaction(conn).unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             tx.execute(
                 "UPDATE settings SET value='transaction' WHERE key='probe'",
                 [],
@@ -273,10 +336,9 @@ mod tests {
                 Some("transaction")
             );
 
-            let holder = hold_writer(&root, passphrase);
-            let started = Instant::now();
+            let holder = hold_writer_until(&root, passphrase, None);
             let savepoint = write_savepoint(book.connection_mut()).unwrap();
-            assert!(started.elapsed() >= HOLD / 2);
+            assert!(WAITS.load(Ordering::SeqCst) > 0);
             savepoint
                 .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get::<_, i64>(0))
                 .unwrap();
@@ -290,6 +352,28 @@ mod tests {
                 Some("rusqlite")
             );
         }
+    }
+
+    #[test]
+    fn busy_commit_discards_pending_writes_before_retry() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("busy.db");
+        let writer = Connection::open(&path).unwrap();
+        writer.busy_timeout(Duration::ZERO).unwrap();
+        writer
+            .execute_batch("PRAGMA journal_mode=DELETE; CREATE TABLE settings(key,value)")
+            .unwrap();
+        let reader = Connection::open(path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT * FROM settings")
+            .unwrap();
+        let batch = WriteLock::begin(&writer, "batch").unwrap();
+        batch
+            .execute_batch("INSERT INTO settings VALUES ('probe','pending')")
+            .unwrap();
+        assert!(busy(&batch.commit().unwrap_err()));
+        assert!(writer.is_autocommit());
+        assert_eq!(probe(&writer), None);
     }
 
     #[test]
@@ -308,6 +392,22 @@ mod tests {
         ));
         assert!(book.connection().is_autocommit());
         holder.join().unwrap();
+    }
+
+    #[test]
+    fn mcp_pin_still_reserves_the_main_book() {
+        let scratch = tempfile::tempdir().unwrap();
+        let pass = Some("synthetic key");
+        let pinned = book(scratch.path(), pass);
+        let cli = open(scratch.path(), pass);
+        let other = cli.connection();
+        other.busy_timeout(Duration::ZERO).unwrap();
+        crate::pinned::pin_write_scope(pinned.connection(), Some(("w", "p"))).unwrap();
+        let guard = WriteLock::begin(pinned.connection(), "ai_restore_point").unwrap();
+        let write = || other.execute("INSERT INTO settings(key,value) VALUES('probe','1')", []);
+        assert!(busy(&write().unwrap_err()));
+        drop(guard);
+        assert_eq!(write().unwrap(), 1);
     }
 
     #[test]

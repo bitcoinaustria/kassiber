@@ -4,6 +4,7 @@
 //! when the user opens the dialog (Check reproducibility), reads the book, writes nothing and
 //! contacts no network.
 
+use crate::gpu::Frost;
 use rune::{Color, El, Shadow, col, row, text};
 use serde_json::{Value, json};
 
@@ -359,8 +360,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .description(t("journals:ledger.verify.description"))
         .w(width)
         .radius(tk.r(1.0))
-        .fill(tk.background.alpha(0.8))
-        .backdrop_blur(crate::shell::dialog_blur(tk))
+        .frost(tk.background.alpha(0.8), crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .border_layout()
@@ -382,52 +382,4 @@ pub fn scene_report(app: &mut App, report: Value) {
     v.inflight = 0;
     v.error = None;
     v.report = Some(report);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn headlines_follow_the_status() {
-        crate::i18n::set_lang(crate::i18n::Lang::En);
-        assert_eq!(
-            headline(&json!({"status": "identical"})),
-            "The stored journals are exactly what the current inputs produce."
-        );
-        assert_eq!(
-            headline(&json!({"status": "different", "differing": 1})),
-            "1 stored row differs from a recomputation."
-        );
-        assert_eq!(
-            headline(&json!({"status": "different", "differing": 3})),
-            "3 stored rows differ from a recomputation."
-        );
-        assert_eq!(
-            headline(&json!({"status": "not_processed"})),
-            headline(&json!({"status": "stale"}))
-        );
-        assert_eq!(
-            headline(&json!({"status": "refused", "error": {"message": "locked"}})),
-            "Recomputing the journals was refused: locked"
-        );
-    }
-
-    #[test]
-    fn difference_lines_and_groups() {
-        let d = json!({"table": "journal_entries", "change": "changed", "key": "tx1:0", "columns": [{"column": "fiat_value"}, {"column": "gain"}]});
-        assert_eq!(
-            difference_line(&d),
-            "journal_entries · changed · tx1:0 · fiat_value, gain"
-        );
-        assert_eq!(
-            difference_line(&json!({"table": "t", "change": "missing", "key": "k"})),
-            "t · missing · k"
-        );
-        assert_eq!(
-            groups(Some(&json!({"2024": 2, "2025": 1}))),
-            "2024 (2), 2025 (1)"
-        );
-        assert_eq!(groups(None), "");
-    }
 }

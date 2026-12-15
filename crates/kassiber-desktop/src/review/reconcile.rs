@@ -797,8 +797,8 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
             .build(&k)
             .key("rc-input"),
     )
-    .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }))
-    .blur(if hidden { 3.5 } else { 0.0 });
+    .min_h(tk.r(if side_by_side { 18.0 } else { 10.0 }));
+    let area = crate::ui::private_editor(tk, area, &rc.input, hidden);
     let mut sec = surface(tk)
         .key("rc-input-section")
         .role("region")

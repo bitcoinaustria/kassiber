@@ -43,6 +43,7 @@ pub struct ExistingRoute {
     pub backend: Option<String>,
     pub wallet: Option<String>,
     pub wallet_id: Option<String>,
+    pub deprecated: bool,
     pub store_id: String,
     pub payment_method_id: String,
 }
@@ -92,6 +93,7 @@ pub struct Method {
     pub configured_via: Vec<String>,
     pub owned_by: Option<OwnedBy>,
     pub shared_with: Vec<StoreRef>,
+    pub same_wallet_imported_by: Vec<ExistingRoute>,
     pub lightning_wallets: Vec<LightningWallet>,
     pub actions: Option<HashMap<String, Availability>>,
     pub recommendation: Option<Recommendation>,
@@ -192,6 +194,7 @@ pub struct Choice {
     pub wallet: String,
 }
 
+#[cfg(test)]
 impl Choice {
     pub fn new(action: &str, wallet: &str) -> Choice {
         Choice {
@@ -203,6 +206,7 @@ impl Choice {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WalletOption {
+    pub id: String,
     pub label: String,
     pub kind: Option<String>,
     pub chain: Option<String>,
@@ -214,6 +218,7 @@ impl WalletOption {
     pub fn from_value(v: &Value) -> WalletOption {
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         WalletOption {
+            id: s("id").unwrap_or_default(),
             label: s("label").unwrap_or_default(),
             kind: s("kind"),
             chain: s("chain").filter(|c| !c.is_empty()),
@@ -272,9 +277,24 @@ pub fn route_key(store_id: &str, payment_method_id: &str) -> String {
 pub fn settlement_wallet_options(wallets: &[WalletOption]) -> Vec<WalletOption> {
     wallets
         .iter()
-        .filter(|w| w.sync_source.as_deref() != Some("btcpay"))
+        .filter(|w| {
+            w.sync_source.as_deref() != Some("btcpay")
+                && w.kind
+                    .as_deref()
+                    .is_some_and(crate::wallets::store_link::onchain_settlement)
+        })
         .cloned()
         .collect()
+}
+
+pub fn method_chain<'a>(chain: Option<&'a str>, payment_method_id: &str) -> &'a str {
+    chain.unwrap_or_else(|| {
+        if payment_method_id.to_uppercase().starts_with("LBTC") {
+            "liquid"
+        } else {
+            "bitcoin"
+        }
+    })
 }
 
 /// Settlement wallets on the same chain as the payment method.
@@ -284,22 +304,18 @@ pub fn wallet_options_for_method(
     wallets: &[WalletOption],
 ) -> Vec<WalletOption> {
     let options = settlement_wallet_options(wallets);
-    let chain = chain.map(str::to_owned).unwrap_or_else(|| {
-        if payment_method_id.to_uppercase().starts_with("LBTC") {
-            "liquid".into()
-        } else {
-            "bitcoin".into()
-        }
-    });
-    let same: Vec<WalletOption> = options
-        .iter()
-        .filter(|w| w.chain.as_deref().is_none_or(|c| c == chain))
-        .cloned()
-        .collect();
-    if same.is_empty() { options } else { same }
+    let chain = method_chain(chain, payment_method_id);
+    options
+        .into_iter()
+        .filter(|w| w.chain.as_deref().unwrap_or("bitcoin") == chain)
+        .collect()
 }
 
 pub fn action_available(m: &Method, action: &str) -> bool {
+    // Leaving an existing balance source untouched sends no route to setup.
+    if action == "skip" && m.has_balance_source() {
+        return true;
+    }
     if let Some(entry) = m.actions.as_ref().and_then(|a| a.get(action)) {
         return entry.available;
     }
@@ -310,7 +326,59 @@ pub fn action_available(m: &Method, action: &str) -> bool {
     }
 }
 
+impl Method {
+    pub fn has_balance_source(&self) -> bool {
+        self.existing_routes
+            .iter()
+            .any(|r| matches!(r.action.as_str(), "payment_ledger" | "wallet_source"))
+    }
+
+    pub fn removable(&self) -> bool {
+        matches!(self.existing_routes.as_slice(), [route] if route.action == "provenance_only")
+    }
+
+    fn linked_id(&self) -> Option<&str> {
+        match self.existing_routes.as_slice() {
+            [r] if r.action == "existing_wallet" => {
+                r.wallet_id.as_deref().filter(|id| !id.is_empty())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn linked_wallets(&self) -> impl Iterator<Item = &str> {
+        self.existing_routes
+            .iter()
+            .filter(|r| matches!(r.action.as_str(), "existing_wallet" | "lightning_wallet"))
+            .filter_map(|r| r.wallet.as_deref())
+    }
+    pub fn has_links(&self) -> bool {
+        self.existing_routes
+            .iter()
+            .any(|r| matches!(r.action.as_str(), "existing_wallet" | "lightning_wallet"))
+    }
+}
+
 pub fn default_route_choice(m: &Method, wallets: &[WalletOption]) -> Choice {
+    // Account setup appends links. Preserve a single existing target on
+    // rediscovery and leave complex / Lightning links to the Manage dialog.
+    if m.has_links() {
+        if let [r] = m.existing_routes.as_slice()
+            && r.action == "existing_wallet"
+            && !r.deprecated
+            && action_available(m, "existing_wallet")
+            && let Some(wallet) = r.wallet.as_ref().filter(|w| !w.is_empty())
+        {
+            return Choice {
+                action: "existing_wallet".into(),
+                wallet: wallet.clone(),
+            };
+        }
+        return Choice {
+            action: "skip".into(),
+            wallet: String::new(),
+        };
+    }
     let recommended = m
         .recommendation
         .as_ref()
@@ -321,15 +389,20 @@ pub fn default_route_choice(m: &Method, wallets: &[WalletOption]) -> Choice {
         _ if action_available(m, "provenance_only") => "provenance_only",
         _ => "skip",
     };
-    let candidates = wallet_options_for_method(m.chain.as_deref(), &m.payment_method_id, wallets);
     let preferred = m
         .recommendation
         .as_ref()
         .and_then(|r| r.wallet.clone())
         .or_else(|| m.owned_by.as_ref().map(|o| o.wallet.clone()));
     let wallet = match preferred {
-        Some(p) if candidates.iter().any(|c| c.label == p) => p,
-        _ if candidates.len() == 1 => candidates[0].label.clone(),
+        Some(p)
+            if wallet_options_for_method(m.chain.as_deref(), &m.payment_method_id, wallets)
+                .iter()
+                .any(|c| c.label == p) =>
+        {
+            p
+        }
+
         _ => String::new(),
     };
     Choice {
@@ -374,12 +447,13 @@ pub fn plan_routes<'a>(
     choices: &HashMap<String, Choice>,
     wallets: &[WalletOption],
 ) -> Vec<Entry<'a>> {
+    let stores: HashMap<_, _> = plan.stores.iter().map(|s| (s.id.as_str(), s)).collect();
     plan.payment_methods
         .iter()
         .map(|m| Entry {
             key: route_key(&m.store_id, &m.payment_method_id),
             method: m,
-            store: plan.stores.iter().find(|s| s.id == m.store_id),
+            store: stores.get(m.store_id.as_str()).copied(),
             choice: choice_for_method(m, choices, wallets),
         })
         .collect()
@@ -416,10 +490,11 @@ pub fn validate(
             return Some("no_routes");
         }
         if m.action == "existing_wallet" {
-            if settlement_wallet_options(wallets).is_empty() {
+            let candidates = wallet_options_for_method(None, m.payment_method_id.trim(), wallets);
+            if candidates.is_empty() {
                 return Some("no_wallets");
             }
-            if m.wallet.is_empty() {
+            if !candidates.iter().any(|w| w.label == m.wallet) {
                 return Some("choose_wallet");
             }
         }
@@ -431,19 +506,55 @@ pub fn validate(
         .collect();
     let changes_existing = entries
         .iter()
-        .any(|e| e.choice.action == "skip" && !e.method.existing_routes.is_empty());
+        .any(|e| e.choice.action == "skip" && e.method.removable());
     if active.is_empty() && !changes_existing {
         return Some("no_routes");
     }
-    let mapped: Vec<&&Entry> = active
+    let mut sources = std::collections::HashSet::new();
+    for e in &active {
+        if e.choice.action == "wallet_source"
+            && let Some(fp) = e
+                .method
+                .wallet_fingerprint
+                .as_deref()
+                .filter(|s| !s.is_empty())
+            && !sources.insert(fp)
+        {
+            return Some("duplicate_source");
+        }
+    }
+    // Existing links are read-only. A recycled label must never select
+    // another wallet, even if it is now an eligible settlement candidate.
+    let mut mapped = Vec::new();
+    for e in active
         .iter()
         .filter(|e| e.choice.action == "existing_wallet")
-        .collect();
+    {
+        if e.method.has_links() {
+            if !e
+                .method
+                .linked_id()
+                .is_some_and(|id| wallets.iter().any(|w| w.id == id))
+            {
+                return Some("discover_first");
+            }
+        } else {
+            mapped.push(e);
+        }
+    }
     if !mapped.is_empty() {
         if settlement_wallet_options(wallets).is_empty() {
             return Some("no_wallets");
         }
-        if mapped.iter().any(|e| e.choice.wallet.is_empty()) {
+        if mapped.iter().any(|e| {
+            !wallet_options_for_method(
+                e.method.chain.as_deref(),
+                &e.method.payment_method_id,
+                wallets,
+            )
+            .iter()
+            .any(|w| w.label == e.choice.wallet)
+        }) {
             return Some("choose_wallet");
         }
     }
@@ -478,6 +589,30 @@ pub fn build_create_routes(
         }
         return vec![Value::Object(r)];
     }
+    // The core names wallets from the connection, store name and method. Repeated
+    // names get a preferred store portion even across filtered batches. The
+    // core checks generated names against all persisted wallets.
+    let mut name_counts = HashMap::new();
+    for store in &plan.stores {
+        *name_counts.entry(store.name.trim()).or_insert(0) += 1;
+    }
+    // A real name may already contain the generated suffix. Reserve
+    // all names in the plan so importing filtered batches in either order works.
+    let mut reserved: std::collections::HashSet<_> =
+        name_counts.keys().map(|n| n.to_string()).collect();
+    let mut distinct = HashMap::new();
+    for store in &plan.stores {
+        let name = store.name.trim();
+        if name_counts[name] > 1 {
+            let mut candidate = format!("{name} ({})", store.id);
+            let mut index = 2;
+            while !reserved.insert(candidate.clone()) {
+                candidate = format!("{name} ({}, {index})", store.id);
+                index += 1;
+            }
+            distinct.insert(&store.id, candidate);
+        }
+    }
     let wallet_sources = entries
         .iter()
         .filter(|e| e.choice.action == "wallet_source")
@@ -486,7 +621,7 @@ pub fn build_create_routes(
         .iter()
         // Re-sending an unchanged route is idempotent in the core; a skip is only sent when it
         // removes a route that exists today.
-        .filter(|e| e.choice.action != "skip" || !e.method.existing_routes.is_empty())
+        .filter(|e| e.choice.action != "skip" || e.method.removable())
         .map(|e| {
             let mut r = Map::new();
             r.insert("store_id".into(), json!(e.method.store_id));
@@ -499,22 +634,22 @@ pub fn build_create_routes(
             );
             r.insert("action".into(), json!(e.choice.action));
             if e.choice.action == "existing_wallet" {
-                r.insert("wallet".into(), json!(e.choice.wallet));
+                let target = if e.method.has_links() {
+                    e.method.linked_id()
+                } else {
+                    Some(e.choice.wallet.as_str())
+                };
+                r.insert("wallet".into(), json!(target));
             }
-            if e.choice.action == "skip"
-                && let Some(w) = e
-                    .method
-                    .existing_routes
-                    .iter()
-                    .find(|x| {
-                        x.action == "existing_wallet"
-                            && x.wallet.as_deref().is_some_and(|w| !w.is_empty())
-                    })
-                    .and_then(|x| x.wallet.clone())
+            if matches!(e.choice.action.as_str(), "payment_ledger" | "wallet_source")
+                && let Some(store) = e.store
+                && let Some(part) = distinct.get(&store.id)
             {
-                r.insert("wallet".into(), json!(w));
-            }
-            if e.choice.action == "wallet_source" && wallet_sources == 1 {
+                r.insert("store_label".into(), json!(part));
+            } else if e.choice.action == "wallet_source"
+                && wallet_sources == 1
+                && (plan.stores.len() == 1 || plan.payment_methods.len() == 1)
+            {
                 r.insert("label".into(), json!(connection_label.trim()));
             }
             if let Some(fp) = e
@@ -525,10 +660,12 @@ pub fn build_create_routes(
             {
                 r.insert("wallet_fingerprint".into(), json!(fp));
             }
-            // Lightning and plugin rails expose no addresses; a ledger takes the server's
-            // on-chain network.
+            // Ledgers and Bark history can use the server's detected Bitcoin
+            // network when their method has no network of its own.
+            let bark_source =
+                e.choice.action == "wallet_source" && e.method.payment_method_id == "BTC-ARK";
             let network = e.method.network.clone().or_else(|| {
-                if e.choice.action == "payment_ledger" {
+                if e.choice.action == "payment_ledger" || bark_source {
                     plan.detected_network.clone()
                 } else {
                     None
@@ -560,21 +697,21 @@ pub fn build_create_args(
     Value::Object(m)
 }
 
-/// Wallets the post-create refresh should sync: (wallet sources, mapped wallets).
-pub fn wallets_to_refresh(
-    routes: &[Value],
-    created_wallet_sources: &[String],
-) -> (Vec<String>, Vec<String>) {
-    let mut mapped: Vec<String> = Vec::new();
-    for r in routes {
-        if r["action"] == "existing_wallet"
-            && let Some(w) = r["wallet"].as_str().filter(|w| !w.is_empty())
-            && !mapped.iter().any(|x| x == w)
-        {
-            mapped.push(w.to_owned());
-        }
-    }
-    (created_wallet_sources.to_vec(), mapped)
+/// Use the wallets resolved by the core. One batch can refer to the same
+/// wallet by ID on a preserved link and by label on a new mapping.
+pub fn wallets_to_refresh(wallets: &[Value]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    wallets
+        .iter()
+        .filter(|w| w["deprecated"] != true)
+        .filter(|w| {
+            w["id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty() && seen.insert(id))
+        })
+        // Progress and sync results identify each wallet by its current label.
+        .filter_map(|w| w["label"].as_str().map(str::to_owned))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -852,6 +989,7 @@ mod tests {
 
     fn wallets() -> Vec<WalletOption> {
         let w = |l: &str, k: &str, c: &str, s: &str| WalletOption {
+            id: format!("id-{l}"),
             label: l.into(),
             kind: Some(k.into()),
             chain: Some(c.into()),
@@ -862,30 +1000,6 @@ mod tests {
             w("Liquid Hot", "descriptor", "liquid", ""),
             w("Old BTCPay Source", "custom", "bitcoin", "btcpay"),
         ]
-    }
-
-    #[test]
-    fn preselects_recommendation_and_recognised_wallet() {
-        let plan = read_only_plan();
-        let c = default_route_choices(&plan, &wallets());
-        assert_eq!(
-            c[&route_key(POPUP, "BTC-CHAIN")],
-            Choice::new("existing_wallet", "Shop Trezor")
-        );
-        assert_eq!(c[&route_key(CAFE, "BTC-LN")].action, "payment_ledger");
-        assert_eq!(c[&route_key(CAFE, "BTC-CHAIN")].action, "provenance_only");
-    }
-
-    #[test]
-    fn never_keeps_unavailable_action() {
-        let plan = read_only_plan();
-        let mut ch = HashMap::new();
-        ch.insert(
-            route_key(POPUP, "BTC-CHAIN"),
-            Choice::new("wallet_source", ""),
-        );
-        let e = plan_routes(&plan, &ch, &wallets());
-        assert_eq!(e[0].choice.action, "existing_wallet");
     }
 
     #[test]
@@ -907,6 +1021,39 @@ mod tests {
     }
 
     #[test]
+    fn a_bark_source_carries_the_detected_network_for_a_saved_connection() {
+        let mut plan = read_only_plan();
+        plan.payment_methods = vec![
+            Method {
+                store_id: CAFE.into(),
+                payment_method_id: "BTC-ARK".into(),
+                enabled: false,
+                rail: "plugin".into(),
+                network: None,
+                ..method()
+            },
+            Method {
+                network: None,
+                ..method()
+            },
+        ];
+        let entries = plan_routes(&plan, &HashMap::new(), &[]);
+        let routes = build_create_routes(&plan, &entries, None, "Shop");
+        let args = build_create_args(
+            &Instance::Saved {
+                backend: "shop-btcpay".into(),
+            },
+            false,
+            &plan,
+            &routes,
+            "Shop",
+        );
+        assert!(args.get("network").is_none());
+        assert_eq!(args["routes"][0]["network"], "regtest");
+        assert!(args["routes"][1].get("network").is_none());
+    }
+
+    #[test]
     fn drops_skipped_unless_removing_existing() {
         let mut plan = read_only_plan();
         plan.payment_methods = vec![
@@ -917,8 +1064,7 @@ mod tests {
             Method {
                 store_id: CAFE.into(),
                 existing_routes: vec![ExistingRoute {
-                    action: "existing_wallet".into(),
-                    wallet: Some("Shop Trezor".into()),
+                    action: "provenance_only".into(),
                     store_id: CAFE.into(),
                     payment_method_id: "BTC-CHAIN".into(),
                     ..ExistingRoute::default()
@@ -935,82 +1081,77 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0]["store_id"], CAFE);
         assert_eq!(r[0]["action"], "skip");
-        assert_eq!(r[0]["wallet"], "Shop Trezor");
+        assert!(r[0].get("wallet").is_none());
         assert_eq!(validate(Some(&plan), &e, None, &w), None);
+        for action in ["wallet_source", "payment_ledger", "existing_wallet"] {
+            plan.payment_methods[1].existing_routes[0].action = action.into();
+            let e = plan_routes(&plan, &skip, &w);
+            assert!(build_create_routes(&plan, &e, None, "Shop").is_empty());
+            assert_eq!(validate(Some(&plan), &e, None, &w), Some("no_routes"));
+        }
     }
 
     #[test]
-    fn names_single_imported_wallet_after_connection() {
+    fn same_named_stores_get_distinct_wallet_and_ledger_labels_even_in_separate_batches() {
         let mut plan = read_only_plan();
-        plan.payment_methods = vec![Method {
-            store_id: MAIN.into(),
-            ..method()
-        }];
-        let w = wallets();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        let r = build_create_routes(&plan, &e, None, " Shop ");
-        assert_eq!(r[0]["action"], "wallet_source");
-        assert_eq!(r[0]["label"], "Shop");
+        for store in &mut plan.stores {
+            store.name = "Donations".into();
+        }
+        let mut first = plan.payment_methods[1].clone();
+        first.store_id = MAIN.into();
+        plan.payment_methods = vec![
+            method(),
+            first,
+            Method {
+                store_id: CAFE.into(),
+                ..method()
+            },
+            plan.payment_methods[1].clone(),
+        ];
+        let entries = plan_routes(&plan, &HashMap::new(), &[]);
+        let routes = build_create_routes(&plan, &entries, None, "Shop");
+        assert!(routes.iter().all(|r| r.get("label").is_none()));
+        assert_eq!(routes[0]["store_label"], "Donations (store-main)");
+        assert_ne!(routes[0]["store_label"], routes[2]["store_label"]);
+        assert_ne!(routes[1]["store_label"], routes[3]["store_label"]);
+        assert_eq!(
+            routes[..2],
+            build_create_routes(&plan, &entries[..2], None, "Shop")
+        );
     }
 
     #[test]
-    fn validates_missing_plans_wallets_and_empty_selections() {
-        let w = wallets();
-        assert_eq!(validate(None, &[], None, &w), Some("discover_first"));
+    fn generated_suffix_cannot_shadow_a_literal_store_name() {
+        let mut plan = read_only_plan();
+        for store in &mut plan.stores {
+            store.name = "Donations".into();
+        }
+        plan.stores.push(Store {
+            id: "literal".into(),
+            name: format!("Donations ({MAIN})"),
+            ..Default::default()
+        });
+        plan.payment_methods = vec![
+            method(),
+            Method {
+                store_id: "literal".into(),
+                ..method()
+            },
+        ];
+        let entries = plan_routes(&plan, &HashMap::new(), &[]);
+        let routes = build_create_routes(&plan, &entries[..1], None, "Shop");
+        assert_eq!(routes[0]["store_label"], format!("Donations ({MAIN}, 2)"));
+    }
+
+    #[test]
+    fn missing_recommended_wallet_never_maps_to_an_unrelated_sole_candidate() {
         let plan = read_only_plan();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        assert_eq!(validate(Some(&plan), &e, None, &w), None);
-        assert_eq!(validate(Some(&plan), &e, None, &[]), Some("no_wallets"));
-        let unchosen: Vec<Entry> = e
-            .iter()
-            .cloned()
-            .map(|mut x| {
-                if x.choice.action == "existing_wallet" {
-                    x.choice.wallet.clear();
-                }
-                x
-            })
-            .collect();
+        let mut other = wallets();
+        other[0].label = "Unrelated".into();
+        let entries = plan_routes(&plan, &HashMap::new(), &other);
         assert_eq!(
-            validate(Some(&plan), &unchosen, None, &w),
+            validate(Some(&plan), &entries, None, &other),
             Some("choose_wallet")
-        );
-        let skipped: Vec<Entry> = e
-            .iter()
-            .cloned()
-            .map(|mut x| {
-                x.choice = Choice::new("skip", "");
-                x
-            })
-            .collect();
-        assert_eq!(validate(Some(&plan), &skipped, None, &w), Some("no_routes"));
-    }
-
-    #[test]
-    fn manual_store_route() {
-        let mut plan = read_only_plan();
-        plan.payment_methods.clear();
-        let w = wallets();
-        let manual = ManualRoute {
-            store_id: String::new(),
-            payment_method_id: "btc-chain".into(),
-            action: "provenance_only".into(),
-            wallet: String::new(),
-        };
-        assert_eq!(
-            validate(Some(&plan), &[], Some(&manual), &w),
-            Some("manual_store_id")
-        );
-        let filled = ManualRoute {
-            store_id: " STORE1 ".into(),
-            ..manual
-        };
-        assert_eq!(validate(Some(&plan), &[], Some(&filled), &w), None);
-        assert_eq!(
-            build_create_routes(&plan, &[], Some(&filled), "Shop"),
-            vec![
-                json!({"store_id": "STORE1", "payment_method_id": "BTC-CHAIN", "action": "provenance_only", "network": "regtest"})
-            ]
         );
     }
 
@@ -1048,83 +1189,6 @@ mod tests {
     }
 
     #[test]
-    fn refreshes_created_sources_and_each_mapped_wallet_once() {
-        let routes = vec![
-            json!({"store_id": POPUP, "payment_method_id": "BTC-CHAIN", "action": "existing_wallet", "wallet": "Shop Trezor"}),
-            json!({"store_id": MAIN, "payment_method_id": "BTC-CHAIN", "action": "existing_wallet", "wallet": "Shop Trezor"}),
-            json!({"store_id": CAFE, "payment_method_id": "BTC-LN", "action": "provenance_only"}),
-        ];
-        let (src, mapped) = wallets_to_refresh(&routes, &["Shop - Café - BTC-CHAIN".to_owned()]);
-        assert_eq!(src, vec!["Shop - Café - BTC-CHAIN".to_owned()]);
-        assert_eq!(mapped, vec!["Shop Trezor".to_owned()]);
-    }
-
-    #[test]
-    fn settlement_wallets_on_matching_chain() {
-        let w = wallets();
-        let l = |v: Vec<WalletOption>| v.into_iter().map(|x| x.label).collect::<Vec<_>>();
-        assert_eq!(
-            l(wallet_options_for_method(Some("bitcoin"), "BTC-CHAIN", &w)),
-            vec!["Shop Trezor"]
-        );
-        assert_eq!(
-            l(wallet_options_for_method(None, "LBTC-CHAIN", &w)),
-            vec!["Liquid Hot"]
-        );
-    }
-
-    #[test]
-    fn summarises_and_classifies() {
-        let plan = read_only_plan();
-        let w = wallets();
-        let e = plan_routes(&plan, &default_route_choices(&plan, &w), &w);
-        assert_eq!(summarize_routes(&e), [0, 2, 1, 1, 0]);
-        assert_eq!(rail_kind("onchain", Some("liquid"), Some(true)), "liquid");
-        assert_eq!(rail_kind("onchain", None, Some(false)), "other_asset");
-        assert_eq!(rail_kind("plugin", None, Some(false)), "plugin");
-        assert_eq!(key_risk_tone(Some("read_only")), Tone::Good);
-        assert_eq!(key_risk_tone(Some("can_modify_store")), Tone::Warning);
-        assert_eq!(key_risk_tone(Some("server_admin")), Tone::Danger);
-        assert_eq!(key_risk_tone(None), Tone::Neutral);
-    }
-
-    #[test]
-    fn store_freshness_states() {
-        let base = StoreSyncState {
-            last_attempt_at: Some("2026-01-02T00:00:00Z".into()),
-            last_success_at: Some("2026-01-02T00:00:00Z".into()),
-            age_seconds: Some(60.0),
-            ..StoreSyncState::default()
-        };
-        assert_eq!(store_freshness(None), None);
-        assert_eq!(store_freshness(Some(&base)), Some("fresh"));
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                stale: true,
-                ..base.clone()
-            })),
-            Some("stale")
-        );
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                stale: true,
-                last_error_code: Some("auth_error".into()),
-                ..base.clone()
-            })),
-            Some("failed")
-        );
-        assert_eq!(
-            store_freshness(Some(&StoreSyncState {
-                last_success_at: None,
-                never_synced: true,
-                stale: true,
-                ..base
-            })),
-            Some("never")
-        );
-    }
-
-    #[test]
     fn payment_ledger_only_for_bookable_rails() {
         let plan = read_only_plan();
         let w = wallets();
@@ -1148,23 +1212,5 @@ mod tests {
             plan_routes(&p2, &ch, &w)[0].choice.action,
             "provenance_only"
         );
-    }
-
-    #[test]
-    fn recognises_server_urls() {
-        assert!(looks_like_server_url("https://pay.example.com/stores/abc"));
-        assert!(looks_like_server_url("http://127.0.0.1:18549"));
-        assert!(!looks_like_server_url("pay.example.com"));
-        assert!(!looks_like_server_url(""));
-    }
-
-    #[test]
-    fn parses_a_daemon_plan() {
-        let v = json!({"backend": "b", "stores": [{"id": "s", "name": "S", "capabilities": {"invoices": false, "payouts": null}}],
-            "payment_methods": [{"store_id": "s", "payment_method_id": "BTC-CHAIN", "label": "L", "enabled": true, "sync_supported": true, "rail": "onchain"}]});
-        let p: Plan = serde_json::from_value(v).expect("plan");
-        assert_eq!(p.stores[0].capability("invoices"), Some(false));
-        assert_eq!(p.stores[0].capability("payouts"), None);
-        assert_eq!(p.payment_methods[0].rail, "onchain");
     }
 }

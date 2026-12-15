@@ -219,6 +219,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
         return page;
     }
     let page = page.children(watch_settings(app, tk));
+    let page = page.child(crate::onboarding::node::settings(
+        app,
+        tk,
+        backends.iter().any(|b| b.name == "kassiber-core"),
+    ));
     if is_bound(app) {
         page.child(super::controls::advanced(
             app,

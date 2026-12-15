@@ -11,6 +11,7 @@ pub mod genesis;
 mod http;
 pub mod lightning;
 pub mod probes;
+pub mod shipped_certificates;
 mod time;
 
 pub use config::Backend;

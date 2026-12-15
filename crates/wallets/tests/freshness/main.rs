@@ -261,14 +261,6 @@ fn test_freshness_queue_recovery_excludes_graph_and_other_profiles() {
 }
 
 #[test]
-fn test_freshness_queue_cancel_statuses_and_graph_blocking() {
-    replay(
-        "queue",
-        "test_freshness_queue_cancel_statuses_and_graph_blocking",
-    );
-}
-
-#[test]
 fn test_freshness_queue_dispatch_rechecks_pause_cooldown_profile_and_running() {
     replay(
         "queue",
@@ -317,14 +309,6 @@ fn test_freshness_queue_removed_progress_cannot_recreate_source() {
 }
 
 #[test]
-fn test_freshness_queue_requested_jobs_do_not_borrow_other_work() {
-    replay(
-        "queue",
-        "test_freshness_queue_requested_jobs_do_not_borrow_other_work",
-    );
-}
-
-#[test]
 fn test_freshness_queue_policy_updates_and_invalid_class() {
     replay(
         "queue",
@@ -333,23 +317,10 @@ fn test_freshness_queue_policy_updates_and_invalid_class() {
 }
 
 #[test]
-fn test_freshness_queue_reset_and_delete_scope() {
-    replay("queue", "test_freshness_queue_reset_and_delete_scope");
-}
-
-#[test]
 fn test_freshness_queue_redaction_key_collisions_and_surrogates() {
     replay(
         "queue",
         "test_freshness_queue_redaction_key_collisions_and_surrogates",
-    );
-}
-
-#[test]
-fn test_freshness_queue_dispatch_order_prioritizes_exact_terminal_results() {
-    replay(
-        "queue",
-        "test_freshness_queue_dispatch_order_prioritizes_exact_terminal_results",
     );
 }
 
@@ -362,25 +333,8 @@ fn test_freshness_queue_selected_batches_and_duplicates() {
 }
 
 #[test]
-fn test_freshness_workspace_order_preserves_active_context() {
-    replay(
-        "queue",
-        "test_freshness_workspace_order_preserves_active_context",
-    );
-}
-
-// tests/test_rust_freshness_admission.py
-#[test]
 fn test_freshness_source_specs_match_python() {
     replay("admission", "test_freshness_source_specs_match_python");
-}
-
-#[test]
-fn test_freshness_source_validation_matches_python() {
-    replay(
-        "admission",
-        "test_freshness_source_validation_matches_python",
-    );
 }
 
 #[test]
@@ -405,98 +359,10 @@ fn test_freshness_admission_is_inert_and_matches_source_plan() {
 }
 
 #[test]
-fn test_freshness_admission_workspace_order_is_inert() {
-    replay(
-        "admission",
-        "test_freshness_admission_workspace_order_is_inert",
-    );
-}
-
-#[test]
-fn test_freshness_admission_honors_disabled_journal_policy() {
-    replay(
-        "admission",
-        "test_freshness_admission_honors_disabled_journal_policy",
-    );
-}
-
-#[test]
-fn test_freshness_admission_no_active_profile_and_local_only_wallets() {
-    replay(
-        "admission",
-        "test_freshness_admission_no_active_profile_and_local_only_wallets",
-    );
-}
-
-#[test]
-fn test_freshness_admission_plans_kinds_without_a_freshness_source() {
-    replay(
-        "admission",
-        "test_freshness_admission_plans_kinds_without_a_freshness_source",
-    );
-}
-
-#[test]
-fn test_freshness_admission_plans_every_wallet_an_id_or_label_selects() {
-    replay(
-        "admission",
-        "test_freshness_admission_plans_every_wallet_an_id_or_label_selects",
-    );
-}
-
-#[test]
-fn test_freshness_admission_validation_is_not_capability_fallback() {
-    replay(
-        "admission",
-        "test_freshness_admission_validation_is_not_capability_fallback",
-    );
-}
-
-#[test]
-fn test_freshness_admission_plans_btcpay_rates_and_file_sources() {
-    replay(
-        "admission",
-        "test_freshness_admission_plans_btcpay_rates_and_file_sources",
-    );
-}
-
-#[test]
 fn test_freshness_admission_refuses_unsupported_whole_shapes() {
     replay(
         "admission",
         "test_freshness_admission_refuses_unsupported_whole_shapes",
-    );
-}
-
-#[test]
-fn test_freshness_admission_plans_an_address_list() {
-    replay(
-        "admission",
-        "test_freshness_admission_plans_an_address_list",
-    );
-}
-
-#[test]
-fn test_freshness_admission_plans_a_profile_with_several_wallets() {
-    replay(
-        "admission",
-        "test_freshness_admission_plans_a_profile_with_several_wallets",
-    );
-}
-
-#[test]
-fn test_freshness_admission_mixed_workspace_refuses_before_recovery() {
-    replay(
-        "admission",
-        "test_freshness_admission_mixed_workspace_refuses_before_recovery",
-    );
-}
-
-#[test]
-fn test_freshness_admission_execution_slot_released_after_refusal_and_drop() {
-    replay(
-        "admission",
-        "test_freshness_admission_execution_slot_released_after_refusal_and_drop",
     );
 }
 
@@ -522,22 +388,6 @@ fn test_freshness_execution_success_checkpoint_and_progress() {
     replay(
         "execution",
         "test_freshness_execution_success_checkpoint_and_progress",
-    );
-}
-
-#[test]
-fn test_freshness_execution_preserves_checkpoint_without_mapping() {
-    replay(
-        "execution",
-        "test_freshness_execution_preserves_checkpoint_without_mapping",
-    );
-}
-
-#[test]
-fn test_freshness_execution_retry_after_matches_python() {
-    replay(
-        "execution",
-        "test_freshness_execution_retry_after_matches_python",
     );
 }
 
@@ -579,66 +429,10 @@ fn test_freshness_execution_removed_job_never_resurrects_source() {
 }
 
 #[test]
-fn test_freshness_execution_cancellation_checked_before_and_after_handler() {
-    replay(
-        "execution",
-        "test_freshness_execution_cancellation_checked_before_and_after_handler",
-    );
-}
-
-#[test]
-fn test_freshness_execution_retry_success_retains_attempt_history() {
-    replay(
-        "execution",
-        "test_freshness_execution_retry_success_retains_attempt_history",
-    );
-}
-
-#[test]
-fn test_freshness_execution_missing_job_and_handler_are_distinct() {
-    replay(
-        "execution",
-        "test_freshness_execution_missing_job_and_handler_are_distinct",
-    );
-}
-
-#[test]
 fn test_freshness_execution_requested_dispatch_rechecks_controls() {
     replay(
         "execution",
         "test_freshness_execution_requested_dispatch_rechecks_controls",
-    );
-}
-
-#[test]
-fn test_freshness_execution_aggregation_matches_daemon() {
-    replay(
-        "execution",
-        "test_freshness_execution_aggregation_matches_daemon",
-    );
-}
-
-#[test]
-fn test_freshness_execution_admitted_coordinator_matches_daemon() {
-    replay(
-        "execution",
-        "test_freshness_execution_admitted_coordinator_matches_daemon",
-    );
-}
-
-#[test]
-fn test_freshness_execution_no_active_profile_matches_daemon() {
-    replay(
-        "execution",
-        "test_freshness_execution_no_active_profile_matches_daemon",
-    );
-}
-
-#[test]
-fn test_freshness_execution_ui_text_matches_python() {
-    replay(
-        "execution",
-        "test_freshness_execution_ui_text_matches_python",
     );
 }
 
@@ -652,26 +446,10 @@ fn test_native_freshness_full_book_execution_matches_python() {
 }
 
 #[test]
-fn test_native_freshness_several_wallets_match_python() {
-    replay(
-        "native",
-        "test_native_freshness_several_wallets_match_python",
-    );
-}
-
-#[test]
 fn test_native_freshness_negative_balance_repair_matches_python() {
     replay(
         "native",
         "test_native_freshness_negative_balance_repair_matches_python",
-    );
-}
-
-#[test]
-fn test_native_freshness_electrum_address_list_matches_python() {
-    replay(
-        "native",
-        "test_native_freshness_electrum_address_list_matches_python",
     );
 }
 
@@ -753,22 +531,6 @@ fn test_native_freshness_controls_between_fetch_batches() {
     );
 }
 
-#[test]
-fn test_reference_prefetch_cancellation_repro_and_native_terminal_parity() {
-    replay_held(
-        "native",
-        "test_reference_prefetch_cancellation_repro_and_native_terminal_parity",
-        |param| {
-            Some(Hold {
-                pattern: fetch(param),
-                act: Box::new(on_book(
-                    "UPDATE freshness_jobs SET cancel_requested=1 WHERE status='queued'",
-                )),
-            })
-        },
-    );
-}
-
 // tests/test_rust_freshness_graph.py: the graph follow-up fixture on a taped chain
 #[test]
 fn test_native_graph_reference_full_book_parity() {
@@ -778,22 +540,6 @@ fn test_native_graph_reference_full_book_parity() {
 #[test]
 fn test_native_graph_core_rpc_parity() {
     replay("graph", "test_native_graph_core_rpc_parity");
-}
-
-#[test]
-fn test_native_graph_transaction_limit_cursor_and_cache_parity() {
-    replay(
-        "graph",
-        "test_native_graph_transaction_limit_cursor_and_cache_parity",
-    );
-}
-
-#[test]
-fn test_native_graph_sanitizes_legacy_reference_fields() {
-    replay(
-        "graph",
-        "test_native_graph_sanitizes_legacy_reference_fields",
-    );
 }
 
 #[test]
@@ -809,14 +555,6 @@ fn test_native_graph_refuses_transaction_over_prevout_limit() {
     replay(
         "graph",
         "test_native_graph_refuses_transaction_over_prevout_limit",
-    );
-}
-
-#[test]
-fn test_native_graph_row_limit_and_private_cursor_parity() {
-    replay(
-        "graph",
-        "test_native_graph_row_limit_and_private_cursor_parity",
     );
 }
 

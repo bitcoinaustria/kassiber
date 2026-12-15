@@ -17,6 +17,11 @@ pub(super) fn handle(
     request: &RequestId,
 ) -> Handled {
     if kind == "ui.backup.apply" {
+        if daemon.chats.busy() {
+            return Err(
+                AppError::new("project_in_use", "Finish the active chat before restoring").into(),
+            );
+        }
         let _ = daemon.agent_access.end_lease(false);
     }
     let empty = dict::<&str>([]);
@@ -56,6 +61,12 @@ impl Host for Daemon {
             .as_ref()
             .expect("unlocked backup")
             .backup_lineage()
+    }
+    fn checkpoint_counts(&self) -> Result<Value, AppError> {
+        self.book
+            .as_ref()
+            .expect("unlocked backup")
+            .checkpoint_counts()
     }
     fn summary(&self) -> Result<Value, AppError> {
         self.book

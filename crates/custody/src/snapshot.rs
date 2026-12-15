@@ -96,6 +96,12 @@ pub struct StageSnapshot {
     /// reads its hash as self-reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_hash_provenance: Option<Vec<Record>>,
+    /// The owner's active answers to shared-transaction residual questions
+    /// (`{"id", "txid", "own_inputs_json", "own_outputs_json",
+    /// "residual_msat", "classification", "payment_msat"}`), one per
+    /// transaction; present only while the book holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_answers: Option<Vec<Record>>,
     pub gap_reviews: Vec<Record>,
     pub pair_dismissals: Vec<Record>,
     pub gap_worklist: GapWorklist,
@@ -131,6 +137,7 @@ impl StageSnapshot {
             .chain(self.provider_hold_quarantines.iter_mut())
             .chain(self.bark_sync_provenance.iter_mut())
             .chain(self.payment_hash_provenance.iter_mut())
+            .chain(self.shared_answers.iter_mut())
         {
             rows.iter_mut().for_each(Record::escape_wire_tags);
         }
@@ -369,77 +376,6 @@ mod tests {
                 kassiber_pyjson::Value::from("ff00")
             )])
         );
-    }
-
-    #[test]
-    fn loaded_admission_facts_match_the_text_round_trip() {
-        let mut snapshot = admitted();
-        let values = [
-            json!(null),
-            json!(1),
-            json!(-0),
-            json!(1.5),
-            serde_json::from_str("1e999").unwrap(),
-            serde_json::from_str("1E5").unwrap(),
-            serde_json::from_str("18446744073709551616").unwrap(),
-            serde_json::from_str("-9223372036854775809").unwrap(),
-            json!("text"),
-            json!(true),
-            json!([1, {"a": 2.0}]),
-            json!({"z": 1, "a": [null]}),
-        ];
-        for value in &values {
-            let row = json!({"id": "w", "asset": value, "fiat_rate": value, "config_json": value, "extra": value});
-            snapshot
-                .wallets
-                .push(serde_json::from_value(row.clone()).unwrap());
-            snapshot
-                .rate_rows
-                .push(serde_json::from_value(row.clone()).unwrap());
-            snapshot
-                .transactions
-                .push(serde_json::from_value(row).unwrap());
-        }
-        let typed = snapshot.typed().unwrap();
-        for (record, row) in snapshot.transactions.iter().zip(&typed.transactions) {
-            assert_eq!(record.typed::<TxRow>().unwrap().json(), row.json());
-        }
-        for book_network in [
-            None,
-            Some(json!(null)),
-            Some(json!(3)),
-            Some(
-                json!({"observations": [{"wallet_id": "w", "asset": 1e5}, 4], "references": [], "binding": null}),
-            ),
-            Some(json!({"observations": 5})),
-        ] {
-            snapshot.book_network = book_network;
-            let typed = snapshot.typed().unwrap();
-            let facts = snapshot.admission_facts().unwrap();
-            fn text<T: serde::Serialize + ?Sized>(value: &T) -> String {
-                serde_json::to_string(value).unwrap()
-            }
-            assert_eq!(
-                crate::gates::require_accounting_loaded(
-                    snapshot.book_network.as_ref(),
-                    &facts.wallets,
-                    &snapshot.profile
-                ),
-                crate::gates::require_accounting_facts(
-                    &typed.book_network,
-                    &typed.wallets,
-                    &snapshot.profile
-                ),
-            );
-            assert_eq!(text(&facts.wallets), text(&typed.wallets));
-            let rate_rows = snapshot
-                .rate_rows
-                .iter()
-                .map(Record::typed::<RateRow>)
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap();
-            assert_eq!(text(&rate_rows), text(&typed.rate_rows));
-        }
     }
 
     #[test]

@@ -231,14 +231,6 @@ proxies; the desktop never sends it.
   storing `asset_scope` behind the plaintext acknowledgement or the
   passphrase, refusing other values, leaving imported rows unchanged when it
   switches back, and the status naming the scope only once it is stored.
-- The recorded `test_rust_exchange_desktop` sessions
-  (`scripts/replay-sessions.sh --only test_rust_exchange_desktop`): the
-  daemon's create + sync against the CLI's `backends create` + `wallets
-  sync-<kind>` for all four exchanges (both SQLCipher and plaintext for Kraken
-  and Bitpanda): every table, the sync data and the request sequence are
-  equal. It also pins that only the explicit test and sync contact the fake,
-  that offline mode stops both, the Binance trading-key refusal, the key
-  scrub in output, tables and status, and the argument refusals.
 - The desktop app's unit tests (`crates/kassiber-desktop`):
   `wallets::add::exchange::model` (the eight exchanges, their key guides
   with exact scopes, exactly the trimmed credentials, that only a wallet with

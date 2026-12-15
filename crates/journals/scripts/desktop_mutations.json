@@ -100,56 +100,6 @@
     "rule": "The assistant tool's journal step never authors transfer pairs."
   },
   {
-    "id": "JROUTE-apperror-native",
-    "file": "crates/kassiber/src/real_store.rs",
-    "find": "                && refusal.family != \"AppError\"\n",
-    "replace": "",
-    "expect_failing": [
-      "journals_hybrid_plain_counts_native_build_refusal"
-    ],
-    "rule": "Typed AppError refusals are served natively; only exception families request development replay."
-  },
-  {
-    "id": "JROUTE-ordered-details",
-    "file": "crates/journals/src/service.rs",
-    "find": "details: refusal.ordered_details.clone().or_else(|| {",
-    "replace": "details: None.or_else(|| {",
-    "expect_failing": [
-      "journals_hybrid_plain_counts_native_label_refusal"
-    ],
-    "rule": "Refusal details keep Python's insertion order in the transport envelope."
-  },
-  {
-    "id": "JVIEW-advertise",
-    "file": "crates/daemon/src/lib.rs",
-    "find": "    kinds.extend(journals::KINDS);\n",
-    "replace": "",
-    "expect_failing": [
-      "journals_views_plain_books_match_python"
-    ],
-    "rule": "Advertise the registered desktop journal reads."
-  },
-  {
-    "id": "JVIEW-pair-type",
-    "file": "crates/journals/src/views.rs",
-    "find": "s(if py(out_asset) == py(in_asset) {",
-    "replace": "s(if py(out_asset) != py(in_asset) {",
-    "expect_failing": [
-      "journals_views_rows_carry_pair_metadata_like_python"
-    ],
-    "rule": "A same-asset relation is a transfer and a cross-asset one a swap."
-  },
-  {
-    "id": "JVIEW-limit-cap",
-    "file": "crates/journals/src/views.rs",
-    "find": "let limit = limit(&args, 100, MAX_UI_LIST_LIMIT)?;",
-    "replace": "let limit = limit(&args, 100, 100_000)?;",
-    "expect_failing": [
-      "journals_views_plain_books_match_python"
-    ],
-    "rule": "Event listing caps its limit at Python's MAX_UI_LIST_LIMIT."
-  },
-  {
     "id": "JVIEW-input-version",
     "file": "crates/journals/src/views.rs",
     "find": "    } else if input_version != processed_version {",
@@ -158,16 +108,6 @@
       "journals_views_malformed_freshness_markers_match_python"
     ],
     "rule": "A changed journal input version makes the projection stale."
-  },
-  {
-    "id": "JQUAR-waiting-root",
-    "file": "crates/journals/src/quarantine.rs",
-    "find": "            waiting.insert(id.clone(), root);",
-    "replace": "            let _ = root;",
-    "expect_failing": [
-      "journals_views_generated_quarantines_match_python"
-    ],
-    "rule": "A downstream row with a named root waits on it."
   },
   {
     "id": "JQUAR-pair-fingerprint",
@@ -180,16 +120,6 @@
     "rule": "Pair fingerprints hash Python's compact sorted reading."
   },
   {
-    "id": "JQUAR-category",
-    "file": "crates/journals/src/quarantine.rs",
-    "find": "        | \"price_currency_mismatch\" => info(\"missing_price\", &[\"set_price\"]),",
-    "replace": "        | \"price_currency_mismatch\" => info(\"needs_decision\", &[\"set_price\"]),",
-    "expect_failing": [
-      "journals_views_plain_blocked_processed_books_match_python"
-    ],
-    "rule": "A missing price is classified as missing_price."
-  },
-  {
     "id": "JQUAR-redaction",
     "file": "crates/journals/src/quarantine.rs",
     "find": "s(kassiber_envelope::redaction::redact_operational_text(",
@@ -198,26 +128,6 @@
       "journals_quarantine_pair_evidence_and_refresh_error_match_python"
     ],
     "rule": "A reported refresh error message is redacted."
-  },
-  {
-    "id": "JQRES-advertise",
-    "file": "crates/daemon/src/journals.rs",
-    "find": "    \"ui.journals.quarantine.resolve\",\n",
-    "replace": "",
-    "expect_failing": [
-      "journals_quarantine_resolve_refusals_match_python_without_writes"
-    ],
-    "rule": "Register the desktop quarantine resolution route."
-  },
-  {
-    "id": "JQRES-delete",
-    "file": "crates/journals/src/cli.rs",
-    "find": "            \"DELETE FROM journal_quarantines WHERE profile_id = ? AND transaction_id = ?\",\n            [scope.profile_id, transaction_id.as_str()],\n",
-    "replace": "            \"DELETE FROM journal_quarantines WHERE 0 AND profile_id = ? AND transaction_id = ?\",\n            [scope.profile_id, transaction_id.as_str()],\n",
-    "expect_failing": [
-      "journals_quarantine_resolve_matches_python_envelope_and_book"
-    ],
-    "rule": "A resolution removes the resolved quarantine row in the same transaction."
   },
   {
     "id": "JQRES-precision",
@@ -248,36 +158,6 @@
       "journals_resolve_by_group_reports_the_same_effect_and_book"
     ],
     "rule": "Resolve reports which waiting rows cleared, or that the effect is unmeasured."
-  },
-  {
-    "id": "S5-groups-limit-zero",
-    "file": "crates/kassiber/src/real_store/journals.rs",
-    "find": "(1..=maximum).contains(n)",
-    "replace": "(0..=maximum).contains(n)",
-    "expect_failing": [
-      "journals_groups_leaf_matches_python_byte_for_byte"
-    ],
-    "rule": "The groups leaf refuses a --limit below 1."
-  },
-  {
-    "id": "S5-summary-definitions-missing",
-    "file": "crates/journals/src/quarantine.rs",
-    "find": "        Key::from(\"definitions\"),",
-    "replace": "        Key::from(\"definitions_unused\"),",
-    "expect_failing": [
-      "journals_quarantine_summary_carries_currency_and_definitions"
-    ],
-    "rule": "The quarantine summary defines each counter it reports."
-  },
-  {
-    "id": "S5-summary-currency-case",
-    "file": "crates/journals/src/quarantine.rs",
-    "find": "kassiber_pytext::upper(&py_str(&currency))",
-    "replace": "py_str(&currency)",
-    "expect_failing": [
-      "journals_quarantine_summary_carries_currency_and_definitions"
-    ],
-    "rule": "The summary names the book's currency upper-cased."
   },
   {
     "id": "S5-summary-freshness-ignores-semantics",

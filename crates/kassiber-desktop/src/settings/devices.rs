@@ -259,11 +259,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         preview["device_update"] = json!(true);
         a.settings.devices = State::default();
         super::open_section(a, "data#backup");
-        a.settings.backup = data::Backup {
-            mode: Some("restore"),
-            preview: Some(preview),
-            ..Default::default()
-        };
+        a.settings.backup = data::Backup::received(None, Some(preview));
         return;
     }
     let event = Payload::Book.completed(
@@ -282,11 +278,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         let path = s.path.take();
         a.settings.devices = State::default();
         super::open_section(a, "data#backup");
-        a.settings.backup = data::Backup {
-            mode: Some("restore"),
-            received_path: path,
-            ..Default::default()
-        };
+        a.settings.backup = data::Backup::received(path, None);
     }
 }
 fn invite(a: &mut App, local: &str) {

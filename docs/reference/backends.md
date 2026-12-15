@@ -41,12 +41,27 @@ built-in Esplora backend and the public explorer-link fallback. `liquid`
 is the preferred built-in Liquid sync backend, while `liquid-blockstream`
 is available as an alternate public Liquid Electrum endpoint.
 
-Desktop setup offers three choices, none of them preselected:
+Desktop setup offers four choices. The Sync step waits for an explicit choice.
 
-- **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. The two
-  Liquid presets join only when **Also add Liquid servers** is ticked;
-  otherwise they are recorded as removed, like a deleted built-in backend.
-- **Your own server** saves only the backend entered during setup.
+- **Connect my existing node** is recommended. Enter an Electrum, Fulcrum,
+  Esplora or Core endpoint, or press **Find Bitcoin Core on this computer** and
+  select a responding mainnet node to reuse its local authentication.
+  Electrum testing checks for Bitcoin mainnet with the same proxy and certificate
+  settings as the saved backend. TLS verifies against system roots or the selected CA bundle.
+  An incomplete proxy blocks testing and completion. Onion addresses require
+  a proxy.
+- **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
+- **Built-in Bitcoin servers** enables `mempool` and `fulcrum`. Its
+  **Bitcoin server** menu can name one public server instead of that
+  Bitcoin Austria pair: Blockstream or Emzy Electrum, or the mempool.space
+  or Blockstream Explorer API (the presets below marked for setup), each
+  listed by its URL. The chosen server
+  is saved under its preset id and becomes the default; `mempool` and
+  `fulcrum` are then recorded as removed. The two Liquid presets join only
+  when **Also add Liquid servers** is ticked; otherwise they are recorded
+  as removed, like a deleted built-in backend. Either way the book stays in
+  public mode, so explorer links use a chosen Explorer API, or else the
+  public fallback.
 - **Offline** starts with no backends and no public explorer links.
 
 Custom and offline books stay in manual mode. Adding a backend later in
@@ -59,7 +74,7 @@ contacted until the user tests or saves it. The Bitcoin list:
 
 | Book network | Electrum servers (all `ssl://`) |
 | --- | --- |
-| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
+| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at`, `mempool.space` and `blockstream.info` Explorer APIs) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
 | `testnet4` | `mempool.space:40002` |
 | `signet` | `mempool.space:60602` |
@@ -70,14 +85,22 @@ public signet's genesis block, so it would pass the chain check for a
 Kassiber refuses expired certificates, pinned or not, and the test says
 the certificate has expired.
 
-Some of these servers use a self-signed certificate (`electrum.emzy.de`,
-`fulcrum.sethforprivacy.com`, `bitcoin.lu.ke`, `electrum.bitaroo.net`,
-`testnet.aranguren.org` at the time of writing). Their connection test fails
-with an untrusted certificate until you trust it from the form, as described
-in [self-signed certificates](#self-signed-certificates); the form does not
-offer the unsafe **Disable TLS certificate verification** switch for listed
-servers. For a server you do not run, compare the fingerprint with one its
-operator publishes.
+Some of these servers use a self-signed certificate. Kassiber ships the
+certificates of `electrum.emzy.de`, `bitcoin.lu.ke`, `electrum.bitaroo.net`
+and `testnet.aranguren.org` (`crates/chain/certificates/`), captured from
+each server and pinned in tests, so they connect without a trust prompt. A
+backend on one of those endpoints with no `CERTIFICATE` and no `INSECURE`
+setting of its own accepts the shipped certificate exactly (in date, and
+anchoring nothing it signed), or a chain the default trust accepts, so the
+operator can move to a publicly trusted certificate. It syncs through
+Kassiber's own Electrum client, which can pin it, rather than BDK. Any other
+certificate fails with `tls_certificate_changed`; trusting it with the
+[trust flow](#self-signed-certificates) pins it in the backend's
+`CERTIFICATE`, which then takes precedence. `fulcrum.sethforprivacy.com` was unreachable when the others were
+captured: its connection test fails with an untrusted certificate until you
+trust it from the form. The form does not offer the unsafe **Disable TLS
+certificate verification** switch for listed servers. For a server you do not
+run, compare the fingerprint with one its operator publishes.
 
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the
@@ -543,15 +566,68 @@ The preview addresses are only used in memory; the plan carries an opaque
 `kassiber btcpay setup --backend NAME --label LABEL --recommended` applies the
 suggested plan; `--route STORE[:METHOD]=ACTION[@WALLET]` overrides single
 payment methods and `--dry-run` shows the routes without writing. The desktop
-applies the same plan through `ui.connections.btcpay.create`. The core refuses
-plans that would import one store wallet twice or book one store's Lightning
-payments through two keys. For an on-chain store with a read-only key, create a
+applies the same plan through `ui.connections.btcpay.create`. Both check
+the current book for duplicate wallets and payment ledgers while holding
+the write lock. Repeating a wallet import for the same backend, store and
+payment method reuses the existing wallet. If a different route claims the
+same wallet fingerprint, the second import sees the first one's changes
+and refuses the duplicate.
+For an on-chain store with a read-only key, create a
 wallet-history key to import the wallet from BTCPay, or map the store to a
 wallet you already track.
 
 #### Multiple stores and keys
 
-- One key can cover many stores; discovery lists every store it can see.
+- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+  enter a new one and press **Check key and stores**. Each batch uses one
+  server and API key. Use **Change server** to start a fresh selection.
+  Changing a new server URL clears the pasted key. Saved instances show
+  the server host and backend name when both are available.
+  A single eligible store starts checked. When the key lists several stores,
+  check the ones to set up together. Search by name, store ID, wallet
+  or payment method. **Select matches** and **Clear matches** apply across all pages.
+  Checking a search result selects the whole store. For example, a search
+  for Lightning can also find stores with on-chain payments. Expand a row to
+  change individual payment methods.
+- **Review selected** lists the entire batch and shows the totals by import
+  method. Pending link removals stay visible in both views. **Edit selected stores together**
+  can link eligible new on-chain methods to a tracked wallet on the same
+  chain. Choose a wallet only if it receives those payments. This leaves
+  recognised wallets and existing links alone. The records-only option
+  keeps invoices and payouts for eligible new methods, including recognised
+  wallets, without adding a balance or pairing those methods. Expand a row
+  to review or adjust the result before saving.
+- The Save button counts checked stores even when a search hides them.
+  Unchecked stores keep their current setup. Choose
+  **Wallets & sources → Stores**, then **Manage** to unlink
+  an existing wallet. **Remove link** in setup can stop an invoice-only
+  route. **Leave unchanged** omits an existing wallet source or payment
+  ledger from the batch. Archive or delete those wallets in **Wallets &
+  sources**. If store names repeat in the list, new wallet labels include
+  the store ID. The core avoids names already taken in the book or reserved
+  by the same batch when generating a label. Explicit label conflicts still
+  stop setup.
+  Existing wallet links use the wallet ID when saved again, so renaming a
+  wallet cannot redirect its stores to another wallet with the old name.
+  Eligible on-chain wallets include Wasabi, Samourai and Ledger Live file
+  wallets on the matching chain. A saved store name updates the other
+  mappings of that same store and backend. A name change alone keeps
+  the wallet's sync checkpoint and UTXO inventory intact.
+- Saving loads invoice records for the active routes. If some stores cannot
+  supply payouts, the result flags the payout count as incomplete.
+  **Refresh wallets after
+  setup** also syncs the affected wallets, including other stores already
+  mapped to a shared wallet. If a checked store only keeps invoices for a
+  shared wallet, check which store imports its history or maps it to a
+  tracked wallet.
+- In **Wallets & sources**, each wallet appears once by default.
+  **Stores** groups stores by saved backend and store ID.
+  With multiple backends, **Filters → BTCPay server** narrows the list.
+  The filter contacts no server. When two servers return the same
+  wallet fingerprint, the core refuses a second wallet source even if the
+  store IDs and payment methods match. If an older book already has both
+  sources, `--recommended` leaves the conflicting source untouched and
+  applies eligible routes for other stores.
 - A second key for the same server (for example one per store owner, or a
   wallet-history key scoped to one store) is saved as another backend. The plan
   lists `sibling_backends` and flags stores already imported through another
@@ -611,6 +687,36 @@ tell such plugins from older ones; setup then recommends a `wallet_source`.
 Older plugins, stores without Bark set up, and keys that cannot view the
 wallet keep a payment ledger.
 
+When Ark checkout is off, a Bark-capable server may list only Lightning or
+LNURL even though Bark still settles those payments. The explicit setup
+inspection checks for the store's Bark wallet if the key can view it. When
+history is available, recommended setup imports the full wallet so later
+sweeps can be reconciled with the receiving wallet. The recommended plan
+keeps Lightning invoices as provenance whether Ark checkout is on or off.
+An unreadable response from an unlisted wallet leaves its history availability
+unknown and adds a warning for that store. Setup can still use the other results.
+With Ark checkout on and no wallet history, the recommended plan books Ark
+and Lightning through their own payment ledgers when both methods are enabled
+and Lightning is not already tracked. Setup refuses to add a Bark history
+source alongside a Lightning ledger in the same plan.
+If a separate wallet settles some of the store's Lightning payments, sync
+Bark first, then add a Lightning ledger for the separate wallet.
+If Ark checkout is off and barkd is temporarily unreachable, the default
+plan follows the listed Lightning methods. Setup still offers a Bark payment
+ledger that can switch to wallet history later.
+A store that already has a Lightning payment ledger, including an archived
+ledger, needs a reviewed conversion before setup can add a Bark history
+source. Its Bark payment ledger continues to book Ark payments until that
+review and reports `lightning_ledger_review_required` on sync.
+
+For Bark or Lightning balance routes without address evidence, an unbound
+book can use mainnet or regtest supplied with inline setup, or regtest from
+a saved connection. Saved mainnet values can come from older setup defaults,
+so those values leave the route's network implicit unless there is address
+evidence or the route names its network. Setup refuses a
+testnet3, testnet4 or signet balance route because BTCPay cannot tell those
+networks apart. A bound book keeps its network when a route omits it.
+
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
 fee included, to the msat:
@@ -665,7 +771,8 @@ earlier it could not link to the receipt and would read as a payment out.
 
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
-wallet to the Bark import. Every active row the ledger booked must match
+wallet to the Bark import if the store has no Lightning payment ledger.
+Every active row the ledger booked must match
 exactly one Bark row of the same direction and amount; it is kept with its id,
 notes, tags and reviews, and takes Bark's fee, and an on-chain row takes the
 provenance a synced one carries, so it links like one (2026-12-05). If any cannot be matched, the
@@ -823,8 +930,161 @@ kassiber backends create esplora-onion \
 ```
 
 In the desktop app, entering a `.onion` backend host prefills the standard
-local Tor SOCKS proxy for that backend only. Kassiber does not start Tor; keep
-your Tor service running separately.
+local Tor SOCKS proxy for that backend only. Keep your Tor service running
+separately for these connections. The private Tor client below is reserved
+for managed Core.
+
+### Managed Bitcoin Core
+
+In setup choose **Run a new node on this computer**, or open **Settings →
+Bitcoin → Set up or manage a local node**. Kassiber handles installation and
+local RPC authentication without an admin password.
+Setup downloads Bitcoin Core 32.1 for Linux x86-64,
+Apple silicon or Windows x86-64. The app ships no Core binary. Other platforms
+can connect to a separately installed node.
+
+If you already use managed Core, stop the running node and open
+**Settings → Bitcoin** to download and start the new version. Kassiber
+reuses the selected data folder and watch-only wallets. Sign-in startup
+waits until you install the new version.
+
+**Use Tor only for Bitcoin Core** is checked by default. **Install Tor and
+Bitcoin Core** fetches the Tor Expert Bundle directly from
+`archive.torproject.org` first. That server sees your IP. Kassiber checks
+the pinned size and SHA-256 digest, starts a private Tor client, waits for
+the connection, then downloads Core through Tor. Setup shows progress for
+each step. Subsequent starts reuse the verified archive. The private Tor
+client stops with Core. Kassiber never installs a system service.
+
+Neither installer download has a total time limit. A network read that
+receives no data for 30 seconds times out. This limit applies to the Tor
+and Core archives only. Core's initial blockchain sync can take days.
+
+At **5%** Tor is trying to reach its first relay. After 30 seconds at
+that step, the private client retries once using the Tor Project's obfs4
+bridges. A bridge is an alternative entry relay and sees your IP. Kassiber
+checks the cached bundle again before using its Lyrebird helper and bridge
+list. No extra download is needed. The progress display restarts for the
+bridge attempt. This also applies to background and sign-in starts.
+
+To skip the direct Tor download, choose **Use my Tor** with your trusted
+local Tor service running on `127.0.0.1:9050`. The SOCKS5 greeting on Start
+checks protocol support and cannot authenticate the service. In both Tor
+modes the installer sends the Core download hostname to Tor. Core restricts automatic
+connections to onion peers, disables DNS seeding and local DNS lookups, and
+routes outbound connections through the same proxy. Initial sync can be
+slower. A proxy failure never enables direct networking. If the private Tor
+client cannot connect within three minutes, Core stays stopped. Retry or
+choose **Use my Tor** if you have a working local Tor service.
+
+Uncheck the box to permit direct download and Bitcoin networking for that
+start only. This exposes your IP to the servers and peers you contact.
+Stop and start again to change routes. Wallet RPC always stays on loopback.
+This option governs managed Core only. It leaves other backends, application
+update checks and provider settings unchanged.
+
+The installer checks the exact archive length and SHA-256 digest before
+extracting just `bitcoind`. It checks the executable digest before publication
+and on every launch. The trusted hashes come from the Kassiber build. There is
+no runtime signing-key lookup, OpenPGP check or automatic Core upgrade. For a
+release update, compare the official SHA256SUMS with independent Guix builder
+results, update both digests and sizes in `crates/node/src/install.rs`, and
+run the ignored `verify_release_archives` test against all three archives.
+For Tor Expert Bundle 16.0.4, the pins in `crates/node/src/tor.rs` were
+checked against the detached archive signatures and signed checksums from
+Tor Browser Developers (primary key
+`EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`). Verify both at each update
+and run `verify_bundles_and_run_offline` with `KASSIBER_TOR_ARCHIVES`
+pointing to the directory containing all three bundles.
+
+Choose storage before the first start. The choice sticks for this data directory.
+
+**Choose folder…** selects an existing folder on a trusted local disk, including
+an external SSD. Kassiber shows free space for that disk where available.
+On the first verified start it creates a new **Kassiber Bitcoin Core**
+subfolder for blocks, chainstate, indexes and watch-only wallets. Use an
+encrypted drive that supports private directories and file locking. An
+existing node directory cannot be adopted or moved through this control.
+The executable, Tor files, RPC cookie and folder selection stay on the
+computer. The book stays in its original location.
+
+Before ejecting, press **Stop** and wait for **Stopped**, then eject through
+the operating system. Pulling a running drive risks corruption. With the
+drive disconnected you can use saved history and reports. The managed node
+and its wallet syncs require the original data folder and its hidden marker.
+Reconnect at the same path or drive letter, select **Check drive**, then
+**Start Bitcoin Core**. A missing folder never triggers another blockchain
+download, a switch to the internal drive or a public server.
+
+- **Archive** is the default. Budget at least 1 TB and room for growth. Choose
+  this for older wallets, many wallets, or importing more history later.
+- **Pruning** still downloads and checks the full blockchain. The 10 GiB
+  target covers block files only. Allow at least 50 GB for the node and room
+  for growth. A wallet birthday before retained history can require downloading
+  the chain again. Do not move the birthday forward to bypass a coverage error.
+
+Kassiber shows available space when the filesystem reports it. If an
+archive looks too large and at least 50 GB is free, **Use pruning** changes
+the storage choice without starting Core. Starting with too little space
+requires explicit risk confirmation. If the estimate is unavailable,
+check free space on the selected drive before starting. Initial
+validation can take days. Core uses a basic block filter index for rescans
+and its default `assumevalid` setting. It downloads the full chain and may
+skip historical script checks for sufficiently buried blocks on the chain
+containing its built-in block hash. No snapshot or public wallet server is used.
+The first sync can stay below 1% while Core finds peers and checks block
+headers. This is separate from the Tor connection percentage.
+Once the start request is accepted, continue onboarding during Tor setup, download,
+verification or initial block validation. Setup saves the local reference
+without contacting the node. If the download fails, the book can still be
+created. Retry from **Manage node** on Overview or Settings → Bitcoin.
+A failed status read keeps the stop control available for a running session.
+For a foreground session, stop Core before changing connections during setup.
+**Other connections** leaves a background session running. In an existing book
+choose **Add to this book** to save the endpoint. Existing
+wallet assignments stay in place. Additional books in the same folder can
+reuse the managed backend when its endpoint, network and local cookie match.
+The folder keeps its default server. Select the local backend for wallets you
+want to move. A managed wallet sync waits for mainnet with initial download
+finished and a positive block count matching the known header count. Retry
+the wallet sync after validation. Node progress alone establishes no wallet
+history, ownership, or report readiness.
+
+One Core process shares the chain and block filters across wallets. Each
+wallet keeps its own watch-only Core wallet and scan checkpoint. First scans
+still cost time per wallet. For frequent imports across large wallet sets,
+connect your own full-history Electrum or Fulcrum indexer through the first
+option. Kassiber does not install an indexer.
+
+**Stop** and offline mode end a managed session. By default quitting Kassiber
+also stops Core. Opening Kassiber or a book never starts it. Two independent
+options are off by default.
+
+- **Keep Core running after I quit Kassiber** applies to this start. Downloads,
+  validation, peer connections and local RPC can continue in a separate
+  process while the desktop is closed. Reopen **Settings → Bitcoin** to see
+  progress or stop Core. To change this choice, stop and start again.
+- **Start Bitcoin Core at sign-in** adds a per-user login item on Linux desktops
+  supporting XDG Autostart, macOS and Windows. On Windows, look for **Kassiber
+  Bitcoin Core** under **Settings → Apps → Startup**. This needs no administrator
+  privileges. Windows can disable it independently. The option is unavailable
+  if the executable path cannot fit in a Windows startup command.
+  It starts the installed node with Kassiber’s private Tor client even when
+  Kassiber is closed. It skips startup if either package is missing, the data
+  drive is absent or offline mode is active. It never downloads software or
+  reuses a direct-network exception. If skipped, start manually when ready.
+  Uncheck the option to disable future starts. Use **Stop** separately to
+  end a running session.
+
+The helper never opens a book or starts wallet syncs. By default the data lives under
+`bitcoin-core/main` in the OS user's native Kassiber state directory.
+The default and custom folders are both outside the book, its SQLCipher
+encryption and its backups. Protect the data directory
+like any other watch-only wallet. Removing a book or backend leaves it intact.
+Core uses its own settings file for reopening watch-only wallets and ignores
+the user's bitcoin.conf. RPC is restricted to `http://127.0.0.1:38329` with
+a local cookie. Keep this port free. If the daemon crashes, check for a
+surviving process before restarting. No other Core process is stopped.
 
 ### Bitcoin Core RPC
 
@@ -832,6 +1092,9 @@ Use this when you run your own node.
 
 - supports Bitcoin descriptor/xpub/address refresh from your own node
 - Kassiber creates or reuses a dedicated watch-only Core wallet per Kassiber wallet
+- Read-only RPC calls can reuse connections. Wallet creation and imports
+  release their connections after each request to leave room for other wallets
+  under Core's RPC connection limit.
 - descriptor imports are ranged per receive/change branch; repeated refreshes
   widen the range from observed transaction history / UTXOs and otherwise use
   `listsinceblock`

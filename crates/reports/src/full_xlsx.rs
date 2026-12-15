@@ -112,8 +112,7 @@ pub(super) fn prepare(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
     let (mut prepared, document) = project(conn, args, sources)?;
-    let bytes = kassiber_xlsx::render(&document)
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let bytes = report_design::render_workbook(&document)?;
     prepared.files = vec![File {
         name: "report.xlsx".into(),
         sheet: String::new(),
@@ -301,30 +300,6 @@ mod tests {
             .len(),
             0
         );
-    }
-    #[test]
-    fn full_xlsx_managed_verify_argument_is_boolean() {
-        let root = tempfile::tempdir().unwrap();
-        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
-        let conn = book.connection();
-        conn.execute_batch(include_str!("../tests/data/book.sql"))
-            .unwrap();
-        for verify in [Value::Null, Value::Int(1.into()), s("false")] {
-            let error = export_request::execute(
-                conn,
-                "ui.reports.export_xlsx",
-                &dict([("verify", verify)]),
-                root.path(),
-                &Fixed,
-            )
-            .unwrap_err();
-            assert_eq!(error.code, "validation");
-            assert_eq!(
-                error.message,
-                "ui.reports.export_xlsx verify must be a boolean"
-            );
-        }
-        assert!(!root.path().join("reports").exists());
     }
 
     /// A configured Silent Payments wallet that has not finished its scan

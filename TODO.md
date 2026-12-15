@@ -48,17 +48,17 @@ Since the stack's B8 layer the Rust binary has production authority, and
 commit is tagged `archive/python-backend`. In the Rust backend sections below,
 Python, census, shadow and hybrid comparisons describe how the port was
 verified: those lanes ended with the removal. Acceptance now runs on frozen
-goldens, `scripts/replay-sessions.sh` and `crates/mutation-check`. Items that
-only fixed or compared Python were removed.
+goldens and `crates/mutation-check`; the nightly session replay was retired in
+December 2026. Items that only fixed or compared Python were removed.
 
 - [ ] Owner sign-off on the Rust-blessed export goldens listed in
   [plan 22](docs/plan/22-python-removal.md#rust-blessed-export-goldens-owner-sign-off-required).
-- [ ] Redesign the extension model for a Rust-only backend before any step of
-  [plan 19](docs/plan/19-extensions.md) is accepted; its code tiers assume
-  Python.
+- [ ] Verify the [extension worker](docs/reference/extensions.md#worker-isolation)
+  on native macOS and Windows, including IPC denial tests and running
+  a locally built SDK project from a packaged install.
 - [ ] Rename the `requires_python_migration` error code: no Python migration
   exists any more, but the code is a public contract (desktop, AI references,
-  recorded sessions), so the rename needs its callers updated together.
+  goldens), so the rename needs its callers updated together.
 - [ ] `freshness_job_failed` reports `error_class` `builtins.EngineValueError`
   where Python reported `kassiber.core.engines.errors.EngineValueError`; pick
   a Rust-native class naming and document it.
@@ -66,14 +66,41 @@ only fixed or compared Python were removed.
   can stay retired: the Austrian Neu cutoff copies comparison, the
   tax-country end-to-end modules, the Bitpanda importer tests and the AI tool
   schema budget test.
-- [ ] Session replay: test `replay` → `replay --update` → `replay` end to end
-  from a checkout other than the recording's. The re-record tests in
-  `crates/session-replay/src/replay.rs` drive `replay::rerecorded` with a
-  hand-built replay, because a live replay needs the clock shim beside the
-  test binary.
-- [ ] Session replay: cover a re-record that maps a file name back to the
-  recorded paths, and one that rewrites an encrypted book's plaintext and so
-  drops its stale ciphertext; neither has a test yet.
+
+## Test purge follow-ups
+
+The December 2026 purge deleted about 2,500 low-signal tests and retired the
+nightly session replay. Left over:
+
+- [ ] Replace the restored byte goldens with focused assertions. Two rounds
+  brought back the deleted tests that were the only killers of a real rule:
+  66 for security, privacy and money rules, then 248 more after every dropped
+  rule was read by meaning and its mutation run against the surviving tests
+  (lists in `/srv/build-fast/scratch/test-purge/restore-list.json` and
+  `/srv/build-fast/scratch/test-purge/mut/restore-batch*.json`). Many are
+  whole-output Python-parity goldens that pin far more than their rule.
+- [ ] Merge round: fold the 919 tests the triage marked MERGE into about 300
+  table tests (`/srv/build-fast/scratch/test-purge/triage/*.tsv`, verdict
+  MERGE).
+- [ ] `crates/wallets/tests/analysis_recovery.rs` never runs in CI, because
+  the workspace pass doesn't enable `kassiber-wallets/test-harness` (the
+  freshness replays now have their own step). Its two tests take minutes:
+  speed them up and wire them in, or delete them.
+- [ ] The desktop scene check (`scenes_are_accessible_and_translated`) never
+  runs in CI. Each Transactions scene waits out a 30 s load deadline on an
+  empty book.
+- [ ] Remove the now-unused `KASSIBER_TEST_SQLITE_SEED` hook
+  (`kassiber_store::seed_test_prng`).
+- [ ] `interpretation::partial` in `crates/custody` and the tax engine's
+  `prepare` operation have no production caller.
+- [ ] Remaining slow tests:
+  - `publication_every_write_failure_restores_encrypted_book_state_across_restart`
+  - the two store write-lock KEEP tests that still hold 700 ms
+  - the sync host-limit test's 5 s hold timeout
+  - the envelope `reviewer_corpora` extra seeds, now `#[ignore]`d and in
+    need of a nightly job
+- [ ] Owner decision: the desktop's `decimal_btc_rounds_like_the_daemon`
+  rounds sub-msat input, but AGENTS.md says such input is refused.
 
 ## Rust backend R0
 
@@ -83,7 +110,7 @@ test-disposition inventory, the session harness, the Rust no-egress guard, and
 the feasibility spikes are in place; these remain:
 
 - [ ] Add test-only clock and entropy injection for whole CLI and daemon runs,
-  so recorded sessions replay strictly. The custody build clock and its hash/id
+  so whole-run goldens compare strictly. The custody build clock and its hash/id
   golden vectors are in place.
 - [ ] Validate the spike conditions natively on Windows: SQLCipher packaging
   and keyring formats. macOS passed on 2026-11-07, including the Touch ID
@@ -389,9 +416,12 @@ against the Rust port and slices the gaps.
 - [x] S12: the R6 crates follow main through #714 (AI catalog, providers,
   tools, MCP grants, chat files and uploads, visuals); see
   [after S12](docs/reference/rust-main-sync.md#after-s12).
-- [ ] S12 remainder: `ui.wallets.import_attachment.plan/apply` and
+- [x] S12 remainder: `ui.wallets.import_attachment.plan/apply` and
   `import_document.plan/apply` (after S8's wallet completeness), and
   `ui.wallets.read_document` (its model call off the request loop).
+- [x] Inspect staged workbooks, match records offline, and require separate
+  confirmation for watch-only wallet ownership and private payment links.
+- [ ] Verify case coverage on a representative anonymized legacy workbook.
 - [x] S1b: every workspace crate's tests pass on the S1 schema. Whole-book
   checks compare table names with the store manifest, and frozen oracle
   dumps are upgraded by `tests/rust_port/upgrade_schema_dumps.py`; see
@@ -670,6 +700,14 @@ starts from `0d4fbc28`; the complete service slice remains open.
   [native continuation](docs/reference/rust-shell.md#desktop-backup-continuation-r5),
   including scoped previews, cancellation and locked safe restore. Compressed
   archives, hardlink export and remaining archive/platform parity remain open.
+- [x] Add [encrypted AI restore points](docs/reference/privacy-and-security.md#automatic-ai-restore-points)
+  for chat and MCP writes, desktop preview and removal, and per-turn history
+  with navigation to transaction edits.
+- [ ] Encrypt managed evidence for encrypted projects. Keep file keys and
+  references in SQLCipher, stream authenticated files through a shared store,
+  and verify migration, crash recovery, backup, rotation and deletion. Preserve
+  independent attachment identities. Measure duplicate bytes before sharing
+  immutable encrypted files across restore points. Keep explicit exports portable.
 - [ ] Consider attachment content hashes in a future backup format/product
   change. The current Python-compatible manifest records only file counts;
   this Rust port deliberately retains that behavior.
@@ -855,8 +893,7 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Update the in-product AI reference `crates/ai/skill_references/wallets-backends.md`
   for Bitvavo (cancelled withdrawals and transfers, funding-history txids)
   and Bitfinex (funding-wallet deposits and withdrawals, Lightning rows,
-  equal withdrawal fees) in a change that re-records the sessions pinning
-  its text.
+  equal withdrawal fees), with a golden update where one pins its text.
 - [x] Add the Rust-only, read-only Bitfinex API sync (`wallets sync-bitfinex`,
   write-permission refusal, signed paged reads, the exchange and funding wallets' BTC as
   `reported_balance`) and Reports CSV/zip import (`wallets import-bitfinex`)
@@ -916,7 +953,7 @@ projections stay Python. Progress and remaining work for this slice:
   blank for false"; a blank cell now falls back to the file's
   `--amount-includes-fee` statement. The text is pinned by the frozen Python
   import vectors, so reword it with a reviewed vector rewrite.
-- [ ] With the next reviewed session re-record, tell the assistant in
+- [ ] Tell the assistant in
   `crates/ai/skill_references/wallets-backends.md` (after
   `transfers_only_confirmed`) to ask about `fee_convention_unconfirmed` /
   `fee_convention_unstated` and pass `amount_includes_fee`, never guessing.
@@ -1444,6 +1481,11 @@ registers them; exit-tax preserves its reference no-registration boundary.
   [shared report design](docs/reference/report-design.md) and move the full
   report, Austrian E 1kv, exit-tax and source-of-funds PDFs onto it (the
   fixed-pitch writer is gone).
+- [x] Start desktop report exports with minimal disclosure. Offer a
+  [compact source-of-funds PDF](docs/reference/source-of-funds-review.md#pdf-layouts)
+  with an optional target ID and keep the project link in the final footer.
+  Distinguish documented transfers from owner-attributed origins and show
+  linked purchases separately in the preview and statement.
 - [x] Roll out the [report design](docs/reference/report-design.md#rollout)
   one report per commit: XLSX, CSV, the source-of-funds bundle and native
   registration of every report export. The audit package renders no report
@@ -1925,6 +1967,13 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [x] Include the sending wallet's own network fee alongside the classified
+  residual of a missing-wallet bridge. The gap story checks both the exact
+  debit and the empty sending wallet.
+- [x] Trace a verified exchange withdrawal back to an unambiguous pool of
+  journaled, import-backed BTC purchases. The report names each exchange
+  record separately and leaves uncertain origins open for review.
+
 - [ ] Exchange fiat lost in the finalized tax projection: a custody slice
   keeps the row's `fiat_rate` and clears `fiat_value`/`fiat_value_exact`
   (`crates/custody/src/finalized_projection/principal.rs`), and the tax
@@ -2031,14 +2080,14 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   2025 may use `global_then_wallet`); other countries keep the allocation.
 - [x] Offer generic books the per-wallet pool for every supported method,
   retaining the global default ([pool scopes](docs/reference/tax.md#pool-scopes)).
-- [ ] Desktop book settings: a settings dialog on `ui.profiles.settings` and
-  `ui.profiles.update` (dry run first, then apply) for any book, including
-  currency, holding days, coarse review, the rail default, the tax year
-  start and the zone ([book settings](docs/reference/tax.md#book-settings));
-  add `ui.profiles.settings` to the desktop's `ALLOWED_DAEMON_KINDS`; year
-  menus and export presets on the book's tax year and `YYYY-YY` labels; the Overview's realized label as tax-year to date.
-- [ ] Give the assistant and MCP the book settings: `ui.profiles.settings`
-  as a read tool and `ui.profiles.update` as a mutating, non-reversible
+- [x] Desktop [book settings](docs/reference/tax.md#book-settings) with
+  preview and apply, pool choice at creation, rate age and policy history.
+- [x] Compare and version [planning scenarios](docs/reference/tax-variants.md)
+  over one projection. Expose policy choices and comparison totals through
+  the read-only assistant and MCP tool.
+- [ ] Check year menus, export presets and Overview labels against each
+  book's tax year and `YYYY-YY` labels.
+- [ ] Give the assistant and MCP `ui.profiles.update` as a mutating, non-reversible
   policy tool (always asks) whose plan step is its own `dry_run` preview,
   appended as Rust-only tools (`RUST_ONLY_TOOLS` in
   `crates/ai/tests/python_vectors.rs`, `RUST_ONLY` in
@@ -2241,9 +2290,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
   on a broker-to-desktop channel; logs must stay RAM-only.
 - [ ] Mention `ui_diagnostics_recent_failures` (and the later read tools) in the
-  bundled skill references (`journal-processing.md`, `troubleshooting.md`)
-  once a reviewed session re-record can follow. Recorded sessions read those
-  references verbatim, so new text needs owner sign-off.
+  bundled skill references (`journal-processing.md`, `troubleshooting.md`);
+  new text needs owner sign-off.
 - [ ] Deferred (edge case): a plan preview whose target is past the
   100-row effects cut produces no failure record; detecting it needs the
   full after-state from the planner.
@@ -2283,8 +2331,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
   The catalog schemas describe them, but
   `crates/ai/skill_references/journal-processing.md` still lacks them: an
-  edit changes the verbatim read-tools output, so it waits for a reviewed
-  re-record of the affected sessions and a test-data lock bump. The text
+  edit changes the verbatim read-tools output, so it needs a golden update.
+  The text
   should prefer these, and `channel_close` for a Lightning channel closed
   to an own wallet, to a hand-authored `manual_bridge`.
 - [ ] List `classify_pair_residual` among a pair suspense case's
@@ -2344,41 +2392,19 @@ See [tax countries](docs/reference/tax-countries.md) and
   the owner confirms is a `reviewed_residual:network_fee` leg; a replacement
   created beside a supersede needs fresh leg ids. The AI catalog's leg `id`
   description ("Stable component-local leg id") invites models to reuse the
-  superseded component's ids. Recorded sessions pin the skill-reference text
-  and the catalog is the recorded Python registry, so both change with a
-  reviewed session re-record and a test-data lock bump. Alternatively, `create`
+  superseded component's ids. The catalog is the recorded Python registry, so
+  both change with a golden update. Alternatively, `create`
   could map supplied leg ids onto derived ones as `revise` does, which changes
   stored ids for every create that supplies them (frozen book fixtures name
   explicit ids).
 
-- [ ] Resolve outbound collaborative rows without excluding them. A received
-  Payjoin now clears through its acquisition kind
-  ([a Payjoin you received](docs/reference/custody-resolution.md#a-payjoin-you-received)),
-  but its outbound counterparts stay `privacy_hop_unresolved` and every later
-  spend of the wallet waits behind `custody_basis_barrier`: a collaborative
-  payment whose fee the outside party paid (the wallet's net delta is the
-  payment) and a CoinJoin in which the wallet pays only a fee share (the
-  delta is that share). No review path exists: `kind_override` is inbound
-  only, and a custody component refuses a source without an owned
-  destination (`missing_owned_destination`) or a fee-only source. Proposed
-  operation: an owner attestation on the held row, `external_payment` or
-  `fee_share`, accepted under the same conditions as the receipt (current
-  authoritative observation, `implicit_wallet_delta`, no other row of the
-  txid) and booked as a disposal or a fee of the net delta at market value.
-  Risks: an output to an unconnected own wallet must not become a disposal
-  without the owner saying so, and a fee share must not absorb a payment.
-  Callers: `review_operations`, `review_cases` (`supported_operations`), the
-  quarantine catalog's actions, the AI review tools and their catalog
-  description, and the desktop Review card. Done when the regtest probes
-  P2 and P3 of the 2026-11-21 Clams comparison book on review without an
-  exclusion.
-- [ ] Teach the assistant's static texts the received-Payjoin path. The
-  `kind_override` bullet in `crates/ai/skill_references/journal-processing.md`
-  and the AI tool catalog's `kind` description still say "non-quarantined";
-  the review case's `supported_operations` and the `classify` action already
-  lead to it. Recorded sessions pin the skill-reference text and the MCP
-  registry golden pins the catalog, so the wording changes with a reviewed
-  re-record of the affected sessions and a test-data lock bump.
+- [x] Resolve shared transactions from wallet evidence, ask about losses
+  and receipts, and support reviewed batch answers and undo. Carry the
+  owner's principal through resolved rounds in the report. Cover both
+  ends of the sale deposit and the missing-wallet bridge in the
+  [Core and Electrum story](docs/reference/testing.md#coinjoin-proof-of-funds-story).
+- [x] Describe received Payjoin and shared-transaction review in the
+  assistant references and tool catalog.
 - [ ] Bump calculation semantics to 11 for settled replaced spends. Journals
   an older build processed keep a stale `conflicting_spend` quarantine for a
   transaction a confirmed spend replaced until the next input change or
@@ -2390,7 +2416,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   the new audit row lands in ~126 checked-in routing-ports and black-box
   transcripts, the v10 stamp is pinned in ~16 checked-in test books and ~30
   frozen test-data vector sets (journals, transfers, reports, wallets,
-  workspace) without a write mode, plus recorded sessions.
+  workspace) without a write mode.
 - [ ] Let the compatibility Electrum route retract replaced transactions as
   the Esplora route does. Journals and readiness now settle a transaction a
   confirmed conflicting spend replaced ([quarantines](docs/reference/tax.md#quarantines)),
@@ -2500,7 +2526,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   chain analysis (`chain-analysis … --network`, graph queries, labels, watches,
   acquisition, PSBT reads and the assistant's graph tools) still refuses
   `testnet4` (owner decision pending): its network lists are pinned by frozen
-  goldens (`analysis_traversal.json`, `analysis_watches.json`, the AI
+  goldens (`analysis_watches.json`, the AI
   `vectors.json`, then the MCP `registry.json`), and acquisition's `genesis()`
   allowlist leaves `testnet4` out although `kassiber_chain::genesis` has its
   hash; and a bare `tpub`/`upub`/`vpub` pasted without
@@ -2671,8 +2697,7 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Follow-ups to [exchange movements without a txid](docs/reference/custody-resolution.md#exchange-movements-without-a-txid)
   (amount-and-time links, 2026-12-01): describe `exchange_amount_time_unique`
   and `exchange_transfer_ambiguous` in the AI reference
-  `crates/ai/skill_references/journal-processing.md` with a reviewed
-  re-record of the sessions that pin it; let the desktop's ambiguity card
+  `crates/ai/skill_references/journal-processing.md`; let the desktop's ambiguity card
   offer the named candidates directly instead of the generic matching tools;
   a deposit funded by sends from several owned wallets in one transaction
   stays unmatched, and the exact-txid rule ignores `_kassiber_fee_included`
@@ -2685,13 +2710,12 @@ See [tax countries](docs/reference/tax-countries.md) and
   SQL platform and movement kind lists from custody's registry instead of
   pinning the written-out copy with a drift test (R1-STD-03); describe the
   shared registry, the named-address veto and the day window in the AI
-  reference with a reviewed re-record, and prove one book across CLI,
+  reference, and prove one book across CLI,
   daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
   match a named type instead of `(outputs, spent scripts)` (R1-STD-05).
   From the PR #893 review: describe fee-inclusive and split withdrawals
   without a txid (the lower of 1 % and 100,000 sat; dismissing one split
-  leg removes the candidate) in the AI reference with a reviewed re-record
-  (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
+  leg removes the candidate) in the AI reference (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
   split across CLI, daemon, desktop and AI projections (R1-STD-04); name
   the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
   the Binance statement importer's `_kassiber_fee_included` rows end to end
@@ -2720,8 +2744,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   held or unlinked by design; Bark Lightning payments to or from the
   owner's own Lightning node (same payment hash) still book as a disposal
   and an acquisition (exchange Lightning links match platform rows only);
-  describe `bark_txid_exact` deposits and splits in the AI reference with a
-  reviewed re-record.
+  describe `bark_txid_exact` deposits and splits in the AI reference.
 
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
@@ -2734,8 +2757,7 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 - [ ] Follow-ups to [exchange Lightning payments](docs/reference/custody-resolution.md#exchange-lightning-payments)
   (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` and
-  `exchange_lightning_hash_ambiguous` in the AI reference with a reviewed
-  re-record of the sessions that pin it; Phoenix outgoing payments link only
+  `exchange_lightning_hash_ambiguous` in the AI reference; Phoenix outgoing payments link only
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
@@ -2765,8 +2787,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   the file's hash (R1-SPEC-02); strip tabs and NBSP like custody in the
   `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
   edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
-  reference's dismissal guidance for own-wallet links, with a session
-  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  reference's dismissal guidance for own-wallet links (R1-STD-07). Round 2: group own-wallet rows by their resolved
   network (row, else the bound book's) so an explicit-signet wallet and a
   networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
   one predicate between the edge and rival scans (R2-STD-03). Codex on
@@ -2790,8 +2811,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   of requiring a rollback, and a later Bitcoin.de CSV add `BTC-Adresse` to
   payouts the API sync stored (PR #885 review R1-SPEC-03); name the
   provider-kind requirement in the AI reference
-  `crates/ai/skill_references/wallets-backends.md` with a reviewed
-  re-record of the sessions that pin its text (R1-STD-04); prove the
+  `crates/ai/skill_references/wallets-backends.md` (R1-STD-04); prove the
   wallet-kind refusal across the daemon, desktop and AI projections, beyond
   the wallets crate's file and API tests (R1-STD-06).
 
@@ -2805,8 +2825,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   immediate `updated` count but the stored run records `rows_updated` 0 for
   these formats, so `imports list` and its AI projection miss it
   (R1-BUG-1). Describe `fee_reading_needs_reimport` in the AI reference
-  `crates/ai/skill_references/journal-processing.md` with a reviewed
-  re-record of the sessions that pin it.
+  `crates/ai/skill_references/journal-processing.md`.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
@@ -2837,7 +2856,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   existing BTCPay provenance/document APIs; transaction detail already shows
   suggested payments/payouts with confirm/reject review. Scale reviewed
   suggestion resolution without duplicating balances.
-- [ ] Improve dense source-of-funds graph presentation after real-user feedback.
+- [x] Paginate dense source-of-funds PDF diagrams, cross-reference the
+  evidence and reconcile the target without overlapping level valuations.
+- [x] Apply a shared PDF and workbook palette, link PDF sections and evidence,
+  and show proportional wallet flows on compact graded source-of-funds routes.
+- [ ] Improve the interactive source-of-funds graph after real-user feedback.
   Preserve the existing editor and reviewed evidence workflow.
 - [ ] Add optional configured-backend observations to source-of-funds review
   with an explicit public-backend privacy warning. Keep observations weak
@@ -2866,8 +2889,7 @@ the shell notification, the Reports warning, and the title-bar exchange sync.
 Remaining:
 
 - [ ] Carry source coverage in `ui.report.blockers` (as a warning that keeps
-  `ready`) once it takes a period; recorded sessions and goldens pin today's
-  payload. The assistant reads `ui_sources_coverage` meanwhile.
+  `ready`) once it takes a period; goldens pin today's payload. The assistant reads `ui_sources_coverage` meanwhile.
 - [ ] Fill `api_history_limit` per exchange module where its API stops
   returning history, so hybrid sources say "CSV covers history before …".
 - [ ] Say "this file matches an earlier import" by hash: identical re-imports
@@ -2913,12 +2935,10 @@ Remaining:
   Remove store stays enabled when the store's only Lightning method belongs
   to an imported wallet; `wallets update --config` can write
   `btcpay_lightning` without the attach checks or its invoice route.
-- [ ] BTCPay Lightning served by the Bark plugin with Ark checkout off: the
-  store lists only `BTC-LN`, so discovery cannot tell Bark is behind it and
-  setup offers a payment ledger (the 2026-11-27 double count). Probe the
-  store's Bark wallet during discovery, offer importing it, and show the Bark
-  mark on the store's Lightning; converting an existing payment ledger to a
-  linked wallet changes journals and needs a reviewed plan.
+- [ ] Show the Bark settlement mark on the store's Lightning method and offer
+  a reviewed conversion plan for an existing Lightning payment ledger after
+  Ark-checkout-off discovery finds its Bark wallet. Conversion can change the
+  journals and needs confirmation.
 - [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
   role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
   a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
@@ -2950,8 +2970,8 @@ Remaining:
   assistant transaction visuals, flagged-transaction lists in report and export
   views, journal entry lists, and minutes-apart/relative times computed from the
   placeholder. AI tool results still carry the raw value with `conf`/
-  `confirmed_at`; recorded sessions pin those reads and the skill references, so
-  a model-facing hint needs the opt-in projection route.
+  `confirmed_at`; goldens pin those reads, so a model-facing hint needs the
+  opt-in projection route.
   Also from the #813 desktop review:
   - **Portfolio chart:** it still starts in 1970 in a book without cached
     daily prices. The overview series fallback emits a placeholder-day point
@@ -3040,7 +3060,7 @@ Remaining:
   formatting. Follow [i18n](docs/reference/i18n.md) and the Austrian glossary;
   keep CLI/daemon output machine-deterministic.
 - [ ] Have the exit-tax preview name the Alt/Neu boundary (behind an opt-in
-  argument, as recorded sessions pin its shape) so the desktop's lot links to
+  argument, as goldens pin its shape) so the desktop's lot links to
   Transactions stop repeating the 2021-03-01 cutoff the tax engine owns
   (`lot_link` in `reports/ledger/exit_tax.rs`).
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
@@ -3192,8 +3212,7 @@ on the CLI, daemon and desktop.
 - [x] Desktop: an **Ask this backend** card on a saved Bitcoin backend's
   settings page (tip, fees, mempool, Core sync progress).
 - [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`,
-  `ui_wallets_checkpoints_check` and `ui_wallets_spend_cost` once recorded
-  sessions are re-recorded.
+  `ui_wallets_checkpoints_check` and `ui_wallets_spend_cost`.
 - [ ] Opt-in network watches ("tell me when this transaction confirms", "when
   fees drop below N") need an owner decision first: they are background
   requests, so each needs its own narrowly scoped switch under the egress
@@ -3231,7 +3250,7 @@ on the CLI, daemon and desktop.
   rebind their paths on restore, so a restored backend keeps its confirmed
   trust instead of failing closed until it is trusted again. Teach the
   `wallets-backends` skill reference the three certificate error codes (now
-  in docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  in docs/reference/ai.md).
   Remove a pin trusted from the Add backend form that was never saved (and a
   deleted backend's pin) once no backend names it; both stay on disk today.
   Editing a saved backend's URL or proxy keeps its pinned certificate (the
@@ -3270,9 +3289,10 @@ on the CLI, daemon and desktop.
   return `resume_required` or `missing_database` instead of creating a new
   plaintext DB when the file is missing (interrupted `secrets init`, unmounted
   volume). An agent's `status` currently answers "run `kassiber init`".
-- [ ] Surface and clean up plaintext leftovers: `kassiber.pre-encryption.sqlite3.bak`
+- [ ] Extend the desktop's migration-copy warning to cover legacy locations.
+  Surface and clean up plaintext leftovers: `kassiber.pre-encryption.sqlite3.bak`
   and `backends.env.pre-credentials-migration-*.bak` in `secrets status`,
-  startup warnings, and the desktop, with a cleanup command after
+  and startup warnings, with a cleanup command after
   `secrets verify`. Stage backup/restore/export temp trees inside the project,
   and create project dirs 0700 and DB/attachment/export/transcript files 0600
   regardless of umask.

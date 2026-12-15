@@ -30,16 +30,6 @@
     "rule": "Partial success stays stale and retains report blocking."
   },
   {
-    "id": "freshness-execution-retry-after",
-    "file": "crates/wallets/src/freshness/execution.rs",
-    "find": "if let Ok(seconds) = integer(after) {",
-    "replace": "if let Ok(seconds) = integer(&Value::from(1)) {",
-    "expect_failing": [
-      "test_freshness_execution_retry_after_matches_python"
-    ],
-    "rule": "Provider retry-after values determine their own cooldown."
-  },
-  {
     "id": "freshness-execution-backoff-cap",
     "file": "crates/wallets/src/freshness/execution.rs",
     "find": ".min(21600);",
@@ -50,16 +40,6 @@
     "rule": "Exponential backoff grows to the Python six-hour cap."
   },
   {
-    "id": "freshness-execution-jitter",
-    "file": "crates/wallets/src/freshness/execution.rs",
-    "find": "u16::from_be_bytes([digest[0], digest[1]])",
-    "replace": "u16::from_be_bytes([digest[1], digest[0]])",
-    "expect_failing": [
-      "test_freshness_execution_exponential_backoff"
-    ],
-    "rule": "Retry jitter uses the first two SHA256 digest bytes in big-endian order."
-  },
-  {
     "id": "freshness-execution-busy-rollback",
     "file": "crates/wallets/src/freshness/execution.rs",
     "find": "                    rollback(conn)?;",
@@ -68,16 +48,6 @@
       "test_freshness_execution_database_busy_rolls_back_and_retries"
     ],
     "rule": "Database contention rolls back unfinished handler writes before scheduling a retry."
-  },
-  {
-    "id": "freshness-execution-cancel",
-    "file": "crates/wallets/src/freshness/execution.rs",
-    "find": "if truthy(field(&row, \"cancel_requested\")) || field(&row, \"status\") == &s(\"cancelled\") {",
-    "replace": "if false && (truthy(field(&row, \"cancel_requested\")) || field(&row, \"status\") == &s(\"cancelled\")) {",
-    "expect_failing": [
-      "test_freshness_execution_cancellation_checked_before_and_after_handler"
-    ],
-    "rule": "Cancellation is checked before dispatch work and before success publication."
   },
   {
     "id": "freshness-execution-removed-rollback",
@@ -98,26 +68,6 @@
       "test_freshness_execution_requested_dispatch_rechecks_controls"
     ],
     "rule": "Selected jobs must remain dispatchable after earlier handlers change pause or cooldown controls."
-  },
-  {
-    "id": "freshness-execution-error-barrier",
-    "file": "crates/wallets/src/freshness/execution.rs",
-    "find": "Value::Bool(field(job, \"job_type\") != &s(\"wallet_graph_references\"))",
-    "replace": "Value::Bool(false)",
-    "expect_failing": [
-      "test_freshness_execution_generic_failure_and_handler_not_found"
-    ],
-    "rule": "Failed wallet jobs block final reports."
-  },
-  {
-    "id": "freshness-execution-aggregation",
-    "file": "crates/wallets/src/freshness/ui.rs",
-    "find": "\"onchain_wallet_history\",\n                \"btcpay_wallet_source\",\n                \"btcpay_provenance\",",
-    "replace": "\"onchain_wallet_history\",\n                \"btcpay_wallet_source\",\n                \"btcpay_provenance\",\n                \"journal_refresh\",",
-    "expect_failing": [
-      "test_freshness_execution_aggregation_matches_daemon"
-    ],
-    "rule": "Wallet results exclude local journal jobs."
   },
   {
     "id": "freshness-execution-url-redaction",

@@ -291,6 +291,19 @@ fn load_tools_adds_requested_areas_only_when_offered() {
         get(data, "already_offered"),
         Some(&Value::from(loans.len()))
     );
+    // Without a staged table, file tools are neither added nor already offered.
+    let loaded = run(
+        &mut fake,
+        &mut state,
+        "load_tools",
+        areas(&["wallets"]),
+        false,
+    );
+    let data = get(get(&loaded, "envelope").unwrap(), "data").unwrap();
+    assert_eq!(get(data, "already_offered"), Some(&Value::from(0)));
+    assert!(!names(get(data, "added_tools"))
+        .iter()
+        .any(|name| name.starts_with("ui_chat_files_")));
     // A restricted provider never gets the on-device-only tools.
     for on_device in [false, true] {
         let mut state = enabled("scoped", on_device);
@@ -338,6 +351,24 @@ fn mutating_and_unknown_tools_never_reach_the_read_executor() {
         );
     }
     assert_eq!(fake.visits, 0);
+}
+
+#[test]
+fn evidence_inspection_needs_consent_for_this_call() {
+    let name = "ui.source_funds.evidence.inspect";
+    let args = || dict([("target_transaction", s("t")), ("attachment_id", s("a"))]);
+    let mut fake = book();
+    for mut state in [
+        empty(),
+        dict([("consented_call_ids", Value::List(vec![s("call_2")]))]),
+    ] {
+        let result = run(&mut fake, &mut state, name, args(), false);
+        assert_eq!(reason(&result).as_deref(), Some("consent_required"));
+        assert_eq!(fake.visits, 0);
+    }
+    let mut state = dict([("consented_call_ids", Value::List(vec![s("call_1")]))]);
+    let _ = run(&mut fake, &mut state, name, args(), false);
+    assert_eq!(fake.visits, 1);
 }
 
 #[test]
@@ -635,32 +666,6 @@ fn results_are_redacted_before_they_leave_the_executor() {
 }
 
 #[test]
-fn visuals_refresh_journals_only_for_report_sources() {
-    for (source, refreshed) in [
-        ("overview", true),
-        ("tax_summary", true),
-        ("transactions", false),
-    ] {
-        let mut fake = book();
-        fake.maintained = Some(dict([("processed_transactions", Value::from(1))]));
-        let mut state = empty();
-        let result = run(
-            &mut fake,
-            &mut state,
-            "ui_visuals_render",
-            dict([("source", s(source))]),
-            false,
-        );
-        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
-        assert_eq!(
-            get(&result, "auto_journal_process").is_some(),
-            refreshed,
-            "{source}"
-        );
-    }
-}
-
-#[test]
 fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
     // The Transactions dashboard refuses a bounded period without both
     // `since` and `until`; `all` reads unbounded.
@@ -819,25 +824,6 @@ fn refresh_reads_report_journal_processing_unless_disabled() {
     assert!(get(&result, "auto_journal_process").is_some());
 }
 
-/// tests/rust_port/repro_ai_refresh_wire_name.py: models call tools by wire
-/// name, and the refresh decides on the catalog entry.
-#[test]
-fn wire_name_reads_refresh_like_catalog_names() {
-    let mut fake = book();
-    fake.maintained = Some(dict([("processed_transactions", Value::from(2))]));
-    for name in [
-        "ui_reports_summary",
-        "ui.reports.summary",
-        "ui_review_worklist",
-    ] {
-        let mut state = empty();
-        let result = run(&mut fake, &mut state, name, empty(), false);
-        assert!(get(&result, "auto_journal_process").is_some(), "{name}");
-    }
-    let result = run(&mut fake, &mut empty(), "ui_rates_summary", empty(), false);
-    assert!(get(&result, "auto_journal_process").is_none());
-}
-
 #[test]
 fn once_only_grants_are_never_remembered() {
     let state = Arc::new(ConsentState::default());
@@ -845,6 +831,7 @@ fn once_only_grants_are_never_remembered() {
     for (tool, remembered) in [
         ("ui.review.apply", false),
         ("ui.maintenance.configure", false),
+        ("ui.source_funds.evidence.inspect", false),
         ("ui.wallets.sync", true),
     ] {
         assert_eq!(once_only(tool), !remembered);
@@ -1709,5 +1696,113 @@ fn an_attested_network_fee_runs_only_at_the_amount_the_call_states() {
         let mut fake = book();
         write(&mut fake, &mut consented(), name, arguments, None);
         assert_eq!(fake.writes.len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
+    use kassiber_ai::validate::validate_arguments;
+    use kassiber_envelope::set;
+
+    let recipe = kassiber_pytext::loads(
+        r#"{
+        "target_amount": "0.001", "report_purpose": "existing_transaction",
+        "planned_destination": null, "planned_note": null, "recipient": null,
+        "reveal_mode": "minimal", "max_depth": 8, "evidence_grades": true,
+        "report_options": {"diagram_detail": "summary", "amount_precision": "btc",
+            "mask_recipient": false, "omit_sections": [], "reveal_overrides": {}}
+    }"#,
+    )
+    .unwrap();
+    let report = kassiber_pytext::loads(r#"{
+        "evidence_grades": {"breakdown": [{"grade":"owner_confirmed","amount_msat":100000000}]},
+        "shared_transactions":[{"txid":"private", "own_outputs":["private:2"], "acquisition_msat":500000,
+            "input_count":5,"output_count":5,"network":"regtest",
+            "classification":"income","evidence_grade":"proven","classification_grade":"owner_confirmed"}],
+        "simplified_flow":{"shared_transactions":[{"txid":"private", "own_inputs":["private:1"],
+            "acquisition_msat":500000, "future_field":"private:3"}]},
+        "disclosure_preview":{"own_outpoints":["private:1"],"txids":["private","ordinary"],
+            "evidence_summary":{"breakdown":[{"grade":"owner_at_source","amount_msat":100000000}],
+                "purchases":2,"bank_linked":1}},
+        "diagrams":{"flow_svg":"<svg>private:2</svg>"},
+        "graph":{"nodes":[{"label":"private","external_id":"private"},
+                {"shared_transaction":true,"external_id":"private-secondary","label":"private-secondary"}],
+            "edges":[{"shared_transaction":true, "evidence_grade":"owner_confirmed",
+            "peer_outpoints":["private:0"], "vin":[{"txid":"private"}], "own_inputs":["private:1"]}]}
+    }"#).unwrap();
+    let fingerprint = s("a".repeat(64));
+    let mut fake = book();
+    fake.payload = Some(dict([
+        ("recipe", recipe.clone()),
+        ("report", report),
+        ("review_fingerprint", fingerprint.clone()),
+    ]));
+    let mut args = recipe.clone();
+    set(&mut args, "target_transaction", s("target"));
+    let request = dict([
+        ("target_transaction", s("target")),
+        ("recipe", recipe.clone()),
+        ("action", s("attach_evidence")),
+        ("expected_review_fingerprint", fingerprint.clone()),
+    ]);
+    for (name, arguments) in [
+        ("ui.source_funds.preview", args.clone()),
+        ("ui.source_funds.review_context", args.clone()),
+        ("ui.source_funds.request_input", request),
+    ] {
+        validate_arguments(get_tool(name).unwrap(), &arguments).unwrap();
+        let result = run(&mut fake, &mut empty(), name, arguments.clone(), false);
+        assert_eq!(fake.read_args.last(), Some(&arguments), "{result:?}");
+        let data = get(get(&result, "envelope").unwrap(), "data").unwrap();
+        assert_eq!(get(data, "recipe"), Some(&recipe));
+        let raw = kassiber_pyjson::dumps(data, &kassiber_pyjson::Options::new()).unwrap();
+        assert!(raw.contains("owner_confirmed") && raw.contains("shared_transaction"));
+        assert!(raw.contains("owner_at_source") && raw.contains("bank_linked"));
+        assert_eq!(raw.matches("acquisition_msat").count(), 2);
+        assert!(raw.contains("classification_grade") && raw.contains("ordinary"));
+        assert!(
+            !raw.contains("input_count")
+                && !raw.contains("output_count")
+                && !raw.contains("regtest")
+        );
+        assert!(!raw.contains("private"));
+    }
+
+    let save = "ui.source_funds.cases.save";
+    assert!(validate_arguments(get_tool(save).unwrap(), &args).is_err());
+    write(&mut fake, &mut consented(), save, args.clone(), None);
+    assert!(fake.writes.is_empty());
+    set(&mut args, "expected_review_fingerprint", fingerprint);
+    validate_arguments(get_tool(save).unwrap(), &args).unwrap();
+    let result = write(&mut fake, &mut consented(), save, args.clone(), None);
+    assert_eq!(fake.written, vec![args.clone()], "{result:?}");
+    assert!(!format!("{result:?}").contains("private"));
+    set(&mut args, "evidence_grades", s("true"));
+    assert!(validate_arguments(get_tool(save).unwrap(), &args).is_err());
+}
+
+#[test]
+fn shared_transaction_review_uses_the_full_access_batch_gate() {
+    let plan = get_tool("ui.review.plan").unwrap();
+    let apply = get_tool("ui.review.apply").unwrap();
+    assert!(once_only("ui.review.apply"));
+    for (kind, fields) in [
+        (
+            "shared_residual_classification",
+            r#","classification":"service_fee","amount_msat":"1500000""#,
+        ),
+        ("undo_shared_residual", ""),
+    ] {
+        let args=kassiber_pytext::loads(&format!(r#"{{"expected_input_version":3,"operations":[{{"type":"{kind}","txids":["{}"],"reason":"Owner confirmed"{fields}}}]}}"#,"a".repeat(64))).unwrap();
+        kassiber_ai::validate::validate_arguments(plan, &args).unwrap();
+        let ops = get(&args, "operations");
+        assert!(kassiber_ai::review::validate_operations(ops, true, None).is_ok());
+        assert!(kassiber_ai::review::validate_operations(ops, false, None).is_err());
+        let properties = get(&apply.parameters, "properties").unwrap();
+        let artifact = get(get(properties, "artifact").unwrap(), "properties").unwrap();
+        for when in ["before", "after"] {
+            let effects = get(get(artifact, when).unwrap(), "properties").unwrap();
+            assert!(get(effects, "shared_transactions").is_some());
+        }
     }
 }

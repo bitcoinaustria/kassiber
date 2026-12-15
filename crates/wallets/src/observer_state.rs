@@ -354,9 +354,28 @@ impl RecordReuse {
 }
 
 pub fn graph_hash(raw_json: &str) -> Result<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    const MAX_ENTRIES: usize = 16_384;
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], String>>> = OnceLock::new();
+
+    let key: [u8; 32] = Sha256::digest(raw_json.as_bytes()).into();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
     let parsed = kassiber_pytext::loads(if raw_json.is_empty() { "{}" } else { raw_json })
         .unwrap_or_else(|_| dict([("opaque_text", s(raw_json))]));
-    Ok(hash(compact(&parsed, false)?.as_bytes()))
+    let computed = hash(compact(&parsed, false)?.as_bytes());
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(key, computed.clone());
+    }
+    Ok(computed)
 }
 
 /// `canonical_graph_hash` for an already decoded (non-text) stored value.

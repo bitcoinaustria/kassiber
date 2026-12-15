@@ -74,6 +74,11 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.chain_analysis.sources.run",
     "status",
     "ui.egress.snapshot",
+    "ui.node.status",
+    "ui.node.location",
+    "ui.node.login",
+    "ui.node.start",
+    "ui.node.stop",
     "ui.network.offline",
     "ui.network.offline.set",
     "ui.overview.snapshot",
@@ -220,6 +225,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.projects.list",
     "ui.projects.create",
     "ui.projects.select",
+    "ui.backup.checkpoints",
+    "ui.backup.checkpoint_remove",
     "ui.backup.export",
     "ui.backup.preview",
     "ui.backup.apply",
@@ -239,6 +246,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.remove",
     "ui.privacy_hygiene.snapshot",
     "ui.loans.list",
+    "ui.loans.review",
+    "ui.loans.apply",
     "ui.loans.link",
     "ui.loans.mark",
     "ui.loans.unmark",
@@ -248,6 +257,14 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.document_import.import",
     "ui.wallets.import_samourai",
     "ui.wallets.ledger_preview",
+    "ui.extensions.inspect",
+    "ui.extensions.run",
+    "ui.extensions.preview",
+    "ui.extensions.apply",
+    "ui.extensions.share",
+    "ui.extensions.upgrade",
+    "ui.extensions.erase",
+    "ui.extensions.recover",
     "ui.wallets.import_preview",
     "ui.imports.list",
     "ui.imports.rollback",
@@ -338,6 +355,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.source_funds.suggest",
     "ui.source_funds.assemble",
     "ui.source_funds.evidence.list",
+    "ui.source_funds.evidence.inspect",
     "ui.source_funds.export_pdf",
     "ui.source_funds.export_bundle",
     "ui.source_funds.coverage",
@@ -484,6 +502,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.egress.snapshot"
             | "ui.freshness.status"
             | "ui.logs.snapshot"
+            | "ui.loans.review"
             | "ui.network.offline"
             | "ui.next_actions"
             | "ui.overview.snapshot"
@@ -517,9 +536,11 @@ pub fn is_read(kind: &str) -> bool {
 /// switch, AI providers and chat, backend probes, backups, staging, cancels of running jobs and
 /// the book switch). Everything else changes, or acts on, the open book.
 const NOT_BOOK_BOUND: &[&str] = &[
+    "ui.extensions.",
     "daemon.",
     "ui.projects.",
     "ui.network.",
+    "ui.node.",
     "ai.",
     "ui.chat.",
     "ui.secrets.",

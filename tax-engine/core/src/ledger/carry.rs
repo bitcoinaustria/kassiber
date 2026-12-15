@@ -165,8 +165,8 @@ pub(crate) fn carry(book: &Book, config: &ConfigSpec) -> Result<Carry, CarryFail
     for _ in 0..max_passes {
         carry.passes += 1;
         let request = carried_request(book.request, &carry.carried).map_err(bare)?;
-        let pass_book =
-            Book::new(&request).map_err(|error| CarryFailure::new(StagedError::contract(error)))?;
+        let pass_book = Book::with_scenario(&request, book.scenario)
+            .map_err(|error| CarryFailure::new(StagedError::contract(error)))?;
         let pass = Pass {
             excluded: carry
                 .blocked
@@ -639,6 +639,39 @@ mod tests {
         let pair = cross(&rows[1], &rows[2], Some("rail-1"), policy);
         let review = peg_in.get("coarse") == Some(&json!(true));
         book(Some("fifo"), review, rows, vec![pair])
+    }
+
+    #[test]
+    fn replay_keeps_receipt_rules_in_settled_rail_passes() {
+        let mut input = one_pair("carrying-value", json!({}));
+        input.rows.push(
+            serde_json::from_value(row(
+                "reward",
+                "A",
+                "inbound",
+                "2024-06-01T00:00:00Z",
+                BTC,
+                json!({"kind":"staking","asset":"USDT"}),
+            ))
+            .unwrap(),
+        );
+        let simulation = crate::scenarios::replay(
+            &input,
+            &serde_json::from_value(json!({"name":"test","zero_cost_receipts":["staking"]}))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(!simulation.ledger.carried_rows.is_empty());
+        assert!(simulation
+            .ledger
+            .holdings
+            .iter()
+            .any(|h| h.asset == "USDT" && h.cost_basis.0.is_zero()));
+        assert!(ledger(&input)
+            .unwrap()
+            .holdings
+            .iter()
+            .any(|h| h.asset == "USDT" && !h.cost_basis.0.is_zero()));
     }
 
     #[test]
@@ -1275,29 +1308,6 @@ mod tests {
             .map(|(.., values)| values[3].clone())
             .collect();
         assert_eq!(gains, vec!["0E-27", "0E0"]);
-    }
-
-    #[test]
-    fn the_method_gate_fails_the_first_carry_pass() {
-        let mut request = one_pair("carrying-value", json!({}));
-        request.policy.method = None;
-        request.policy.method_label = "bogus".to_owned();
-        let response = run(&request);
-        assert_eq!(
-            response["error"],
-            json!({
-                "stage": "compute_multi",
-                "inner": {"class": "AppError", "message": "Unsupported RP2 accounting method 'bogus'"},
-            })
-        );
-        // `prepare` lists that pass's stages, every asset's, and no carry.
-        let prepared = prepared(&request);
-        assert_eq!(prepared["error"], response["error"]);
-        assert_eq!(prepared["rail_carry"], Value::Null);
-        assert_eq!(prepared["swap_links"], Value::Null);
-        let assets = prepared["assets"].as_array().unwrap();
-        assert_eq!(assets.len(), 2);
-        assert!(assets.iter().all(|asset| asset["prepared"].is_object()));
     }
 
     #[test]

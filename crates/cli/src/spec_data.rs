@@ -3,8 +3,14 @@
 
 use crate::spec::*;
 
+macro_rules! ext_parser {
+    ($name:literal, $actions:expr, $options:expr, $indices:expr) => {
+        Parser { prog: concat!("kassiber ext ", $name), description: None, actions: $actions, options: $options, mutex_groups: &[], sections: &[Section { title: "options", description: None, actions: $indices }], defaults: &[] }
+    };
+}
+
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 430] = [
+pub(crate) static PARSERS: [Parser; 446] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -22,7 +28,7 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--diagnostics-out"], dest: Some("diagnostics_out"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("On error, write a public-safe diagnostics report to PATH, or use 'auto' for exports/diagnostics"), metavar: Some("PATH|auto"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--db-passphrase-fd"], dest: Some("db_passphrase_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read the SQLCipher database passphrase from this open file descriptor and close it after use; required for headless automation against an encrypted database."), metavar: Some("FD"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--operator-auth-fd"], dest: Some("operator_auth_fd"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Read fresh broker admin authentication from this fd"), metavar: Some("FD"), choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("daemon", 1), ("init", 2), ("status", 3), ("update", 4), ("offline", 5), ("verify-download", 9), ("operator", 10), ("mcp", 23), ("health", 30), ("next-actions", 31), ("commands", 32), ("projects", 34), ("chat", 39), ("chats", 40), ("secrets", 46), ("backup", 55), ("chain-analysis", 58), ("review", 104), ("maintenance", 109), ("backends", 111), ("context", 121), ("workspaces", 125), ("networks", 128), ("profiles", 134), ("accounts", 139), ("wallets", 142), ("transactions", 180), ("attachments", 184), ("metadata", 191), ("journals", 227), ("loans", 243), ("transfers", 248), ("views", 281), ("imports", 285), ("btcpay", 288), ("documents", 298), ("source-funds", 303), ("reports", 326), ("rates", 363), ("diagnostics", 370), ("ext", 430), ("ai", 372)], choice_help: &[ChoiceHelp { dest: "update", metavar: "update", help: Help::Text("Check for a new release and show the manual update command") }, ChoiceHelp { dest: "offline", metavar: "offline", help: Help::Text("Show or change offline mode, which blocks every outbound connection") }, ChoiceHelp { dest: "verify-download", metavar: "verify-download", help: Help::Text("Verify a release artifact against an SSH-signed SHA-256 manifest") }, ChoiceHelp { dest: "operator", metavar: "operator", help: Help::Text("Manage terminal broker leases, modes, and queued operations") }, ChoiceHelp { dest: "mcp", metavar: "mcp", help: Help::Text("Serve Kassiber's tools to external agents over MCP (stdio), within your grant") }, ChoiceHelp { dest: "health", metavar: "health", help: Help::Text("Summarize active-project readiness and blockers") }, ChoiceHelp { dest: "next-actions", metavar: "next-actions", help: Help::Text("Suggest the next safe actions for the active project") }, ChoiceHelp { dest: "commands", metavar: "commands", help: Help::Text("Describe the CLI command surface as machine-readable metadata") }, ChoiceHelp { dest: "projects", metavar: "projects", help: Help::Text("List, create, and select encrypted project containers") }, ChoiceHelp { dest: "secrets", metavar: "secrets", help: Help::Text("Manage SQLCipher database encryption (init, change passphrase, verify)") }, ChoiceHelp { dest: "backup", metavar: "backup", help: Help::Text("Export or import a `.kassiber` encrypted backup bundle") }, ChoiceHelp { dest: "chain-analysis", metavar: "chain-analysis", help: Help::Text("Local transaction investigations, tracing and evidence") }, ChoiceHelp { dest: "review", metavar: "review", help: Help::Text("Inspect, preview, apply, and verify accounting repairs") }, ChoiceHelp { dest: "maintenance", metavar: "maintenance", help: Help::Text("Repair or remove storage left by earlier Kassiber versions") }, ChoiceHelp { dest: "networks", metavar: "networks", help: Help::Text("Inspect and bind a book's network environment") }, ChoiceHelp { dest: "loans", metavar: "loans", help: Help::Text("Mark transactions as Bitcoin-backed-loan legs") }, ChoiceHelp { dest: "imports", metavar: "imports", help: Help::Text("File import runs, and rolling one back") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0), ("--version", 1), ("--project", 2), ("--data-root", 3), ("--env-file", 4), ("--format", 5), ("--machine", 6), ("--non-interactive", 7), ("--output", 8), ("--debug", 9), ("--diagnostics-out", 10), ("--db-passphrase-fd", 11), ("--operator-auth-fd", 12)],
         mutex_groups: &[],
@@ -514,7 +520,7 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--timeout"], dest: Some("timeout_seconds"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Float(120.0_f64), value_type: ValueType::Float, required: false, help: Help::Text("Maximum seconds to wait for daemon startup or provider stream activity. This is local transport control and is not sent in the prompt."), metavar: Some("SECONDS"), choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--reasoning-effort"], dest: Some("reasoning_effort"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Forward a provider-specific reasoning effort option when supported. Defaults to the provider's stored default effort, else auto."), metavar: None, choices: Some(&["auto", "low", "medium", "high", "xhigh", "max", "ultra"]), subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--fast"], dest: Some("fast"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Ask for the model's fast serving mode (Codex Fast service tier, Claude Opus fast mode). Billed at a higher rate; ignored by models and providers without one."), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--tool-loop-max-iterations"], dest: Some("tool_loop_max_iterations"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Maximum tool-loop iterations per turn (default: 16 for review, 8 otherwise)."), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--tool-loop-max-iterations"], dest: Some("tool_loop_max_iterations"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text(TOOL_LOOP_HELP), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--tool-profile"], dest: Some("tool_profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("full"), value_type: ValueType::Str, required: false, help: Help::Text("Tool schema to expose to the model: full (default) offers the complete catalog; scoped offers the tools behind the current question and lets the model load more; core keeps a small common set for small local models."), metavar: None, choices: Some(&["core", "scoped", "full"]), subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--permission-mode"], dest: Some("permission_mode"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("approval"), value_type: ValueType::Str, required: false, help: Help::Text("Who approves the assistant's changes: approval (default) asks before each one; auto approves changes another tool can undo and that stay on this machine, and asks for the rest; full_access approves everything, network actions such as syncs included."), metavar: None, choices: Some(&["approval", "auto", "full_access"]), subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--no-tools"], dest: Some("no_tools"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Disable daemon AI tools for this chat."), metavar: None, choices: None, subparsers: None },
@@ -2698,10 +2704,12 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--scan-to-index"], dest: Some("scan_to_index"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(500), value_type: ValueType::Int, required: false, help: Help::Text("Max derivation index per branch when scanning descriptor wallets"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--verify-on-chain"], dest: Some("verify_on_chain"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Fetch txids not in local history from a backend for per-leg classification"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--verify-backend"], dest: Some("verify_backend"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Backend name for --verify-on-chain (default: active backend)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workbook"], dest: Some("workbook"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text(WORKBOOK_HELP), metavar: Some("PATH"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workbook-offset"], dest: Some("workbook_offset"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text(WORKBOOK_OFFSET_HELP), metavar: Some("N"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--address", 4), ("--txid", 5), ("--candidate", 6), ("--file", 7), ("--csv", 8), ("--scan-to-index", 9), ("--verify-on-chain", 10), ("--verify-backend", 11)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--address", 4), ("--txid", 5), ("--candidate", 6), ("--file", 7), ("--csv", 8), ("--scan-to-index", 9), ("--verify-on-chain", 10), ("--verify-backend", 11), ("--workbook", 12), ("--workbook-offset", 13)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] }],
         defaults: &[],
     },
     Parser {
@@ -4600,10 +4608,11 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--target-transaction"], dest: Some("target_transaction"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--recipe-file"], dest: Some("recipe_file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("JSON report recipe, or an earlier review-context envelope"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--inspect-attachment"], dest: Some("attachment_id"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Locally inspect a managed evidence file for this target"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--target-transaction", 3), ("--recipe-file", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--target-transaction", 3), ("--recipe-file", 4), ("--inspect-attachment", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {
@@ -4823,7 +4832,7 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--target-transaction"], dest: Some("target_transaction"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--include-broad-hints"], dest: Some("include_broad_hints"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--max-passes"], dest: Some("max_passes"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(8), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--max-passes"], dest: Some("max_passes"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(16), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         ],
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--target-transaction", 3), ("--include-broad-hints", 4), ("--max-passes", 5)],
         mutex_groups: &[],
@@ -5374,19 +5383,22 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Store, option_strings: &["--planned-destination"], dest: Some("planned_destination"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--planned-note"], dest: Some("planned_note"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--reveal-mode"], dest: Some("reveal_mode"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: Some(&["labels_only", "minimal", "standard", "full"]), subparsers: None },
-        Action { kind: ActionKind::Store, option_strings: &["--max-depth"], dest: Some("max_depth"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(8), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--max-depth"], dest: Some("max_depth"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Int(32), value_type: ValueType::Int, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--diagram-detail"], dest: Some("diagram_detail"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("summary"), value_type: ValueType::Str, required: false, help: Help::Text("Simplified-flow detail: 'summary' clusters long paths, 'detailed' shows more hops."), metavar: None, choices: Some(&["summary", "detailed"]), subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--amount-precision"], dest: Some("amount_precision"), nargs: Nargs::Single, constant: Lit::None, default: Lit::Str("btc"), value_type: ValueType::Str, required: false, help: Help::Text("Render report amounts as BTC (8dp) or whole sats."), metavar: None, choices: Some(&["btc", "sats"]), subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--mask-recipient"], dest: Some("mask_recipient"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Mask the recipient label in the exported report."), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::Append, option_strings: &["--omit-section"], dest: Some("omit_section"), nargs: Nargs::Single, constant: Lit::None, default: Lit::List(&[]), value_type: ValueType::Str, required: false, help: Help::Text("Omit a verbose PDF section (repeatable)."), metavar: None, choices: Some(&["flow_levels", "transaction_details", "flow_links", "graph_nodes"]), subparsers: None },
+        Action { kind: ActionKind::Append, option_strings: &["--omit-section"], dest: Some("omit_section"), nargs: Nargs::Single, constant: Lit::None, default: Lit::List(&[]), value_type: ValueType::Str, required: false, help: Help::Text("Omit a verbose PDF section (repeatable)."), metavar: None, choices: Some(&["flow_levels", "transaction_details", "flow_links", "graph_nodes", "identifying_details", "intermediate_details"]), subparsers: None },
         Action { kind: ActionKind::Append, option_strings: &["--reveal-override"], dest: Some("reveal_override"), nargs: Nargs::Single, constant: Lit::None, default: Lit::List(&[]), value_type: ValueType::Str, required: false, help: Help::Text("Per-transaction reveal override (repeatable): '<tx-id>=show' or '<tx-id>=hide'."), metavar: Some("TXID=show|hide"), choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--save-case"], dest: Some("save_case"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--case-label"], dest: Some("case_label"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--recipient"], dest: Some("recipient"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::StoreTrue, option_strings: &["--evidence-grades"], dest: Some("evidence_grades"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text(EVIDENCE_GRADES_HELP), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--recipe-file"], dest: Some("recipe_file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Reviewed JSON recipe for --save-case"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--expected-review-fingerprint"], dest: Some("expected_review_fingerprint"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Require the exact review-context fingerprint when saving a recipe"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--target-transaction", 3), ("--target-amount", 4), ("--purpose", 5), ("--planned-destination", 6), ("--planned-note", 7), ("--reveal-mode", 8), ("--max-depth", 9), ("--diagram-detail", 10), ("--amount-precision", 11), ("--mask-recipient", 12), ("--omit-section", 13), ("--reveal-override", 14), ("--save-case", 15), ("--case-label", 16), ("--recipient", 17)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--target-transaction", 3), ("--target-amount", 4), ("--purpose", 5), ("--planned-destination", 6), ("--planned-note", 7), ("--reveal-mode", 8), ("--max-depth", 9), ("--diagram-detail", 10), ("--amount-precision", 11), ("--mask-recipient", 12), ("--omit-section", 13), ("--reveal-override", 14), ("--save-case", 15), ("--case-label", 16), ("--recipient", 17), ("--evidence-grades", 18), ("--recipe-file", 19), ("--expected-review-fingerprint", 20)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] }],
         defaults: &[],
     },
     Parser {
@@ -5842,14 +5854,15 @@ pub(crate) static PARSERS: [Parser; 430] = [
     },
     Parser {
         prog: "kassiber projects demo",
-        description: Some("Write a fresh copy of the bundled demo book into a new directory under PATH, remove earlier demo copies there, and build its local analysis index. Contacts nothing; the book has no sync backend."),
+        description: Some("Create a fresh private or business demo, replace earlier copies of that example under PATH and build the local analysis index. No sync backend or network access."),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--path"], dest: Some("path"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Directory that holds demo copies; defaults to demo/ under the state root"), metavar: Some("PATH"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--example"], dest: Some("example"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Sample book to open (default: business)"), metavar: None, choices: Some(&["private", "business"]), subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--path", 1)],
+        options: &[("-h", 0), ("--help", 0), ("--path", 1), ("--example", 2)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2] }],
         defaults: &[],
     },
     Parser {
@@ -5859,10 +5872,11 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--compare"], dest: Some("compare"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Compare a JSON array of named tax variants, 'saved' for all saved rules, 'saved:N' for one or 'revision:N' for exact replay. Planning only."), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--compare", 3)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3] }],
         defaults: &[],
     },
     Parser {
@@ -5884,10 +5898,12 @@ pub(crate) static PARSERS: [Parser; 430] = [
         Action { kind: ActionKind::BooleanOptional, option_strings: &["--require-coarse-review", "--no-require-coarse-review"], dest: Some("require_coarse_review"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Quarantine coarse (daily/monthly) priced events for manual review instead of accepting them at the coarse spot price."), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--dry-run"], dest: Some("dry_run"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Show what the change would do (fields, journals to reprocess, rows a currency change holds, readiness effects) without applying it"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--disposal-order"], dest: Some("disposal_order"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Which holdings to dispose of first when the country allows an election"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--max-rate-age-minutes"], dest: Some("max_rate_age_minutes"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Oldest cached rate to use in minutes (1-1440, default 1440)."), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--save-variant"], dest: Some("save_variant"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Save one named comparison variant as JSON. Does not change the filing policy."), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--label", 3), ("--fiat-currency", 4), ("--tax-country", 5), ("--tax-long-term-days", 6), ("--gains-algorithm", 7), ("--cost-basis-pool-scope", 8), ("--tax-year-start", 9), ("--timezone", 10), ("--bitcoin-rail-carrying-value", 11), ("--no-bitcoin-rail-carrying-value", 11), ("--require-coarse-review", 12), ("--no-require-coarse-review", 12), ("--dry-run", 13), ("--disposal-order", 14)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--label", 3), ("--fiat-currency", 4), ("--tax-country", 5), ("--tax-long-term-days", 6), ("--gains-algorithm", 7), ("--cost-basis-pool-scope", 8), ("--tax-year-start", 9), ("--timezone", 10), ("--bitcoin-rail-carrying-value", 11), ("--no-bitcoin-rail-carrying-value", 11), ("--require-coarse-review", 12), ("--no-require-coarse-review", 12), ("--dry-run", 13), ("--disposal-order", 14), ("--max-rate-age-minutes", 15), ("--save-variant", 16)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }],
         defaults: &[],
     },
     Parser {
@@ -6546,4 +6562,84 @@ pub(crate) static PARSERS: [Parser; 430] = [
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
+    Parser {
+        prog: "kassiber ext",
+        description: Some("Build and run unreviewed WebAssembly extensions locally. Review private changes and exports before approval."),
+        actions: &[
+            EXT_HELP,
+            Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("ext_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers {
+                names: &[("new",431), ("validate",432), ("test",433), ("install",434), ("list",435), ("uninstall",436), ("run",437), ("report",440), ("preview",438), ("apply",439), ("recover",441), ("share",442), ("upgrade",443), ("erase",444), ("prompt",445)],
+                choice_help: &[
+                    ext_help("new", "Create a standalone Rust extension project"),
+                    ext_help("prompt", "Prepare a local coding prompt for a new extension"),
+                    ext_help("validate", "Inspect a module, its permissions and SHA-256 without running it"),
+                    ext_help("test", "Try a local module without installing it or opening a book"),
+                    ext_help("install", "Install a pinned module without enabling or executing it"),
+                    ext_help("list", "List installed package hashes"),
+                    ext_help("uninstall", "Remove only the specified installed package"),
+                    ext_help("run", "Run one installed action with optional local input"),
+                    ext_help("report", "Share one wallet's observation fields with an installed action"),
+                    ext_help("recover", "Inspect all typed records without loading a package"),
+                    ext_help("share", "Preview or approve a host-rendered invoice or sale export"),
+                    ext_help("upgrade", "Test and approve a compatible package for a new history"),
+                    ext_help("erase", "Preview or approve irreversible erasure of a record and its children"),
+                    ext_help("preview", "Preview a command or query in a private extension history"),
+                    ext_help("apply", "Approve one exact append to a private extension history"),
+                ],
+            }) },
+        ],
+        options: &[("-h",0),("--help",0)], mutex_groups: &[],
+        sections: &[Section {title:"positional arguments",description:None,actions:&[1]},Section{title:"options",description:None,actions:&[0]}], defaults:&[],
+    },
+    ext_parser!("new", &[EXT_HELP, EXT_DIR, ext_option(&["--sdk"],"sdk","Path to crates/extension-sdk in a trusted checkout",true)], &[("-h",0),("--help",0),("--directory",1),("--sdk",2)], &[0,1,2]),
+    ext_parser!("validate", &[EXT_HELP, EXT_FILE], &[("-h",0),("--help",0),("--file",1)], &[0,1]),
+    ext_parser!("test", &[EXT_HELP, EXT_FILE, EXT_ACTION, EXT_INPUT, EXT_DRAFT_SOURCE], &[("-h",0),("--help",0),("--file",1),("--action",2),("--input",3),("--draft-source-sha256",4)], &[0,1,2,3,4]),
+    ext_parser!("install", &[EXT_HELP, EXT_DIR, EXT_FILE, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--file",2),("--sha256",3)], &[0,1,2,3]),
+    ext_parser!("list", &[EXT_HELP, EXT_DIR], &[("-h",0),("--help",0),("--directory",1)], &[0,1]),
+    ext_parser!("uninstall", &[EXT_HELP, EXT_DIR, EXT_PIN], &[("-h",0),("--help",0),("--directory",1),("--sha256",2)], &[0,1,2]),
+    ext_parser!("run", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_INPUT, EXT_DRAFT_SOURCE], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--draft-source-sha256",5)], &[0,1,2,3,4,5]),
+    ext_parser!("preview", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--allow-artifact",7),("--grant",8)], &[0,1,2,3,4,5,6,7,8]),
+    ext_parser!("apply", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION, EXT_COMMAND, EXT_STATE, EXT_FD, ext_option(&["--approval"],"approval","Approval digest from ext preview",true), EXT_ARTIFACT, EXT_GRANT], &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--input",4),("--state",5),("--passphrase-fd",6),("--approval",7),("--allow-artifact",8),("--grant",9)], &[0,1,2,3,4,5,6,7,8,9]),
+    ext_parser!("report", &[EXT_HELP, EXT_DIR, EXT_PIN, EXT_ACTION,
+        ext_option(&["--workspace"], "workspace", "Workspace containing the book",true),
+        ext_option(&["--profile"], "profile", "Book to read",true),
+        ext_option(&["--wallet"], "wallet", "Share only the approved fields for this wallet",true),
+        ext_option(&["--start"], "start", "Start of observation window",false),
+        ext_option(&["--end"], "end", "End of observation window",false),
+        ext_option(&["--fields"],"fields","Exact comma-separated wallet fields declared by this action",true), EXT_ARTIFACT],
+        &[("-h",0),("--help",0),("--directory",1),("--sha256",2),("--action",3),("--workspace",4),("--profile",5),("--wallet",6),("--start",7),("--end",8),("--fields",9),("--allow-artifact",10)], &[0,1,2,3,4,5,6,7,8,9,10]),
+    ext_parser!("recover", &[EXT_HELP, EXT_STATE, EXT_FD], &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2)], &[0,1,2]),
+    ext_parser!("share", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL,
+        ext_option(&["--document"],"document","invoice or sale",true),
+        ext_option(&["--record-key"],"record_key","Opaque record identifier",true),
+        ext_option(&["--confirm-terms"],"confirm_terms","Independent payment terms JSON file required only when approving an invoice export, even if paid or voided",false)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--document",5),("--record-key",6),("--confirm-terms",7)], &[0,1,2,3,4,5,6,7]),
+    ext_parser!("upgrade", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_DEST, EXT_APPROVAL, EXT_DIR, EXT_PIN,
+        ext_option(&["--access"],"access","Authorize adopting the exact candidate and schema for this revision",false)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--destination",3),("--approval",4),("--directory",5),("--sha256",6),("--access",7)], &[0,1,2,3,4,5,6,7]),
+    ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
+        &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
+    ext_parser!("prompt", &[EXT_HELP, ext_option(&["--request"],"request","Plain requirements, or - for stdin. Omit private data.",true)], &[("-h",0),("--help",0),("--request",1)], &[0,1]),
 ];
+
+const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
+const EXT_APPROVAL: Action = ext_option(&["--approval"],"approval","Approval digest from the exact preview",false);
+const EXT_GRANT: Action = ext_option(&["--grant"],"grant","One-time selected: or all: record field projection",false);
+const EXT_HELP: Action = Action { kind: ActionKind::Help, option_strings: &["-h","--help"],dest:Some("help"),nargs:Nargs::Zero,constant:Lit::None,default:Lit::Suppress,value_type:ValueType::Str,required:false,help:Help::Text("show this help message and exit"),metavar:None,choices:None,subparsers:None };
+const EXT_ARTIFACT: Action = Action { kind:ActionKind::StoreTrue,option_strings:&["--allow-artifact"], dest:Some("allow_artifact"),nargs:Nargs::Zero,constant:Lit::Bool(true),default:Lit::Bool(false),value_type:ValueType::Str,required:false,help:Help::Text("Allow this action to return a file that may contain private input"),metavar:None,choices:None,subparsers:None };
+const EXT_FILE: Action = ext_option(&["--file"],"file","Local .wasm module",true);
+const EXT_DIR: Action = ext_option(&["--directory"],"directory","Local extension directory",true);
+const EXT_PIN: Action = ext_option(&["--sha256"],"sha256","Exact lowercase SHA-256 of the package",true);
+const EXT_ACTION: Action = ext_option(&["--action"],"action","Declared action name",true);
+const EXT_INPUT: Action = ext_option(&["--input"],"input","Give the extension the entire contents of this file (up to 2 MiB)",false);
+const EXT_DRAFT_SOURCE: Action = ext_option(&["--draft-source-sha256"],"draft_source_sha256","Reuse the original package SHA-256 for draft IDs only after verifying source continuity",false);
+const EXT_COMMAND: Action = ext_option(&["--input"],"input","Command file or - for stdin (up to 1 MiB)",false);
+const EXT_STATE: Action = ext_option(&["--state"],"state","Path to the encrypted extension history",true);
+const EXT_FD: Action = Action {value_type:ValueType::Int, ..ext_option(&["--passphrase-fd"],"passphrase_fd","Read the separate extension passphrase from this descriptor",true)};
+
+const fn ext_option(flags: &'static [&'static str], dest: &'static str, help: &'static str, required: bool) -> Action {
+    Action { kind: ActionKind::Store,option_strings:flags,dest:Some(dest),nargs:Nargs::Single,constant:Lit::None,default:Lit::None,value_type:ValueType::Str,required,help:Help::Text(help),metavar:None,choices:None,subparsers:None }
+}
+const fn ext_help(name: &'static str, help: &'static str) -> ChoiceHelp {
+    ChoiceHelp { dest:name,metavar:name,help:Help::Text(help) }
+}

@@ -35,6 +35,31 @@ fn trace(a: &mut App, tx: &str) {
     super::prime(a);
 }
 
+/// The isolated regtest books in tests/integration/coinjoin_story.py. The
+/// deposit is the cold wallet's last outgoing transaction. A user-specified
+/// row lets the same scenes inspect another book without a hard-coded UUID.
+fn story_target(a: &mut App) -> Option<String> {
+    if let Some(tx) = crate::app::flag(rune::extra_args(), "--tx") {
+        return Some(tx);
+    }
+    a.navigate("/source-of-funds");
+    super::prime(a);
+    let rows = &a.provenance.sof.case.as_ref()?.pages;
+    rows.iter().find(|r| {
+        r["pair"]["outWallet"] == "cold"
+            || (model::tx_wallet(r) == "cold" && model::tx_flow(r) == "outgoing")
+    })?["id"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn story(a: &mut App) {
+    if let Some(tx) = story_target(a) {
+        super::trace_target(a, &tx);
+        super::prime(a);
+    }
+}
+
 fn disclose(a: &mut App, tx: &str) {
     // The exportable case is seeded on a copy of the book (the blocked one needs no seed).
     if tx == b_tx() {
@@ -79,6 +104,54 @@ fn lengthen_rows(a: &mut App) {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
+    ("provenance-sof-story-entry", |a| {
+        if let Some(tx) = story_target(a) {
+            a.navigate("/transactions?period=all");
+            crate::transactions::prime(a, true);
+            crate::txdetail::open(a, &tx, "details");
+            crate::txdetail::settle(a);
+        }
+    }),
+    ("provenance-sof-story", story),
+    ("provenance-sof-story-batch", |a| {
+        story(a);
+        super::questions::scene_batch(a, false);
+    }),
+    ("provenance-sof-story-preview", |a| {
+        story(a);
+        super::questions::scene_batch(a, true);
+        super::prime(a);
+    }),
+    ("provenance-sof-story-history", |a| {
+        story(a);
+        with(a, |c| {
+            c.open.insert("sof-history-trace".into());
+        });
+    }),
+    ("provenance-sof-story-path", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| {
+            c.change_edition(super::Edition::PaymentPath);
+            c.open.insert("path-options".into());
+        });
+        super::prime(a);
+    }),
+    ("provenance-sof-story-layout", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| {
+            c.change_edition(super::Edition::Technical);
+            c.open.insert("report-options".into());
+        });
+    }),
+    ("provenance-sof-story-export", |a| {
+        story(a);
+        super::forward(a);
+        super::prime(a);
+        super::forward(a);
+        super::prime(a);
+    }),
     ("provenance-sof-target", |a| open(a, "/source-of-funds")),
     ("provenance-sof-target-light", |a| {
         a.prefs.theme = ThemeMode::Light;
@@ -177,12 +250,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-disclose-details", |a| {
         disclose(a, b_tx());
         with(a, |c| {
+            c.change_edition(super::Edition::Technical);
             c.open.insert("preview-details".into());
         });
     }),
     ("provenance-sof-disclose-options", |a| {
         disclose(a, b_tx());
         with(a, |c| {
+            c.change_edition(super::Edition::Technical);
             c.open.insert("report-options".into());
         });
     }),
@@ -194,6 +269,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .map(|r| model::s(r, "id").to_owned())
         });
         with(a, |c| {
+            c.change_edition(super::Edition::Technical);
             c.open.insert("report-options".into());
             if let Some(id) = id {
                 c.recipient = id;
@@ -203,6 +279,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-disclose-graphics", |a| {
         disclose(a, b_tx());
         with(a, |c| {
+            c.change_edition(super::Edition::Technical);
             c.open.insert("print-graphics".into());
         });
     }),

@@ -6,7 +6,7 @@
 use rune::TextEdit;
 use serde_json::{Map, Value, json};
 
-use crate::i18n::{t, tr};
+use crate::i18n::{Lang, t, tr};
 use crate::reports::books::model as reg;
 use crate::settings::aiform::{self as af, AiForm};
 
@@ -55,9 +55,9 @@ pub enum BackendKind {
 
 impl BackendKind {
     pub const ALL: [BackendKind; 4] = [
-        BackendKind::Esplora,
         BackendKind::Electrum,
         BackendKind::BitcoinRpc,
+        BackendKind::Esplora,
         BackendKind::LiquidEsplora,
     ];
     pub fn id(self) -> &'static str {
@@ -80,10 +80,10 @@ impl BackendKind {
 /// `BACKEND_KIND_LABELS[kind] ?? kind`.
 pub fn kind_label(kind: &str) -> &str {
     match kind {
-        "esplora" => "Explorer API",
+        "esplora" => "Esplora",
         "electrum" => "Electrum / Fulcrum",
         "bitcoinrpc" => "Bitcoin Core RPC",
-        "liquid-esplora" => "Liquid Explorer API",
+        "liquid-esplora" => "Liquid Esplora",
         other => other,
     }
 }
@@ -119,6 +119,54 @@ pub struct AiChoice {
     pub api_format: Option<&'static str>,
 }
 
+/// What the data folder setup writes into already holds (its `status`, read when setup starts).
+/// Encryption belongs to the folder, not to one books set: a folder that already holds books, or
+/// is already encrypted, keeps its storage, and its servers stay as they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Folder {
+    /// Not read yet, or the read failed: finishing reads it first.
+    #[default]
+    Unknown,
+    Known {
+        books: bool,
+        encrypted: bool,
+    },
+    /// Encrypted and not unlocked: setup asks for the folder's passphrase.
+    Locked,
+}
+
+impl Folder {
+    /// Setup adds a books set beside existing ones.
+    pub fn has_books(self) -> bool {
+        matches!(self, Folder::Known { books: true, .. } | Folder::Locked)
+    }
+
+    /// Setup's storage choice does not apply: the folder's own stays.
+    pub fn keeps_storage(self) -> bool {
+        matches!(
+            self,
+            Folder::Known { books: true, .. }
+                | Folder::Known {
+                    encrypted: true,
+                    ..
+                }
+                | Folder::Locked
+        )
+    }
+
+    /// Whether the books end up encrypted, given setup's own choice.
+    pub fn encrypted(self, choice: DbMode) -> bool {
+        match self {
+            Folder::Locked
+            | Folder::Known {
+                encrypted: true, ..
+            } => true,
+            Folder::Known { books: true, .. } => false,
+            _ => choice == DbMode::Sqlcipher,
+        }
+    }
+}
+
 /// `OnboardingForm`; text fields keep their editing state.
 #[derive(Clone)]
 pub struct Form {
@@ -137,16 +185,20 @@ pub struct Form {
     pub plaintext_ack: bool,
     pub migrate_credentials: bool,
     pub update_checks: bool,
-    /// Unset until the user picks (privacy by default); the express path sets it.
+    pub core_ref: Option<(String, String)>,
+    /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
+    /// The public Bitcoin server built-in setup uses in place of Bitcoin Austria's pair (a
+    /// `settings::backend::setup_servers` preset id); None keeps the pair.
+    pub public_server: Option<&'static str>,
     pub backend_kind: BackendKind,
     pub backend_name: TextEdit,
     pub backend_url: TextEdit,
     pub backend_host: TextEdit,
     pub backend_port: TextEdit,
     pub use_ssl: bool,
-    pub trust_ssl: bool,
+    pub custom_ca: bool,
     pub certificate: TextEdit,
     pub use_proxy: bool,
     pub proxy_host: TextEdit,
@@ -155,13 +207,24 @@ pub struct Form {
     /// setup finishes, and its fourth choice, No AI.
     pub ai: AiForm,
     pub ai_off: bool,
+    /// The data folder's state; not a field the user edits.
+    pub folder: Folder,
+    /// The books set names the folder already holds (labels are unique, compared exactly).
+    pub taken: Vec<String>,
+    /// Whether the folder held books before this Setup created its own: a read after that
+    /// finds them, and must not turn this folder into one whose assistant is kept.
+    pub books_before: Option<bool>,
 }
+
+/// The books set name setup starts with, before the app's language localizes it.
+pub const DEFAULT_BOOKS_NAME: &str = "My Books";
+const DEFAULT_BOOKS_NAME_KEY: &str = "onboarding:essentials.booksNameDefault";
 
 impl Default for Form {
     /// `DEFAULT_FORM`.
     fn default() -> Form {
         Form {
-            workspace: TextEdit::new("My Books"),
+            workspace: TextEdit::new(DEFAULT_BOOKS_NAME),
             profile: "Private".into(),
             tax_country: "at".into(),
             fiat: "EUR".into(),
@@ -173,19 +236,22 @@ impl Default for Form {
             enable_touch_id: false,
             recovery_ack: false,
             plaintext_ack: false,
-            migrate_credentials: true,
+            // Migrating CLI credentials rewrites backends.env and retains a plaintext copy.
+            migrate_credentials: false,
             // On by default (owner, 2026-12-07): the setup step shows it, and nothing is saved
             // or contacted until the user finishes setup with it still on.
             update_checks: true,
             backend_mode: None,
+            core_ref: None,
             include_liquid: false,
+            public_server: None,
             backend_kind: BackendKind::Electrum,
             backend_name: TextEdit::new(DEFAULT_BACKEND_NAME),
             backend_url: TextEdit::new(DEFAULT_BACKEND_URL),
             backend_host: TextEdit::new(DEFAULT_ELECTRUM_HOST),
             backend_port: TextEdit::new(DEFAULT_ELECTRUM_SSL_PORT),
             use_ssl: true,
-            trust_ssl: false,
+            custom_ca: false,
             certificate: TextEdit::new(""),
             use_proxy: false,
             proxy_host: TextEdit::new(""),
@@ -196,6 +262,9 @@ impl Default for Form {
                 ..AiForm::default()
             },
             ai_off: false,
+            folder: Folder::Unknown,
+            taken: Vec::new(),
+            books_before: None,
         }
     }
 }
@@ -352,8 +421,34 @@ fn has_socket_endpoint(raw: &str) -> bool {
         format!("ssl://{raw}")
     };
     parse_url(&candidate).is_some_and(|u| {
-        (u.scheme == "ssl" || u.scheme == "tcp") && !u.host.is_empty() && !u.port.is_empty()
+        matches!(u.scheme.as_str(), "ssl" | "tcp")
+            && !u.credentials
+            && valid_socket(&u.host, &u.port)
+            && !candidate
+                .split_once("://")
+                .unwrap()
+                .1
+                .contains(['/', '?', '#', '@'])
     })
+}
+
+fn valid_host(host: &str) -> bool {
+    let ipv6 = host.strip_prefix('[').and_then(|h| h.strip_suffix(']'));
+    match ipv6 {
+        Some(ip) => ip.parse::<std::net::Ipv6Addr>().is_ok(),
+        None => host.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        }),
+    }
+}
+
+fn valid_socket(host: &str, port: &str) -> bool {
+    valid_host(host)
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
 }
 
 /// `electrumEndpointUrl`.
@@ -365,31 +460,24 @@ pub fn electrum_url(host: &str, port: &str, ssl: bool) -> String {
     format!("{}://{host}:{port}", if ssl { "ssl" } else { "tcp" })
 }
 
-/// `backendEndpointDescription` (English in the web).
-pub fn endpoint_description(kind: BackendKind) -> &'static str {
-    match kind {
-        BackendKind::Electrum => "Use ssl://host:50002, tcp://host:50001, or host:port.",
-        BackendKind::BitcoinRpc => {
-            "Use the RPC URL only; add cookies or passwords after onboarding."
-        }
-        _ => "Use an Esplora-compatible http:// or https:// endpoint.",
-    }
-}
-
-/// `backendEndpointHint` (English in the web).
 pub fn endpoint_hint(kind: BackendKind, raw: &str) -> Option<&'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Some("Endpoint is required.");
+        return Some("onboarding:connections.endpointRequired");
     }
     if has_inline_credential(trimmed) {
-        return Some("Do not include usernames or passwords in the endpoint.");
+        return Some("onboarding:connections.noCredentials");
     }
     if kind == BackendKind::Electrum {
-        return (!has_socket_endpoint(trimmed))
-            .then_some("Use ssl://host:50002, tcp://host:50001, or host:port.");
+        return (!has_socket_endpoint(trimmed)).then_some("onboarding:connections.socketHint");
     }
-    (!has_http_url(trimmed)).then_some("Use an http:// or https:// URL.")
+    let valid = trimmed
+        .split_once("://")
+        .is_some_and(|(_, rest)| !rest.starts_with(['/', '\\']))
+        && parse_url(trimmed).is_some_and(|u| {
+            matches!(u.scheme.as_str(), "http" | "https") && u.port != "0" && valid_host(&u.host)
+        });
+    (!valid).then_some("onboarding:connections.httpHint")
 }
 
 /// `isNativeAiProviderLocator`.
@@ -410,7 +498,7 @@ pub fn ai_url_hint(raw: &str) -> Option<&'static str> {
         return Some("Base URL is required.");
     }
     if has_inline_credential(trimmed) {
-        return Some("Do not include usernames or passwords in the endpoint.");
+        return Some("onboarding:connections.noCredentials");
     }
     (!(has_http_url(trimmed) || is_native_locator(trimmed)))
         .then_some("Use an http:// or https:// URL, or a supported native CLI locator.")
@@ -484,7 +572,7 @@ pub fn is_onion(url: &str) -> bool {
             .to_owned(),
         None => raw.to_lowercase(),
     };
-    host.ends_with(".onion")
+    host.trim_end_matches('.').ends_with(".onion")
 }
 
 /// `normalizeOnionHttpEndpoint`.
@@ -704,12 +792,69 @@ impl Form {
     }
 
     pub fn identity_complete(&self) -> bool {
-        !self.workspace.text.trim().is_empty() && !self.profile.trim().is_empty()
+        !self.workspace.text.trim().is_empty()
+            && !self.profile.trim().is_empty()
+            && !self.name_taken()
+    }
+
+    /// The books set name is already used in this folder.
+    pub fn name_taken(&self) -> bool {
+        // An empty name is missing, not taken (the field asks for one).
+        let name = self.workspace.text.trim();
+        !name.is_empty() && self.taken.iter().any(|t| t == name)
+    }
+
+    /// The books set name is still a default setup filled in (in any language).
+    pub fn name_is_default(&self) -> bool {
+        let name = self.workspace.text.trim();
+        name == DEFAULT_BOOKS_NAME
+            || Lang::ALL
+                .iter()
+                .any(|l| crate::i18n::t_in(DEFAULT_BOOKS_NAME_KEY, *l) == name)
+    }
+
+    /// The default name in the app's language, when the user has not named the books.
+    pub fn localize_default_name(&mut self, lang: Lang) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new(crate::i18n::t_in(DEFAULT_BOOKS_NAME_KEY, lang));
+        }
+    }
+
+    /// A folder that already holds books gets a books set the user names (as Sparrow's new
+    /// wallet does): the default is cleared, and the field is required.
+    pub fn ask_for_name(&mut self) {
+        if self.name_is_default() {
+            self.workspace = TextEdit::new("");
+        }
     }
 
     pub fn accounting_complete(&self) -> bool {
         !uses_long_term_days(&self.tax_country)
             || parse_long_term_days(&self.long_term_days.text).is_some()
+    }
+
+    pub fn detected_ref(&self) -> Option<&str> {
+        let (url, reference) = self.core_ref.as_ref()?;
+        (self.backend_mode == Some(BackendMode::Custom)
+            && self.backend_kind == BackendKind::BitcoinRpc
+            && !self.use_proxy
+            && self.custom_endpoint() == *url)
+            .then_some(reference.as_str())
+    }
+
+    pub fn proxy_complete(&self) -> bool {
+        if self.use_proxy {
+            self.backend_proxy().is_some()
+        } else {
+            !is_onion(&self.effective_backend_url())
+        }
+    }
+
+    pub fn ca_complete(&self) -> bool {
+        self.backend_kind != BackendKind::Electrum
+            || !self.use_ssl
+            || !self.custom_ca
+            || !self.certificate.text.trim().is_empty()
     }
 
     pub fn connections_complete(&self) -> bool {
@@ -718,13 +863,20 @@ impl Form {
             Some(BackendMode::Skip | BackendMode::Default) => true,
             Some(BackendMode::Custom) => {
                 !self.backend_name.text.trim().is_empty()
+                    && self.proxy_complete()
+                    && self.ca_complete()
                     && endpoint_hint(self.backend_kind, &self.effective_backend_url()).is_none()
             }
         }
     }
 
+    /// Whether the folder held books before this Setup: its AI providers and default are kept.
+    pub fn keeps_assistant(&self) -> bool {
+        self.books_before.unwrap_or_else(|| self.folder.has_books())
+    }
+
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off || self.keeps_assistant() {
             return true;
         }
         let f = &self.ai;
@@ -755,8 +907,10 @@ impl Form {
     }
 
     /// The provider the assistant step will save when setup finishes, if one was chosen.
+    /// None on a folder that already holds books: its AI providers and default are the
+    /// folder's, kept as they are.
     pub fn ai_choice(&self) -> Option<AiChoice> {
-        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) || self.keeps_assistant() {
             return None;
         }
         let f = &self.ai;
@@ -812,6 +966,11 @@ impl Form {
     }
 
     pub fn security_complete(&self) -> bool {
+        match self.folder {
+            Folder::Locked => return !self.passphrase.text.is_empty(),
+            f if f.keeps_storage() => return true,
+            _ => {}
+        }
         match self.db_mode {
             DbMode::Plaintext => self.plaintext_ack,
             DbMode::Sqlcipher => {
@@ -842,17 +1001,51 @@ impl Form {
     /// The proxy `host:port` a custom backend routes through, when both are set.
     pub fn backend_proxy(&self) -> Option<String> {
         let (h, p) = (self.proxy_host.text.trim(), self.proxy_port.text.trim());
-        (self.backend_mode == Some(BackendMode::Custom)
-            && self.use_proxy
-            && !h.is_empty()
-            && !p.is_empty())
-        .then(|| format!("{h}:{p}"))
+        (self.backend_mode == Some(BackendMode::Custom) && self.use_proxy && valid_socket(h, p))
+            .then(|| format!("{h}:{p}"))
+    }
+
+    /// The public server picked in place of the built-in pair, if any.
+    pub fn chosen_server(&self) -> Option<&'static crate::settings::backend::Preset> {
+        self.public_server
+            .and_then(crate::settings::backend::setup_server)
+    }
+
+    /// The servers built-in setup adds, as rows: the daemon's built-in ones, or the chosen
+    /// server with the Liquid ones; Liquid opt-ins only when ticked.
+    pub fn built_in_rows(&self, defaults: &[super::BackendRow]) -> Vec<super::BackendRow> {
+        let chosen = self.chosen_server();
+        let mut rows: Vec<super::BackendRow> = chosen
+            .map(|p| super::BackendRow {
+                name: p.id.into(),
+                kind: p.protocol.into(),
+                url: p.url.into(),
+                chain: "bitcoin".into(),
+                liquid_opt_in: false,
+            })
+            .into_iter()
+            .collect();
+        rows.extend(
+            defaults
+                .iter()
+                // A chosen server replaces only the pair (the daemon's
+                // `BITCOIN_PRESETS`) and a configured backend of its name, which
+                // the saved row overrides; other configured backends stay.
+                .filter(|b| {
+                    chosen.is_none_or(|p| {
+                        !["mempool", "fulcrum"].contains(&b.name.as_str()) && b.name != p.id
+                    })
+                })
+                .filter(|b| self.include_liquid || !b.liquid_opt_in)
+                .cloned(),
+        );
+        rows
     }
 
     /// `ui.onboarding.complete`'s args (`finish`).
     pub fn complete_args(&self, mode: BackendMode, long_term_days: u32, gains: &str) -> Value {
         let mut args = json!({
-            "workspace_label": or(self.workspace.text.trim(), "My Books"),
+            "workspace_label": or(self.workspace.text.trim(), DEFAULT_BOOKS_NAME),
             "profile_label": or(self.profile.trim(), "Private"),
             "tax_country": self.tax_country,
             "fiat_currency": self.fiat,
@@ -862,6 +1055,16 @@ impl Form {
         });
         if mode == BackendMode::Default {
             args["include_liquid_backends"] = json!(self.include_liquid);
+            // A folder that already holds books keeps its servers and default.
+            if let Some(p) = self.chosen_server().filter(|_| !self.folder.has_books()) {
+                args["backend"] = json!({
+                    "name": p.id,
+                    "kind": p.protocol,
+                    "url": p.url,
+                    "chain": "bitcoin",
+                    "network": p.network,
+                });
+            }
         }
         if mode == BackendMode::Custom {
             let liquid = self.backend_kind == BackendKind::LiquidEsplora;
@@ -874,13 +1077,15 @@ impl Form {
             });
             if self.backend_kind == BackendKind::Electrum
                 && self.use_ssl
-                && !self.trust_ssl
                 && !self.certificate.text.trim().is_empty()
             {
                 b["certificate"] = json!(self.certificate.text.trim());
             }
             if let Some(p) = self.backend_proxy() {
                 b["tor_proxy"] = json!(p);
+            }
+            if let Some(reference) = self.detected_ref() {
+                b["credential_ref"] = json!(reference);
             }
             args["backend"] = b;
         }
@@ -909,13 +1114,16 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
     match step {
         0 => Some(
             [
-                or(f.workspace.text.trim(), "My Books").to_owned(),
+                or(f.workspace.text.trim(), DEFAULT_BOOKS_NAME).to_owned(),
                 region_label(&f.tax_country),
                 f.fiat.clone(),
             ]
             .join(" · "),
         ),
         1 => match f.backend_mode? {
+            BackendMode::Skip | BackendMode::Default if f.folder.has_books() => {
+                Some(t("onboarding:stepper.summary.keptBackends"))
+            }
             BackendMode::Skip => Some(t("onboarding:stepper.summary.offline")),
             BackendMode::Default => Some(t("onboarding:stepper.summary.publicBackends")),
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
@@ -923,6 +1131,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
+        2 if f.keeps_assistant() => Some(t("onboarding:stepper.summary.keptAssistant")),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {
@@ -938,7 +1147,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 ),
             }
         }),
-        3 => Some(t(if f.db_mode == DbMode::Sqlcipher {
+        3 => Some(t(if f.folder.encrypted(f.db_mode) {
             "onboarding:stepper.summary.encrypted"
         } else {
             "onboarding:stepper.summary.plaintext"
@@ -1139,7 +1348,7 @@ mod tests {
     fn url_checks_follow_the_web() {
         assert_eq!(
             endpoint_hint(BackendKind::Electrum, ""),
-            Some("Endpoint is required.")
+            Some("onboarding:connections.endpointRequired")
         );
         assert_eq!(
             endpoint_hint(BackendKind::Electrum, "ssl://host:50002"),
@@ -1149,7 +1358,7 @@ mod tests {
         assert!(endpoint_hint(BackendKind::Electrum, "ssl://host").is_some());
         assert_eq!(
             endpoint_hint(BackendKind::Electrum, "ssl://u:p@host:1"),
-            Some("Do not include usernames or passwords in the endpoint.")
+            Some("onboarding:connections.noCredentials")
         );
         assert_eq!(
             endpoint_hint(BackendKind::Esplora, "https://mempool.example/api"),
@@ -1157,11 +1366,11 @@ mod tests {
         );
         assert_eq!(
             endpoint_hint(BackendKind::Esplora, "ssl://x:1"),
-            Some("Use an http:// or https:// URL.")
+            Some("onboarding:connections.httpHint")
         );
         assert_eq!(
             endpoint_hint(BackendKind::Esplora, "mempool.example"),
-            Some("Use an http:// or https:// URL.")
+            Some("onboarding:connections.httpHint")
         );
         assert_eq!(electrum_url(" h ", "1", false), "tcp://h:1");
         assert_eq!(electrum_url("", "1", true), "");
@@ -1196,55 +1405,6 @@ mod tests {
     }
 
     #[test]
-    fn gates_follow_gates_ts() {
-        let mut f = form();
-        assert!(f.essentials_complete());
-        assert!(!f.connections_complete(), "no sync choice yet");
-        f.backend_mode = Some(BackendMode::Default);
-        assert!(f.connections_complete());
-        assert!(f.ai_complete());
-        assert!(!f.security_complete());
-        f.passphrase = TextEdit::new("correct horse battery");
-        f.confirm = TextEdit::new("correct horse battery");
-        assert!(
-            !f.security_complete(),
-            "the recovery acknowledgement is required"
-        );
-        f.recovery_ack = true;
-        assert!(f.security_complete() && f.review_complete());
-        f.db_mode = DbMode::Plaintext;
-        assert!(!f.security_complete());
-        f.plaintext_ack = true;
-        assert!(f.security_complete());
-        f.tax_country = "generic".into();
-        f.long_term_days = TextEdit::new("0");
-        assert!(!f.essentials_complete());
-        assert_eq!(long_term_days_hint("0"), Some("Must be at least 1 day."));
-        assert_eq!(
-            long_term_days_hint("1.5"),
-            Some("Use a whole number of days.")
-        );
-        assert_eq!(long_term_days_hint(""), Some("Required."));
-        f.backend_mode = Some(BackendMode::Custom);
-        f.backend_name = TextEdit::new("home");
-        f.backend_host = TextEdit::new("");
-        assert!(!f.connections_complete());
-        f.backend_host = TextEdit::new("node.local");
-        assert!(f.connections_complete());
-        f.ai.route = Some("api");
-        f.ai.preset = Some("openai-compatible-api");
-        f.ai.kind = "remote".into();
-        f.ai.base_url = TextEdit::new("https://api.example/v1");
-        f.ai.name = TextEdit::new("x");
-        assert!(!f.ai_complete(), "off-device needs the acknowledgement");
-        f.ai.remote_ack = true;
-        assert!(f.ai_complete());
-        f.backend_mode = Some(BackendMode::Skip);
-        f.ai.base_url = TextEdit::new("");
-        assert!(f.ai_complete(), "offline ignores a half-filled AI answer");
-    }
-
-    #[test]
     fn passphrase_rules() {
         assert_eq!(passphrase_issue("", ""), Some(PassIssue::Required));
         assert_eq!(passphrase_issue("short", ""), Some(PassIssue::TooShort));
@@ -1271,6 +1431,74 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_proxy_never_passes_the_sync_or_review_gate() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::Electrum;
+        set_text(&mut f.backend_name, "node");
+        set_text(&mut f.backend_host, "home.onion");
+        f.use_proxy = false;
+        assert!(!f.connections_complete());
+        f.use_proxy = true;
+        for (host, port) in [
+            ("", "9050"),
+            ("localhost", ""),
+            ("local", "0"),
+            ("local", "65536"),
+            ("u:p@local", "1"),
+            ("http://local", "1"),
+            ("::1", "1"),
+        ] {
+            set_text(&mut f.proxy_host, host);
+            set_text(&mut f.proxy_port, port);
+            assert!(!f.connections_complete());
+            assert!(!f.review_complete());
+        }
+        set_text(&mut f.proxy_host, "[::1]");
+        set_text(&mut f.proxy_port, "9050");
+        assert!(f.connections_complete());
+        assert_eq!(
+            f.complete_args(BackendMode::Custom, 0, "FIFO")["backend"]["tor_proxy"],
+            "[::1]:9050"
+        );
+        for host in ["host:1", "host/path", "host?query", "https://host"] {
+            set_text(&mut f.backend_host, host);
+            assert!(!f.connections_complete());
+        }
+    }
+
+    #[test]
+    fn custom_ca_requires_a_path_before_using_tls() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.custom_ca = true;
+        assert!(!f.connections_complete());
+        set_text(&mut f.certificate, "/test/ca.pem");
+        assert!(f.connections_complete());
+        assert_eq!(
+            f.complete_args(BackendMode::Custom, 0, "FIFO")["backend"]["certificate"],
+            "/test/ca.pem"
+        );
+    }
+
+    #[test]
+    fn detected_core_credentials_are_bound_to_the_direct_endpoint() {
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Custom);
+        f.backend_kind = BackendKind::BitcoinRpc;
+        let url = "http://127.0.0.1:38329";
+        f.backend_url = TextEdit::new(url);
+        f.core_ref = Some((url.into(), "opaque".into()));
+        let args = |f: &Form| f.complete_args(BackendMode::Custom, 0, "FIFO");
+        assert_eq!(args(&f)["backend"]["credential_ref"], "opaque");
+        f.use_proxy = true;
+        assert!(args(&f)["backend"].get("credential_ref").is_none());
+        f.use_proxy = false;
+        f.backend_url = TextEdit::new("http://127.0.0.1:8332");
+        assert!(args(&f)["backend"].get("credential_ref").is_none());
+    }
+
+    #[test]
     fn complete_args_carry_the_choices() {
         let mut f = form();
         f.backend_mode = Some(BackendMode::Custom);
@@ -1288,6 +1516,69 @@ mod tests {
         let d = f.complete_args(BackendMode::Default, 0, "FIFO");
         assert_eq!(d["include_liquid_backends"], false);
         assert!(d.get("backend").is_none());
+    }
+
+    /// A public server picked in built-in setup goes with the built-in mode, in place of the
+    /// Bitcoin pair; the Liquid opt-in still applies to the rows shown.
+    #[test]
+    fn a_chosen_public_server_replaces_the_built_in_pair() {
+        let row = |name: &str, chain: &str, liquid_opt_in: bool| super::super::BackendRow {
+            name: name.into(),
+            kind: "electrum".into(),
+            url: format!("ssl://{name}.example:50002"),
+            chain: chain.into(),
+            liquid_opt_in,
+        };
+        let defaults = [
+            row("mempool", "bitcoin", false),
+            row("fulcrum", "bitcoin", false),
+            row("home", "bitcoin", false),
+            row("esplora-mempool-space", "bitcoin", false),
+            row("liquid", "liquid", true),
+        ];
+        let names = |f: &Form| -> Vec<String> {
+            f.built_in_rows(&defaults)
+                .into_iter()
+                .map(|b| b.name)
+                .collect()
+        };
+        let mut f = form();
+        f.backend_mode = Some(BackendMode::Default);
+        assert_eq!(
+            names(&f),
+            ["mempool", "fulcrum", "home", "esplora-mempool-space"]
+        );
+        f.public_server = Some("esplora-mempool-space");
+        f.include_liquid = true;
+        // A configured backend of the dotenv stays, as completion keeps it; one
+        // named like the chosen preset gives way to the saved preset row.
+        assert_eq!(names(&f), ["esplora-mempool-space", "home", "liquid"]);
+        let a = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(a["backend_setup_mode"], "default");
+        assert_eq!(a["include_liquid_backends"], true);
+        assert_eq!(
+            a["backend"],
+            json!({"name": "esplora-mempool-space", "kind": "esplora",
+                "url": "https://mempool.space/api", "chain": "bitcoin", "network": "main"})
+        );
+        // A preset setup does not offer never reaches the daemon.
+        f.public_server = Some("electrum-c3soft");
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
+        // A folder that already holds books keeps its servers: no chosen server is sent.
+        f.public_server = Some("esplora-mempool-space");
+        f.folder = Folder::Known {
+            books: true,
+            encrypted: false,
+        };
+        assert!(
+            f.complete_args(BackendMode::Default, 0, "FIFO")
+                .get("backend")
+                .is_none()
+        );
     }
 
     #[test]

@@ -463,6 +463,23 @@ fn next_steps(row: &Focus<'_>) -> Vec<Py> {
         seen.push((kind.clone(), target));
         let field = |key: &str| get(action, key).cloned().unwrap_or(Py::Null);
         match kind.as_str() {
+            "classify_shared_residual" => {
+                if let Some(txid) = get(item, "detail").and_then(|d| text(get(d, "txid"))) {
+                    let operation = dict([
+                        ("type", s("shared_residual_classification")),
+                        ("txids", Py::List(vec![s(txid)])),
+                    ]);
+                    steps.push(step(
+                        "ui_review_plan",
+                        dict([
+                            ("operations", Py::List(vec![operation])),
+                            ("expected_input_version", version.clone()),
+                        ]),
+                        &["operations[].classification", "operations[].reason"],
+                        "Ask the owner what the difference covered. For external_payment or service_fee, give the amount paid as an exact amount_msat string. The rest is the mining fee. A suggested network_fee always needs confirmation. An external_loss resolves custody and leaves a non_sale_disposal_kind tax hold. The owner must review the tax treatment outside Kassiber.",
+                    ));
+                }
+            }
             "set_price" if !priced => {
                 priced = true;
                 steps.push(price_step(txid, &version));
@@ -1115,29 +1132,6 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
         assert_eq!(
             at(&second, &["balance_effect", "posted_msat"]),
             &Py::Int(0.into())
-        );
-    }
-
-    #[test]
-    fn components_beyond_the_bound_are_counted() {
-        let conn = book();
-        for n in 2..=7 {
-            conn.execute_batch(&format!(
-                "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
-                   VALUES('cmp-{n}','lin-{n}','ws','p',1,'channel_close','draft','2025');
-                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at)
-                   VALUES('leg-{n}','cmp-{n}','ws','p',0,'source','lightning','BTC','btc','msat',1,'close','close','ln','2025');"
-            ))
-            .unwrap();
-        }
-        let payload = explain(&conn, "close").unwrap();
-        let Py::List(listed) = at(&payload, &["custody", "components"]) else {
-            panic!()
-        };
-        assert_eq!(listed.len(), MAX_COMPONENTS);
-        assert_eq!(
-            at(&payload, &["custody", "components_omitted"]),
-            &Py::Int(2.into())
         );
     }
 

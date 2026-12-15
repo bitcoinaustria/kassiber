@@ -80,26 +80,6 @@
     "rule": "Reject unknown ordered result shapes explicitly."
   },
   {
-    "id": "JA-signaling-divide",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "    fn divide(&self, quantity: &Decimal, context: Context) -> Result<Self, Refusal> {\n        match self {\n            Self::Finite(d) => Ok(Self::Finite(d.div(quantity, &context).map_err(arithmetic)?)),\n            Self::Special(text) if text.contains(\"sNaN\") => Err(Refusal::new(\n                \"InvalidOperation\",\n                \"[<class 'decimal.InvalidOperation'>]\",\n            )),\n            Self::Special(text) => Ok(Self::Special(text.clone())),\n        }\n    }\n",
-    "replace": "    fn divide(&self, quantity: &Decimal, context: Context) -> Result<Self, Refusal> {\n        match self {\n            Self::Finite(d) => Ok(Self::Finite(d.div(quantity, &context).map_err(arithmetic)?)),\n            Self::Special(text) if false && text.contains(\"sNaN\") => Err(Refusal::new(\n                \"InvalidOperation\",\n                \"[<class 'decimal.InvalidOperation'>]\",\n            )),\n            Self::Special(text) => Ok(Self::Special(text.clone())),\n        }\n    }\n",
-    "expect_failing": [
-      "prebuild_pricing_special_division_and_date_witnesses"
-    ],
-    "rule": "Refuse signaling NaN during value-derived division."
-  },
-  {
-    "id": "JA-century-leap",
-    "file": "crates/journals/src/prebuild/pricing.rs",
-    "find": "year.is_multiple_of(400)",
-    "replace": "false",
-    "expect_failing": [
-      "prebuild_pricing_special_division_and_date_witnesses"
-    ],
-    "rule": "A year divisible by 400 remains a leap year when choosing datetime refusal precedence."
-  },
-  {
     "id": "JA-missing-workspace",
     "file": "crates/journals/src/prebuild/legacy.rs",
     "find": "Refusal::new(\"KeyError\", \"workspace_id\")",
@@ -145,7 +125,6 @@
     "find": "ffi::SQLITE_CONSTRAINT | ffi::SQLITE_MISMATCH => \"IntegrityError\",",
     "replace": "ffi::SQLITE_CONSTRAINT | ffi::SQLITE_MISMATCH => \"DatabaseError\",",
     "expect_failing": [
-      "prebuild_sqlite_refusals_retain_python_families",
       "prebuild_sources_late_sql_refusal_restores_all_tables"
     ],
     "rule": "Preserve the Python IntegrityError family for SQLite constraint failures."

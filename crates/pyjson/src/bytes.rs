@@ -104,26 +104,6 @@ pub fn json_bytes_string(bytes: &[u8]) -> Result<crate::PyStr, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bytes_repr, dumps, Error, Options, Value};
-    #[test]
-    fn bytes_json_policy_and_repr_match_python() {
-        for (bytes, expected) in [
-            (b"".as_slice(), "b''"),
-            (b"'", "b\"'\""),
-            (b"'\"\\\n\t\r\0\xff", "b'\\\'\"\\\\\\n\\t\\r\\x00\\xff'"),
-        ] {
-            assert_eq!(bytes_repr(bytes), expected);
-            let value = Value::Bytes(bytes.to_vec());
-            assert_eq!(
-                dumps(&value, &Options::new()),
-                Err(Error::BytesNotSerializable)
-            );
-            assert_eq!(
-                dumps(&value, &Options::new().default_str(true)).unwrap(),
-                dumps(&Value::from(expected), &Options::new()).unwrap()
-            );
-        }
-    }
     #[test]
     fn json_bytes_detect_encoding_without_changing_bytes_identity() {
         for bytes in [

@@ -1,5 +1,6 @@
 //! Read-only path resolution. No mkdir, legacy migration, catalog refresh, or
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
+pub mod core_storage;
 pub mod durable;
 mod error;
 #[cfg(windows)]
@@ -17,6 +18,8 @@ use std::{
 
 pub const DB_FILENAME: &str = "kassiber.sqlite3";
 pub const LEGACY_DB_FILENAME: &str = "satbooks.sqlite3";
+/// The only permitted destination for the managed mainnet cookie.
+pub const MANAGED_CORE_URL: &str = "http://127.0.0.1:38329";
 
 /// Directories package managers install command-line tools into (Homebrew on
 /// Apple silicon and Intel, MacPorts), searched after `PATH` for local tools
@@ -599,10 +602,25 @@ pub const DEMO_MARKER: &str = "demo.json";
 /// every Reset; what must outlive one generation (the AI provider keys'
 /// keychain namespace) is keyed on this directory instead.
 pub fn demo_copy_base(data_root: &Path) -> Option<PathBuf> {
+    demo_copy(data_root).map(|(base, _)| base)
+}
+
+/// Return the demo base and example together from one validated marker.
+/// Unversioned examples are the original business sample.
+pub fn demo_copy(data_root: &Path) -> Option<(PathBuf, &'static str)> {
     let copy = data_root.parent()?;
     let raw = read_small_regular_file(&copy.join("config").join(DEMO_MARKER), 4096)?;
     let marker: Value = serde_json::from_slice(&raw).ok()?;
-    (marker.get("kassiber_demo")?.as_i64()? == 1).then(|| copy.parent().map(Path::to_path_buf))?
+    if marker.get("kassiber_demo")?.as_i64()? != 1 {
+        return None;
+    }
+    let example = match marker.get("example") {
+        None => "business",
+        Some(v) if v.as_str() == Some("private") => "private",
+        Some(v) if v.as_str() == Some("business") => "business",
+        _ => return None,
+    };
+    Some((copy.parent()?.to_path_buf(), example))
 }
 
 /// Read at most `limit` bytes, without metadata's ownership/mode policy.

@@ -9,6 +9,11 @@ use std::{
 #[path = "network_scopes.rs"]
 mod scopes;
 type Tables = Vec<(&'static str, Vec<Value>)>;
+struct Partition {
+    plan: Value,
+    kept: Tables,
+    tax_settings: BTreeMap<String, String>,
+}
 const SHARED: &[&str] = &["profiles", "workspaces", "accounts", "tags"];
 fn string_set(v: &Value, message: &str) -> Result<BTreeSet<String>> {
     if !truthy(v) {
@@ -83,10 +88,10 @@ fn references(v: &Value, ids: &BTreeMap<String, usize>, found: &mut BTreeSet<usi
         _ => (),
     }
 }
-fn partition(conn: &Connection, profile: &str, args: &Value) -> Result<(Value, Tables)> {
+fn partition(conn: &Connection, profile: &str, args: &Value) -> Result<Partition> {
     read_snapshot(conn, || partition_snapshot(conn, profile, args))
 }
-fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<(Value, Tables)> {
+fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<Partition> {
     let environment = text(args, "environment");
     if networks(&environment).is_none() {
         return Err(error("validation", "Choose a supported target environment"));
@@ -177,6 +182,24 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
             "This book holds merchant invoices, which a network partition cannot carry yet",
         )
         .with_hint("Keep the book whole, or partition a backup from before the merchant sync."));
+    }
+    // The owner's shared-transaction answers name txids and outpoints, not
+    // rows: refused, never dropped (custody-resolution.md#coinjoin-payjoin-and-intermediate-wallets).
+    let answers = kassiber_store::optional::SHARED_ANSWERS;
+    if kassiber_store::optional::present(conn, answers)
+        .map_err(|e| AppError::new(e.code, e.message))?
+        && !rows(
+            conn,
+            "SELECT 1 FROM shared_transaction_answers WHERE profile_id=? LIMIT 1",
+            [profile],
+        )?
+        .is_empty()
+    {
+        return Err(error(
+            "validation",
+            "This book holds answers about shared transactions, which a network partition cannot carry yet",
+        )
+        .with_hint("Keep the book whole, or partition a backup from before the answers."));
     }
     let mut tables = scopes::SCOPES
         .iter()
@@ -394,6 +417,24 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         ),
         ("legacy_ledger_rows", Value::Bool(legacy_rows)),
     ]);
+    // Bind both profile settings to the same snapshot as the copied rows.
+    let mut tax_settings = BTreeMap::new();
+    for key in [
+        super::book_settings::rate_age_key(profile),
+        super::book_settings::calendar_key(profile),
+    ] {
+        if let Some(raw) = setting(conn, &key)? {
+            tax_settings.insert(key, raw);
+        }
+    }
+    if !tax_settings.is_empty() {
+        let settings = dict(
+            tax_settings
+                .iter()
+                .map(|(key, raw)| (key.as_str(), s(raw.as_str()))),
+        );
+        replace(&mut recipe, "tax_settings_digest", s(digest(&settings)?));
+    }
     let id = digest(&recipe)?;
     replace(&mut recipe, "plan_id", s(id));
     replace(&mut recipe, "can_apply", Value::Bool(blockers.is_empty()));
@@ -417,10 +458,14 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         "requires_source_reconnection",
         Value::Bool(true),
     );
-    Ok((recipe, kept))
+    Ok(Partition {
+        plan: recipe,
+        kept,
+        tax_settings,
+    })
 }
 pub fn plan(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
-    partition(conn, profile, args).map(|(plan, _)| plan)
+    partition(conn, profile, args).map(|snapshot| snapshot.plan)
 }
 
 pub fn public_wallet_config(config: &Value) -> Result<Value> {
@@ -523,7 +568,11 @@ pub fn export(
     options: Export<'_>,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    let (plan, kept) = partition(conn, profile, args)?;
+    let Partition {
+        plan,
+        kept,
+        tax_settings,
+    } = partition(conn, profile, args)?;
     if value(&plan, "plan_id") != value(args, "plan_id") {
         return Err(error("stale_context", "Network partition preview is stale"));
     }
@@ -677,11 +726,8 @@ pub fn export(
     );
     set_setting(target_conn, "context_profile", profile)?;
     set_setting(target_conn, "context_workspace", &workspace)?;
-    // The book keeps its id and country, so its own tax calendar (a
-    // per-book setting beside the copied `profiles` row) comes with it.
-    let calendar = super::book_settings::calendar_key(profile);
-    if let Some(raw) = setting(conn, &calendar)? {
-        set_setting(target_conn, &calendar, &raw)?;
+    for (key, raw) in tax_settings {
+        set_setting(target_conn, &key, &raw)?;
     }
     let mut recipe = dict(
         ["environment", "chain_instance_id", "declared_wallet_ids"]

@@ -1,5 +1,19 @@
 # Database compatibility fixture matrix
 
+Journal calculation version 11 enforces the maximum cached rate age.
+Previously stamped journals require a rebuild, even if a version 10 writer
+processed the book after upgrade. The one-time `cached-rate-age-v1` check
+clears processing markers and requires version 11 for processed books with
+potentially expired, future or undated active cache prices. It uses each
+book’s limit, with a default of 1,440 minutes.
+SQLite checks the timestamp boundaries conservatively. Journal processing
+checks the precise instants. The settings keys `tax.rate_age.profile.<id>`,
+`tax.history.profile.<id>` and `tax.variants.profile.<id>` require no new
+columns. The age limit follows a same-country copy and network partition.
+Policy history and saved comparison revisions stay with the original book.
+A reset that keeps decisions preserves them. A full data wipe deletes
+them, while the active settings survive.
+
 This matrix defines the database-upgrade stop state for the custody-lineage
 overhaul. “Tested” means an automated test opens the fixture with current code
 and asserts the resulting behavior, not merely that schema creation succeeds.
@@ -14,7 +28,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Saved/filed reports | Tested: legacy journal rows survive and filed snapshots remain empty | Tested: same | Tested: saved/filed snapshots, impacts and immutable post-rebuild resolutions | Old journal/export activity is not retroactively called “filed.” Only an explicit filed assertion has that meaning. |
 | Removed device-sync records | Tested: `sync_*` tables are dropped once with a `device-sync-removal-v1` audit of event and open-conflict counts; authored rows keep their values and uncommitted legacy active components remain ineffective | Tested: same | Tested: fresh books create no `sync_*` objects and the removal step only probes `sqlite_master` once applied | Device sync was removed (plan 19). Authored rows are never deleted; unused `transaction_edit_events.sync_*` columns stay in older books and are omitted from partitions. Missing modern evidence commitments are not reconstructed from mutable current rows. |
 | Journals built before the pre-arbitration custody holds | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `custody-fail-closed-holds-v1` marks every processed book stale once, so the next (automatic) rebuild applies the unscoped, fan-out, pending and replaced-spend holds. Retained journals and evidence are unchanged until then. |
-| Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the global version 10 still reports them stale until a rebuild. |
+| Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the version 10 upgrade still required a rebuild of earlier stamped journals. |
 | Austrian disposal regimes | Not applicable | Not applicable | Store semantics migration tests | Opening an Austrian book records the wallet-disposal migration. Processed Austrian profiles with retained disposals or fees require reprocessing through an input-version increment. The audit and invalidation commit together. |
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
@@ -25,6 +39,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Exchange links before the hardening (txid rows of platforms outside the txid list held, notes deciding the rail, no named-address veto) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-link-hardening-v1` invalidates, once, every processed book with an active platform BTC row beside an observed BTC row of another wallet, also one `exchange-amount-time-v1` already rebuilt; no audit row in other books and no semantics bump ([exchange link hardening](#exchange-link-hardening)). |
 | Platform rows beside a file-imported own-wallet row or a second platform account booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and by opening a processed book in `crates/journals/tests/exchange_recorded_counterpart.rs` | `exchange-recorded-counterpart-v1` invalidates, once, every processed book with an active platform BTC movement row beside another wallet's active BTC row that no backend observed, so the next rebuild applies the [recorded counterparts](custody-resolution.md#recorded-counterparts); no audit row in other books and no semantics bump ([recorded exchange counterparts](#recorded-exchange-counterparts)). |
 | BTCPay Bark on-chain rows held under the exchange rules' exact cases (own-wallet funding, split sends, platform and file-imported counterparts) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/bark_parity.rs` | `bark-custody-parity-v1` invalidates, once, every processed book with an active Bark on-chain principal row, so the next rebuild applies the [Bark links](custody-resolution.md#exchange-withdrawals-that-name-their-txid); no audit row in other books and no semantics bump ([BTCPay Bark on-chain settlements](#btcpay-bark-on-chain-settlements)). |
+| Gap bridges and pairs whose owner-attested network fee replaced the source row's own miner fee | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/custody/tests/projection_cases.rs` | `reviewed-residual-network-fee-v1` invalidates, once, every processed book with an active component whose `reviewed_residual:network_fee` leg comes from a source row that records a miner fee, so the next rebuild books both fees; no audit row in other books and no semantics bump ([attested network fees beside the miner fee](#attested-network-fees-beside-the-miner-fee)). |
 | Platform Lightning payouts or deposits booked as a disposal and a new acquisition beside the owner's Lightning wallet row naming the same payment hash | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `exchange-lightning-hash-v1` invalidates, once, every processed book with an active platform BTC row naming a 64-character payment hash that an active row of another wallet names too, so the next rebuild applies the [exchange Lightning links](custody-resolution.md#exchange-lightning-payments); no audit row in other books and no semantics bump ([exchange Lightning payments](#exchange-lightning-payments)). |
 | Payments between two of the owner's own Lightning wallets (Bark, BTCPay Lightning ledger, LND, Core Lightning, Phoenix, NWC) booked as a disposal and a new acquisition, and BTCPay ledger or Bark hashes trusted from the wallet's configuration alone | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `own-lightning-hash-v1` invalidates, once, every processed book with active BTC rows of two wallets naming one 64-character payment hash, so the next rebuild applies the [own-wallet payment-hash links](custody-resolution.md#exchange-lightning-payments) and the row-bound BTCPay provenance; no audit row in other books and no semantics bump ([own Lightning payments](#own-lightning-payments)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
@@ -37,12 +52,14 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Bank statement evidence (`bank_statement_imports`, `bank_statement_lines`, `bank_statement_line_decisions`) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and `crates/transactions/tests/bank_statements.rs` | Opt-in, not in the base schema: the first statement import creates the tables and indexes of `crates/store/fixtures/optional-schema.json` inside its own write transaction, so a book that never imports a statement keeps the manifest layout byte for byte and no upgrade touches it. Once one exists the whole set is expected exactly; a partial or drifted set fails the structural gate. The set was never released before its current form, so books written by intermediate development builds of this feature are not migrated. No audit or input-version bump. Only a statement import, its rollback, and accept/reject decisions write them; no journal, balance or report total reads them. Decisions name purchases by id without a foreign key, so after "Reset book data" a re-observed purchase that gets its old id back binds again; a decision naming a missing purchase is inert. See [bank statements](bank-statements.md). |
 | Bisq trade holds (`provider_trade_holds`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and the wallet import tests | Created only by the first Bisq import that holds a trade, inside its write transaction; books without a hold keep exactly the manifest's layout. No audit, input-version bump, or semantics bump: writing a hold invalidates the book's journals. Older Rust builds refuse a book with the table; the released Python app (v0.22.78) opens it and ignores the holds, like every correction since its release (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Merchant evidence (`merchant_evidence_records`, `merchant_evidence_links`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs`, `crates/wallets/src/file_import/exchange_api/tests/coinos_invoices.rs` and `crates/setup/tests/networks.rs` | Created only by the first Coinos sync that reads an invoice, inside its write transaction; books without one keep exactly the manifest's layout. No audit, input-version or semantics bump and no journal invalidation: the records are evidence no journal, custody decision or report reads, and they name rows by external id, not transaction id. Kept by "Reset book data" like BTCPay provenance and deleted by "Wipe everything" ([book reset](book-reset.md)); deleting the wallet or the book deletes them through the foreign keys; a network partition refuses a book that has them. Older Rust builds refuse a book with the tables; the released Python app (v0.22.78) opens it and ignores them (see [opt-in schema groups](#opt-in-schema-groups)). |
+| Shared Bitcoin transactions in previously processed books | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` | `shared-transactions-v1` invalidates affected journals once so the next rebuild checks shared transactions across all wallets. The profile must have an active observed BTC row with a shared boundary or an observed outbound zero amount and zero fee with `implicit_wallet_delta` attribution. Processing records the marker for matching books. Other profiles receive no audit row or input-version change. The calculation semantics version stays the same. |
+| Shared-transaction answers (`shared_transaction_answers`, opt-in) | Not applicable | Not applicable | Tested in `crates/store/src/optional.rs` and `crates/journals/tests/shared_transactions.rs` | The first [answer](custody-resolution.md#shared-transactions-across-the-whole-book) creates the table in the same write transaction. Each answer or undo appends a revision and invalidates the book's journals. Only active answers enter the custody snapshot. “Reset book data” keeps answers for resync. “Wipe everything” deletes them. A network partition refuses a book with any answer history. Older Rust builds refuse the table. The released Python app (v0.22.78) opens it and ignores the answers (see [opt-in schema groups](#opt-in-schema-groups)). |
 | Testnet4 book bindings (`book_network_bindings` environment CHECK) | Not applicable | Not applicable | Tested in `crates/store/src/network_bindings.rs` and `crates/setup/tests/networks.rs` | Rebuilt only by the first `networks bind --environment testnet4` (or a partition into testnet4), inside its write transaction; every other book keeps exactly the manifest's table. No audit, input-version or semantics bump. Older Rust builds refuse a book with the wider table (see [testnet4 network bindings](#testnet4-network-bindings)). |
 | Balance checkpoints (`balance_checkpoints`, `idx_balance_checkpoints_wallet`) | Not applicable | Not applicable | Tested by `kassiber-store` creation and open tests and `crates/wallets/src/checkpoints/tests.rs` | Created empty by the base schema on every open, after the reset tables; no audit, no input-version bump, no journal invalidation. Rows are diagnostics only and never journal, custody or tax input, so a book without rows builds exactly as before. Amounts are integer msat (`CHECK(typeof(amount_msat) = 'integer' AND amount_msat >= 0)`). Deleting the wallet or the book deletes its rows through the foreign keys; nothing else removes them except an explicit `checkpoints remove`. A build without the table refuses a book that has it (`requires_python_migration`), as for any newer layout. See [balance checkpoints](balance-checkpoints.md). |
 | Import-run coverage metadata (`import_batches.first_row_at`, `last_row_at`, `rows_read`, `file_sha256`, `file_size`) | Not applicable | Not applicable | Tested by the store suite (fresh and upgraded books open under the structural gate), `crates/wallets/src/coverage/tests.rs`, and the upgraded frozen dumps (`crates/journals/tests/data`, `crates/transfers/tests/data/legacy_migrations`) | Added as nullable columns by the ordered pass (after the transaction page index); no backfill, audit, or input-version bump. Every successful file import records a run, also one that added no rows (no members, so nothing to roll back). Only the file's size is stored, never its time, inode or device, so stored bytes stay deterministic. Frozen dumps gain the NULL columns the way the removed `upgrade_schema_dumps.py` added columns. Older runs keep NULLs and [source coverage](desktop.md#sources-live-sync-and-file-snapshots) uses only the rows those runs created. An older binary sees unknown columns and is refused by its structural gate until upgraded. Exchange sync outcomes and coverage statements live in `wallets.config_json` (`exchange_sync`, `coverage_attestation`) and change no schema. A rollback clears the ranges of memberless runs of the same file and `profiles reset` clears every run's range, so coverage never outlives the rows it rests on. |
 | Exchange sync error classes (`wallets.config_json.exchange_sync.error`) | Not applicable | Not applicable | `crates/store/src/exchange_sync_errors.rs` (a seeded pre-class book, in WAL or DELETE mode, holds no provider text in its database, WAL or journal bytes once `open_migrating` returns, with the book still open; a reader holding a snapshot leaves the cleanup pending until a later open) | Builds before classes stored the envelope error (code, message, hint). The ordered pass, after the import-run columns, rewrites such a record to `{"class": …}` from its code, with `PRAGMA secure_delete` on for that write and restored after, then runs `PRAGMA wal_checkpoint(TRUNCATE)` (three tries with a 250 ms busy wait). The same write sets `settings.exchange_sync_errors_cleanup`; a completed truncate deletes it, and while it stays, each migrating open retries the truncate (`exchange_sync_errors::cleanup_pending`). The book stays usable meanwhile. No audit row or input-version bump. A book without such records or the marker is only read, so fresh books and frozen dumps are unchanged. |
 | Esplora checkpoint hash order (`freshness_source_states.checkpoint_json.esplora_scripthash_order`) | Key absent | Key absent | Tested by the legacy Esplora discovery and acquisition checkpoint tests | On the next authorized sync, a missing or unrecognized marker forces fresh script statistics and histories. Legacy memberships cannot establish a retraction. Successful sync writes the current marker and forward-order keys. |
-| Wallet concurrency (`backends.config_json.parallel_wallets`) | Key absent | Key absent | Tested by `backend_parallel_wallets_is_bounded_shown_once_set_and_clearable` | Existing backends use the per-host default. Only an explicit override stores the key. Earlier builds ignore it and preserve it when patching other backend settings. |
+| Wallet concurrency (`backends.config_json.parallel_wallets`) | Key absent | Key absent | No dedicated test | Existing backends use the per-host default. Only an explicit override stores the key. Earlier builds ignore it and preserve it when patching other backend settings. |
 
 Primary automated coverage:
 
@@ -591,9 +608,8 @@ differently, and a Coinos sync marks the journals stale like any import.
 An older build that reopens a book holding a `coinos` wallet reads it as an
 ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
 current binary for such books. If an older build has processed one, run
-`journals process` with the current binary afterwards: both builds share
-semantics version 10, so the current binary does not mark those journals
-stale on its own. The same holds for the Coinos Lightning
+`journals process` after switching builds. Both original builds used
+semantics version 10. Version 11 requires a rebuild of those journals. The same holds for the Coinos Lightning
 payment hashes (2026-12-06, [Coinos](coinos.md#lightning-payment-hashes)):
 an older development build of the Coinos stack reads them as self-reported,
 so a book whose journals it rebuilds after a sync filled them loses the
@@ -638,6 +654,26 @@ refuse a book with the audit row (`schema::verify`); the released Python app
 correction since its release. The calculation semantics version is not
 bumped. Bark `onchain-receive` rows stored before carry no sync provenance and
 stay held until the next Bark sync adds it in place, as for the sends above.
+
+## Attested network fees beside the miner fee
+
+Since 2026-12-07 an owner-attested network fee (a guided gap bridge's
+`classify_residual` with `network_fee`, or a pair's attested shortfall; a
+`fee` leg with notes `reviewed_residual:network_fee`) books in addition to the
+source row's own miner fee
+([a channel close to your own wallet](custody-components.md#a-channel-close-to-your-own-wallet)).
+Earlier builds booked it in place of the miner fee, so the miner fee stayed in
+the source wallet's holdings. Opening a processed book with an active
+component holding such a leg beside a source leg anchored to an active row
+that records a miner fee runs the one-time `reviewed-residual-network-fee-v1`
+invalidation like the ones above. A book whose attested fees come only from
+rows without a recorded fee (a channel close row) books the same numbers and
+is not selected; other books get no audit row either. A book this build processes
+records the audit itself, so reopening it changes nothing. Older Rust builds
+refuse a book with the audit row (`schema::verify`); the released Python app
+(v0.22.78) opens it and would rebuild it with the old fee, like every
+correction since its release. The calculation semantics version is not
+bumped.
 
 ## Custody authoring transaction compatibility
 
@@ -685,8 +721,9 @@ migration or stored-format change, so the same Python/Rust schema manifest and
 older-binary coexistence rules apply. SQLCipher retains DELETE/FULL durability.
 
 Native journal persistence has a separate process-termination campaign in
-`crates/journals/tests/crash.rs`: dirty-page DML boundaries and pre/post-COMMIT
-on physical SQLite WAL/NORMAL and SQLCipher DELETE/FULL books. Reopen checks
+`crates/journals/tests/crash.rs`: kills at the first, a middle and the last
+DML write and pre/post-COMMIT on physical SQLite WAL/NORMAL and SQLCipher
+DELETE/FULL books. Reopen checks
 complete typed dumps, integrity and foreign keys. This covers the unregistered
 R4-12 writer, not migration termination or the R4-13 pipeline caller.
 
@@ -825,8 +862,9 @@ The existing `wages-acquisition-semantics-v1`, `rp2-pool-basis-semantics-v1`,
 `custody-partial-payout-pricing-v1` migrations require stamped semantics
 version 1; `at-outflow-consumed-regime-v2` requires version 2,
 `custody-legacy-pair-fee-review-v1` version 7 for their affected books,
-`same-time-source-order-v1` version 8 for every processed book, and
-`price-currency-mismatch-hold-v1` version 10 for its affected books. Their
+`same-time-source-order-v1` version 8 for every processed book,
+`price-currency-mismatch-hold-v1` version 10 and `cached-rate-age-v1`
+version 11 for their affected books. Their
 one-shot audits still record the upgrade, but are no longer the only protection
 against accepting an older calculation. Future calculation changes must bump
 the build semantics version and set the required version for affected books;

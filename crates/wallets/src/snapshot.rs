@@ -412,6 +412,12 @@ mod tests {
             {
                 conn.execute_batch(sql.as_str().unwrap()).unwrap();
             }
+            // The reference writer stamped current journals with version 10.
+            conn.execute(
+            "UPDATE profiles SET journal_semantics_version=? WHERE journal_semantics_version=10",
+            [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+        )
+        .unwrap();
             let kinds = case["runtime"]["backends"]
                 .as_object()
                 .unwrap()

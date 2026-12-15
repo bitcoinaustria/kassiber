@@ -265,6 +265,33 @@ pub fn run(
         }
     };
     let globals = globals(&namespace);
+    // Never let an output envelope (even an error) replace encrypted history.
+    if matches!(
+        namespace.text("ext_command"),
+        Some("preview" | "apply" | "share" | "recover" | "upgrade" | "erase")
+    ) && (globals.output.is_some() || namespace.text("diagnostics_out").is_some())
+    {
+        let error = AppError::new(
+            "invalid_flag_combination",
+            "Private extension commands write to stdout only. Omit --output and --diagnostics-out.",
+        );
+        let mut sink = Sink {
+            output: None,
+            home: env.home.as_deref(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+        };
+        emit_error(
+            &mut sink,
+            if globals.machine {
+                Format::Json
+            } else {
+                Format::Table
+            },
+            &error,
+        );
+        return 1;
+    }
 
     // resolve_output_format: a bad combination is reported in table form.
     let format = if globals.machine {
@@ -435,11 +462,6 @@ pub fn run(
             return fail(&mut stdout, &mut stderr, error);
         }
     }
-    #[cfg(feature = "test-probe")]
-    let journal_invocation_guard = (dotted == "journals.process"
-        && std::env::var("KASSIBER_RUST_TEST_JOURNAL_FALLBACK").as_deref() == Ok("1"))
-    .then(|| store.journal_replay_guard(&globals.selection))
-    .flatten();
     // _maybe_migrate_default_state_root, before broker routing and
     // bootstrap. `commands describe` never migrates (nor bootstraps), and
     // neither does `backup import`, which restores into the root it finds.
@@ -449,6 +471,7 @@ pub fn run(
         && globals.selection.env_file.is_none()
         && !matches!(path.first(), Some(&"commands") | Some(&"verify-download"))
         && dotted != REPLAY_VERIFY
+        && !crate::extensions::direct(&dotted)
         && path[..] != ["backup", "import"]
         && !(path.first() == Some(&"operator")
             && matches!(
@@ -619,7 +642,6 @@ pub fn run(
         args: crate::diagnostics::arguments(&namespace, None),
         report: None,
         unhandled_type: None,
-        journal_replay_shape: None,
     };
     #[cfg(feature = "test-probe")]
     let mut sync_handoff = false;
@@ -715,6 +737,8 @@ pub fn run(
                         None,
                         (&namespace, build.version, &mut diagnostics),
                         |book, _| {
+                            // Both examples add local observations to the fresh copy.
+                            book.auto_process_journals()?;
                             index = book.chain_analysis_ops(
                                 None,
                                 None,
@@ -726,10 +750,22 @@ pub fn run(
                     )?;
                     let mut payload = payload;
                     kassiber_envelope::set(&mut payload, "index", index);
-                    emit(&mut sink, format, command, payload)
+                    emit(&mut sink, format, command, payload)?;
+                    // The desktop closes its pipe after adopting or abandoning
+                    // the replacement. Keep the store's writer lock until then.
+                    if globals.machine
+                        && env.claim_stdio
+                        && !stdin_is_tty
+                        && std::env::var("KASSIBER_DEMO_HANDOFF").as_deref() == Ok("1")
+                    {
+                        let _ = stdin.read(&mut [0]);
+                    }
+                    Ok(())
                 })
             }
         }
+        command if crate::extensions::direct(command) => crate::extensions::execute(command, &namespace, stdin.as_mut())
+            .and_then(|payload| emit(&mut sink, format, command, payload)),
         "commands.describe" => describe_command(&namespace, &globals.selection)
             .and_then(|catalog| emit(&mut sink, format, &kind, catalog)),
         // Static catalogs on no-database paths: the runtime layout is
@@ -940,17 +976,6 @@ pub fn run(
             0
         }
         Err(mut error) => {
-            #[cfg(feature = "test-probe")]
-            if journal_invocation_guard
-                .as_ref()
-                .is_some_and(|check| check())
-            {
-                if let Some(shape) = &diagnostics.journal_replay_shape {
-                    let _ = writeln!(sink.stdout, "{shape}");
-                    let _ = sink.stdout.flush();
-                    return PROBE_NOT_IMPLEMENTED;
-                }
-            }
             // Python wraps layout I/O exceptions before these local services
             // as internal_error, just as it does their evidence-file failures.
             if error.code == "storage_io_error"
@@ -1077,6 +1102,9 @@ fn book_command(
                 ("env_file", s(p.env_file.as_str())),
             ]));
         }
+        if operation == "ext.report" {
+            return emit(crate::extensions::report(book.as_mut(), namespace)?);
+        }
         if operation == "transactions.list" {
             return emit(crate::transactions::execute(book.as_mut(), namespace)?);
         }
@@ -1110,10 +1138,7 @@ fn book_command(
                     auto_pair,
                     &mut |_| {},
                 )
-                .map_err(|failure| {
-                    diagnostics.journal_replay_shape = failure.replay_shape;
-                    *failure.error
-                })?;
+                .map_err(|failure| *failure.error)?;
             if auto_pair {
                 emit(result.payload().clone())?;
                 return result.after_reply();

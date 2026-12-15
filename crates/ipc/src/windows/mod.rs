@@ -7,6 +7,7 @@
 //! `CancelIoEx`, and a buffer kept alive until a cancelled operation
 //! drains. Comparing SIDs is the caller's policy; this module reports them.
 
+pub mod login;
 pub mod pipe;
 pub mod process;
 mod sid;

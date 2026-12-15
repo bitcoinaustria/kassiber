@@ -181,5 +181,19 @@
       "merchant_evidence_records",
       "CREATE TABLE merchant_evidence_records (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,\n    source TEXT NOT NULL,\n    record_type TEXT NOT NULL,\n    external_id TEXT NOT NULL,\n    account_ref TEXT,\n    rail TEXT,\n    status TEXT NOT NULL CHECK(status IN ('open', 'pending', 'partial', 'paid')),\n    occurred_at TEXT NOT NULL,\n    amount_msat INTEGER CHECK(amount_msat IS NULL OR (typeof(amount_msat) = 'integer' AND amount_msat > 0)),\n    tip_msat INTEGER NOT NULL CHECK(typeof(tip_msat) = 'integer' AND tip_msat >= 0),\n    received_msat INTEGER NOT NULL CHECK(typeof(received_msat) = 'integer' AND received_msat >= 0),\n    pending_msat INTEGER NOT NULL CHECK(typeof(pending_msat) = 'integer' AND pending_msat >= 0),\n    fiat_currency TEXT,\n    fiat_amount TEXT,\n    fiat_amount_basis TEXT CHECK(fiat_amount_basis IN ('exact', 'derived')),\n    fiat_rate TEXT,\n    memo TEXT,\n    items_json TEXT NOT NULL DEFAULT '[]',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    CHECK((fiat_amount IS NULL) = (fiat_amount_basis IS NULL)),\n    UNIQUE (wallet_id, source, record_type, external_id)\n)"
     ]
+  ],
+  "shared_answers": [
+    [
+      "index",
+      "idx_shared_transaction_answers_profile",
+      "shared_transaction_answers",
+      "CREATE INDEX idx_shared_transaction_answers_profile\n    ON shared_transaction_answers(profile_id, txid, revision)"
+    ],
+    [
+      "table",
+      "shared_transaction_answers",
+      "shared_transaction_answers",
+      "CREATE TABLE shared_transaction_answers (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    txid TEXT NOT NULL,\n    revision INTEGER NOT NULL CHECK(typeof(revision) = 'integer' AND revision >= 1),\n    action TEXT NOT NULL CHECK(action IN ('answer', 'undo')),\n    own_inputs_json TEXT NOT NULL DEFAULT '[]',\n    own_outputs_json TEXT NOT NULL DEFAULT '[]',\n    residual_msat INTEGER CHECK(residual_msat IS NULL OR (typeof(residual_msat) = 'integer' AND residual_msat > 0)),\n    classification TEXT CHECK(classification IS NULL OR classification IN ('network_fee', 'service_fee', 'external_payment', 'external_loss')),\n    payment_msat INTEGER CHECK(payment_msat IS NULL OR (typeof(payment_msat) = 'integer' AND payment_msat > 0)),\n    note TEXT,\n    created_at TEXT NOT NULL,\n    UNIQUE (profile_id, txid, revision)\n)"
+    ]
   ]
 }

@@ -39,6 +39,43 @@ surface. See [../quickstart.md](../quickstart.md) for the end-to-end
 workflows and [machine-output.md](machine-output.md) for the JSON envelope
 contract the shell consumes through the daemon.
 
+**Settings → Extensions** runs [native extension pages](extensions.md#native-desktop-pages).
+Drop one local `.wasm` file onto the import area or choose **Import extension**.
+Under **Create with AI**, copy a starter request for the Assistant or the
+request plus the SDK guide for a coding agent. Both copy locally. Read the warning,
+compare the hash with a trusted source and review possible access. Choose
+**Cancel** to discard it or **Open despite risk** to show the extension's
+controls for this session. Neither action runs the extension. Expand
+**Permissions and package details** to review access again. Choose **End session**
+to clear the package and inputs. A form
+shares only the displayed form values, one selected file or no input. The
+page cannot open the book or initiate network access. The extension supplies
+its own labels and results, which remain in their original language.
+Typed record actions use a separate history picker and masked passphrase.
+**Open history** requires an existing file and **New history** requires a
+fresh path. The host checks both at preview and again at confirmation.
+Review the selected fields, exact record and destination before appending.
+Choose **Manage history** to export an invoice or sale, recover the full
+plaintext archive or erase a record and its children. For large groups the
+review shows counts by action and the hash of the complete group. Use
+`ext erase` without approval to inspect every row privately. Review the exact
+destination and confirm invoice terms separately. For **Upgrade history**,
+inspect a candidate with a synthetic probe and review both the permissions
+and the proposed copy. The original file stays independent.
+
+If Kassiber writes the file but cannot confirm that it will survive a crash,
+the warning shows the affected path. Check that file before making another
+copy. For an append or erasure, reopen the history and check its records
+before repeating the action. This applies even to the first entry in a new
+history. The previous approval is cleared.
+
+Closing Settings or ending the extension session does not cancel a write
+you already approved. If you leave before it finishes, return to **Settings
+→ Extensions** in the same book to see the action, path and status. Wait for
+the result and check the file before choosing **Dismiss status**. If the
+connection was interrupted, the result can be unknown. In particular, a
+plaintext export might already exist. Quitting the app clears this status.
+
 The desktop UI is bilingual — English and Austrian German (informal `du`) —
 through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
 language is the app preference `lang` (the single source of truth, kept in the
@@ -223,23 +260,65 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-The setup steps run in one wizard card laid out after T3 Code's welcome
-wizard: the identity centred above the card, a segmented step track in the
-card's header, and the step in an inset panel. Each step leads with its main decision as option cards; the Sync
-step starts with none chosen, so no server is picked for the user. Every card
-says what that option lets Kassiber reach and when (the internet when you
-sync, this device when you use the assistant, or no connections) and names the
-hosts once they are known; the chosen card holds that choice's fields.
-Secondary settings, such as update checks, are settings rows with the switch on
-the right and the same reach line. Every step's footer says that setup itself
-connects to nothing except a server test the user starts. The AI step is the
-shared **Set up the assistant** ([AI reference](ai.md#setting-up-the-assistant-in-the-desktop))
-with a fourth choice, **No AI**; before the book exists it tests and checks
-nothing (the ways say so), and the chosen server, agent or API service (with
-its key, handed to the daemon's keychain store) is saved and made the default
-when setup finishes. Leaving every way closed sets nothing up. Review lists each
-connection first, including what setup leaves off (live prices, exchange
-imports, BTCPay, Lightning), then what stays on this machine.
+Setup keeps the step track and actions visible while the form scrolls.
+Completed steps can be revisited. A change from Review returns there as soon
+as the required answers are complete. The controls lock while creating books.
+
+Sync recommends an existing node and waits for an explicit choice. Users can
+find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
+Liquid Esplora and enter the server address. Switching protocols clears the
+shared URL and any detected Core credential reference. **Back** from a
+connection form returns to the choices before a managed session starts.
+For manually entered Core RPC, Review explains the authentication step.
+**Add RPC credentials** on Overview opens a focused username and password
+form for the node just saved, even when the folder keeps another server as
+its default. **Show all connection settings** reveals
+the full editor without discarding input. Opening either view does not
+contact the server. **Connect & save** tests the credentials before saving.
+The reminder uses the cached credential flags and disappears once configured.
+For many wallets,
+a full-history Electrum, Fulcrum or Esplora server avoids repeated
+Core rescans. The other choices are [managed Bitcoin Core](backends.md#managed-bitcoin-core),
+the listed public servers and working offline. Finding local Core instances,
+testing Electrum and starting a node are separate actions. Managed Core
+defaults to **Install Tor and Bitcoin Core**. The first Tor download is direct
+from the Tor Project. Core downloads over Tor and uses onion peers.
+If Tor stays at 5% for 30 seconds, setup shows a second connection attempt
+through a bundled Tor bridge. The three-minute timeout covers both attempts.
+**Use my Tor** uses an existing service at `127.0.0.1:9050` instead.
+Before first start, **Choose folder…** puts Core data on another disk.
+Stop Core before ejecting. Without the disk, saved history remains readable.
+Reconnect at the same path, use **Check drive**, then start Core.
+Unchecking **Use Tor only for Bitcoin Core** applies
+to one start. The next start defaults to Tor again. With managed Core,
+the user can finish setup during the download. The fixed footer keeps installation
+and drive recovery actions visible. **Keep Core running after I quit Kassiber**
+lets this download and node session continue independently. **Start Bitcoin Core
+at sign-in** enables future starts with installed Tor on Linux, macOS and Windows.
+Both default to off. Manage the running session and login item in **Settings →
+Bitcoin**. Setup and the first Overview
+show validation progress and a **Manage node** action. An empty book has
+**Import files** while waiting. After validation, **Add wallet** opens the
+watch-only source picker if there is no Bitcoin wallet, including after a
+file import. This button preselects managed Core for compatible Bitcoin
+wallets. It leaves the folder's default server unchanged.
+**Go to wallets** opens existing wallets. Starting a wallet
+sync remains a separate action.
+
+In a new folder, Offline skips the assistant and disables update checks.
+Folders with books keep their existing servers, assistant and storage settings.
+Online, **Set up later**
+leaves the assistant unconfigured and **No AI** hides it. The shared
+[assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
+provider requests during onboarding. A selected provider becomes the default
+on completion. Its key goes to the daemon's keychain store.
+
+Security defaults to encryption. Moving existing CLI credentials from
+`backends.env` is opt-in and shown only when the file defines credential
+fields. It leaves a plaintext recovery copy as described in
+[privacy and security](privacy-and-security.md). Review groups connections and
+permissions ahead of books and storage. Update checks and credential migration
+can be changed directly in Review before creating books.
 
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
@@ -429,8 +508,9 @@ its row into view, unfolding its column if needed (the fee and a folded
 The glass view renders on the GPU through Rune's compositor
 (`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
-compositor is available. The header's amount and the listed legs and
-totals follow the app's bitcoin/fiat switch, and clicking an amount flips it;
+compositor is available or the window keeps to the CPU renderer (below). The
+header's amount and the listed legs and totals follow the app's bitcoin/fiat
+switch, and clicking an amount flips it;
 legs are priced at the transaction's own price and stay in bitcoin without one,
 when that price is not in euro, for hidden values, and on another swap leg's
 graph. A switchable amount keeps the amount as its accessible name, with the
@@ -615,6 +695,74 @@ quarantines, custody gaps, or missing prices exist, and names the cause with a
 link to the page that resolves it. Reports copy stays English under the
 deferred reporting-language policy in [i18n.md](i18n.md).
 
+**Where did this come from?** in a transaction's menu or detail opens
+**Source of funds** directly on **Trace & resolve** for the full selected
+transaction. It is also available under Extras without developer tools.
+Opening an incomplete route assembles local links once per target and book
+revision. After a decision changes the book, the trace can continue from a
+previously blocked hop. The graph distinguishes wallet or exchange records,
+owner confirmations, declared gaps and declared sources. Its shared
+transaction list shows the owner's amounts, including rounds with no net
+change. A confirmed fee is labelled separately from the evidence for the
+movement.
+
+The questions above the route cover the **whole book** because a trace
+can stop before it reaches the affected wallet. A shared difference can
+be a mining fee, a service fee, a payment or a loss. For a service fee or
+payment enter whole sats. The rest is the mining fee. A loss needs separate
+tax review. A mining fee suggestion is optional, and a batch requires
+selecting the similar transactions and checking each amount. A receipt can
+be reviewed as income. When records are missing, confirm continued control
+only if you recognize both sides. The report still identifies the gap.
+Leave unrelated or uncertain questions open.
+
+**Preview changes** shows the journal and tax effects from the same
+review plan used by the assistant. **Apply decision** confirms the
+displayed plan for this book and revision. Recent shared differences and
+bridges can be reopened through another preview. The assistant receives
+the selected target and recipe when you ask for help. The
+[report's export checks](source-of-funds-review.md) and confirmation of
+the current disclosure preview still govern PDF and evidence bundle export.
+
+New and reopened reviews start with **Minimal**. Check the destination,
+source totals, evidence by amount and the number of purchases with a linked
+bank entry. The preview uses the same saved evidence split as the PDF.
+Decide whether the recipient needs the target transaction ID. For appendices or an evidence bundle,
+clear **Share only the summary** and review the additional disclosures.
+Changing targets resets the disclosure choices. The regular report export
+panel also starts with minimal disclosure enabled. The audit package has
+separate settings.
+
+The Rune scenes `provenance-sof-story`, `provenance-sof-story-entry`,
+`provenance-sof-story-batch`, `provenance-sof-story-preview`,
+`provenance-sof-story-history` and `provenance-sof-story-export` use the
+isolated [regtest story](../../tests/integration/coinjoin_story.py) books.
+Use a disposable copy of the Whirlpool book after journal processing.
+Run the entry, trace, batch and preview scenes before answering the fee
+questions. Run history and export on the completed book. The scenes find
+the cold wallet's outbound transaction automatically. Pass `--tx` to
+inspect a specific transaction. Preview requests a plan without applying it.
+
+Headless runs need `KASSIBER_DESKTOP_PREFS_TOOLING=1` and an absolute
+`KASSIBER_DESKTOP_PREFS_FILE` outside the disposable data root. Seed that
+temporary file with the synthetic book's identity so the route opens the
+book. An empty preferences file opens Welcome.
+
+```json
+{
+  "schemaVersion": 1,
+  "ui": {
+    "identity": {
+      "name": "Coinjoin story",
+      "workspace": "Coinjoin story",
+      "profile": "whirlpool",
+      "country": "AT",
+      "encrypted": false
+    }
+  }
+}
+```
+
 Review sits in the main nav and collects what waits on the owner, each item
 decided where it is listed. **Transfers** (`/transfers`; `/swaps` and
 `/custody-gaps` redirect to it) sits in the main nav too and is built from
@@ -653,8 +801,9 @@ an exchange fee taken off the amount, is not a part waiting for a receipt: it
 stays the missing-wallet hold it was, and the transfer's details name it as
 the fee between the two sides. A hold that names a pair for another reason
 (an old fee allocation to repair) is not read as a rest. A
-hold a missing-wallet review explains is shown there read-only; reviewing it
-stays in the developer-gated advanced tools. Needs you holds the open
+hold a missing-wallet review explains is shown there read-only. The full
+gap tools are in the developer-gated advanced section. Source of funds
+also offers individual gap decisions. Needs you holds the open
 suggestions (the same list as Review's; with none, one line whose info icon
 says what Kassiber checks, with Check again; several suggestions can be ticked
 and set aside in one step, with one Undo); Set aside lists the suggestions the
@@ -1173,6 +1322,42 @@ and replace one another cleanly because both intentionally provide the
 `/usr/bin/kassiber` command; the desktop package depends on the display, input
 and Vulkan libraries the app draws with, while `kassiber-cli` does not.
 
+Rune opens the window on its CPU renderer and hands it to the GPU once one is
+ready. On Linux the GPU is Vulkan only, with no OpenGL fallback. A machine whose
+only Vulkan device is a software one (Mesa's lavapipe: a virtual machine, an
+older Intel or AMD GPU, nouveau without NVK) or a Mac without a Metal device
+stays on the CPU renderer, which repaints only what changed, until a frame needs
+something only the GPU draws. On Linux that frame moves the window to lavapipe,
+which redraws the entire window every frame.
+
+On the CPU renderer, Kassiber masks hidden amounts with bullets or leaves them
+blank because the CPU painter can skip a blur and reveal the amount. Glass
+surfaces use a nearly opaque fill without backdrop blur, turns snap to quarter
+turns and the transaction graph draws its 2.5D view. A window on a software GPU
+also gets reduced motion. `KASSIBER_REDUCED_EFFECTS=1` enables these changes on
+any renderer. With `=0`, a GPU uses full effects. The CPU painter always keeps
+the compatible view.
+
+On every renderer, masked editors keep their outlines. Assistive tools can
+focus them as protected fields without receiving their contents. Type or
+paste after focusing the field. The macOS accessibility adapter also accepts
+direct value changes. The Linux AT-SPI and Windows UI Automation adapters
+omit their direct text setters for these protected fields. Rune disables
+copy, cut, undo and input method composition while masked. Editing a masked
+field clears its undo history.
+
+The evidence source picker numbers hidden transactions so its menu and
+selected value don't reveal transaction IDs, dates or wallet names. The
+dialog keeps the same sources in the same order across book refreshes so
+keyboard focus stays on the intended transaction. Reopen it to see new sources.
+
+Markdown log snapshots and support bundles name
+the renderer and include the adapter when the GPU draws the window. To
+diagnose a slow window, start `RUNE_GPU_LOG=1 kassiber-ui` from a terminal: it
+prints the chosen adapter and why Rune picked it, and names any element that
+needed the GPU. On a machine with two GPUs, `WGPU_ADAPTER_NAME=<part of the
+name>` or `WGPU_POWER_PREF=high` overrides the pick.
+
 Package managers can link the bundled launcher at
 `Kassiber.app/Contents/Resources/bin/kassiber` instead. The first target is a
 project-owned Homebrew tap; see [Homebrew](homebrew.md). The tap also carries
@@ -1260,7 +1445,7 @@ under the same bounds as an import and compares it with the newest run's
 or `unknown` (no file, refused or over the limit, or a newest run with no
 hash, as for a file too large to fingerprint; an older run's hash says
 nothing about the last import). Other reads never open the file. The book stores the size, not the file's
-time, inode or device: recorded sessions require deterministic stored bytes.
+time, inode or device, so stored bytes stay deterministic.
 Hashing happens only during an explicit import or check, streamed, up to
 256 MiB, after a regular-file check that refuses symlinks and FIFOs. Every exchange API sync,
 CLI or desktop, stores its outcome on the wallet it ran for, also when no
@@ -1300,17 +1485,44 @@ wallets with any transaction as "Up to date" now counts current sources.
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │
  └───────────────┴───────────────┴────────────────┘
- [Kind ▾] [Status ▾] [ Needs action ]                       6 connections
+ Wallets & sources  6     [ Search wallets ] [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
  Kraken          Exchange    ● API + CSV · synced 1 d ago          0.20000
- Bitpanda CSV    Exchange    ▲ File · covers through 30 Jun 2026   0.10000
+ Bitpanda CSV    Exchange    ▲ File · through 30 Jun 2026          0.10000
  Old Strike      Exchange    ● File · no activity after 2025       0.00000
  Lightning node  Lightning   ✕ Sync failed                         0.13450
  Ledger import   Generic     ○ Manual entries                      0.00000
 ```
 
-"Needs action" filters to `behind`, `sync_failed`, and `never_imported`; the
+Search matches wallet names and types, linked store names, store IDs and server
+names. Search includes folded wallets. The archive at the bottom starts closed
+and contains empty archived wallets without outstanding sync issues. Archived
+wallets with funds or an unresolved gap in an attestation remain visible.
+Ordinary staleness after the final sync or file import can stay folded.
+**Filters → Archived wallets only** shows
+all archived wallets. Their history and links remain in the book. Restore one
+before choosing it for a new BTCPay link.
+
+Use a wallet's **…** menu to archive or restore it individually. In **Stores**,
+the store's **…** menu can archive its active wallets or restore its archived
+wallets together. This includes linked and imported wallets even when filtered
+out. Wallets shared across stores can only be changed individually. The dialog
+lists the store, server and affected wallets before confirmation. Store links
+and invoice records remain in place. To find a store whose wallets have all
+moved to the archive, use **Filters → Archived wallets only** in **Stores**.
+The BTCPay importer keeps its own store selection checkboxes. Archive and
+restore use the same authentication as the wallet page. If two wallets track
+the same coins, the active wallet takes precedence. Each request targets
+one wallet in the selected book. The core checks that the wallet still
+belongs exclusively to this store before each change. **Stop after this
+wallet** or leaving the list lets the current request finish and refreshes
+the book. Stopping or encountering an error keeps earlier changes, reports
+the completed count and leaves the remaining wallets unchanged.
+
+The header shows removable filters beside the wallet count. **Clear all**
+appears when several filters are active. **Needs action** is a single toggle.
+It filters to `behind`, `sync_failed`, and `never_imported`. The
 shell's Needs attention condition "N sources need action for 2025"
 (`sources.behind`: sources that need action for the previous calendar year's end,
 the same three states, from
@@ -1320,41 +1532,45 @@ With a period the list reads that period's coverage; until the read answers its
 rows show none, and a failed read shows an alert with Retry instead of
 letting today's coverage stand in for the period.
 
-BTCPay stores ([`ui.sources.groups`](daemon.md#btcpay-store-groups), read
-when the list mounts and after each book refresh) come first, one foldable
-section per store over the wallets it pays into, then "Other wallets":
+The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-store-groups)
+reads local BTCPay links when the list mounts and after each book refresh.
+Where a wallet has links, its row names the stores and shows any payment
+methods kept as records only. Hover for all linked stores, backend names
+and IDs. An invoice-only store without a wallet keeps its own section so
+its records remain accessible. In the Stores view, a store with records
+whose wallets are all hidden indicates that its wallet links still exist.
 
-```
- ▾ [BTCPay] Cafe Wien                 On-chain Liquid Lightning LNURL   1.39270
-            BTCPay store · 3 wallets
-     Cafe multisig   [On-chain] Also in 1 other store                   1.28400
-     Cafe Liquid     [Liquid] Imported from BTCPay                      0.06750
-     Cafe LND node   [Lightning] [LNURL]                                0.04120
-     ▤ BTC-BOLTZ: invoice records only
- ▸ [BTCPay] Event tickets             Lightning LNURL                   0.02210
-   Other wallets
- Cold storage    On-chain    ● Live · synced 2 h ago                    2.50000
-```
+- **Stores** appears only in books with BTCPay stores.
+  It shows a foldable section per store followed by **Other wallets**.
+  **Collapse all** reduces the sections to their headers and payment methods.
+  **Manage** opens payment methods, the latest record sync status and
+  available invoice and payout counts. A failed record sync also appears
+  in the store header and on linked wallets in the default view.
+- **Filters → BTCPay server** appears when stores span multiple backends.
+  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
+  The book metrics remain book-wide. Choose **Wallets**
+  to return to the wallet list. Changing views or filters contacts no server.
 
-The header sums its wallets' balances; a wallet two stores share counts in
-both sums and is still one wallet in the total. Each member names the methods
-that pay into it, "Imported from BTCPay" for a wallet source, and an amber
-"Payment ledger" (it books BTCPay's payments and cannot see money leave). The
-server shows only when stores come from two or more BTCPay servers; a store
-setup could not name shows its shortened id. Sort and filters apply inside each
-store, and a filter hides a store none of whose wallets match. Until the read
-answers, or when it fails, the list stays flat.
+When a wallet receives payments from several stores, each store shows
+**Shared wallet** in place of a subtotal. Its balance belongs to the wallet.
+Other store subtotals sum the visible members. Each member names the methods
+that pay into it and identifies a linked wallet, a wallet imported from
+BTCPay, or an amber payment ledger. Ledgers see payments and payouts through
+BTCPay and can miss withdrawals made elsewhere. Sort and wallet filters
+apply within groups. The list stays flat until the first groups read succeeds.
 
-The store's header carries the same BTCPay badge as its wallets. A right-click
-on a wallet row opens Open, "Add to store…" (for an on-chain wallet or a
-Lightning node, when a store exists), and for a wallet that is not a node
-"Rename…" (the wallet page's Edit dialog), "Archive…" or "Restore" (the
-page's archive flow, authenticated like the page's own) and "Remove wallet…"
-(its Remove dialog), each opened once the wallet's details have arrived; on a store header it opens "Payment methods…", "Add wallet to store…" and
-"Remove store…". Payment methods lists, per method, the wallets it pays into
+Use **…** or right-click a wallet or Lightning node to open it, show its
+transactions, sync a live source, rename, edit, archive, restore or delete it.
+Rename changes only the label. Edit and Delete use the wallet page's dialogs
+over the list. Deleting here keeps the selected coverage period. **Show
+transactions** uses the full wallet label, including arrows in names, and
+matches either leg of a transfer. Compatible active wallets also offer
+**Add to store**.
+The store header also offers **Payment methods**, **Add wallet to store**
+and **Unlink store**. Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
-(Stop records); Remove store unlinks every linked wallet and stops the
+(Stop records); Unlink store disconnects every linked wallet and stops the
 records of every method, keeping balances, history and imported wallets
 (it is disabled for a store that has only imported wallets). Both dialogs
 apply only the answers to their own requests and hold their choices while a
@@ -1520,8 +1736,7 @@ action to the issues section of the PDF and XLSX, `source_coverage.csv` plus a
 `source_coverage,notice` row in `summary.csv`, and `source_coverage_notice` in
 the CSV manifest. Export proceeds, no figure changes, and a book whose sources
 all reach the period end exports exactly as before.
-`ui.report.blockers` is unchanged: recorded sessions and the frozen
-Python-derived goldens pin its payload, and it takes no period. The assistant
+`ui.report.blockers` is unchanged and takes no period. The assistant
 reads `ui_sources_coverage` with the report's period end instead
 ([AI](ai.md)).
 

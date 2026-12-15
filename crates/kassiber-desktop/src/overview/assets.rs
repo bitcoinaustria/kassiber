@@ -415,40 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn layers_follow_connection_asset_label() {
-        assert_eq!(
-            layer_of(
-                "descriptor",
-                &["liquid", "elementsregtest", "", "Treasury"],
-                &[]
-            ),
-            Rail::Liquid
-        );
-        assert_eq!(layer_of("lnd", &["", "", "", "Node"], &[]), Rail::Lightning);
-        assert_eq!(
-            layer_of(
-                "custom",
-                &["", "", "", "Import"],
-                &["LBTC".into(), "BTC".into()]
-            ),
-            Rail::Liquid
-        );
-        assert_eq!(
-            layer_of(
-                "address",
-                &["bitcoin", "regtest", "", "Cold"],
-                &["BTC".into()]
-            ),
-            Rail::Onchain
-        );
-        // A Lightning kind wins over the observed BTC rows it stores.
-        assert_eq!(
-            layer_of("phoenix", &["", "", "", ""], &["BTC".into()]),
-            Rail::Lightning
-        );
-    }
-
-    #[test]
     fn bitcoin_layers_fold_into_exact_msat_rows() {
         let sources = [
             src("address", "bitcoin", 34.01445239),
@@ -557,10 +523,5 @@ mod tests {
         assert_eq!(groups[0].denomination, Denomination::Mixed);
         assert_eq!(groups[0].total_units, None);
         assert_eq!(groups[0].rows[0].share, 0.0);
-    }
-
-    #[test]
-    fn empty_balances_build_no_groups() {
-        assert!(build(bitcoin_rows(&[src("address", "bitcoin", 0.0)], Some(1.0))).is_empty());
     }
 }

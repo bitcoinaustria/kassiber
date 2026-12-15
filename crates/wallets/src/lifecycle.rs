@@ -36,6 +36,13 @@ pub enum Operation {
         config: Value,
         clear: Vec<String>,
     },
+    StoreArchive {
+        profile_id: String,
+        wallet: String,
+        backend: String,
+        store_id: String,
+        deprecated: bool,
+    },
     Delete {
         profile_id: String,
         wallet: String,
@@ -506,16 +513,11 @@ pub(crate) fn execute_with_creation_source(
         }
         Operation::Get { profile_id, wallet } => details(&load(conn, &profile_id, &wallet)?),
         operation => {
-            kassiber_store::begin_write_savepoint(conn, "wallet_lifecycle")
+            let lock = kassiber_store::WriteLock::begin(conn, "wallet_lifecycle")
                 .map_err(database_error)?;
-            let result = write(conn, operation, identity);
-            if result.is_err() {
-                conn.execute_batch("ROLLBACK TO wallet_lifecycle")
-                    .map_err(database_error)?;
-            }
-            conn.execute_batch("RELEASE wallet_lifecycle")
-                .map_err(database_error)?;
-            result
+            let result = write(&lock, operation, identity)?;
+            lock.commit().map_err(database_error)?;
+            Ok(result)
         }
     }
 }
@@ -526,7 +528,7 @@ fn btcpay(config: &Value) -> bool {
             .any(|k| !config[*k].is_null())
 }
 fn write(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     operation: Operation,
     identity: &mut dyn FnMut(&Connection) -> Result<CreationIdentity, AppError>,
 ) -> Result<Py, AppError> {
@@ -560,6 +562,45 @@ fn write(
                 .map_err(database_error)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
+        }
+        Operation::StoreArchive {
+            profile_id,
+            wallet,
+            backend,
+            store_id,
+            deprecated,
+        } => {
+            // A different writer may have linked another store since review.
+            // Compare the exact wallet ID under the same lock as the update.
+            if !crate::groups::groups(conn, &profile_id)?.iter().any(|g| {
+                g.backend == backend
+                    && g.store_id == store_id
+                    && g.wallets
+                        .iter()
+                        .any(|m| m.wallet_id == wallet && m.store_count == 1)
+            }) {
+                return Err(AppError::new(
+                    "conflict",
+                    "The wallet no longer belongs exclusively to this store",
+                )
+                .with_hint("Review the store's current wallets before trying again."));
+            }
+            let current = load(conn, &profile_id, &wallet)?;
+            if config::boolean(current.config.get("deprecated"))? == deprecated {
+                return details(&current);
+            }
+            write(
+                conn,
+                Operation::Update {
+                    profile_id,
+                    wallet,
+                    label: None,
+                    account: None,
+                    config: json!({"deprecated":deprecated}),
+                    clear: Vec::new(),
+                },
+                identity,
+            )
         }
         Operation::Update {
             profile_id,

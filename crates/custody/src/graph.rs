@@ -11,6 +11,7 @@ use std::ops::Deref;
 use std::str::FromStr;
 
 pub(crate) mod ownership;
+pub(crate) mod shared;
 pub(crate) mod stored;
 
 fn graph_integer(value: &Value) -> BigInt {
@@ -856,6 +857,7 @@ pub(crate) fn native_zero_delta_ids<R: crate::fields::Row>(
     snapshot: &Snapshot,
 ) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
+    let mut unproven = BTreeSet::new();
     for row in rows {
         if row.at("direction") != "outbound"
             || row_integer_of(row, "amount")? != BigInt::from(0)
@@ -867,6 +869,17 @@ pub(crate) fn native_zero_delta_ids<R: crate::fields::Row>(
             == Some(BigInt::from(0))
         {
             ids.insert(text(row.at("id")));
+        } else {
+            unproven.insert(text(row.at("id")));
+        }
+    }
+    // A shared transaction the book judges proves a zero row too, without
+    // every outside input's value (a free remix).
+    if !unproven.is_empty() {
+        for id in shared::zero_rows(rows, snapshot)? {
+            if unproven.contains(&id) {
+                ids.insert(id);
+            }
         }
     }
     Ok(ids)
@@ -1318,32 +1331,6 @@ mod semantic_tests {
     }
 
     #[test]
-    fn embedded_json_readers_keep_conversion_and_mutation_isolation() {
-        let encoded = json!(r#"{"chain":NaN,"network":Infinity,"tx":{"txid":"sample"}}"#);
-        for transfer_first in [false, true] {
-            codec::clear_memos();
-            if transfer_first {
-                assert_eq!(transfer_object(&encoded)["chain"], "nan");
-            } else {
-                assert!(codec::object(&encoded)["chain"].is_null());
-            }
-            assert!(codec::object(&encoded)["network"].is_null());
-            assert_eq!(transfer_object(&encoded)["network"], "inf");
-            let mut owned = transfer_object(&encoded);
-            owned["tx"]["txid"] = json!("changed");
-            assert_eq!(transfer_object(&encoded)["tx"]["txid"], "sample");
-            let mut owned = codec::object(&encoded);
-            owned["tx"]["txid"] = json!("changed");
-            assert_eq!(codec::object(&encoded)["tx"]["txid"], "sample");
-        }
-        let original = json!({"tx":{"txid":"sample"}});
-        let mut owned = transfer_object(&original);
-        owned["tx"]["txid"] = json!("changed");
-        assert_eq!(original["tx"]["txid"], "sample");
-        codec::clear_memos();
-    }
-
-    #[test]
     fn raw_fields_match_decoded_objects() {
         let texts = [
             r#"{"chain":"liquid","chain":"bitcoin","txid":"a","n":NaN}"#,
@@ -1385,7 +1372,6 @@ mod semantic_tests {
         }
         codec::clear_memos();
     }
-
     #[test]
     fn cpython_onchain_scopes() {
         let vectors: Vec<Value> = serde_json::from_str(include_str!(

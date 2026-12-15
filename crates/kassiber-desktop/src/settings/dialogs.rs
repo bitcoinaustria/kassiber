@@ -19,6 +19,7 @@ use crate::ui::error_line;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirmed {
     ResetWelcome,
+    DeletePoint(String),
     DeleteBackend(String),
     ForgetAllUnlock,
     DeleteProvider(String),
@@ -727,6 +728,7 @@ fn run_confirmed(app: &mut App, action: Confirmed) {
     match action {
         // Clears the local identity (and an opened folder) and returns to Welcome.
         Confirmed::ResetWelcome => crate::onboarding::reset_welcome(app),
+        Confirmed::DeletePoint(id) => super::data::remove_point(app, id),
         Confirmed::DeleteBackend(id) => {
             app.settings.backend.deleting = Some(id.clone());
             send(

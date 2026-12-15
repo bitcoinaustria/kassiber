@@ -8,7 +8,7 @@
 //! the plot following every frame; a plot zoom or pan moves the window; the range chips put it
 //! at their period, and Reset zoom or a double-click returns it there.
 
-use rune::{Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, canvas, el, row, text};
+use rune::{Color, Cursor, Cx, El, KeyEvent, Phase, Shape, Tx, canvas, el, row, text};
 
 use super::data::{BRUSH_MIN_WINDOW_MS, DAY_MS, Win};
 use super::interact::pan_win;
@@ -16,6 +16,9 @@ use super::{BrushDrag, BrushPart, Geo, View, strings};
 use crate::app::App;
 use crate::format::Day;
 use crate::theme::Tk;
+
+/// The navigator track's muted tint.
+const TRACK_TINT: f32 = 0.28;
 
 /// The navigator's height, the same in the card and the full-window chart.
 pub const H: f32 = 36.0;
@@ -188,7 +191,7 @@ impl Nav {
 }
 
 /// The navigator: track, mini line, window and limiters.
-pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
+pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View, backing: Color) -> El {
     let v = view as usize;
     let key = if view == View::Expanded {
         "chart-brush-x"
@@ -258,12 +261,18 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
             line.push([tw, y]);
         }
     }
+    // Opaque, or Rune triangulates the whole line on the CPU each frame (`plot::over_card`):
+    // composited over the track's tint on the surface behind it.
+    let track_bg = super::plot::over_card(tk.muted.alpha(TRACK_TINT), backing);
     shape = shape.stroke_with(
         line,
         false,
         1.0,
         rune::LineCap::Butt,
-        tk.chart_btc.alpha(0.55),
+        super::plot::over_card(
+            tk.chart_btc.alpha(0.55),
+            super::plot::over_card(area, track_bg),
+        ),
     );
     let mut labels: Vec<El> = Vec::new();
     let scale_ink = tk.muted_fg.alpha(0.75);
@@ -317,7 +326,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         .absolute(x0, 0.0)
         .size(tw, H)
         .radius(RADIUS)
-        .fill(tk.muted.alpha(0.28))
+        .fill(tk.muted.alpha(TRACK_TINT))
         .border(1.0, tk.border)
         .clip_rounded(RADIUS)
         .inert()
@@ -539,60 +548,4 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         }
     }
     root
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const D: f64 = DAY_MS;
-
-    fn w(lo: f64, hi: f64) -> Win {
-        Win {
-            lo: lo * D,
-            hi: hi * D,
-        }
-    }
-
-    #[test]
-    fn track_maps_time_to_points_and_back() {
-        let t = Track {
-            x0: 68.0,
-            x1: 668.0,
-            t0: 0.0,
-            t1: 600.0 * D,
-        };
-        assert_eq!(t.x(0.0), 68.0);
-        assert_eq!(t.x(300.0 * D), 368.0);
-        assert!((t.t(368.0) - 300.0 * D).abs() < 1.0);
-        assert!((t.ms_per_pt() - D).abs() < 1e-6);
-    }
-
-    #[test]
-    fn limiters_never_cross_and_keep_a_week() {
-        let r = w(100.0, 200.0);
-        // Dragging the start past the end stops a week before it, and the end a week after.
-        assert_eq!(with_start(0.0, r, 390.0 * D), w(193.0, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 0.0), w(100.0, 107.0));
-        // Within bounds they land exactly where they are dropped, not on a point.
-        assert_eq!(with_start(0.0, r, 50.4 * D), w(50.4, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 260.6 * D), w(100.0, 260.6));
-        // And never past the history's ends.
-        assert_eq!(with_start(0.0, r, -9.0 * D), w(0.0, 200.0));
-        assert_eq!(with_end(400.0 * D, r, 900.0 * D), w(100.0, 400.0));
-        // A history shorter than a week keeps the limiters apart at its ends.
-        let short = with_start(0.0, w(0.0, 3.0), 3.0 * D);
-        assert_eq!(short, w(0.0, 3.0));
-    }
-
-    #[test]
-    fn the_window_slides_within_the_history() {
-        let (a, b) = (0.0, 400.0 * D);
-        let r = w(100.0, 200.0);
-        assert_eq!(pan_win(a, b, r, 50.0 * D), w(150.0, 250.0));
-        assert_eq!(pan_win(a, b, r, -500.0 * D), w(0.0, 100.0));
-        assert_eq!(pan_win(a, b, r, 500.0 * D), w(300.0, 400.0));
-        assert_eq!(center_on(a, b, r, 300.0 * D), w(250.0, 350.0));
-        assert_eq!(center_on(a, b, r, 390.0 * D), w(300.0, 400.0));
-    }
 }

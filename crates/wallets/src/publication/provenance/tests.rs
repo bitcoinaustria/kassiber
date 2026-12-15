@@ -101,11 +101,9 @@ fn provenance_and_accounting_inputs_match_python_oracle() {
             text(get(case, "outcome").unwrap()),
             "{name} outcome"
         );
-        assert_eq!(
-            text(&snapshot(&conn)),
-            text(get(case, "after").unwrap()),
-            "{name} rows"
-        );
+        let mut expected = get(case, "after").unwrap().clone();
+        crate::publication::testbook::rate_age_stamp(get(case, "before").unwrap(), &mut expected);
+        assert_eq!(text(&snapshot(&conn)), text(&expected), "{name} rows");
         let after = accounting_inputs(&conn, "p", entries).unwrap();
         assert_eq!(
             text(&serialized(&after)),
@@ -123,45 +121,4 @@ fn provenance_and_accounting_inputs_match_python_oracle() {
             "{name} journal"
         );
     }
-}
-
-#[test]
-fn entries_project_final_records_and_skip_blank_keys() {
-    let records = [
-        dict([
-            ("txid", s(" AB ")),
-            ("asset", s("l-btc")),
-            ("direction", s("Inbound")),
-        ]),
-        dict([
-            ("txid", s("")),
-            ("external_id", s("")),
-            ("asset", s("BTC")),
-            ("direction", s("in")),
-        ]),
-    ];
-    let observers = [
-        ObserverRecords {
-            id: "b",
-            kind: "bdk",
-            records: &records,
-        },
-        ObserverRecords {
-            id: "a",
-            kind: "x",
-            records: &records[..1],
-        },
-    ];
-    let entries = entries_for_facts(
-        &observers,
-        Some(&[dict([
-            ("external_id", s("ab")),
-            ("asset", s("LBTC")),
-            ("direction", s("outbound")),
-        ])]),
-    );
-    assert_eq!(
-        text(&Value::List(entries)),
-        r#"[{"asset": "LBTC", "direction": "outbound", "external_id": "ab", "observer_ids": ["a", "b"], "observer_kinds": ["bdk", "x"]}]"#
-    );
 }

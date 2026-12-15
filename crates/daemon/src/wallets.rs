@@ -614,9 +614,20 @@ fn lifecycle(
                 return Ok((Some(required), false));
             }
         }
+        let exclusive = get(args, "expected_exclusive_store");
+        if exclusive.is_some()
+            && (kind != "ui.wallets.update" || !archive_only(label.as_ref(), &config, &clear))
+        {
+            return Err(AppError::new(
+                "validation",
+                "expected_exclusive_store requires an archive or restore update",
+            )
+            .into());
+        }
         // Archiving or restoring (`deprecated` alone) a wallet that is already in that state
         // writes nothing, so a repeated or retried request leaves the journals' inputs alone.
         if kind == "ui.wallets.update"
+            && exclusive.is_none()
             && archive_only(label.as_ref(), &config, &clear)
             && config.get("deprecated").and_then(Json::as_bool)
                 == match get(&current, "deprecated") {
@@ -637,6 +648,16 @@ fn lifecycle(
                 profile_id,
                 wallet,
                 cascade,
+            }
+        } else if let Some(store) = exclusive {
+            Operation::StoreArchive {
+                profile_id,
+                wallet,
+                backend: required(store, "backend", "Store backend")?,
+                store_id: required(store, "store_id", "Store ID")?,
+                deprecated: config["deprecated"]
+                    .as_bool()
+                    .ok_or_else(|| AppError::new("validation", "deprecated must be a boolean"))?,
             }
         } else {
             Operation::Update {

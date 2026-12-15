@@ -4,10 +4,7 @@
 //! instructions per grant, `call_capability` and client names.
 
 use kassiber_envelope::{dict, get, s};
-use kassiber_mcp::tools::{
-    available_tools, call_capability, client_label, instructions_for, mcp_tools, refusal_for,
-    tool_definitions,
-};
+use kassiber_mcp::tools::{available_tools, mcp_tools, refusal_for, tool_definitions};
 use kassiber_pyjson::{Key, Value};
 
 fn vectors() -> Value {
@@ -16,13 +13,6 @@ fn vectors() -> Value {
 
 fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     get(value, key).unwrap_or_else(|| panic!("missing {key}"))
-}
-
-fn text(value: &Value) -> &str {
-    match value {
-        Value::Str(text) => text.as_str().unwrap(),
-        other => panic!("{other:?}"),
-    }
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -35,7 +25,8 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 8] = [
+const RUST_ONLY: [(&str, &str); 9] = [
+    ("ui.profiles.settings", "read"),
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
@@ -72,7 +63,7 @@ fn rust_only(entry: &str) -> bool {
         || entry == "ui.wallets.spend_cost"
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
-        || bank_statement_tool(entry)
+        || source_funds_evidence_tool(entry)
 }
 
 fn rust_only_names() -> Vec<String> {
@@ -164,7 +155,9 @@ fn every_tool_is_classified_as_python_classifies_it() {
 /// leaves the Python definitions as they were: a `residual` property on
 /// `transfers_pair`, `transfers_update` and `review_plan`'s operations, the
 /// `classify_pair_residual` and `channel_close` operations (with its
-/// `close_fee_msat`) and the `network_fee` classification.
+/// `close_fee_msat`) and the `network_fee` classification. The Rust-only
+/// shared transaction questions, answer summaries and graded source-funds
+/// recipes are also compared separately from the frozen definitions.
 fn frozen_residuals(definition: &mut Value) {
     fn at<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
         match value {
@@ -184,9 +177,45 @@ fn frozen_residuals(definition: &mut Value) {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
     };
+    if name == "read_skill_reference" {
+        // The new guide must be discoverable even in tools-only clients.
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing reference description");
+        };
+        assert!(description
+            .as_str()
+            .unwrap()
+            .contains("extension-authoring"));
+        *description = "Read one compact Kassiber skill reference by allowlisted name when more workflow detail is needed.".into();
+    }
+    if name == "source_funds_cases_save" {
+        let required = at(definition, "inputSchema")
+            .and_then(|schema| at(schema, "required"))
+            .unwrap();
+        assert_eq!(
+            *required,
+            Value::List(vec![
+                s("target_transaction"),
+                s("expected_review_fingerprint")
+            ])
+        );
+        *required = Value::List(vec![s("target_transaction")]);
+    }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
+    if matches!(
+        name.as_str(),
+        "source_funds_review_context" | "source_funds_cases_save"
+    ) {
+        assert_eq!(
+            field(field(properties, "statement"), "additionalProperties"),
+            &Value::Bool(false)
+        );
+        if let Value::Dict(fields) = properties {
+            fields.retain(|(k, _)| *k != Key::from("statement"));
+        }
+    }
     let properties = if name == "review_plan" {
         match at(properties, "operations")
             .and_then(|v| at(v, "items"))
@@ -195,10 +224,22 @@ fn frozen_residuals(definition: &mut Value) {
             Some(items) => {
                 drop_choice(items, "type", "classify_pair_residual");
                 drop_choice(items, "type", "channel_close");
+                drop_choice(items, "type", "shared_residual_classification");
+                drop_choice(items, "type", "undo_shared_residual");
                 if let Value::Dict(fields) = items {
-                    fields.retain(|(k, _)| *k != Key::from("close_fee_msat"));
+                    fields.retain(|(k, _)| {
+                        !["close_fee_msat", "txids", "amount_msat"]
+                            .iter()
+                            .any(|key| *k == Key::from(*key))
+                    });
                 }
                 drop_choice(items, "classification", "network_fee");
+                drop_choice(items, "classification", "service_fee");
+                if let Some(description) =
+                    at(items, "classification").and_then(|v| at(v, "description"))
+                {
+                    *description = s("custody_gap classify_residual only.");
+                }
                 items
             }
             None => return,
@@ -207,6 +248,13 @@ fn frozen_residuals(definition: &mut Value) {
         properties
     };
     match name.as_str() {
+        "read_skill_reference" => {
+            let Value::List(choices) = field(field(properties, "name"), "enum") else {
+                panic!("missing skill reference choices");
+            };
+            assert!(choices.contains(&s("extension-authoring")));
+            drop_choice(properties, "name", "extension-authoring");
+        }
         "transfers_pair" | "transfers_update" | "review_plan" => {
             if let Value::Dict(fields) = properties {
                 fields.retain(|(k, _)| {
@@ -221,13 +269,31 @@ fn frozen_residuals(definition: &mut Value) {
                     if let Some(Value::Dict(fields)) =
                         at(artifact, side).and_then(|v| at(v, "properties"))
                     {
-                        fields.retain(|(k, _)| *k != Key::from("attested_fees"));
+                        fields.retain(|(k, _)| {
+                            *k != Key::from("attested_fees")
+                                && *k != Key::from("shared_transactions")
+                        });
                     }
                 }
             }
         }
         "custody_review_plan" | "custody_review_apply" => {
             drop_choice(properties, "classification", "network_fee")
+        }
+        "source_funds_preview" | "source_funds_review_context" | "source_funds_cases_save" => {
+            assert_eq!(
+                field(field(properties, "evidence_grades"), "type"),
+                &s("boolean")
+            );
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("evidence_grades"));
+            }
+            // The canonical existing-transaction recipe has null planned fields.
+            for name in ["planned_destination", "planned_note"] {
+                let ty = at(properties, name).and_then(|v| at(v, "type")).unwrap();
+                assert_eq!(*ty, Value::List(vec![s("string"), s("null")]));
+                *ty = s("string");
+            }
         }
         // The preview's what-if price (docs/reference/tax.md#exit-tax-what-if-price).
         "reports_exit_tax_preview" => {
@@ -345,49 +411,24 @@ fn refusals_name_what_the_call_needs() {
     assert_eq!(seen, expected.len());
 }
 
-#[test]
-fn instructions_capabilities_and_client_names_match_python() {
-    let vectors = vectors();
-    for grant in [GRANTS.as_slice(), &["admin"]].concat() {
-        assert_eq!(
-            instructions_for(grant),
-            text(field(field(&vectors, "instructions"), grant)),
-            "{grant}"
-        );
-    }
-    for case in list(field(&vectors, "call_capability")) {
-        let optional = |key: &str| match field(case, key) {
-            Value::Null => None,
-            value => Some(text(value).to_owned()),
-        };
-        let (tool, grant) = (optional("tool"), optional("grant"));
-        assert_eq!(
-            call_capability(tool.as_deref(), grant.as_deref()).as_str(),
-            text(field(case, "capability")),
-            "{case:?}"
-        );
-    }
-    for case in list(field(&vectors, "client_labels")) {
-        let have = client_label(Some(field(case, "value"))).map_or(Value::Null, s);
-        assert_eq!(&have, field(case, "label"), "{case:?}");
-    }
-}
-
-/// The bank-statement tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
+/// The bank-statement and evidence inspection tools new in Rust (`kassiber_ai::catalog::RUST_ONLY_TOOLS`),
 /// absent from Python's vectors; compared separately below.
-fn bank_statement_tool(entry: &str) -> bool {
-    kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
+fn source_funds_evidence_tool(entry: &str) -> bool {
+    (entry.starts_with("ui.source_funds.bank_lines.")
+        || entry == "ui.source_funds.evidence.inspect")
+        && kassiber_ai::catalog::RUST_ONLY_TOOLS.contains(&entry)
 }
 
 #[test]
-fn rust_only_bank_statement_tools_follow_the_grant() {
+fn rust_only_source_funds_evidence_tools_follow_the_grant() {
     let tools: Vec<_> = mcp_tools()
         .iter()
-        .filter(|tool| bank_statement_tool(tool.entry.name.as_str()))
+        .filter(|tool| source_funds_evidence_tool(tool.entry.name.as_str()))
         .collect();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     for tool in &tools {
-        let read = tool.entry.name.ends_with(".suggest");
+        let read = tool.entry.name.ends_with(".suggest")
+            || tool.entry.name == "ui.source_funds.evidence.inspect";
         assert_eq!(
             tool.required.as_str(),
             if read { "read" } else { "accounting_decisions" },

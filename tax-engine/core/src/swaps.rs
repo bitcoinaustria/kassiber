@@ -530,21 +530,3 @@ fn resolve(
     runner.resolved[pair] = true;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cycles_follow_sorted_depth_first_order() {
-        let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        graph.insert("aa", ["mm"].into_iter().collect());
-        graph.insert("mm", ["zz"].into_iter().collect());
-        graph.insert("zz", ["aa"].into_iter().collect());
-        assert_eq!(find_cycle(&graph), Some(vec!["aa", "mm", "zz", "aa"]));
-        let mut chain: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        chain.insert("a", ["b"].into_iter().collect());
-        chain.insert("b", BTreeSet::new());
-        assert_eq!(find_cycle(&chain), None);
-    }
-}

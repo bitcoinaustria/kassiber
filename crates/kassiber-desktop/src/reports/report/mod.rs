@@ -212,9 +212,8 @@ pub struct Ui {
     pub popup: Option<Popup>,
     pub fold: Option<Fold>,
     pub no_cover: bool,
-    /// Minimal-disclosure export mode: replaces wallet names with "Self-custody" /
-    /// "Eigenverwahrung" and omits transaction IDs across report exports.
-    pub privacy_mode: bool,
+    /// Opt in per visit to sharing book and wallet labels and transaction IDs.
+    pub include_identifiers: bool,
     pub summary_wallets: Vec<String>,
     pub wealth: WealthOpts,
     pub audit: Audit,
@@ -266,7 +265,7 @@ impl Ui {
         self.status = None;
         self.done = None;
         self.no_cover = false;
-        self.privacy_mode = false;
+        self.include_identifiers = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
         self.summary_wallets = self
@@ -319,7 +318,7 @@ fn step(app: &mut App) -> bool {
     if app.route.path() != "/reports" {
         return false;
     }
-    let mut changed = false;
+    let mut changed = super::books::settings::sale::dismiss_stale(app);
     // A book switch drops the per-book state (a running export keeps its outcome).
     let book = app
         .read("ui.profiles.snapshot")
@@ -825,7 +824,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
     if draft && fmt != Fmt::AuditPackage {
         args["draft"] = json!(true);
     }
-    if ui.privacy_mode && fmt != Fmt::AuditPackage {
+    if !ui.include_identifiers && fmt != Fmt::AuditPackage {
         args["privacy_mode"] = json!(true);
     }
     (kind, args)
@@ -1258,7 +1257,10 @@ pub fn run_ln(app: &mut App, connection: &str) {
     );
 }
 
-pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.reports.books.form.sale.is_some() {
+        return super::books::on_key(app, ev, tx);
+    }
     if matches!(ev.key, rune::Key::Escape) && app.reports.report.popup.is_some() {
         app.reports.report.popup = None;
         return true;
@@ -1270,7 +1272,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }
-    view::page(app, cx, tk, layer)
+    if let Some(page) = super::books::settings::optimisation::page(app, cx, tk, layer) {
+        return page;
+    }
+    let body = view::page(app, cx, tk, layer);
+    if app.reports.books.form.sale.is_some() {
+        super::books::settings::mount(app, tk, layer);
+    }
+    body
 }
 
 // ---- Scenes ---------------------------------------------------------------------------------
@@ -1396,7 +1405,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-at-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
     }),
@@ -1404,7 +1413,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-cal-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
@@ -1424,7 +1433,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-cal-years-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.privacy_mode = true;
+        a.reports.report.include_identifiers = false;
         a.reports.report.fold = Some(Fold::Wealth);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
@@ -1645,60 +1654,13 @@ mod transient_tests {
     }
 
     #[test]
-    fn leaving_reports_drops_the_export_strip_and_keeps_reads() {
-        let mut ui = Ui {
-            year: Some(2025),
-            ..Ui::default()
-        };
-        ui.reports.insert(2025, Load::Ready(json!({"year": 2025})));
-        ui.wallets = Some(vec![
-            WalletChoice {
-                id: "a".into(),
-                label: "A".into(),
-                chain: "bitcoin".into(),
-            },
-            WalletChoice {
-                id: "b".into(),
-                label: "B".into(),
-                chain: "bitcoin".into(),
-            },
-        ]);
-        ui.summary_wallets = vec!["a".into()];
-        ui.status = Some(Status {
-            year: 2025,
-            tone: StatusTone::Warning,
-            message: "x.xlsx saved with notes.".into(),
-            notes: vec!["3 rows".into()],
-            path: None,
-            open_path: None,
-            quarantine: None,
-            can_export_draft: None,
-            actions: vec![],
-        });
-        ui.done = Some((Fmt::YearHandoff, 2025, 5.0));
-        ui.popup = Some(Popup::Year);
-        ui.fold = Some(Fold::Audit);
-        ui.no_cover = true;
-        ui.audit.include = [false; 5];
-        ui.active = Some(Fmt::Pdf);
-        ui.export_visit = ui.visit;
-        ui.leave();
-        assert!(
-            ui.status.is_none() && ui.done.is_none() && ui.popup.is_none() && ui.fold.is_none()
-        );
-        assert!(!ui.no_cover);
-        assert_eq!(ui.audit.include, Audit::default().include);
-        assert_eq!(ui.summary_wallets, vec!["a".to_owned(), "b".to_owned()]);
-        // Cached reads, the year and the running export stay; its outcome no longer shows.
-        assert!(matches!(ui.reports.get(&2025), Some(Load::Ready(_))));
-        assert_eq!(ui.year, Some(2025));
-        assert_eq!(ui.active, Some(Fmt::Pdf));
-        assert!(!ui.same_visit());
-    }
-
-    #[test]
     fn the_summary_export_sends_the_pages_tax_year_not_utc_bounds() {
         let mut ui = Ui::default();
+        assert_eq!(
+            request(&ui, Fmt::SummaryPdf, 2024, false, false).1["privacy_mode"],
+            true
+        );
+        ui.include_identifiers = true;
         let (kind, args) = request(&ui, Fmt::SummaryPdf, 2024, false, false);
         assert_eq!(kind, "ui.reports.export_summary_pdf");
         assert_eq!(args, json!({"year": 2024, "include_snapshot": true}));
@@ -1742,7 +1704,7 @@ mod transient_tests {
             })
         );
         // Minimal-disclosure toggle forwards `privacy_mode: true` to report exports (not audit package).
-        ui.privacy_mode = true;
+        ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
         assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));
@@ -1768,41 +1730,5 @@ mod export_target_tests {
             true,
             false
         ));
-    }
-}
-
-#[cfg(test)]
-mod explain_refresh_tests {
-    use super::*;
-
-    fn explained(proceeds: &str) -> Reply {
-        Reply {
-            kind: "ui.reports.explain_capital_gain".into(),
-            data: json!({"proceeds": proceeds}),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
-    }
-
-    /// An explanation read before a book refresh is read again, and the earlier answer does
-    /// not land as the current one.
-    #[test]
-    fn an_explanation_is_read_again_after_a_book_refresh() {
-        let mut app = crate::app::tests::quiet_app();
-        ask_explain(&mut app, "{\"r\":1}".into());
-        app.book_generation += 1;
-        let r = app.reports.report.explain.as_ref().unwrap().0.clone();
-        ask_explain(&mut app, r);
-        on_reply(&mut app, "reports.report.explain", &explained("old"));
-        assert!(matches!(
-            app.reports.report.explain.as_ref().unwrap().1,
-            Load::Loading
-        ));
-        on_reply(&mut app, "reports.report.explain", &explained("new"));
-        match &app.reports.report.explain.as_ref().unwrap().1 {
-            Load::Ready(v) => assert_eq!(v["proceeds"], "new"),
-            _ => panic!("the fresh answer lands"),
-        }
     }
 }

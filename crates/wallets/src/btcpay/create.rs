@@ -48,17 +48,27 @@ fn validation(message: impl Into<String>) -> AppError {
 }
 
 /// `_btcpay_setup_network`.
-fn setup_network(args: &Value) -> Result<String> {
-    let network = opt_str(args, "network")?
+fn setup_network(args: &Value) -> Result<Option<String>> {
+    let Some(network) = opt_str(args, "network")?
         .map(|n| kassiber_pytext::lower(kassiber_pytext::strip(&text(&n))))
-        .unwrap_or_else(|| "main".into());
+    else {
+        return Ok(None);
+    };
     if !["main", "test", "testnet4", "signet", "regtest"].contains(&network.as_str()) {
         return Err(
             validation(format!("Unsupported BTCPay network '{network}'"))
                 .with_hint("Choose one of: main, test, testnet4, signet, regtest."),
         );
     }
-    Ok(network)
+    Ok(Some(network))
+}
+
+fn saved_network_for_balance_routes(backend: &serde_json::Value) -> Option<&str> {
+    // Older inline setup stored main even when no network was supplied.
+    // Keep that implicit default out of the selected balance routes.
+    backend["network"]
+        .as_str()
+        .filter(|network| *network != "main")
 }
 
 /// `_resolve_btcpay_backend_for_setup(..., reveal=False)`; with `create`,
@@ -93,9 +103,12 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
         return Ok(instance);
     }
     let (name, server, key) = inline_args(args)?;
+    let network = setup_network(args)?;
     if !create {
         return Ok(Instance {
-            backend: serde_json::json!({"name": name, "kind": "btcpay", "url": server, "token": key}),
+            backend: serde_json::json!({
+                "name": name, "kind": "btcpay", "url": server, "token": key, "network": network
+            }),
             safe: dict([
                 ("name", s(name.as_str())),
                 ("kind", s("btcpay")),
@@ -153,7 +166,6 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
         .with_hint("Pick that saved instance, then choose or discover another store.")
         .with_details(dict([("existing_backend", s(existing_name.as_str()))])));
     }
-    let network = setup_network(args)?;
     let created = book.backends.execute(
         book.conn,
         "backends.create",
@@ -162,7 +174,7 @@ fn resolve(book: &mut Book<'_>, args: &Value, create: bool) -> Result<Instance> 
             ("kind", s("btcpay")),
             ("url", s(server.as_str())),
             ("chain", s("bitcoin")),
-            ("network", s(network)),
+            ("network", network.map_or(Value::Null, s)),
             ("token", s(key.as_str())),
         ]),
         book.sources,
@@ -313,9 +325,7 @@ fn attach_routes(
             ("store_id", s(store)),
             ("payment_method_id", s(method.as_str())),
         ]);
-        if !existing.contains(&next) {
-            existing.push(next);
-        }
+        setup::remember_mapping(&mut existing, &next, &Value::Null);
         let encoded = kassiber_pyjson::dumps(&Value::List(existing), &Default::default())
             .map_err(|e| AppError::new("internal_error", e.to_string()))?;
         updated.push(crate::lifecycle::execute(
@@ -529,30 +539,39 @@ fn without_checkpoint(mut value: Value) -> Value {
 /// `_create_btcpay_account_setup_payload`.
 fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let saved = opt_str(args, "backend")?.is_some();
-    let routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
+    let mut routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
     let candidate = resolve(book, args, false)?;
-    let server = candidate.backend["url"]
-        .as_str()
-        .map(kassiber_pytext::strip)
-        .filter(|u| !u.is_empty())
-        .map(str::to_owned);
-    setup::validate_routes(
-        book.conn,
-        &profile,
-        &routes,
-        &candidate.name,
-        book.backends,
-        server.as_deref(),
-    )?;
-    let instance = resolve(book, args, true)?;
+    let declared_network = if saved {
+        saved_network_for_balance_routes(&candidate.backend)
+    } else {
+        candidate.backend["network"].as_str()
+    };
+    setup::fill_declared_network(book.conn, &profile, &mut routes, declared_network)?;
+    // Reject invalid routes before persisting inline credentials. Both
+    // inline and saved backends get the final check inside apply_routes.
+    let instance = if saved {
+        candidate
+    } else {
+        setup::validate_routes(
+            book.conn,
+            &profile,
+            &routes,
+            &candidate.name,
+            book.backends,
+            candidate.backend["url"].as_str(),
+        )?;
+        resolve(book, args, true)?
+    };
     let applied = setup::apply_routes(
         book.conn,
         &setup::Scope {
             workspace_id: &workspace,
             profile_id: &profile,
             profile_label: &profile_label,
+            backends: book.backends,
+            server_url: instance.backend["url"].as_str(),
         },
         &instance.name,
         &routes,
@@ -622,6 +641,12 @@ pub fn page_size(value: Option<&Value>) -> Result<i64> {
             .ok_or_else(invalid),
         Some(_) => Err(invalid()),
     }
+}
+
+fn same_link(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    ["backend", "store_id", "payment_method_id"]
+        .iter()
+        .all(|k| a[k] == b[k])
 }
 
 /// `wallets attach-btcpay` (`attach_btcpay_provenance_to_wallet`).
@@ -698,7 +723,7 @@ pub fn attach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     )?;
     let next = serde_json::json!({"backend": name.to_lowercase(), "store_id": store, "payment_method_id": method});
     let list = routes.as_array_mut().expect("normalized routes");
-    if !list.contains(&next) {
+    if !list.iter().any(|r| same_link(r, &next)) {
         list.push(next);
     }
     let out = crate::lifecycle::execute(
@@ -888,7 +913,11 @@ pub fn detach(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let gone =
         serde_json::json!({"backend": backend, "store_id": store, "payment_method_id": method});
     let all = routes.as_array().cloned().unwrap_or_default();
-    let kept: Vec<serde_json::Value> = all.iter().filter(|r| **r != gone).cloned().collect();
+    let kept: Vec<serde_json::Value> = all
+        .iter()
+        .filter(|r| !same_link(r, &gone))
+        .cloned()
+        .collect();
     if kept.len() == all.len() {
         if tolerant {
             lock.commit()
@@ -1083,16 +1112,14 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         .backends
         .resolve_configured(book.conn, Some(&reference))?;
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
-    let server = backend["url"].as_str().map(str::to_owned);
+    let server = backend["url"].as_str();
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
-    let routes = setup::normalize_routes(&Value::List(routes), true)?;
-    setup::validate_routes(
+    let mut routes = setup::normalize_routes(&Value::List(routes), true)?;
+    setup::fill_declared_network(
         book.conn,
         &profile,
-        &routes,
-        &name,
-        book.backends,
-        server.as_deref(),
+        &mut routes,
+        saved_network_for_balance_routes(&backend),
     )?;
     let dry_run = get(args, "dry_run").is_some_and(truthy);
     let warnings = match field(&plan, "warnings") {
@@ -1107,6 +1134,7 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         ("api_key", field(&plan, "api_key").clone()),
     ];
     if dry_run {
+        setup::validate_routes(book.conn, &profile, &routes, &name, book.backends, server)?;
         return Ok(dict(result));
     }
     let label = get(args, "label")
@@ -1118,6 +1146,8 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
             workspace_id: &workspace,
             profile_id: &profile,
             profile_label: &profile_label,
+            backends: book.backends,
+            server_url: server,
         },
         &name,
         &routes,

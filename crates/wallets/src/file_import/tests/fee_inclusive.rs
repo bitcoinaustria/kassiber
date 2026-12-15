@@ -213,91 +213,114 @@ fn phoenix_reimport_repairs_payments_out_stored_with_the_fee_on_top() {
 
 #[test]
 fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
-    // `Some(UNSTATED)`: a blank says nothing, so the fee-bearing send is
-    // refused rather than read with its fee on top.
-    const UNSTATED: i64 = -1;
+    use crate::file_import::fee_convention::statement;
+    // The cell: a blank says nothing (`None`), so a fee-bearing send is
+    // refused rather than read with its fee on top; anything but an explicit
+    // true or false is refused.
     for (value, expected) in [
-        ("", Some(UNSTATED)),
-        (" ", Some(UNSTATED)),
-        ("false", Some(0)),
-        ("FALSE", Some(0)),
-        ("0", Some(0)),
-        ("no", Some(0)),
-        ("true", Some(1)),
-        (" True ", Some(1)),
-        ("1", Some(1)),
-        ("yes", Some(1)),
+        ("", Some(None)),
+        (" ", Some(None)),
+        ("false", Some(Some(false))),
+        ("FALSE", Some(Some(false))),
+        ("0", Some(Some(false))),
+        ("no", Some(Some(false))),
+        ("true", Some(Some(true))),
+        (" True ", Some(Some(true))),
+        ("1", Some(Some(true))),
+        ("yes", Some(Some(true))),
         ("maybe", None),
         ("2", None),
         ("0.0", None),
     ] {
-        let csv = format!(
-            "date,txid,direction,asset,amount,fee,amount_includes_fee\n2025-01-02,send,outbound,BTC,0.002,0.00001,{value}\n"
-        );
-        let json = json!([{"date":"2025-01-02","txid":"send","direction":"outbound","asset":"BTC",
-            "amount":"0.002","fee":"0.00001","amount_includes_fee":value}])
-        .to_string();
-        for (content, format) in [(csv, Format::Csv), (json, Format::Json)] {
-            let conn = fixture();
-            let result = import_kind(&conn, &content, format);
-            match expected {
-                Some(UNSTATED) => {
-                    assert_eq!(
-                        result.unwrap_err().code,
-                        "fee_convention_unstated",
-                        "{value:?} {format:?}"
-                    );
-                    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
-                }
-                Some(expected) => {
-                    result.unwrap_or_else(|e| panic!("{value:?} {format:?}: {}", e.message));
-                    assert_eq!(flag(&conn, "send"), expected, "{value:?} {format:?}");
-                }
-                None => {
-                    let error = result.unwrap_err();
-                    assert_eq!(error.code, "validation", "{value:?} {format:?}");
-                    assert_eq!(
-                        error.message,
-                        format!(
-                            "amount_includes_fee must be true or false, not '{}'",
-                            value.trim()
-                        )
-                    );
-                    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
-                }
+        match (statement(value), expected) {
+            (Ok(read), Some(expected)) => assert_eq!(read, expected, "{value:?}"),
+            (Err(error), None) => {
+                assert_eq!(error.code, "validation", "{value:?}");
+                assert_eq!(
+                    error.message,
+                    format!(
+                        "amount_includes_fee must be true or false, not '{}'",
+                        value.trim()
+                    )
+                );
             }
+            (read, _) => panic!("{value:?}: {read:?}"),
+        }
+    }
+    // End to end, CSV and JSON text: true and false are stored, a blank
+    // refuses the send, a bad value the file; a refusal stores nothing.
+    let send = |id: &str, value: &str| (id.to_owned(), value.to_owned());
+    for format in [Format::Csv, Format::Json] {
+        let file = |rows: &[(String, String)]| match format {
+            Format::Csv => rows.iter().fold(
+                "date,txid,direction,asset,amount,fee,amount_includes_fee\n".to_owned(),
+                |file, (id, value)| {
+                    format!("{file}2025-01-02,{id},outbound,BTC,0.002,0.00001,{value}\n")
+                },
+            ),
+            _ => json!(rows
+                .iter()
+                .map(
+                    |(id, value)| json!({"date":"2025-01-02","txid":id,"direction":"outbound",
+                    "asset":"BTC","amount":"0.002","fee":"0.00001","amount_includes_fee":value})
+                )
+                .collect::<Vec<_>>())
+            .to_string(),
+        };
+        let conn = fixture();
+        import_kind(
+            &conn,
+            &file(&[send("in", " True "), send("on-top", "no")]),
+            format,
+        )
+        .unwrap_or_else(|e| panic!("{format:?}: {}", e.message));
+        assert_eq!(
+            (flag(&conn, "in"), flag(&conn, "on-top")),
+            (1, 0),
+            "{format:?}"
+        );
+        for (value, code) in [("", "fee_convention_unstated"), ("maybe", "validation")] {
+            let conn = fixture();
+            let error = import_kind(&conn, &file(&[send("send", value)]), format).unwrap_err();
+            assert_eq!(error.code, code, "{value:?} {format:?}");
+            assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
         }
     }
     // JSON's own values: booleans, 0 and 1, null; anything else is refused.
-    for (value, expected) in [
-        (json!(true), Some(1)),
-        (json!(false), Some(0)),
-        (json!(1), Some(1)),
-        (json!(0), Some(0)),
-        (Json::Null, Some(UNSTATED)),
-        (json!(1.0), None),
-        (json!([1]), None),
-        (json!({}), None),
+    let conn = fixture();
+    let rows = [
+        ("true", json!(true)),
+        ("false", json!(false)),
+        ("one", json!(1)),
+        ("zero", json!(0)),
+    ];
+    let json = json!(rows
+        .iter()
+        .map(
+            |(id, value)| json!({"date":"2025-01-02","txid":id,"direction":"outbound","asset":"BTC",
+            "amount":"0.002","fee":"0.00001","amount_includes_fee":value})
+        )
+        .collect::<Vec<_>>())
+    .to_string();
+    import_kind(&conn, &json, Format::Json).unwrap();
+    for ((id, _), expected) in rows.iter().zip([1, 0, 1, 0]) {
+        assert_eq!(flag(&conn, id), expected, "{id}");
+    }
+    for (value, code) in [
+        (Json::Null, "fee_convention_unstated"),
+        (json!(1.0), "validation"),
+        (json!([1]), "validation"),
+        (json!({}), "validation"),
     ] {
         let conn = fixture();
         let json = json!([{"date":"2025-01-02","txid":"send","direction":"outbound","asset":"BTC",
             "amount":"0.002","fee":"0.00001","amount_includes_fee":value}])
         .to_string();
-        let result = import_kind(&conn, &json, Format::Json);
-        match expected {
-            Some(UNSTATED) => {
-                assert_eq!(
-                    result.unwrap_err().code,
-                    "fee_convention_unstated",
-                    "{value}"
-                )
-            }
-            Some(expected) => {
-                result.unwrap();
-                assert_eq!(flag(&conn, "send"), expected, "{value}");
-            }
-            None => assert_eq!(result.unwrap_err().code, "validation", "{value}"),
-        }
+        assert_eq!(
+            import_kind(&conn, &json, Format::Json).unwrap_err().code,
+            code,
+            "{value}"
+        );
     }
 }
 

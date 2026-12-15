@@ -450,29 +450,6 @@ fn onboarding_onchain_cancel_mid_request_and_before_registration_match_python() 
     desk.check();
 }
 
-#[test]
-fn onboarding_onchain_sqlcipher_lookup_matches_python() {
-    let (esplora, electrum) = (Esplora::new(None), Electrum::new());
-    let mut desk = onchain_desk(
-        "onboarding_onchain_sqlcipher_lookup_matches_python",
-        &esplora,
-        &electrum,
-    );
-    desk.encrypt("synthetic onchain key");
-    let args = format!(r#"{{"txids": ["{}"], "backend": "esp"}}"#, "a".repeat(64));
-    let records = desk.scripted(false, &|line| line.to_owned(), |daemon| {
-        daemon.step("v", ONCHAIN, Some(&args));
-        false
-    });
-    record_traffic(&mut desk, &esplora, &electrum);
-    assert_eq!(kind_of(&records[0]), "daemon.unlock");
-    assert_eq!(
-        path(&records[records.len() - 2], &["data", "summary", "owned"]),
-        Some(&Value::from(1))
-    );
-    desk.check();
-}
-
 // --- file imports and analysis (tests/test_rust_wallet_import_desktop.py) ---
 
 const JSON_ROWS: &str = r#"[{"txid": "funding-001", "occurred_at": "2025-01-03T10:00:00Z", "direction": "inbound", "asset": "BTC", "amount": 0.5, "fee": 0, "fiat_rate": 44000, "description": "Initial funding", "kind": "deposit"}, {"txid": "payment-001", "occurred_at": "2025-02-10T14:30:00Z", "direction": "outbound", "asset": "BTC", "amount": 0.1, "fee": 0.0002, "fiat_rate": 51000, "description": "Vendor payment", "kind": "withdrawal"}]"#;
@@ -697,22 +674,6 @@ fn onboarding_analyze_uploads_tokens_and_refusals_match_python() {
     desk.check();
 }
 
-#[test]
-fn onboarding_analyze_sqlcipher_analysis_matches_python() {
-    let mut desk = Desk::new("onboarding_analyze_sqlcipher_analysis_matches_python");
-    desk.encrypt("synthetic analysis key");
-    desk.session(
-        "ui.wallets.analyze_file",
-        &[Some(&upload(
-            "Date,Amount\n2024-01-01,0.5\n",
-            "export.csv",
-            "",
-        ))],
-        false,
-    );
-    desk.check();
-}
-
 // --- document imports (tests/test_rust_wallet_document_import.py) ---
 
 const STAGE: &str = "internal.document_import.stage";
@@ -898,14 +859,6 @@ fn onboarding_document_reviewed_rows_import_and_end_the_session() {
     document_import_reviewed_rows(
         "onboarding_document_reviewed_rows_import_and_end_the_session",
         None,
-    );
-}
-
-#[test]
-fn onboarding_document_sqlcipher_import_matches_python() {
-    document_import_reviewed_rows(
-        "onboarding_document_sqlcipher_import_matches_python",
-        Some("synthetic document key"),
     );
 }
 

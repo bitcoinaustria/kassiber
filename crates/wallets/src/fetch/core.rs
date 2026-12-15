@@ -218,6 +218,62 @@ impl<'a> Node<'a> {
         )
     }
 
+    fn batch(
+        &self,
+        requests: &[(&str, Value)],
+        wallet: Option<&str>,
+    ) -> Result<Vec<Result<Value>>> {
+        self.client
+            .batch_call_checked(requests, wallet, Some(self.consent), self.deadline, &|| {
+                self.control.check(self.deadline)
+            })
+    }
+
+    /// Batched optional prefetch: preserves completed chunks and maps
+    /// recoverable outer transport/protocol failures to `None` slots (so
+    /// callers can distinguish per-item RPC errors from unattempted/transport
+    /// failures), while still propagating cancellation, stale-context,
+    /// deadline, offline, gate, validation, and HTTP 401/403 authorization
+    /// errors.
+    fn batch_optional(
+        &self,
+        requests: &[(&str, Value)],
+        wallet: Option<&str>,
+    ) -> Result<Vec<Option<Result<Value>>>> {
+        let mut out = Vec::with_capacity(requests.len());
+        let chunk_size = if kassiber_net::is_taped() {
+            1
+        } else {
+            self.client.backend().batch_size().clamp(1, 100)
+        };
+        for chunk in requests.chunks(chunk_size) {
+            match self.batch(chunk, wallet) {
+                Ok(replies) => out.extend(replies.into_iter().map(Some)),
+                Err(error) => {
+                    self.control.check(self.deadline)?;
+                    let auth_denied = error.code == "app_error"
+                        && (error.message.starts_with("HTTP 401 ")
+                            || error.message.starts_with("HTTP 403 "));
+                    if auth_denied
+                        || matches!(
+                            error.code.as_str(),
+                            "cancelled"
+                                | "stale_context"
+                                | "interaction_required"
+                                | "network_egress_disabled"
+                                | "validation"
+                        )
+                    {
+                        return Err(error);
+                    }
+                    out.resize_with(requests.len(), || None);
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn name(&self) -> String {
         descriptors::text(&self.backend["name"])
     }
@@ -596,38 +652,6 @@ fn inputs_valued(graph: &Value) -> bool {
     })
 }
 
-/// What Core's block undo data says about a named receipt's inputs.
-enum Prevouts {
-    /// `graph` with every input valued.
-    Valued(Value),
-    /// Unconfirmed: asked again once a block holds it.
-    Pending,
-    /// Core cannot supply the inputs (a pruned block, a reply that does not
-    /// fit the graph): not asked again by a replay.
-    Unavailable,
-}
-
-/// `graph` with every input valued from Core's block undo data
-/// (`getrawtransaction txid 2 blockhash`, which needs no transaction index).
-fn block_prevouts(node: &Node<'_>, txid: &str, graph: &Value, cache: &Cache) -> Result<Prevouts> {
-    let Some(blockhash) = cache
-        .get(txid)
-        .and_then(|payload| payload["blockhash"].as_str())
-        .filter(|hash| !hash.is_empty())
-    else {
-        return Ok(Prevouts::Pending);
-    };
-    let raw = match node.call("getrawtransaction", json!([txid, 2, blockhash]), None) {
-        Ok(raw) => raw,
-        Err(_) => {
-            // A cancelled or timed-out sync stops; an RPC refusal does not.
-            node.control.check(node.deadline)?;
-            return Ok(Prevouts::Unavailable);
-        }
-    };
-    Ok(block_inputs(graph, txid, &raw).map_or(Prevouts::Unavailable, Prevouts::Valued))
-}
-
 /// `graph` with its inputs valued from Core's verbose (2) transaction `raw`,
 /// or `None` unless `raw` is that transaction, spending the same coins, each
 /// with its previous output's script and value.
@@ -669,6 +693,19 @@ fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
 
 /// `bitcoinrpc_sync_adapter`: the records and adapter metadata.
 pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Value)> {
+    if backend_value(node.backend, &["url"]).as_deref()
+        == Some(kassiber_setup::core_credentials::MANAGED_URL)
+        && !kassiber_setup::core_credentials::managed_tip_ready(&node.blockchain_info()?)
+    {
+        return Err(AppError::new(
+            "bitcoinrpc_syncing",
+            "Local Bitcoin Core is still validating blocks",
+        )
+        .with_hint(
+            "Wait for the node to catch up in Settings → Bitcoin, then sync this wallet again.",
+        )
+        .retryable(true));
+    }
     let (wallet, created) = node.wallet(input.wallet_id)?;
     // A recreated node wallet has no history, whatever the checkpoint says.
     let checkpoint = if created {
@@ -1035,21 +1072,34 @@ fn import_addresses(
     let label = format!("kassiber:{wallet_id}");
     let mut missing = vec![];
     let mut descriptors = vec![];
-    for address in addresses {
-        let info = node.call("getaddressinfo", json!([address]), Some(wallet))?;
+    let info_requests: Vec<(&str, Value)> = addresses
+        .iter()
+        .map(|address| ("getaddressinfo", json!([address])))
+        .collect();
+    let infos = node.batch(&info_requests, Some(wallet))?;
+    let mut to_describe = vec![];
+    for (address, info) in addresses.iter().zip(infos) {
+        let info = info?;
         if (descriptors::truthy(&info["iswatchonly"]) || descriptors::truthy(&info["ismine"]))
             && !force
         {
             continue;
         }
-        let descriptor = node.call(
-            "getdescriptorinfo",
-            json!([format!("addr({address})")]),
-            None,
-        )?;
-        descriptors
-            .push(json!({"desc": descriptor["descriptor"], "timestamp": birthday, "label": label}));
-        missing.push(*address);
+        to_describe.push(*address);
+    }
+    if !to_describe.is_empty() {
+        let desc_requests: Vec<(&str, Value)> = to_describe
+            .iter()
+            .map(|address| ("getdescriptorinfo", json!([format!("addr({address})")])))
+            .collect();
+        let described = node.batch(&desc_requests, None)?;
+        for (address, descriptor) in to_describe.into_iter().zip(described) {
+            let descriptor = descriptor?;
+            descriptors.push(
+                json!({"desc": descriptor["descriptor"], "timestamp": birthday, "label": label}),
+            );
+            missing.push(address);
+        }
     }
     if missing.is_empty() {
         return Ok(0);
@@ -1715,20 +1765,146 @@ fn records(
     let mut records = vec![];
     let mut cache = Cache::new();
     let mut unavailable: BTreeSet<String> = BTreeSet::new();
+    let mut summarized: Vec<(&str, &[Value], DetailSummary)> = Vec::with_capacity(grouped.len());
     for (txid, list) in &grouped {
         node.control.check(node.deadline)?;
-        let Some(summary) = summarize_details(list)? else {
-            continue;
+        if let Some(summary) = summarize_details(list)? {
+            summarized.push((txid.as_str(), list.as_slice(), summary));
+        }
+    }
+    // Batch-prefetch wallet transactions so `fetch_graph` hits the local cache
+    // instead of issuing one serial HTTP POST per transaction.
+    let mut tx_failed: BTreeSet<String> = BTreeSet::new();
+    if !summarized.is_empty() {
+        let mut to_fetch: Vec<&str> = Vec::with_capacity(summarized.len());
+        let mut seen = BTreeSet::new();
+        for &(txid, _, _) in &summarized {
+            if !cache.contains_key(txid) && seen.insert(txid) {
+                to_fetch.push(txid);
+            }
+        }
+        if !to_fetch.is_empty() {
+            let reqs: Vec<(&str, Value)> = to_fetch
+                .iter()
+                .map(|txid| ("gettransaction", json!([txid, true, true])))
+                .collect();
+            let replies = node.batch_optional(&reqs, Some(wallet))?;
+            for (txid, reply) in to_fetch.into_iter().zip(replies) {
+                match reply {
+                    Some(Ok(payload)) => {
+                        cache.insert(txid.to_owned(), payload);
+                    }
+                    Some(Err(_)) | None => {
+                        tx_failed.insert(txid.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    // Batch-prefetch missing parent transactions for all outbound sends.
+    let mut graphs: Vec<Option<Value>> = Vec::with_capacity(summarized.len());
+    let mut missing_parents: Vec<String> = Vec::new();
+    let mut seen_parents: BTreeSet<String> = BTreeSet::new();
+    for &(txid, list, _) in &summarized {
+        let graph = if tx_failed.contains(txid) {
+            None
+        } else {
+            fetch_graph(node, wallet, txid, &mut cache)
         };
-        let mut graph = fetch_graph(node, wallet, txid, &mut cache);
+        if let Some(found) = graph
+            .as_ref()
+            .filter(|_| list.iter().any(|d| category(d) == "send"))
+        {
+            for source in found["vin"].as_array().into_iter().flatten() {
+                let complete = bitcoin_records::value_sats(&source["prevout"])
+                    .ok()
+                    .flatten()
+                    .is_some()
+                    && !bitcoin_records::script(&source["prevout"]).is_empty();
+                if complete {
+                    continue;
+                }
+                let parent = crate::publication::physical::canonical_txid(
+                    &kassiber_pytext::loads(&source["txid"].to_string())
+                        .unwrap_or(kassiber_pyjson::Value::Null),
+                );
+                let Some(parent) = parent.filter(|_| source["vout"].is_u64()) else {
+                    continue;
+                };
+                let needs = match cache.get(&parent) {
+                    None => true,
+                    Some(cached) => {
+                        cached.is_object()
+                            && !cached["decoded"].is_object()
+                            && cached["_wallet_parent_unavailable"] != true
+                    }
+                };
+                if needs && seen_parents.insert(parent.clone()) {
+                    missing_parents.push(parent);
+                }
+            }
+        }
+        graphs.push(graph);
+    }
+    let mut parent_failed: BTreeSet<String> = BTreeSet::new();
+    if !missing_parents.is_empty() {
+        let reqs: Vec<(&str, Value)> = missing_parents
+            .iter()
+            .map(|parent| ("gettransaction", json!([parent, true, true])))
+            .collect();
+        let replies = node.batch_optional(&reqs, Some(wallet))?;
+        for (parent, reply) in missing_parents.into_iter().zip(replies) {
+            match reply {
+                Some(Ok(payload)) => {
+                    cache.insert(parent, payload);
+                }
+                Some(Err(error)) => {
+                    let code = error
+                        .details
+                        .as_ref()
+                        .and_then(|d| kassiber_envelope::get(d, "rpc_error_code"))
+                        .and_then(|c| match c {
+                            kassiber_pyjson::Value::Int(n) => i64::try_from(n.clone()).ok(),
+                            _ => None,
+                        });
+                    if code == Some(-5) {
+                        cache.insert(parent, json!({"_wallet_parent_unavailable": true}));
+                    } else {
+                        parent_failed.insert(parent);
+                    }
+                }
+                None => {
+                    parent_failed.insert(parent);
+                }
+            }
+        }
+    }
+    // Enrich sends from the prefetched cache and collect receipts needing
+    // block undo prevouts (`getrawtransaction txid 2 blockhash`).
+    let mut enriched_graphs: Vec<Option<Value>> = Vec::with_capacity(summarized.len());
+    let mut prevout_targets: Vec<(usize, String, String)> = Vec::new();
+    for (idx, (&(txid, list, ref summary), mut graph)) in summarized.iter().zip(graphs).enumerate()
+    {
+        node.control.check(node.deadline)?;
         if let Some(found) = graph
             .clone()
             .filter(|_| list.iter().any(|d| category(d) == "send"))
         {
-            match enrich(node, wallet, &found, &mut cache)? {
-                Some(enriched) => graph = Some(enriched),
-                None => {
-                    unavailable.insert(txid.to_lowercase());
+            let has_failed_parent = found["vin"].as_array().into_iter().flatten().any(|source| {
+                crate::publication::physical::canonical_txid(
+                    &kassiber_pytext::loads(&source["txid"].to_string())
+                        .unwrap_or(kassiber_pyjson::Value::Null),
+                )
+                .is_some_and(|p| parent_failed.contains(&p))
+            });
+            if has_failed_parent {
+                unavailable.insert(txid.to_lowercase());
+            } else {
+                match enrich(node, wallet, &found, &mut cache)? {
+                    Some(enriched) => graph = Some(enriched),
+                    None => {
+                        unavailable.insert(txid.to_lowercase());
+                    }
                 }
             }
         }
@@ -1741,20 +1917,52 @@ fn records(
             .and_then(|amount| crate::checkpoints::parse_btc_msat(&amount));
         let at = list.iter().map(time).max().filter(|at| *at > 0);
         if let Some(found) = graph
-            .clone()
+            .as_ref()
             .filter(|g| !inputs_valued(g) && named.wants(&key, at, received))
         {
-            match block_prevouts(node, txid, &found, &cache)? {
-                Prevouts::Valued(valued) => {
-                    prevouts_unavailable.remove(&key);
-                    graph = Some(valued);
-                }
-                Prevouts::Pending => {}
-                Prevouts::Unavailable => {
+            let _ = found;
+            if let Some(blockhash) = cache
+                .get(txid)
+                .and_then(|payload| payload["blockhash"].as_str())
+                .filter(|hash| !hash.is_empty())
+            {
+                prevout_targets.push((idx, txid.to_owned(), blockhash.to_owned()));
+            }
+        }
+        enriched_graphs.push(graph);
+    }
+    if !prevout_targets.is_empty() {
+        let reqs: Vec<(&str, Value)> = prevout_targets
+            .iter()
+            .map(|(_, txid, blockhash)| ("getrawtransaction", json!([txid, 2, blockhash])))
+            .collect();
+        let replies = node.batch_optional(&reqs, None)?;
+        for ((idx, txid, _), reply) in prevout_targets.into_iter().zip(replies) {
+            let key = txid.to_lowercase();
+            let Some(found) = enriched_graphs[idx].as_ref() else {
+                continue;
+            };
+            match reply {
+                Some(Ok(raw)) => match block_inputs(found, &txid, &raw) {
+                    Some(valued) => {
+                        prevouts_unavailable.remove(&key);
+                        enriched_graphs[idx] = Some(valued);
+                    }
+                    None => {
+                        prevouts_unavailable.insert(key);
+                    }
+                },
+                Some(Err(_)) => {
+                    node.control.check(node.deadline)?;
                     prevouts_unavailable.insert(key);
+                }
+                None => {
+                    node.control.check(node.deadline)?;
                 }
             }
         }
+    }
+    for ((txid, list, summary), graph) in summarized.into_iter().zip(enriched_graphs) {
         if graph.is_none() {
             unavailable.insert(txid.to_lowercase());
         }
@@ -1873,6 +2081,7 @@ fn outputs(
     let mut metadata: Map<String, Value> = Map::new();
     let mut block_heights: std::collections::HashMap<String, Value> =
         std::collections::HashMap::new();
+    let mut matched: Vec<(&Value, &Value, String)> = Vec::new();
     for raw in listed.as_array().into_iter().flatten() {
         let target = raw["address"]
             .as_str()
@@ -1891,6 +2100,61 @@ fn outputs(
             continue;
         };
         let txid = descriptors::text(&raw["txid"]);
+        matched.push((raw, target, txid));
+    }
+    // Batch-prefetch missing UTXO transactions and their block headers so
+    // `transaction_metadata` hits memory instead of issuing 2 serial RPCs per UTXO.
+    let mut missing_utxo_txids: Vec<String> = Vec::new();
+    let mut seen_utxo_txids: BTreeSet<String> = BTreeSet::new();
+    for (_, _, txid) in &matched {
+        if !cache.get(txid).is_some_and(Value::is_object) && seen_utxo_txids.insert(txid.clone()) {
+            missing_utxo_txids.push(txid.clone());
+        }
+    }
+    let mut failed_utxo_txids: BTreeSet<String> = BTreeSet::new();
+    if !missing_utxo_txids.is_empty() {
+        let reqs: Vec<(&str, Value)> = missing_utxo_txids
+            .iter()
+            .map(|txid| ("gettransaction", json!([txid, true])))
+            .collect();
+        let replies = node.batch_optional(&reqs, Some(wallet))?;
+        for (txid, reply) in missing_utxo_txids.into_iter().zip(replies) {
+            match reply {
+                Some(Ok(tx)) => {
+                    cache.insert(txid, tx);
+                }
+                Some(Err(_)) | None => {
+                    failed_utxo_txids.insert(txid);
+                }
+            }
+        }
+    }
+    let mut missing_hashes: Vec<String> = Vec::new();
+    let mut seen_hashes: BTreeSet<String> = BTreeSet::new();
+    for (_, _, txid) in &matched {
+        if let Some(hash) = cache
+            .get(txid)
+            .and_then(|tx| tx["blockhash"].as_str())
+            .filter(|h| !h.is_empty())
+        {
+            if !block_heights.contains_key(hash) && seen_hashes.insert(hash.to_owned()) {
+                missing_hashes.push(hash.to_owned());
+            }
+        }
+    }
+    if !missing_hashes.is_empty() {
+        let reqs: Vec<(&str, Value)> = missing_hashes
+            .iter()
+            .map(|hash| ("getblockheader", json!([hash])))
+            .collect();
+        let replies = node.batch_optional(&reqs, None)?;
+        for (hash, reply) in missing_hashes.into_iter().zip(replies) {
+            if let Some(Ok(header)) = reply {
+                block_heights.insert(hash, header["height"].clone());
+            }
+        }
+    }
+    for (raw, target, txid) in matched {
         let confirmations = if descriptors::truthy(&raw["confirmations"]) {
             crate::scan::integer(&raw["confirmations"])
                 .and_then(|n| i64::try_from(n).ok())
@@ -1899,7 +2163,11 @@ fn outputs(
             0
         };
         if !metadata.contains_key(&txid) {
-            let found = transaction_metadata(node, wallet, &txid, &mut cache, &mut block_heights)?;
+            let found = if failed_utxo_txids.contains(&txid) {
+                json!({"block_height": null, "block_time": null})
+            } else {
+                transaction_metadata(node, wallet, &txid, &mut cache, &mut block_heights)?
+            };
             metadata.insert(txid.clone(), found);
         }
         let found = &metadata[&txid];
