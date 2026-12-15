@@ -105,7 +105,14 @@ pub struct TxUi {
     pub last_refilter_us: u128,
     /// Scroll the table back to the top on the next poll (filter or sort changed).
     pub scroll_top: bool,
-    /// Bumped whenever the loaded rows change, so memoised table rows rebuild.
+    row_ids: HashSet<String>,
+    /// Wallet legs depend on the loaded pages, independent of the selected filter.
+    wallet_labels: std::cell::OnceCell<Vec<String>>,
+    /// Changes whenever the list may no longer have its previous prefix.
+    pub(crate) order_version: u64,
+    visible_end: Option<usize>,
+    filtered_with: Option<(Filters, bool, Candidates)>,
+    /// Identity of the replacement page. Appends leave existing row content alone.
     pub generation: u64,
 }
 
@@ -146,9 +153,21 @@ impl Default for TxUi {
             book: None,
             last_refilter_us: 0,
             scroll_top: false,
+            row_ids: HashSet::new(),
+            wallet_labels: Default::default(),
+            order_version: 0,
+            visible_end: None,
+            filtered_with: None,
             generation: 0,
         }
     }
+}
+
+// Versions must not repeat when another book opens with the same row IDs.
+fn next_version() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl TxUi {
@@ -174,36 +193,72 @@ impl TxUi {
     /// Re-runs the client filter and sort over the loaded rows.
     pub fn refilter(&mut self, fiat: bool) {
         let started = Instant::now();
-        let mut idx: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| matches(&self.rows[i], &self.filters, &self.candidates))
-            .collect();
+        self.filtered.clear();
+        self.order_version = next_version();
+        self.filtered_with = Some((self.filters.clone(), fiat, self.candidates.clone()));
+        let matches = row_filter(&self.filters, &self.candidates);
+        self.filtered
+            .extend((0..self.rows.len()).filter(|&i| matches(&self.rows[i])));
         sort_indices(
             &self.rows,
-            &mut idx,
+            &mut self.filtered,
             self.filters.sort,
             fiat,
             &self.candidates,
         );
-        self.filtered = idx;
         self.last_refilter_us = started.elapsed().as_micros();
+    }
+
+    fn append_from(&mut self, start: usize, fiat: bool) {
+        let started = Instant::now();
+        if start < self.rows.len() {
+            let matches = row_filter(&self.filters, &self.candidates);
+            let appended: Vec<usize> = (start..self.rows.len())
+                .filter(|&i| matches(&self.rows[i]))
+                .collect();
+            if merge_sorted_indices(
+                &self.rows,
+                &mut self.filtered,
+                &appended,
+                self.filters.sort,
+                fiat,
+                &self.candidates,
+            ) {
+                self.order_version = next_version();
+            }
+        }
+        self.last_refilter_us = started.elapsed().as_micros();
+    }
+
+    pub(crate) fn invalidate_wallet_labels(&mut self) {
+        self.wallet_labels.take();
     }
 
     /// Filter options of the Wallet submenu: the distinct legs of loaded rows' wallets.
     pub fn wallet_options(&self) -> Vec<String> {
-        let mut v: Vec<String> = Vec::new();
-        for r in &self.rows {
-            for l in r.wallet_legs() {
-                if !v.contains(&l) {
-                    v.push(l);
-                }
-            }
-        }
+        let mut v = self
+            .wallet_labels
+            .get_or_init(|| {
+                let mut seen = HashSet::new();
+                let mut labels: Vec<_> = self
+                    .rows
+                    .iter()
+                    .flat_map(Row::wallet_legs)
+                    .flatten()
+                    .filter(|label| seen.insert(*label))
+                    .map(str::to_owned)
+                    .collect();
+                labels.sort_by_cached_key(|label| label.to_lowercase());
+                labels
+            })
+            .clone();
         if let Some(k) = self.filters.leg_wallet()
             && !v.iter().any(|x| x == k)
         {
-            v.push(k.to_owned());
+            let lower = k.to_lowercase();
+            let i = v.partition_point(|label| label.to_lowercase() <= lower);
+            v.insert(i, k.to_owned());
         }
-        v.sort_by_key(|a| a.to_lowercase());
         v
     }
 }
@@ -472,6 +527,7 @@ pub fn on_leave(app: &mut App) {
     ui.popup = None;
     ui.confirm_exclude = None;
     ui.expanded = false;
+    ui.visible_end = None;
     ui.chart_count = false;
     ui.chart_external = false;
     ui.hover_bar = None;
@@ -504,7 +560,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// With `all_pages`, follows the cursor to the last page.
 pub fn prime(app: &mut App, all_pages: bool) {
     let deadline = Instant::now() + std::time::Duration::from_secs(30);
-    loop {
+    // A book without an identity redirects to Welcome. No list can arrive
+    // once the screen is gone, including after a lock during the wait.
+    while app.route.path() == "/transactions" {
         step(app);
         if all_pages && app.txs.queue.is_empty() && app.txs.has_more {
             load_more(app);
@@ -743,8 +801,12 @@ fn on_dash(app: &mut App, r: &Reply) {
         .as_str()
         .and_then(Period::parse)
         .or_else(|| app.txs.dash.as_ref().and_then(|x| x.auto));
-    let candidates: Vec<Value> = d["candidates"].as_array().cloned().unwrap_or_default();
-    app.txs.candidates = Candidates::from_dashboard(&candidates);
+    app.txs.candidates = Candidates::from_dashboard(
+        d["candidates"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    );
     app.txs.dash = Some(Dash {
         years,
         earliest: h["earliest"].as_str().unwrap_or("").to_owned(),
@@ -789,34 +851,66 @@ fn on_list(app: &mut App, r: &Reply) {
         .as_array()
         .map(|a| a.iter().map(Row::parse).collect())
         .unwrap_or_default();
+    let fiat = fiat_mode(app);
+    let ui = &mut app.txs;
+    let previous_len = ui.filtered.len();
+    let was_empty_loader = previous_len == 0 && ui.has_more;
     if more {
-        let have: HashSet<String> = app.txs.rows.iter().map(|r| r.id.clone()).collect();
-        app.txs
-            .rows
-            .extend(new_rows.into_iter().filter(|r| !have.contains(&r.id)));
+        let start = ui.rows.len();
+        ui.rows.extend(
+            new_rows
+                .into_iter()
+                .filter(|r| ui.row_ids.insert(r.id.clone())),
+        );
+        if ui.rows.len() > start {
+            ui.invalidate_wallet_labels();
+        }
+        // A dashboard change already refilters every row. A currency, candidate, or filter
+        // change during the fetch must also re-evaluate the earlier pages before sorting.
+        if ui.filtered_with.as_ref().is_some_and(|(f, mode, cand)| {
+            *f == ui.filters && *mode == fiat && *cand == ui.candidates
+        }) {
+            ui.append_from(start, fiat);
+        } else {
+            ui.refilter(fiat);
+        }
+        if was_empty_loader && !ui.filtered.is_empty() {
+            ui.order_version = next_version();
+        }
     } else {
-        if app.txs.highlight_until < 0.0 {
-            let before: HashSet<&str> = app.txs.rows.iter().map(|r| r.id.as_str()).collect();
+        ui.invalidate_wallet_labels();
+        if ui.highlight_until < 0.0 {
             let fresh: HashSet<String> = new_rows
                 .iter()
-                .filter(|r| !before.contains(r.id.as_str()))
+                .filter(|r| !ui.row_ids.contains(r.id.as_str()))
                 .map(|r| r.id.clone())
                 .collect();
-            app.txs.highlighted = fresh;
-            app.txs.highlight_until = app.clock + 6.0;
+            ui.highlighted = fresh;
+            ui.highlight_until = app.clock + 6.0;
         }
-        app.txs.rows = new_rows;
+        ui.row_ids = new_rows.iter().map(|r| r.id.clone()).collect();
+        ui.rows = new_rows;
+        ui.generation = next_version();
+        ui.refilter(fiat);
     }
-    app.txs.total = d["total"]
+    ui.total = d["total"]
         .as_u64()
         .or_else(|| d["count"].as_u64())
-        .unwrap_or(app.txs.rows.len() as u64) as usize;
-    app.txs.next_cursor = d["nextCursor"].as_str().map(str::to_owned);
-    app.txs.has_more = d["hasMore"].as_bool().unwrap_or(false) && app.txs.next_cursor.is_some();
-    app.txs.list = ListState::Ready;
-    app.txs.generation += 1;
-    let fiat = fiat_mode(app);
-    app.txs.refilter(fiat);
+        .unwrap_or(ui.rows.len() as u64) as usize;
+    let previous_cursor = ui.next_cursor.take();
+    ui.next_cursor = d["nextCursor"].as_str().map(str::to_owned);
+    ui.has_more = d["hasMore"].as_bool().unwrap_or(false) && ui.next_cursor.is_some();
+    ui.list = ListState::Ready;
+    // Rune need not report the same visible range twice. A page entirely hidden
+    // by the client filter (or a short replacement) can leave every key unchanged.
+    if ui.has_more
+        && previous_len == ui.filtered.len()
+        && ui.visible_end.is_some_and(|end| end + 8 >= previous_len)
+        && (!more || ui.next_cursor != previous_cursor)
+        && app.route.path() == "/transactions"
+    {
+        load_more(app);
+    }
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
@@ -931,6 +1025,101 @@ mod switch_tests {
         }
     }
 
+    #[test]
+    fn wallet_options_follow_appends_and_replacement_pages() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut page = |more, rows: Value| {
+            app.txs
+                .queue
+                .push_back((Some(app.txs.list_key.clone()), more));
+            on_list(&mut app, &reply(json!({"txs": rows})));
+            app.txs.wallet_options()
+        };
+        assert_eq!(
+            page(false, json!([{"id":"a","account":"Vault"}])),
+            ["Vault"]
+        );
+        assert_eq!(
+            page(
+                true,
+                json!([{"id":"b","account":"daily"},{"id":"c","account":"Vault"}])
+            ),
+            ["daily", "Vault"]
+        );
+        assert_eq!(
+            page(false, json!([{"id":"a","account":"Renamed"}])),
+            ["Renamed"]
+        );
+    }
+
+    #[test]
+    fn appending_overlapping_pages_matches_a_full_filter_and_stable_sort() {
+        let mut app = crate::app::tests::quiet_app();
+        let page = |app: &mut App, more, rows: Value| {
+            app.txs
+                .queue
+                .push_back((Some(app.txs.list_key.clone()), more));
+            on_list(app, &reply(json!({"txs": rows})));
+        };
+        page(
+            &mut app,
+            false,
+            json!([{"id":"a","date":"2026-01-02"},{"id":"b","date":"2026-01-01"}]),
+        );
+        let initial = (app.txs.generation, app.txs.order_version);
+        page(
+            &mut app,
+            true,
+            json!([{"id":"b"},{"id":"c","date":"2026-01-01"}]),
+        );
+        assert_eq!(app.txs.filtered, [0, 1, 2]);
+        assert_eq!(initial, (app.txs.generation, app.txs.order_version));
+        app.txs.filters.sort = Some((SortKey::Date, Dir::Asc));
+        let fiat = fiat_mode(&app);
+        app.txs.refilter(fiat);
+        page(
+            &mut app,
+            true,
+            json!([{"id":"c"},{"id":"d","date":"2026-01-01"},{"id":"e"}]),
+        );
+        assert_eq!(app.txs.filtered, [1, 2, 3, 0, 4]);
+        let incremental = app.txs.filtered.clone();
+        app.txs.refilter(fiat);
+        assert_eq!(incremental, app.txs.filtered);
+        app.txs.filters.txids = vec!["d".into(), "f".into()];
+        page(&mut app, true, json!([{"id":"f"}]));
+        assert_eq!(app.txs.filtered, [3, 5]);
+        app.txs.highlight_until = -1.;
+        page(&mut app, false, json!([{"id":"a"},{"id":"new"}]));
+        assert_ne!(initial.0, app.txs.generation);
+        assert_eq!(app.txs.highlighted, HashSet::from(["new".to_owned()]));
+        page(&mut app, true, json!([{"id":"d"}]));
+        assert_eq!(app.txs.filtered, [2]);
+    }
+
+    #[test]
+    fn unchanged_visible_rows_keep_paging_only_while_the_cursor_advances() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = Route("/transactions".into());
+        app.txs.list_key = "{}".into();
+        app.txs.filters.txids = vec!["a".into()];
+        app.txs.queue.push_back((Some("{}".into()), false));
+        on_list(&mut app, &reply(json!({"txs":[{"id":"a"}]})));
+        app.txs.visible_end = Some(1);
+        app.txs.queue.push_back((Some("{}".into()), false));
+        on_list(
+            &mut app,
+            &reply(json!({"txs":[{"id":"a"}],"hasMore":true,"nextCursor":"p2"})),
+        );
+        assert!(app.txs.loading_more);
+        let hidden = reply(json!({"txs":[{"id":"b"}],"hasMore":true,"nextCursor":"p3"}));
+        on_list(&mut app, &hidden);
+        assert!(app.txs.loading_more);
+        assert_eq!(app.txs.filtered, [0]);
+        on_list(&mut app, &hidden);
+        assert!(!app.txs.loading_more);
+    }
+
     /// Another book opens (outside a session start) while the old book's reads are out, and
     /// the screen asks the same of the new one: the old answers are dropped, the new ones land.
     #[test]
@@ -967,5 +1156,295 @@ mod switch_tests {
         );
         assert_eq!(app.txs.rows.len(), 1);
         assert_eq!(app.txs.rows[0].id, "b1");
+    }
+
+    #[test]
+    fn sorted_appends_preserve_order_version_when_prefix_holds_and_invalidate_on_reorder() {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.currency = crate::app::Currency::Fiat;
+        let page = |app: &mut App, more, rows: Value| {
+            app.txs
+                .queue
+                .push_back((Some(app.txs.list_key.clone()), more));
+            on_list(app, &reply(json!({"txs": rows})));
+        };
+        let assert_matches_full = |app: &mut App, context: &str| {
+            let incremental = app.txs.filtered.clone();
+            let fiat = fiat_mode(app);
+            app.txs.refilter(fiat);
+            assert_eq!(incremental, app.txs.filtered, "{context}");
+        };
+
+        // Date Asc: in-order append with tie across boundary keeps order_version.
+        app.txs.filters.sort = Some((SortKey::Date, Dir::Asc));
+        page(
+            &mut app,
+            false,
+            json!([
+                {"id":"d1","date":"2026-01-01 10:00"},
+                {"id":"d2","date":"2026-01-02 10:00"}
+            ]),
+        );
+        let v0 = app.txs.order_version;
+        page(
+            &mut app,
+            true,
+            json!([
+                {"id":"d2","date":"2026-01-02 10:00"},
+                {"id":"d3","date":"2026-01-02 10:00"},
+                {"id":"d4","date":"2026-01-03 10:00"}
+            ]),
+        );
+        assert_eq!(app.txs.order_version, v0, "in-order tie + duplicate append");
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["d1", "d2", "d3", "d4"]
+        );
+        // Append all-duplicates: order_version unchanged.
+        page(
+            &mut app,
+            true,
+            json!([{"id":"d1","date":"2026-01-01 10:00"}]),
+        );
+        assert_eq!(app.txs.order_version, v0, "all-duplicate append");
+        // Append unknown date after knowns: unknowns go last, prefix untouched!
+        page(&mut app, true, json!([{"id":"u1","date":"unknown"}]));
+        assert_eq!(app.txs.order_version, v0, "unknown after known");
+        // Append another unknown after unknown: tie order preserved, prefix untouched!
+        page(&mut app, true, json!([{"id":"u2","date":"unknown"}]));
+        assert_eq!(app.txs.order_version, v0, "unknown after unknown");
+        // Append a known date after an existing unknown: must reorder before unknowns and bump.
+        page(
+            &mut app,
+            true,
+            json!([{"id":"d5","date":"2026-01-04 10:00"}]),
+        );
+        assert_ne!(
+            app.txs.order_version, v0,
+            "known row before existing unknown"
+        );
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["d1", "d2", "d3", "d4", "d5", "u1", "u2"]
+        );
+        assert_matches_full(&mut app, "date asc with ties and unknowns");
+
+        // Amount Desc in Fiat with mixed currencies and unpriced rows.
+        app.txs.filters.sort = Some((SortKey::Amount, Dir::Desc));
+        page(
+            &mut app,
+            false,
+            json!([
+                {"id":"m1","eur":500.0,"fiatCurrency":"EUR","amountSat":100},
+                {"id":"m2","eur":200.0,"fiatCurrency":"USD","amountSat":100}
+            ]),
+        );
+        let v1 = app.txs.order_version;
+        // Strictly descending mixed-currency append + unpriced row at end: prefix untouched!
+        page(
+            &mut app,
+            true,
+            json!([
+                {"id":"m3","eur":200.0,"fiatCurrency":"EUR","amountSat":100},
+                {"id":"m4","eur":50.0,"fiatCurrency":"CHF","amountSat":100},
+                {"id":"m_unpriced","amountSat":100}
+            ]),
+        );
+        assert_eq!(
+            app.txs.order_version, v1,
+            "in-order mixed currency + unpriced"
+        );
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["m1", "m2", "m3", "m4", "m_unpriced"]
+        );
+        // Out-of-order mixed currency row (eur 300 arrives later): merges and bumps order_version.
+        page(
+            &mut app,
+            true,
+            json!([{"id":"m5","eur":300.0,"fiatCurrency":"USD","amountSat":100}]),
+        );
+        assert_ne!(app.txs.order_version, v1, "out-of-order mixed currency");
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["m1", "m5", "m2", "m3", "m4", "m_unpriced"]
+        );
+        assert_matches_full(&mut app, "mixed currency amount desc");
+    }
+
+    #[test]
+    fn mid_fetch_currency_filter_and_candidate_changes_refilter_all_pages() {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.currency = crate::app::Currency::Btc;
+        app.txs.filters.sort = Some((SortKey::Amount, Dir::Desc));
+        let page = |app: &mut App, more, rows: Value| {
+            app.txs
+                .queue
+                .push_back((Some(app.txs.list_key.clone()), more));
+            on_list(app, &reply(json!({"txs": rows})));
+        };
+        page(
+            &mut app,
+            false,
+            json!([
+                {"id":"a","amountSat":100_000_000,"eur":100.0},
+                {"id":"b","amountSat":50_000_000,"eur":900.0}
+            ]),
+        );
+        assert_eq!(app.txs.filtered, [0, 1]);
+        // Currency switches to Fiat mid-fetch (without refilter yet): on_list must re-sort earlier pages.
+        app.prefs.currency = crate::app::Currency::Fiat;
+        let v_before = app.txs.order_version;
+        page(
+            &mut app,
+            true,
+            json!([{"id":"c","amountSat":10_000_000,"eur":500.0}]),
+        );
+        assert_ne!(app.txs.order_version, v_before);
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "c", "a"]
+        );
+
+        // Candidates change mid-fetch (flipping row "a" from Incoming to Outgoing/Transfer):
+        app.txs.candidates = Candidates::from_dashboard(&[json!({
+            "in_id":"a",
+            "out_id":"z",
+            "candidate_type":"transfer"
+        })]);
+        app.txs.filters.flow = Some(Flow::Transfer);
+        let v_cand = app.txs.order_version;
+        page(&mut app, true, json!([{"id":"d","amountSat":10_000}]));
+        assert_ne!(app.txs.order_version, v_cand);
+        assert_eq!(
+            app.txs
+                .filtered
+                .iter()
+                .map(|&i| app.txs.rows[i].id.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
+    }
+
+    #[test]
+    fn empty_loader_transitions_replace_loader_key_and_preserve_following_sorted_appends() {
+        let size = (1200.0, 700.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "txs-empty-loader",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.navigate("/transactions");
+            a.txs.dash = Some(Default::default());
+            a.txs.expanded = true;
+            a.txs.list_key = "{}".into();
+            a.txs.filters.status = Some(Status::Pending);
+            a.txs.filters.sort = Some((SortKey::Date, Dir::Asc));
+            // Page 1: filtered out completely, has_more = true -> empty_loader active.
+            a.txs.queue.push_back((Some("{}".into()), false));
+            on_list(
+                a,
+                &reply(json!({
+                    "txs":[{"id":"c1","date":"2026-01-01","conf":1}],
+                    "hasMore":true,
+                    "nextCursor":"p2"
+                })),
+            );
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("txs-loader").is_some(), "empty loader row mounts");
+        let v_empty = rt.state.txs.order_version;
+
+        // Page 2: still filtered out, has_more = true -> stays empty_loader, no spurious bump.
+        rt.update(|a, _| {
+            a.txs.queue.clear();
+            a.txs.queue.push_back((Some("{}".into()), true));
+            on_list(
+                a,
+                &reply(json!({
+                    "txs":[{"id":"c2","date":"2026-01-02","conf":1}],
+                    "hasMore":true,
+                    "nextCursor":"p3"
+                })),
+            );
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.txs.order_version, v_empty);
+        assert!(rt.find("txs-loader").is_some());
+
+        // Page 3: first matching pending row arrives (count stays 1: loader -> real row!).
+        rt.update(|a, _| {
+            a.txs.queue.clear();
+            a.txs.queue.push_back((Some("{}".into()), true));
+            on_list(
+                a,
+                &reply(json!({
+                    "txs":[{"id":"p1","date":"2026-01-03","conf":0}],
+                    "hasMore":true,
+                    "nextCursor":"p4"
+                })),
+            );
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_ne!(
+            rt.state.txs.order_version, v_empty,
+            "transition out of empty_loader invalidates key 0"
+        );
+        assert!(rt.find("p1").is_some(), "real row replaces virtual loader");
+
+        // Page 4: in-order sorted append keeps order_version and mounts appended row.
+        let v_ready = rt.state.txs.order_version;
+        rt.update(|a, _| {
+            a.txs.queue.clear();
+            a.txs.queue.push_back((Some("{}".into()), true));
+            on_list(
+                a,
+                &reply(json!({
+                    "txs":[{"id":"p2","date":"2026-01-04","conf":0}],
+                    "hasMore":false
+                })),
+            );
+        });
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(
+            rt.state.txs.order_version, v_ready,
+            "in-order sorted append preserves append-only keys"
+        );
+        assert!(rt.find("p1").is_some());
+        assert!(rt.find("p2").is_some());
+        assert!(rt.find("txs-loader").is_none());
     }
 }

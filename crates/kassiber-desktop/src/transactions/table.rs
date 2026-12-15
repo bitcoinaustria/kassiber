@@ -157,14 +157,15 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
     // A built row keeps its subtree until something it shows changes.
     let version = (
         ui.generation,
+        r.display_flow(&ui.candidates),
         crate::i18n::lang().code(),
         app.prefs.currency == Currency::Fiat,
         app.prefs.hide_sensitive(),
         tk.dark,
         tk.rem.to_bits(),
         ui.highlighted.contains(&r.id),
-        ui.popup == Some(Popup::RowMenu(r.id.clone())),
-        ui.loans.get(&r.id).cloned(),
+        matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id),
+        ui.loans.get(&r.id),
         (
             c.accounting,
             c.pricing,
@@ -227,8 +228,8 @@ fn route_of(r: &Row, flow: Flow) -> Option<RouteRow> {
     if !matches!(flow, Flow::Transfer | Flow::Swap | Flow::Layer) {
         return None;
     }
-    match r.wallet_legs().as_slice() {
-        [from, to] => {
+    match r.wallet_legs() {
+        [Some(from), Some(to)] => {
             let fallback = if flow == Flow::Transfer {
                 t("transactions:classification.transfer")
             } else {
@@ -237,8 +238,8 @@ fn route_of(r: &Row, flow: Flow) -> Option<RouteRow> {
             let own = arrows(r.counterparty.trim());
             Some(RouteRow {
                 title: if own.is_empty() { fallback } else { own },
-                from: from.clone(),
-                to: to.clone(),
+                from: from.to_owned(),
+                to: to.to_owned(),
             })
         }
         _ => None,
@@ -627,7 +628,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     ));
     // Cell 7: the "⋯" ghost icon button (`size-8`).
     let id = r.id.clone();
-    let menu_open = ui.popup == Some(Popup::RowMenu(r.id.clone()));
+    let menu_open = matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id);
     let trigger = crate::ui::button::icon_button(
         tk,
         format!("txs-rowmenu-{}", r.id),
@@ -1168,7 +1169,7 @@ fn network_entries(f: &Filters) -> Vec<Entry> {
     e
 }
 
-fn wallet_entries(app: &App) -> Vec<Entry> {
+fn wallet_entries(app: &App, wallets: Vec<String>) -> Vec<Entry> {
     let f = &app.txs.filters;
     let mut e = vec![check(
         "txs-f-wallet-all",
@@ -1181,7 +1182,7 @@ fn wallet_entries(app: &App) -> Vec<Entry> {
             changed(a);
         },
     )];
-    for w in app.txs.wallet_options() {
+    for w in wallets {
         let checked = f.leg_wallet() == Some(w.as_str());
         let key = w.clone();
         e.push(check(&format!("txs-f-wallet-{w}"), w, checked, move |a| {
@@ -1286,7 +1287,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 disabled: wallets.is_empty(),
                 width: 220.0,
                 max_h: Some(320.0),
-                entries: wallet_entries(app),
+                entries: wallet_entries(app, wallets),
             },
             Entry::Sub {
                 name: "fees",
@@ -1633,7 +1634,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         card = card.child(toolbar);
     }
-    let count = ui.filtered.len() + usize::from(ui.has_more);
+
     let tk2 = tk.clone();
     let mut c = cols(app, cx);
     let pad = 2.0 * tk.card_pad();
@@ -1657,20 +1658,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         - tk.r(crate::ui::table::LEAD_GAP))
     .floor()
     .max(0.0);
-    let version = (
-        ui.list_key.len(),
-        ui.filtered.len(),
-        ui.filtered.first().copied(),
-        ui.filtered.last().copied(),
-        ui.filters.sort.is_some(),
-        ui.rows.len(),
-    );
+    // Keep the loading indicator outside the virtual list so a page only appends
+    // keys. For an empty filtered page it is the one visible row, triggering load_more.
+    let empty_loader = ui.filtered.is_empty() && ui.has_more;
     let rows = col()
         .key("txs-rows")
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
-            count,
+            ui.filtered.len() + usize::from(empty_loader),
             ROW_EST,
             |s: &App, i| match s.txs.filtered.get(i) {
                 Some(&ri) => Cow::Borrowed(s.txs.rows[ri].id.as_str()),
@@ -1678,11 +1674,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             },
             move |s: &App, i| row_el(s, &tk2, i, c),
         )
-        .virtual_rows_version(version)
+        .virtual_rows_version((ui.order_version, empty_loader))
+        .virtual_rows_append_only()
+        // Rows have many text runs. Keep half a viewport prebuilt on each side.
+        .virtual_overscan(0.5, 0.25)
         .role("grid")
         .label(t("transactions:table.title"))
         .focus_group()
         .on_visible_rows(|s: &mut App, r: std::ops::Range<usize>| {
+            s.txs.visible_end = Some(r.end);
             if r.end + 8 >= s.txs.filtered.len() && s.txs.has_more && !s.txs.loading_more {
                 load_more(s);
                 return true;
@@ -1722,7 +1722,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .opacity(if ui.refreshing { 0.6 } else { 1.0 });
     // The horizontal axis only while the table is wider than the card: a two-axis viewport
     // costs the scroll about 0.5 ms (p95) per frame even when it has nothing to move.
-    let table = col().child(head).child(body);
+    let mut table = col().child(head).child(body);
+    if ui.has_more && !empty_loader {
+        table = table.child(row_el(app, tk, ui.filtered.len(), c));
+    }
     scroll = if overflow {
         scroll.scroll_xy().child(table.w(table_w))
     } else {
