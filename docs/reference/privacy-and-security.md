@@ -25,7 +25,7 @@ These reads use the selected backend's existing authenticated transport and
 proxy policy during that sync; configuration, launch and display do not trigger
 them.
 
-When **Built-in Bitcoin servers** is selected during desktop setup, Kassiber
+When **Public servers** is selected during desktop setup, Kassiber
 enables two Bitcoin mainchain backends:
 
 - `mempool` → `esplora` → `https://mempool.bitcoin-austria.at/api` — a
@@ -65,9 +65,10 @@ Setup selects no sync option for the user: the Sync step waits for a choice.
 Connecting an existing node is recommended.
 Setup's Sync step names the hosts on the option's card, read from the local
 daemon, so the user sees where sync will connect before choosing it; Review
-lists their full URLs. Setup itself does not contact them.
+names the choice and who can see the lookups. Setup itself does not contact
+them.
 
-**Connect my existing node**, **Run a new node on this computer** and
+**Use my own node or server**, **Run a new node on this computer** and
 **Offline** do not enable these presets or
 public explorer links. Offline books can still use manual imports and reports.
 Settings → Privacy → **Open explorer links on public websites** turns the

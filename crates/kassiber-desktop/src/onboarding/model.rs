@@ -590,7 +590,6 @@ pub fn normalize_onion_http(value: &str) -> String {
 pub enum Reach {
     Internet,
     Device,
-    None,
 }
 
 impl Reach {
@@ -598,7 +597,6 @@ impl Reach {
         match self {
             Reach::Internet => "internet",
             Reach::Device => "device",
-            Reach::None => "none",
         }
     }
 }
@@ -650,15 +648,6 @@ pub struct Network {
     /// (host, label)
     pub hosts: Vec<(String, Option<String>)>,
     pub pending: Option<String>,
-}
-
-pub fn no_connections() -> Network {
-    Network {
-        reach: Reach::None,
-        label: t("onboarding:network.none"),
-        hosts: vec![],
-        pending: None,
-    }
 }
 
 // ---- constants.ts validation ------------------------------------------------------------------
@@ -1126,6 +1115,9 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
             }
             BackendMode::Skip => Some(t("onboarding:stepper.summary.offline")),
             BackendMode::Default => Some(t("onboarding:stepper.summary.publicBackends")),
+            BackendMode::Custom if super::node::selected(f) => {
+                Some(t("onboarding:stepper.summary.localNode"))
+            }
             BackendMode::Custom => Some(match f.backend_name.text.trim() {
                 "" => t("onboarding:review.sync.customFallbackName"),
                 n => n.to_owned(),

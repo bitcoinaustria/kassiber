@@ -359,19 +359,18 @@
   },
   "frame": {
     "setup": "Setup",
-    "setupConnects": "Only finding, testing or starting a node connects during setup.",
+    "setupConnects": "Nothing goes online during setup unless you test or start a node.",
     "return": "Return to review",
     "later": "Set up later",
     "name": "Give your books a name.",
     "days": "Enter a whole number of days.",
-    "books": "You can change these settings later.",
     "choose": "Choose a connection or work offline.",
+    "chooseKept": "Choose how these books sync.",
     "endpoint": "Enter a valid server address.",
     "start": "Start Core or choose another connection.",
-    "optional": "Set up later keeps the Assistant visible. No AI hides it.",
+    "optional": "You can set up the assistant later. No AI hides it.",
     "provider": "Complete the provider details and review access.",
     "recovery": "Confirm you saved your passphrase.",
-    "review": "Check your choices before creating the books.",
     "serverName": "Enter a display name for this server.",
     "address": "Enter your server URL to continue.",
     "hostPort": "Enter the server host and port."
@@ -379,17 +378,19 @@
   "stepper": {
     "ariaLabel": "Setup progress",
     "stepFallback": "Step {{number}}",
+    "position": "Step {{current}} of {{total}}",
     "summary": {
       "offline": "Offline",
-      "publicBackends": "Built-in servers",
+      "publicBackends": "Public servers",
       "aiOff": "Off",
       "aiLocal": "Local · {{name}}",
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
       "plaintext": "Not encrypted",
       "aiLater": "Later",
-      "keptBackends": "This folder's servers",
-      "keptAssistant": "This folder's assistant"
+      "keptBackends": "Current servers",
+      "keptAssistant": "Current setup",
+      "localNode": "Bitcoin Core"
     }
   },
   "steps": {
@@ -463,20 +464,20 @@
   },
   "node": {
     "title": "Run a new node on this computer",
-    "description": "Get Bitcoin Core here. Initial sync can take days. You can keep working.",
+    "description": "Installs Bitcoin Core here. The first sync can take days; you can keep working.",
     "core": "Bitcoin Core  ·  Mainnet",
     "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
-    "installHelp": "Kassiber verifies Core from bitcoincore.org. Initial sync can take days and use hundreds of GB.",
-    "free": "Core data · {{gb}} GB free",
-    "lowArchive": "An archive needs at least 1 TB. Choose a larger drive or use pruning with about 50 GB. Older wallets may need a full download again.",
-    "lowPruned": "Allow 50 GB for a pruned node plus room for growth. Choose a larger drive.",
+    "installHelp": "Kassiber downloads Bitcoin Core from bitcoincore.org and checks it before starting it. The first sync takes days; you can keep working meanwhile.",
+    "free": "{{gb}} GB free on this drive",
+    "lowArchive": "A full archive needs at least 1 TB. Choose a larger drive or the space-saving option.",
+    "lowPruned": "This drive has too little space. Choose a folder on a larger drive.",
     "startAnyway": "Accept risk and start",
     "hide": "Hide controls",
-    "restartHelp": "The blockchain and watch-only wallets live in the Core data folder.",
+    "restartHelp": "Bitcoin Core is already installed. Its data stays in the folder below.",
     "prune": "Reduce disk usage by pruning old blocks",
-    "archiveHint": "Archive keeps all blocks for old wallets and future rescans. Recommended for many wallets. Allow at least 1 TB.",
-    "prunedHint": "Allow 50 GB total, including a 10 GiB target for blocks. Older wallets may need a full download again. Use the wallet’s real start date.",
-    "scope": "Only local apps can reach RPC. Watch-only data stays outside your book.",
+    "archiveHint": "Keeps every block. Best for many or old wallets.",
+    "prunedHint": "Keeps only recent blocks. Wallets older than that may need a full download again, so enter each wallet’s real start date.",
+    "scope": "Only apps on this computer can reach your node.",
     "manage": "Set up or manage a local node",
     "download": "Download, verify and start",
     "start": "Start Bitcoin Core",
@@ -513,16 +514,15 @@
     "controls": "Manage node",
     "pruned": "Bitcoin Core · Pruned",
     "archive": "Bitcoin Core · Full archive",
-    "peers": "Direct Bitcoin peers · Local wallet RPC",
+    "peers": "Connects directly to the Bitcoin network",
     "stopChange": "Stop to change connection",
     "refresh": "Retry status",
     "finishPending": "You can finish now and retry in Settings → Bitcoin.",
-    "reviewScope": "Watch-only data stays outside the database. Sync your wallets after validation.",
+    "reviewScope": "Sync your wallets once Core has caught up.",
     "keptDefault": "This folder keeps its default server. Use Add wallet on the node to select Core.",
     "unknown": "Core status unavailable. The node may still be running.",
     "checkStatus": "Retry the status check or stop Core from the node controls.",
     "import": "Import files",
-    "usePruning": "Use pruning",
     "override": "Review pruning requirements",
     "checkLater": "You can finish now and check Core in Settings → Bitcoin.",
     "diskRisk": "Starting now could fill this drive and interrupt validation. Free space first or choose another node.",
@@ -536,14 +536,14 @@
     "finishImport": "Finish setup to import files while Core validates the chain.",
     "rpcOptions": "Show all connection settings",
     "archiveRequirements": "Review archive requirements",
-    "torOnly": "Use Tor only for Bitcoin Core",
-    "torHint": "Requires Tor on 127.0.0.1:9050. The download uses Tor and Core connects only to onion peers. No direct fallback.",
-    "directHint": "Direct for this session. The download server and Bitcoin peers can see your IP address.",
-    "torPeers": "Onion peers via Tor · Local wallet RPC",
+    "torOnly": "Connect through Tor",
+    "torHint": "Uses your Tor on 127.0.0.1:9050; Core never connects without it.",
+    "directHint": "The download server and the Bitcoin network see your IP address.",
+    "torPeers": "Connects to the Bitcoin network over Tor",
     "checkTor": "Checking the local Tor proxy…",
     "torUnavailable": "Your Tor service didn’t respond on 127.0.0.1:9050. Start it or let Kassiber set up Tor.",
     "data": "Bitcoin Core data",
-    "pick": "Choose folder…",
+    "pick": "Change folder…",
     "pickTitle": "Choose where to create “Kassiber Bitcoin Core”",
     "defaultFolder": "Use default",
     "folderError": "Choose a writable local folder without an existing “Kassiber Bitcoin Core” subfolder, or use the default.",
@@ -551,10 +551,10 @@
     "driveMissing": "Bitcoin Core data drive unavailable",
     "driveResume": "Your saved history is available. To sync, reconnect the original drive at the same location and check it before starting Core.",
     "checkDrive": "Check drive",
-    "torSetup": "Kassiber downloads Tor directly from the Tor Project, which sees your IP. Tor can retry via a bridge. Core downloads over Tor and uses only onion peers.",
-    "torReady": "Tor tries a bridge if relays don’t respond. Core connects only to onion peers. No direct fallback.",
-    "torAutomatic": "Use built-in setup",
-    "torExisting": "Use my Tor",
+    "torSetup": "Hides your IP address from the Bitcoin network; Core never connects without Tor. Kassiber first downloads Tor from the Tor Project, which sees your IP address.",
+    "torReady": "Hides your IP address from the Bitcoin network; Core never connects without Tor.",
+    "torAutomatic": "Let Kassiber set up Tor",
+    "torExisting": "Use my own Tor",
     "installBoth": "Install Tor and Bitcoin Core",
     "installTor": "Install Tor and start Core",
     "torDownload": "Downloading Tor · {{percent}}%",
@@ -582,27 +582,32 @@
     "shortArchive": "Full archive",
     "shortPruned": "Pruned",
     "reconnect": "Reconnect the original drive first.",
-    "missing": "Core is missing. Install it again to resume syncing."
+    "missing": "Core is missing. Install it again to resume syncing.",
+    "modeHeading": "Disk space",
+    "modePruned": "Space-saving · about 50 GB",
+    "modeArchive": "Full archive · 1 TB or more",
+    "privacyHeading": "Privacy",
+    "more": "More options"
   },
   "connections": {
     "default": {
-      "title": "Built-in Bitcoin servers",
-      "tradeoff": "The operator sees which addresses you look up.",
+      "title": "Public servers",
+      "tradeoff": "Quickest start. The server operator can see which addresses you check.",
       "liquidLabel": "Also add Liquid servers",
       "liquidDescription": "Only needed for Liquid (L-BTC) wallets.",
-      "serverLabel": "Bitcoin server",
-      "pairOption": "Bitcoin Austria · Explorer API and Electrum / Fulcrum"
+      "serverLabel": "Server",
+      "pairOption": "Bitcoin Austria"
     },
     "custom": {
-      "title": "Connect my existing node",
-      "description": "Connect Bitcoin Core or your own server. For many wallets, choose Electrum, Fulcrum or Esplora.",
+      "title": "Use my own node or server",
+      "description": "Bitcoin Core or your own Electrum server. Only that server sees your addresses.",
       "tradeoff": "Only that server sees your addresses."
     },
     "skip": {
       "title": "Offline",
       "description": "No sync, AI or update checks. Imports and reports still work.",
       "titleExisting": "No update checks",
-      "descriptionExisting": "Update checks stay off. This folder's servers and AI providers stay as they are."
+      "descriptionExisting": "Servers and AI stay as they are."
     },
     "protocolLabel": "Server protocol",
     "displayName": "Display name",
@@ -651,19 +656,19 @@
       "description": "Hides the Assistant and chat."
     },
     "offlineNote": "AI is off while offline.",
-    "existingFolder": "This data folder already holds books. Its AI providers and default stay as they are; change them in Settings."
+    "existingFolder": "This folder already has books. Their AI setup stays as it is; change it in Settings."
   },
   "essentials": {
     "title": "Set up your books",
-    "booksName": "Books name",
+    "booksName": "Name",
     "booksNamePlaceholder": "My Books",
-    "booksNameDescription": "Shown in the app header. Your first book is called “{{profile}}”.",
-    "taxHeading": "Tax defaults",
-    "taxJurisdiction": "Tax jurisdiction",
+    "booksNameDescription": "Holds your first book, “{{profile}}”. You can add more books later.",
+    "taxHeading": "Taxes",
+    "taxJurisdiction": "Country",
     "jurisdictionAustria": "Austria",
     "jurisdictionGeneric": "Other / generic",
-    "fiatCurrency": "Fiat currency",
-    "fiatSample": "Sample: {{sample}}",
+    "fiatCurrency": "Currency",
+    "fiatSample": "Shown as {{sample}}",
     "accountingMethod": "Accounting method",
     "lotSelection": "Lot selection",
     "longTermDays": "Long-term holding days",
@@ -676,23 +681,22 @@
   },
   "security": {
     "title": "Protect your books",
-    "lead": "Keep your passphrase safe. Kassiber cannot recover it.",
     "encrypt": {
       "title": "Encrypted",
-      "description": "Protect the database with a passphrase."
+      "description": "Locked with a passphrase."
     },
     "plaintext": {
       "title": "Unencrypted",
-      "description": "Anyone with disk access can read it. For testing only."
+      "description": "Anyone with access to this computer can read it. For testing only."
     },
     "passphrase": "Passphrase",
     "passphrasePlaceholder": "At least 12 characters",
     "confirmPassphrase": "Confirm passphrase",
     "confirmPassphrasePlaceholder": "Repeat passphrase",
     "hint": {
-      "required": "Enter a database passphrase.",
+      "required": "Enter a passphrase.",
       "tooShort": "Use at least {{min}} characters.",
-      "confirmRequired": "Confirm the database passphrase.",
+      "confirmRequired": "Repeat the passphrase.",
       "mismatch": "Passphrases do not match."
     },
     "strength": {
@@ -702,12 +706,12 @@
     "recoveryAck": "I have stored this passphrase somewhere safe, such as a password manager.",
     "recoveryAckDescription": "Kassiber cannot reset it. Without it, these books cannot be opened.",
     "touchId": "Unlock with Touch ID",
-    "touchIdDescription": "Saves your passphrase in the macOS Keychain, readable only after Touch ID. The CLI is set up separately.",
-    "existingCredentials": "Existing backend credentials",
-    "migrateCredentials": "Move existing CLI credentials into the encrypted database",
-    "migrateCredentialsDescription": "Rewrites backends.env and keeps an unencrypted recovery copy.",
-    "plaintextAck": "I understand plaintext mode is not for real wallet data.",
-    "plaintextAckDescription": "Balances, addresses and labels are readable from disk.",
+    "touchIdDescription": "Your Mac keeps the passphrase and unlocks the books with Touch ID.",
+    "existingCredentials": "Saved server passwords",
+    "migrateCredentials": "Move saved server passwords into the encrypted books",
+    "migrateCredentialsDescription": "Kassiber keeps an unencrypted backup of the old password file.",
+    "plaintextAck": "I understand this is not for real wallet data.",
+    "plaintextAckDescription": "Anyone with access to this computer can read balances, addresses and labels.",
     "existing": {
       "encrypted": "The books in this data folder are already encrypted. The new books are stored with them, under the same passphrase.",
       "plaintext": "This data folder already holds unencrypted books. The new books are stored with them, unencrypted.",
@@ -715,11 +719,11 @@
     }
   },
   "sync": {
-    "title": "Choose sync connections",
+    "title": "How Kassiber checks your wallets",
     "updateChecksHeading": "App updates",
-    "updateChecks": "Check GitHub for updates",
-    "updateChecksDescription": "At launch and daily, api.github.com sees your IP address and app version.",
-    "existingFolder": "This data folder already holds books. Its servers stay as they are; a custom server you set up here is added for all of its books."
+    "updateChecks": "Check for updates",
+    "updateChecksDescription": "Asks GitHub at launch and once a day. GitHub sees your IP address.",
+    "existingFolder": "This folder already has books. Their servers stay as they are; a server you add here is added for all of them."
   },
   "aiStep": {
     "title": "Set up the assistant"
@@ -732,12 +736,12 @@
     "createLocalBooks": "Create local books",
     "area": {
       "books": "Books",
-      "tax": "Tax",
+      "tax": "Taxes",
       "sync": "Sync",
       "ai": "AI",
       "updates": "Updates",
-      "storage": "Storage",
-      "secrets": "Credentials",
+      "storage": "Security",
+      "secrets": "Passwords",
       "others": "Everything else"
     },
     "books": {
@@ -749,49 +753,41 @@
       "noteGeneric": "{{days}} long-term holding days."
     },
     "sync": {
-      "valueManual": "Offline — no sync backends",
-      "valueDefault": "Built-in Bitcoin servers",
-      "valueCustom": "{{name}} ({{detail}})",
-      "customFallbackName": "Custom backend",
-      "noteDefaultLoading": "Backend addresses are loading from Kassiber.",
-      "noteCustomProxy": "Routed through its proxy.",
-      "valueKept": "This folder's servers, unchanged",
-      "noteAdded": "Added beside this folder's servers."
+      "valueManual": "Offline",
+      "valueDefault": "Public servers · {{server}}",
+      "customFallbackName": "Your server",
+      "noteDefaultLoading": "Loading the server list…",
+      "noteCustomProxy": "Routed through your proxy.",
+      "valueKept": "Current servers, unchanged",
+      "noteAdded": "Added to the current servers.",
+      "noteDefault": "The server operator can see which addresses you check.",
+      "noteLiquid": "Liquid servers are added too."
     },
     "ai": {
-      "valueDisabled": "Disabled",
+      "valueDisabled": "Off",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Receives the book context you approve.",
-      "valueLater": "Set up later in the assistant",
-      "valueKept": "This folder's AI providers, unchanged"
+      "noteRemote": "Gets the book details you approve.",
+      "valueLater": "Later",
+      "valueKept": "Current setup, unchanged"
     },
     "updates": {
-      "valueEnabled": "GitHub checks allowed",
-      "valueDisabled": "GitHub checks disabled",
+      "valueEnabled": "On",
+      "valueDisabled": "Off",
       "noteEnabled": "GitHub sees your IP address, Kassiber version and the time."
     },
     "storage": {
-      "valueEncrypted": "Encrypted database",
-      "valuePlaintext": "Unencrypted database",
-      "noteEncrypted": "Passphrase required. Touch ID {{touchId}}. A lost passphrase cannot be recovered.",
-      "touchIdEnabled": "enabled",
-      "touchIdNotEnabled": "not enabled",
-      "notePlaintext": "Readable by anyone with disk access.",
-      "passphrase": "Keep your passphrase safe. Kassiber cannot recover it.",
-      "noteExisting": "Shared with the books already in this data folder."
+      "valueEncrypted": "Encrypted",
+      "valuePlaintext": "Not encrypted",
+      "noteEncrypted": "Touch ID {{touchId}}",
+      "touchIdEnabled": "on",
+      "touchIdNotEnabled": "off",
+      "notePlaintext": "Anyone with access to this computer can read it.",
+      "noteExisting": "Same as the books already in this folder."
     },
     "secrets": {
       "valueEncrypted": "Encrypted credential storage",
       "noteEncrypted": "Credentials from backends.env move into the encrypted database.",
-      "migrate": "Move CLI credentials into the database"
-    },
-    "group": {
-      "local": {
-        "title": "Books and storage"
-      },
-      "network": {
-        "title": "Connections and permissions"
-      }
+      "migrate": "Move saved server passwords into the encrypted books"
     },
     "others": {
       "value": "Live prices, exchange imports, BTCPay, Lightning"
@@ -809,7 +805,6 @@
       "assistant": "when you use the assistant",
       "updates": "at launch, then daily"
     },
-    "none": "No connections",
     "offOffline": "Off while offline",
     "offUntilSetUp": "Off until you set it up",
     "loadingServers": "Loading the server list…",

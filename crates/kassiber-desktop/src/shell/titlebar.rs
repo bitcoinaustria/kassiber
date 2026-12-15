@@ -669,16 +669,24 @@ fn privacy_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 }
 
 /// Locked: the title bar keeps only the Alpha chip, right-aligned.
-fn locked_bar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    // Empty while locked, but still the window's drag region: with drag-regions-only chrome
+fn locked_bar(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
+    // Only the alpha chip while locked, at the bar's right end as on Welcome and Setup (never by
+    // the lock's wordmark); still the window's drag region: with drag-regions-only chrome
     // (`main.rs`), a bar without `.window_drag()` cannot move the window.
-    let _ = (app, layer);
-    row()
+    let mut bar = row()
         .key("titlebar")
         .w_full()
         .h(40.0)
+        .center_y()
+        .justify_end()
+        // The chip ends where the Windows caption buttons start.
+        .pr(tk.r(0.75) + chrome.trailing)
         .fill(tk.chrome)
-        .window_drag()
+        .window_drag();
+    if app.prefs.alpha_visible {
+        bar = bar.child(alpha_chip(app, tk, layer));
+    }
+    bar
 }
 
 fn leading_pad(tk: &Tk) -> f32 {
@@ -748,7 +756,7 @@ pub fn view(
     layer: &mut Vec<El>,
 ) -> El {
     if app.locked {
-        return locked_bar(app, tk, layer);
+        return locked_bar(app, tk, chrome, layer);
     }
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).

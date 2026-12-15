@@ -22,7 +22,7 @@ use std::cell::Cell;
 use rune::{Color, Cx, El, Shape, Tx, canvas, row};
 
 use crate::app::App;
-pub(crate) use grid::{BASE_COLUMNS, ROWS};
+pub(crate) use grid::ROWS;
 
 pub(crate) fn columns(pro: bool) -> usize {
     if pro {
@@ -318,9 +318,9 @@ pub fn alpha_mark(cell: f32, color: Color) -> El {
         .a11y_hidden()
 }
 
-/// The wordmark at rest, at `cell` points per cell (Welcome's setup and open-books pages).
-pub fn wordmark(cell: f32, color: Color, folded: bool) -> El {
-    word_el(&grid::word(), cell, color, folded, false).key("sh-wordmark")
+/// The full wordmark at rest for onboarding and the unlock transition.
+pub fn wordmark(cell: f32, color: Color, pro: bool) -> El {
+    word_el(&grid::word(), cell, color, false, pro).key("sh-wordmark")
 }
 
 /// When the mark comes on screen, ask the poll for the next frame, which starts its play: a
