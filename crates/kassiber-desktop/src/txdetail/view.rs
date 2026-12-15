@@ -819,7 +819,7 @@ fn body(
         .unwrap_or(0.0);
     TAB_W.with(|c| c.set(w));
     let tab_body: El = match o.tab {
-        Tab::Details => super::tabs::details(app, tk, o, r, layer),
+        Tab::Details => super::tabs::details(app, tk, o, r, w),
         Tab::Classify => super::tabs::classify(app, tk, o, r, layer),
         Tab::Pricing => super::tabs::pricing(app, tk, o, r),
         Tab::Tax => super::tax::tax(app, tk, o, r, layer),

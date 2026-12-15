@@ -333,13 +333,7 @@ mod tests {
             app,
             |a: &App, _: &mut rune::Cx<App>| {
                 let o = a.detail.open.as_deref().unwrap();
-                crate::txdetail::tabs::details(
-                    a,
-                    &a.tk(),
-                    o,
-                    o.record.as_ref().unwrap(),
-                    &mut vec![],
-                )
+                crate::txdetail::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), 390.)
             },
         ))
         .headless_runtime(size, rune::Env::new(true, 1.));

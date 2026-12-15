@@ -18,9 +18,12 @@ use crate::theme::Tk;
 use crate::ui::ic;
 use crate::ui::popup::TriggerExt;
 
-/// `grid grid-cols-2 gap-x-4 gap-y-3`.
-fn grid2(tk: &Tk, cells: Vec<El>) -> El {
+/// Keep both columns aligned across rows. Stack the facts on narrow panels.
+fn grid2(tk: &Tk, width: f32, cells: Vec<El>) -> El {
     let mut g = col().w_full().gap(tk.r(0.75));
+    if width > 0. && width < tk.r(25.) {
+        return g.children(cells);
+    }
     let mut it = cells.into_iter();
     while let Some(a) = it.next() {
         let b = it.next();
@@ -28,10 +31,10 @@ fn grid2(tk: &Tk, cells: Vec<El>) -> El {
             .w_full()
             .gap(tk.r(1.0))
             .items_start()
-            .child(a.grow(1.0));
+            .child(a.w(0.).grow(1.0));
         r = match b {
-            Some(b) => r.child(b.grow(1.0)),
-            None => r.child(el().grow(1.0)),
+            Some(b) => r.child(b.w(0.).grow(1.0)),
+            None => r.child(el().w(0.).grow(1.0)),
         };
         g = g.child(r);
     }
@@ -40,22 +43,17 @@ fn grid2(tk: &Tk, cells: Vec<El>) -> El {
 
 // ---- Details (§4.1) ------------------------------------------------------------------------------
 
-pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
+pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
     let hide = app.prefs.hide_sensitive();
     let dirt = o.dirty();
     let id_full = opt_s(r, "explorerId")
         .or_else(|| opt_s(r, "externalId"))
         .unwrap_or_else(|| s(r, "id").to_owned());
     let copy_full = id_full.clone();
-    // Mono values are `font-mono text-xs`; the copy button sits in the label row (`Fact`).
-    let txid = super::widgets::sens(
-        tk,
-        draft::short_txid(&id_full),
-        tk.txs(500.0).mono(),
-        tk.fg,
-        hide,
-    )
-    .truncate();
+    // Keep identifiers on the same baseline as the text values beside them.
+    let identifier = tk.txs(500.0).mono().lh(tk.r(1.25));
+    let txid =
+        super::widgets::sens(tk, draft::short_txid(&id_full), identifier, tk.fg, hide).truncate();
     let copy_txid = copy_button(
         app,
         tk,
@@ -95,26 +93,40 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         type_label(&source_type)
     );
     let explorer: Option<El> = super::dialogs::explorer_target(app, r).map(|(label, _)| {
-        crate::ui::button::button_trailing(
-            tk,
-            "txd-details-explorer",
-            super::widgets::Variant::Link,
-            super::widgets::Size::Xs,
-            None,
-            &label,
-            &I::EXTERNAL_LINK,
-            true,
-        )
-        .role("link")
-        .label(tr(
-            "transactions:sourceRecord.openOn",
-            &[("txid", &draft::short_txid(&id_full)), ("explorer", &label)],
-        ))
-        .on_press(|a: &mut App| {
-            if let Some(o) = a.detail.open.as_mut() {
-                o.explorer_open = true;
-            }
-        })
+        let name = if hide {
+            label.clone()
+        } else {
+            tr(
+                "transactions:sourceRecord.openOn",
+                &[("txid", &draft::short_txid(&id_full)), ("explorer", &label)],
+            )
+        };
+        row()
+            .key("txd-details-explorer")
+            .min_w(0.)
+            .center_y()
+            .gap(tk.r(0.3))
+            .radius(tk.r(0.25))
+            .hover(tk.accent)
+            .focus_ring(2., 2., tk.ring)
+            .focusable(true)
+            .role("link")
+            .label(name)
+            .help(label.clone())
+            .child(
+                text(label)
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .min_w(0.)
+                    .shrink()
+                    .truncate_middle(),
+            )
+            .child(ic(&I::EXTERNAL_LINK, tk.r(0.8125), tk.muted_fg))
+            .on_press(|a: &mut App| {
+                if let Some(o) = a.detail.open.as_mut() {
+                    o.explorer_open = true;
+                }
+            })
     });
     let tags: El = if o.draft.tags.is_empty() {
         value(tk, t("transactions:details.tagsNone")).color(tk.muted_fg)
@@ -155,14 +167,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     } else {
         ext_value.clone()
     };
-    let ext = super::widgets::sens(
-        tk,
-        ext_text,
-        tk.txs(500.0).mono(),
-        tk.fg,
-        hide && !ext_differs,
-    )
-    .truncate_middle();
+    let ext = super::widgets::sens(tk, ext_text, identifier, tk.fg, hide).truncate_middle();
     let copy_ext =
         (!ext_differs).then(|| copy_button(app, tk, "txd-copy-ext", &ext_label, ext_value.clone()));
     let note: El = if o.draft.note.trim().is_empty() {
@@ -250,7 +255,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     let mut body = super::widgets::surface_inset(tk)
         .padding(tk.r(0.75))
         .gap(tk.r(0.75))
-        .child(grid2(tk, cells));
+        .child(grid2(tk, width, cells));
     if !o.draft.note.trim().is_empty() || dirt.note {
         body = body.child(fact(
             tk,
@@ -263,7 +268,6 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     body = body
         .key("txd-details-grid")
         .children(super::hex::view(app, tk, o));
-    let _ = layer;
     col()
         .w_full()
         .gap(tk.r(0.75))
