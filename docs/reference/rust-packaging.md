@@ -126,22 +126,48 @@ macOS build and its `otool -L` check refuses any non-system dylib.
 
 ### Reproducibility
 
-Two clean builds of the same commit at the same checkout and target paths, with
-the same `SOURCE_DATE_EPOCH`, produced byte-identical binaries
-(SHA-256 `09ee1b68…5ebe`, 125,047,552 bytes, both runs). Without
-`SOURCE_DATE_EPOCH` they differed only in OpenSSL's `built on:` string, which
-shifts `.rodata`. Builds from different paths still differ in two path strings
-`--remap-path-prefix` cannot reach:
+Release binaries are reproducible for a rebuild at the same paths: the same
+commit, toolchain (`rust-toolchain.toml`), lockfile and C compiler, built at
+the same checkout path with the same `SOURCE_DATE_EPOCH`, give byte-identical
+files. `scripts/build-rust-cli.sh` (CLI) and `scripts/build-desktop-release.sh`
+(Rune desktop) share the inputs that make this hold: `--remap-path-prefix`
+maps the checkout to `/kassiber` and Cargo's home to `/cargo`,
+`SOURCE_DATE_EPOCH` defaults to the commit time (vendored OpenSSL embeds a
+`built on:` stamp otherwise), and the binaries carry no debug info and,
+outside macOS, no symbols. The desktop's release profile keeps line tables
+for local runs; the script turns them off. Its fallback to a checkout-built
+CLI, the only runtime use of its build path, exists in agent-tooling builds
+only (`daemon::BUILD_CRATE_DIR`), and the Kraken seed path
+`crates/rates` reports is checkout-relative.
 
-- vendored OpenSSL's `ENGINESDIR`/`MODULESDIR` and `OPENSSLDIR` defaults point
-  into Cargo's `OUT_DIR`;
-- `crates/rates` names the Kraken source directory through
-  `env!("CARGO_MANIFEST_DIR")` in an error string.
+Checked on 2026-12-15 (Linux x86-64, glibc floor relaxed to the host's 2.44)
+with three clean trees, two at one path and one at a different path:
 
-CI always builds at the runner's fixed workspace path, so CI rebuilds of a tag
-are reproducible; a different machine must use the same paths. The archive
-packager uses GNU tar with sorted names, fixed owner and `--mtime` from
-`SOURCE_DATE_EPOCH`, and `gzip -n`.
+| Output | Same path | Different path |
+| --- | --- | --- |
+| `kassiber` CLI | identical | differs |
+| CLI `.tar.gz` (same `BUILD_INFO.json`) | identical | differs |
+| `kassiber-desktop` (80.5 MB, was 488 MB with line tables) | identical | differs |
+
+Two inputs still depend on the checkout path, and neither is reachable from
+Rust flags:
+
+- vendored OpenSSL's `ENGINESDIR`/`MODULESDIR` point into Cargo's `OUT_DIR`:
+  `openssl-src` sets `--prefix` to its build directory and offers no override;
+- the desktop is its own Cargo workspace and depends on `crates/extension-sdk`
+  outside it, and Cargo hashes such a path dependency's absolute path into its
+  crate metadata, which changes symbol names and code layout.
+
+CI always builds at the runner's fixed workspace path, so a rebuild of a tag
+on the same runner image should match; no CI job checks that yet. An independent rebuild must use that path
+and compiler until the release build runs in a pinned container (see the
+Distribution section of the TODO). The archive packager uses GNU tar with
+sorted names, fixed owner and `--mtime` from `SOURCE_DATE_EPOCH`, and
+`gzip -n`; the archive's `BUILD_INFO.json` records the CI run id, an input a
+rebuild copies from the published file like the commit time. The desktop
+deb, rpm, AppImage and Windows installers are not yet checked or made
+deterministic. Signed macOS and Windows artifacts are never byte-identical;
+compare their binaries with the signature removed.
 
 ### Verification on this machine
 
