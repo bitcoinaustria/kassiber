@@ -27,6 +27,10 @@ pub struct State {
     pub pruned: bool,
     pub(super) keep_running: bool,
     pub(super) sign_in: bool,
+    // "More options" was opened (setup only; nothing is saved).
+    pub(super) more: bool,
+    // The user picked space-saving or archive; until then the drive's free space picks.
+    chose_mode: bool,
     login_error: bool,
     // Direct networking is a one-start exception, never a saved preference.
     pub(super) direct: bool,
@@ -188,11 +192,15 @@ fn can_start(n: &State) -> bool {
         && !matches!(stage, "drive" | "unsupported")
 }
 
+/// Free space (GB) a full archive and a space-saving node need, as the setup copy says.
+const ARCHIVE_GB: u64 = 1000;
+const PRUNED_GB: u64 = 50;
+
 fn low_space(node: &State) -> bool {
     node.status["pruned"].is_null()
         && node.status["available_gb"]
             .as_u64()
-            .is_some_and(|gb| gb < if node.pruned { 50 } else { 1000 })
+            .is_some_and(|gb| gb < if node.pruned { PRUNED_GB } else { ARCHIVE_GB })
 }
 
 fn stop(app: &mut App) {
@@ -331,6 +339,11 @@ pub fn reply(app: &mut App, tag: &str, r: &Reply) {
     n.status = r.data.clone();
     if let Some(p) = r.data["pruned"].as_bool() {
         n.pruned = p;
+    } else if !n.chose_mode
+        && let Some(gb) = r.data["available_gb"].as_u64()
+    {
+        // Too small a drive for a full archive: space-saving is the starting choice.
+        n.pruned = gb < ARCHIVE_GB;
     }
     let stage = r.data["stage"].as_str().unwrap_or("");
     n.next = app.clock
@@ -375,7 +388,6 @@ fn action(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -
             "node-start"
                 | "node-check-drive"
                 | "node-credentials"
-                | "node-use-pruning"
                 | "node-add-wallet"
                 | "node-import"
                 | "node-wallets"
@@ -396,6 +408,12 @@ fn note(tk: &Tk, label: &str) -> El {
         .font(tk.tsm(400.0).lh(tk.r(1.3)))
         .color(f::ink(tk).ink2)
         .wrap()
+}
+
+/// A quiet text action: a choice's secondary option, or a disclosure.
+fn link(tk: &Tk, key: &str, label: &str, enabled: bool, press: fn(&mut App)) -> El {
+    let b = button(tk, key, Variant::Link, Size::Sm, None, &t(label), enabled);
+    if enabled { b.on_press(press) } else { b }
 }
 
 pub fn detect(app: &App, tk: &Tk) -> El {
@@ -726,6 +744,8 @@ pub(super) fn back_to_choices(a: &mut App) {
         ui.form.core_ref = None;
     }
     ui.node.setup = false;
+    ui.node.more = false;
+    ui.node.chose_mode = false;
     ui.node.clear_detection();
     ui.form.backend_mode = None;
     super::reset_test(a);
@@ -792,30 +812,36 @@ fn pick_folder(a: &mut App, tx: &mut Tx) {
 fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
     let enabled = n.request.is_none() && n.status.is_object();
     let custom = n.status["location_id"].is_string();
-    let label = if let Some(gb) = n.status["available_gb"].as_u64() {
-        tr("onboarding:node.free", &[("gb", &gb.to_string())])
-    } else {
-        t("onboarding:node.data")
+    // The folder, how much room its drive has, and quiet links to change it.
+    let i = f::ink(tk);
+    let mut info = col().min_w(0.).grow(1.).gap(tk.r(0.125));
+    info = match n.status["data_dir"].as_str() {
+        Some(path) => info.child(
+            text(path.to_owned())
+                .font(tk.tsm(400.0))
+                .color(i.ink)
+                .wrap_anywhere(),
+        ),
+        None => info.child(f::row_title(tk, &t("onboarding:node.data"))),
     };
-    let mut info = col()
-        .min_w(0.)
-        .grow(1.)
-        .gap(tk.r(0.15))
-        .child(f::row_title(tk, &label));
-    if let Some(path) = n.status["data_dir"].as_str() {
-        info = info.child(f::check_desc(tk, path).wrap_anywhere());
+    if let Some(gb) = n.status["available_gb"].as_u64() {
+        info = info.child(
+            text(tr("onboarding:node.free", &[("gb", &gb.to_string())]))
+                .font(tk.txs(400.0).lh(tk.r(1.125)))
+                .color(i.ink3),
+        );
     }
     let mut line = row()
         .key("node-data-line")
         .w_full()
-        .gap(tk.r(0.5))
+        .gap(tk.r(1.0))
         .center_y()
         .child(info);
     if editable {
         let pick = button(
             tk,
             "node-folder",
-            Variant::Outline,
+            Variant::Link,
             Size::Sm,
             None,
             &t("onboarding:node.pick"),
@@ -827,7 +853,7 @@ fn storage_row(n: &State, tk: &Tk, editable: bool) -> El {
             pick
         });
         if custom || n.folder_error {
-            line = line.child(action(
+            line = line.child(link(
                 tk,
                 "node-default",
                 "onboarding:node.defaultFolder",
@@ -982,25 +1008,31 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
         return body.child(controls);
     }
     let installed = n.status["installed"] == true;
-    let title = match n.status["version"].as_str() {
-        Some(version) => tr("onboarding:node.coreVersion", &[("version", version)]),
-        None => t("onboarding:node.core"),
+    // In Settings the panel is a card under its own heading; in setup it is the step itself,
+    // open like the others.
+    let mut card = if settings {
+        let title = match n.status["version"].as_str() {
+            Some(version) => tr("onboarding:node.coreVersion", &[("version", version)]),
+            None => t("onboarding:node.core"),
+        };
+        col()
+            .w_full()
+            .gap(tk.r(0.65))
+            .padding(tk.r(1.0))
+            .radius(tk.r(0.75))
+            .border(1., tk.border)
+            .fill(tk.card)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.5))
+                    .child(crate::ui::ic(&I::DATABASE, tk.r(1.1), tk.good.text))
+                    .child(f::row_title(tk, &title)),
+            )
+    } else {
+        col().w_full().gap(tk.r(1.0))
     };
-    let mut card = col()
-        .w_full()
-        .gap(tk.r(0.65))
-        .padding(tk.r(1.0))
-        .radius(tk.r(0.75))
-        .border(1., tk.border)
-        .fill(tk.card)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.5))
-                .child(crate::ui::ic(&I::DATABASE, tk.r(1.1), tk.good.text))
-                .child(f::row_title(tk, &title)),
-        );
     if stage == "unsupported" {
         return content.child(card.child(note(tk, &status(n)).key("node-unavailable")));
     }
@@ -1033,134 +1065,7 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             .key("node-help"),
         );
     }
-    if running {
-        let mode = t(if n.pruned {
-            "onboarding:node.shortPruned"
-        } else {
-            "onboarding:node.shortArchive"
-        });
-        card = card.child(note(tk, &format!("{} · {mode}", n.peers())).key("node-peers"));
-    } else {
-        let route = f::check_row(
-            tk,
-            "node-tor-only",
-            !n.direct,
-            &t("onboarding:node.torOnly"),
-            f::check_desc(
-                tk,
-                &t(if n.direct {
-                    "onboarding:node.directHint"
-                } else if n.existing_tor {
-                    "onboarding:node.torHint"
-                } else if n.status["tor_installed"] == true {
-                    "onboarding:node.torReady"
-                } else {
-                    "onboarding:node.torSetup"
-                }),
-            ),
-            |a| {
-                let n = &mut a.onboarding.node;
-                if n.request.is_none() {
-                    n.direct ^= true;
-                    n.sign_in = false;
-                    n.warned = false;
-                }
-            },
-        );
-        let mut network = row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
-            .child(col().min_w(0.).grow(1.).child(route));
-        if !n.direct {
-            network = network.child(action(
-                tk,
-                "node-tor-source",
-                if n.existing_tor {
-                    "onboarding:node.torAutomatic"
-                } else {
-                    "onboarding:node.torExisting"
-                },
-                enabled,
-                |a| {
-                    let node = &mut a.onboarding.node;
-                    node.existing_tor ^= true;
-                    node.sign_in = false;
-                    node.warned = false;
-                },
-            ));
-        }
-        card = card.child(network.key("node-route"));
-    }
-    if !running || n.status["location_id"].is_string() {
-        card = card.child(storage_row(n, tk, editable));
-    }
-    if editable {
-        if low_space(n) {
-            let message = t(if n.pruned {
-                "onboarding:node.lowPruned"
-            } else {
-                "onboarding:node.lowArchive"
-            });
-            card = card.child(note(tk, &message).color(tk.warn.text).key("node-space"));
-        }
-        if low_space(n) && !n.pruned && n.status["available_gb"].as_u64().is_some_and(|gb| gb >= 50)
-        {
-            card = card.child(row().key("node-prune-suggestion").child(action(
-                tk,
-                "node-use-pruning",
-                "onboarding:node.usePruning",
-                enabled,
-                |a| {
-                    a.onboarding.node.pruned = true;
-                    a.onboarding.node.warned = false;
-                },
-            )));
-        } else {
-            card = card.child(
-                f::check_row(
-                    tk,
-                    "node-prune",
-                    n.pruned,
-                    &t("onboarding:node.prune"),
-                    f::check_desc(
-                        tk,
-                        &t(if n.pruned {
-                            "onboarding:node.prunedHint"
-                        } else {
-                            "onboarding:node.archiveHint"
-                        }),
-                    ),
-                    |a| {
-                        if a.onboarding.node.request.is_none() {
-                            a.onboarding.node.pruned ^= true;
-                            a.onboarding.node.warned = false;
-                        }
-                    },
-                )
-                .key("node-pruning"),
-            );
-        }
-        if low_space(n) && n.warned {
-            card = card.child(
-                note(tk, &t("onboarding:node.diskRisk"))
-                    .color(tk.warn.text)
-                    .key("node-disk-risk"),
-            );
-        }
-    } else if !running {
-        card = card.child(
-            note(
-                tk,
-                &t(if n.pruned {
-                    "onboarding:node.prunedHint"
-                } else {
-                    "onboarding:node.archiveHint"
-                }),
-            )
-            .key("node-saved-mode"),
-        );
-    }
+    // Live state first: what Core is doing, then how far.
     let obsolete_error = (stage == "tor" && (n.direct || !n.existing_tor))
         || (!running && stage.starts_with("tor_") && (n.direct || n.existing_tor));
     if stage != "idle" && !obsolete_error {
@@ -1191,6 +1096,168 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                     .child(rune::el().grow(100. - pct as f32)),
             );
         }
+    }
+    if running {
+        let mode = t(if n.pruned {
+            "onboarding:node.shortPruned"
+        } else {
+            "onboarding:node.shortArchive"
+        });
+        card = card.child(note(tk, &format!("{} · {mode}", n.peers())).key("node-peers"));
+        if n.status["location_id"].is_string() {
+            card = card.child(storage_row(n, tk, editable));
+        }
+    } else {
+        // Disk space: how much Core keeps, then where.
+        let mut disk = col().w_full().gap(tk.r(0.75));
+        if editable {
+            disk = disk.child(
+                col()
+                    .key("node-pruning")
+                    .w_full()
+                    .gap(tk.r(0.5))
+                    .role("radiogroup")
+                    .label(t("onboarding:node.modeHeading"))
+                    .child(f::choice(
+                        tk,
+                        f::Choice {
+                            key: "node-prune",
+                            active: n.pruned,
+                            glyph: None,
+                            title: t("onboarding:node.modePruned"),
+                            description: t("onboarding:node.prunedHint"),
+                            detail: None,
+                            network: None,
+                            warning: false,
+                            on_press: |a| {
+                                let n = &mut a.onboarding.node;
+                                if n.request.is_none() {
+                                    n.pruned = true;
+                                    n.chose_mode = true;
+                                    n.warned = false;
+                                }
+                            },
+                        },
+                        vec![],
+                    ))
+                    .child(f::choice(
+                        tk,
+                        f::Choice {
+                            key: "node-archive",
+                            active: !n.pruned,
+                            glyph: None,
+                            title: t("onboarding:node.modeArchive"),
+                            description: t("onboarding:node.archiveHint"),
+                            detail: None,
+                            network: None,
+                            warning: false,
+                            on_press: |a| {
+                                let n = &mut a.onboarding.node;
+                                if n.request.is_none() {
+                                    n.pruned = false;
+                                    n.chose_mode = true;
+                                    n.warned = false;
+                                }
+                            },
+                        },
+                        vec![],
+                    )),
+            );
+        } else {
+            disk = disk.child(
+                note(
+                    tk,
+                    &t(if n.pruned {
+                        "onboarding:node.prunedHint"
+                    } else {
+                        "onboarding:node.archiveHint"
+                    }),
+                )
+                .key("node-saved-mode"),
+            );
+        }
+        disk = disk.child(storage_row(n, tk, editable));
+        if editable && low_space(n) {
+            let message = t(if n.pruned {
+                "onboarding:node.lowPruned"
+            } else {
+                "onboarding:node.lowArchive"
+            });
+            disk = disk.child(note(tk, &message).color(tk.warn.text).key("node-space"));
+            if n.warned {
+                disk = disk.child(
+                    note(tk, &t("onboarding:node.diskRisk"))
+                        .color(tk.warn.text)
+                        .key("node-disk-risk"),
+                );
+            }
+        }
+        card = card.child(f::open_section(tk, &t("onboarding:node.modeHeading"), disk));
+        // Privacy: Tor on by default; the source of Tor is a quiet link under it.
+        let i = f::ink(tk);
+        let mut desc = col().w_full().gap(tk.r(0.375)).child(
+            text(t(if n.direct {
+                "onboarding:node.directHint"
+            } else if n.existing_tor {
+                "onboarding:node.torHint"
+            } else if n.status["tor_installed"] == true {
+                "onboarding:node.torReady"
+            } else {
+                "onboarding:node.torSetup"
+            }))
+            .font(tk.txs(400.0).lh(tk.r(1.125)))
+            .color(i.ink3)
+            .wrap(),
+        );
+        if !n.direct {
+            desc = desc.child(row().child(link(
+                tk,
+                "node-tor-source",
+                if n.existing_tor {
+                    "onboarding:node.torAutomatic"
+                } else {
+                    "onboarding:node.torExisting"
+                },
+                enabled,
+                |a| {
+                    let node = &mut a.onboarding.node;
+                    node.existing_tor ^= true;
+                    node.sign_in = false;
+                    node.warned = false;
+                },
+            )));
+        }
+        let tor = crate::settings::controls::switch(
+            tk,
+            "node-tor-only",
+            !n.direct,
+            &t("onboarding:node.torOnly"),
+            enabled,
+            |a: &mut App, on: bool| {
+                let n = &mut a.onboarding.node;
+                if n.request.is_none() {
+                    n.direct = !on;
+                    n.sign_in = false;
+                    n.warned = false;
+                }
+            },
+        );
+        let route = f::srow(
+            tk,
+            f::row_title(tk, &t("onboarding:node.torOnly")),
+            Some(desc),
+            None,
+            Some(tor),
+            false,
+        )
+        .px(0.)
+        .py(0.)
+        .key("node-route");
+        card = card.child(f::open_section(
+            tk,
+            &t("onboarding:node.privacyHeading"),
+            route,
+        ));
     }
     if running && !matches!(stage, "checking_tor" | "stopping") {
         card = card.child(
@@ -1226,8 +1293,27 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
             .key("node-duration"),
         );
     }
-    card = card.child(options(n, tk, running));
-    card = card.child(f::note(tk, &I::SERVER, &t("onboarding:node.scope")).key("node-scope"));
+    // Before a start, how long Core runs is a detail: behind "More options" until asked for.
+    let open = running
+        || n.more
+        || n.keep_running
+        || n.sign_in
+        || n.login_error
+        || n.status["autostart"] == true;
+    if open {
+        card = card.child(options(n, tk, running));
+    } else {
+        card = card.child(row().child(link(
+            tk,
+            "node-more",
+            "onboarding:node.more",
+            enabled,
+            |a| a.onboarding.node.more = true,
+        )));
+    }
+    if settings {
+        card = card.child(f::note(tk, &I::SERVER, &t("onboarding:node.scope")).key("node-scope"));
+    }
     if let Some(error) = &n.error {
         card = card.child(note(tk, error));
     }
@@ -1345,6 +1431,8 @@ pub fn settings(app: &App, tk: &Tk, has_backend: bool) -> El {
             a.onboarding.node.direct = false;
             a.onboarding.node.keep_running = false;
             a.onboarding.node.sign_in = false;
+            a.onboarding.node.more = false;
+            a.onboarding.node.chose_mode = false;
             a.onboarding.node.error = None;
             a.onboarding.node.warned = false;
             refresh(a);
@@ -1431,6 +1519,49 @@ mod tests {
             ..Default::default()
         });
         assert!(has_bitcoin_wallet(&s));
+    }
+
+    #[test]
+    fn a_small_drive_starts_space_saving_until_the_user_picks() {
+        let mut a = quiet_app();
+        onboarding::enter_welcome_with(&mut a, false);
+        a.onboarding.step = 1;
+        a.onboarding.node.setup = true;
+        let status = |a: &mut App, gb: u64| {
+            let (id, ticket) = inject_ticket(a, "ui.node.status", TAG);
+            a.onboarding.node.request = Some(ticket);
+            answer(
+                a,
+                &id,
+                "ui.node.status",
+                json!({"stage":"idle","available_gb":gb}),
+            );
+            a.pump();
+        };
+        status(&mut a, 300);
+        assert!(a.onboarding.node.pruned);
+        // Another folder with room for an archive: the drive still picks.
+        status(&mut a, 2000);
+        assert!(!a.onboarding.node.pruned);
+        status(&mut a, 300);
+        assert!(a.onboarding.node.pruned);
+        // Once the user picks, free space no longer overrides it.
+        a.onboarding.node.pruned = false;
+        a.onboarding.node.chose_mode = true;
+        status(&mut a, 300);
+        assert!(!a.onboarding.node.pruned);
+        // A saved node keeps its own mode whatever the drive.
+        status(&mut a, 2000);
+        let (id, ticket) = inject_ticket(&mut a, "ui.node.status", TAG);
+        a.onboarding.node.request = Some(ticket);
+        answer(
+            &mut a,
+            &id,
+            "ui.node.status",
+            json!({"stage":"idle","available_gb":2000,"pruned":true}),
+        );
+        a.pump();
+        assert!(a.onboarding.node.pruned);
     }
 
     #[test]

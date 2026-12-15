@@ -263,12 +263,21 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.onboarding.node.setup = true;
         super::node::prime(a);
     }),
+    // Too small even for space-saving, which the drive preselected; the start was asked for.
     ("onboarding-node-disk-risk", |a| {
         setup_at(a, 1);
         a.onboarding.node.setup = true;
         a.onboarding.node.status =
-            json!({"stage":"idle","login_available":true,"installed":false,"available_gb":67});
+            json!({"stage":"idle","login_available":true,"installed":false,"available_gb":30});
+        a.onboarding.node.pruned = true;
         a.onboarding.node.warned = true;
+    }),
+    // A drive with room for space-saving but not an archive: space-saving is preselected.
+    ("onboarding-node-small-drive", |a| {
+        setup_at(a, 1);
+        a.onboarding.node.setup = true;
+        a.onboarding.node.status = json!({"stage":"idle","login_available":true,"installed":false,"available_gb":320,"data_dir":"/home/alex/.local/share/kassiber/bitcoin-core/main"});
+        a.onboarding.node.pruned = true;
     }),
     ("onboarding-node-archive", |a| {
         setup_at(a, 1);
@@ -567,7 +576,7 @@ fn click(rt: &mut rune::Runtime<App>, key: &str) {
 #[cfg(all(test, feature = "tooling"))]
 #[test]
 fn managed_node_tor_checkbox_is_independent_of_pruning() {
-    let mut rt = setup_runtime((900., 640.));
+    let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.step = 1;
     let node = &mut rt.state.onboarding.node;
     node.setup = true;
@@ -584,6 +593,9 @@ fn managed_node_tor_checkbox_is_independent_of_pruning() {
     click(&mut rt, "node-tor-only");
     assert!(!rt.state.onboarding.node.direct);
     assert!(rt.state.onboarding.node.pruned);
+    click(&mut rt, "node-archive");
+    assert!(!rt.state.onboarding.node.pruned);
+    assert!(!rt.state.onboarding.node.direct);
     click(&mut rt, "onb-back");
     assert!(!rt.state.onboarding.node.setup);
     assert_eq!(rt.state.onboarding.step, 1);
@@ -843,7 +855,7 @@ fn randomized_setup_controls_and_interruptions() {
             }
         }
         if matches!(stage, "drive" | "unsupported")
-            && ["node-start", "node-risk", "node-prune", "node-use-pruning"]
+            && ["node-start", "node-risk", "node-prune", "node-archive"]
                 .iter()
                 .any(|key| visible(key))
         {
@@ -855,10 +867,11 @@ fn randomized_setup_controls_and_interruptions() {
                     "node-tor-only",
                     "node-tor-source",
                     "node-prune",
-                    "node-use-pruning",
+                    "node-archive",
+                    "node-more",
                     "node-keep",
                     "node-login",
-                ][pick(6)];
+                ][pick(7)];
                 if !rt
                     .find(key)
                     .is_some_and(|(_, y)| y > 0. && y < size.1 - 100.)
@@ -894,7 +907,10 @@ fn randomized_setup_controls_and_interruptions() {
                     }
                     "node-keep" => expected.3 ^= true,
                     "node-login" => expected.4 ^= true,
-                    _ => expected.2 ^= true,
+                    // Radios set, the disclosure only opens.
+                    "node-prune" => expected.2 = true,
+                    "node-archive" => expected.2 = false,
+                    _ => (),
                 }
                 if after != expected {
                     issues.insert(format!("{stage}: {key} did not toggle independently"));
@@ -923,6 +939,9 @@ fn login_and_current_session_are_independent_and_back_does_not_stop_a_background
     ui.step = 1;
     ui.node.setup = true;
     ui.node.status = json!({"stage":"idle","login_available":true,"available_gb":1500});
+    // How long Core runs sits behind "More options" before a start.
+    assert!(rt.find("node-keep").is_none());
+    click(&mut rt, "node-more");
     click(&mut rt, "node-keep");
     assert!(rt.state.onboarding.node.keep_running && !rt.state.onboarding.node.sign_in);
     click(&mut rt, "node-login");
@@ -944,7 +963,7 @@ fn login_and_current_session_are_independent_and_back_does_not_stop_a_background
 #[cfg(all(test, feature = "tooling"))]
 #[test]
 fn reviewing_low_storage_is_local_and_changes_invalidate_the_warning() {
-    let mut rt = setup_runtime((900., 640.));
+    let mut rt = setup_runtime((1280., 1000.));
     let ui = &mut rt.state.onboarding;
     ui.step = 1;
     ui.node.setup = true;
