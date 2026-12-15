@@ -43,7 +43,7 @@ pub(in crate::draft) fn preflight(
         .as_u64()
         .and_then(|v| u32::try_from(v).ok());
     let skip = match source["method"].as_str() {
-        Some("rbf")
+        Some("rbf" | "cancel")
             if inputs.len()
                 == parent.input.len() + usize::from(source.get("additional").is_some())
                 && inputs

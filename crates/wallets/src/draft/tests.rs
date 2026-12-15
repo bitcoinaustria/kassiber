@@ -424,6 +424,27 @@ fn hardware_roundtrip_rejects_tampering_and_only_submits_on_explicit_confirmatio
         )
         .unwrap();
         let online = Gate::new(|| Offline::Online, Ledger::default());
+        if !multi {
+            let mut future = proposal.clone();
+            future.as_object_mut().unwrap().remove("review_id");
+            future["lock_height"] = json!(234);
+            let (_, unsigned) = super::payment_tests::export(&conn, &mut future);
+            let approved = external(&unsigned, keys[0].0);
+            let r = signatures::inspect(
+                &conn,
+                &config,
+                &json!({"proposal":future,"previous":approved.serialize()}),
+            )
+            .unwrap();
+            let send = json!({"proposal":future,"previous":r["psbt"],"confirmation":r["confirmation"],"txid":r["txid"],"confirm":"SEND"});
+            assert_eq!(
+                signatures::broadcast(&conn, &config, &send, &online)
+                    .unwrap_err()
+                    .code,
+                "draft_stale"
+            );
+            assert!(server.requests().is_empty());
+        }
         let signed = external(&p, keys[0].0);
         let mut args = json!({"proposal":proposal});
         if multi {

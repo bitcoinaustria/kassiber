@@ -272,14 +272,20 @@ fn draft_is_pro_desktop_only() {
     for kind in [
         "ui.wallets.configuration",
         "ui.wallets.inspection",
+        "ui.wallets.watch",
         "ui.wallets.draft",
         "ui.wallets.policy",
         "ui.wallets.signatures",
         "ui.wallets.signers",
         "ui.wallets.broadcast",
+        "ui.wallets.peer",
+        "ui.books.exchange",
+        "ui.onboarding.receive",
     ] {
-        let enabled = matches!(kind, "ui.wallets.inspection" | "ui.wallets.configuration")
-            || cfg!(feature = "pro");
+        let enabled = matches!(
+            kind,
+            "ui.wallets.inspection" | "ui.wallets.configuration" | "ui.wallets.watch"
+        ) || cfg!(feature = "pro");
         assert_eq!(supported().contains(kind), enabled);
         assert_eq!(desktop_allowlist().contains(kind), enabled);
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));

@@ -614,7 +614,7 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
                     })
                 })
                 .transpose()?;
-            append_fields(conn, scope, &tx, &changes, &source, reason)
+            append_fields(conn, scope, &tx, &changes, &source, reason, false)
         })?)
     } else {
         Value::Null

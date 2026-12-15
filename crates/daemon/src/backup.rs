@@ -51,6 +51,12 @@ impl Host for Daemon {
             .expect("unlocked backup")
             .backup_fingerprint(self.project_id.as_deref())
     }
+    fn lineage(&self) -> Result<kassiber_backup::desktop::Lineage, AppError> {
+        self.book
+            .as_ref()
+            .expect("unlocked backup")
+            .backup_lineage()
+    }
     fn summary(&self) -> Result<Value, AppError> {
         self.book
             .as_ref()

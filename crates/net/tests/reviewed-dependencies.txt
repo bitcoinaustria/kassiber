@@ -15,7 +15,7 @@ kassiber-credentials
 kassiber-custody timing
 kassiber-daemon test-kinds pro
 kassiber-envelope
-kassiber-net test-observer test-support
+kassiber-net test-observer test-support peer
 kassiber-ownership
 kassiber-paths
 kassiber-pdf
@@ -50,6 +50,8 @@ serde derive
 serde_json arbitrary_precision float_roundtrip raw_value
 serde_yaml
 sha2
+# Book history signatures only. No transport features.
+ed25519-dalek std zeroize
 # In-process OpenSSH release-signature verification (Ed25519 via
 # ed25519-dalek); no I/O, no transport. `signature` is ssh-key's own trait crate.
 ssh-key std ed25519
@@ -62,7 +64,7 @@ tauri-plugin-notification
 tauri-plugin-single-instance deep-link
 tauri-plugin-window-state
 tempfile
-tokio io-util process time rt
+tokio io-util process time rt sync macros
 typst
 typst-layout
 typst-pdf
@@ -73,6 +75,8 @@ zeroize
 # kassiber-net-only transport/parser dependencies; the crate owns the connector.
 httparse
 idna_adapter compiled_data
+iroh tls-aws-lc-rs
+netdev
 rustls std ring tls12
 url
 webpki-roots

@@ -736,7 +736,7 @@ fn mixed_origins_never_imply_a_common_index_and_regtest_never_crosses_instances(
 }
 
 #[test]
-fn scoped_roster_supports_key_only_taproot_nested_segwit_and_legacy_without_payment_authority() {
+fn scoped_roster_only_exposes_key_path_taproot_for_inspection_among_these_accounts() {
     let b = Book::seed();
     for (purpose, pattern) in [(86, "tr(KEY)"), (49, "sh(wpkh(KEY))"), (44, "pkh(KEY)")] {
         let id = format!("type{purpose}");
@@ -757,7 +757,15 @@ fn scoped_roster_supports_key_only_taproot_nested_segwit_and_legacy_without_paym
         assert_eq!(o["accounts"][0]["index"], 4);
         assert_eq!(o["accounts"][0]["path"], format!("m/{purpose}'/1'/4'"));
         assert!(o["next_index"].is_null());
-        assert!(signers::inspection(&b.conn, &json!({"action":"summary","wallet":id})).is_err());
+        let info = signers::inspection(&b.conn, &json!({"action":"summary","wallet":id}));
+        if purpose == 86 {
+            assert_eq!(
+                info.unwrap(),
+                json!({"wallet":id,"required":1,"total":1,"taproot":true})
+            );
+        } else {
+            assert!(info.is_err());
+        }
     }
     b.call(b.save("w", json!(["w", "type86", "type49", "type44"])))
         .unwrap();

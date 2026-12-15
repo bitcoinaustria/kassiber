@@ -1672,3 +1672,119 @@ fn price_reverts_bound_restored_values_and_implied_valuations() {
     }
     assert_eq!(count(&book, "transaction_edit_events"), 2);
 }
+
+#[test]
+fn signed_book_history_tracks_edits_and_safe_undo_across_copies() {
+    use kassiber_store::revisions::{lineage, page, register};
+    let (_a, alice) = book();
+    let conn = alice.connection();
+    note(&alice, Some("before"));
+    assert!(page(conn, "p", i64::MAX).unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    register(conn, "p", "Alice Mac").unwrap();
+    note(&alice, Some("first"));
+    let first = page(conn, "p", i64::MAX).unwrap();
+    assert_eq!(first["items"][0]["seq"], 2);
+    assert_eq!(first["items"][0]["alias"], "Alice Mac");
+    let undo = |id: &str| Command::Revert {
+        transaction: "tx".into(),
+        event: id.to_owned(),
+        field: Some("note".into()),
+        source: "gui".into(),
+        reason: None,
+    };
+    let b = tempfile::tempdir().unwrap();
+    let file = b.path().join("copy.sqlite3");
+    conn.backup("main", &file, None).unwrap();
+    let bob = kassiber_store::rusqlite::Connection::open(file).unwrap();
+    assert!(page(&bob, "p", i64::MAX).unwrap()["local"].is_null());
+    let remote = Command::Note {
+        transaction: "tx".into(),
+        note: Some("remote".into()),
+        reason: None,
+    };
+    execute(&bob, &scope(), &remote).unwrap();
+    let anonymous = page(&bob, "p", i64::MAX).unwrap();
+    assert!(anonymous["items"][0]["key"].is_null());
+    register(&bob, "p", "Bob Thinkpad").unwrap();
+    execute(
+        &bob,
+        &scope(),
+        &undo(anonymous["items"][0]["event"].as_str().unwrap()),
+    )
+    .unwrap();
+    let changed = page(&bob, "p", i64::MAX).unwrap();
+    assert_eq!(changed["items"][0]["kind"], "revert");
+    assert_eq!(changed["items"][0]["alias"], "Bob Thinkpad");
+    assert_ne!(first["items"][0]["key"], changed["items"][0]["key"]);
+    note(&alice, Some("local"));
+    let err = execute(
+        conn,
+        &scope(),
+        &undo(first["items"][0]["event"].as_str().unwrap()),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "stale_context");
+    let diff = lineage(conn).unwrap().compare(&lineage(&bob).unwrap());
+    assert_eq!((diff[0].common, diff[0].local, diff[0].incoming), (2, 1, 3));
+
+    conn.execute(
+        "UPDATE book_revisions SET alias='Bob Thinkpad' WHERE seq=2",
+        [],
+    )
+    .unwrap();
+    assert!(lineage(conn).is_err());
+    assert!(page(conn, "p", i64::MAX).is_err());
+    bob.execute(
+        "UPDATE transaction_edit_fields SET after_value='null' WHERE event_id=?",
+        [first["items"][0]["event"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert!(lineage(&bob).is_err());
+    let latest = changed["items"][0]["event"].as_str().unwrap();
+    bob.execute(
+        "UPDATE transaction_edit_fields SET before_value='null' WHERE event_id=?",
+        [latest],
+    )
+    .unwrap();
+    assert!(execute(&bob, &scope(), &undo(latest)).is_err());
+}
+
+#[test]
+fn revisions_are_atomic_paged_and_scoped_to_the_enrolled_book() {
+    use kassiber_store::revisions::{lineage, page, register};
+    let (_tmp, b) = book();
+    let c = b.connection();
+    register(c, "p", "Max Server").unwrap();
+    c.execute_batch(
+        "INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('other','w','Other','2025')",
+    )
+    .unwrap();
+    assert!(page(c, "other", i64::MAX).unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    for i in 1..=26 {
+        note(&b, Some(&i.to_string()));
+    }
+    let newest = page(c, "p", i64::MAX).unwrap();
+    assert_eq!(newest["items"].as_array().unwrap().len(), 25);
+    let tail = page(c, "p", newest["next"].as_i64().unwrap()).unwrap();
+    assert_eq!(tail["items"][0]["seq"], 2);
+    assert_eq!(tail["items"][1]["seq"], 1);
+    assert!(tail["next"].is_null());
+    c.execute_batch("CREATE TRIGGER reject_revision BEFORE INSERT ON book_revisions BEGIN SELECT RAISE(ABORT,'abort'); END").unwrap();
+    let failed = Command::Note {
+        transaction: "tx".into(),
+        note: Some("failed".into()),
+        reason: None,
+    };
+    assert!(execute(c, &scope(), &failed).is_err());
+    assert_eq!(count(&b, "transaction_edit_events"), 26);
+    assert_eq!(count(&b, "book_revisions"), 27);
+    c.execute("DELETE FROM book_revisions WHERE seq=2", [])
+        .unwrap();
+    assert!(lineage(c).is_err());
+}

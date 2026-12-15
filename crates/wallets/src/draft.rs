@@ -23,7 +23,13 @@ pub mod accounts;
 #[cfg(feature = "pro")]
 mod bump;
 #[cfg(feature = "pro")]
+mod external;
+#[cfg(feature = "pro")]
+mod organize;
+#[cfg(feature = "pro")]
 mod payment;
+#[cfg(feature = "pro")]
+pub mod peer;
 #[cfg(feature = "pro")]
 mod price;
 #[cfg(feature = "pro")]
@@ -31,6 +37,7 @@ mod queue;
 pub mod setup;
 pub mod signatures;
 pub mod signers;
+pub mod watch;
 type Result<T> = std::result::Result<T, AppError>;
 fn invalid() -> AppError {
     AppError::new("draft_invalid", "Check the network, recipients, selected inputs and fee. Use a rate of 1 to 100 sat/vB or a fixed fee in sats.")
@@ -55,6 +62,7 @@ pub(crate) fn policy(descriptor: &str, branch: u32) -> Result<(usize, Vec<Descri
     let descriptor =
         Descriptor::<DescriptorPublicKey>::from_str(descriptor).map_err(|_| unsupported())?;
     let (threshold, keys) = match descriptor {
+        Descriptor::Tr(t) if t.tap_tree().is_none() => (1, vec![t.internal_key().clone()]),
         Descriptor::Wpkh(w) => (1, vec![w.as_inner().clone()]),
         Descriptor::Wsh(w) => match w.as_inner() {
             WshInner::SortedMulti(m) if m.n() >= 2 => (m.k(), m.pks().to_vec()),
@@ -184,6 +192,7 @@ fn restore(state: &str, network_id: &str, config: &Value) -> Result<Wallet> {
     let change = internal.selected_descriptor();
     if plan.chain != "bitcoin"
         || plan.network != network_id
+        || receive.starts_with("tr(") != change.starts_with("tr(")
         || policy(&receive, 0)? != policy(&change, 1)?
     {
         return Err(unsupported());
@@ -308,12 +317,16 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
                 | "sat_vb"
                 | "fee_sat"
                 | "batch_fee_limit_sat"
+                | "subtract_fee_from"
                 | "send_max"
                 | "recipients"
                 | "rbf"
                 | "selection"
                 | "candidates"
                 | "review_id"
+                | "external"
+                | "zero_lock"
+                | "lock_height"
         )
     }) {
         return Err(invalid());
@@ -324,6 +337,15 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
             .filter(|s| !s.is_empty() && s.len() <= 128)
             .ok_or_else(invalid)
     };
+    if (fields.contains_key("external") || fields.contains_key("zero_lock"))
+        && (args["external"] != true
+            || !args["fee_sat"].is_string()
+            || fields.contains_key("selection")
+            || fields.contains_key("subtract_fee_from")
+            || args.get("zero_lock").is_some_and(|v| v != true))
+    {
+        return Err(invalid());
+    }
     let bump = bump::Request::parse(args)?;
     let (selection, pool) = match &bump {
         Some(req) => (payment::Selection::Manual, req.coins()),
@@ -353,7 +375,12 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
     } else {
         text("wallet")?
     };
-    queue::guard(tx, &profile, id, &args["review_id"])?;
+    let reservations = queue::guard(tx, &profile, id, &args["review_id"])?;
+    let (organization, allowed) = organize::load(tx, &profile, id)?;
+    let locked = |p: &OutPoint| organize::locked(&organization, &p.to_string());
+    if !suggesting {
+        reservations.check(&pool)?;
+    }
     let (network_id, instance) = network::binding(tx, &profile)?.ok_or_else(unsupported)?;
     if !matches!(
         network_id.as_str(),
@@ -387,6 +414,11 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
     }
     // Keep signer labels and observer inputs on the same book snapshot.
     let mut wallet = restore(&snapshot.state, &network_id, &config)?;
+    let gap = descriptors::load(&config)
+        .map_err(|_| unsupported())?
+        .ok_or_else(unsupported)?
+        .gap_limit;
+    let mut reserved_change = None;
     let tip = wallet.latest_checkpoint().block_id();
     check_tip(&wallet, id, &snapshot.checkpoint)?;
     let Built {
@@ -406,11 +438,48 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
             .first()
             .map(|point| confirmed(&wallet, *point, &coins[0]))
             .transpose()?;
-        parent.create(&mut wallet, args, extra)?
+        let fresh_needed = parent.needs_fresh();
+        let fresh = if fresh_needed {
+            reservations.change(&mut wallet, gap)?
+        } else {
+            wallet.next_unused_address(KeychainKind::Internal).address
+        };
+        let built = parent.create(&mut wallet, args, extra, &fresh)?;
+        if fresh_needed
+            && built
+                .psbt
+                .unsigned_tx
+                .output
+                .iter()
+                .any(|o| o.script_pubkey == fresh.script_pubkey())
+        {
+            reserved_change = Some(fresh.to_string());
+        }
+        built
     } else {
         let payment = payment.ok_or_else(invalid)?;
-        let change = wallet.next_unused_address(KeychainKind::Internal).address;
-        let psbt = payment.create(&mut wallet, &pool, &change, &selection)?;
+        let change = if args["send_max"] == true {
+            wallet.next_unused_address(KeychainKind::Internal).address
+        } else {
+            reservations.change(&mut wallet, gap)?
+        };
+        let candidates = pool
+            .iter()
+            .copied()
+            .filter(|p| !reservations.blocked.contains(p) && !locked(p))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Err(stale());
+        }
+        let psbt = payment.create(&mut wallet, &candidates, &change, &selection)?;
+        if psbt
+            .unsigned_tx
+            .output
+            .iter()
+            .any(|o| o.script_pubkey == change.script_pubkey())
+        {
+            reserved_change = Some(change.to_string());
+        }
         let mut input_values = Vec::with_capacity(psbt.inputs.len());
         for input in &psbt.unsigned_tx.input {
             let point = input.previous_output;
@@ -432,6 +501,14 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         .iter()
         .map(|i| i.previous_output)
         .collect();
+    reservations.check(&points)?;
+    reservations.check_outputs(&wallet, &psbt)?;
+    if points.iter().any(locked) {
+        return Err(AppError::new(
+            "draft_locked",
+            "Unlock the selected coins first.",
+        ));
+    }
     if (!suggesting && !fields.contains_key("fee_bump") && points != pool)
         || points
             .iter()
@@ -443,6 +520,7 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         return Err(stale());
     }
     let total = input_total(&input_values)?;
+    organize::enforce(&organization, &allowed, &wallet, &psbt, total.to_sat())?;
     let coin = points.first().ok_or_else(stale)?;
     if suggesting {
         return Ok(
@@ -452,6 +530,10 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
     }
     let receive = wallet.public_descriptor(KeychainKind::External).to_string();
     let (required, keys) = policy(&receive, 0)?;
+    let taproot = receive.starts_with("tr(");
+    if taproot && hardware {
+        return Err(unsupported());
+    }
     // Display the same origins used to identify approvals, taken only from
     // BDK's own unsigned proposal. A fingerprint must identify a single key.
     let origins = |input: &bitcoin::psbt::Input| {
@@ -459,6 +541,12 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
             .bip32_derivation
             .values()
             .map(|(fp, _)| fp.to_string())
+            .chain(
+                input
+                    .tap_key_origins
+                    .values()
+                    .map(|(_, (fp, _))| fp.to_string()),
+            )
             .collect::<std::collections::BTreeSet<_>>()
     };
     let fingerprints = origins(psbt.inputs.first().ok_or_else(stale)?);
@@ -476,6 +564,17 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
     });
     for (key, value) in amounts.as_object().ok_or_else(stale)? {
         review[key] = value.clone();
+    }
+    if taproot {
+        review["taproot"] = json!(true);
+    }
+    if let Some(height) = args.get("lock_height") {
+        review["lock_height"] = height.clone();
+        review["waiting_height"] =
+            json!(height.as_u64().ok_or_else(invalid)? > u64::from(tip.height));
+    }
+    if args["external"] == true {
+        review["external"] = json!(true);
     }
     signers::bind(tx, id, &mut review)?;
     if let Some(read) = read {
@@ -513,7 +612,10 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         // Native SegWit signatures change only the witness. Derive this
         // identifier from the reconstructed transaction after review binding
         // so older queued proposals keep their original digest.
-        review["proposal_txid"] = json!(psbt.unsigned_tx.compute_txid().to_string());
+        if let Some(address) = reserved_change {
+            review["reserved_change"] = json!(address);
+        }
+
         review["psbt"] = json!(bytes);
         if hardware {
             review["policy"] = json!(receive
@@ -525,6 +627,7 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
     }
     // These are derived from the exact digest-bound transaction and policy.
     // Keep existing queue commitments stable for whole-rate, single payments.
+    review["proposal_txid"] = json!(psbt.unsigned_tx.compute_txid().to_string());
     review["max_vbytes"] = json!(max_vbytes);
     review["lock_time"] = json!(psbt.unsigned_tx.lock_time.to_consensus_u32());
     review["rbf"] = json!(psbt.unsigned_tx.is_explicitly_rbf());

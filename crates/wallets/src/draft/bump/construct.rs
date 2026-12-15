@@ -11,13 +11,26 @@ impl Parent {
         wallet: &mut Wallet,
         args: &Value,
         extra: Option<u64>,
+        fresh: &Address,
     ) -> Result<Built> {
         let child = matches!(self.method, Method::Child(_));
         let (destination, payees, inputs, tracked) = match self.method {
             Method::Options => return Err(invalid()),
+            Method::Cancel => {
+                let r = self.replacement.as_ref().ok_or_else(unavailable)?;
+                if r.inputs.len() > payment::MAX_INPUTS || !wallet.is_mine(fresh.script_pubkey()) {
+                    return Err(unavailable());
+                }
+                (
+                    fresh.clone(),
+                    vec![(fresh.clone(), Amount::ZERO)],
+                    r.inputs.clone(),
+                    r.change,
+                )
+            }
             Method::Child(index) => {
                 let coin = self.outputs.get(&index).ok_or_else(unavailable)?;
-                let dest = wallet.next_unused_address(KeychainKind::Internal).address;
+                let dest = fresh.clone();
                 (
                     dest.clone(),
                     vec![(dest, Amount::ZERO)],
@@ -36,9 +49,7 @@ impl Parent {
                 }
                 let destination = match r.change {
                     Some(vout) => self.outputs[&vout].address.clone(),
-                    None if additional.is_some() => {
-                        wallet.next_unused_address(KeychainKind::Internal).address
-                    }
+                    None if additional.is_some() => fresh.clone(),
                     None => return Err(funds()),
                 };
                 (destination, r.payees.clone(), values, r.change)
@@ -80,7 +91,12 @@ impl Parent {
             return Err(stale());
         }
         let fee = Amount::from_sat(fee_sat);
-        let intent = Payment::bump(payees, child, fee, budget);
+        let intent = Payment::bump(
+            payees,
+            child || matches!(self.method, Method::Cancel),
+            fee,
+            budget,
+        );
         let mut amounts = intent.inspect(&psbt, &destination, total, max_vbytes)?;
         if let Fee::Rate(n) = requested {
             amounts
@@ -146,6 +162,13 @@ impl Parent {
     fn build(&self, wallet: &mut Wallet, change: &Address, fee: u64) -> Result<Psbt> {
         let mut b = match self.method {
             Method::Options => return Err(invalid()),
+            Method::Cancel => {
+                let mut b = wallet.build_fee_bump(self.id).map_err(|_| unavailable())?;
+                b.set_recipients(vec![])
+                    .nlocktime(self.tx.lock_time)
+                    .set_exact_sequence(self.tx.input[0].sequence);
+                b
+            }
             Method::Replace(extra) => {
                 let mut b = wallet.build_fee_bump(self.id).map_err(|_| unavailable())?;
                 b.nlocktime(self.tx.lock_time)
@@ -173,6 +196,19 @@ impl Parent {
                 if tx.input.len() != 1
                     || tx.input[0].previous_output != OutPoint::new(self.id, vout)
                     || tx.output.len() != 1
+                {
+                    return Err(stale());
+                }
+            }
+            Method::Cancel => {
+                if tx.version != self.tx.version
+                    || tx.lock_time != self.tx.lock_time
+                    || tx.input.len() != self.tx.input.len()
+                    || tx.input.iter().zip(&self.tx.input).any(|(new, old)| {
+                        new.previous_output != old.previous_output || new.sequence != old.sequence
+                    })
+                    || tx.output.len() != 1
+                    || tx.output[0].script_pubkey != change.script_pubkey()
                 {
                     return Err(stale());
                 }

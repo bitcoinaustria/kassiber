@@ -33,6 +33,7 @@ pub struct Consent {
     grants: Mutex<Vec<Arc<FetchConsent>>>,
     graph_grants: Mutex<Vec<super::graph::Grant>>,
     pub(super) report_read: bool,
+    watch_binding: Option<String>,
 }
 
 impl Consent {
@@ -44,8 +45,24 @@ impl Consent {
             grants: Mutex::new(vec![]),
             graph_grants: Mutex::new(vec![]),
             report_read: false,
+            watch_binding: None,
         }
     }
+    /// An unlock or live refresh is limited to one previously observed
+    /// descriptor. Neither the direct fallback nor graph acquisition is allowed.
+    pub fn wallet_watch(plan: &Plan, token: &str) -> Result<Self> {
+        if !plan.matches_watch(token) {
+            return Err(AppError::new(
+                "stale_context",
+                "Wallet refresh scope changed",
+            ));
+        }
+        Ok(Self {
+            watch_binding: Some(token.to_owned()),
+            ..Self::explicit_trigger(plan)
+        })
+    }
+
     /// A report read under a book whose freshness policy enables report-read
     /// refresh. Each fetch re-checks that policy and its source class, and no
     /// graph follow-up is collected.
@@ -109,7 +126,7 @@ impl Consent {
     }
 
     fn collect_graph(&self, grant: super::graph::Grant) {
-        if self.report_read || self.check().is_err() {
+        if self.report_read || self.watch_binding.is_some() || self.check().is_err() {
             return;
         }
         if let Ok(mut grants) = self.graph_grants.lock() {
@@ -139,7 +156,7 @@ impl Consent {
     }
     fn grant(&self, action: &Fetch) -> Result<Arc<FetchConsent>> {
         self.check()?;
-        let grant = Arc::new(if self.report_read {
+        let grant = Arc::new(if self.report_read || self.watch_binding.is_some() {
             FetchConsent::narrowly_scoped(action)
         } else {
             FetchConsent::explicit_trigger(action)
@@ -316,6 +333,22 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         }
         let backend = selected.backend.as_ref().map_err(Clone::clone)?;
         let wallet_id = or_text(field(&selected.wallet, "id"));
+        if let Some(token) = &self.proof.watch_binding {
+            let config = sources::stored_wallet_config(&selected.wallet)?;
+            let active:bool=conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM freshness_source_states WHERE profile_id=? AND source_key=? AND paused=0 AND last_success_at IS NOT NULL)",
+                params![selected.profile,selected.key],|r|r.get(0)).map_err(crate::database_error)?;
+            if !active
+                || crate::draft::watch::binding(&selected.profile, &wallet_id, &config, backend)
+                    .as_ref()
+                    != Some(token)
+            {
+                return Err(AppError::new(
+                    "stale_context",
+                    "Wallet refresh scope changed",
+                ));
+            }
+        }
         let label = field(&selected.wallet, "label");
         emit(&dict([
             ("phase", s("discovery")),
@@ -702,7 +735,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
         action: &crate::sync::Sync,
         sources: &mut dyn wallet::Sources,
     ) -> Result<Option<Vec<Value>>> {
-        if self.proof.report_read {
+        if self.proof.report_read || self.proof.watch_binding.is_some() {
             return Ok(None);
         }
         self.proof.check()?;

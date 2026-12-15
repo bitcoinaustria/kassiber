@@ -1,5 +1,6 @@
 //! Desktop-only restore capabilities. A preview retains a validated snapshot,
 //! never either passphrase. Transport/lifecycle adapters implement `Host`.
+pub mod sync;
 use crate::*;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -163,6 +164,80 @@ pub fn summary(conn: &Connection) -> Result<Value> {
     ]))
 }
 
+pub fn single_set(conn: &Connection, id: &str) -> Result<(String, i64)> {
+    conn.query_row("SELECT label,(SELECT count(*) FROM profiles) FROM workspaces WHERE id=?1
+        AND (SELECT count(*) FROM workspaces)=1 AND NOT EXISTS(SELECT 1 FROM profiles WHERE workspace_id IS NOT ?1)",[id],|row|Ok((row.get(0)?,row.get(1)?)))
+        .map_err(|_|AppError::new("single_set_required","Device transfer requires exactly one book set"))
+}
+
+pub fn device_snapshot(
+    paths: &RuntimePaths,
+    workspace: &str,
+    db_passphrase: Option<&str>,
+    passphrase: &str,
+    version: &str,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    if passphrase.trim().is_empty() || Some(passphrase) == db_passphrase {
+        return Err(AppError::new(
+            "backup_passphrase_required",
+            "Use a separate backup passphrase",
+        ));
+    }
+    let dir = tempfile::tempdir().map_err(io_error)?;
+    let path = dir.path().join("transfer.kassiber");
+    crate::export_inner(
+        paths,
+        &path,
+        db_passphrase,
+        Some(passphrase),
+        None,
+        version,
+        Some(workspace),
+    )?;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(io_error)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() > limit {
+        return Err(AppError::new(
+            "exchange_too_large",
+            "Use a backup file for this book set",
+        ));
+    }
+    Ok(bytes)
+}
+
+pub fn save_received(data_root: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    let invalid = || {
+        AppError::new(
+            "invalid_backup_destination",
+            "Choose a new .kassiber file outside the active container",
+        )
+    };
+    if !path.is_absolute()
+        || path.extension().is_none_or(|e| e != "kassiber")
+        || path.exists()
+        || path.is_symlink()
+    {
+        return Err(invalid());
+    }
+    let target = kassiber_paths::canonicalize_allow_missing(path).map_err(|_| invalid())?;
+    let targets = kassiber_store::restore::targets(data_root).map_err(service::restore_error)?;
+    if target.starts_with(targets[4].1.parent().ok_or_else(invalid)?) {
+        return Err(invalid());
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(target.parent().ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    temp.write_all(bytes)
+        .and_then(|_| temp.as_file().sync_all())
+        .map_err(|_| invalid())?;
+    temp.persist_noclobber(target).map_err(|_| invalid())?;
+    Ok(())
+}
+
 pub fn export(
     paths: &RuntimePaths,
     output: &Path,
@@ -228,7 +303,12 @@ pub fn invalidate_credentials(
     kassiber_secrets::policy::Policy::load(namespace, root)?.disable(true)
 }
 
+pub use kassiber_store::revisions::Lineage;
+
 pub trait Host {
+    fn lineage(&self) -> Result<Lineage> {
+        Ok(Lineage::default())
+    }
     fn data_root(&self) -> &Path;
     fn unlocked(&self) -> bool;
     fn fingerprint(&self) -> Result<Fingerprint>;
@@ -249,6 +329,9 @@ struct Preview {
     digest: Vec<u8>,
     expires: Instant,
     incoming: Value,
+    comparison: Value,
+    unverified_local: bool,
+    replaces_versions: bool,
     unavailable: bool,
 }
 
@@ -273,6 +356,112 @@ impl Sessions {
         {
             self.clear();
         }
+    }
+
+    fn prepare(host: &dyn Host, imported: Import, pass: &str) -> Result<Preview> {
+        let db = imported.staging().join(DATABASE);
+        if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)? {
+            return Err(AppError::new(
+                "invalid_backup",
+                "Backup database is not encrypted",
+            ));
+        }
+        let conn = kassiber_store::encryption::open_backup_container(&db, pass)
+            .map_err(service::restore_error)?;
+        let check: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(sql_error)?;
+        if check != "ok" {
+            return Err(AppError::new(
+                "invalid_backup",
+                "Backup database integrity check failed",
+            ));
+        }
+        // Validate summaries before retaining the capability.
+        let incoming = summary(&conn)?;
+        let history = kassiber_store::revisions::lineage(&conn).map_err(sql_error)?;
+        conn.close().map_err(|(_, e)| sql_error(e))?;
+        let target = host.fingerprint()?;
+        // A damaged local history must still allow recovery from a verified copy.
+        let local = host.lineage();
+        let unverified_local = local.is_err();
+        let differences = local.map(|l| l.compare(&history)).unwrap_or_default();
+        let replaces_versions = unverified_local || differences.iter().any(|d| d.local > 0);
+        let comparison = Value::List(
+            differences
+                .into_iter()
+                .map(|item| {
+                    dict([
+                        ("label", s(item.label)),
+                        ("common", Value::from(item.common as i64)),
+                        ("local", Value::from(item.local as i64)),
+                        ("incoming", Value::from(item.incoming as i64)),
+                    ])
+                })
+                .collect(),
+        );
+        let digest = digest_tree(&imported.staging())?;
+        let unavailable = !imported.unavailable.is_empty();
+        Ok(Preview {
+            token: token()?,
+            imported,
+            target,
+            digest,
+            expires: Instant::now() + Duration::from_secs(600),
+            incoming,
+            comparison,
+            unverified_local,
+            replaces_versions,
+            unavailable,
+        })
+    }
+    fn present(&mut self, host: &dyn Host, preview: Preview) -> Result<Value> {
+        let replaces = kassiber_store::restore::targets(host.data_root())
+            .map_err(service::restore_error)?
+            .into_iter()
+            .filter(|(_, p)| p.exists())
+            .map(|(name, _)| s(name))
+            .collect();
+        let result = dict([
+            ("token", s(preview.token.as_str())),
+            ("target_data_root", text(&preview.target.root)),
+            ("target", host.summary().map_err(|_| invalid_backup())?),
+            ("incoming", preview.incoming.clone()),
+            ("revision_comparison", preview.comparison.clone()),
+            (
+                "unverified_local_history",
+                Value::Bool(preview.unverified_local),
+            ),
+            ("replaces_versions", Value::Bool(preview.replaces_versions)),
+            (
+                "attachments_files",
+                get(
+                    get(&preview.imported.manifest, "entries").unwrap_or(&Value::Null),
+                    "attachments_files",
+                )
+                .cloned()
+                .unwrap_or(Value::Null),
+            ),
+            ("replaces", Value::List(replaces)),
+            ("unavailable_secrets", Value::Bool(preview.unavailable)),
+            ("expires_in_seconds", Value::from(600)),
+        ]);
+        self.preview = Some(preview);
+        Ok(result)
+    }
+    pub fn preview_update(
+        &mut self,
+        host: &dyn Host,
+        imported: Import,
+        pass: &str,
+        expected: Fingerprint,
+    ) -> Result<Value> {
+        self.clear();
+        let preview = Self::prepare(host, imported, pass)?;
+        if expected != preview.target {
+            return Err(stale());
+        }
+        self.present(host, preview)
     }
     pub fn handle(&mut self, host: &mut dyn Host, kind: &str, args: &Value) -> Result<Value> {
         self.expire();
@@ -332,42 +521,7 @@ impl Sessions {
                         Some(secret(args, "backup_passphrase_secret")?),
                         None,
                     )?;
-                    let db = imported.staging().join(DATABASE);
-                    if kassiber_paths::looks_like_plaintext(&db).map_err(service::restore_error)? {
-                        return Err(AppError::new(
-                            "invalid_backup",
-                            "Backup database is not encrypted",
-                        ));
-                    }
-                    let conn = kassiber_store::encryption::open_backup_container(
-                        &db,
-                        secret(args, "database_passphrase_secret")?,
-                    )
-                    .map_err(service::restore_error)?;
-                    let check: String = conn
-                        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
-                        .map_err(sql_error)?;
-                    if check != "ok" {
-                        return Err(AppError::new(
-                            "invalid_backup",
-                            "Backup database integrity check failed",
-                        ));
-                    }
-                    // Validate summaries before retaining the capability.
-                    let incoming = summary(&conn)?;
-                    conn.close().map_err(|(_, e)| sql_error(e))?;
-                    let target = host.fingerprint()?;
-                    let digest = digest_tree(&imported.staging())?;
-                    let unavailable = !imported.unavailable.is_empty();
-                    Ok(Preview {
-                        token: token()?,
-                        imported,
-                        target,
-                        digest,
-                        expires: Instant::now() + Duration::from_secs(600),
-                        incoming,
-                        unavailable,
-                    })
+                    Self::prepare(host, imported, secret(args, "database_passphrase_secret")?)
                 };
                 let preview = prepare().map_err(|e| {
                     if ["backup_passphrase_required", "missing_backup"].contains(&e.code.as_str()) {
@@ -376,32 +530,7 @@ impl Sessions {
                         invalid_backup()
                     }
                 })?;
-                let replaces = kassiber_store::restore::targets(host.data_root())
-                    .map_err(service::restore_error)?
-                    .into_iter()
-                    .filter(|(_, p)| p.exists())
-                    .map(|(name, _)| s(name))
-                    .collect();
-                let result = dict([
-                    ("token", s(preview.token.as_str())),
-                    ("target_data_root", text(&preview.target.root)),
-                    ("target", host.summary().map_err(|_| invalid_backup())?),
-                    ("incoming", preview.incoming.clone()),
-                    (
-                        "attachments_files",
-                        get(
-                            get(&preview.imported.manifest, "entries").unwrap_or(&Value::Null),
-                            "attachments_files",
-                        )
-                        .cloned()
-                        .unwrap_or(Value::Null),
-                    ),
-                    ("replaces", Value::List(replaces)),
-                    ("unavailable_secrets", Value::Bool(preview.unavailable)),
-                    ("expires_in_seconds", Value::from(600)),
-                ]);
-                self.preview = Some(preview);
-                Ok(result)
+                self.present(host, preview)
             }
             "ui.backup.apply" => {
                 if get(args, "confirm") != Some(&s("RESTORE")) {
@@ -424,6 +553,14 @@ impl Sessions {
                     return Err(stale());
                 }
                 let preview = self.preview.as_ref().expect("checked preview");
+                if preview.replaces_versions
+                    && get(args, "acknowledge_local_versions") != Some(&Value::Bool(true))
+                {
+                    return Err(AppError::new(
+                        "backup_confirmation_required",
+                        "Confirm replacing local book versions",
+                    ));
+                }
                 if preview.digest != digest_tree(&preview.imported.staging())? {
                     self.clear();
                     return Err(AppError::new(
@@ -538,3 +675,149 @@ fn token() -> Result<String> {
 #[cfg(test)]
 #[path = "desktop_tests.rs"]
 mod tests;
+
+/// Local SQLCipher key for a disposable database. Never sent to a peer.
+fn setup_key() -> Result<zeroize::Zeroizing<String>> {
+    let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *bytes).map_err(io_error)?;
+    let mut out = zeroize::Zeroizing::new(String::with_capacity(64));
+    use std::fmt::Write as _;
+    for byte in bytes.iter() {
+        write!(out, "{byte:02x}").map_err(io_error)?;
+    }
+    Ok(out)
+}
+
+/// A verified setup copy can only become a new project. It has no handle to any
+/// existing project or authority to install backend or machine settings.
+pub struct SetupCopy {
+    imported: Import,
+    key: zeroize::Zeroizing<String>,
+    digest: Vec<u8>,
+    pub summary: Value,
+}
+impl SetupCopy {
+    fn validated(imported: Import, key: zeroize::Zeroizing<String>) -> Result<Self> {
+        let stage = imported.staging();
+        for entry in fs::read_dir(&stage).map_err(io_error)? {
+            let item = entry.map_err(io_error)?;
+            if !matches!(
+                item.file_name().to_str(),
+                Some(DATABASE | "manifest.json" | "attachments")
+            ) {
+                return Err(invalid_backup());
+            }
+        }
+        let db = stage.join(DATABASE);
+        if kassiber_paths::looks_like_plaintext(&db).map_err(|_| invalid_backup())? {
+            return Err(invalid_backup());
+        }
+        let conn = kassiber_store::encryption::open_backup_container(&db, &key)
+            .map_err(|_| invalid_backup())?;
+        let has_config: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM backends)
+            OR EXISTS(SELECT 1 FROM ai_providers) OR EXISTS(SELECT 1 FROM ai_provider_secret_refs)
+            OR EXISTS(SELECT 1 FROM chain_analysis_acquisition_grants WHERE status!='revoked')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| invalid_backup())?;
+        if has_config {
+            return Err(invalid_backup());
+        }
+        let check: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|_| invalid_backup())?;
+        let id: String = conn
+            .query_row("SELECT id FROM workspaces LIMIT 1", [], |row| row.get(0))
+            .map_err(|_| invalid_backup())?;
+        if check != "ok" || single_set(&conn, &id)?.1 < 1 {
+            return Err(invalid_backup());
+        }
+        kassiber_store::revisions::lineage(&conn).map_err(|_| invalid_backup())?;
+        let summary = summary(&conn)?;
+        conn.close().map_err(|_| invalid_backup())?;
+        let digest = digest_tree(&stage)?;
+        Ok(Self {
+            imported,
+            key,
+            digest,
+            summary,
+        })
+    }
+
+    pub fn install(&self, parent: &Path, pass: &str, device: Option<&str>) -> Result<PathBuf> {
+        let fail = || {
+            AppError::new(
+                "invalid_backup_destination",
+                "Could not create a new project",
+            )
+        };
+        if !parent.is_absolute()
+            || !parent.is_dir()
+            || parent.is_symlink()
+            || pass.trim().chars().count() < 12
+            || pass.contains('\0')
+        {
+            return Err(fail());
+        }
+        let stage = self.imported.staging();
+        if self.digest != digest_tree(&stage)? {
+            return Err(stale());
+        }
+        let parent = parent.canonicalize().map_err(|_| fail())?;
+        let project = tempfile::Builder::new()
+            .prefix("Kassiber-")
+            .tempdir_in(parent)
+            .map_err(|_| fail())?;
+        let data = project.path().join("data");
+        fs::create_dir(&data).map_err(|_| fail())?;
+        let prepared = tempfile::tempdir_in(self.imported.workspace.path()).map_err(|_| fail())?;
+        let db = prepared.path().join(DATABASE);
+        kassiber_store::encryption::backup_encrypted_as(
+            &stage.join(DATABASE),
+            &db,
+            &self.key,
+            pass,
+        )
+        .map_err(|_| fail())?;
+        let verified =
+            kassiber_store::encryption::verify_encrypted(&db, pass).map_err(|_| fail())?;
+        if verified.integrity_check != "ok"
+            || verified.cipher_integrity_check.as_deref() != Some("ok")
+        {
+            return Err(fail());
+        }
+        // Retain the validated original for a retry if the destination is full.
+        let attachments = stage.join("attachments");
+        let target = prepared.path().join("attachments");
+        if attachments.exists() {
+            fs::rename(&attachments, &target).map_err(|_| fail())?
+        }
+        let installed = kassiber_store::restore::install(prepared.path(), &data);
+        if target.exists() {
+            fs::rename(&target, &attachments).map_err(|_| fail())?
+        }
+        installed.map_err(|_| fail())?;
+        if let Some(name) = device {
+            // Each book gets its own signing key on this device. No key from
+            // the sender is copied. The project is still private until keep().
+            let conn =
+                kassiber_store::encryption::open_backup_container(&data.join(DATABASE), pass)
+                    .map_err(|_| fail())?;
+            let profiles = conn
+                .prepare("SELECT id FROM profiles")
+                .map_err(sql_error)?
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(sql_error)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(sql_error)?;
+            for profile in profiles {
+                kassiber_store::revisions::register(&conn, &profile, name).map_err(|_| fail())?;
+            }
+            conn.close().map_err(|_| fail())?;
+        }
+        Ok(project.keep())
+    }
+}

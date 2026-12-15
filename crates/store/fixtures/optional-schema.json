@@ -1,5 +1,39 @@
 {
   "format_version": 1,
+  "book_revisions": [
+    [
+      "index",
+      "idx_book_revision_device",
+      "book_revisions",
+      "CREATE INDEX idx_book_revision_device ON book_revisions(profile_id, device, seq DESC) WHERE kind='device'"
+    ],
+    [
+      "table",
+      "book_revisions",
+      "book_revisions",
+      "CREATE TABLE book_revisions (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, seq INTEGER NOT NULL CHECK(seq>0), parent TEXT NOT NULL, digest TEXT NOT NULL, changed_at TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL, device BLOB NOT NULL, alias TEXT NOT NULL, signature BLOB NOT NULL, PRIMARY KEY(profile_id,seq))"
+    ]
+  ],
+  "book_revision_lookup": [
+    [
+      "index",
+      "idx_revision_by_device",
+      "book_revisions",
+      "CREATE INDEX idx_revision_by_device ON book_revisions(profile_id, device, seq DESC)"
+    ],
+    [
+      "index",
+      "idx_revision_by_device_year",
+      "book_revisions",
+      "CREATE INDEX idx_revision_by_device_year ON book_revisions(profile_id, device, substr(changed_at,1,4), seq DESC)"
+    ],
+    [
+      "index",
+      "idx_revision_by_year",
+      "book_revisions",
+      "CREATE INDEX idx_revision_by_year ON book_revisions(profile_id, substr(changed_at,1,4), seq DESC)"
+    ]
+  ],
   "bitcoin_accounts": [
     [
       "index",
@@ -12,6 +46,20 @@
       "bitcoin_account_memberships",
       "bitcoin_account_memberships",
       "CREATE TABLE bitcoin_account_memberships (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, group_id TEXT NOT NULL, label TEXT NOT NULL, binding TEXT NOT NULL, revision TEXT NOT NULL)"
+    ]
+  ],
+  "bitcoin_workspace": [
+    [
+      "table",
+      "bitcoin_pending",
+      "bitcoin_pending",
+      "CREATE TABLE bitcoin_pending (wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, review_id TEXT NOT NULL, revision TEXT NOT NULL, proposal TEXT NOT NULL, progress TEXT NOT NULL, partial BLOB, PRIMARY KEY(wallet_id,profile_id,review_id))"
+    ],
+    [
+      "table",
+      "bitcoin_workspace_events",
+      "bitcoin_workspace_events",
+      "CREATE TABLE bitcoin_workspace_events (wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, revision INTEGER NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY(wallet_id,profile_id,revision))"
     ]
   ],
   "bitcoin_proposals": [

@@ -78,6 +78,9 @@ impl Roster {
             .peek_address(KeychainKind::Internal, 0)
             .address
             .to_string());
+        if receive.starts_with("tr(") {
+            return Ok(out);
+        }
         let (_, keys) = policy(receive, 0)?;
         crate::interchange::export(&mut out, keys, self.required, &self.network)
             .map_err(|_| unsupported())?;
@@ -135,6 +138,8 @@ impl Roster {
         let other = policy(&change.selected_descriptor(), 1)?;
         if plan.chain != "bitcoin"
             || plan.network != network
+            || receive.selected_descriptor().starts_with("tr(")
+                != change.selected_descriptor().starts_with("tr(")
             || other.0 != required
             || other.1 != keys
         {
@@ -147,7 +152,10 @@ impl Roster {
         if names.len() != keys.len() {
             return Err(unsupported());
         }
-        let material = keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let mut material = keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+        if receive.selected_descriptor().starts_with("tr(") {
+            material.insert(0, "tr".to_owned());
+        }
         let policy = Sha256::digest(json!([network, instance, required, material]).to_string())
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -333,7 +341,13 @@ pub(super) fn bind(conn: &Connection, id: &str, review: &mut Value) -> Result<()
 #[cfg(feature = "pro")]
 pub(super) fn record(conn: &Connection, review: &Value, txid: &str) -> Result<()> {
     let tx = kassiber_store::write_transaction(conn).map_err(database_error)?;
-    let roster = Roster::load(&tx, review["wallet"].as_str().ok_or_else(stale)?)?;
+    record_locked(&tx, review, txid)?;
+    tx.commit().map_err(database_error)
+}
+
+#[cfg(feature = "pro")]
+pub(super) fn record_locked(tx: &Connection, review: &Value, txid: &str) -> Result<()> {
+    let roster = Roster::load(tx, review["wallet"].as_str().ok_or_else(stale)?)?;
     if review["signer_policy"] != roster.policy
         || review["name_revision"] != roster.revision
         || review["names"] != json!(roster.names)
@@ -341,8 +355,8 @@ pub(super) fn record(conn: &Connection, review: &Value, txid: &str) -> Result<()
         return Err(stale());
     }
     let signed = serde_json::from_value(review["signed_by"].clone()).map_err(|_| stale())?;
-    roster.receipt(&tx, txid, None, &signed)?;
-    tx.commit().map_err(database_error)
+    roster.receipt(tx, txid, None, &signed)?;
+    Ok(())
 }
 
 fn create(conn: &Connection, args: &Value) -> Result<Value> {
@@ -403,8 +417,15 @@ pub(super) fn summary(
 ) -> Result<Value> {
     let roster = Roster::load(conn, id)?;
     let mut result = json!({"wallet":id,"required":roster.required,"total":roster.names.len()});
+    if roster.branches[0].starts_with("tr(") {
+        result["taproot"] = json!(true);
+    }
     if include_names {
         result["names"] = json!(roster.names);
+    }
+    if include_queue {
+        result["workspace"] = organize::read(conn, &roster.profile, id)?;
+        result["held"] = queue::held(conn, &roster.profile, id)?;
     }
     if include_queue || include_names {
         if let Some(pending) = queue::for_wallet(conn, &roster.profile, id)? {
@@ -416,6 +437,9 @@ pub(super) fn summary(
 
 #[cfg(feature = "pro")]
 pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "inbox" {
+        return kassiber_setup::networks::read_snapshot(conn, || queue::inbox(conn, args));
+    }
     apply(conn, args)
 }
 
@@ -451,7 +475,11 @@ pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
         Some("statuses") => transactions::statuses(conn, id, args),
         Some("summary") => kassiber_setup::networks::read_snapshot(conn, || {
             let r = Roster::load(conn, id)?;
-            Ok(json!({"wallet":id,"required":r.required,"total":r.names.len()}))
+            let mut view = json!({"wallet":id,"required":r.required,"total":r.names.len()});
+            if r.branches[0].starts_with("tr(") {
+                view["taproot"] = json!(true);
+            }
+            Ok(view)
         }),
         Some("addresses") => kassiber_setup::networks::read_snapshot(conn, || {
             let r = Roster::load(conn, id)?;
@@ -542,6 +570,15 @@ fn apply(conn: &Connection, args: &Value) -> Result<Value> {
         let id = args["wallet"].as_str().ok_or_else(invalid)?;
         let roster = Roster::load(&tx, id)?;
         match action {
+            #[cfg(feature = "pro")]
+            "organize" => organize::update(
+                &tx,
+                &roster.profile,
+                id,
+                &roster.network,
+                roster.instance.as_deref(),
+                args,
+            )?,
             #[cfg(feature = "pro")]
             "queue" | "resume" | "discard" => {
                 queue::dispatch(&tx, &roster.profile, id, action, args)?

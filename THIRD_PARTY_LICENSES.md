@@ -82,6 +82,7 @@ third-party package or runtime requirement is added.
 
 | Package | Version policy | Role | License |
 | --- | --- | --- | --- |
+| `ed25519-dalek` | `2.2.0` (exact) | Direct use of the locked Ed25519 implementation for book revision signatures. The standard library provides no signing primitive. Device seeds use the existing OS randomness dependency. | BSD-3-Clause |
 | `getrandom` | `0.4.3` (exact) | OS randomness for Rust credential enrollment, invalidation generations and backup preview capabilities, the provider broker's tool-call ids, bridge pipe names and private temporary-directory names, and single-use Bitstamp API request nonces | MIT OR Apache-2.0 |
 | `bdk_wallet` | `=4.0.0-alpha.0` | In-memory wallet state, indexing and Pro PSBT construction. This release keeps only public descriptors in the wallet and removes its built-in signer. No BDK storage or connector features | MIT OR Apache-2.0 |
 | `bdk_chain` | `=0.23.4` | Native graph, chain checkpoints and changeset merging; fetched data comes through Kassiber's consent-bound clients | MIT OR Apache-2.0 |
@@ -93,7 +94,9 @@ third-party package or runtime requirement is added.
 | `lwk_common` | `=0.20.0` (exact, default features off) | LWK's network parameters and store traits; no SQLite or network feature | MIT OR BSD-2-Clause |
 | `lwk_registry` | `0.20.0` (transitive, `client` feature off) | Required by `lwk_wollet` 0.20 for asset-registry types; its `reqwest` client is compiled out, and `crates/net/tests/dependencies.rs` fails if the feature appears | MIT OR BSD-2-Clause |
 | `bitcoin_hashes` / `bitcoin-internals` | `1.2.0` / `0.6.0` (transitive) | The hash and internals crates `elements` 0.27 builds on, alongside the 0.14 line `bitcoin` 0.32 uses | CC0-1.0 |
-| `aes-gcm-siv`, `bip39`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, mnemonic, hashing, QR, parsing and runtime-macro dependencies; Kassiber calls none of them directly, and `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / CC0-1.0 (`bip39`) / MIT (`bmp-monochrome`, `tokio-macros`) |
+| `aes-gcm-siv`, `bip39`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, mnemonic, hashing, QR, parsing and runtime-macro dependencies. LWK does not enable Tokio networking. | MIT OR Apache-2.0 / CC0-1.0 (`bip39`) / MIT (`bmp-monochrome`, `tokio-macros`) |
+| `iroh` / `netdev` / `tokio` | `=1.7.0` / `=0.46.3` / `1` | Experimental Pro exchange in `kassiber-net`. Authenticated direct QUIC with TLS exporter, OS interface prefixes and cancellable async runtime for one local PSBT exchange. The existing TCP client cannot provide these. | MIT OR Apache-2.0 / MIT / MIT |
+| `aws-lc-rs` / `aws-lc-sys` | `1.20.0` / `0.48.0` (transitive) | Iroh's local TLS provider for X25519MLKEM768. Its Rust-only ML-KEM alternative requires a version of `kem` incompatible with the locked `age` backup library. | ISC AND (Apache-2.0 OR ISC) / ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) |
 | `bitcoin_hashes` | `0.14` (already locked) | Python-compatible UUIDv5 review identities using the existing SHA-1 primitive | CC0-1.0 |
 | `bitcoin` | `0.32` | Native watch-only BIP32 derivation, key validation, scripts and addresses (custody also reads the payout address a platform row names into its output script); cryptography and Bitcoin encodings have no standard-library equivalent | CC0-1.0 |
 | `miniscript` | `12` | Native Bitcoin descriptor grammar, multipath expansion and script derivation; avoids a handwritten script interpreter | CC0-1.0 |

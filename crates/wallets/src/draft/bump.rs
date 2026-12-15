@@ -34,6 +34,7 @@ fn funds() -> AppError {
 enum Method {
     Options,
     Replace(Option<OutPoint>),
+    Cancel,
     Child(u32),
 }
 
@@ -75,6 +76,7 @@ impl Request {
         }
         let method = match source.get("method") {
             None if fields.len() == 2 && outer.len() == 1 => Method::Options,
+            Some(m) if m == "cancel" && fields.len() == 3 => Method::Cancel,
             Some(m) if m == "rbf" && fields.len() == 3 => Method::Replace(None),
             Some(m) if m == "rbf" && fields.len() == 4 => {
                 let point = source["additional"]
@@ -388,6 +390,10 @@ pub(super) struct Parent {
 }
 
 impl Parent {
+    pub(super) fn needs_fresh(&self) -> bool {
+        !matches!(self.method, Method::Replace(_))
+            || self.replacement.as_ref().and_then(|r| r.change).is_none()
+    }
     fn size(&self) -> u64 {
         self.tx.vsize() as u64
     }

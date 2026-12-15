@@ -180,6 +180,10 @@ pub(super) fn revert(
             );
         }
     }
+    let tracked = kassiber_store::revisions::tracked(conn, scope.profile_id).map_err(error)?;
+    if tracked {
+        kassiber_store::revisions::verify_undo(conn, scope.profile_id, event).map_err(error)?;
+    }
     let mut changes = Vec::new();
     let mut updates = Vec::new();
     let mut next_tags = None;
@@ -187,6 +191,12 @@ pub(super) fn revert(
     for row in &fields {
         let field = text(row, "field");
         let before = state(conn, &tx, field)?;
+        if tracked && json(&before)? != json(&load(&value(row, "after_value")))? {
+            return Err(AppError::new(
+                "stale_context",
+                "This field changed after that edit. Review the latest edit first.",
+            ));
+        }
         let old = load(&value(row, "before_value"));
         let old = if field == "tags" {
             let labels = match old {
@@ -320,7 +330,7 @@ pub(super) fn revert(
             changes.sort_by_key(|(field, _, _)| {
                 FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999)
             });
-            append_fields(conn, scope, &tx, &changes, &source, reason)
+            append_fields(conn, scope, &tx, &changes, &source, reason, true)
         })?)
     } else {
         Value::Null
@@ -467,6 +477,15 @@ fn summary(fields: &[Value]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+/// Scoped lookup used by the desktop version timeline. Reuse the normal diff and redaction.
+pub fn revision_event(conn: &Connection, profile: &str, id: &str) -> Result<Value> {
+    let found=rows(conn,"SELECT e.*,p.last_processed_input_version AS current_version,w.label AS wallet_label,t.direction,t.asset,t.amount,t.fee,t.counterparty FROM transaction_edit_events e JOIN profiles p ON p.id=e.profile_id LEFT JOIN wallets w ON w.id=e.wallet_id LEFT JOIN transactions t ON t.id=e.transaction_id WHERE e.profile_id=? AND e.id=?",params![profile,id])?;
+    let row = found
+        .first()
+        .ok_or_else(|| AppError::new("not_found", "Edit no longer available"))?;
+    event_payload(conn, row, int(row, "current_version"))
 }
 
 fn event_payload(conn: &Connection, row: &Value, version: i64) -> Result<Value> {

@@ -423,6 +423,17 @@ pub(crate) fn handle(
             ));
         }
     }
-    daemon.start_freshness(kind, id, &invocation.request, invocation.options, &empty)?;
+    let scoped = if kind == "ui.wallets.sync" {
+        get(args, "watch_binding").map(|v| dict([("watch_binding", v.clone())]))
+    } else {
+        None
+    };
+    daemon.start_freshness(
+        kind,
+        id,
+        &invocation.request,
+        invocation.options,
+        scoped.as_ref().unwrap_or(&empty),
+    )?;
     Ok((None, false))
 }

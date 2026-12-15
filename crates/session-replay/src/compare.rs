@@ -759,6 +759,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.connections.btcpay.detach",
     "ui.wallets.configuration",
     "ui.wallets.inspection",
+    "ui.wallets.watch",
 ];
 
 /// Replayed daemon output without the Rust-only kinds in its `daemon.ready`

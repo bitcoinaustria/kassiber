@@ -47,6 +47,26 @@ pub fn export(
     recipients: Option<&[String]>,
     version: &str,
 ) -> Result<Export> {
+    export_inner(
+        paths,
+        output,
+        db_passphrase,
+        passphrase,
+        recipients,
+        version,
+        None,
+    )
+}
+
+fn export_inner(
+    paths: &RuntimePaths,
+    output: &Path,
+    db_passphrase: Option<&str>,
+    passphrase: Option<&str>,
+    recipients: Option<&[String]>,
+    version: &str,
+    workspace: Option<&str>,
+) -> Result<Export> {
     if passphrase.is_some() == recipients.is_some() {
         return Err(AppError::new(
             "invalid_backup_call",
@@ -91,11 +111,18 @@ pub fn export(
         .map_err(io_error)?;
     let copied = stage.path().join(DATABASE);
     // The store owns SQLCipher settings and the bounded online-backup loop.
-    kassiber_store::encryption::backup_encrypted(&paths.database, &copied, pass)
+    kassiber_store::encryption::backup_encrypted_as(&paths.database, &copied, pass, pass)
         .map_err(kassiber_secrets::service::storage_error)?;
     let conn = kassiber_store::encryption::open_container(&copied, Some(pass))
         .map_err(kassiber_secrets::service::storage_error)?;
-    let refs = collect_secret_refs(&conn)?;
+    // Check the actual hot copy as well as the open book. A workspace added
+    // concurrently must never silently broaden the scope of a device transfer.
+    let refs = if let Some(id) = workspace {
+        desktop::single_set(&conn, id)?;
+        vec![]
+    } else {
+        collect_secret_refs(&conn)?
+    };
     let created: String = conn
         .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ','now')", [], |r| {
             r.get(0)
@@ -113,19 +140,28 @@ pub fn export(
         (&env, "config/backends.env"),
         (settings, "config/settings.json"),
     ] {
-        if source.exists() {
+        if workspace.is_none() && source.exists() {
             archive::append_file(&mut tar, source, name)?;
         }
     }
-    let manifest = manifest(
+    let mut manifest = manifest(
         paths,
         created,
         count,
-        env.exists(),
-        settings.exists(),
+        workspace.is_none() && env.exists(),
+        workspace.is_none() && settings.exists(),
         refs,
         version,
     )?;
+    if workspace.is_some() {
+        // Device-local paths and catalog details are not needed to restore.
+        if let Value::Dict(fields) = &mut manifest {
+            fields.retain(|(key, _)| {
+                *key != kassiber_pyjson::Key::from("paths")
+                    && *key != kassiber_pyjson::Key::from("project")
+            });
+        }
+    }
     let bytes = dumps(
         &manifest,
         &Options {

@@ -49,7 +49,7 @@ pub(super) fn wire_bytes(value: &Value) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 #[cfg(feature = "pro")]
-fn decode(value: &Value) -> Result<Psbt> {
+pub(super) fn decode(value: &Value) -> Result<Psbt> {
     let bytes = wire_bytes(value)?;
     let mut reader = &bytes[..];
     let psbt = Psbt::deserialize_from_reader(&mut reader).map_err(|_| refused())?;
@@ -59,12 +59,71 @@ fn decode(value: &Value) -> Result<Psbt> {
     Ok(psbt)
 }
 
+// A key-path approval is a complete one-key quorum. Only BIP341 DEFAULT
+// signatures over every input, no annex, no script path or alternative sighash.
+// Finalize and verify with the locally regenerated PSBT and prevouts.
+fn key_path(base: &mut Psbt, supplied: &Psbt) -> Result<()> {
+    use bitcoin::{sighash::TapSighashType, taproot::Signature};
+    for (ours, other) in base.inputs.iter_mut().zip(&supplied.inputs) {
+        let key = ours.tap_internal_key.ok_or_else(refused)?;
+        if ours.tap_merkle_root.is_some()
+            || ours.tap_key_origins.len() != 1
+            || ours
+                .tap_key_origins
+                .get(&key)
+                .is_none_or(|(leaves, _)| !leaves.is_empty())
+            || ours
+                .witness_utxo
+                .as_ref()
+                .is_none_or(|o| !o.script_pubkey.is_p2tr())
+            || other.witness_utxo.is_some() && other.witness_utxo != ours.witness_utxo
+            || other.non_witness_utxo.is_some() && other.non_witness_utxo != ours.non_witness_utxo
+            || other.tap_internal_key.is_some() && other.tap_internal_key != Some(key)
+            || other
+                .sighash_type
+                .is_some_and(|h| h.taproot_hash_ty() != Ok(TapSighashType::Default))
+            || !other.partial_sigs.is_empty()
+            || other.witness_script.is_some()
+            || other.redeem_script.is_some()
+            || other.final_script_sig.is_some()
+            || !other.tap_script_sigs.is_empty()
+            || !other.tap_scripts.is_empty()
+            || other.tap_merkle_root.is_some()
+        {
+            return Err(refused());
+        }
+        let sig = match (&other.final_script_witness, other.tap_key_sig) {
+            (Some(w), None) if w.len() == 1 && w[0].len() == 64 => {
+                Signature::from_slice(&w[0]).map_err(|_| refused())?
+            }
+            (None, Some(sig)) => sig,
+            _ => return Err(refused()),
+        };
+        if sig.sighash_type != TapSighashType::Default {
+            return Err(refused());
+        }
+        ours.tap_key_sig = Some(sig);
+    }
+    let secp = Secp256k1::verification_only();
+    let mut check = base.clone();
+    check.finalize_mut(&secp).map_err(|_| refused())?;
+    check.extract(&secp).map_err(|_| refused())?;
+    Ok(())
+}
+
 fn merge(base: &mut Psbt, supplied: Psbt) -> Result<()> {
     if supplied.unsigned_tx != base.unsigned_tx
         || supplied.version != 0
         || supplied.inputs.len() != base.inputs.len()
     {
         return Err(refused());
+    }
+    if base
+        .inputs
+        .first()
+        .is_some_and(|i| i.tap_internal_key.is_some())
+    {
+        return key_path(base, &supplied);
     }
     let secp = Secp256k1::verification_only();
     if supplied
@@ -139,6 +198,9 @@ fn merge(base: &mut Psbt, supplied: Psbt) -> Result<()> {
     Ok(())
 }
 
+fn approvals(i: &bitcoin::psbt::Input) -> usize {
+    i.partial_sigs.len() + usize::from(i.tap_key_sig.is_some())
+}
 fn quorum(psbt: &Psbt, k: usize) -> Result<BTreeSet<String>> {
     // Each approval covers every selected input. Never count the union of
     // different partial quorums, or trust origins carried in a returned file.
@@ -146,11 +208,16 @@ fn quorum(psbt: &Psbt, k: usize) -> Result<BTreeSet<String>> {
         i.partial_sigs
             .keys()
             .map(|pk| i.bip32_derivation[&pk.inner].0.to_string())
+            .chain(
+                i.tap_key_sig
+                    .and_then(|_| i.tap_key_origins.get(&i.tap_internal_key?))
+                    .map(|(_, (fp, _))| fp.to_string()),
+            )
             .collect::<BTreeSet<_>>()
     };
     let signed = signers(psbt.inputs.first().ok_or_else(refused)?);
     let count = signed.len();
-    if count > k || psbt.inputs.iter().any(|i| i.partial_sigs.len() != count) {
+    if count > k || psbt.inputs.iter().any(|i| approvals(i) != count) {
         return Err(refused());
     }
     // At this point merge has verified every signature with our own origins.
@@ -223,9 +290,9 @@ pub(super) fn checked(
         merge(&mut psbt, decode(&args["previous"])?)?;
     }
     if !args["signed"].is_null() {
-        let before = psbt.inputs[0].partial_sigs.len();
+        let before = approvals(&psbt.inputs[0]);
         merge(&mut psbt, decode(&args["signed"])?)?;
-        if psbt.inputs[0].partial_sigs.len() == before {
+        if approvals(&psbt.inputs[0]) == before {
             return Err(refused());
         }
     }
@@ -284,12 +351,92 @@ fn commitment(b: &Value, tx: &Transaction, review: &Value) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Report only positions in the already reviewed transaction. Never expose
+/// unrelated scripts or earlier transaction identities to the editor.
+#[cfg(feature = "pro")]
+pub(super) fn reused_outputs(wallet: &Wallet, psbt: &Psbt) -> Vec<usize> {
+    let id = psbt.unsigned_tx.compute_txid();
+    let mut pending = psbt
+        .unsigned_tx
+        .output
+        .iter()
+        .enumerate()
+        .map(|(index, out)| (out.script_pubkey.as_script(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut matched = Vec::new();
+    for tx in wallet.transactions() {
+        if tx.tx_node.txid == id {
+            continue;
+        }
+        for out in &tx.tx_node.tx.output {
+            if let Some(position) = pending.remove(out.script_pubkey.as_script()) {
+                matched.push(position);
+            }
+        }
+        if pending.is_empty() {
+            break;
+        }
+    }
+    matched.sort_unstable();
+    matched
+}
+
 #[cfg(feature = "pro")]
 pub fn inspect(
     conn: &Connection,
     config: &kassiber_setup::backends::Config,
     args: &Value,
 ) -> Result<Value> {
+    if let Some(action) = args.get("document") {
+        if args.as_object().is_none_or(|m| {
+            m.keys()
+                .any(|k| !matches!(k.as_str(), "document" | "proposal" | "previous"))
+        }) {
+            return Err(invalid());
+        }
+        return kassiber_setup::networks::read_snapshot(conn, || {
+            let (review, _) = checked(conn, args, false)?;
+            if action == "privacy" {
+                use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+                let context = kassiber_setup::context::snapshot(conn)?;
+                let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
+                let (network, instance) =
+                    network::binding(conn, &profile)?.ok_or_else(unsupported)?;
+                let reused = {
+                    let wallet = setup::synced(
+                        conn,
+                        &profile,
+                        review["wallet"].as_str().ok_or_else(stale)?,
+                        &network,
+                        instance.as_deref(),
+                    )?;
+                    reused_outputs(&wallet, &decode(&review["psbt"])?)
+                };
+                let graph = crate::psbt_privacy::history::capture(conn, &profile)?;
+                let proposal = crate::psbt_privacy::Proposal::decode(
+                    &STANDARD.encode(wire_bytes(&review["psbt"])?),
+                )?;
+                let result = proposal.analyze(&graph)?;
+                let summary = &result["summary"];
+                return Ok(
+                    json!({"wallet":review["wallet"],"review_id":review["review_id"],
+                "privacy":{"seen":reused,"links":summary["cluster_merge_delta"],"reuse":summary["receive_reuse_output_count"],
+                "unknown":summary["unknown_input_count"],"complete":result["unknowns"]["coverage_complete"]}}),
+                );
+            }
+            if matches!(action.as_str(), Some("de" | "en")) {
+                return Ok(review);
+            }
+            Err(invalid())
+        });
+    }
+    let opened;
+    let args = if args.get("open").is_some() {
+        opened = external::open(conn, args)?;
+        &opened
+    } else {
+        args
+    };
     let (mut review, tx) = checked(conn, args, args["hardware"] == true)?;
     if args["export_tx"] == true {
         // Only release the exact final transaction for an already reviewed
@@ -324,6 +471,9 @@ pub fn broadcast(
     }
     let (review, tx) = checked(conn, args, false)?;
     let tx = tx.ok_or_else(refused)?;
+    if review["waiting_height"] == true {
+        return Err(stale());
+    }
     let b = backend(conn, config, &review)?;
     if args["txid"] != review["txid"] || args["confirmation"] != commitment(&b, &tx, &review) {
         return Err(stale());

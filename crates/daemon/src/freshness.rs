@@ -381,6 +381,7 @@ impl Daemon {
                 "status"
                     | "ui.logs.snapshot"
                     | "ui.egress.snapshot"
+                    | "ui.wallets.watch"
                     | "ui.network.offline"
                     | "ui.network.offline.set"
                     | "ui.freshness.cancel"
@@ -472,9 +473,20 @@ impl Daemon {
                 "Wallet sync requires its direct-sync reference path",
             ));
         }
-        let consent = plan
-            .as_ref()
-            .map(|plan| Arc::new(Consent::explicit_trigger(plan)));
+        let watch = get(args, "watch_binding");
+        let consent = match (plan.as_ref(), watch) {
+            (Some(p), Some(Value::Str(v))) => Some(Arc::new(Consent::wallet_watch(
+                p,
+                v.as_str().unwrap_or_default(),
+            )?)),
+            (_, Some(_)) => {
+                return Err(AppError::new(
+                    "stale_context",
+                    "Wallet refresh scope changed",
+                ))
+            }
+            (p, None) => p.map(|plan| Arc::new(Consent::explicit_trigger(plan))),
+        };
         let cancel = Cancellation::default();
         if get(args, "revoke") == Some(&Value::Bool(true)) {
             if let Some(consent) = &consent {
@@ -491,7 +503,7 @@ impl Daemon {
             cancel.cancel();
         }
         let granted = get(args, "consent") != Some(&Value::Bool(false));
-        let automatic_graph = !journals && !kind.starts_with("test.");
+        let automatic_graph = !journals && !kind.starts_with("test.") && watch.is_none();
         let kind = kind.to_owned();
         let output = self.output.clone();
         let progress_id = request_id.clone();

@@ -454,6 +454,7 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_PROPOSALS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_WORKSPACE).unwrap();
     tx.execute_batch(
         "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
         SELECT 'vault',workspace_id,id,'Vault','descriptor','{}','2026' FROM profiles LIMIT 1;
@@ -461,6 +462,10 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
         SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';
         INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
         SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_pending(wallet_id,profile_id,review_id,revision,proposal,progress)
+        SELECT id,profile_id,'r2','v2','{}','{}' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_workspace_events(wallet_id,profile_id,revision,kind,subject,detail)
+        SELECT id,profile_id,1,'collection','reserve','{\"locked\":false,\"color\":1}' FROM wallets WHERE id='vault';
         INSERT INTO bitcoin_proposals(wallet_id,profile_id,review_id,revision,proposal,progress)
         SELECT id,profile_id,'r','v','{}','{}' FROM wallets WHERE id='vault';",
     )
@@ -483,6 +488,14 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
             .unwrap(),
             i64::from(!wipe)
         );
+        for table in ["bitcoin_pending", "bitcoin_workspace_events"] {
+            assert_eq!(
+                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                i64::from(!wipe)
+            );
+        }
         assert_eq!(
             conn.query_row("SELECT COUNT(*) FROM bitcoin_proposals", [], |r| r
                 .get::<_, i64>(0))

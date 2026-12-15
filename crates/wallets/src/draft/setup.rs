@@ -151,7 +151,26 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 args["include_queue"] == true,
             );
         }
-        let mut wallet = synced(conn, &profile, id, &network_id, instance.as_deref())?;
+        let (mut wallet, gap) =
+            synced_with_gap(conn, &profile, id, &network_id, instance.as_deref())?;
+        let chain = KeychainKind::External;
+        let start = wallet
+            .spk_index()
+            .last_used_index(chain)
+            .map_or(0, |i| i + 1);
+        let limit = start.saturating_add(gap).min(1 << 31);
+        let requested = args
+            .get("receive_index")
+            .map(|v| {
+                v.as_u64()
+                    .filter(|n| {
+                        (u64::from(start)..u64::from(limit)).contains(n)
+                            && args.get("inspect").is_none()
+                            && args.get("address_page").is_none()
+                    })
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
         if let Some(page) = args.get("address_page") {
             if args.get("display_address").is_some() || args.get("inspect").is_some() {
                 return Err(invalid());
@@ -166,13 +185,28 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             }
             (branch, address)
         } else {
-            (0, wallet.next_unused_address(KeychainKind::External))
+            (
+                0,
+                if let Some(i) = requested {
+                    wallet.peek_address(chain, i as u32)
+                } else {
+                    wallet.next_unused_address(chain)
+                },
+            )
         };
         let desc = wallet.public_descriptor(KeychainKind::External).to_string();
         let (required, keys) = policy(&desc, 0)?;
         let multi = keys.len() > 1;
         let mut result = json!({"wallet":id,"network":network_id,"address":next.address.to_string(),
             "branch":branch,"index":next.index,"required":required,"total":keys.len()});
+        let taproot = desc.starts_with("tr(");
+        if taproot {
+            result["taproot"] = json!(true);
+        }
+        let following = start.max(next.index + 1);
+        if args.get("inspect").is_none() && following < limit {
+            result["next_index"] = json!(following);
+        }
         if args.get("inspect").is_some() {
             result["inspected"] = json!(true);
             if args.get("display_address").is_none() && args.get("message").is_none() {
@@ -208,7 +242,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             }
         }
         if let Some(message) = args.get("message") {
-            if multi || args.get("inspect").is_none() {
+            if multi || taproot || args.get("inspect").is_none() {
                 return Err(unsupported());
             }
             let message = message
@@ -243,13 +277,14 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 continue;
             };
             let row = json!({"key":x.xkey.to_string(),"fingerprint":fp.to_string(),"path":path.to_string()});
-            if key(&row, network_id == "main", multi).is_ok()
+            if (taproot || key(&row, network_id == "main", multi).is_ok())
                 && accounts.insert(fp.to_string(), row).is_some()
             {
                 return Err(unsupported());
             }
         }
-        result["device_display"] = json!(accounts.len() == keys.len() && network_id != "regtest");
+        result["device_display"] =
+            json!(!taproot && accounts.len() == keys.len() && network_id != "regtest");
         if accounts.len() == keys.len() {
             let paths = accounts
                 .values()
@@ -463,6 +498,16 @@ pub(super) fn synced(
     network_id: &str,
     instance: Option<&str>,
 ) -> Result<Wallet> {
+    synced_with_gap(conn, profile, id, network_id, instance).map(|p| p.0)
+}
+
+pub(super) fn synced_with_gap(
+    conn: &Connection,
+    profile: &str,
+    id: &str,
+    network_id: &str,
+    instance: Option<&str>,
+) -> Result<(Wallet, u32)> {
     let observer = observer_state::instance_id(id, id, "descriptor:default");
     let (raw,state,checkpoint):(String,String,String)=conn.query_row(
             "SELECT w.config_json,o.state_json,f.checkpoint_json FROM wallets w
@@ -478,5 +523,11 @@ pub(super) fn synced(
     let config = checked_config(conn, profile, &raw, network_id, instance)?;
     let wallet = restore(&state, network_id, &config)?;
     check_tip(&wallet, id, &checkpoint)?;
-    Ok(wallet)
+    Ok((
+        wallet,
+        descriptors::load(&config)
+            .map_err(|_| unsupported())?
+            .ok_or_else(unsupported)?
+            .gap_limit,
+    ))
 }

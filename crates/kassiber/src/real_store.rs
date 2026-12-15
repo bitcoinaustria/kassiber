@@ -856,6 +856,11 @@ impl BookStore for RealStore {
         let backend_kinds = backends.kinds();
         config.default_backend = Some(backends.default_backend.clone());
         Ok(Box::new(RealBook {
+            watch: None,
+            #[cfg(feature = "pro")]
+            peer: Default::default(),
+            #[cfg(feature = "pro")]
+            exchange: None,
             lightning_gate: lightning::network_gate(),
             book: Some(book),
             data_root: root.to_owned(),
@@ -1096,7 +1101,15 @@ fn process_nonce() -> u64 {
     })
 }
 
+#[cfg(feature = "pro")]
+mod book_exchange;
+
 struct RealBook {
+    watch: Option<kassiber_wallets::draft::watch::Session>,
+    #[cfg(feature = "pro")]
+    exchange: Option<book_exchange::Transfer>,
+    #[cfg(feature = "pro")]
+    peer: kassiber_wallets::draft::peer::State,
     /// This open's number from `OPENED_BOOKS`.
     opened: u64,
     lightning_gate: kassiber_net::Gate,
@@ -1745,11 +1758,27 @@ impl Book for RealBook {
         ))
     }
 
+    #[cfg(feature = "pro")]
+    fn device_remaining(&mut self) -> Option<std::time::Duration> {
+        self.expire_transfer()
+    }
+    #[cfg(feature = "pro")]
+    fn device_update(&mut self, session: &str) -> Result<kassiber_backup::Import, AppError> {
+        self.take_update(session)
+    }
     fn backup_fingerprint(
         &self,
         project: Option<&str>,
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         kassiber_backup::desktop::fingerprint(self.conn()?, Path::new(&self.data_root), project)
+    }
+    fn backup_lineage(&self) -> Result<kassiber_backup::desktop::Lineage, AppError> {
+        let conn = self.conn()?;
+        kassiber_setup::networks::read_snapshot(conn, || {
+            kassiber_store::revisions::lineage(conn).map_err(|_| {
+                AppError::new("revision_history", "Could not verify local book history")
+            })
+        })
     }
     fn backup_summary(&self) -> Result<Value, AppError> {
         kassiber_backup::desktop::summary(self.conn()?)
@@ -1827,6 +1856,57 @@ impl Book for RealBook {
         Some(self.backends.default_backend.clone())
     }
     fn service(&mut self, operation: &str, args: &Value) -> Result<Value, AppError> {
+        if matches!(
+            operation,
+            "ui.profiles.switch"
+                | "ui.profiles.create"
+                | "ui.profiles.reset_data"
+                | "ui.workspace.create"
+                | "ui.workspace.delete"
+                | "ui.onboarding.complete"
+                | "context.set"
+                | "ui.network.offline.set"
+        ) {
+            self.watch = None;
+        }
+        if operation == kassiber_daemon::WALLET_WATCH {
+            let invalid = || AppError::new("validation", "Invalid watch request");
+            let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
+            let args = serde_json::from_str(&args).map_err(|_| invalid())?;
+            let conn = self
+                .book
+                .as_ref()
+                .map(StoredBook::connection)
+                .ok_or_else(invalid)?;
+            let data = kassiber_wallets::draft::watch::dispatch(
+                conn,
+                &self.backends,
+                &mut self.watch,
+                &args,
+                &kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::process()),
+            )?;
+            return kassiber_pytext::loads(&data.to_string()).map_err(|_| invalid());
+        }
+        // A book switch can keep this store open. Revoke even an invitation
+        // whose first reply has not reached the desktop yet.
+        #[cfg(feature = "pro")]
+        if matches!(
+            operation,
+            "ui.profiles.switch"
+                | "ui.profiles.create"
+                | "ui.profiles.reset_data"
+                | "ui.workspace.create"
+                | "ui.workspace.delete"
+                | "ui.onboarding.complete"
+                | "context.set"
+        ) {
+            self.peer = Default::default();
+            self.exchange = None;
+        }
+        #[cfg(feature = "pro")]
+        if operation == kassiber_daemon::BOOK_EXCHANGE {
+            return self.exchange_books(args);
+        }
         if operation == kassiber_daemon::WALLET_INSPECTION
             || operation == kassiber_daemon::WALLET_CONFIGURATION
         {
@@ -1851,8 +1931,35 @@ impl Book for RealBook {
                 "ui.wallets.signers" => draft::signers::dispatch(self.conn()?, &args),
                 "ui.wallets.policy" => draft::setup::preview(self.conn()?, &args),
                 "ui.wallets.draft" => draft::prepare(self.conn()?, &args),
+                "ui.wallets.peer" => {
+                    let conn = self
+                        .book
+                        .as_ref()
+                        .map(StoredBook::connection)
+                        .ok_or_else(invalid)?;
+                    draft::peer::dispatch(
+                        conn,
+                        &mut self.peer,
+                        &args,
+                        &kassiber_net::Gate::new(
+                            live_offline_state,
+                            kassiber_net::Ledger::process(),
+                        ),
+                    )
+                }
                 "ui.wallets.signatures" => {
-                    draft::signatures::inspect(self.conn()?, &self.backends, &args)
+                    let mut view = draft::signatures::inspect(self.conn()?, &self.backends, &args)?;
+                    if let Some(lang @ ("de" | "en")) = args["document"].as_str() {
+                        use kassiber_reports::report_design::{transaction, Lang};
+                        let stamp = kassiber_setup::Sources::now(&SetupSources, self.conn()?)?;
+                        let pdf = transaction(
+                            &view,
+                            if lang == "de" { Lang::De } else { Lang::En },
+                            stamp,
+                        )?;
+                        view["pdf"] = serde_json::Value::String(pdf);
+                    }
+                    Ok(view)
                 }
                 "ui.wallets.broadcast" => draft::signatures::broadcast(
                     self.conn()?,
@@ -3841,6 +3948,12 @@ impl Book for RealBook {
         Ok(())
     }
     fn close(&mut self) -> Result<(), AppError> {
+        self.watch = None;
+        #[cfg(feature = "pro")]
+        {
+            self.peer = Default::default();
+            self.exchange = None;
+        }
         if let Some(book) = self.book.take() {
             if let Err(failure) = book.close() {
                 self.book = Some(*failure.resource);

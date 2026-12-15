@@ -26,6 +26,7 @@ mod strings;
 mod strings_es;
 mod strings_ja;
 mod summary;
+mod transaction;
 mod us;
 mod wealth;
 mod year_handoff;
@@ -37,6 +38,7 @@ pub use locale::Lang;
 pub use source_funds::source_funds;
 pub(crate) use summary::prepare as prepare_summary;
 pub use summary::{summary, summary_model};
+pub use transaction::transaction;
 pub use wealth::wealth;
 pub use year_handoff::year_handoff;
 

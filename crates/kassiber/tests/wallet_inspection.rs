@@ -87,6 +87,28 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         &json!({"action":"preview","wallet":"w","expected_scope":scope})
     )["error"]
         .is_object());
+    let watch = "ui.wallets.watch";
+    assert_eq!(
+        ask(watch, &json!({"action":"catalog"}))["error"]["code"],
+        "validation"
+    );
+    let list = ask(watch, &json!({"action":"catalog","expected_scope":scope}));
+    let target = &list["data"]["wallets"][0];
+    assert_eq!(target["id"], "w", "{list}");
+    assert_eq!(target["backend"], "testserver");
+    assert_eq!(target.as_object().unwrap().len(), 3);
+    assert!(ask(
+        watch,
+        &json!({"action":"start","wallet":"w","binding":target["binding"],"expected_scope":scope})
+    )["error"]
+        .is_object());
+    assert_eq!(
+        ask(
+            "ui.wallets.sync",
+            &json!({"wallet":"w","process_journals":false,"watch_binding":"stale","expected_scope":scope})
+        )["error"]["code"],
+        "stale_context"
+    );
     let before = desk.tables();
     let summary = inspect(&args);
     assert_eq!(summary["data"]["required"], 2, "{summary}");
@@ -135,8 +157,8 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     let mut bad = args.clone();
     bad["proposal"] = json!({});
     assert!(inspect(&bad)["error"].is_object());
-    if !cfg!(feature = "pro") {
-        assert!(ask("ui.wallets.signers", &args)["error"].is_object());
+    for kind in kassiber_daemon::PRO_KINDS {
+        assert_eq!(ask(kind, &args)["error"]["code"], "pro_disabled");
     }
     let mut verify = args.clone();
     verify["action"] = json!("verify");

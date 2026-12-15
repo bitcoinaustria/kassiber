@@ -1090,3 +1090,36 @@ fn detect_drops_candidates_whose_node_follows_another_chain() {
     assert_ne!(found[0]["credential_ref"], json!(reference("test")));
     assert_eq!(server.requests().len(), 10);
 }
+
+#[test]
+fn live_change_notifications_wake_once_even_during_the_initial_batch() {
+    let hash = "a1".repeat(32);
+    let server = FakeElectrum::script(vec![
+        (
+            1,
+            format!("{}\n", json!({"id":1,"result":["fixture","1.4"]})),
+        ),
+        (
+            1,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                json!({"method":"blockchain.scripthash.subscribe","params":[hash,null]}),
+                json!({"id":2,"result":null}),
+                json!({"method":"blockchain.headers.subscribe","params":[{"height":42}]}),
+                json!({"method":"unrelated","params":[]})
+            ),
+        ),
+    ])
+    .unwrap();
+    let config = backend(server.url(), true);
+    let grant = Consent::narrowly_scoped(config.request());
+    let mut client =
+        ElectrumClient::connect(config, &gate(Offline::Online), Some(grant), deadline()).unwrap();
+    client
+        .subscribe_scripts(&[hash], deadline(), &|| Ok(()))
+        .unwrap();
+    assert!(client.wait_for_change(deadline()).unwrap());
+    assert!(client.wait_for_change(deadline()).unwrap());
+    assert!(client.wait_for_change(deadline()).is_err());
+    assert_eq!(server.requests().len(), 2);
+}

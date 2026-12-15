@@ -31,17 +31,24 @@ pub const BANK_STATEMENTS: &str = "bank_statements";
 pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 /// Merchant invoices and what they name (`merchant_evidence`).
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
+/// Opt-in book history for cooperating replicas.
+pub(crate) const REVISION_LOOKUP: &str = "book_revision_lookup";
+pub const BOOK_REVISIONS: &str = "book_revisions";
 /// Explicit Bitcoin account groups. Never a source of funds.
 pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
 /// Wallet-local label revisions and signature verification records.
 pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
-/// A pending offline signing request per wallet, separate from audit history.
+/// Concurrent offline proposals and wallet-local organization metadata.
+pub const BITCOIN_WORKSPACE: &str = "bitcoin_workspace";
+/// The original offline signing slot, kept for existing books.
 pub const BITCOIN_PROPOSALS: &str = "bitcoin_proposals";
 // A separate index-only group admits earlier books with signer events.
 // It joins on the next explicit signer write, never on a display read.
 const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
 /// Every group and the object whose presence marks it started.
-const GROUPS: &[(&str, &str)] = &[
+pub(crate) const GROUPS: &[(&str, &str)] = &[
+    (BOOK_REVISIONS, "book_revisions"),
+    (BITCOIN_WORKSPACE, "bitcoin_pending"),
     (BITCOIN_PROPOSALS, "bitcoin_proposals"),
     (BITCOIN_SIGNERS, "bitcoin_signer_events"),
     (BITCOIN_SIGNER_LOOKUP, "idx_bitcoin_signer_txid"),
@@ -49,6 +56,7 @@ const GROUPS: &[(&str, &str)] = &[
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
+    (REVISION_LOOKUP, "idx_revision_by_device"),
 ];
 
 fn fixture() -> &'static Value {
@@ -75,7 +83,7 @@ pub fn present(conn: &Connection, group: &str) -> Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type=? AND name=?)",
         [
-            if group == BITCOIN_SIGNER_LOOKUP {
+            if matches!(group, BITCOIN_SIGNER_LOOKUP | REVISION_LOOKUP) {
                 "index"
             } else {
                 "table"

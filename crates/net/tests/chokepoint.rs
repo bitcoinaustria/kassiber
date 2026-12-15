@@ -321,6 +321,8 @@ fn reviewed_rune_patch(item: &Item) -> bool {
 
 fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool {
     const NET_ONLY: &[&str] = &[
+        "iroh",
+        "netdev",
         "httparse",
         "idna_adapter",
         "rustls",

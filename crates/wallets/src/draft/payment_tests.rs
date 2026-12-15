@@ -379,3 +379,369 @@ fn refuses_ambiguous_payments_unsafe_absolute_fees_and_malformed_rates() {
         assert!(prepare(&c, &x).is_err());
     }
 }
+
+#[test]
+fn inclusive_fee_is_bound_to_one_output_and_rechecked_on_export() {
+    for multi in [false, true] {
+        let (c, args) = book(multi);
+        for i in [0, 1] {
+            let mut p = batch(&args);
+            p["subtract_fee_from"] = json!(i);
+            let (view, psbt) = export(&c, &mut p);
+            let fee = view["fee_sat"].as_u64().unwrap();
+            assert_eq!(view["change_sat"], 100000);
+            for (j, out) in psbt.unsigned_tx.output.iter().take(2).enumerate() {
+                assert_eq!(
+                    out.value.to_sat() + if j == i { fee } else { 0 },
+                    [60000, 40000][j]
+                );
+            }
+            p["subtract_fee_from"] = json!(1 - i);
+            assert!(prepare(&c, &p).is_err());
+        }
+        let mut exact = json!({"wallet":"w","outpoint":args["outpoint"],"recipient":args["recipient"],"amount_sat":"200000","fee_sat":"600","subtract_fee_from":0});
+        let (view, psbt) = export(&c, &mut exact);
+        assert_eq!(view["amount_sat"], 199400);
+        assert_eq!(psbt.unsigned_tx.output.len(), 1);
+        let mut ask = json!({"wallet":"w","selection":"privacy","candidates":[args["outpoint"],args["outpoint"].as_str().unwrap().replace(":0",":1")],"recipient":args["recipient"],"amount_sat":"220000","sat_vb":"2","subtract_fee_from":0});
+        assert!(prepare(&c, &ask).is_err());
+        ask["amount_sat"] = json!("200000");
+        assert_eq!(
+            prepare(&c, &ask).unwrap()["outpoints"],
+            json!([args["outpoint"]])
+        );
+        ask["subtract_fee_from"] = json!(1);
+        assert!(prepare(&c, &ask).is_err());
+    }
+}
+
+#[test]
+fn next_address_is_bounded_and_does_not_change_the_book() {
+    let (c, _) = book(false);
+    let before = c.total_changes();
+    let first = setup::preview(&c, &json!({"wallet":"w"})).unwrap();
+    let next = setup::preview(
+        &c,
+        &json!({"wallet":"w","receive_index":first["next_index"]}),
+    )
+    .unwrap();
+    assert_ne!(first["address"], next["address"]);
+    assert_eq!(next["index"], first["next_index"]);
+    for i in [0, 1 << 30] {
+        assert!(setup::preview(&c, &json!({"wallet":"w","receive_index":i})).is_err());
+    }
+    assert_eq!(before, c.total_changes());
+}
+
+#[test]
+fn separate_proposals_reserve_inputs_and_keep_their_own_change() {
+    let (c, mut a) = book(false);
+    let mut b = a.clone();
+    b["outpoint"] = json!(a["outpoint"].as_str().unwrap().replace(":0", ":1"));
+    b["amount_sat"] = json!("30000");
+    let old = prepare(&c, &b).unwrap();
+    let first = prepare(&c, &a).unwrap();
+    a["review_id"] = first["review_id"].clone();
+    let hold =
+        |p: &Value| signers::dispatch(&c, &json!({"action":"queue","wallet":"w","proposal":p}));
+    let one = hold(&a).unwrap();
+    let inbox = || signers::dispatch(&c, &json!({"action":"inbox","offset":0})).unwrap();
+    assert_eq!(inbox()["count"], 1);
+    let first_item = inbox()["items"][0].clone();
+    assert_eq!(first_item["revision"], one["queued"]["revision"]);
+    assert_eq!(first_item["conflict"], false);
+    assert_eq!(first_item.as_object().unwrap().len(), 6);
+    assert!(signers::inspection(&c, &json!({"action":"inbox","offset":0})).is_err());
+    let mut conflicting = b.clone();
+    conflicting["recipient"] = first["change"].clone();
+    assert_eq!(prepare(&c, &conflicting).unwrap_err().code, "draft_queued");
+    assert!(hold(&a).is_err());
+    b["review_id"] = old["review_id"].clone();
+    assert!(hold(&b).is_err());
+    b.as_object_mut().unwrap().remove("review_id");
+    let second = prepare(&c, &b).unwrap();
+    assert_ne!(first["change"], second["change"]);
+    b["review_id"] = second["review_id"].clone();
+    let two = hold(&b).unwrap();
+    assert_eq!(two["queued"]["others"][0], one["queued"]);
+    assert_eq!(two["held"].as_object().unwrap().len(), 2);
+    let action = |s: &str, p: &Value| {
+        signers::dispatch(
+            &c,
+            &json!({"action":s,"wallet":"w","revision":p["queued"]["revision"]}),
+        )
+    };
+    assert_eq!(action("resume", &one).unwrap()["change"], first["change"]);
+    assert_eq!(
+        action("discard", &one).unwrap()["queued"]["revision"],
+        two["queued"]["revision"]
+    );
+    let resumed = action("resume", &two).unwrap();
+    assert_eq!(resumed["change"], second["change"]);
+    assert_eq!(resumed["revision"], two["queued"]["revision"]);
+    assert!(action("discard", &one).is_err());
+    c.execute(
+        "UPDATE wallet_utxos SET spent_by='other' WHERE outpoint=?",
+        [b["outpoint"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(inbox()["items"][0]["conflict"], true);
+    assert!(action("resume", &two).is_err());
+    assert!(action("discard", &two).unwrap()["queued"].is_null());
+    assert_eq!(inbox()["count"], 0);
+}
+
+#[test]
+fn organizer_is_local_revision_bound_and_applies_to_rebuilt_transactions() {
+    let (c, mut args) = book(false);
+    args["recipient"] = json!("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+    let edit = |rev: u64, k: &str, key: &Value, value: Value| {
+        signers::dispatch(
+            &c,
+            &json!({"action":"organize","wallet":"w","revision":rev,"kind":k,"subjects":[key],"detail":value}),
+        )
+    };
+    let op = &args["outpoint"];
+    let address = &args["recipient"];
+    let mut exported = args.clone();
+    export(&c, &mut exported);
+    edit(0, "coin", op, json!({"locked":true,"tag":"Cold"})).unwrap();
+    assert!(prepare(&c, &exported).is_err());
+    assert!(edit(0, "coin", op, json!({"locked":false})).is_err());
+    edit(1, "coin", op, json!({"locked":false})).unwrap();
+    edit(
+        2,
+        "collection",
+        &json!("Cold"),
+        json!({"color":1,"locked":true}),
+    )
+    .unwrap();
+    assert!(prepare(&c, &args).is_err());
+    edit(3, "coin", op, json!({"tag":""})).unwrap();
+    prepare(&c, &args).unwrap();
+    assert!(edit(
+        4,
+        "policy",
+        &json!("send"),
+        json!({"limit":null,"allowlist":true})
+    )
+    .is_err());
+    assert!(edit(
+        4,
+        "contact",
+        address,
+        json!({"favorite":true,"name":"Vendor","amount":4500})
+    )
+    .is_err());
+    edit(4, "policy", &json!("send"), json!({"limit":1})).unwrap();
+    assert!(prepare(&c, &exported).is_err());
+    edit(5, "policy", &json!("send"), json!({"limit":null})).unwrap();
+    prepare(&c, &exported).unwrap();
+    assert!(signers::inspection(&c, &json!({"wallet":"w","action":"organize"})).is_err());
+    assert!(
+        signers::inspection(&c, &json!({"wallet":"w","action":"summary"}))
+            .unwrap()
+            .get("workspace")
+            .is_none()
+    );
+}
+
+#[test]
+fn external_review_requires_exact_bdk_reconstruction_and_wallet_prevouts() {
+    for multi in [true, false] {
+        let (c, mut args) = book(multi);
+        let (_, mut p) = export(&c, &mut args);
+        let open = |p: &Psbt| external::open(&c, &json!({"wallet":"w","open":p.serialize()}));
+        let request = open(&p).unwrap();
+        let review = signatures::checked(&c, &request, false).unwrap().0;
+        assert_eq!(review["external"], true);
+        assert!(review["signed_by"].as_array().unwrap().is_empty());
+        let before = p.clone();
+        p.inputs[0].witness_utxo.as_mut().unwrap().value = Amount::from_sat(1);
+        assert!(open(&p).is_err());
+        p = before.clone();
+        p.unsigned_tx.output.swap(0, 1);
+        assert!(open(&p).is_err());
+        p = before.clone();
+        p.unsigned_tx.input[0].sequence = bitcoin::Sequence::MAX;
+        assert!(open(&p).is_err());
+        p = before.clone();
+        p.unsigned_tx.input[0].previous_output = OutPoint::null();
+        assert!(open(&p).is_err());
+        p = before;
+        p.unsigned_tx.lock_time = bitcoin::absolute::LockTime::ZERO;
+        assert!(open(&p).is_ok());
+    }
+}
+
+#[test]
+fn taproot_key_path_uses_local_origins_and_refuses_tampering() {
+    use bitcoin::{
+        bip32::{DerivationPath, Xpriv, Xpub},
+        secp256k1::Secp256k1,
+        Network,
+    };
+    let secp = Secp256k1::new();
+    let master = Xpriv::new_master(Network::Signet, &[19; 32]).unwrap();
+    let account = master
+        .derive_priv(&secp, &"m/86'/1'/0'".parse::<DerivationPath>().unwrap())
+        .unwrap();
+    let fp = master.fingerprint(&secp);
+    let pk = Xpub::from_priv(&secp, &account);
+    let desc = |branch| format!("tr([{fp}/86'/1'/0']{pk}/{branch}/*)");
+    let c = empty();
+    let mut args = fixture::populate(&c, Some("signet"), desc(0), desc(1));
+    args["recipient"] = json!("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+    let (view, mut p) = export(&c, &mut args);
+    assert_eq!(view["taproot"], true);
+    let receive = setup::preview(&c, &json!({"wallet":"w"})).unwrap();
+    assert_eq!(receive["device_display"], false);
+    assert!(p.sign(&master, &secp).is_ok());
+    let check =
+        |p: &Psbt| signatures::checked(&c, &json!({"proposal":args,"signed":p.serialize()}), false);
+    let (review, tx) = check(&p).unwrap();
+    assert_eq!(review["signed_by"], json!([fp.to_string()]));
+    let tx = tx.unwrap();
+    let mut bad = p.clone();
+    bad.inputs[0].tap_key_sig.as_mut().unwrap().sighash_type =
+        bitcoin::sighash::TapSighashType::None;
+    assert!(check(&bad).is_err());
+    let mut corrupt = p.inputs[0].tap_key_sig.unwrap().signature.serialize();
+    corrupt[12] ^= 1;
+    bad.inputs[0].tap_key_sig = p.inputs[0].tap_key_sig;
+    bad.inputs[0].tap_key_sig.as_mut().unwrap().signature =
+        bitcoin::secp256k1::schnorr::Signature::from_slice(&corrupt).unwrap();
+    assert!(check(&bad).is_err());
+    p.inputs[0].tap_key_sig = None;
+    p.inputs[0].final_script_witness = Some(tx.input[0].witness.clone());
+    assert!(check(&p).unwrap().1.is_some());
+    assert!(signatures::checked(&c, &json!({"proposal":args}), true).is_err());
+    super::observed_tests::verify_synced(&c, tx, 1, &fp.to_string(), "");
+}
+
+#[test]
+fn note_and_change_collection_are_bound_to_the_actual_transaction() {
+    let (c, mut args) = book(false);
+    let (view, p) = export(&c, &mut args);
+    let txid = p.unsigned_tx.compute_txid().to_string();
+    let note = |id: &str| {
+        signers::dispatch(
+            &c,
+            &json!({"wallet":"w","action":"organize","kind":"note","revision":0,"proposal":args,"subjects":[id],"detail":{"text":"Invoice 82","change":"Reserve"}}),
+        )
+    };
+    assert!(note(&"00".repeat(32)).is_err());
+    let saved = note(&txid).unwrap();
+    assert_eq!(saved["workspace"]["note"][&txid], "Invoice 82");
+    assert_eq!(
+        saved["workspace"]["coin"][format!("{txid}:1")]["tag"],
+        "Reserve"
+    );
+    let unchanged = prepare(&c, &args).unwrap();
+    assert_eq!(unchanged["review_id"], view["review_id"]);
+    assert!(!unchanged.to_string().contains("Invoice 82"));
+}
+
+#[test]
+fn previous_recipient_rule_stays_private_and_requires_explicit_removal() {
+    use kassiber_store::optional::{self, BITCOIN_WORKSPACE};
+    let (c, mut args) = book(false);
+    let addr = "tb1qru0378clru0378clru0378clru0378clnfp0rf";
+    args["recipient"] = json!(addr);
+    optional::ensure(&c, BITCOIN_WORKSPACE).unwrap();
+    c.execute_batch(r#"INSERT INTO bitcoin_workspace_events VALUES
+        ('w','p',1,'policy','send','{"limit":null,"allowlist":true}'),
+        ('w','p',2,'contact','tb1qru0378clru0378clru0378clru0378clnfp0rf','{"name":"Private vendor","favorite":true}');"#).unwrap();
+    let summary = signers::summary(&c, "w", false, true).unwrap();
+    assert_eq!(summary["workspace"]["revision"], 2);
+    assert!(summary["workspace"].get("contact").is_none());
+    assert!(!summary.to_string().contains(addr));
+    assert!(!summary.to_string().contains("Private vendor"));
+    let save = |rev: u64, detail: Value| {
+        signers::dispatch(
+            &c,
+            &json!({"wallet":"w","action":"organize","revision":rev,"kind":"policy","subjects":["send"],"detail":detail}),
+        )
+    };
+    prepare(&c, &args).unwrap();
+    let state = save(2, json!({"limit":null})).unwrap();
+    assert_eq!(state["workspace"]["policy"]["send"]["allowlist"], true);
+    assert!(save(3, json!({"limit":null,"allowlist":false})).is_err());
+    c.execute(
+        "INSERT INTO bitcoin_workspace_events VALUES ('w','p',4,'contact',?1,'null')",
+        [addr],
+    )
+    .unwrap();
+    assert!(prepare(&c, &args).is_err());
+    assert!(save(3, json!({"limit":null,"clear_restriction":true})).is_err());
+    save(4, json!({"limit":null,"clear_restriction":true})).unwrap();
+    prepare(&c, &args).unwrap();
+}
+
+#[test]
+fn absolute_height_is_bound_for_standard_and_fee_inclusive_outputs() {
+    for inclusive in [true, false] {
+        let (c, mut args) = book(false);
+        if inclusive {
+            args["subtract_fee_from"] = json!(0);
+        }
+        for value in [json!(0), json!(500000000), json!("120"), json!(-1)] {
+            args["lock_height"] = value;
+            assert!(prepare(&c, &args).is_err());
+        }
+        args["lock_height"] = json!(120);
+        let (r, p) = export(&c, &mut args);
+        assert!(p.unsigned_tx.is_lock_time_enabled());
+        assert_eq!(r["lock_time"], 120);
+        assert_eq!(r["waiting_height"], true);
+        let imported = external::open(&c, &json!({"wallet":"w","open":p.serialize()})).unwrap();
+        assert_eq!(imported["proposal"]["lock_height"], 120);
+        args["lock_height"] = json!(100);
+        assert!(prepare(&c, &args).is_err());
+        args.as_object_mut().unwrap().remove("review_id");
+        assert_eq!(prepare(&c, &args).unwrap()["waiting_height"], false);
+    }
+}
+
+#[test]
+fn previous_outputs_are_matched_by_script_in_review_order() {
+    let (c, mut args) = book(false);
+    let wallet = setup::synced(&c, "p", "w", "signet", None).unwrap();
+    let (_, mut p) = export(&c, &mut args);
+    assert!(signatures::reused_outputs(&wallet, &p).is_empty());
+    p.unsigned_tx.output[0].script_pubkey = p.inputs[0]
+        .witness_utxo
+        .as_ref()
+        .unwrap()
+        .script_pubkey
+        .clone();
+    assert_eq!(signatures::reused_outputs(&wallet, &p), vec![0]);
+    p.unsigned_tx.output.swap(0, 1);
+    assert_eq!(signatures::reused_outputs(&wallet, &p), vec![1]);
+}
+
+#[test]
+fn confirmation_tracking_follows_local_observations_and_reorganizations() {
+    let (c, _) = book(false);
+    let id = "ab".repeat(32);
+    let status = || {
+        signers::dispatch(&c,&json!({"action":"inbox","offset":0,"sent":[{"wallet":"w","txid":id},{"wallet":"x","txid":id}]})).unwrap()["tracked"].clone()
+    };
+    assert_eq!(status(), json!([null, null]));
+    c.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,
+        direction,asset,amount,fee,created_at) VALUES('payment','ws','p','w',?1,'txid','receipt','2026','outbound','BTC',100000000,4000,'2026')",
+        [&id]).unwrap();
+    assert_eq!(status(), json!([{"id":"payment","confirmed":false},null]));
+    c.execute(
+        "UPDATE transactions SET confirmed_at='2026-12-01' WHERE id='payment'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(status()[0]["confirmed"], true);
+    c.execute(
+        "UPDATE transactions SET confirmed_at=NULL WHERE id='payment'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(status()[0]["confirmed"], false);
+}

@@ -153,6 +153,16 @@ pub fn execute(
                 }
             }
         }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_WORKSPACE)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            for table in ["bitcoin_pending", "bitcoin_workspace_events"] {
+                let n = tx
+                    .execute(&format!("DELETE FROM {table} WHERE profile_id = ?"), [&pid])
+                    .map_err(sql_error)?;
+                replace(&mut removed, table, Value::Int((n as i64).into()));
+            }
+        }
         if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_PROPOSALS)
             .map_err(|e| AppError::new(e.code, e.message))?
         {
@@ -177,6 +187,18 @@ pub fn execute(
             replace(
                 &mut removed,
                 "bitcoin_account_memberships",
+                Value::Int((n as i64).into()),
+            );
+        }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BOOK_REVISIONS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute("DELETE FROM book_revisions WHERE profile_id=?", [&pid])
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "book_revisions",
                 Value::Int((n as i64).into()),
             );
         }

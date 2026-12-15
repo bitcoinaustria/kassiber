@@ -338,11 +338,22 @@ pub trait Book: Send {
         Err(not_implemented("diagnostics", "public report"))
     }
 
+    #[cfg(feature = "pro")]
+    fn device_remaining(&mut self) -> Option<std::time::Duration> {
+        None
+    }
+    #[cfg(feature = "pro")]
+    fn device_update(&mut self, _session: &str) -> Result<kassiber_backup::Import, AppError> {
+        Err(not_implemented("backup", "device update"))
+    }
     fn backup_fingerprint(
         &self,
         _project: Option<&str>,
     ) -> Result<kassiber_backup::desktop::Fingerprint, AppError> {
         Err(not_implemented("backup", "restore fingerprint"))
+    }
+    fn backup_lineage(&self) -> Result<kassiber_backup::desktop::Lineage, AppError> {
+        Ok(Default::default())
     }
     fn backup_summary(&self) -> Result<Value, AppError> {
         Err(not_implemented("backup", "book summary"))

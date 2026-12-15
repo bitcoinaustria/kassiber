@@ -392,6 +392,29 @@ impl Sync {
             .collect()
     }
 
+    pub(crate) fn watch_matches(&self, id: &str, token: &str) -> bool {
+        let [one] = self.selected.as_slice() else {
+            return false;
+        };
+        if self.force_full
+            || self.all
+            || !self.refused.is_empty()
+            || one.btcpay
+            || one.file.is_some()
+            || one.node.is_some()
+            || or_text(field(&one.row, "id")) != id
+        {
+            return false;
+        }
+        let (Ok(c), Some(b)) = (
+            crate::freshness::sources::stored_wallet_config(&one.row),
+            &one.backend,
+        ) else {
+            return false;
+        };
+        crate::draft::watch::binding(&or_text(field(&one.row, "profile_id")), id, &c, b).as_deref()
+            == Some(token)
+    }
     pub fn wallet_ids(&self) -> Vec<String> {
         self.selected
             .iter()

@@ -9,7 +9,7 @@ authors.workspace = true
 publish.workspace = true
 
 [features]
-pro = ["kassiber-chain/pro"]
+pro = ["kassiber-chain/pro","kassiber-net/peer"]
 # Only the standalone Signet example needs a synthetic BDK projection.
 # The full test harness includes fixtures from the separate test-data archive.
 test-hooks = []

@@ -125,6 +125,7 @@ fn tables_match_python() {
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
         ("ui.wallets.inspection", "wallets.reveal_descriptor"),
+        ("ui.wallets.watch", "wallets.reveal_descriptor"),
         ("ui.wallets.configuration", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
         ("ui.wallets.draft", "wallets.reveal_descriptor"),
@@ -136,6 +137,12 @@ fn tables_match_python() {
         ("ui.wallets.signers", "wallets.reveal_descriptor"),
         #[cfg(feature = "pro")]
         ("ui.wallets.broadcast", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.books.exchange", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.onboarding.receive", "wallets.reveal_descriptor"),
+        #[cfg(feature = "pro")]
+        ("ui.wallets.peer", "wallets.reveal_descriptor"),
         (
             "ui.connections.exchange.status",
             "ui.connections.btcpay.key_guide",

@@ -32,6 +32,7 @@ const MAX_CANDIDATES: usize = 500;
 pub(super) enum Selection {
     Manual,
     Largest,
+    Privacy,
     Oldest,
 }
 
@@ -59,6 +60,7 @@ impl Selection {
                 points.push(outpoint(v)?);
             }
             match args["selection"].as_str() {
+                Some("privacy") => Self::Privacy,
                 Some("largest") => Self::Largest,
                 Some("oldest") => Self::Oldest,
                 _ => return Err(invalid()),
@@ -120,9 +122,11 @@ impl Fee {
 pub(super) struct Payment {
     payees: Vec<(Address, Amount)>,
     max: bool,
+    deduct: Option<usize>,
     fee: Fee,
     budget: u64,
     rbf: bool,
+    lock: Option<bitcoin::absolute::LockTime>,
 }
 
 impl Payment {
@@ -135,9 +139,11 @@ impl Payment {
         Self {
             payees,
             max: child,
+            deduct: None,
             fee: Fee::Absolute(fee),
             budget,
             rbf: true,
+            lock: None,
         }
     }
 
@@ -212,9 +218,32 @@ impl Payment {
         Ok(Self {
             payees,
             max,
+            deduct: args
+                .get("subtract_fee_from")
+                .map(|v| {
+                    v.as_u64()
+                        .filter(|i| !max && *i < rows.len() as u64)
+                        .map(|i| i as usize)
+                        .ok_or_else(invalid)
+                })
+                .transpose()?,
             fee: Fee::parse(args, budget)?,
             budget,
             rbf,
+            lock: match (args.get("lock_height"), args["zero_lock"] == true) {
+                (Some(n), false) => Some(
+                    bitcoin::absolute::LockTime::from_height(
+                        n.as_u64()
+                            .and_then(|v| u32::try_from(v).ok())
+                            .filter(|v| *v > 0)
+                            .ok_or_else(invalid)?,
+                    )
+                    .map_err(|_| invalid())?,
+                ),
+                (None, true) => Some(bitcoin::absolute::LockTime::ZERO),
+                (None, false) => None,
+                _ => return Err(invalid()),
+            },
         })
     }
 
@@ -229,6 +258,55 @@ impl Payment {
     ) -> Result<Psbt> {
         if self.payees.iter().any(|(a, _)| a == change) {
             return Err(insufficient());
+        }
+        if matches!(selection, Selection::Privacy) {
+            let mut groups = std::collections::BTreeMap::new();
+            for point in points {
+                let out = wallet.get_utxo(*point).ok_or_else(stale)?.txout;
+                let group = groups
+                    .entry(out.script_pubkey)
+                    .or_insert((Amount::ZERO, Vec::new()));
+                group.0 = group.0.checked_add(out.value).ok_or_else(stale)?;
+                group.1.push(*point);
+            }
+            let (_, group) = groups
+                .into_values()
+                .max_by_key(|g| g.0)
+                .ok_or_else(insufficient)?;
+            let psbt = self.create(wallet, &group, change, &Selection::Largest)?;
+            if psbt
+                .unsigned_tx
+                .input
+                .iter()
+                .any(|i| !group.contains(&i.previous_output))
+            {
+                return Err(stale());
+            }
+            return Ok(psbt);
+        }
+        if let Some(index) = self.deduct {
+            // Select against the gross amount. The final BDK drain pays the
+            // chosen recipient, so its value absorbs exactly the actual fee.
+            let selected;
+            let inputs = if matches!(selection, Selection::Manual) {
+                points
+            } else {
+                let gross = Self {
+                    payees: self.payees.clone(),
+                    deduct: None,
+                    fee: Fee::Absolute(Amount::ZERO),
+                    ..*self
+                };
+                selected = gross
+                    .create(wallet, points, change, selection)?
+                    .unsigned_tx
+                    .input
+                    .into_iter()
+                    .map(|i| i.previous_output)
+                    .collect::<Vec<_>>();
+                &selected
+            };
+            return self.inclusive(wallet, inputs, change, index);
         }
         let excluded = if matches!(selection, Selection::Manual) {
             Vec::new()
@@ -262,13 +340,85 @@ impl Payment {
         if !self.rbf {
             b.set_exact_sequence(Sequence::ENABLE_LOCKTIME_NO_RBF);
         }
+        if let Some(lock) = self.lock {
+            b.nlocktime(lock);
+        }
         b.ordering(TxOrdering::Untouched);
         match selection {
             Selection::Manual => b.finish(),
+            Selection::Privacy => return Err(invalid()),
             Selection::Largest => b.coin_selection(LargestFirstCoinSelection).finish(),
             Selection::Oldest => b.coin_selection(OldestFirstCoinSelection).finish(),
         }
         .map_err(|_| insufficient())
+    }
+
+    fn inclusive(
+        &self,
+        wallet: &mut Wallet,
+        points: &[OutPoint],
+        change: &Address,
+        index: usize,
+    ) -> Result<Psbt> {
+        use std::{collections::BTreeMap, sync::Arc};
+        if points.len() > MAX_INPUTS {
+            return Err(too_large());
+        }
+        let mut remainder = Amount::ZERO;
+        for p in points {
+            remainder = remainder
+                .checked_add(wallet.get_utxo(*p).ok_or_else(stale)?.txout.value)
+                .ok_or_else(stale)?;
+        }
+        let mut b = wallet.build_tx();
+        b.add_utxos(points)
+            .map_err(|_| stale())?
+            .manually_selected_only();
+        let mut order = BTreeMap::new();
+        for (i, (addr, n)) in self.payees.iter().enumerate() {
+            remainder = remainder.checked_sub(*n).ok_or_else(insufficient)?;
+            order.insert(addr.script_pubkey(), i);
+            if i != index {
+                b.add_recipient(addr.script_pubkey(), *n);
+            }
+        }
+        if remainder != Amount::ZERO {
+            if remainder < change.script_pubkey().minimal_non_dust() {
+                return Err(insufficient());
+            }
+            b.add_recipient(change.script_pubkey(), remainder);
+        }
+        b.drain_to(self.payees[index].0.script_pubkey());
+        match self.fee {
+            Fee::Rate(rate) => b.fee_rate(FeeRate::from_sat_per_kwu(rate * 25)),
+            Fee::Absolute(amount) => b.fee_absolute(amount),
+        };
+        if !self.rbf {
+            b.set_exact_sequence(Sequence::ENABLE_LOCKTIME_NO_RBF);
+        }
+        if let Some(lock) = self.lock {
+            b.nlocktime(lock);
+        }
+        let inputs = points
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, p)| (p, i))
+            .collect::<BTreeMap<_, _>>();
+        b.ordering(TxOrdering::Custom {
+            input_sort: Arc::new(move |a, b| {
+                inputs
+                    .get(&a.previous_output)
+                    .cmp(&inputs.get(&b.previous_output))
+            }),
+            output_sort: Arc::new(move |a, b| {
+                order
+                    .get(&a.script_pubkey)
+                    .unwrap_or(&usize::MAX)
+                    .cmp(order.get(&b.script_pubkey).unwrap_or(&usize::MAX))
+            }),
+        });
+        b.finish().map_err(|_| insufficient())
     }
 
     /// Validate every script, order, value and fee independently of the builder.
@@ -287,12 +437,17 @@ impl Payment {
             return Err(too_large());
         }
         if tx.input.is_empty()
+            || self
+                .lock
+                .is_some_and(|lock| tx.lock_time != lock || !tx.is_lock_time_enabled())
             || tx.input.iter().any(|i| i.sequence.is_rbf() != self.rbf)
             || !psbt.xpub.is_empty()
         {
             return Err(stale());
         }
-        if tx.output.len() != self.payees.len() + usize::from(!self.max) {
+        let fee = psbt.fee().map_err(|_| stale())?;
+        let no_change = self.max || (self.deduct.is_some() && tx.output.len() == self.payees.len());
+        if tx.output.len() != self.payees.len() + usize::from(!no_change) {
             return Err(insufficient());
         }
         let mut paid = Amount::ZERO;
@@ -306,7 +461,11 @@ impl Payment {
         ) in self.payees.iter().zip(&tx.output)
         {
             if *script_pubkey != addr.script_pubkey()
-                || (!self.max && value != expected)
+                || (if self.deduct == Some(destinations.len()) {
+                    value.checked_add(fee) != Some(*expected)
+                } else {
+                    !self.max && value != expected
+                })
                 || *value < script_pubkey.minimal_non_dust()
             {
                 return Err(stale());
@@ -314,7 +473,7 @@ impl Payment {
             paid = paid.checked_add(*value).ok_or_else(stale)?;
             destinations.push(json!({"recipient":addr.to_string(),"amount_sat":value.to_sat()}));
         }
-        let remainder = if self.max {
+        let remainder = if no_change {
             Amount::ZERO
         } else {
             let out = tx.output.last().ok_or_else(stale)?;
@@ -325,7 +484,6 @@ impl Payment {
             }
             out.value
         };
-        let fee = psbt.fee().map_err(|_| stale())?;
         if paid.checked_add(remainder).and_then(|n| n.checked_add(fee)) != Some(total) {
             return Err(stale());
         }
@@ -348,7 +506,11 @@ impl Payment {
         }
         if self.max {
             data["send_max"] = json!(true);
-        } else {
+        }
+        if let Some(i) = self.deduct {
+            data["subtract_fee_from"] = json!(i);
+        }
+        if !no_change {
             data["change"] = json!(change.to_string());
         }
         if destinations.len() == 1 {

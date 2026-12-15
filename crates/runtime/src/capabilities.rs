@@ -335,11 +335,11 @@ fn daemon_registry() -> &'static HashMap<&'static str, Capability> {
                 DAEMON_ACCOUNTING_DECISION_KINDS,
             ),
             (Capability::Admin, DAEMON_ADMIN_KINDS),
-            (Capability::Admin, "ui.wallets.inspection ui.wallets.configuration"),
+            (Capability::Admin, "ui.wallets.inspection ui.wallets.configuration ui.wallets.watch"),
             #[cfg(feature = "pro")]
             (
                 Capability::Admin,
-                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signers ui.wallets.broadcast",
+                "ui.wallets.draft ui.wallets.policy ui.wallets.signatures ui.wallets.signers ui.wallets.broadcast ui.wallets.peer ui.books.exchange ui.onboarding.receive",
             ),
         ])
     })

@@ -645,3 +645,40 @@ fn relay_only_after_confirmation_on_the_bound_fake_server() {
         assert_eq!(tx.compute_txid().to_string(), id);
     }
 }
+
+#[test]
+fn cancel_is_a_fresh_self_transfer_with_a_new_quorum() {
+    for multi in [true, false] {
+        for change in [true, false] {
+            let b = sent(multi, change, true);
+            let mut a = b.args("cancel");
+            a["sat_vb"] = json!("12");
+            let (r, p) = export(&b.conn, &mut a);
+            assert_eq!(r["wallet_outputs"], json!([true]));
+            assert_eq!(p.unsigned_tx.output.len(), 1);
+            assert_eq!(
+                p.unsigned_tx.input[0].previous_output,
+                b.original.input[0].previous_output
+            );
+            assert!(!b
+                .original
+                .output
+                .iter()
+                .any(|o| o.script_pubkey == p.unsigned_tx.output[0].script_pubkey));
+            assert!(p.inputs[0].partial_sigs.is_empty());
+            let signed = b.keys.iter().fold(p, |p, k| external(&p, *k));
+            assert!(signatures::checked(
+                &b.conn,
+                &json!({"proposal":a,"signed":signed.serialize()}),
+                false
+            )
+            .unwrap()
+            .1
+            .is_some());
+            a["fee_bump"]["additional"] = json!(b.extra);
+            assert!(prepare(&b.conn, &a).is_err());
+        }
+    }
+    let b = sent(false, true, false);
+    assert!(prepare(&b.conn, &b.args("cancel")).is_err());
+}
