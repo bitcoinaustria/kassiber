@@ -192,40 +192,27 @@ impl TxUi {
 
     /// Re-runs the client filter and sort over the loaded rows.
     pub fn refilter(&mut self, fiat: bool) {
-        let started = Instant::now();
         self.filtered.clear();
         self.order_version = next_version();
         self.filtered_with = Some((self.filters.clone(), fiat, self.candidates.clone()));
-        let matches = row_filter(&self.filters, &self.candidates);
-        self.filtered
-            .extend((0..self.rows.len()).filter(|&i| matches(&self.rows[i])));
-        sort_indices(
-            &self.rows,
-            &mut self.filtered,
-            self.filters.sort,
-            fiat,
-            &self.candidates,
-        );
-        self.last_refilter_us = started.elapsed().as_micros();
+        self.append_from(0, fiat);
     }
 
     fn append_from(&mut self, start: usize, fiat: bool) {
         let started = Instant::now();
-        if start < self.rows.len() {
-            let matches = row_filter(&self.filters, &self.candidates);
-            let appended: Vec<usize> = (start..self.rows.len())
-                .filter(|&i| matches(&self.rows[i]))
-                .collect();
-            if merge_sorted_indices(
-                &self.rows,
-                &mut self.filtered,
-                &appended,
-                self.filters.sort,
-                fiat,
-                &self.candidates,
-            ) {
-                self.order_version = next_version();
-            }
+        let sorted = self.filtered.len();
+        let matches = row_filter(&self.filters, &self.candidates);
+        self.filtered
+            .extend((start..self.rows.len()).filter(|&i| matches(&self.rows[i])));
+        if sort_indices(
+            &self.rows,
+            &mut self.filtered,
+            sorted,
+            self.filters.sort,
+            fiat,
+            &self.candidates,
+        ) {
+            self.order_version = next_version();
         }
         self.last_refilter_us = started.elapsed().as_micros();
     }
@@ -910,10 +897,9 @@ fn on_list(app: &mut App, r: &Reply) {
     ui.next_cursor = d["nextCursor"].as_str().map(str::to_owned);
     ui.has_more = d["hasMore"].as_bool().unwrap_or(false) && ui.next_cursor.is_some();
     ui.list = ListState::Ready;
-    // Rune need not report the same visible range twice. A page entirely hidden
-    // by the client filter (or a short replacement) can leave every key unchanged.
+    // Rune need not report the same range twice. The empty loader also occupies one row.
     if ui.has_more
-        && previous_len == ui.filtered.len()
+        && (previous_len == ui.filtered.len() || was_empty_loader && ui.filtered.len() == 1)
         && ui.visible_end.is_some_and(|end| end + 8 >= previous_len)
         && (!more || ui.next_cursor != previous_cursor)
         && app.route.path() == "/transactions"
@@ -1061,15 +1047,16 @@ mod switch_tests {
         );
     }
 
+    fn page(app: &mut App, more: bool, rows: Value) {
+        app.txs
+            .queue
+            .push_back((Some(app.txs.list_key.clone()), more));
+        on_list(app, &reply(json!({"txs": rows})));
+    }
+
     #[test]
     fn appending_overlapping_pages_matches_a_full_filter_and_stable_sort() {
         let mut app = crate::app::tests::quiet_app();
-        let page = |app: &mut App, more, rows: Value| {
-            app.txs
-                .queue
-                .push_back((Some(app.txs.list_key.clone()), more));
-            on_list(app, &reply(json!({"txs": rows})));
-        };
         page(
             &mut app,
             false,
@@ -1168,133 +1155,36 @@ mod switch_tests {
     }
 
     #[test]
-    fn sorted_appends_preserve_order_version_when_prefix_holds_and_invalidate_on_reorder() {
+    fn sorted_appends_rekey_only_when_an_earlier_row_moves() {
         let mut app = crate::app::tests::quiet_app();
         app.prefs.currency = crate::app::Currency::Fiat;
-        let page = |app: &mut App, more, rows: Value| {
-            app.txs
-                .queue
-                .push_back((Some(app.txs.list_key.clone()), more));
-            on_list(app, &reply(json!({"txs": rows})));
-        };
-        let assert_matches_full = |app: &mut App, context: &str| {
-            let incremental = app.txs.filtered.clone();
-            let fiat = fiat_mode(app);
-            app.txs.refilter(fiat);
-            assert_eq!(incremental, app.txs.filtered, "{context}");
-        };
-
-        // Date Asc: in-order append with tie across boundary keeps order_version.
         app.txs.filters.sort = Some((SortKey::Date, Dir::Asc));
-        page(
-            &mut app,
-            false,
-            json!([
-                {"id":"d1","date":"2026-01-01 10:00"},
-                {"id":"d2","date":"2026-01-02 10:00"}
-            ]),
-        );
-        let v0 = app.txs.order_version;
+        page(&mut app, false, json!([{"id":"a","date":"2026-01-01"}]));
+        let initial = app.txs.order_version;
         page(
             &mut app,
             true,
-            json!([
-                {"id":"d2","date":"2026-01-02 10:00"},
-                {"id":"d3","date":"2026-01-02 10:00"},
-                {"id":"d4","date":"2026-01-03 10:00"}
-            ]),
+            json!([{"id":"a"},{"id":"b","date":"2026-01-01"},{"id":"u"}]),
         );
-        assert_eq!(app.txs.order_version, v0, "in-order tie + duplicate append");
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["d1", "d2", "d3", "d4"]
-        );
-        // Append all-duplicates: order_version unchanged.
-        page(
-            &mut app,
-            true,
-            json!([{"id":"d1","date":"2026-01-01 10:00"}]),
-        );
-        assert_eq!(app.txs.order_version, v0, "all-duplicate append");
-        // Append unknown date after knowns: unknowns go last, prefix untouched!
-        page(&mut app, true, json!([{"id":"u1","date":"unknown"}]));
-        assert_eq!(app.txs.order_version, v0, "unknown after known");
-        // Append another unknown after unknown: tie order preserved, prefix untouched!
-        page(&mut app, true, json!([{"id":"u2","date":"unknown"}]));
-        assert_eq!(app.txs.order_version, v0, "unknown after unknown");
-        // Append a known date after an existing unknown: must reorder before unknowns and bump.
-        page(
-            &mut app,
-            true,
-            json!([{"id":"d5","date":"2026-01-04 10:00"}]),
-        );
-        assert_ne!(
-            app.txs.order_version, v0,
-            "known row before existing unknown"
-        );
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["d1", "d2", "d3", "d4", "d5", "u1", "u2"]
-        );
-        assert_matches_full(&mut app, "date asc with ties and unknowns");
+        assert_eq!(app.txs.order_version, initial);
+        assert_eq!(app.txs.filtered, [0, 1, 2]);
+        page(&mut app, true, json!([{"id":"c","date":"2026-01-02"}]));
+        assert_ne!(app.txs.order_version, initial);
+        assert_eq!(app.txs.filtered, [0, 1, 3, 2]);
 
-        // Amount Desc in Fiat with mixed currencies and unpriced rows.
         app.txs.filters.sort = Some((SortKey::Amount, Dir::Desc));
         page(
             &mut app,
             false,
-            json!([
-                {"id":"m1","eur":500.0,"fiatCurrency":"EUR","amountSat":100},
-                {"id":"m2","eur":200.0,"fiatCurrency":"USD","amountSat":100}
-            ]),
+            json!([{"id":"a","eur":500.0},{"id":"b","eur":200.0,"fiatCurrency":"USD"}]),
         );
-        let v1 = app.txs.order_version;
-        // Strictly descending mixed-currency append + unpriced row at end: prefix untouched!
-        page(
-            &mut app,
-            true,
-            json!([
-                {"id":"m3","eur":200.0,"fiatCurrency":"EUR","amountSat":100},
-                {"id":"m4","eur":50.0,"fiatCurrency":"CHF","amountSat":100},
-                {"id":"m_unpriced","amountSat":100}
-            ]),
-        );
-        assert_eq!(
-            app.txs.order_version, v1,
-            "in-order mixed currency + unpriced"
-        );
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["m1", "m2", "m3", "m4", "m_unpriced"]
-        );
-        // Out-of-order mixed currency row (eur 300 arrives later): merges and bumps order_version.
-        page(
-            &mut app,
-            true,
-            json!([{"id":"m5","eur":300.0,"fiatCurrency":"USD","amountSat":100}]),
-        );
-        assert_ne!(app.txs.order_version, v1, "out-of-order mixed currency");
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["m1", "m5", "m2", "m3", "m4", "m_unpriced"]
-        );
-        assert_matches_full(&mut app, "mixed currency amount desc");
+        let initial = app.txs.order_version;
+        page(&mut app, true, json!([{"id":"u"},{"id":"c","eur":200.0}]));
+        assert_eq!(app.txs.order_version, initial);
+        assert_eq!(app.txs.filtered, [0, 1, 3, 2]);
+        page(&mut app, true, json!([{"id":"d","eur":300.0}]));
+        assert_ne!(app.txs.order_version, initial);
+        assert_eq!(app.txs.filtered, [0, 4, 1, 3, 2]);
     }
 
     #[test]
@@ -1302,12 +1192,6 @@ mod switch_tests {
         let mut app = crate::app::tests::quiet_app();
         app.prefs.currency = crate::app::Currency::Btc;
         app.txs.filters.sort = Some((SortKey::Amount, Dir::Desc));
-        let page = |app: &mut App, more, rows: Value| {
-            app.txs
-                .queue
-                .push_back((Some(app.txs.list_key.clone()), more));
-            on_list(app, &reply(json!({"txs": rows})));
-        };
         page(
             &mut app,
             false,
@@ -1326,14 +1210,7 @@ mod switch_tests {
             json!([{"id":"c","amountSat":10_000_000,"eur":500.0}]),
         );
         assert_ne!(app.txs.order_version, v_before);
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["b", "c", "a"]
-        );
+        assert_eq!(app.txs.filtered, [1, 2, 0]);
 
         // Candidates change mid-fetch (flipping row "a" from Incoming to Outgoing/Transfer):
         app.txs.candidates = Candidates::from_dashboard(&[json!({
@@ -1345,18 +1222,11 @@ mod switch_tests {
         let v_cand = app.txs.order_version;
         page(&mut app, true, json!([{"id":"d","amountSat":10_000}]));
         assert_ne!(app.txs.order_version, v_cand);
-        assert_eq!(
-            app.txs
-                .filtered
-                .iter()
-                .map(|&i| app.txs.rows[i].id.as_str())
-                .collect::<Vec<_>>(),
-            ["a"]
-        );
+        assert_eq!(app.txs.filtered, [0]);
     }
 
     #[test]
-    fn empty_loader_transitions_replace_loader_key_and_preserve_following_sorted_appends() {
+    fn replacing_the_loader_with_one_match_keeps_paging() {
         let size = (1200.0, 700.0);
         let mut rt = rune::App::new(rune::AppSpec::new(
             "txs-empty-loader",
@@ -1376,84 +1246,34 @@ mod switch_tests {
             a.txs.list_key = "{}".into();
             a.txs.filters.status = Some(Status::Pending);
             a.txs.filters.sort = Some((SortKey::Date, Dir::Asc));
-            // Page 1: filtered out completely, has_more = true -> empty_loader active.
             a.txs.queue.push_back((Some("{}".into()), false));
-            on_list(
-                a,
-                &reply(json!({
-                    "txs":[{"id":"c1","date":"2026-01-01","conf":1}],
-                    "hasMore":true,
-                    "nextCursor":"p2"
-                })),
-            );
         });
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
+        let mut version = 0;
+        for (i, id) in ["c1", "c2", "p1", "p2"].into_iter().enumerate() {
+            // Only the first request is seeded. Each subsequent page must be requested by the UI.
+            assert_eq!(rt.state.txs.queue.len(), 1);
+            rt.update(|a, _| {
+                on_list(
+                    a,
+                    &reply(json!({
+                        "txs":[{"id":id,"date":"2026-01-01","conf":u8::from(i < 2)}],
+                        "hasMore":i < 3, "nextCursor":format!("page-{}",i+2)
+                    })),
+                )
+            });
+            for _ in 0..3 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.txs.loading_more, i < 3);
+            assert_eq!(rt.find("p1").is_some(), i >= 2);
+            assert_eq!(rt.find("txs-loader").is_some(), i < 3);
+            if i == 2 {
+                assert_ne!(rt.state.txs.order_version, version);
+            } else if i > 0 {
+                assert_eq!(rt.state.txs.order_version, version);
+            }
+            version = rt.state.txs.order_version;
         }
-        assert!(rt.find("txs-loader").is_some(), "empty loader row mounts");
-        let v_empty = rt.state.txs.order_version;
-
-        // Page 2: still filtered out, has_more = true -> stays empty_loader, no spurious bump.
-        rt.update(|a, _| {
-            a.txs.queue.clear();
-            a.txs.queue.push_back((Some("{}".into()), true));
-            on_list(
-                a,
-                &reply(json!({
-                    "txs":[{"id":"c2","date":"2026-01-02","conf":1}],
-                    "hasMore":true,
-                    "nextCursor":"p3"
-                })),
-            );
-        });
-        rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.txs.order_version, v_empty);
-        assert!(rt.find("txs-loader").is_some());
-
-        // Page 3: first matching pending row arrives (count stays 1: loader -> real row!).
-        rt.update(|a, _| {
-            a.txs.queue.clear();
-            a.txs.queue.push_back((Some("{}".into()), true));
-            on_list(
-                a,
-                &reply(json!({
-                    "txs":[{"id":"p1","date":"2026-01-03","conf":0}],
-                    "hasMore":true,
-                    "nextCursor":"p4"
-                })),
-            );
-        });
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
-        assert_ne!(
-            rt.state.txs.order_version, v_empty,
-            "transition out of empty_loader invalidates key 0"
-        );
-        assert!(rt.find("p1").is_some(), "real row replaces virtual loader");
-
-        // Page 4: in-order sorted append keeps order_version and mounts appended row.
-        let v_ready = rt.state.txs.order_version;
-        rt.update(|a, _| {
-            a.txs.queue.clear();
-            a.txs.queue.push_back((Some("{}".into()), true));
-            on_list(
-                a,
-                &reply(json!({
-                    "txs":[{"id":"p2","date":"2026-01-04","conf":0}],
-                    "hasMore":false
-                })),
-            );
-        });
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
-        assert_eq!(
-            rt.state.txs.order_version, v_ready,
-            "in-order sorted append preserves append-only keys"
-        );
-        assert!(rt.find("p1").is_some());
-        assert!(rt.find("p2").is_some());
-        assert!(rt.find("txs-loader").is_none());
+        assert!(rt.find("p1").is_some() && rt.find("p2").is_some());
     }
 }

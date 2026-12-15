@@ -1369,101 +1369,29 @@ pub fn cmp_sort_value(va: Option<f64>, vb: Option<f64>, dir: Dir) -> std::cmp::O
     }
 }
 
-/// The client sort (`sort=None` keeps the daemon's order). Ties keep the original order;
-/// unparseable dates and unpriced amounts go last.
+/// Sort the new matches, merging backwards so the sorted prefix needs no copy.
+/// Returns whether any existing virtual row moved. Older rows win ties.
 pub fn sort_indices(
     rows: &[Row],
     idx: &mut [usize],
-    sort: Option<(SortKey, Dir)>,
-    fiat: bool,
-    cand: &Candidates,
-) {
-    let Some((key, dir)) = sort else { return };
-    // Resolve each pairing once, even on an unsorted page.
-    let mut keyed: Vec<_> = idx
-        .iter()
-        .map(|&i| (i, sort_value(&rows[i], key, fiat, cand)))
-        .collect();
-    keyed.sort_by(|&(_, va), &(_, vb)| cmp_sort_value(va, vb, dir));
-    for (slot, (i, _)) in idx.iter_mut().zip(keyed) {
-        *slot = i;
-    }
-}
-
-/// Appends newly matched row indices into an already-sorted `existing` list.
-///
-/// Assumes every index in `appended` came after every index in `existing` in `rows`, and
-/// `existing` is already sorted under `(sort, fiat, cand)`. Preserves tie stability and
-/// unknown-last ordering identically to [`sort_indices`].
-///
-/// Returns `true` when any element in `existing`'s previous prefix moved (so append-only
-/// virtual row keys must be invalidated), and `false` when the update is strictly append-only
-/// or empty.
-pub fn merge_sorted_indices(
-    rows: &[Row],
-    existing: &mut Vec<usize>,
-    appended: &[usize],
+    sorted: usize,
     sort: Option<(SortKey, Dir)>,
     fiat: bool,
     cand: &Candidates,
 ) -> bool {
-    if appended.is_empty() {
-        return false;
-    }
-    let Some((key, dir)) = sort else {
-        existing.extend_from_slice(appended);
-        return false;
-    };
-    let mut keyed_new: Vec<(usize, Option<f64>)> = appended
-        .iter()
-        .map(|&i| (i, sort_value(&rows[i], key, fiat, cand)))
-        .collect();
-    keyed_new.sort_by(|&(_, va), &(_, vb)| cmp_sort_value(va, vb, dir));
-    if existing.is_empty() {
-        existing.extend(keyed_new.into_iter().map(|(i, _)| i));
-        return false;
-    }
-    let last_existing = sort_value(&rows[*existing.last().unwrap()], key, fiat, cand);
-    let first_new = keyed_new[0].1;
-    if cmp_sort_value(last_existing, first_new, dir) != std::cmp::Ordering::Greater {
-        existing.extend(keyed_new.into_iter().map(|(i, _)| i));
-        return false;
-    }
-    // Keep any earlier elements that sort before or tie with `first_new` untouched so ties
-    // preserve original order and only the affected tail is merged.
-    let merge_from = existing.partition_point(|&i| {
-        let v = sort_value(&rows[i], key, fiat, cand);
-        cmp_sort_value(v, first_new, dir) != std::cmp::Ordering::Greater
-    });
-    let mut merged = Vec::with_capacity((existing.len() - merge_from) + keyed_new.len());
-    let mut a = merge_from;
-    let mut b = 0;
-    let mut cur_a = (a < existing.len()).then(|| {
-        let i = existing[a];
-        (i, sort_value(&rows[i], key, fiat, cand))
-    });
-    while let (Some((ai, av)), Some(&(bi, bv))) = (cur_a, keyed_new.get(b)) {
-        if cmp_sort_value(av, bv, dir) != std::cmp::Ordering::Greater {
-            merged.push(ai);
-            a += 1;
-            cur_a = (a < existing.len()).then(|| {
-                let i = existing[a];
-                (i, sort_value(&rows[i], key, fiat, cand))
-            });
-        } else {
-            merged.push(bi);
-            b += 1;
+    let Some((key, dir)) = sort else { return false };
+    let value = |i: usize| sort_value(&rows[i], key, fiat, cand);
+    let mut added: Vec<_> = idx[sorted..].iter().map(|&i| (i, value(i))).collect();
+    added.sort_by(|a, b| cmp_sort_value(a.1, b.1, dir));
+    let mut old = sorted;
+    for (offset, (i, v)) in added.into_iter().enumerate().rev() {
+        while old > 0 && cmp_sort_value(value(idx[old - 1]), v, dir).is_gt() {
+            old -= 1;
+            idx[old + offset + 1] = idx[old];
         }
+        idx[old + offset] = i;
     }
-    if a < existing.len() {
-        merged.extend_from_slice(&existing[a..]);
-    }
-    for &(bi, _) in &keyed_new[b..] {
-        merged.push(bi);
-    }
-    existing.truncate(merge_from);
-    existing.extend(merged);
-    true
+    old != sorted
 }
 
 #[cfg(test)]
@@ -1512,6 +1440,7 @@ mod tests {
                 sort_indices(
                     &rows,
                     &mut idx,
+                    0,
                     Some((key, dir)),
                     true,
                     &Candidates::default(),
