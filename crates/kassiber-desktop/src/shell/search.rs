@@ -777,14 +777,12 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
     if let Some(tx) = resolved
         && let Some(id) = tx["id"].as_str()
     {
-        // appSearch.ts `resolvedTransactionResults`: these two strings are hard-coded
-        // English in the web, not in the bundles.
         let date = crate::format::tx_date(
             tx["date"].as_str().unwrap_or(""),
             tx["conf"].as_f64().unwrap_or(0.0) > 0.0,
         );
         let detail = [
-            "Exact txid match",
+            &t("search:exactTransaction.detail"),
             tx["account"].as_str().unwrap_or(""),
             tx["type"].as_str().unwrap_or(""),
             &date,
@@ -798,7 +796,7 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
             100,
             item(
                 Group::Transactions,
-                "Open exact transaction",
+                &t("search:exactTransaction.title"),
                 Some(detail),
                 None,
                 &I::ARROW_LEFT_RIGHT,
@@ -1486,6 +1484,12 @@ mod tests {
         assert!(found(&app, Group::Transactions).is_empty());
         app.shell.resolved = Some((txid.into(), json!({"id": "one"})));
         assert!(has(&app, Group::Transactions, "/transactions?tx=one"));
+        let english = found(&app, Group::Transactions);
+        crate::i18n::set_lang(Lang::De);
+        let german = found(&app, Group::Transactions);
+        assert_ne!(english[0].label, german[0].label);
+        assert_ne!(english[0].detail, german[0].detail);
+        crate::i18n::set_lang(Lang::En);
         app.shell.resolved = Some((txid.into(), json!({"id": "two"})));
         assert!(has(&app, Group::Transactions, "/transactions?tx=two"));
         app.shell.resolved = None;
