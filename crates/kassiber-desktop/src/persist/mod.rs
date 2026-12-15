@@ -80,10 +80,10 @@ pub struct Store {
     /// has one per screen, so the one changed last is the book's).
     seen_periods: Option<(String, String)>,
     window: Option<Frame>,
-    /// What the file holds (or would, for the first poll's state): writes happen on a change.
+    /// Last restored or submitted document.
     written: Option<Arc<Document>>,
     pending: Option<(Document, f64)>,
-    /// At most one atomic replacement in flight. Never wait for disk during a frame.
+    /// At most one atomic replacement in flight.
     writing: Option<std::thread::JoinHandle<bool>>,
     failed: bool,
     /// A `--scene` run: the scene's state is synthetic, so the first poll takes it as saved
@@ -547,7 +547,15 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             Some((pending, due)) if *pending == doc => *due,
             _ => app.clock + DEBOUNCE,
         };
-        if app.clock >= due && store.writing.is_none() {
+        // A settled lock policy must be on disk before the UI proceeds.
+        if app.clock >= due
+            && store
+                .written
+                .as_ref()
+                .is_some_and(|prev| prev.prefs.lock != doc.prefs.lock)
+        {
+            store.flush_latest(doc);
+        } else if app.clock >= due && store.writing.is_none() {
             store.submit(doc);
         } else {
             store.pending = Some((doc, due));
@@ -791,15 +799,15 @@ mod tests {
         flush(&mut app);
         assert!(!path.exists());
         app.wallets.list.sort = None;
+        app.settings.prefs.lock_on_close = true;
         poll(&mut app, &mut tx);
         assert!(app.persist.pending.is_some());
         app.clock += DEBOUNCE + 0.1;
         poll(&mut app, &mut tx);
-        app.persist.finish_write();
-        assert_eq!(
-            UiPrefs::read(&file::read(&path).unwrap()).table_sorts["wallets"],
-            None
-        );
+        assert!(app.persist.writing.is_none());
+        let saved = UiPrefs::read(&file::read(&path).unwrap());
+        assert!(saved.lock.lock_on_close);
+        assert_eq!(saved.table_sorts["wallets"], None);
     }
 
     #[test]
