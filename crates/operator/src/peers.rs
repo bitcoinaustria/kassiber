@@ -186,11 +186,10 @@ pub fn run_ps(pid: u32, field: &str) -> Option<String> {
     Some(kassiber_pytext::strip(&text).to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     fn process(root: &Path, pid: u32, ppid: u32, comm: &str) {
         let directory = root.join(pid.to_string());
         std::fs::create_dir_all(&directory).unwrap();
@@ -202,7 +201,6 @@ mod tests {
         std::fs::write(directory.join("comm"), format!("{comm}\n")).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn launchers_are_skipped_up_to_four_ancestors() {
         let root = tempfile::tempdir().unwrap();
