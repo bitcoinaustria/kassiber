@@ -15,6 +15,7 @@
 //! without a consent bound to the call.
 
 pub mod analysis;
+pub mod authoring;
 pub mod broker;
 pub mod catalog;
 pub mod chat;

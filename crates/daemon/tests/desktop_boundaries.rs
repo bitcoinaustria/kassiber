@@ -83,3 +83,24 @@ fn asset_scope_toggle_stays_out_of_ai_tools() {
     assert!(!catalog.contains("ui.wallets.update"));
     assert!(!catalog.contains("asset_scope"));
 }
+
+#[test]
+fn extension_pages_are_local_desktop_only() {
+    let allowed = desktop_allowlist();
+    for kind in [
+        "ui.extensions.inspect",
+        "ui.extensions.run",
+        "ui.extensions.preview",
+        "ui.extensions.apply",
+        "ui.extensions.share",
+        "ui.extensions.upgrade",
+        "ui.extensions.erase",
+        "ui.extensions.recover",
+    ] {
+        assert!(allowed.contains(kind));
+        assert!(supported().contains(kind));
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(kassiber_ai::get_tool(kind).is_none());
+        assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    }
+}

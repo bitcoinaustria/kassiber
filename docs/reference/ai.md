@@ -9,6 +9,24 @@ AI. Models can propose classifications, extract document fields, and help resolv
 missing evidence; those outputs require the same validation and review as other
 inputs.
 
+## Extension authoring
+
+Use `/extension <idea>` in the Assistant to prepare a
+[coding prompt](extensions.md#ask-an-agent-to-build-an-extension) locally.
+Direct requests such as “Make me an extension for invoice aging” and
+“Bau mir eine Erweiterung für Rechnungen” take the same route. Include
+the requirements in that message. The Kassiber chat worker answers before
+connecting to a model or planning tool reads. It marks the response
+`local_response: extension_authoring` in provenance. Normal chat setup and
+history preferences still apply. Later turns can send saved conversation
+content to the provider. Other phrasings and custom system prompts may go
+to the configured provider as usual.
+
+The interactive CLI handles `/extension` locally outside its conversation.
+Use `kassiber ext prompt --request -` to skip chat setup entirely. The
+allowlisted `extension-authoring` reference also supplies the SDK guide to
+agents through `read_skill_reference`. There is no tool to execute extensions.
+
 ## HTTP transport
 
 HTTP providers speak one of two OpenAI wire formats, the Responses API

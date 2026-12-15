@@ -17,6 +17,8 @@ pub mod data;
 pub mod desktop;
 pub mod dialogs;
 pub mod effects;
+mod extensions;
+pub(crate) use extensions::WRITE_TAG as EXTENSION_WRITE;
 pub mod market;
 pub mod model;
 pub mod network;
@@ -58,12 +60,13 @@ pub const AI: usize = 7;
 pub const DATA: usize = 8;
 pub const TERMINAL: usize = 9;
 pub const DEVELOPER: usize = 10;
-/// The open book's settings (country, tax year, cost basis, review options): last in the array
+/// The open book's settings (country, tax year, cost basis, review options): appended
 /// so stored indexes keep their meaning, first in the rail by its group.
 pub const BOOK: usize = 11;
+pub const EXTENSIONS: usize = 12;
 
 /// The rail order; `app.shell.settings_section` indexes it.
-pub static SECTIONS: [Section; 12] = [
+pub static SECTIONS: [Section; 13] = [
     Section {
         slug: "appearance",
         key: "appearance",
@@ -136,6 +139,12 @@ pub static SECTIONS: [Section; 12] = [
         group: "book",
         icon: &I::BOOK_OPEN,
     },
+    Section {
+        slug: "extensions",
+        key: "extensions",
+        group: "app",
+        icon: &I::PLUG,
+    },
 ];
 
 const GROUPS: [&str; 4] = ["book", "app", "connections", "system"];
@@ -156,6 +165,7 @@ pub fn section_for_slug(slug: &str) -> Option<usize> {
         "terminal" | "desktop" => TERMINAL,
         "developer" | "logs" => DEVELOPER,
         "book" | "books" | "tax" => BOOK,
+        "extensions" => EXTENSIONS,
         _ => return None,
     })
 }
@@ -246,6 +256,8 @@ pub struct Ui {
     pub ai: ai::AiUi,
     pub agents: ai::Agents,
     pub terminal: desktop::Terminal,
+    extensions: extensions::State,
+    pub(crate) extension_write: Option<extensions::WriteReceipt>,
     pub backend: backend::BackendForm,
     /// The request (kind + arguments) of each backend connection test in flight, oldest first;
     /// kept outside the form, which starts over when it opens.
@@ -374,6 +386,13 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// The work of `poll` that needs no `Tx` (also run by `prime`).
 fn step(app: &mut App) -> bool {
+    if app.locked
+        || app.prefs.hide_sensitive()
+        || !app.shell.settings_open
+        || current(app) != EXTENSIONS
+    {
+        app.settings.extensions.clear_if_active();
+    }
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
@@ -440,6 +459,7 @@ fn leave_section(app: &mut App, sec: usize) {
         BITCOIN | LIGHTNING | LIQUID => s.bn = network::BookNet::default(),
         PRIVACY => s.privacy_filter = None,
         BOOK => crate::reports::books::settings::close_page(app),
+        EXTENSIONS => s.extensions = Default::default(),
         AI => {
             s.ai.update_error = None;
             s.ai.ack_error = None;
@@ -503,6 +523,7 @@ fn open_book_page(app: &mut App, p: &crate::reports::books::model::Profiles) -> 
 /// A reply can complete the initial profile lookup for Settings › Book.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     effects::on_reply(app, tag, r);
+    extensions::on_reply(app, tag, r);
     if tag == "app.profiles"
         && r.error.is_none()
         && app.shell.settings_open
@@ -607,6 +628,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
+    app.settings.extensions = Default::default();
     app.shell.settings_open = false;
     app.settings.select = None;
 }
@@ -894,6 +916,7 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
         AI => ai::view(app, tk, layer),
         DATA => data::view(app, tk, layer),
         TERMINAL => desktop::terminal_view(app, tk),
+        EXTENSIONS => extensions::view(app, tk, layer),
         BOOK => crate::reports::books::settings::page_view(app, tk, layer),
         _ => desktop::developer_view(app, tk),
     }
@@ -1293,6 +1316,34 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-ai", |a| open_scene(a, AI)),
     ("settings-data", |a| open_scene(a, DATA)),
     ("settings-terminal", |a| open_scene(a, TERMINAL)),
+    ("settings-extensions", |a| open_scene(a, EXTENSIONS)),
+    #[cfg(test)]
+    ("settings-extension-review", extensions::review_scene),
+    #[cfg(test)]
+    ("settings-extension-form", extensions::form_scene),
+    #[cfg(test)]
+    ("settings-extension-record", extensions::record_scene),
+    #[cfg(test)]
+    ("settings-extension-receipt", extensions::receipt_scene),
+    #[cfg(test)]
+    ("settings-extension-check-history", |a| {
+        extensions::check_file_scene(a, false)
+    }),
+    #[cfg(test)]
+    ("settings-extension-check-export", |a| {
+        extensions::check_file_scene(a, true)
+    }),
+    #[cfg(test)]
+    ("settings-extension-permissions", |a| {
+        extensions::record_scene(a);
+        a.settings.open.insert("ext-permissions".into(), true);
+    }),
+    #[cfg(test)]
+    ("settings-extension-manage", extensions::manage_scene),
+    #[cfg(test)]
+    ("settings-extension-erase", extensions::erase_scene),
+    #[cfg(test)]
+    ("settings-extension-upgrade", extensions::upgrade_scene),
     ("settings-developer", |a| open_scene(a, DEVELOPER)),
     ("settings-developer-dev", |a| {
         a.prefs.developer_tools = true;

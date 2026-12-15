@@ -28,6 +28,7 @@ pub mod control;
 mod diagnostics;
 mod documents;
 mod documents_import;
+mod extensions;
 mod freshness;
 mod imports;
 pub mod input;
@@ -113,6 +114,14 @@ pub struct DaemonConfig {
 /// new Rust-only kind is listed here instead of rewriting frozen recordings;
 /// every Python kind is still compared.
 pub const RUST_ONLY_KINDS: &[&str] = &[
+    "ui.extensions.inspect",
+    "ui.extensions.run",
+    "ui.extensions.preview",
+    "ui.extensions.apply",
+    "ui.extensions.share",
+    "ui.extensions.upgrade",
+    "ui.extensions.erase",
+    "ui.extensions.recover",
     "ui.node.status",
     "ui.node.location",
     "ui.node.login",
@@ -334,6 +343,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
     // Rust only: advertised after every kind Python had.
     kinds.extend(checkpoints::KINDS);
+    kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
     kinds.sort_by_key(|kind| {
@@ -1002,6 +1012,13 @@ impl Daemon {
             ));
         }
         self.backup_sessions.expire();
+        if extensions::KINDS.contains(&kind_text.as_str()) {
+            let payload = extensions::handle(&kind_text, args.as_ref())?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if diagnostics::KINDS.contains(&kind_text.as_str()) {
             let payload = if kind_text == "ui.logs.snapshot" {
                 self.absorb_failures();

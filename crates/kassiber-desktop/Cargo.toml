@@ -19,6 +19,7 @@ default = ["tooling"]
 tooling = ["rune/tooling"]
 
 [dependencies]
+kassiber-extension-sdk = { path = "../extension-sdk" }
 # Rune without its defaults, then only what the app uses: AccessKit adapters (`accessibility`), the
 # Linux D-Bus services (`dbus`: the desktop's light/dark preference; `native-file-dialog` needs it
 # too), the Metal renderer Mac apps draw with by default (`metal-backend`), SVG logos (`svg`),
@@ -69,6 +70,7 @@ zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-c
 
 [dev-dependencies]
 kassiber-test-support = { path = "../test-support" }
+tempfile = "3"
 
 # Rune's forks, at its revision: Cargo doesn't inherit a dependency's patches, so an app lists the
 # ones Rune's own `[patch.crates-io]` (and its README) name. Check that list on every bump.

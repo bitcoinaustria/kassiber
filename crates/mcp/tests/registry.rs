@@ -177,6 +177,17 @@ fn frozen_residuals(definition: &mut Value) {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
     };
+    if name == "read_skill_reference" {
+        // The new guide must be discoverable even in tools-only clients.
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing reference description");
+        };
+        assert!(description
+            .as_str()
+            .unwrap()
+            .contains("extension-authoring"));
+        *description = "Read one compact Kassiber skill reference by allowlisted name when more workflow detail is needed.".into();
+    }
     if name == "source_funds_cases_save" {
         let required = at(definition, "inputSchema")
             .and_then(|schema| at(schema, "required"))
@@ -237,6 +248,13 @@ fn frozen_residuals(definition: &mut Value) {
         properties
     };
     match name.as_str() {
+        "read_skill_reference" => {
+            let Value::List(choices) = field(field(properties, "name"), "enum") else {
+                panic!("missing skill reference choices");
+            };
+            assert!(choices.contains(&s("extension-authoring")));
+            drop_choice(properties, "name", "extension-authoring");
+        }
         "transfers_pair" | "transfers_update" | "review_plan" => {
             if let Value::Dict(fields) = properties {
                 fields.retain(|(k, _)| {

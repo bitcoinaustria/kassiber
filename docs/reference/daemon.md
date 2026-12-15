@@ -1131,6 +1131,59 @@ before adding a kind. Do not add generic shell/filesystem dispatch or
 stored wallet material and credentials. Explicit setup requests can carry
 locally entered wallet material; that does not authorize later disclosure.
 
+### Extension pages
+
+`ui.extensions.inspect` accepts `module_base64` and returns the validated
+manifest, SHA-256 and trust warning without running the module. The native
+desktop displays typed record actions and actions with a declared [page](extensions.md#native-desktop-pages).
+`ui.extensions.run` requires the same module bytes, `sha256`, `action` and
+exactly the declared input. Omit `input_base64` for `none`. For `file`,
+encode either the chosen file or the JSON form answers. Other fields,
+including paths and wallet or journal grants, are refused. The reply contains
+only bounded `positions` and `tables`.
+
+`ui.extensions.preview` and `ui.extensions.apply` use the same pinned module
+and action plus the native picker’s `state` path, `history_mode` (`open` or
+`create`), `passphrase_secret` and,
+when applicable, `input_base64` and the exact `grant`. Only typed histories
+are accepted. Apply also requires `approval`. The shared record host checks
+the requested existence state on the same read as the previous ciphertext,
+then verifies the command, projection, destination and worker result.
+It returns the exact proposed record separately from the untrusted tables.
+No file path, passphrase or ciphertext goes to the guest.
+
+The management kinds accept the native history path and passphrase. Omit
+`approval` to preview. A write requires the exact digest for that review.
+
+* `ui.extensions.share` accepts `record_key`, `document` (invoice or sale)
+  and `destination`. An approved invoice also needs `confirmation`, a path to
+  separately confirmed payment terms.
+* `ui.extensions.recover` accepts `destination` for the whole plaintext JSON.
+  Only the schema, counts, digest and identifying metadata enter the review.
+* `ui.extensions.erase` accepts `record_key`. If the affected records exceed
+  256 KiB, the preview replaces the list with `affected_counts` by action and
+  `affected_sha256` over the complete list. Approval still binds every record.
+  The success reply omits erased fields.
+* `ui.extensions.upgrade` accepts the candidate `module_base64`, `sha256`
+  and a fresh `destination`. The first preview returns `access`. Resubmit it
+  for the copy summary and retain it alongside `approval` for the final write.
+
+The first three kinds reject module bytes. Management replies are limited
+to 512 KiB. All eight operations run before lazy book opening. They have no book scope, no
+automatic retries and no AI or MCP exposure. The desktop holds a ticket for
+each operation and excludes their replies from the shared read cache.
+
+Only a final write with an approval uses the desktop's retained
+`settings.extensions.write` ticket. It can finish across a screen close,
+lock or book switch. If the initiating screen is gone, the desktop records
+only the outcome alongside the original operation and path. A lost connection
+leaves the result unknown. Preview tickets still expire with the screen.
+
+If publication succeeds but the directory flush fails, the daemon returns
+the non-retryable error code `extension_durability_uncertain`. The file was
+already created or replaced. Clients must discard the approval and direct
+the user to inspect the original destination before retrying.
+
 ## Request routing
 
 Requests carry a caller-chosen `request_id`, a `kind`, and optional `args`:

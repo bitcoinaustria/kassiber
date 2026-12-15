@@ -176,6 +176,23 @@ payment path before saving.
 The existing case-save and export grants still apply. See
 [records and holder statements](source-of-funds-review.md#records-and-holder-statements).
 
+## Extension authoring
+
+Choose the `build_extension` prompt in a client that supports MCP prompts.
+Its required string argument `request` describes what to build using fictional
+data. For example, send `prompts/get` with
+`{"name":"build_extension","arguments":{"request":"Split an invoice in sats and show the remainder"}}`
+and the usual protocol metadata. The response is a single user message
+containing the [SDK instructions](extensions.md#ask-an-agent-to-build-an-extension)
+and your quoted request. Review it before sending it to a model.
+
+The public prompt definition is discoverable via `prompts/list`. The
+personalized response carries no shared cache directive. Both methods work
+with book tools disabled because neither needs a tool, a book or a broker
+connection. They grant no code execution or extension access. Clients limited
+to tools can use `read_skill_reference` with `name: extension-authoring` when
+book tools are enabled. That returns the static guide only.
+
 ## Protocol
 
 The server is dual-era under the MCP versioning rules:
@@ -187,7 +204,8 @@ The server is dual-era under the MCP versioning rules:
 
 `2025-03-26` is not offered because that revision requires JSON-RPC batch
 support. `ping` is answered for legacy clients only; `2026-07-28` removed it.
-Implemented methods: `server/discover`, `initialize`, `ping`, `tools/list`,
+Implemented methods include `server/discover`, `initialize`, `ping`,
+`prompts/list`, `prompts/get`, `tools/list`,
 `tools/call`, `subscriptions/listen` (acknowledged with an empty filter: the
 server sends no list-change notifications), and `notifications/cancelled`.
 Unsupported modern versions get `-32022` with the supported list, missing

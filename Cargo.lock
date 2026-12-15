@@ -2696,6 +2696,7 @@ dependencies = [
  "kassiber-ai",
  "kassiber-backup",
  "kassiber-envelope",
+ "kassiber-extensions",
  "kassiber-imports",
  "kassiber-mcp",
  "kassiber-net",

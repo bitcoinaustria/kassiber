@@ -579,7 +579,17 @@ falls back to a different route or weaker trust.
 
 ## Offline WebAssembly extensions
 
-The [extension host](extensions.md) runs only on explicit CLI actions.
+The [authoring prompt](extensions.md#ask-an-agent-to-build-an-extension)
+combines an embedded guide with the explicit request. It uses no files,
+book reads, tool results, prior messages or provider calls. The request
+itself can identify people. Review it before copying it or asking an MCP
+client to send it to a coding agent. External clients have their own
+disclosure and execution policies. In the Assistant, normal chat storage
+and subsequent provider turns can include this exchange. Use
+`kassiber ext prompt --request -` outside chat to keep it out of history
+and the argument list.
+
+The [extension host](extensions.md) runs only on explicit CLI or desktop actions.
 Validation and installation execute no guest code. The interpreter supplies no
 imports, WASI, filesystem, clock, credentials, subprocess or networking. There
 is no startup scan, automatic update check, AI or MCP dispatch. CLI installation
@@ -598,6 +608,38 @@ deletion on cleanup. A crash or failed
 deletion can leave local profile data behind. The host fails closed when
 required restrictions cannot be installed. These layers reduce the impact
 of interpreter bugs. They cannot establish that an extension is honest.
+
+In **Settings → Extensions**, the native picker and drop area accept a single
+local `.wasm` package. Dropping a file only requests inspection. The two
+**Create with AI** copy buttons write a fixed sample request to the clipboard,
+with the public SDK guide for external agents. No extension data, book content
+or chat history is included. Neither button contacts a provider.
+Kassiber does not endorse packages or scan them for malicious behavior.
+Before any extension forms appear, the desktop separates the package's
+unverified claims from the hash it computes and the access it derives from
+the manifest. The user must explicitly open that selection. The decision
+applies only to this import, grants no access to inputs and never carries
+over to another selection, even of the same file. **Permissions and package
+details** lists possible disclosures for the open package. Each action still
+requires its own explicit run.
+The [page protocol](daemon.md#extension-pages) accepts module and input bytes.
+Each run checks the displayed hash. Read-only pages receive either no input,
+the chosen file or form answers. Typed record actions also support a native
+history picker and masked passphrase. The daemon alone opens the selected
+history and writes an explicitly approved append. No desktop action grants
+a guest arbitrary writes, wallet data or direct history access. The host renders text and controls locally.
+Extension labels can still ask misleading questions. Never supply secrets
+or select private key files. Neither package nor result enters the shared
+desktop read cache. Leaving the screen or enabling privacy mode drops its
+session. This does not guarantee erasure of every memory copy.
+
+One approved file write can outlive that screen. The desktop keeps its
+operation, original book data root, affected path and pending ticket or
+completion status in RAM. The status contains no passphrase, approval,
+package, file contents or guest results. If the original screen is gone,
+the details are visible only in Extensions with the same data root unlocked
+and sensitive values visible. The status is cleared on dismissal or app exit.
+Leaving the screen cannot cancel the write or delete an exported file.
 
 A file action receives every byte of the file the user supplies. A wallet
 action receives only explicitly granted fields from one requested window.
@@ -624,7 +666,8 @@ pinned copy only after two decisions. No grants carry over. Old archives
 and backups remain readable with their passphrase.
 
 Typed history writes encrypt each record under a separate random key
-inside the age envelope. The approval covers the full set and the source revision. After a
+inside the age envelope. Large groups show counts and a digest in the desktop
+review. The approval covers the full set and the source revision. After a
 private preview, erasing a key group
 removes the decryption keys of the root and all its children from the
 selected file. Encrypted bytes and their positions remain in the chain.

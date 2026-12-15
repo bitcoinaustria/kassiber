@@ -48,6 +48,7 @@ fn tables_match_python() {
         ("ext.install", "wallets.ledger-template"),
         ("ext.uninstall", "imports.rollback"),
         ("ext.validate", "commands.describe"),
+        ("ext.prompt", "commands.describe"),
         ("ext.test", "commands.describe"),
         ("ext.list", "commands.describe"),
         ("ext.run", "commands.describe"),
@@ -138,6 +139,14 @@ fn tables_match_python() {
     // capabilities, a read for the status and operator for the rest. So is
     // the Transfers screen's pair-options read.
     let rust_only_kinds = [
+        ("ui.extensions.inspect", "ui.wallets.ledger_preview"),
+        ("ui.extensions.run", "ui.wallets.ledger_preview"),
+        ("ui.extensions.preview", "ui.wallets.ledger_preview"),
+        ("ui.extensions.apply", "ui.attachments.add"),
+        ("ui.extensions.share", "ui.attachments.add"),
+        ("ui.extensions.upgrade", "ui.attachments.add"),
+        ("ui.extensions.erase", "ui.imports.rollback"),
+        ("ui.extensions.recover", "ui.backup.export"),
         // Node status reads cached state. Location, startup and session controls
         // require the same operator permission as changing offline mode.
         ("ui.node.status", "ui.network.offline"),

@@ -238,6 +238,14 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.document_import.import",
     "ui.wallets.import_samourai",
     "ui.wallets.ledger_preview",
+    "ui.extensions.inspect",
+    "ui.extensions.run",
+    "ui.extensions.preview",
+    "ui.extensions.apply",
+    "ui.extensions.share",
+    "ui.extensions.upgrade",
+    "ui.extensions.erase",
+    "ui.extensions.recover",
     "ui.wallets.import_preview",
     "ui.imports.list",
     "ui.imports.rollback",
@@ -474,6 +482,7 @@ pub fn is_read(kind: &str) -> bool {
 /// switch, AI providers and chat, backend probes, backups, staging, cancels of running jobs and
 /// the book switch). Everything else changes, or acts on, the open book.
 const NOT_BOOK_BOUND: &[&str] = &[
+    "ui.extensions.",
     "daemon.",
     "ui.projects.",
     "ui.network.",

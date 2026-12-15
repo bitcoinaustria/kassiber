@@ -31,6 +31,43 @@ surface. See [../quickstart.md](../quickstart.md) for the end-to-end
 workflows and [machine-output.md](machine-output.md) for the JSON envelope
 contract the shell consumes through the daemon.
 
+**Settings → Extensions** runs [native extension pages](extensions.md#native-desktop-pages).
+Drop one local `.wasm` file onto the import area or choose **Import extension**.
+Under **Create with AI**, copy a starter request for the Assistant or the
+request plus the SDK guide for a coding agent. Both copy locally. Read the warning,
+compare the hash with a trusted source and review possible access. Choose
+**Cancel** to discard it or **Open despite risk** to show the extension's
+controls for this session. Neither action runs the extension. Expand
+**Permissions and package details** to review access again. Choose **End session**
+to clear the package and inputs. A form
+shares only the displayed form values, one selected file or no input. The
+page cannot open the book or initiate network access. The extension supplies
+its own labels and results, which remain in their original language.
+Typed record actions use a separate history picker and masked passphrase.
+**Open history** requires an existing file and **New history** requires a
+fresh path. The host checks both at preview and again at confirmation.
+Review the selected fields, exact record and destination before appending.
+Choose **Manage history** to export an invoice or sale, recover the full
+plaintext archive or erase a record and its children. For large groups the
+review shows counts by action and the hash of the complete group. Use
+`ext erase` without approval to inspect every row privately. Review the exact
+destination and confirm invoice terms separately. For **Upgrade history**,
+inspect a candidate with a synthetic probe and review both the permissions
+and the proposed copy. The original file stays independent.
+
+If Kassiber writes the file but cannot confirm that it will survive a crash,
+the warning shows the affected path. Check that file before making another
+copy. For an append or erasure, reopen the history and check its records
+before repeating the action. This applies even to the first entry in a new
+history. The previous approval is cleared.
+
+Closing Settings or ending the extension session does not cancel a write
+you already approved. If you leave before it finishes, return to **Settings
+→ Extensions** in the same book to see the action, path and status. Wait for
+the result and check the file before choosing **Dismiss status**. If the
+connection was interrupted, the result can be unknown. In particular, a
+plaintext export might already exist. Quitting the app clears this status.
+
 The desktop UI is bilingual — English and Austrian German (informal `du`) —
 through `src/i18n.rs`, a subset of i18next over the shared bundles. The active
 language is the app preference `lang` (the single source of truth, kept in the

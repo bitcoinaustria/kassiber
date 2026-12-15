@@ -173,3 +173,23 @@ fn book_bound_writes_are_told_apart_from_reads_and_machine_kinds() {
         assert!(!is_book_mutation(k), "{k}");
     }
 }
+
+#[test]
+fn extension_pages_are_explicit_local_actions() {
+    for k in [
+        "ui.extensions.inspect",
+        "ui.extensions.run",
+        "ui.extensions.preview",
+        "ui.extensions.apply",
+        "ui.extensions.share",
+        "ui.extensions.upgrade",
+        "ui.extensions.erase",
+        "ui.extensions.recover",
+    ] {
+        assert!(check(k, false).is_ok());
+        assert!(!is_read(k), "never retry an extension automatically");
+        assert!(!is_book_mutation(k));
+        assert!(!ALLOWED_WHILE_LOCKED.contains(&k));
+        assert!(!AI_RUNTIME_KINDS.contains(&k));
+    }
+}
