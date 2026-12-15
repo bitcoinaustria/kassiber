@@ -382,7 +382,9 @@ fn radio<T: Copy + PartialEq + 'static>(
 /// `HoldingsSettingsMenu`: layout and order on top, the rarer choices one level down, each
 /// trigger naming its current setting. The widget's ⋯ menu lists these, then "Hide widget".
 pub fn menu_entries(app: &App, tk: &Tk) -> Vec<Entry> {
-    let trend_ok = hm::Extras::parse(app.read("ui.overview.snapshot")).has_month_balances();
+    let trend_ok = app
+        .snapshot()
+        .is_some_and(|s| s.extras.has_month_balances());
     let v = &app.ov.holdings;
     let current = effective_layout(v, trend_ok);
     let mut entries = vec![Entry::Label(t("overview:holdings.layoutLabel"))];

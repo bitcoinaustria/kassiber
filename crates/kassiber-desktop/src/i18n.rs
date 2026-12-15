@@ -11,6 +11,7 @@
 //! itself, so gaps stay visible. Every miss is recorded (`missing()`), and `--i18n-report <file>`
 //! writes them out on exit.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
@@ -195,16 +196,6 @@ fn flatten(prefix: &str, v: &Value, out: &mut Table) {
     }
 }
 
-fn load(bundles: &[(&str, &str)]) -> Table {
-    let mut t = Table::new();
-    for (ns, src) in bundles {
-        let v: Value =
-            serde_json::from_str(src).unwrap_or_else(|e| panic!("locale bundle {ns}: {e}"));
-        flatten(&format!("{ns}:"), &v, &mut t);
-    }
-    t
-}
-
 fn apply_overlay(src: &str, name: &str, out: &mut Table) {
     let v: Value =
         serde_json::from_str(src).unwrap_or_else(|e| panic!("locale overlay {name}: {e}"));
@@ -219,31 +210,77 @@ fn apply_overlay(src: &str, name: &str, out: &mut Table) {
     }
 }
 
-fn table(lang: Lang) -> &'static Table {
-    static EN_T: OnceLock<Table> = OnceLock::new();
-    static DE_T: OnceLock<Table> = OnceLock::new();
-    static DE_DE_T: OnceLock<Table> = OnceLock::new();
-    static DE_CH_T: OnceLock<Table> = OnceLock::new();
-    match lang {
-        Lang::En => EN_T.get_or_init(|| load(EN)),
-        Lang::De => DE_T.get_or_init(|| load(DE)),
-        Lang::DeDe => DE_DE_T.get_or_init(|| {
-            let mut t = load(DE);
-            apply_overlay(DE_DE_OVERLAY, "de-DE", &mut t);
-            t
-        }),
-        Lang::DeCh => DE_CH_T.get_or_init(|| {
-            let mut t = load(DE);
-            apply_overlay(DE_DE_OVERLAY, "de-DE", &mut t);
-            apply_overlay(DE_CH_OVERLAY, "de-CH", &mut t);
+// A first frame needs only a few of the embedded namespaces. Parse each on
+// first use, keeping the regional overrides and translated strings for later frames.
+struct Namespace {
+    source: &'static str,
+    entries: OnceLock<Table>,
+}
+
+struct Catalog {
+    bundles: HashMap<&'static str, Namespace>,
+    overrides: Table,
+}
+
+fn catalog(lang: Lang) -> &'static Catalog {
+    static EN_T: OnceLock<Catalog> = OnceLock::new();
+    static DE_T: OnceLock<Catalog> = OnceLock::new();
+    static DE_DE_T: OnceLock<Catalog> = OnceLock::new();
+    static DE_CH_T: OnceLock<Catalog> = OnceLock::new();
+    let slot = match lang {
+        Lang::En => &EN_T,
+        Lang::De => &DE_T,
+        Lang::DeDe => &DE_DE_T,
+        Lang::DeCh => &DE_CH_T,
+    };
+    slot.get_or_init(|| {
+        let sources = if lang == Lang::En { EN } else { DE };
+        let bundles = sources
+            .iter()
+            .map(|&(ns, source)| {
+                (
+                    ns,
+                    Namespace {
+                        source,
+                        entries: OnceLock::new(),
+                    },
+                )
+            })
+            .collect();
+        let mut overrides = Table::new();
+        if matches!(lang, Lang::DeDe | Lang::DeCh) {
+            apply_overlay(DE_DE_OVERLAY, "de-DE", &mut overrides);
+        }
+        if lang == Lang::DeCh {
+            apply_overlay(DE_CH_OVERLAY, "de-CH", &mut overrides);
+        }
+        Catalog { bundles, overrides }
+    })
+}
+
+fn namespace(lang: Lang, ns: &str) -> Option<&'static Table> {
+    let c = catalog(lang);
+    let bundle = c.bundles.get(ns)?;
+    Some(bundle.entries.get_or_init(|| {
+        let v: Value = serde_json::from_str(bundle.source)
+            .unwrap_or_else(|e| panic!("locale bundle {ns}: {e}"));
+        let prefix = format!("{ns}:");
+        let mut t = Table::new();
+        flatten(&prefix, &v, &mut t);
+        for (k, v) in &c.overrides {
+            if k.starts_with(&prefix) {
+                t.insert(k.clone(), v.clone());
+            }
+        }
+        if lang == Lang::DeCh {
             for val in t.values_mut() {
-                if val.contains('ß') || val.contains('ẞ') {
+                if val.contains(['ß', 'ẞ']) {
                     *val = val.replace('ß', "ss").replace('ẞ', "SS");
                 }
             }
-            t
-        }),
-    }
+        }
+        t
+    }))
 }
 
 thread_local! {
@@ -265,16 +302,18 @@ pub fn missing() -> Vec<String> {
     MISSING.with(|m| m.borrow().iter().cloned().collect())
 }
 
-fn qualify(key: &str) -> String {
+fn qualify(key: &str) -> Cow<'_, str> {
     if key.contains(':') {
-        key.to_owned()
+        Cow::Borrowed(key)
     } else {
-        format!("common:{key}")
+        Cow::Owned(format!("common:{key}"))
     }
 }
 
 fn raw(key: &str, lang: Lang) -> Option<&'static str> {
-    table(lang).get(key).map(String::as_str)
+    namespace(lang, key.split_once(':')?.0)?
+        .get(key)
+        .map(String::as_str)
 }
 
 fn lookup_in(key: &str, lang: Lang) -> Option<&'static str> {
@@ -361,7 +400,7 @@ pub fn tr_in(key: &str, lang: Lang, args: &[(&str, &str)]) -> String {
         Some(s) => interpolate(s, args),
         None => {
             MISSING.with(|m| m.borrow_mut().insert(format!("*:{key}")));
-            key
+            key.into_owned()
         }
     }
 }
@@ -388,7 +427,7 @@ pub fn tc(key: &str, count: usize, args: &[(&str, &str)]) -> String {
         Some(s) => interpolate(s, &all),
         None => {
             MISSING.with(|m| m.borrow_mut().insert(format!("*:{key_q}")));
-            key_q
+            key_q.into_owned()
         }
     }
 }

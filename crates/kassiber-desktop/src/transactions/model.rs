@@ -4,6 +4,8 @@
 //! Times are UTC throughout: the web uses the viewer's local time, and the demo book's
 //! accounting timezone is UTC, so both agree there.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{Map, Value, json};
 
 use crate::format::{self, Day};
@@ -286,6 +288,8 @@ pub struct Row {
     pub txn_id: String,
     pub explorer_id: Option<String>,
     pub date: String,
+    /// UTC seconds for the chart filters and date sort, parsed once as each page arrives.
+    time: Option<f64>,
     /// `conf > 0`: names a placeholder `date` "Unknown" rather than "Unconfirmed".
     pub confirmed: bool,
     pub tx_type: String,
@@ -477,11 +481,13 @@ impl Row {
                 rest.push(tg.clone());
             }
         }
+        let date = s(v, "date");
         Row {
             id: s(v, "id"),
             txn_id: os(v, "externalId").unwrap_or_else(|| s(v, "id")),
             explorer_id: os(v, "explorerId"),
-            date: s(v, "date"),
+            time: format::parse_ts(&date),
+            date,
             confirmed: conf > 0.0,
             tx_type,
             wallet: if account.is_empty() {
@@ -551,13 +557,7 @@ impl Row {
 
     /// `displayFlow`: pairing candidates show as their review type.
     pub fn display_flow(&self, c: &Candidates) -> Flow {
-        if c.swap.contains(&self.id) {
-            Flow::Swap
-        } else if c.transfer.contains(&self.id) {
-            Flow::Transfer
-        } else {
-            self.flow
-        }
+        c.by_id.get(&self.id).copied().unwrap_or(self.flow)
     }
 
     /// Signed fiat for sorting (outgoing negative).
@@ -743,23 +743,18 @@ impl Row {
 
     /// Arrow characters are valid in a wallet label. Paired rows expose
     /// the two original wallet labels separately from the display text.
-    pub fn wallet_legs(&self) -> Vec<String> {
+    pub fn wallet_legs(&self) -> [Option<&str>; 2] {
         if let Some(pair) = &self.pair {
-            let legs: Vec<_> = ["outWallet", "inWallet"]
-                .iter()
-                .map(|key| s(pair, key))
-                .filter(|label| !label.is_empty())
-                .collect();
-            if !legs.is_empty() {
+            let legs = ["outWallet", "inWallet"].map(|key| {
+                pair.get(key)
+                    .and_then(Value::as_str)
+                    .filter(|label| !label.is_empty())
+            });
+            if legs.iter().any(Option::is_some) {
                 return legs;
             }
         }
-        vec![self.wallet.clone()]
-    }
-
-    /// Parsed `date` ("YYYY-MM-DD HH:MM") as epoch seconds, for the client date sort.
-    pub fn time(&self) -> Option<f64> {
-        format::parse_ts(&self.date)
+        [Some(&self.wallet), None]
     }
 }
 
@@ -793,10 +788,12 @@ pub fn short_txid(id: &str) -> String {
 // ---- Pairing candidates -------------------------------------------------------------------
 
 /// Leg ids of non-conflicted pairing candidates, by review type (`nonConflictedCandidateRefs`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Candidates {
-    pub swap: Vec<String>,
-    pub transfer: Vec<String>,
+    // Keep request IDs in dashboard order and look up a row's flow in constant time.
+    swap: Vec<String>,
+    transfer: Vec<String>,
+    by_id: HashMap<String, Flow>,
 }
 
 impl Candidates {
@@ -807,7 +804,6 @@ impl Candidates {
                 *sets.entry(k.to_owned()).or_default() += 1;
             }
         }
-        let mut used: Vec<String> = Vec::new();
         let mut out = Candidates::default();
         for c in list {
             let size = c.get("conflict_size").and_then(Value::as_u64).unwrap_or(1) as usize;
@@ -817,11 +813,9 @@ impl Candidates {
                 .and_then(|k| sets.get(k).copied())
                 .unwrap_or(1);
             let (a, b) = (s(c, "in_id"), s(c, "out_id"));
-            if size > 1 || cluster > 1 || used.contains(&a) || used.contains(&b) {
+            if size > 1 || cluster > 1 || out.by_id.contains_key(&a) || out.by_id.contains_key(&b) {
                 continue;
             }
-            used.push(a.clone());
-            used.push(b.clone());
             let kind = os(c, "candidate_type").unwrap_or_else(|| {
                 let dk = s(c, "default_kind");
                 if [
@@ -840,11 +834,13 @@ impl Candidates {
                     "swap".into()
                 }
             });
-            let target = if kind == "transfer" {
-                &mut out.transfer
+            let (target, flow) = if kind == "transfer" {
+                (&mut out.transfer, Flow::Transfer)
             } else {
-                &mut out.swap
+                (&mut out.swap, Flow::Swap)
             };
+            out.by_id.insert(a.clone(), flow);
+            out.by_id.insert(b.clone(), flow);
             target.push(a);
             target.push(b);
         }
@@ -1261,117 +1257,141 @@ pub fn list_args(
     Value::Object(m)
 }
 
-/// Client-side filter over the loaded rows (all conditions AND-ed).
-pub fn matches(r: &Row, f: &Filters, cand: &Candidates) -> bool {
-    let flow = r.display_flow(cand);
-    if !f.txids.is_empty() {
-        let hit = f.txids.iter().any(|x| {
-            let x = x.to_lowercase();
-            r.id.to_lowercase() == x
-                || r.txn_id.to_lowercase() == x
-                || r.explorer_id
-                    .as_deref()
-                    .is_some_and(|e| e.to_lowercase() == x)
-        });
-        if !hit {
-            return false;
-        }
-    }
-    if f.status.is_some_and(|s| s != r.status) {
-        return false;
-    }
-    if f.flow.is_some_and(|fl| fl != flow) {
-        return false;
-    }
-    if f.payment.as_deref().is_some_and(|p| p != r.payment_method) {
-        return false;
-    }
-    if f.with_fees && !(r.fee_btc > 0.0 || r.fee_fiat.is_some_and(|x| x > 0.0)) {
-        return false;
-    }
-    if let Some(c) = &f.chart {
-        if let Some(seg) = c.segment {
-            // `flowChartSelectionMatchesFlow`: layer transitions count as transfers.
-            let seg_flow = match seg {
-                Segment::Transfers => matches!(flow, Flow::Transfer | Flow::Layer),
-                other => other.flow() == flow,
-            };
-            if !seg_flow {
-                return false;
-            }
-        } else if c.external && !matches!(flow, Flow::Incoming | Flow::Outgoing) {
-            return false;
-        }
-        if let (Some(w), Some(ts)) = (c.bucket_key.as_deref().and_then(bucket_window), r.time()) {
-            let (a, b) = (
+/// Prepare the chart selection once per filter pass, including the IDs of a grouped dot.
+pub fn row_filter<'a>(f: &'a Filters, cand: &'a Candidates) -> impl Fn(&Row) -> bool + 'a {
+    let ids: HashSet<_> = f.txids.iter().map(|x| x.to_lowercase()).collect();
+    let window = f
+        .chart
+        .as_ref()
+        .and_then(|c| c.bucket_key.as_deref())
+        .and_then(bucket_window)
+        .map(|w| {
+            (
                 format::parse_ts(&w.since).unwrap_or(f64::MIN),
                 format::parse_ts(&w.until).unwrap_or(f64::MAX) + 1.0,
-            );
-            if ts < a || ts >= b {
+            )
+        });
+    move |r| {
+        // Hex IDs and UUIDs generally arrive in lowercase already.
+        let selected = |id: &str| {
+            if id.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+                ids.contains(id)
+            } else {
+                ids.contains(&id.to_lowercase())
+            }
+        };
+        if !ids.is_empty()
+            && !selected(&r.id)
+            && !selected(&r.txn_id)
+            && !r.explorer_id.as_deref().is_some_and(selected)
+        {
+            return false;
+        }
+        let flow = r.display_flow(cand);
+        if f.status.is_some_and(|s| s != r.status) {
+            return false;
+        }
+        if f.flow.is_some_and(|fl| fl != flow) {
+            return false;
+        }
+        if f.payment.as_deref().is_some_and(|p| p != r.payment_method) {
+            return false;
+        }
+        if f.with_fees && !(r.fee_btc > 0.0 || r.fee_fiat.is_some_and(|x| x > 0.0)) {
+            return false;
+        }
+        if let Some(c) = &f.chart {
+            if let Some(seg) = c.segment {
+                // `flowChartSelectionMatchesFlow`: layer transitions count as transfers.
+                let seg_flow = match seg {
+                    Segment::Transfers => matches!(flow, Flow::Transfer | Flow::Layer),
+                    other => other.flow() == flow,
+                };
+                if !seg_flow {
+                    return false;
+                }
+            } else if c.external && !matches!(flow, Flow::Incoming | Flow::Outgoing) {
+                return false;
+            }
+            if let Some((a, b)) = window
+                && let Some(ts) = r.time
+                && (ts < a || ts >= b)
+            {
                 return false;
             }
         }
-    }
-    match f.quick {
-        Some(Quick::ExternalFlow) if !matches!(flow, Flow::Incoming | Flow::Outgoing) => {
-            return false;
+        match f.quick {
+            Some(Quick::ExternalFlow) if !matches!(flow, Flow::Incoming | Flow::Outgoing) => {
+                return false;
+            }
+            Some(Quick::ReviewQueue) if r.status == Status::Completed => return false,
+            Some(Quick::NoExplorerId) if r.explorer_id.is_some() => return false,
+            Some(Quick::MissingPrice) if r.rate.is_some() => return false,
+            Some(Quick::FailedImport) if r.status != Status::Failed => return false,
+            _ => {}
         }
-        Some(Quick::ReviewQueue) if r.status == Status::Completed => return false,
-        Some(Quick::NoExplorerId) if r.explorer_id.is_some() => return false,
-        Some(Quick::MissingPrice) if r.rate.is_some() => return false,
-        Some(Quick::FailedImport) if r.status != Status::Failed => return false,
-        _ => {}
-    }
-    if let Some(b) = &f.breakdown {
-        let ok = if b.network {
-            r.payment_method == b.key
-        } else if b.leg {
-            r.wallet_legs()
-                .iter()
-                .any(|l| l.eq_ignore_ascii_case(&b.key))
-        } else {
-            r.wallet == b.key
-        };
-        if !ok {
-            return false;
+        if let Some(b) = &f.breakdown {
+            let ok = if b.network {
+                r.payment_method == b.key
+            } else if b.leg {
+                r.wallet_legs()
+                    .into_iter()
+                    .flatten()
+                    .any(|l| l.eq_ignore_ascii_case(&b.key))
+            } else {
+                r.wallet == b.key
+            };
+            if !ok {
+                return false;
+            }
         }
+        true
     }
-    true
 }
 
-/// The client sort (`sort=None` keeps the daemon's order). Ties keep the original order;
-/// unparseable dates and unpriced amounts go last.
+pub fn sort_value(row: &Row, key: SortKey, fiat: bool, cand: &Candidates) -> Option<f64> {
+    match key {
+        SortKey::Date => row.time,
+        SortKey::Amount if fiat => row.signed_fiat(row.display_flow(cand)),
+        SortKey::Amount => Some(row.signed_btc(row.display_flow(cand))),
+    }
+}
+
+pub fn cmp_sort_value(va: Option<f64>, vb: Option<f64>, dir: Dir) -> std::cmp::Ordering {
+    match (va, vb) {
+        (Some(x), Some(y)) => {
+            let o = x.total_cmp(&y);
+            if dir == Dir::Asc { o } else { o.reverse() }
+        }
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+/// Sort the new matches, merging backwards so the sorted prefix needs no copy.
+/// Returns whether any existing virtual row moved. Older rows win ties.
 pub fn sort_indices(
     rows: &[Row],
     idx: &mut [usize],
+    sorted: usize,
     sort: Option<(SortKey, Dir)>,
     fiat: bool,
     cand: &Candidates,
-) {
-    let Some((key, dir)) = sort else { return };
-    idx.sort_by(|&a, &b| {
-        let (ra, rb) = (&rows[a], &rows[b]);
-        let (va, vb) = match key {
-            SortKey::Date => (ra.time(), rb.time()),
-            SortKey::Amount if fiat => (
-                ra.signed_fiat(ra.display_flow(cand)),
-                rb.signed_fiat(rb.display_flow(cand)),
-            ),
-            SortKey::Amount => (
-                Some(ra.signed_btc(ra.display_flow(cand))),
-                Some(rb.signed_btc(rb.display_flow(cand))),
-            ),
-        };
-        match (va, vb) {
-            (Some(x), Some(y)) => {
-                let o = x.total_cmp(&y);
-                if dir == Dir::Asc { o } else { o.reverse() }
-            }
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
+) -> bool {
+    let Some((key, dir)) = sort else { return false };
+    let value = |i: usize| sort_value(&rows[i], key, fiat, cand);
+    let mut added: Vec<_> = idx[sorted..].iter().map(|&i| (i, value(i))).collect();
+    added.sort_by(|a, b| cmp_sort_value(a.1, b.1, dir));
+    let mut old = sorted;
+    for (offset, (i, v)) in added.into_iter().enumerate().rev() {
+        while old > 0 && cmp_sort_value(value(idx[old - 1]), v, dir).is_gt() {
+            old -= 1;
+            idx[old + offset + 1] = idx[old];
         }
-    });
+        idx[old + offset] = i;
+    }
+    old != sorted
 }
 
 #[cfg(test)]
@@ -1379,13 +1399,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_ids_match_all_identifiers_and_intersect_with_the_chart_window() {
+        let filters = Filters {
+            txids: vec!["a".into(), "B".into(), "c".into()],
+            chart: Some(ChartSel {
+                bucket_key: Some("2026-03".into()),
+                bucket_label: String::new(),
+                segment: None,
+                external: false,
+            }),
+            ..Default::default()
+        };
+        let candidates = Candidates::default();
+        let matches = row_filter(&filters, &candidates);
+        for field in ["id", "externalId", "explorerId"] {
+            assert!(matches(&Row::parse(
+                &json!({field: "b", "date": "2026-03-01 00:00"})
+            )));
+        }
+        assert!(!matches(&Row::parse(
+            &json!({"id":"C","date":"2026-04-01 00:01"})
+        )));
+        assert!(!matches(&Row::parse(
+            &json!({"id":"d","date":"2026-03-31 23:59"})
+        )));
+    }
+
+    #[test]
+    fn sorting_keeps_ties_stable_and_unknown_values_last_in_both_directions() {
+        let rows = [
+            json!({"date":"2026-02-01","eur":2}),
+            json!({"date":"unknown"}),
+            json!({"date":"2026-01-01","eur":1}),
+            json!({"date":"2026-02-01","eur":2}),
+        ]
+        .map(|v| Row::parse(&v));
+        for key in [SortKey::Date, SortKey::Amount] {
+            for (dir, expected) in [(Dir::Asc, [2, 3, 0, 1]), (Dir::Desc, [3, 0, 2, 1])] {
+                let mut idx = [3, 1, 0, 2];
+                sort_indices(
+                    &rows,
+                    &mut idx,
+                    0,
+                    Some((key, dir)),
+                    true,
+                    &Candidates::default(),
+                );
+                assert_eq!(idx, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_or_reused_pair_legs_do_not_change_the_display_flow() {
+        let candidates = Candidates::from_dashboard(&[
+            json!({"in_id":"x", "out_id":"y", "candidate_type":"transfer", "conflict_size":2}),
+            json!({"in_id":"a", "out_id":"b", "candidate_type":"swap"}),
+            json!({"in_id":"a", "out_id":"c", "candidate_type":"transfer"}),
+            json!({"in_id":"c", "out_id":"d", "candidate_type":"transfer"}),
+        ]);
+        let flow = |id| Row::parse(&json!({"id":id})).display_flow(&candidates);
+        assert_eq!(flow("x"), Flow::Incoming);
+        assert_eq!(flow("a"), Flow::Swap);
+        assert_eq!(flow("c"), Flow::Transfer);
+        assert_eq!(candidates.transfer, ["c", "d"]);
+    }
+
+    #[test]
     fn wallet_filters_preserve_arrows_inside_labels_and_match_both_transfer_legs() {
         let ordinary = Row::parse(&json!({"account":"Savings -> Cold"}));
         let pair = Row::parse(
             &json!({"account":"Savings -> Cold -> Other", "pair":{"outWallet":"Savings -> Cold","inWallet":"Other"}}),
         );
-        assert_eq!(ordinary.wallet_legs(), ["Savings -> Cold"]);
-        assert_eq!(pair.wallet_legs(), ["Savings -> Cold", "Other"]);
+        assert_eq!(ordinary.wallet_legs(), [Some("Savings -> Cold"), None]);
+        assert_eq!(pair.wallet_legs(), [Some("Savings -> Cold"), Some("Other")]);
     }
 
     #[test]

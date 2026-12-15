@@ -5,7 +5,7 @@
 //! and a wallet two stores share is one wallet shown under both.
 
 use crate::ui::button::{Size, Variant, button};
-use rune::{Cx, El, col, row, text};
+use rune::{El, col, row, text};
 use serde_json::Value;
 
 use crate::app::App;
@@ -209,9 +209,9 @@ fn pill(tk: &Tk, label: String) -> El {
 /// The store's section header: chevron, BTCPay mark, name, server and wallet count, every payment
 /// method, and on the right the summed balance of its wallets (`balance`, already formatted).
 #[allow(clippy::too_many_arguments)]
-pub fn header(
+pub fn header_at(
     app: &App,
-    cx: &Cx<App>,
+    scale: f32,
     tk: &Tk,
     g: &Group,
     collapsed: bool,
@@ -230,7 +230,7 @@ pub fn header(
         kind: "btcpay".into(),
         ..Default::default()
     };
-    let logo = super::common::asset_badge(app, cx, tk, &store, None, false);
+    let logo = super::common::asset_badge_at(app, scale, tk, &store, None, false);
     let mut chips = row().gap(tk.r(0.375)).center_y().wrap();
     if collapsed {
         for m in g.all_methods() {

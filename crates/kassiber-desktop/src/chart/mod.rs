@@ -22,6 +22,7 @@ mod tooltip;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{Color, Cx, El, Live, Shape, Tx, canvas, col, el, row, text};
 
@@ -34,7 +35,7 @@ use crate::theme::Tk;
 use crate::ui::{ic, outline_button};
 
 pub use data::{AFlow, Period};
-use data::{Event, Pt, Range, Win};
+use data::{Pt, Range, Win};
 pub use interact::{GestureKind, PlotGesture};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,7 +112,7 @@ pub enum ChartPopup {
 }
 
 /// A plot's cached geometry and the inputs it was built for.
-type GeoSlot = Option<(GeoKey, Rc<Geo>)>;
+type GeoSlot = Option<((SnapKey, PlotSettings), Rc<Geo>)>;
 
 pub struct ChartUi {
     pub period: Period,
@@ -226,6 +227,9 @@ impl ChartUi {
     pub fn mins_default(&self) -> bool {
         self.inc_min == data::DEFAULT_INCOMING_MIN && self.out_min == data::DEFAULT_OUTGOING_MIN
     }
+}
+
+impl PlotSettings {
     fn min_for(&self, flow: AFlow) -> f64 {
         match flow {
             AFlow::Incoming => self.inc_min,
@@ -235,36 +239,64 @@ impl ChartUi {
     }
 }
 
-type SnapKey = (usize, usize, usize, usize, usize, Period, crate::i18n::Lang);
+type SnapKey = (usize, u64, usize, usize, usize, crate::i18n::Lang);
 
-/// Per-snapshot work: events, the whole history's points, the navigator's mini line, years
-/// and ranges. Built once per data (or period) change, never per frame.
+/// Both timelines index the same events. Range changes only select a slice.
 struct Cache {
     key: SnapKey,
-    events: Vec<Event>,
-    series: data::Series,
-    /// `chartDisplayData` over the whole history (activity points only in the 30-day view).
-    display: Rc<Vec<Pt>>,
-    display_times: Rc<Vec<f64>>,
-    /// The range chip's window.
-    chip: Win,
-    /// The navigator's downsampled balance line, (ms, BTC).
-    mini: Rc<Vec<(f64, f64)>>,
+    auto: Period,
+    intraday: Timeline,
+    daily: Timeline,
     years: Vec<(i32, usize)>,
     selectable: Vec<Period>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct GeoKey {
-    snap: SnapKey,
+struct Timeline {
+    display: Arc<Vec<Pt>>,
+    times: Arc<Vec<f64>>,
+    mini: Arc<Vec<(f64, f64)>>,
+    has_fiat: bool,
+    /// (display column, index into the shared intraday history), in column order.
+    activity: Vec<(usize, usize)>,
+}
+
+impl Timeline {
+    fn new(display: Arc<Vec<Pt>>, mut activity: Vec<(usize, usize)>) -> Self {
+        let times: Vec<_> = display.iter().map(|p| p.sort_ms).collect();
+        let bal: Vec<_> = display.iter().map(|p| p.brush_bal).collect();
+        let mini = data::mini_series(&times, &bal, brush::MINI_BUCKETS);
+        let has_fiat = display.iter().any(|p| {
+            [p.l_price, p.l_val, p.l_avg]
+                .into_iter()
+                .flatten()
+                .any(|v| v.is_finite() && v > 0.0)
+        });
+        // Stable for equal anchors, including several transfers on the same day.
+        activity.sort_by_key(|&(col, _)| col);
+        Self {
+            display,
+            times: Arc::new(times),
+            mini: Arc::new(mini),
+            has_fiat,
+            activity,
+        }
+    }
+}
+
+/// Only the inputs that affect geometry, independent of hover and other live controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PlotSettings {
+    view: View,
+    period: Period,
     vis: Visible,
-    mins: (u64, u64),
+    inc_min: f64,
+    out_min: f64,
     group: bool,
     log_y: bool,
     log_x: bool,
     fit: bool,
     pct: bool,
-    brush: Option<(u64, u64)>,
+    brush: Option<Win>,
 }
 
 /// One view's plotted geometry (everything but pixel positions).
@@ -274,8 +306,8 @@ pub struct Geo {
     pub all_len: usize,
     pub last_date: Option<String>,
     /// `chartDisplayData` over the whole history; ranges index it.
-    pub display: Rc<Vec<Pt>>,
-    pub display_times: Rc<Vec<f64>>,
+    pub display: Arc<Vec<Pt>>,
+    pub display_times: Arc<Vec<f64>>,
     /// The visible time window.
     pub win: Win,
     /// The range chip's window, which Reset zoom returns to.
@@ -288,7 +320,7 @@ pub struct Geo {
     /// either edge repeats its point's index).
     pub plot_idx: Vec<usize>,
     /// The navigator's mini balance line over the whole history.
-    pub mini: Rc<Vec<(f64, f64)>>,
+    pub mini: Arc<Vec<(f64, f64)>>,
     /// Lines show percent change from the first visible value.
     pub pct: bool,
     pub plot: Vec<Pt>,
@@ -347,90 +379,195 @@ pub struct Sums {
     pub fee: f64,
 }
 
-fn snap_key(s: &Snapshot, p: Period) -> SnapKey {
+fn snap_key(s: &Snapshot) -> SnapKey {
     // The language is part of the key: the pipeline bakes tick and detail dates into its points.
     // The snapshot's revision: a refresh that changes values but not counts (a corrected
     // price, reprocessed journals) is a new snapshot at the same address.
     (
-        s as *const Snapshot as usize,
-        s.rev as usize,
+        // Only hand-built snapshots lack a revision. Parsed snapshots can
+        // move with App after headless startup without losing the prepared plot.
+        if s.rev == 0 {
+            s as *const Snapshot as usize
+        } else {
+            0
+        },
+        s.rev,
         s.portfolio_series.len(),
         s.activity_txs.len(),
         s.txs.len(),
-        p,
         crate::i18n::lang(),
     )
 }
 
-fn with_cache<R>(ui: &ChartUi, s: &Snapshot, f: impl FnOnce(&Cache) -> R) -> R {
-    let key = snap_key(s, ui.period);
-    let mut c = ui.cache.borrow_mut();
-    if c.as_ref().map(|c| c.key) != Some(key) {
-        let events = data::events(s);
-        let series = data::build(s, &events, ui.period);
-        let include_events = ui.period == Period::D30;
-        let display: Vec<Pt> = series
-            .points
-            .iter()
-            .filter(|p| !p.is_event() || include_events)
-            .cloned()
-            .collect();
-        let display_times: Vec<f64> = display.iter().map(|p| p.sort_ms).collect();
-        let chip = data::chip_win(&display, series.resolved);
-        let bal: Vec<f64> = display.iter().map(|p| p.brush_bal).collect();
-        let mini = data::mini_series(&display_times, &bal, brush::MINI_BUCKETS);
-        let (lo, hi) = data::history_bounds(s, &events);
-        let selectable = data::selectable(data::history_years(lo, hi));
-        let years = data::years(&events);
-        *c = Some(Cache {
-            key,
-            events,
-            series,
-            display: Rc::new(display),
-            display_times: Rc::new(display_times),
-            chip,
-            mini: Rc::new(mini),
-            years,
-            selectable,
+/// Pure data work, also used by the snapshot worker. No Rune objects cross threads.
+fn prepare(s: &Snapshot) -> Cache {
+    let events = data::events(s);
+    let points = data::build(s, &events);
+    let mut daily = Vec::with_capacity(points.len() - events.len());
+    let mut stops = Vec::with_capacity(events.len());
+    let mut anchors = Vec::with_capacity(events.len());
+    for (i, p) in points.iter().enumerate() {
+        if let Some(ev) = &p.ev {
+            stops.push((i, i));
+            if let Some(col) = ev.daily_anchor {
+                anchors.push((col, i));
+            }
+        } else {
+            daily.push(p.clone());
+        }
+    }
+    let (lo, hi) = data::history_bounds(s, &events);
+    Cache {
+        key: snap_key(s),
+        auto: data::resolve(s, &events, Period::Auto),
+        intraday: Timeline::new(points, stops),
+        daily: Timeline::new(Arc::new(daily), anchors),
+        years: data::years(&events),
+        selectable: data::selectable(data::history_years(lo, hi)),
+    }
+}
+
+pub(crate) struct PreparedChart {
+    cache: Cache,
+    plots: [Option<(PlotSettings, Geo)>; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ChartPrepare {
+    compact: Option<PlotSettings>,
+    expanded: Option<PlotSettings>,
+}
+
+impl ChartPrepare {
+    pub(crate) fn prepare(self, s: &Snapshot, live: &std::sync::Weak<()>) -> Option<PreparedChart> {
+        live.upgrade()?;
+        let cache = prepare(s);
+        let mut plots: [Option<(PlotSettings, Geo)>; 2] = [None, None];
+        if let Some(settings) = self.compact {
+            live.upgrade()?;
+            let plot = build_geo(&settings, s, &cache);
+            plots[View::Compact as usize] = Some((settings, plot));
+        }
+        if let Some(settings) = self.expanded {
+            live.upgrade()?;
+            let plot = build_geo(&settings, s, &cache);
+            plots[View::Expanded as usize] = Some((settings, plot));
+        }
+        Some(PreparedChart { cache, plots })
+    }
+}
+
+#[cfg(test)]
+impl PlotSettings {
+    pub(crate) fn prepare(self, s: &Snapshot) -> PreparedChart {
+        let live = std::sync::Arc::new(());
+        let spec = match self.view {
+            View::Compact => ChartPrepare {
+                compact: Some(self),
+                expanded: None,
+            },
+            View::Expanded => ChartPrepare {
+                compact: None,
+                expanded: Some(self),
+            },
+        };
+        spec.prepare(s, &std::sync::Arc::downgrade(&live))
+            .expect("live token is alive")
+    }
+}
+
+impl ChartUi {
+    pub(crate) fn settings(&self, view: View) -> PlotSettings {
+        PlotSettings {
+            view,
+            period: self.period,
+            vis: self.vis,
+            inc_min: self.inc_min,
+            out_min: self.out_min,
+            group: self.group,
+            log_y: self.log_y,
+            log_x: self.log_x,
+            fit: self.fit,
+            pct: self.pct,
+            brush: self.brush[view as usize],
+        }
+    }
+
+    pub(crate) fn prepare_spec(&self, compact_visible: bool) -> Option<ChartPrepare> {
+        let compact = compact_visible.then(|| self.settings(View::Compact));
+        let expanded = self.expanded.then(|| self.settings(View::Expanded));
+        (compact.is_some() || expanded.is_some()).then_some(ChartPrepare { compact, expanded })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_prepared_geo(&self, s: &Snapshot, view: View) -> bool {
+        let expected = (snap_key(s), self.settings(view));
+        self.geo.borrow()[view as usize]
+            .as_ref()
+            .is_some_and(|(k, _)| *k == expected)
+    }
+
+    /// Preserve the worker's revision, language and plot settings for validity checks.
+    pub(crate) fn install(
+        &mut self,
+        snapshot: Option<&Snapshot>,
+        prepared: Option<PreparedChart>,
+    ) -> impl Send + use<> {
+        let old = std::mem::take(self.geo.get_mut())
+            .map(|slot| slot.and_then(|(_, g)| Rc::try_unwrap(g).ok()));
+        let cache = prepared.map(|PreparedChart { cache, plots }| {
+            let snapshot = snapshot.expect("prepared chart has a snapshot");
+            debug_assert_eq!(cache.key.1, snapshot.rev);
+            let geo_slots = self.geo.get_mut();
+            for (settings, plot) in plots.into_iter().flatten() {
+                geo_slots[settings.view as usize] = Some(((cache.key, settings), Rc::new(plot)));
+            }
+            cache
         });
+        (std::mem::replace(self.cache.get_mut(), cache), old)
+    }
+}
+
+fn with_cache<R>(ui: &ChartUi, s: &Snapshot, f: impl FnOnce(&Cache) -> R) -> R {
+    let key = snap_key(s);
+    let mut c = ui.cache.borrow_mut();
+    if c.as_ref().is_none_or(|cache| cache.key != key) {
+        *c = Some(prepare(s));
     }
     f(c.as_ref().unwrap())
 }
 
 fn geo(ui: &ChartUi, s: &Snapshot, view: View) -> Rc<Geo> {
-    let key = GeoKey {
-        snap: snap_key(s, ui.period),
-        vis: ui.vis,
-        mins: (ui.inc_min.to_bits(), ui.out_min.to_bits()),
-        group: ui.group,
-        log_y: ui.log_y,
-        log_x: ui.log_x,
-        fit: ui.fit,
-        pct: ui.pct,
-        brush: ui.brush[view as usize].map(|w| (w.lo.to_bits(), w.hi.to_bits())),
-    };
+    let key = (snap_key(s), ui.settings(view));
     if let Some((k, g)) = &ui.geo.borrow()[view as usize]
         && *k == key
     {
         return g.clone();
     }
-    let g = Rc::new(with_cache(ui, s, |c| build_geo(ui, s, c, view)));
+    let g = Rc::new(with_cache(ui, s, |c| build_geo(&key.1, s, c)));
     ui.geo.borrow_mut()[view as usize] = Some((key, g.clone()));
     g
 }
 
-fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
-    let expanded = view == View::Expanded;
-    let series = &c.series;
-    let plotted = &series.points;
-    let display = c.display.clone();
-    let display_times = c.display_times.clone();
-    let chip = c.chip;
+fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
+    let expanded = ui.view == View::Expanded;
+    let resolved = if ui.period == Period::Auto {
+        c.auto
+    } else {
+        ui.period
+    };
+    let intraday = resolved == Period::D30;
+    let timeline = if intraday { &c.intraday } else { &c.daily };
+    let plotted = &c.intraday.display;
+    let display = timeline.display.clone();
+    let display_times = timeline.times.clone();
+    let chip = data::chip_win(&display, resolved);
     let (t_first, t_last) = (
         display_times.first().copied().unwrap_or(0.0),
         display_times.last().copied().unwrap_or(0.0),
     );
-    let win = ui.brush[view as usize]
+    let win = ui
+        .brush
         .map(|w| data::clamp_win(w, t_first, t_last))
         .unwrap_or(chip);
     let span = data::window_span(&display_times, win);
@@ -443,38 +580,58 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
     };
     // The points inside the window (the carried one before it only feeds the line's start).
     let selected: &[Pt] = &display[span.first..span.end];
-    let dates: std::collections::HashSet<&str> = selected.iter().map(|p| p.date.as_str()).collect();
-    // `activityMarkerView`, over the activity in the window (a merged dot or a 30-day line
-    // stop carries its anchor day's date).
-    let activity: Vec<&Pt> = plotted
-        .iter()
-        .filter(|p| p.is_event() && dates.contains(p.date.as_str()))
-        .collect();
-    let visible: Vec<&Pt> = activity
-        .iter()
-        .copied()
-        .filter(|p| {
-            let e = p.ev.as_ref().unwrap();
-            ui.vis.events
-                && e.flow != AFlow::Fee
-                && (if e.size > 0.0 { e.size } else { e.activity_btc }) >= ui.min_for(e.flow)
-        })
-        .collect();
-    let sel_markers: Vec<Pt> = visible.iter().map(|p| (*p).clone()).collect();
+    // The full history is already ordered by anchor. A pan only visits
+    // events under the selected columns, excluding the carried balance.
+    let events = &timeline.activity;
+    let first = events.partition_point(|&(col, _)| col < span.first);
+    let end = events.partition_point(|&(col, _)| col < span.end);
+    let mut counts = Counts::default();
+    let mut sums = Sums::default();
+    let mut drawable = Vec::new();
+    for &(col, i) in &events[first..end] {
+        let p = &plotted[i];
+        let e = p.ev.as_ref().unwrap();
+        let visible = ui.vis.events
+            && e.flow != AFlow::Fee
+            && (if e.size > 0.0 { e.size } else { e.activity_btc }) >= ui.min_for(e.flow);
+        match e.flow {
+            AFlow::Incoming => {
+                sums.received += e.activity_btc;
+                counts.inc_total += 1;
+                counts.inc_visible += usize::from(visible);
+            }
+            AFlow::Outgoing | AFlow::Fee => {
+                counts.out_total += 1;
+                counts.out_visible += usize::from(visible);
+                if e.flow == AFlow::Outgoing {
+                    sums.spent += e.activity_btc;
+                }
+            }
+            AFlow::Movement => sums.movement += e.activity_btc,
+        }
+        if e.fee > 0.0 {
+            sums.fee += e.fee;
+        } else if e.flow == AFlow::Fee {
+            sums.fee += e.activity_btc;
+        }
+        if visible {
+            counts.visible += 1;
+            let balance = if intraday { p.balance } else { e.marker_bal };
+            if !ui.log_y || balance > 0.0 {
+                drawable.push((col - span.first, p));
+            }
+        }
+    }
     let cols = plot_columns(
         &display,
         &display_times,
         win,
-        data::sample_max(series.resolved, expanded),
+        data::sample_max(resolved, expanded),
     );
     let plot_idx: Vec<usize> = cols.iter().map(|c| c.0).collect();
     let pos = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
     // Over the whole history, so zooming into a flat stretch doesn't flip the axis.
-    let has_fiat = display.iter().any(|p| {
-        [p.l_price, p.l_val, p.l_avg]
-            .into_iter()
-            .any(|v| pos(v).is_some())
-    });
+    let has_fiat = timeline.has_fiat;
     let mut plot: Vec<Pt> = if ui.log_y {
         cols.iter()
             .map(|&(i, at)| {
@@ -491,20 +648,12 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
             .map(|&(i, at)| column_point(&display[i], i, at, &display_times))
             .collect()
     };
-    let drawable: Vec<Pt> = if ui.log_y {
-        sel_markers
-            .into_iter()
-            .filter(|p| p.ev.as_ref().unwrap().marker_bal > 0.0)
-            .collect()
-    } else {
-        sel_markers
-    };
     let target = if ui.group {
         if expanded { 56 } else { 32 }
     } else {
         selected.len()
     };
-    let mut markers = data::bucket(drawable, selected, target);
+    let mut markers = data::bucket(&drawable, selected, target, intraday);
     let pct = ui.pct && !ui.log_y;
     if pct {
         rebase_percent(&mut plot, &mut markers);
@@ -552,50 +701,13 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
     };
     // The change in range runs from the balance at the window's start (the carried one).
     let with_carry: &[Pt] = &display[range.start..span.end.max(range.start + 1).min(display.len())];
-    let balance_points: Vec<&Pt> = with_carry.iter().filter(|p| !p.is_event()).collect();
     let last = |pick: &dyn Fn(&Pt) -> Option<f64>| {
         plot.iter()
             .rev()
             .find_map(|p| pick(p).filter(|v| v.is_finite()))
     };
     let completeness = &s.fiat.completeness;
-    // Summary over every activity point in the period.
-    let mut sums = Sums::default();
-    for p in &activity {
-        let e = p.ev.as_ref().unwrap();
-        match e.flow {
-            AFlow::Incoming => sums.received += e.activity_btc,
-            AFlow::Outgoing => sums.spent += e.activity_btc,
-            AFlow::Movement => sums.movement += e.activity_btc,
-            AFlow::Fee => {}
-        }
-        if e.fee > 0.0 {
-            sums.fee += e.fee;
-        } else if e.flow == AFlow::Fee {
-            sums.fee += e.activity_btc;
-        }
-    }
-    let flow_is = |p: &&Pt, inc: bool| {
-        let f = p.ev.as_ref().unwrap().flow;
-        if inc {
-            f == AFlow::Incoming
-        } else {
-            matches!(f, AFlow::Outgoing | AFlow::Fee)
-        }
-    };
-    let counts = Counts {
-        visible: visible.len(),
-        inc_total: activity.iter().filter(|p| flow_is(p, true)).count(),
-        inc_visible: visible.iter().filter(|p| flow_is(p, true)).count(),
-        out_total: activity.iter().filter(|p| flow_is(p, false)).count(),
-        out_visible: visible.iter().filter(|p| flow_is(p, false)).count(),
-    };
-    let rc_src: Vec<&Pt> = if balance_points.len() >= 2 {
-        balance_points
-    } else {
-        with_carry.iter().collect()
-    };
-    let range_change = data::range_change(&rc_src);
+    let range_change = data::range_change(with_carry);
     // `basisIncompleteFromMs`, shown when the first plotted day reaches past it.
     let from = data::basis_from_ms(s);
     let region = from.filter(|f| {
@@ -609,9 +721,14 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
         .map(|m| m.ev.as_ref().unwrap().size)
         .fold(0.0, f64::max);
     Geo {
-        resolved: series.resolved,
+        resolved,
         all_len: plotted.len(),
-        last_date: plotted.last().map(|p| p.date.clone()),
+        last_date: plotted.last().map(|p| {
+            if !intraday && let Some(i) = p.ev.as_ref().and_then(|e| e.daily_anchor) {
+                return display[i].date.clone();
+            }
+            p.date.clone()
+        }),
         zoomed: display.len() > 3 && !win.same(&chip),
         display,
         display_times,
@@ -619,7 +736,7 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
         chip,
         range,
         plot_idx,
-        mini: c.mini.clone(),
+        mini: timeline.mini.clone(),
         pct,
         markers,
         max_size,
@@ -642,6 +759,167 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
         years: c.years.clone(),
         selectable: c.selectable.clone(),
     }
+}
+
+#[test]
+fn prepared_plot_survives_a_move_and_expires_on_scene_edits() {
+    let mut app = crate::app::tests::quiet_app();
+    app.overview = crate::app::Load::Ready(
+        Snapshot::parse(&serde_json::json!({
+            "portfolioSeries":[{"date":"2026-03-02","balanceBtc":1}],
+            "fiat":{"completeness":{"costBasisComplete":true}}
+        }))
+        .unwrap(),
+    );
+    let prepared = app
+        .chart
+        .settings(View::Compact)
+        .prepare(app.snapshot().unwrap());
+    let original = prepared.plots[View::Compact as usize]
+        .as_ref()
+        .unwrap()
+        .1
+        .display
+        .clone();
+    drop(app.chart.install(app.overview.ready(), Some(prepared)));
+    let mut moved = Box::new(app);
+    let before = geo(&moved.chart, moved.snapshot().unwrap(), View::Compact);
+    assert!(Arc::ptr_eq(&original, &before.display));
+    assert!(before.basis_trusted);
+    let (_, scene) = crate::SCENES
+        .iter()
+        .find(|(name, _)| *name == "chart-basis-gap")
+        .unwrap();
+    scene(&mut moved);
+    let after = geo(&moved.chart, moved.snapshot().unwrap(), View::Compact);
+    assert!(!after.basis_trusted);
+}
+
+#[test]
+fn markers_on_days_without_daily_rates_fill_running_balance_and_anchor_cleanly() {
+    let s = Snapshot::parse(&serde_json::json!({
+        "priceEur": 85_000.0,
+        "portfolioSeries": [
+            {"date": "2026-03-01", "balanceBtc": 1.0, "valueEur": 80_000.0, "costBasisEur": 50_000.0, "priceEur": 80_000.0},
+            {"date": "2026-03-05", "balanceBtc": 3.0, "valueEur": 252_000.0, "costBasisEur": 212_000.0, "priceEur": 84_000.0}
+        ],
+        "activityTxs": [
+            // Day 3 has no daily rate, but the final event reports a balance.
+            {"id": "d3-a", "date": "2026-03-03 09:00", "amountSat": 200_000_000, "balanceBtc": 3.0, "rate": 82_000.0, "costBasisEur": 214_000.0},
+            // Day 4 ends with an unknown balance. Its earlier zero is not the closing balance.
+            {"id": "d4-a", "date": "2026-03-04 12:00", "amountSat": -300_000_000, "balanceBtc": 0.0},
+            {"id": "d4-b", "date": "2026-03-04 15:00", "amountSat": 10_000_000}
+        ]
+    }))
+    .unwrap();
+    let cache = prepare(&s);
+    // Synthetic daily point for 2026-03-03 was synthesized from d3-a's running balance and price.
+    let d3_daily = cache
+        .daily
+        .display
+        .iter()
+        .position(|p| p.date == "2026-03-03")
+        .expect("missing-rate day with running balance gets a synthetic daily point");
+    assert_eq!(cache.daily.display[d3_daily].balance, 3.0);
+    assert_eq!(cache.daily.display[d3_daily].price, 82_000.0);
+    // Both markers anchor to the following daily point (2026-03-05).
+    assert!(
+        !cache.daily.display.iter().any(|p| p.date == "2026-03-04"),
+        "day without running balance must not invent a daily balance point"
+    );
+    let d5_daily = cache
+        .daily
+        .display
+        .iter()
+        .position(|p| p.date == "2026-03-05")
+        .unwrap();
+    let anchor_for = |tx_id: &str| {
+        cache
+            .intraday
+            .display
+            .iter()
+            .find_map(|p| {
+                p.ev.as_ref()
+                    .filter(|ev| ev.tx_id.as_deref() == Some(tx_id))
+                    .and_then(|ev| ev.daily_anchor)
+            })
+            .expect("marker present with daily anchor")
+    };
+    assert_eq!(anchor_for("d3-a"), d3_daily);
+    assert_eq!(anchor_for("d4-a"), d5_daily);
+    assert_eq!(anchor_for("d4-b"), d5_daily);
+
+    // Daily mode (All period) keeps all 3 markers visible and anchored cleanly.
+    let mut ui = ChartUi {
+        period: Period::All,
+        group: false,
+        log_y: true,
+        ..Default::default()
+    };
+    let daily_geo = geo(&ui, &s, View::Compact);
+    assert_eq!(daily_geo.counts.inc_total + daily_geo.counts.out_total, 3);
+    assert_eq!(daily_geo.markers.len(), 2);
+    // The intraday log scale must omit the zero balance even though the
+    // corresponding daily marker has a positive anchor.
+    ui.set_period(Period::D30);
+    let has_zero_event = |g: &Geo| {
+        g.markers
+            .iter()
+            .any(|m| m.ev.as_ref().and_then(|e| e.tx_id.as_deref()) == Some("d4-a"))
+    };
+    assert!(!has_zero_event(&geo(&ui, &s, View::Compact)));
+    ui.log_y = false;
+    assert!(has_zero_event(&geo(&ui, &s, View::Compact)));
+}
+
+#[test]
+fn daily_and_intraday_share_history_but_anchor_markers_to_their_own_balances() {
+    let s = Snapshot::parse(&serde_json::json!({
+        "activityTxs":[
+            {"id":"a","date":"2026-03-02 10:00","amountSat":300000000,"balanceBtc":3},
+            {"id":"b","date":"2026-03-02 11:00","amountSat":-100000000,"balanceBtc":2}
+        ]
+    }))
+    .unwrap();
+    let mut ui = ChartUi::default();
+    ui.set_period(Period::All);
+    let daily = geo(&ui, &s, View::Compact);
+    assert_eq!(daily.markers.len(), 1);
+    assert_eq!(daily.markers[0].date, "2026-03-02");
+    assert_eq!(daily.markers[0].ev.as_ref().unwrap().marker_bal, 2.);
+    ui.set_period(Period::D30);
+    let stops = geo(&ui, &s, View::Compact);
+    assert_eq!(stops.markers.len(), 2);
+    assert_eq!(stops.markers[0].ev.as_ref().unwrap().marker_bal, 3.);
+    assert_eq!(stops.markers[1].ev.as_ref().unwrap().marker_bal, 2.);
+    ui.set_period(Period::All);
+    let again = geo(&ui, &s, View::Compact);
+    assert!(Arc::ptr_eq(&again.display, &daily.display));
+    assert_eq!(again.markers[0].ev.as_ref().unwrap().marker_bal, 2.);
+}
+
+#[test]
+fn changing_range_updates_the_window_and_preserves_intraday_stops_only_in_thirty_days() {
+    let s = Snapshot::parse(&serde_json::json!({
+        "portfolioSeries":[{"date":"2023-01-01","balanceBtc":1},{"date":"2026-03-02","balanceBtc":2}],
+        "activityTxs":[{"id":"in","date":"2026-03-02 12:00","amountSat":100000000,"balanceBtc":2}]
+    })).unwrap();
+    let mut ui = ChartUi::default();
+    ui.set_period(Period::All);
+    let all = geo(&ui, &s, View::Compact);
+    ui.set_period(Period::Y1);
+    let year = geo(&ui, &s, View::Compact);
+    assert!(year.win.lo > all.win.lo);
+    assert!(Arc::ptr_eq(&year.display, &all.display));
+    ui.set_period(Period::D30);
+    assert!(geo(&ui, &s, View::Compact).display.iter().any(Pt::is_event));
+    ui.set_period(Period::Auto);
+    let auto = geo(&ui, &s, View::Compact);
+    assert!(!auto.display.iter().any(Pt::is_event));
+    assert_eq!(
+        auto.resolved,
+        data::resolve(&s, &data::events(&s), Period::Auto)
+    );
 }
 
 /// The plot's columns for a window: (display index, moment drawn at). The balance before the
@@ -717,6 +995,7 @@ fn rebase_percent(plot: &mut [Pt], markers: &mut [Pt]) {
     }
     for m in markers.iter_mut() {
         if let Some(e) = m.ev.as_mut() {
+            let e = Arc::make_mut(e);
             e.marker_bal = to(Some(e.marker_bal), b_bal).unwrap_or(f64::NAN);
         }
     }
@@ -798,8 +1077,8 @@ pub fn view(
     backing: Color,
     layer: &mut Vec<El>,
 ) -> El {
-    let has_data =
-        !s.portfolio_series.is_empty() || with_cache(&app.chart, s, |c| !c.events.is_empty());
+    let has_data = !s.portfolio_series.is_empty()
+        || with_cache(&app.chart, s, |c| !c.intraday.activity.is_empty());
     let card = card(app, cx, tk, s, View::Compact, has_data, backing, layer);
     if app.chart.expanded {
         let mut inner: Vec<El> = Vec::new();
@@ -1490,7 +1769,7 @@ pub fn scene_hover_event(a: &mut App, hidden: bool) {
             }
         }
         // A new revision, so the chart reads the renamed wallet.
-        s.rev += 1;
+        s.invalidate_derived();
     }
     let Some(s) = a.snapshot() else { return };
     let g = geo(&a.chart, s, View::Compact);
@@ -1541,6 +1820,7 @@ fn scene_no_data(a: &mut App) {
         s.portfolio_series.clear();
         s.activity_txs.clear();
         s.txs.clear();
+        s.invalidate_derived();
     }
 }
 

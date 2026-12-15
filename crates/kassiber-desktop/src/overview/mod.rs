@@ -1021,6 +1021,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         synthetic_eur(a);
         if let Load::Ready(s) = &mut a.overview {
             s.fiat.completeness.market_rate_missing = true;
+            s.invalidate_derived();
         }
         a.prefs.currency = crate::app::Currency::Fiat;
     }),
@@ -1045,6 +1046,7 @@ pub static SCENES: &[crate::app::Scene] = &[
             for c in &mut s.connections {
                 c.balance = 0.0;
             }
+            s.invalidate_derived();
         }
     }),
 ];

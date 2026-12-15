@@ -344,17 +344,17 @@ pub fn tile(
         ));
         return shell.child(crate::chart::view(app, cx, tk, s, tk.card, layer));
     }
-    let x = super::holdings_model::Extras::parse(app.read("ui.overview.snapshot"));
+    let x = s.extras.as_ref();
     let body = match id {
-        WidgetId::Stats => super::stats::body(app, tk, s, &x, &slot),
+        WidgetId::Stats => super::stats::body(app, tk, s, x, &slot),
         WidgetId::Recent => super::recent::body(app, tk, s, &slot),
-        WidgetId::Holdings => super::holdings::body(app, cx, tk, s, &x, &slot),
-        WidgetId::TaxYear => super::widgets::tax_year(app, tk, s, &x, &slot),
+        WidgetId::Holdings => super::holdings::body(app, cx, tk, s, x, &slot),
+        WidgetId::TaxYear => super::widgets::tax_year(app, tk, s, x, &slot),
         WidgetId::Flows => super::widgets::flows(app, tk, s, &slot),
         WidgetId::Assets => super::asset_card::body(app, cx, tk, s, &slot),
         WidgetId::Attention => super::attention::body(app, tk, s, &slot),
-        WidgetId::Age => super::age::body(app, tk, s, &x, &slot),
-        WidgetId::Goal => super::goal::body(app, tk, s, &x, &slot),
+        WidgetId::Age => super::age::body(app, tk, s, x, &slot),
+        WidgetId::Goal => super::goal::body(app, tk, s, x, &slot),
         WidgetId::Chart => unreachable!(),
     };
     shell
@@ -479,7 +479,7 @@ pub fn natural_h(
     let Some(s) = s else { return base };
     let content = match id {
         WidgetId::Stats => Some(super::stats::natural(tk)),
-        WidgetId::TaxYear => Some(super::widgets::tax_natural(app, tk, s, size)),
+        WidgetId::TaxYear => Some(super::widgets::tax_natural(tk, s, size)),
         WidgetId::Attention => Some(super::attention::natural(app, tk, s, size)),
         WidgetId::Age => Some(super::age::natural(app, tk, size)),
         WidgetId::Goal => Some(super::goal::natural(tk, size)),

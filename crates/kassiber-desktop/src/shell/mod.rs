@@ -34,6 +34,21 @@ use crate::ui::ic;
 pub use keys::on_key;
 pub use transient::on_leave;
 
+/// Rune treats a zero delay from poll as a request for the next display frame.
+/// Only query the native window during motion. Hidden windows just recheck visibility.
+pub(crate) fn animation_delay(
+    moving: bool,
+    hidden: impl FnOnce() -> bool,
+) -> Option<std::time::Duration> {
+    moving.then(|| {
+        if hidden() {
+            std::time::Duration::from_millis(250)
+        } else {
+            std::time::Duration::ZERO
+        }
+    })
+}
+
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
@@ -93,6 +108,7 @@ pub struct ShellUi {
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
     pub search: TextEdit,
+    search_cache: std::cell::RefCell<search::Cache>,
     pub search_sel: usize,
     /// The last `ui.transactions.resolve` answer for a txid-like query: (query, transaction).
     pub resolved: Option<(String, Value)>,
@@ -140,6 +156,7 @@ impl Default for ShellUi {
             extras_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
+            search_cache: Default::default(),
             search_sel: 0,
             resolved: None,
             resolving: None,
@@ -167,6 +184,10 @@ impl Default for ShellUi {
 impl ShellUi {
     pub fn close_popups(&mut self) {
         self.popup = None;
+    }
+
+    pub(crate) fn clear_search_cache(&mut self) {
+        self.search_cache.get_mut().clear();
     }
 
     pub fn toggle(&mut self, p: Popup) {

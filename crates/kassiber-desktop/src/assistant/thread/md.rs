@@ -10,6 +10,10 @@
 //! routes in place), and images are never fetched: `![alt](src)` becomes the web's "Open image"
 //! link, as ChatImageReference does.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
 use rune::{Color, El, Link, Span, TextStyle, Tx, col, el, rich, row, text};
 
 use crate::app::App;
@@ -18,20 +22,20 @@ use crate::icons as I;
 use crate::theme::Tk;
 
 /// How the text should read: the answer, or a reasoning pane (`text-xs leading-6 muted`).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Look {
     Answer,
     Reasoning,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cell {
     Left,
     Center,
     Right,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Block {
     Heading(u8, String),
     Para(String),
@@ -194,7 +198,128 @@ fn starts_block(line: &str, next: Option<&str>) -> bool {
         || (line.contains('|') && next.and_then(table_align).is_some())
 }
 
+fn count_slots(b: &Block) -> usize {
+    match b {
+        Block::Code { .. } | Block::Table { .. } => 1,
+        Block::Quote(inner) => inner.iter().map(count_slots).sum(),
+        Block::List { items, .. } => items
+            .iter()
+            .flat_map(|item| item.iter())
+            .map(count_slots)
+            .sum(),
+        Block::Heading(..) | Block::Para(_) | Block::Rule => 0,
+    }
+}
+
+fn hash_block(b: &Block) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    b.hash(&mut h);
+    h.finish()
+}
+
+struct ParsedBlock {
+    block: Block,
+    hash: u64,
+    code_slots: usize,
+}
+
+#[derive(Default)]
+struct DocCache {
+    key: String,
+    last_content: String,
+    frozen_end: usize,
+    frozen_count: usize,
+    blocks: Vec<ParsedBlock>,
+    #[cfg(test)]
+    parsed_bytes: usize,
+}
+
+type TableRowMeasure = (Vec<String>, Vec<(f32, f32)>);
+
+struct TableMeasure {
+    style_key: (Look, u32, crate::i18n::Lang),
+    head: Vec<String>,
+    head_w: Vec<f32>,
+    rows: Vec<TableRowMeasure>,
+}
+
+/// Incremental Markdown parse and table-measurement cache for one assistant thread.
+#[derive(Default)]
+pub(in crate::assistant) struct Cache {
+    // Rune already keeps unchanged messages. Only the most recently rebuilt
+    // answer needs its source text and parsed prefix for the next chunk.
+    doc: RefCell<DocCache>,
+    tables: RefCell<HashMap<String, TableMeasure>>,
+    #[cfg(test)]
+    table_cells_measured: std::cell::Cell<usize>,
+}
+
+impl DocCache {
+    fn blocks_for(&mut self, key: &str, content: &str) -> &[ParsedBlock] {
+        // Only a true append preserves the lookahead that froze earlier blocks.
+        if self.key != key || !content.starts_with(&self.last_content) {
+            *self = Self {
+                key: key.to_owned(),
+                ..Default::default()
+            };
+        }
+        if content.len() > self.last_content.len() {
+            self.last_content
+                .push_str(&content[self.last_content.len()..]);
+            self.blocks.truncate(self.frozen_count);
+            self.parse_tail(&content[self.frozen_end..]);
+        }
+        &self.blocks
+    }
+
+    fn parse_tail(&mut self, src: &str) {
+        #[cfg(test)]
+        {
+            self.parsed_bytes += src.len();
+        }
+        let lines: Vec<_> = src.lines().collect();
+        let terminated_lines = lines.len() - usize::from(!src.ends_with('\n'));
+        let mut frozen_lines = 0;
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim().is_empty() {
+                i += 1;
+                continue;
+            }
+            let mut open_fence = false;
+            let (block, next_i) = parse_one_block(&lines, i, &mut open_fence);
+            let can_freeze = self.blocks.len() == self.frozen_count
+                && match &block {
+                    Block::Code { .. } => !open_fence && next_i <= terminated_lines,
+                    Block::Heading(..) | Block::Rule => next_i <= terminated_lines,
+                    Block::Quote(_) | Block::Table { .. } => next_i < terminated_lines,
+                    Block::Para(_) => {
+                        (next_i < terminated_lines && lines[next_i].trim().is_empty())
+                            || next_i + 2 <= terminated_lines
+                    }
+                    Block::List { .. } => next_i + 2 <= terminated_lines,
+                };
+            self.blocks.push(ParsedBlock {
+                hash: hash_block(&block),
+                code_slots: count_slots(&block),
+                block,
+            });
+            if can_freeze {
+                frozen_lines = next_i;
+                self.frozen_count += 1;
+            }
+            i = next_i;
+        }
+        self.frozen_end += src
+            .split_inclusive('\n')
+            .take(frozen_lines)
+            .map(str::len)
+            .sum::<usize>();
+    }
+}
+
 /// Parses Markdown into blocks.
+#[cfg(test)]
 pub fn parse(src: &str) -> Vec<Block> {
     let lines: Vec<&str> = src.lines().collect();
     parse_lines(&lines, &mut false)
@@ -205,161 +330,167 @@ fn parse_lines(lines: &[&str], open: &mut bool) -> Vec<Block> {
     let mut i = 0;
     while i < lines.len() {
         *open = false;
-        let line = lines[i];
-        if line.trim().is_empty() {
+        if lines[i].trim().is_empty() {
             i += 1;
             continue;
         }
-        if let Some((c, n, lang)) = fence_open(line) {
-            *open = true;
-            let indent = line.len() - line.trim_start_matches(' ').len();
-            let mut body = vec![];
-            i += 1;
-            while i < lines.len() {
-                let l = lines[i];
-                let t = l.trim_start_matches(' ');
-                if fence_close(l, c, n) {
-                    *open = false;
-                    i += 1;
-                    break;
-                }
-                let strip = (l.len() - t.len()).min(indent);
-                body.push(&l[strip..]);
-                i += 1;
-            }
-            out.push(Block::Code {
-                lang,
-                text: body.join("\n"),
-            });
-            continue;
-        }
-        if let Some((level, text)) = heading(line) {
-            out.push(Block::Heading(level, text));
-            i += 1;
-            continue;
-        }
-        if is_rule(line) {
-            out.push(Block::Rule);
-            i += 1;
-            continue;
-        }
-        if line.trim_start().starts_with('>') {
-            let mut inner = vec![];
-            while i < lines.len() && !lines[i].trim().is_empty() {
-                let t = lines[i].trim_start();
-                let stripped = t
-                    .strip_prefix('>')
-                    .map(|r| r.strip_prefix(' ').unwrap_or(r))
-                    .unwrap_or(t);
-                inner.push(stripped);
-                i += 1;
-            }
-            out.push(Block::Quote(parse_lines(&inner, open)));
-            continue;
-        }
-        if line.contains('|')
-            && let Some(align) = lines.get(i + 1).and_then(|l| table_align(l))
-        {
-            let head = split_row(line);
-            if head.len() == align.len() {
-                i += 2;
-                let mut rows = vec![];
-                while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
-                    let mut r = split_row(lines[i]);
-                    r.resize(head.len(), String::new());
-                    rows.push(r);
-                    i += 1;
-                }
-                out.push(Block::Table { head, align, rows });
-                continue;
-            }
-        }
-        if let Some((ordered, start, _)) = list_marker(line) {
-            let base = line.len() - line.trim_start_matches(' ').len();
-            let mut items: Vec<Vec<String>> = vec![];
-            while i < lines.len() {
-                let l = lines[i];
-                if l.trim().is_empty() {
-                    // A blank line ends the list unless an indented continuation or another
-                    // item of the same list follows.
-                    let next = lines.get(i + 1).copied().unwrap_or("");
-                    let next_indent = next.len() - next.trim_start_matches(' ').len();
-                    if next.trim().is_empty()
-                        || (next_indent <= base
-                            && list_marker(next).is_none_or(|(o, _, _)| o != ordered))
-                    {
-                        break;
-                    }
-                    if let Some(it) = items.last_mut() {
-                        it.push(String::new())
-                    }
-                    i += 1;
-                    continue;
-                }
-                let indent = l.len() - l.trim_start_matches(' ').len();
-                match list_marker(l) {
-                    Some((o, _, col)) if indent == base && o == ordered => {
-                        items.push(vec![l.get(col..).unwrap_or("").to_owned()]);
-                    }
-                    Some(_) if indent == base => break,
-                    _ if indent > base => {
-                        let strip = indent.min(base + 2).max(base + 1).min(indent);
-                        let content = &l[strip..];
-                        match items.last_mut() {
-                            Some(it) => it.push(content.to_owned()),
-                            None => break,
-                        }
-                    }
-                    _ => {
-                        // A lazy continuation of the item's paragraph.
-                        if starts_block(l, lines.get(i + 1).copied()) {
-                            break;
-                        }
-                        match items.last_mut() {
-                            Some(it) => it.push(l.trim().to_owned()),
-                            None => break,
-                        }
-                    }
-                }
-                i += 1;
-            }
-            let items = items
-                .iter()
-                .map(|it| parse_lines(&it.iter().map(String::as_str).collect::<Vec<_>>(), open))
-                .collect();
-            out.push(Block::List {
-                ordered,
-                start,
-                items,
-            });
-            continue;
-        }
-        let mut para = vec![];
-        while i < lines.len()
-            && !lines[i].trim().is_empty()
-            && (para.is_empty() || !starts_block(lines[i], lines.get(i + 1).copied()))
-        {
-            para.push(lines[i]);
-            i += 1;
-        }
-        // Hard breaks: two trailing spaces or a trailing backslash.
-        let mut text = String::new();
-        for (k, l) in para.iter().enumerate() {
-            let hard = l.ends_with("  ") || l.ends_with('\\');
-            let l = l.trim_start();
-            let l = if hard {
-                l.trim_end().trim_end_matches('\\')
-            } else {
-                l.trim_end()
-            };
-            text.push_str(l);
-            if k + 1 < para.len() {
-                text.push(if hard { '\n' } else { ' ' });
-            }
-        }
-        out.push(Block::Para(text));
+        let (b, next_i) = parse_one_block(lines, i, open);
+        out.push(b);
+        i = next_i;
     }
     out
+}
+
+/// Parses one non-blank block starting at `lines[start]` and returns `(block, next_line_index)`.
+fn parse_one_block(lines: &[&str], start: usize, open: &mut bool) -> (Block, usize) {
+    let mut i = start;
+    let line = lines[i];
+    if let Some((c, n, lang)) = fence_open(line) {
+        *open = true;
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let mut body = vec![];
+        i += 1;
+        while i < lines.len() {
+            let l = lines[i];
+            let t = l.trim_start_matches(' ');
+            if fence_close(l, c, n) {
+                *open = false;
+                i += 1;
+                break;
+            }
+            let strip = (l.len() - t.len()).min(indent);
+            body.push(&l[strip..]);
+            i += 1;
+        }
+        return (
+            Block::Code {
+                lang,
+                text: body.join("\n"),
+            },
+            i,
+        );
+    }
+    if let Some((level, text)) = heading(line) {
+        return (Block::Heading(level, text), i + 1);
+    }
+    if is_rule(line) {
+        return (Block::Rule, i + 1);
+    }
+    if line.trim_start().starts_with('>') {
+        let mut inner = vec![];
+        while i < lines.len() && !lines[i].trim().is_empty() {
+            let t = lines[i].trim_start();
+            let stripped = t
+                .strip_prefix('>')
+                .map(|r| r.strip_prefix(' ').unwrap_or(r))
+                .unwrap_or(t);
+            inner.push(stripped);
+            i += 1;
+        }
+        return (Block::Quote(parse_lines(&inner, open)), i);
+    }
+    if line.contains('|')
+        && let Some(align) = lines.get(i + 1).and_then(|l| table_align(l))
+    {
+        let head = split_row(line);
+        if head.len() == align.len() {
+            i += 2;
+            let mut rows = vec![];
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                let mut r = split_row(lines[i]);
+                r.resize(head.len(), String::new());
+                rows.push(r);
+                i += 1;
+            }
+            return (Block::Table { head, align, rows }, i);
+        }
+    }
+    if let Some((ordered, list_start, _)) = list_marker(line) {
+        let base = line.len() - line.trim_start_matches(' ').len();
+        let mut items: Vec<Vec<String>> = vec![];
+        while i < lines.len() {
+            let l = lines[i];
+            if l.trim().is_empty() {
+                // A blank line ends the list unless an indented continuation or another
+                // item of the same list follows.
+                let next = lines.get(i + 1).copied().unwrap_or("");
+                let next_indent = next.len() - next.trim_start_matches(' ').len();
+                if next.trim().is_empty()
+                    || (next_indent <= base
+                        && list_marker(next).is_none_or(|(o, _, _)| o != ordered))
+                {
+                    break;
+                }
+                if let Some(it) = items.last_mut() {
+                    it.push(String::new())
+                }
+                i += 1;
+                continue;
+            }
+            let indent = l.len() - l.trim_start_matches(' ').len();
+            match list_marker(l) {
+                Some((o, _, col)) if indent == base && o == ordered => {
+                    items.push(vec![l.get(col..).unwrap_or("").to_owned()]);
+                }
+                Some(_) if indent == base => break,
+                _ if indent > base => {
+                    let strip = indent.min(base + 2).max(base + 1).min(indent);
+                    let content = &l[strip..];
+                    match items.last_mut() {
+                        Some(it) => it.push(content.to_owned()),
+                        None => break,
+                    }
+                }
+                _ => {
+                    // A lazy continuation of the item's paragraph.
+                    if starts_block(l, lines.get(i + 1).copied()) {
+                        break;
+                    }
+                    match items.last_mut() {
+                        Some(it) => it.push(l.trim().to_owned()),
+                        None => break,
+                    }
+                }
+            }
+            i += 1;
+        }
+        let items = items
+            .iter()
+            .map(|it| parse_lines(&it.iter().map(String::as_str).collect::<Vec<_>>(), open))
+            .collect();
+        return (
+            Block::List {
+                ordered,
+                start: list_start,
+                items,
+            },
+            i,
+        );
+    }
+    let mut para = vec![];
+    while i < lines.len()
+        && !lines[i].trim().is_empty()
+        && (para.is_empty() || !starts_block(lines[i], lines.get(i + 1).copied()))
+    {
+        para.push(lines[i]);
+        i += 1;
+    }
+    // Hard breaks: two trailing spaces or a trailing backslash.
+    let mut text = String::new();
+    for (k, l) in para.iter().enumerate() {
+        let hard = l.ends_with("  ") || l.ends_with('\\');
+        let l = l.trim_start();
+        let l = if hard {
+            l.trim_end().trim_end_matches('\\')
+        } else {
+            l.trim_end()
+        };
+        text.push_str(l);
+        if k + 1 < para.len() {
+            text.push(if hard { '\n' } else { ' ' });
+        }
+    }
+    (Block::Para(text), i)
 }
 
 /// Inline content: plain text with styled ranges and links.
@@ -656,11 +787,83 @@ fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
 
 /// Renders `content`. `key` scopes the copy feedback of its code blocks.
 pub fn view(app: &App, tk: &Tk, key: &str, content: &str, look: Look) -> El {
-    let st = styles(tk, look);
-    blocks(app, tk, key, &parse(content), &st, &mut 0, Item::default())
+    // Unchanged messages reuse their whole subtree via the outer memo. When the active answer
+    // grows, only the mutable tail is re-parsed and earlier frozen blocks reuse their nested
+    // per-block memos (including table measurements) without rebuilding.
+    let copied = app
+        .assistant
+        .thread
+        .copied
+        .as_ref()
+        .filter(|(k, until)| {
+            *until > app.clock
+                && k.strip_prefix(key)
+                    .is_some_and(|suffix| suffix.starts_with("-code-"))
+        })
+        .map(|(k, _)| k.as_str());
+    let copied_idx = copied
+        .and_then(|k| k.strip_prefix(key))
+        .and_then(|s| s.strip_prefix("-code-"))
+        .and_then(|n| n.parse::<usize>().ok());
+    let lang = crate::i18n::lang();
+    let version = (content, look, tk.dark, tk.rem.to_bits(), lang, copied);
+    rune::memo(format!("asst-md-{key}"), version, || {
+        let st = styles(tk, look);
+        let mut doc = app.assistant.thread.md_cache.doc.borrow_mut();
+        let list = doc.blocks_for(key, content);
+        let mut c = col().w_full().min_w(0.0);
+        let mut slot_start = 0usize;
+        for (i, parsed) in list.iter().enumerate() {
+            let prev = i.checked_sub(1).map(|p| &list[p].block);
+            let gap = block_gap(tk, prev, &parsed.block);
+            let slots = parsed.code_slots;
+            let block_copied =
+                copied_idx.filter(|&idx| idx >= slot_start && idx < slot_start + slots);
+            let block_version = (
+                parsed.hash,
+                slot_start,
+                gap.to_bits(),
+                look,
+                tk.dark,
+                tk.rem.to_bits(),
+                lang,
+                block_copied,
+            );
+            let start_idx = slot_start;
+            let el = rune::memo(format!("b{i}"), block_version, || {
+                let mut code_index = start_idx;
+                let e = block(app, tk, key, &parsed.block, &st, look, &mut code_index);
+                if matches!(parsed.block, Block::Code { .. }) {
+                    // Preserve `code_block`'s own key inside the memo wrapper.
+                    col().w_full().min_w(0.0).mt(gap).child(e)
+                } else {
+                    e.mt(gap)
+                }
+            });
+            slot_start += slots;
+            c = c.child(el);
+        }
         // The blocks are one selection, as a web page's paragraphs: a drag or Cmd+A takes
         // the whole answer, not the paragraph under the pointer.
-        .selection_group(true)
+        c.selection_group(true)
+    })
+}
+
+fn block_gap(tk: &Tk, prev: Option<&Block>, cur: &Block) -> f32 {
+    let Some(prev) = prev else { return 0.0 };
+    match cur {
+        Block::Heading(1, _) => tk.r(1.5),
+        Block::Heading(2, _) => tk.r(1.25),
+        Block::Heading(..) => tk.r(1.0),
+        Block::Code { .. } | Block::Table { .. } | Block::Quote(_) => tk.r(1.0),
+        Block::Rule => tk.r(1.5),
+        _ => match prev {
+            Block::Heading(..) => tk.r(0.5),
+            Block::Code { .. } | Block::Table { .. } | Block::Quote(_) => tk.r(1.0),
+            Block::Rule => tk.r(1.5),
+            _ => tk.r(0.75),
+        },
+    }
 }
 
 /// How a list item's blocks copy.
@@ -673,35 +876,21 @@ struct Item<'a> {
     outer: [u8; 2],
 }
 
+#[allow(clippy::too_many_arguments)]
 fn blocks(
     app: &App,
     tk: &Tk,
     key: &str,
     list: &[Block],
     st: &Styles,
+    look: Look,
     code_index: &mut usize,
     item: Item,
 ) -> El {
     let mut c = col().w_full().min_w(0.0);
     for (i, b) in list.iter().enumerate() {
-        let gap = if i == 0 {
-            0.0
-        } else {
-            match b {
-                Block::Heading(1, _) => tk.r(1.5),
-                Block::Heading(2, _) => tk.r(1.25),
-                Block::Heading(..) => tk.r(1.0),
-                Block::Code { .. } | Block::Table { .. } | Block::Quote(_) => tk.r(1.0),
-                Block::Rule => tk.r(1.5),
-                _ => match list.get(i - 1) {
-                    Some(Block::Heading(..)) => tk.r(0.5),
-                    Some(Block::Code { .. } | Block::Table { .. } | Block::Quote(_)) => tk.r(1.0),
-                    Some(Block::Rule) => tk.r(1.5),
-                    _ => tk.r(0.75),
-                },
-            }
-        };
-        let mut e = block(app, tk, key, b, st, code_index);
+        let gap = block_gap(tk, i.checked_sub(1).map(|p| &list[p]), b);
+        let mut e = block(app, tk, key, b, st, look, code_index);
         if i == 0
             && let Some(p) = item.prefix
         {
@@ -721,7 +910,15 @@ fn blocks(
     c
 }
 
-fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut usize) -> El {
+fn block(
+    app: &App,
+    tk: &Tk,
+    key: &str,
+    b: &Block,
+    st: &Styles,
+    look: Look,
+    code_index: &mut usize,
+) -> El {
     match b {
         Block::Heading(level, s) => {
             let style = st.headings[(*level as usize).clamp(1, 4) - 1];
@@ -748,6 +945,7 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                     ink: tk.muted_fg,
                     ..*st
                 },
+                look,
                 code_index,
                 Item::default(),
             )),
@@ -783,6 +981,7 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                             key,
                             item,
                             &item_st,
+                            look,
                             code_index,
                             Item {
                                 prefix: Some(if *ordered { copy_marker.as_str() } else { "- " }),
@@ -818,40 +1017,12 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
             };
             let body_style = st.body.features("'tnum' 1");
             let pad = tk.r(1.5);
-            let mut min = vec![0.0f32; head.len()];
-            let mut max = vec![0.0f32; head.len()];
-            for (k, h) in head.iter().enumerate() {
-                let (p, spans) = inline_parts(tk, h, head_style, tk.fg);
-                let w = rune::text::measure(&p.text, &spans, head_style, None).0;
-                min[k] = w;
-                max[k] = w;
-            }
-            for r in rows {
-                for (k, v) in r.iter().enumerate().take(head.len()) {
-                    let (p, spans) = inline_parts(tk, v, body_style, tk.fg);
-                    let widest = rune::text::measure(&p.text, &spans, body_style, None).0;
-                    // A word longer than `MAX_WORD` (a txid) breaks inside its cell rather
-                    // than widening the whole column.
-                    // Narrowest: its longest word. A space-separated word counts whole, as a
-                    // date is one (the shaper would break `2025-03-11` after a hyphen).
-                    let word = p
-                        .text
-                        .split_whitespace()
-                        .map(|w| rune::text::measure(w, &[], body_style, None).0)
-                        .fold(
-                            rune::text::measure(&p.text, &spans, body_style, Some(0.0)).0,
-                            f32::max,
-                        )
-                        .min(tk.r(MAX_WORD));
-                    min[k] = min[k].max(word);
-                    max[k] = max[k].max(widest);
-                }
-            }
-            let min: Vec<f32> = min.iter().map(|w| w + pad).collect();
-            let max: Vec<f32> = max.iter().map(|w| w + pad).collect();
             let index = *code_index;
             *code_index += 1;
             let table_key = format!("{key}-table-{index}");
+            let (min, max) = measure_table(
+                app, tk, &table_key, look, head_style, body_style, head, rows, pad,
+            );
             // The viewport's width as laid out (the border's inside); before the first layout,
             // the unwrapped widths, which the next frame corrects.
             let avail = crate::ui::table::viewport_w(&table_key).unwrap_or(max.iter().sum());
@@ -897,6 +1068,110 @@ fn block(app: &App, tk: &Tk, key: &str, b: &Block, st: &Styles, code_index: &mut
                 .child(scroller)
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_table(
+    app: &App,
+    tk: &Tk,
+    table_key: &str,
+    look: Look,
+    head_style: TextStyle,
+    body_style: TextStyle,
+    head: &[String],
+    rows: &[Vec<String>],
+    pad: f32,
+) -> (Vec<f32>, Vec<f32>) {
+    let style_key = (look, tk.rem.to_bits(), crate::i18n::lang());
+    let cache = &app.assistant.thread.md_cache;
+    let mut tables = cache.tables.borrow_mut();
+    if tables.len() >= 256 && !tables.contains_key(table_key) {
+        tables.clear();
+    }
+    let entry = tables
+        .entry(table_key.to_owned())
+        .or_insert_with(|| TableMeasure {
+            style_key,
+            head: Vec::new(),
+            head_w: Vec::new(),
+            rows: Vec::new(),
+        });
+    let mut measured = 0usize;
+    if entry.style_key != style_key || entry.head != head {
+        entry.style_key = style_key;
+        entry.head = head.to_vec();
+        entry.head_w = head
+            .iter()
+            .map(|h| {
+                measured += 1;
+                let (p, spans) = inline_parts(tk, h, head_style, tk.fg);
+                rune::text::measure(&p.text, &spans, head_style, None).0
+            })
+            .collect();
+        entry.rows.clear();
+    }
+    let cols = head.len();
+    entry.rows.truncate(rows.len());
+    for (r_idx, r) in rows.iter().enumerate() {
+        let same = entry
+            .rows
+            .get(r_idx)
+            .is_some_and(|(cached_row, _)| cached_row == r);
+        if same {
+            continue;
+        }
+        let dims: Vec<(f32, f32)> = r
+            .iter()
+            .take(cols)
+            .map(|v| {
+                measured += 1;
+                let (p, spans) = inline_parts(tk, v, body_style, tk.fg);
+                let widest = rune::text::measure(&p.text, &spans, body_style, None).0;
+                // A word longer than `MAX_WORD` (a txid) breaks inside its cell rather
+                // than widening the whole column.
+                // Narrowest: its longest word. A space-separated word counts whole, as a
+                // date is one (the shaper would break `2025-03-11` after a hyphen).
+                let word = p
+                    .text
+                    .split_whitespace()
+                    .map(|w| rune::text::measure(w, &[], body_style, None).0)
+                    .fold(
+                        rune::text::measure(&p.text, &spans, body_style, Some(0.0)).0,
+                        f32::max,
+                    )
+                    .min(tk.r(MAX_WORD));
+                (word, widest)
+            })
+            .collect();
+        if r_idx < entry.rows.len() {
+            entry.rows[r_idx] = (r.clone(), dims);
+        } else {
+            entry.rows.push((r.clone(), dims));
+        }
+    }
+    let mut min = entry.head_w.clone();
+    let mut max = entry.head_w.clone();
+    for (_, dims) in &entry.rows {
+        for (k, &(word, widest)) in dims.iter().enumerate().take(cols) {
+            min[k] = min[k].max(word);
+            max[k] = max[k].max(widest);
+        }
+    }
+    #[cfg(test)]
+    {
+        cache
+            .table_cells_measured
+            .set(cache.table_cells_measured.get() + measured);
+    }
+    #[cfg(not(test))]
+    let _ = measured;
+    for w in &mut min {
+        *w += pad;
+    }
+    for w in &mut max {
+        *w += pad;
+    }
+    (min, max)
 }
 
 /// `ChatCodeBlock`: a header with the language (or "Code") and Copy, over the code.
@@ -1046,6 +1321,46 @@ mod tests {
     }
 
     #[test]
+    fn cached_answer_tracks_streamed_text_and_copy_expiry() {
+        fn answer(app: &App, _: &mut rune::Cx<App>) -> El {
+            let content = if app.clock == 0.0 { "first" } else { "updated" };
+            view(
+                app,
+                &app.tk(),
+                "m",
+                &format!("{content}\n\n```\nsample\n```"),
+                Look::Answer,
+            )
+        }
+        let size = (600.0, 400.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "answer",
+            size,
+            crate::app::tests::quiet_app,
+            answer,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        let shows = |rt: &rune::Runtime<App>, label: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(label))
+        };
+        rt.update(|a, _| a.clock = 0.0);
+        rt.frame(0.0);
+        assert!(shows(&rt, "first"));
+        rt.update(|a, _| a.clock = 1.0);
+        rt.frame(0.0);
+        assert!(shows(&rt, "updated"));
+        assert!(!shows(&rt, "first"));
+        rt.update(|a, _| a.assistant.thread.copied = Some(("m-code-0".into(), 2.0)));
+        rt.frame(0.0);
+        assert!(shows(&rt, &t("assistant:message.copied")));
+        rt.update(|a, _| a.clock = 2.0);
+        rt.frame(0.0);
+        assert!(shows(&rt, &t("assistant:message.copy")));
+    }
+
+    #[test]
     fn columns_size_like_a_browser_table() {
         // Everything fits unwrapped: each column its width, the rest spread in proportion.
         assert_eq!(
@@ -1176,6 +1491,194 @@ mod tests {
             } else {
                 assert!(rows[1][0].1[3] > one_line * 1.5, "{w}: the txid breaks");
             }
+        }
+    }
+
+    #[test]
+    fn incremental_parse_matches_full_parse_across_arbitrary_chunk_boundaries() {
+        let rich_doc = concat!(
+            "# Summary\r\n",
+            "\r\n",
+            "Intro paragraph with `code` and a pipe | not a table.\r\n",
+            "Second line of intro.\r\n",
+            "\r\n",
+            "| Date | Wallet | Amount |\r\n",
+            "| --- | --- | ---: |\r\n",
+            "| 2025-01-01 | Cold | 0.5 BTC |\r\n",
+            "| 2025-02-01 | Hot | 0.1 BTC |\r\n",
+            "Trailing line after table without blank line.\n",
+            "\n",
+            "```rust\n",
+            "fn main() {\n",
+            "    println!(\"```not a close\");\n",
+            "}\n",
+            "```\n",
+            "\n",
+            "~~~text\n",
+            "tilde fence\n",
+            "~~~\n",
+            "\n",
+            "- first item\n",
+            "  lazy continuation\n",
+            "\n",
+            "  indented continuation paragraph\n",
+            "\n",
+            "- second item\n",
+            "1. ordered switches list\n",
+            "2. second ordered\n",
+            "\n",
+            "> quoted line one\n",
+            "> quoted line two\n",
+            "\n",
+            "---\n",
+            "\n",
+            "Final paragraph with [Reports](/reports) and https://example.org.\n",
+        );
+
+        for step in [1usize, 3, 7, 19] {
+            let mut doc = DocCache::default();
+            let mut end = 0usize;
+            let mut chunk_count = 0usize;
+            while end < rich_doc.len() {
+                let mut next = (end + step).min(rich_doc.len());
+                while next < rich_doc.len() && !rich_doc.is_char_boundary(next) {
+                    next += 1;
+                }
+                end = next;
+                chunk_count += 1;
+                let prefix = &rich_doc[..end];
+                let cached = doc.blocks_for("stream", prefix);
+                let got: Vec<Block> = cached.iter().map(|b| b.block.clone()).collect();
+                let expected = parse(prefix);
+                assert_eq!(
+                    got, expected,
+                    "mismatch at step={step} end={end} prefix={prefix:?}"
+                );
+            }
+            // Full re-parsing on every chunk would parse roughly chunk_count * len / 2 bytes.
+            // Freezing completed blocks keeps cumulative parsed bytes far below quadratic.
+            let quadratic = rich_doc.len() * chunk_count / 2;
+            assert!(
+                doc.parsed_bytes * 4 < quadratic,
+                "step={step}: parsed_bytes={} expected much less than quadratic={quadratic}",
+                doc.parsed_bytes
+            );
+        }
+    }
+
+    #[test]
+    fn replacing_an_answer_can_turn_a_frozen_paragraph_into_a_table() {
+        let mut doc = DocCache::default();
+        doc.blocks_for("stream", "| A |\n\nb");
+        let text = "| A |\n| --- |\n| 1 |\n";
+        let blocks = doc.blocks_for("stream", text);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].block, parse(text)[0]);
+    }
+
+    #[test]
+    fn growing_answer_reuses_measurements_and_keeps_links_and_selection() {
+        let size = (720.0, 1200.0);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "stream-md",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, _| {
+                col().w_full().child(view(
+                    app,
+                    &app.tk(),
+                    "stream",
+                    &app.assistant.draft.text,
+                    Look::Answer,
+                ))
+            },
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+        });
+        let measured = |rt: &rune::Runtime<App>| {
+            rt.state
+                .assistant
+                .thread
+                .md_cache
+                .table_cells_measured
+                .get()
+        };
+        for (chunk, expected) in [
+            (
+                "## Portfolio\n\n| Date | Wallet | Amount |\n| --- | --- | ---: |\n| 2025-01-01 | Cold | 0.5 BTC |\n",
+                6,
+            ),
+            (
+                "| 2025-02-01 | Hot wallet with a long description that must wrap when the panel shrinks | 0.2 BTC |\n",
+                9,
+            ),
+            ("\n[Reports](/reports)\n\n", 9),
+            ("```rust\nlet a = 1;\n```\n\n```rust\nlet b = 2;\n```\n", 9),
+        ] {
+            rt.update(|a, _| a.assistant.draft.text.push_str(chunk));
+            rt.frame(0.);
+            rt.frame(0.);
+            assert_eq!(measured(&rt), expected);
+        }
+        let width = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .iter()
+                .find(|e| e.role == "table")
+                .unwrap()
+                .rect[2]
+        };
+        assert!(width(&rt) > 420.);
+        rt.set_viewport((420., 1200.), 1.);
+        rt.frame(0.);
+        rt.frame(0.);
+        assert!(width(&rt) <= 420.);
+        assert_eq!(measured(&rt), 9);
+
+        let [x, y, _, h] = rt
+            .elements()
+            .iter()
+            .find(|e| e.text.as_deref() == Some("Reports"))
+            .unwrap()
+            .rect;
+        rt.pointer_move(x + 5., y + h / 2.);
+        rt.pointer_down(x + 5., y + h / 2.);
+        rt.pointer_up(x + 5., y + h / 2.);
+        rt.frame(0.);
+        assert_eq!(rt.state.route.path(), "/reports");
+
+        rt.update(|a, _| {
+            a.assistant.thread.copied = Some(("stream-code-2".into(), a.clock + 5.));
+        });
+        rt.frame(0.);
+        for label in ["assistant:message.copy", "assistant:message.copied"] {
+            let text = t(label);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.text.as_deref() == Some(&text))
+                    .count(),
+                1
+            );
+        }
+        rt.update(|a, _| a.prefs.scale = 1.25);
+        rt.frame(0.);
+        assert!(measured(&rt) > 9);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Command('a'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.);
+        let selected = rt.selected_text().unwrap();
+        for part in ["Portfolio", "Reports", "let a = 1;", "let b = 2;"] {
+            assert!(selected.contains(part));
         }
     }
 }

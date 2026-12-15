@@ -78,7 +78,7 @@ fn current_store(app: &App, key: &str) -> Option<Group> {
     {
         return None;
     }
-    groups::parse(list.groups.as_ref()?)
+    groups::parse(list.groups()?)
         .into_iter()
         .find(|g| g.key == key)
 }
@@ -532,7 +532,7 @@ mod tests {
             {"id":"d","label":"Closed","kind":"address","deprecated":true}
         ]}),None));
         a.wallets.list.groups_generation = Some(a.book_generation);
-        a.wallets.list.groups = Some(json!({"groups":[
+        *a.wallets.list.groups_mut() = Some(json!({"groups":[
             {"key":"shop","backend":"west","store_id":"same","wallets":[
                 {"wallet_id":"a","store_count":1},{"wallet_id":"a","store_count":1},
                 {"wallet_id":"b","store_count":1},{"wallet_id":"c","store_count":2},
@@ -585,7 +585,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a", "b"]
         );
-        a.wallets.list.groups.as_mut().unwrap()["groups"][0]["wallets"][2]["store_count"] =
+        a.wallets.list.groups_mut().as_mut().unwrap()["groups"][0]["wallets"][2]["store_count"] =
             json!(2);
         submit(&mut a);
         assert!(requests(&a).is_empty());

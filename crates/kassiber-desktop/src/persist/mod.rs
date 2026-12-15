@@ -19,7 +19,7 @@ pub mod model;
 pub mod window;
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use rune::Tx;
@@ -80,9 +80,12 @@ pub struct Store {
     /// has one per screen, so the one changed last is the book's).
     seen_periods: Option<(String, String)>,
     window: Option<Frame>,
-    /// What the file holds (or would, for the first poll's state): writes happen on a change.
-    written: Option<Value>,
-    pending: Option<(Value, f64)>,
+    /// Last restored or submitted document.
+    written: Option<Arc<Document>>,
+    pending: Option<(Document, f64)>,
+    /// At most one atomic replacement in flight.
+    writing: Option<std::thread::JoinHandle<bool>>,
+    failed: bool,
     /// A `--scene` run: the scene's state is synthetic, so the first poll takes it as saved
     /// instead of writing it (a later change, from a script, is saved as usual). Without this a
     /// scene's theme, language or layout leaked into every scene run after it.
@@ -91,7 +94,10 @@ pub struct Store {
 
 /// `App::new`: applies the saved preferences (before launch flags and scenes override them).
 pub fn restore(app: &mut App) {
-    let l = loaded();
+    restore_loaded(app, loaded());
+}
+
+fn restore_loaded(app: &mut App, l: &Loaded) {
     let book = model::book_key(app.launch.data_root.as_deref());
     let p = &l.prefs;
     apply(app, p);
@@ -112,13 +118,14 @@ pub fn restore(app: &mut App) {
     // What the file holds, normalized: a later state that differs is written (a migrated or
     // missing file at once).
     if !l.rewrite {
-        let mut doc = Map::new();
-        doc.insert("schemaVersion".into(), json!(model::SCHEMA_VERSION));
-        p.write(&mut doc);
-        if let Some(f) = l.window {
-            doc.insert("window".into(), f.write());
-        }
-        store.written = Some(Value::Object(doc));
+        store.written = Some(Arc::new(Document {
+            // An omitted table keeps its default. Explicit null can mean unsorted.
+            prefs: UiPrefs {
+                table_sorts: capture_sorts(app),
+                ..p.clone()
+            },
+            window: l.window,
+        }));
     }
     // A launch that can remember counts toward the one-time star hint (after `written`, so the
     // new count is saved). Tooling runs and tests have no file and never count.
@@ -280,6 +287,42 @@ fn apply_period(app: &mut App, key: &str) {
     });
 }
 
+fn capture_sorts(app: &App) -> std::collections::BTreeMap<&'static str, Option<Sort>> {
+    use crate::transactions::model::{Dir, SortKey as TxKey};
+    use crate::wallets::list::SortKey as WKey;
+    let mut table_sorts = std::collections::BTreeMap::new();
+    table_sorts.insert(
+        "transactions",
+        app.txs.filters.sort.map(|(k, d)| Sort {
+            key: if k == TxKey::Amount { "amount" } else { "date" }.into(),
+            desc: d == Dir::Desc,
+        }),
+    );
+    table_sorts.insert(
+        "wallets",
+        app.wallets.list.sort.map(|(k, asc)| Sort {
+            key: match k {
+                WKey::Label => "label",
+                WKey::Kind => "kind",
+                WKey::Transactions => "transactions",
+                WKey::Coverage => "coverage",
+                WKey::TaxFree => "taxFree",
+                WKey::Balance => "balance",
+            }
+            .into(),
+            desc: !asc,
+        }),
+    );
+    table_sorts.insert(
+        "review",
+        Some(Sort {
+            key: "date".into(),
+            desc: app.reports.ledger.journals.table.desc,
+        }),
+    );
+    table_sorts
+}
+
 fn chart_period_key(app: &App) -> String {
     use crate::chart::Period as C;
     match app.chart.period {
@@ -296,8 +339,6 @@ fn chart_period_key(app: &App) -> String {
 
 /// The app's state as the preferences to write.
 fn capture(app: &App, store: &mut Store) -> UiPrefs {
-    use crate::transactions::model::{Dir, SortKey as TxKey};
-    use crate::wallets::list::SortKey as WKey;
     let a = &app.prefs;
     let s = &app.settings.prefs;
     // The book's period: whichever of the two screens changed it last. The demo is never
@@ -331,36 +372,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         }
     }
     store.seen_periods = Some(now);
-    let mut table_sorts = std::collections::BTreeMap::new();
-    table_sorts.insert(
-        "transactions",
-        app.txs.filters.sort.map(|(k, d)| Sort {
-            key: if k == TxKey::Amount { "amount" } else { "date" }.into(),
-            desc: d == Dir::Desc,
-        }),
-    );
-    table_sorts.insert(
-        "wallets",
-        app.wallets.list.sort.map(|(k, asc)| Sort {
-            key: match k {
-                WKey::Label => "label",
-                WKey::Kind => "kind",
-                WKey::Transactions => "transactions",
-                WKey::Coverage => "coverage",
-                WKey::TaxFree => "taxFree",
-                WKey::Balance => "balance",
-            }
-            .into(),
-            desc: !asc,
-        }),
-    );
-    table_sorts.insert(
-        "review",
-        Some(Sort {
-            key: "date".into(),
-            desc: app.reports.ledger.journals.table.desc,
-        }),
-    );
+    let table_sorts = capture_sorts(app);
     let selection = crate::demo::persisted_selection(app);
     UiPrefs {
         lang: a.lang,
@@ -372,7 +384,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         desktop_notifications: s.desktop_notifications,
         hide_on_screen_share: s.hide_on_screen_share,
         exclude_unencrypted_backups: s.exclude_unencrypted_backups,
-        scale: a.scale,
+        scale: ((f64::from(a.scale) * 100.0).round() / 100.0) as f32,
         explorer_fallbacks_allowed: s.explorer_fallbacks_allowed,
         lock: model::LockPolicy {
             auto_lock: s.auto_lock,
@@ -397,7 +409,8 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         side_panel_width: app
             .detail
             .width
-            .clamp(model::SIDE_PANEL_MIN_WIDTH, model::SIDE_PANEL_MAX_WIDTH),
+            .clamp(model::SIDE_PANEL_MIN_WIDTH, model::SIDE_PANEL_MAX_WIDTH)
+            .round(),
         permission_mode: s.permission_mode,
         agent_host: s.agent_host,
         tool_profiles: s
@@ -437,27 +450,90 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
     }
 }
 
-/// The whole document as it would be written now.
-fn document(app: &App, store: &mut Store, clock: Option<f64>) -> Value {
-    let prefs = capture(app, store);
-    store.window = window::sample(store.window, clock).or(store.window);
-    let mut doc = Map::new();
-    doc.insert("schemaVersion".into(), json!(model::SCHEMA_VERSION));
-    prefs.write(&mut doc);
-    if let Some(f) = store.window {
-        doc.insert("window".into(), f.write());
-    }
-    Value::Object(doc)
+/// Comparing typed preferences avoids rebuilding a JSON tree on every animation tick.
+/// Only saves need to serialize them.
+#[derive(PartialEq)]
+struct Document {
+    prefs: UiPrefs,
+    window: Option<Frame>,
 }
 
-fn write_now(store: &mut Store, doc: Value) {
-    store.pending = None;
-    if let Some(path) = store.path.as_deref() {
-        // A failed write (a read-only disk, say) is not retried every frame: the state stays
-        // in memory and the next change, close or quit tries again.
-        let _ = file::write(path, &doc);
+impl Document {
+    fn write(&self, path: &std::path::Path) -> bool {
+        let mut doc = Map::new();
+        doc.insert("schemaVersion".into(), json!(model::SCHEMA_VERSION));
+        self.prefs.write(&mut doc);
+        if let Some(f) = self.window {
+            doc.insert("window".into(), f.write());
+        }
+        file::write(path, &Value::Object(doc)).is_ok()
     }
-    store.written = Some(doc);
+}
+
+fn document(app: &App, store: &mut Store, clock: Option<f64>) -> Document {
+    let prefs = capture(app, store);
+    store.window = window::sample(store.window, clock).or(store.window);
+    Document {
+        prefs,
+        window: store.window,
+    }
+}
+
+impl UiPrefs {
+    /// An unexpected stop after a settled edit must not restore an older policy.
+    fn policy_changed(&self, old: &Self) -> bool {
+        self.lock != old.lock
+            || self.permission_mode != old.permission_mode
+            || self.chat_modes != old.chat_modes
+            || self.tool_profiles != old.tool_profiles
+            || self.explorer_fallbacks_allowed != old.explorer_fallbacks_allowed
+            || self.privacy != old.privacy
+            || self.hide_on_unlock != old.hide_on_unlock
+            || self.hide_on_screen_share != old.hide_on_screen_share
+            || self.clear_clipboard != old.clear_clipboard
+            || self.exclude_unencrypted_backups != old.exclude_unencrypted_backups
+            || self.desktop_notifications != old.desktop_notifications
+    }
+}
+
+impl Store {
+    fn finish_write(&mut self) {
+        if let Some(task) = self.writing.take() {
+            self.failed = !task.join().unwrap_or(false);
+        }
+    }
+
+    /// The caller retains the newest pending document while a slow disk catches up.
+    fn submit(&mut self, doc: Document) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        debug_assert!(self.writing.is_none());
+        let doc = Arc::new(doc);
+        let work = Arc::clone(&doc);
+        match std::thread::Builder::new()
+            .name("preferences".into())
+            .spawn(move || work.write(&path))
+        {
+            Ok(task) => self.writing = Some(task),
+            Err(_) => self.failed = !doc.write(self.path.as_deref().unwrap()),
+        }
+        self.written = Some(doc);
+        self.pending = None;
+    }
+
+    /// Close and quit are barriers. An older write must never land after this one,
+    /// even if the user reverted an edit just before closing.
+    fn flush_latest(&mut self, doc: Document) {
+        self.finish_write();
+        self.pending = None;
+        if let Some(path) = self.path.as_deref()
+            && (self.failed || self.written.as_deref() != Some(&doc))
+        {
+            self.failed = !doc.write(path);
+            self.written = Some(Arc::new(doc));
+        }
+    }
 }
 
 /// Every frame: notice changes and write them once they settle.
@@ -468,25 +544,34 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         app.persist = store;
         return false;
     }
+    if store
+        .writing
+        .as_ref()
+        .is_some_and(std::thread::JoinHandle::is_finished)
+    {
+        store.finish_write();
+    }
     let doc = document(app, &mut store, Some(app.clock));
     if std::mem::take(&mut store.adopt_first) {
-        store.written = Some(doc);
+        store.written = Some(Arc::new(doc));
         store.pending = None;
-    } else if store.written.is_none() {
-        write_now(&mut store, doc);
-    } else if store.written.as_ref() != Some(&doc) {
+    } else if store.written.as_deref() == Some(&doc) {
+        store.pending = None;
+    } else if let Some(previous) = store.written.as_deref() {
         let due = match &store.pending {
-            Some((p, due)) if *p == doc => *due,
+            Some((pending, due)) if *pending == doc => *due,
             _ => app.clock + DEBOUNCE,
         };
-        if app.clock >= due {
-            write_now(&mut store, doc);
+        if app.clock >= due && doc.prefs.policy_changed(&previous.prefs) {
+            store.flush_latest(doc);
+        } else if app.clock >= due && store.writing.is_none() {
+            store.submit(doc);
         } else {
             store.pending = Some((doc, due));
             tx.wake_after(Duration::from_secs_f64((due - app.clock).max(0.02)));
         }
     } else {
-        store.pending = None;
+        store.submit(doc);
     }
     app.persist = store;
     false
@@ -519,9 +604,7 @@ pub fn flush(app: &mut App) {
     }
     let mut store = std::mem::take(&mut app.persist);
     let doc = document(app, &mut store, None);
-    if store.written.as_ref() != Some(&doc) {
-        write_now(&mut store, doc);
-    }
+    store.flush_latest(doc);
     app.persist = store;
 }
 
@@ -538,15 +621,20 @@ pub fn on_quit(app: &mut App, _: &mut Tx) {
 
 impl Drop for Store {
     /// A run that ends without a close or quit (a headless script) still keeps its last
-    /// settled change.
+    /// settled change, retrying a failed background save once synchronously.
     fn drop(&mut self) {
         if self.read_only {
             return;
         }
-        if let Some((doc, _)) = self.pending.take()
-            && let Some(path) = self.path.as_deref()
-        {
-            let _ = file::write(path, &doc);
+        if let Some((doc, _)) = self.pending.take() {
+            self.flush_latest(doc);
+        } else {
+            self.finish_write();
+            if self.failed
+                && let (Some(path), Some(doc)) = (self.path.as_deref(), self.written.as_deref())
+            {
+                self.failed = !doc.write(path);
+            }
         }
     }
 }
@@ -554,6 +642,65 @@ impl Drop for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_keep_only_the_latest_edit_while_disk_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        store.path = Some(path.clone());
+        app.prefs.lang = crate::i18n::Lang::En;
+        store.written = Some(Arc::new(document(&app, &mut store, None)));
+        let (resume, wait) = std::sync::mpsc::channel();
+        store.writing = Some(std::thread::spawn(move || {
+            wait.recv_timeout(Duration::from_secs(5)).is_ok()
+        }));
+        app.persist = store;
+        app.prefs.lang = crate::i18n::Lang::De;
+        let mut tx = Tx::default();
+        poll(&mut app, &mut tx);
+        app.clock += DEBOUNCE + 1.0;
+        poll(&mut app, &mut tx);
+        assert!(app.persist.pending.is_some());
+        assert!(!path.exists());
+        app.prefs.nav_collapsed = !app.prefs.nav_collapsed;
+        poll(&mut app, &mut tx);
+        resume.send(()).unwrap();
+        app.persist.finish_write();
+        app.clock += DEBOUNCE + 1.0;
+        poll(&mut app, &mut tx);
+        assert!(app.persist.pending.is_none());
+        app.persist.finish_write();
+        let saved = UiPrefs::read(&file::read(&path).unwrap());
+        assert_eq!(saved.lang, crate::i18n::Lang::De);
+        assert_eq!(saved.nav_collapsed, app.prefs.nav_collapsed);
+    }
+
+    #[test]
+    fn closing_serializes_after_background_save_and_cancels_reverted_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        store.path = Some(path.clone());
+        app.prefs.lang = crate::i18n::Lang::En;
+        let old = document(&app, &mut store, None);
+        store.submit(old);
+        app.prefs.lang = crate::i18n::Lang::De;
+        let latest = document(&app, &mut store, None);
+        store.flush_latest(latest);
+        app.prefs.lang = crate::i18n::Lang::En;
+        store.pending = Some((document(&app, &mut store, None), 10.0));
+        app.prefs.lang = crate::i18n::Lang::De;
+        app.persist = store;
+        flush(&mut app);
+        drop(app);
+        assert_eq!(
+            UiPrefs::read(&file::read(&path).unwrap()).lang,
+            crate::i18n::Lang::De
+        );
+    }
 
     fn book_rows(
         rows: serde_json::Value,
@@ -635,5 +782,73 @@ mod tests {
         app.assistant.providers = book_rows(serde_json::json!([server, app_row]));
         crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
         assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
+    }
+
+    #[test]
+    fn partial_table_preferences_keep_defaults_without_scheduling_a_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut app = crate::app::tests::quiet_app();
+        let mut prefs = capture(&app, &mut Store::default());
+        prefs.table_sorts =
+            UiPrefs::read(&json!({"ui":{"tableSorts":{"transactions":null}}})).table_sorts;
+        let loaded = Loaded {
+            prefs,
+            path: None,
+            window: None,
+            rewrite: false,
+            read_only: false,
+        };
+        restore_loaded(&mut app, &loaded);
+        assert!(app.txs.filters.sort.is_none());
+        assert!(app.wallets.list.sort.is_some());
+        app.persist.path = Some(path.clone());
+        let mut tx = Tx::default();
+        app.prefs.scale += 0.000_000_1;
+        poll(&mut app, &mut tx);
+        assert!(app.persist.pending.is_none());
+        flush(&mut app);
+        assert!(!path.exists());
+        let mut settle = |app: &mut App| {
+            poll(app, &mut tx);
+            assert!(app.persist.pending.is_some());
+            app.clock += DEBOUNCE + 0.1;
+            poll(app, &mut tx);
+            assert!(app.persist.writing.is_none());
+            UiPrefs::read(&file::read(&path).unwrap())
+        };
+        app.wallets.list.sort = None;
+        app.settings.prefs.lock_on_close = true;
+        let saved = settle(&mut app);
+        assert!(saved.lock.lock_on_close);
+        assert_eq!(saved.table_sorts["wallets"], None);
+        app.settings.prefs.permission_mode = "approval";
+        assert_eq!(settle(&mut app).permission_mode, "approval");
+        app.settings.prefs.explorer_fallbacks_allowed = false;
+        assert!(!settle(&mut app).explorer_fallbacks_allowed);
+    }
+
+    #[test]
+    fn failed_background_save_retries_on_final_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.lang = crate::i18n::Lang::De;
+        let mut store = Store::default();
+        store.path = Some(path.clone());
+        let doc = document(&app, &mut store, None);
+        store.written = Some(Arc::new(doc));
+        // Simulate a background write that failed with no newer pending edit.
+        store.writing = Some(std::thread::spawn(|| false));
+        assert!(!path.exists());
+        drop(store);
+        assert!(
+            path.exists(),
+            "Drop must retry a failed background save once"
+        );
+        assert_eq!(
+            UiPrefs::read(&file::read(&path).unwrap()).lang,
+            crate::i18n::Lang::De
+        );
     }
 }

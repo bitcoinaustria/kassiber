@@ -1485,7 +1485,7 @@ mod tests {
             .find(|(k, _)| *k == "wallets-list-stores")
             .unwrap();
         scene(&mut rt.state);
-        let groups = rt.state.wallets.list.groups.take();
+        let groups = rt.state.wallets.list.groups_mut().take();
         rt.state.wallets.list.group_by_store = false;
         rt.state.wallets.list.popup = Some(crate::wallets::list::Popup::Filters);
         for _ in 0..4 {
@@ -1503,7 +1503,7 @@ mod tests {
             )
         )));
         rt.state.wallets.list.popup = None;
-        rt.state.wallets.list.groups = groups;
+        *rt.state.wallets.list.groups_mut() = groups;
         rt.state.wallets.list.group_by_store = true;
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);

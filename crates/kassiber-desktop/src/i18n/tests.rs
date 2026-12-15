@@ -32,6 +32,14 @@ fn embedded(lang: Lang) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// Force every lazy namespace through the same load path as a display lookup.
+fn table(lang: Lang) -> Table {
+    embedded(lang)
+        .iter()
+        .flat_map(|(ns, _)| namespace(lang, ns).unwrap().clone())
+        .collect()
+}
+
 /// Splits a leaf key into `(plural_stem, suffix)` if it ends with a CLDR plural suffix.
 fn split_plural(key: &str) -> Option<(&str, &'static str)> {
     PluralCategory::ALL_SUFFIXES
@@ -240,7 +248,7 @@ fn every_language_keeps_the_english_placeholders() {
         }
         let target = table(lang);
         let mut mismatches = Vec::new();
-        for (key, en_val) in reference {
+        for (key, en_val) in &reference {
             let Some(other_val) = target.get(key) else {
                 continue;
             };

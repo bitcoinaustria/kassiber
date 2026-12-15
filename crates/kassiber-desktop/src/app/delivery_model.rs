@@ -200,6 +200,41 @@ fn explore() -> Result<usize, String> {
     }
 }
 
+// The exhaustive model uses small answers. A large overview adds a gap between
+// the daemon answering and delivery, during which a caller can drop its ticket.
+#[test]
+fn dropping_a_ticket_during_preparation_releases_the_next_live_answer() {
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    const KIND: &str = "ui.overview.snapshot";
+    let mut app = quiet_app();
+    let (wake, ready) = mpsc::channel();
+    app.set_waker(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (first, ticket) = inject_ticket(&mut app, KIND, "app.overview");
+    let (second, _live) = inject_ticket(&mut app, KIND, "app.overview");
+    let rows = vec![serde_json::json!({"id":"old"}); 1024];
+    answer(
+        &mut app,
+        &first,
+        KIND,
+        serde_json::json!({"activityTxs":rows}),
+    );
+    answer(&mut app, &second, KIND, serde_json::json!({"priceEur":2}));
+    app.pump();
+    assert!(app.worker.waiting(&first) && app.parked.contains_key(&second));
+    drop(ticket);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.pump();
+    assert_eq!(
+        app.timings.iter().filter(|(kind, _)| kind == KIND).count(),
+        1
+    );
+    assert_eq!(app.snapshot().unwrap().price_eur, 2.);
+    assert!(app.parked.is_empty());
+}
+
 #[test]
 fn every_interleaving_delivers_answers_only_to_their_live_callers_in_send_order() {
     let runs = explore().unwrap_or_else(|violation| panic!("{violation}"));

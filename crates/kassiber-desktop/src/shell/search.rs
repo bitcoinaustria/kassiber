@@ -3,6 +3,8 @@
 //! items and transactions from the snapshot, and a txid-like query also asks
 //! `ui.transactions.resolve`. Arrows wrap, Enter runs, Escape closes.
 
+use std::rc::Rc;
+
 use rune::{Color, El, Icon, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::TextInput;
 use serde_json::{Value, json};
@@ -10,8 +12,9 @@ use serde_json::{Value, json};
 use super::sidebar::shortcut;
 use super::{PAGES, Popup, go};
 use crate::app::{App, Reply};
-use crate::i18n::{t, tc};
+use crate::i18n::{Lang, t, tc};
 use crate::icons as I;
+use crate::model::Snapshot;
 use crate::theme::Tk;
 use crate::ui::ic;
 
@@ -210,35 +213,25 @@ pub fn looks_like_txid(q: &str) -> bool {
     hex || uuid || tx
 }
 
-/// How well `hay` matches every term of `q` (0 = no match); prefix matches rank higher.
-fn score(hay: &str, terms: &[String]) -> u32 {
-    let h = hay.to_lowercase();
+/// How well the lowercased `h` matches every term of the query (0 = no match); prefix matches
+/// rank higher.
+fn score(h: &str, terms: &[String]) -> u32 {
     let mut total = 0;
     for t in terms {
         if h.starts_with(t.as_str()) {
             total += 3;
+        } else if !h.contains(t.as_str()) {
+            return 0;
         } else if h
             .split(|c: char| !c.is_alphanumeric())
             .any(|w| w.starts_with(t.as_str()))
         {
             total += 2;
-        } else if h.contains(t.as_str()) {
-            total += 1;
         } else {
-            return 0;
+            total += 1;
         }
     }
     total
-}
-
-/// The best `score` over separate fields (`bestTextMatch`): every term has to match within one
-/// field, so a phrase like "open overview" matches its alias, not words spread over fields.
-fn best_score<S: AsRef<str>>(fields: &[S], terms: &[String]) -> u32 {
-    fields
-        .iter()
-        .map(|f| score(f.as_ref(), terms))
-        .max()
-        .unwrap_or(0)
 }
 
 /// `uniqueKeywords`: the lists in order, each phrase once (trimmed, case-insensitive), blanks dropped.
@@ -502,22 +495,99 @@ fn wallet_fields(c: &crate::model::Connection) -> Vec<String> {
     unique(fields)
 }
 
-pub fn results(app: &App) -> Vec<Item> {
-    let q = app.shell.search.text.trim().to_owned();
-    if q.is_empty() {
-        return launcher(app);
+/// Results with the lowercased fields each matches on; a result scores as its best field.
+type Entries = Vec<(Vec<String>, Item)>;
+
+fn lowercase(fields: Vec<String>) -> Vec<String> {
+    fields.into_iter().map(|f| f.to_lowercase()).collect()
+}
+
+/// The wallets of one snapshot in one language (their phrases are localized). Lives on
+/// `Snapshot`, so book resets and locks drop it with the snapshot.
+#[derive(Clone, Debug)]
+pub(crate) struct WalletIndex {
+    lang: Lang,
+    entries: Entries,
+}
+
+impl WalletIndex {
+    fn new(snap: &Snapshot, lang: Lang) -> Self {
+        let entries = snap
+            .connections
+            .iter()
+            .map(|c| {
+                let detail = format!("{} · {}", c.kind, crate::format::btc(c.balance, 8, false));
+                (
+                    lowercase(wallet_fields(c)),
+                    item(
+                        Group::Wallets,
+                        &c.label,
+                        Some(detail),
+                        None,
+                        &I::WALLET,
+                        Action::Nav(format!("/connections/{}", c.id)),
+                    ),
+                )
+            })
+            .collect();
+        Self { lang, entries }
     }
-    let terms: Vec<String> = q
-        .to_lowercase()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let mut scored: Vec<(u32, Item)> = Vec::new();
-    let mut push = |s: u32, it: Item| {
-        if s > 0 {
-            scored.push((s, it));
+}
+
+/// Each transaction's lowercased search text with its position in `txs` then `activity_txs`.
+/// A transaction in both keeps its recent copy, which has the fuller record. Prepared with
+/// large snapshots, otherwise on the first typed search.
+#[derive(Clone, Debug)]
+pub(crate) struct TransactionIndex(Vec<(usize, String)>);
+
+impl TransactionIndex {
+    pub(crate) fn new(s: &Snapshot) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        Self(
+            s.txs
+                .iter()
+                .chain(&s.activity_txs)
+                .enumerate()
+                .filter(|(_, tx)| seen.insert(tx.id.as_str()))
+                .map(|(i, tx)| {
+                    let hay = format!(
+                        "{} {} {} {} {} {}",
+                        tx.counter, tx.account, tx.tag, tx.tx_type, tx.external_id, tx.note
+                    );
+                    (i, hay.to_lowercase())
+                })
+                .collect(),
+        )
+    }
+
+    /// The eight best matches as (score, position): best first, ties in snapshot order.
+    fn best(&self, terms: &[String]) -> Vec<(u32, usize)> {
+        const LIMIT: usize = 8;
+        let mut best: Vec<(u32, usize)> = Vec::with_capacity(LIMIT);
+        for (i, hay) in &self.0 {
+            let s = score(hay, terms);
+            if s == 0 {
+                continue;
+            }
+            // Insert after equal scores to preserve snapshot order. Once all eight
+            // are full prefix matches no later row can displace one.
+            let pos = best.partition_point(|&(n, _)| n >= s);
+            if pos < LIMIT {
+                best.truncate(LIMIT - 1);
+                best.insert(pos, (s, *i));
+                if best.len() == LIMIT && best[LIMIT - 1].0 == 3 * terms.len() as u32 {
+                    break;
+                }
+            }
         }
-    };
+        best
+    }
+}
+
+/// Actions, pages and settings: they follow the language and which routes show, never the
+/// book or the query.
+fn fixed_entries(app: &App) -> Entries {
+    let mut out = Entries::new();
     // Actions (`search:action.*`): title and subtitle both match.
     let actions: [(&str, Option<String>, &'static Icon, Action); 6] = [
         (
@@ -560,14 +630,14 @@ pub fn results(app: &App) -> Vec<Item> {
     for (id, sc, icon, action) in actions {
         let title = t(&format!("search:action.{id}.title"));
         let subtitle = t(&format!("search:action.{id}.subtitle"));
-        push(
-            score(&format!("{title} {subtitle}"), &terms),
+        out.push((
+            vec![format!("{title} {subtitle}").to_lowercase()],
             item(Group::Actions, &title, Some(subtitle), sc, icon, action),
-        );
+        ));
     }
     let rescan = t("chrome:shell.refreshMenu.fullRescan");
-    push(
-        score(&rescan, &terms),
+    out.push((
+        vec![rescan.to_lowercase()],
         item(
             Group::Actions,
             &rescan,
@@ -576,7 +646,7 @@ pub fn results(app: &App) -> Vec<Item> {
             &I::ROTATE_CCW,
             Action::FullRescan,
         ),
-    );
+    ));
     for (href, key) in PAGES {
         let gated = (super::DEV_LOCKED.contains(href) || super::DEV_HIDDEN.contains(href))
             && !app.prefs.developer_tools;
@@ -585,8 +655,8 @@ pub fn results(app: &App) -> Vec<Item> {
         }
         let title = t(key);
         let sub = page_subtitle(href);
-        push(
-            best_score(&page_fields(href, &title, sub.as_deref()), &terms),
+        out.push((
+            lowercase(page_fields(href, &title, sub.as_deref())),
             item(
                 Group::Pages,
                 &title,
@@ -595,16 +665,50 @@ pub fn results(app: &App) -> Vec<Item> {
                 page_icon(href),
                 Action::Nav((*href).into()),
             ),
-        );
+        ));
+    }
+    // Sections and one result per setting (`settingsResults`); a setting opens its row.
+    for r in crate::settings::search::results(app) {
+        out.push((
+            vec![format!("{} {} {}", r.title, r.subtitle, r.keywords).to_lowercase()],
+            item(
+                Group::Settings,
+                &r.title,
+                Some(r.subtitle),
+                None,
+                &I::SETTINGS,
+                Action::Nav(r.href),
+            ),
+        ));
+    }
+    out
+}
+
+/// A typed query's results: groups in `Group::rank` order, the best match first in each.
+fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<Item> {
+    let terms: Vec<String> = q
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let mut scored: Vec<(u32, Item)> = Vec::new();
+    let mut hit = |fields: &[String], it: &Item| {
+        let s = fields.iter().map(|f| score(f, &terms)).max().unwrap_or(0);
+        if s > 0 {
+            scored.push((s, it.clone()));
+        }
+    };
+    for (fields, it) in fixed {
+        hit(fields, it);
     }
     if let Some(b) = &app.badges {
         if b.total() > 0.0 {
             let n = b.total() as usize;
             let title = t("search:review.queue.title");
             let sub = tc("search:review.queue.subtitle", n, &[]);
-            push(
-                score(&format!("{title} {sub}"), &terms),
-                item(
+            hit(
+                &[format!("{title} {sub}").to_lowercase()],
+                &item(
                     Group::Review,
                     &title,
                     Some(sub),
@@ -617,9 +721,9 @@ pub fn results(app: &App) -> Vec<Item> {
         if b.journals_needs_processing {
             let title = t("search:review.journals.title");
             let sub = t("search:review.journals.subtitle");
-            push(
-                score(&format!("{title} {sub}"), &terms),
-                item(
+            hit(
+                &[format!("{title} {sub}").to_lowercase()],
+                &item(
                     Group::Review,
                     &title,
                     Some(sub),
@@ -630,91 +734,55 @@ pub fn results(app: &App) -> Vec<Item> {
             );
         }
     }
-    // Sections and one result per setting (`settingsResults`); a setting opens its row.
-    for r in crate::settings::search::results(app) {
-        push(
-            score(
-                &format!("{} {} {}", r.title, r.subtitle, r.keywords),
-                &terms,
-            ),
-            item(
-                Group::Settings,
-                &r.title,
-                Some(r.subtitle),
-                None,
-                &I::SETTINGS,
-                Action::Nav(r.href),
-            ),
-        );
-    }
     if let Some(snap) = app.snapshot() {
-        for c in &snap.connections {
-            let detail = format!("{} · {}", c.kind, crate::format::btc(c.balance, 8, false));
-            push(
-                best_score(&wallet_fields(c), &terms),
+        let lang = crate::i18n::lang();
+        let mut slot = snap.wallet_search.borrow_mut();
+        let wallets = slot.take().filter(|w| w.lang == lang);
+        let wallets = slot.insert(wallets.unwrap_or_else(|| WalletIndex::new(snap, lang)));
+        for (fields, it) in &wallets.entries {
+            hit(fields, it);
+        }
+        let index = snap.search.get_or_init(|| TransactionIndex::new(snap));
+        for (s, i) in index.best(&terms) {
+            let tx = snap
+                .txs
+                .get(i)
+                .unwrap_or_else(|| &snap.activity_txs[i - snap.txs.len()]);
+            let label = if !tx.counter.is_empty() {
+                tx.counter.clone()
+            } else if !tx.account.is_empty() {
+                tx.account.clone()
+            } else {
+                crate::format::compact_id(&tx.external_id)
+            };
+            let detail = format!(
+                "{} · {} · {}",
+                crate::format::tx_date(&tx.date, tx.conf > 0.0),
+                tx.tx_type,
+                crate::format::btc(tx.amount_sat / 1e8, 8, true)
+            );
+            scored.push((
+                s,
                 item(
-                    Group::Wallets,
-                    &c.label,
+                    Group::Transactions,
+                    &label,
                     Some(detail),
                     None,
-                    &I::WALLET,
-                    Action::Nav(format!("/connections/{}", c.id)),
+                    &I::ARROW_LEFT_RIGHT,
+                    Action::Nav(format!("/transactions?tx={}", tx.id)),
                 ),
-            );
+            ));
         }
-        let mut seen = std::collections::HashSet::new();
-        let mut tx_items = Vec::new();
-        for tx in snap.txs.iter().chain(snap.activity_txs.iter()) {
-            if !seen.insert(tx.id.clone()) {
-                continue;
-            }
-            let hay = format!(
-                "{} {} {} {} {} {}",
-                tx.counter, tx.account, tx.tag, tx.tx_type, tx.external_id, tx.note
-            );
-            let s = score(&hay, &terms);
-            if s > 0 {
-                let label = if !tx.counter.is_empty() {
-                    tx.counter.clone()
-                } else if !tx.account.is_empty() {
-                    tx.account.clone()
-                } else {
-                    crate::format::compact_id(&tx.external_id)
-                };
-                let detail = format!(
-                    "{} · {} · {}",
-                    crate::format::tx_date(&tx.date, tx.conf > 0.0),
-                    tx.tx_type,
-                    crate::format::btc(tx.amount_sat / 1e8, 8, true)
-                );
-                tx_items.push((
-                    s,
-                    item(
-                        Group::Transactions,
-                        &label,
-                        Some(detail),
-                        None,
-                        &I::ARROW_LEFT_RIGHT,
-                        Action::Nav(format!("/transactions?tx={}", tx.id)),
-                    ),
-                ));
-            }
-        }
-        tx_items.sort_by_key(|x| std::cmp::Reverse(x.0));
-        scored.extend(tx_items.into_iter().take(8));
     }
-    if let Some((rq, tx)) = &app.shell.resolved
-        && rq == &q
+    if let Some(tx) = resolved
         && let Some(id) = tx["id"].as_str()
     {
-        // appSearch.ts `resolvedTransactionResults`: these two strings are hard-coded
-        // English in the web, not in the bundles.
         let date = crate::format::tx_date(
             tx["date"].as_str().unwrap_or(""),
             tx["conf"].as_f64().unwrap_or(0.0) > 0.0,
         );
         let detail = [
-            "Exact txid match",
+            &t("search:exactTransaction.detail"),
             tx["account"].as_str().unwrap_or(""),
             tx["type"].as_str().unwrap_or(""),
             &date,
@@ -728,7 +796,7 @@ pub fn results(app: &App) -> Vec<Item> {
             100,
             item(
                 Group::Transactions,
-                "Open exact transaction",
+                &t("search:exactTransaction.title"),
                 Some(detail),
                 None,
                 &I::ARROW_LEFT_RIGHT,
@@ -738,6 +806,92 @@ pub fn results(app: &App) -> Vec<Item> {
     }
     scored.sort_by(|a, b| a.1.group.rank().cmp(&b.1.group.rank()).then(b.0.cmp(&a.0)));
     scored.into_iter().map(|(_, i)| i).collect()
+}
+
+/// What a list depends on besides the query and the resolved transaction.
+#[derive(PartialEq)]
+struct Scope {
+    lang: Lang,
+    developer_tools: bool,
+    ai_features: bool,
+    /// The review total and whether journals need processing.
+    badges: Option<(u64, bool)>,
+    /// The snapshot's revision.
+    snap: Option<u64>,
+}
+
+/// Items and their group headings share one version for virtual row reuse.
+struct Results {
+    version: u64,
+    items: Vec<Item>,
+    rows: Vec<ResultRow>,
+}
+
+/// What the palette keeps between frames: hovering, arrow keys and scrolling rank nothing.
+#[derive(Default)]
+pub(super) struct Cache {
+    /// `fixed_entries` for a language, developer tools and AI features.
+    fixed: Option<((Lang, bool, bool), Entries)>,
+    /// The last list with the query, scope and resolved transaction it came from.
+    last: Option<(String, Scope, Option<Value>, Rc<Results>)>,
+    version: u64,
+}
+
+impl Cache {
+    /// Drops the list (a book reset or lock); `fixed` holds nothing of a book.
+    pub(super) fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
+/// The launcher for an empty query, a ranked list for a typed one.
+fn results(app: &App) -> Rc<Results> {
+    let q = app.shell.search.text.trim();
+    let scope = Scope {
+        lang: crate::i18n::lang(),
+        developer_tools: app.prefs.developer_tools,
+        ai_features: app.prefs.ai_features,
+        badges: app
+            .badges
+            .as_ref()
+            .map(|b| (b.total().to_bits(), b.journals_needs_processing)),
+        snap: app.snapshot().map(|s| s.rev),
+    };
+    let resolved = app
+        .shell
+        .resolved
+        .as_ref()
+        .filter(|(rq, _)| rq == q)
+        .map(|(_, tx)| tx);
+    let mut cache = app.shell.search_cache.borrow_mut();
+    let cache = &mut *cache;
+    if let Some((query, s, r, list)) = &cache.last
+        && query == q
+        && *s == scope
+        && r.as_ref() == resolved
+    {
+        return list.clone();
+    }
+    let items = if q.is_empty() {
+        launcher(app)
+    } else {
+        let key = (scope.lang, scope.developer_tools, scope.ai_features);
+        let fixed = cache.fixed.take().filter(|(k, _)| *k == key);
+        let (_, fixed) = cache
+            .fixed
+            .insert(fixed.unwrap_or_else(|| (key, fixed_entries(app))));
+        ranked(app, q, fixed, resolved)
+    };
+    cache.version += 1;
+    let list = Rc::new(Results {
+        version: cache.version,
+        rows: result_rows(&items),
+        items,
+    });
+    // A snapshot built by hand has revision 0 and may change in place: its list is not kept.
+    cache.last =
+        (scope.snap != Some(0)).then(|| (q.to_owned(), scope, resolved.cloned(), list.clone()));
+    list
 }
 
 /// `chrome:routeMeta.<id>` for the palette's placeholder and label on each route: AppShell's
@@ -791,8 +945,9 @@ pub fn run(app: &mut App, action: Action) {
 /// otherwise send one lookup per character from the 12th on).
 pub const RESOLVE_DEBOUNCE: f64 = 0.25;
 
-fn on_change(s: &mut App, _: &mut Tx) {
+fn on_change(s: &mut App, tx: &mut Tx) {
     s.shell.search_sel = 0;
+    tx.scroll_to_instant("sh-search-scroll", 0.0, 0.0);
     let q = s.shell.search.text.trim().to_owned();
     let known = s.shell.resolving.as_ref().is_some_and(|(r, _)| *r == q)
         || s.shell.resolved.as_ref().is_some_and(|r| r.0 == q);
@@ -846,14 +1001,24 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
     app.shell.resolved = Some((q, tx));
 }
 
-fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
-    let n = results(s).len();
+fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match ev.key {
-        Key::Down if n > 0 => s.shell.search_sel = (s.shell.search_sel + 1) % n,
-        Key::Up if n > 0 => s.shell.search_sel = (s.shell.search_sel + n - 1) % n,
+        Key::Down | Key::Up => {
+            let n = results(s).items.len();
+            if n == 0 {
+                return false;
+            }
+            let step = if ev.key == Key::Down { 1 } else { n - 1 };
+            s.shell.search_sel = (s.shell.search_sel + step) % n;
+            tx.scroll_into_view(format!("sh-search-{}", s.shell.search_sel));
+        }
         Key::Enter => {
-            if let Some(it) = results(s).into_iter().nth(s.shell.search_sel) {
-                run(s, it.action);
+            let action = results(s)
+                .items
+                .get(s.shell.search_sel)
+                .map(|it| it.action.clone());
+            if let Some(action) = action {
+                run(s, action);
             }
         }
         Key::Escape => s.shell.popup = None,
@@ -898,7 +1063,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .center_y()
         .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg))
         .child(input);
-    let items = results(app);
+    let found = results(app);
+    let items = &found.items;
     let sel = app.shell.search_sel.min(items.len().saturating_sub(1));
     // `min-h-0 flex-1 overflow-y-auto px-2 pb-2`; groups `not-first:mt-2`.
     let mut list = col()
@@ -926,89 +1092,36 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 ),
         );
     }
-    let mut group: Option<Group> = None;
-    for (i, it) in items.into_iter().enumerate() {
-        if group != Some(it.group) {
-            let first = group.is_none();
-            group = Some(it.group);
-            // `px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground`
-            list = list.child(
-                row()
-                    .w_full()
-                    .mt(if first { 0.0 } else { tk.r(0.5) })
-                    .px(tk.r(0.625))
-                    .pt(tk.r(0.375))
-                    .pb(tk.r(0.25))
-                    .child(
-                        text(it.group.heading())
-                            .font(tk.txs(500.0))
-                            .color(tk.muted_fg),
-                    ),
-            );
+    if items.len() > VIRTUAL_FROM {
+        let theme = tk.clone();
+        let keys = Rc::clone(&found);
+        let version = found.version;
+        list = list
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                found.rows.len(),
+                tk.r(2.0),
+                move |_: &App, i| keys.rows[i].key().into(),
+                move |_: &App, i| {
+                    let row = found.rows[i];
+                    let active = row == ResultRow::Option(sel);
+                    // The list's version stands for its content and language.
+                    let seen = (version, active, i == 0, theme.dark, theme.rem.to_bits());
+                    rune::memo(row.key(), seen, || match row {
+                        ResultRow::Heading(group) => heading(&theme, group, i == 0),
+                        ResultRow::Option(index) => option(&theme, &found.items[index], index, sel),
+                    })
+                },
+            )
+            .virtual_rows_version(version)
+            .virtual_overscan(0.5, 0.25);
+    } else {
+        for (r, &row) in found.rows.iter().enumerate() {
+            list = list.child(match row {
+                ResultRow::Heading(group) => heading(tk, group, r == 0),
+                ResultRow::Option(i) => option(tk, &items[i], i, sel).key(row.key()),
+            });
         }
-        let action = it.action.clone();
-        let active = i == sel;
-        // `flex min-h-8 items-center gap-2.5 rounded-lg px-2.5 py-1 text-sm`: icon, title, the
-        // detail inline (`max-w-[45%] text-xs`), then the shortcut `Kbd`.
-        let title_attr = match &it.detail {
-            Some(d) => format!("{} — {d}", it.label),
-            None => it.label.clone(),
-        };
-        let mut r = row()
-            .key(format!("sh-search-{i}"))
-            .w_full()
-            .min_h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .py(tk.r(0.25))
-            .gap(tk.r(0.625))
-            .center_y()
-            .radius(tk.r(0.5))
-            .fill(if active {
-                tk.accent
-            } else {
-                Color::TRANSPARENT
-            })
-            .role("option")
-            .checked(active)
-            .label(it.label.clone())
-            .help(title_attr)
-            .on_press(move |s: &mut App| run(s, action.clone()))
-            .on_hover(move |s: &mut App| s.shell.search_sel = i)
-            .child(ic(it.icon, tk.r(1.0), tk.muted_fg))
-            .child(
-                text(it.label.clone())
-                    .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0),
-            );
-        if let Some(d) = &it.detail {
-            r = r.child(
-                text(d.clone())
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .truncate()
-                    .max_w(tk.r(36.0) * 0.45),
-            );
-        }
-        if let Some(sc) = &it.shortcut {
-            r = r.child(
-                row()
-                    .h(tk.r(1.25))
-                    .min_w(tk.r(1.25))
-                    .px(tk.r(0.25))
-                    .center()
-                    .radius(tk.r(0.25))
-                    .fill(tk.fg.alpha(0.06))
-                    .child(
-                        text(sc.clone())
-                            .font(tk.tkbd().tracking(tk.r(0.75) * 0.025))
-                            .color(tk.muted_fg),
-                    ),
-            );
-        }
-        list = list.child(r);
     }
     // `--kb-window-top-inset` (the macOS title bar) + `--kb-dialog-top` = max(1 rem, 8 vh);
     // `--kb-dialog-max-h` is what the window leaves.
@@ -1037,6 +1150,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             // An auto-height dialog: the list's own cap is what the window leaves under the head.
             .child(
                 col()
+                    .key("sh-search-scroll")
                     .w_full()
                     .max_h(dialog_max - tk.r(3.0) - 2.0)
                     .scroll(rune::ScrollSpec {
@@ -1052,6 +1166,113 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(|s: &mut App| s.shell.popup = None),
     );
     layer.push(super::centered(dialog, win_w, width, top));
+}
+
+/// Above this many results only the rows in view are built: a broad query can match nearly
+/// every setting and wallet. The whole ranking stays for the arrow keys.
+const VIRTUAL_FROM: usize = 48;
+
+/// A line of the list: a group's heading, or the result at an index.
+#[derive(Clone, Copy, PartialEq)]
+enum ResultRow {
+    Heading(Group),
+    Option(usize),
+}
+
+impl ResultRow {
+    fn key(self) -> String {
+        match self {
+            ResultRow::Heading(group) => format!("sh-search-group-{group:?}"),
+            ResultRow::Option(i) => format!("sh-search-{i}"),
+        }
+    }
+}
+
+fn result_rows(items: &[Item]) -> Vec<ResultRow> {
+    let mut rows = Vec::with_capacity(items.len() + 8);
+    for (i, item) in items.iter().enumerate() {
+        if i == 0 || items[i - 1].group != item.group {
+            rows.push(ResultRow::Heading(item.group));
+        }
+        rows.push(ResultRow::Option(i));
+    }
+    rows
+}
+
+fn heading(tk: &Tk, group: Group, first: bool) -> El {
+    // `px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground`
+    row()
+        .w_full()
+        .mt(if first { 0.0 } else { tk.r(0.5) })
+        .px(tk.r(0.625))
+        .pt(tk.r(0.375))
+        .pb(tk.r(0.25))
+        .child(text(group.heading()).font(tk.txs(500.0)).color(tk.muted_fg))
+}
+
+fn option(tk: &Tk, it: &Item, i: usize, sel: usize) -> El {
+    let action = it.action.clone();
+    let active = i == sel;
+    // `flex min-h-8 items-center gap-2.5 rounded-lg px-2.5 py-1 text-sm`: icon, title, the
+    // detail inline (`max-w-[45%] text-xs`), then the shortcut `Kbd`.
+    let title_attr = match &it.detail {
+        Some(d) => format!("{} — {d}", it.label),
+        None => it.label.clone(),
+    };
+    let mut r = row()
+        .w_full()
+        .min_h(tk.r(2.0))
+        .px(tk.r(0.625))
+        .py(tk.r(0.25))
+        .gap(tk.r(0.625))
+        .center_y()
+        .radius(tk.r(0.5))
+        .fill(if active {
+            tk.accent
+        } else {
+            Color::TRANSPARENT
+        })
+        .role("option")
+        .checked(active)
+        .label(it.label.clone())
+        .help(title_attr)
+        .on_press(move |s: &mut App| run(s, action.clone()))
+        .on_hover(move |s: &mut App| s.shell.search_sel = i)
+        .child(ic(it.icon, tk.r(1.0), tk.muted_fg))
+        .child(
+            text(it.label.clone())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    if let Some(d) = &it.detail {
+        r = r.child(
+            text(d.clone())
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .truncate()
+                .max_w(tk.r(36.0) * 0.45),
+        );
+    }
+    if let Some(sc) = &it.shortcut {
+        r = r.child(
+            row()
+                .h(tk.r(1.25))
+                .min_w(tk.r(1.25))
+                .px(tk.r(0.25))
+                .center()
+                .radius(tk.r(0.25))
+                .fill(tk.fg.alpha(0.06))
+                .child(
+                    text(sc.clone())
+                        .font(tk.tkbd().tracking(tk.r(0.75) * 0.025))
+                        .color(tk.muted_fg),
+                ),
+        );
+    }
+    r
 }
 
 /// A page result's icon (`iconKey` in search/appSearch.ts through ShellSearch's icon map).
@@ -1071,5 +1292,283 @@ fn page_icon(href: &str) -> &'static Icon {
         "/assistant" => &I::MESSAGE_SQUARE_TEXT,
         "/key-exposure" => &I::KEY_ROUND,
         _ => &I::SEARCH,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Load, tests::quiet_app};
+    use crate::model::Badges;
+
+    /// A book of `wallets` wallets, "Alpha Echo 0" to open at `/connections/w0`.
+    fn book(wallets: usize) -> Load<Snapshot> {
+        let wallets: Vec<_> = (0..wallets)
+            .map(|i| {
+                json!({
+                    "id": format!("w{i}"),
+                    "label": format!("Alpha Echo {i}"),
+                    "kind": "descriptor",
+                    "status": "ok",
+                    "balance": 1.0,
+                    "chain": "bitcoin",
+                    "network": "mainnet"
+                })
+            })
+            .collect();
+        Load::Ready(Snapshot::parse(&json!({ "connections": wallets })).unwrap())
+    }
+
+    fn found(app: &App, group: Group) -> Vec<Item> {
+        let list = results(app);
+        list.items
+            .iter()
+            .filter(|it| it.group == group)
+            .cloned()
+            .collect()
+    }
+
+    fn href(it: &Item) -> &str {
+        match &it.action {
+            Action::Nav(href) => href.as_str(),
+            _ => "",
+        }
+    }
+
+    fn has(app: &App, group: Group, href_prefix: &str) -> bool {
+        found(app, group)
+            .iter()
+            .any(|it| href(it).starts_with(href_prefix))
+    }
+
+    fn press(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Default::default(),
+        }
+    }
+
+    fn frames(rt: &mut rune::Runtime<App>, n: usize) {
+        for _ in 0..n {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn a_broad_query_builds_the_rows_in_view_and_keeps_keys_labels_and_actions() {
+        let size = (920.0, 500.0);
+        let mut rt = rune::App::new(rune::AppSpec::new("search", size, quiet_app, crate::view))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        let label = |rt: &rune::Runtime<App>, i: usize| {
+            let key = ResultRow::Option(i).key();
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .and_then(|e| e.label.clone())
+        };
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.overview = book(55);
+            a.shell.toggle(Popup::Search);
+            a.shell.search = rune::TextEdit::new("e");
+        });
+        frames(&mut rt, 4);
+        let first = results(&rt.state);
+        let last = first.items.len() - 1;
+        assert!(last >= VIRTUAL_FROM);
+        let group = ResultRow::Heading(first.items[0].group).key();
+        assert!(rt.find(&group).is_some());
+        assert_eq!(
+            label(&rt, 0).as_deref(),
+            Some(first.items[0].label.as_str())
+        );
+        assert!(rt.find(&ResultRow::Option(last).key()).is_none());
+
+        // Up wraps to the last result and reveals it; neither the key nor the frames rank again.
+        rt.update(|a, tx| {
+            on_key(a, &press(Key::Up), tx);
+        });
+        frames(&mut rt, 30);
+        assert_eq!(rt.state.shell.search_sel, last);
+        assert_eq!(
+            label(&rt, last).as_deref(),
+            Some(first.items[last].label.as_str())
+        );
+        assert_eq!(results(&rt.state).version, first.version);
+
+        // Another broad query starts at the top, and the rows in view are its own.
+        rt.update(|a, tx| {
+            a.shell.search = rune::TextEdit::new("a");
+            on_change(a, tx);
+        });
+        frames(&mut rt, 4);
+        let second = results(&rt.state);
+        let last = second.items.len() - 1;
+        assert!(last >= VIRTUAL_FROM);
+        assert_ne!(second.items[0].label, first.items[0].label);
+        assert_eq!(rt.state.shell.search_sel, 0);
+        assert_eq!(rt.scroll_offset_f64("sh-search-scroll").unwrap().1, 0.0);
+        assert_eq!(
+            label(&rt, 0).as_deref(),
+            Some(second.items[0].label.as_str())
+        );
+
+        // Enter runs the selected result: the last one is the last wallet, in snapshot order.
+        rt.update(|a, tx| {
+            on_key(a, &press(Key::Up), tx);
+        });
+        frames(&mut rt, 30);
+        assert_eq!(
+            label(&rt, last).as_deref(),
+            Some(second.items[last].label.as_str())
+        );
+        rt.update(|a, tx| {
+            on_key(a, &press(Key::Enter), tx);
+        });
+        assert_eq!(rt.state.shell.popup, None);
+        assert_eq!(rt.state.route.0, "/connections/w54");
+    }
+
+    #[test]
+    fn a_list_is_kept_until_something_it_shows_changes() {
+        let original = crate::i18n::lang();
+        crate::i18n::set_lang(Lang::En);
+        let mut app = quiet_app();
+        app.overview = book(2);
+        app.badges = None;
+        app.prefs.developer_tools = false;
+        app.prefs.ai_features = false;
+
+        // The same state gives the same list, whatever is selected.
+        app.shell.search = rune::TextEdit::new("review");
+        let kept = results(&app).version;
+        app.shell.search_sel = 1;
+        assert_eq!(results(&app).version, kept);
+
+        // The badges alone, with the query held: the review queue and its count.
+        assert!(found(&app, Group::Review).is_empty());
+        app.badges = Some(Badges {
+            quarantine: Some(3.0),
+            ..Default::default()
+        });
+        let three = found(&app, Group::Review);
+        assert_eq!(href(&three[0]), "/review");
+        app.badges = Some(Badges {
+            quarantine: Some(5.0),
+            ..Default::default()
+        });
+        assert_ne!(found(&app, Group::Review)[0].detail, three[0].detail);
+        app.badges = None;
+        assert!(found(&app, Group::Review).is_empty());
+
+        // The same for journals that need processing.
+        app.shell.search = rune::TextEdit::new("journals need");
+        assert!(found(&app, Group::Review).is_empty());
+        app.badges = Some(Badges {
+            journals_needs_processing: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            found(&app, Group::Review)[0].action,
+            Action::ProcessJournals
+        ));
+        app.badges = Some(Badges::default());
+        assert!(found(&app, Group::Review).is_empty());
+
+        // A resolved transaction arrives, changes and goes.
+        let txid = "0123456789abcdef0123456789abcdef";
+        app.shell.search = rune::TextEdit::new(txid);
+        assert!(found(&app, Group::Transactions).is_empty());
+        app.shell.resolved = Some((txid.into(), json!({"id": "one"})));
+        assert!(has(&app, Group::Transactions, "/transactions?tx=one"));
+        let english = found(&app, Group::Transactions);
+        crate::i18n::set_lang(Lang::De);
+        let german = found(&app, Group::Transactions);
+        assert_ne!(english[0].label, german[0].label);
+        assert_ne!(english[0].detail, german[0].detail);
+        crate::i18n::set_lang(Lang::En);
+        app.shell.resolved = Some((txid.into(), json!({"id": "two"})));
+        assert!(has(&app, Group::Transactions, "/transactions?tx=two"));
+        app.shell.resolved = None;
+        assert!(found(&app, Group::Transactions).is_empty());
+
+        // Developer tools and AI features decide which settings and pages show.
+        app.shell.search = rune::TextEdit::new("lightning");
+        assert!(!has(&app, Group::Settings, "/settings/lightning"));
+        app.prefs.developer_tools = true;
+        assert!(has(&app, Group::Settings, "/settings/lightning"));
+        app.prefs.developer_tools = false;
+        assert!(!has(&app, Group::Settings, "/settings/lightning"));
+        app.shell.search = rune::TextEdit::new("assistant");
+        assert!(!has(&app, Group::Pages, "/assistant"));
+        app.prefs.ai_features = true;
+        assert!(has(&app, Group::Pages, "/assistant"));
+        app.prefs.ai_features = false;
+        assert!(!has(&app, Group::Pages, "/assistant"));
+
+        // Another query ranks from the wallet phrases already built: a marked one still matches.
+        app.shell.search = rune::TextEdit::new("alpha");
+        assert_eq!(found(&app, Group::Wallets).len(), 2);
+        let index = &app.snapshot().unwrap().wallet_search;
+        index.borrow_mut().as_mut().unwrap().entries[0]
+            .0
+            .push("marked".into());
+        app.shell.search = rune::TextEdit::new("marked");
+        assert_eq!(found(&app, Group::Wallets).len(), 1);
+
+        // The language alone, with the query held: the wallets' phrases and the page titles.
+        crate::i18n::set_lang(Lang::De);
+        assert!(found(&app, Group::Wallets).is_empty());
+        app.shell.search = rune::TextEdit::new("öffnen");
+        assert_eq!(found(&app, Group::Wallets).len(), 2);
+        crate::i18n::set_lang(Lang::En);
+        assert!(found(&app, Group::Wallets).is_empty());
+        let overview = |a: &App| {
+            let pages = found(a, Group::Pages);
+            let page = pages.iter().find(|it| href(it) == "/overview");
+            page.unwrap().label.clone()
+        };
+        app.shell.search = rune::TextEdit::new("overview");
+        let english = overview(&app);
+        crate::i18n::set_lang(Lang::De);
+        assert_ne!(overview(&app), english);
+        crate::i18n::set_lang(original);
+    }
+
+    #[test]
+    fn search_ranks_before_limiting_and_refreshes_for_an_equal_length_snapshot() {
+        let mut app = quiet_app();
+        app.shell.search = rune::TextEdit::new("ÖL");
+        let snapshot = |label: &str| {
+            let mut rows: Vec<_> = (0..10)
+                .map(|i| json!({"id":i.to_string(), "counter":format!("Shop Öl {i}")}))
+                .collect();
+            rows.push(json!({"id":"first", "counter":label}));
+            Load::Ready(
+                Snapshot::parse(&json!({
+                    "txs":[{"id":"0", "counter":"Recent Öl"}],
+                    "activityTxs":rows,
+                }))
+                .unwrap(),
+            )
+        };
+        let labels = |a: &App| {
+            found(a, Group::Transactions)
+                .into_iter()
+                .map(|i| i.label)
+                .collect::<Vec<_>>()
+        };
+        app.overview = snapshot("Öl");
+        let matches = labels(&app);
+        assert_eq!(matches.len(), 8);
+        assert_eq!(&matches[..3], ["Öl", "Recent Öl", "Shop Öl 1"]);
+        assert_eq!(matches[7], "Shop Öl 6");
+        app.overview = snapshot("Water");
+        assert_eq!(labels(&app)[0], "Recent Öl");
+        app.reset_book_state();
+        assert!(labels(&app).is_empty());
     }
 }

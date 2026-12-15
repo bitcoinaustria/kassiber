@@ -37,8 +37,7 @@ const TAG: &str = "wallets.list.detach";
 fn store(app: &App, key: &str) -> Option<Group> {
     app.wallets
         .list
-        .groups
-        .as_ref()
+        .groups()
         .map(groups::parse)
         .unwrap_or_default()
         .into_iter()

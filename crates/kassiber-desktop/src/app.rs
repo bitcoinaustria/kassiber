@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,14 @@ use crate::daemon::{
 use crate::i18n::t;
 use crate::kinds;
 use crate::model::{Badges, Snapshot};
+
+mod snapshot_work;
+use snapshot_work::Prepared;
+
+struct Delivery {
+    reply: Reply,
+    prepared: Option<Box<Prepared>>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -200,6 +209,76 @@ pub struct Reply {
     pub elapsed: Duration,
 }
 
+/// A successful reply must be readable by kind while it is being dispatched. Share
+/// the same allocation with the handlers, even for an entire book's activity history.
+#[derive(Default)]
+pub struct ReadCache {
+    map: HashMap<String, (u64, Rc<Reply>)>,
+    generation: u64,
+}
+
+impl ReadCache {
+    /// Each kind has its own revision. Zero always means the reply is absent.
+    pub fn revision(&self, kind: &str) -> u64 {
+        self.map.get(kind).map_or(0, |(rev, _)| *rev)
+    }
+
+    pub fn get(&self, kind: &str) -> Option<&Reply> {
+        self.map.get(kind).map(|(_, r)| r.as_ref())
+    }
+
+    pub fn insert(&mut self, kind: String, reply: Reply) {
+        self.insert_rc(kind, Rc::new(reply));
+    }
+
+    pub(crate) fn insert_rc(&mut self, kind: String, reply: Rc<Reply>) {
+        self.generation += 1;
+        self.map.insert(kind, (self.generation, reply));
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    fn take_unique(&mut self) -> Vec<Reply> {
+        std::mem::take(&mut self.map)
+            .into_values()
+            .filter_map(|(_, r)| Rc::try_unwrap(r).ok())
+            .collect()
+    }
+
+    pub fn contains_key(&self, kind: &str) -> bool {
+        self.map.contains_key(kind)
+    }
+
+    pub fn remove(&mut self, kind: &str) -> Option<Reply> {
+        self.map.remove(kind).map(|(_, r)| Rc::unwrap_or_clone(r))
+    }
+
+    pub(crate) fn remove_unique(&mut self, kind: &str) -> Option<Reply> {
+        self.map
+            .remove(kind)
+            .and_then(|(_, r)| Rc::try_unwrap(r).ok())
+    }
+
+    // Scene fixtures can edit the cached copy without changing an in-flight reply.
+    pub fn get_mut(&mut self, kind: &str) -> Option<&mut Reply> {
+        let (rev, reply) = self.map.get_mut(kind)?;
+        self.generation += 1;
+        *rev = self.generation;
+        Some(Rc::make_mut(reply))
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Reply> {
+        self.generation += 1;
+        let generation = self.generation;
+        self.map.values_mut().map(move |(rev, reply)| {
+            *rev = generation;
+            Rc::make_mut(reply)
+        })
+    }
+}
+
 /// Data loading state of one read.
 #[derive(Clone, Debug, Default)]
 pub enum Load<T> {
@@ -248,8 +327,9 @@ pub struct App {
     /// request_id → (tag, kind, sent at).
     pub pending: HashMap<String, (&'static str, String, Instant)>,
     /// Latest successful reply per kind (`ui.review.badges`, `ui.profiles.snapshot`, …).
-    pub reads: HashMap<String, Reply>,
+    pub reads: ReadCache,
     pub overview: Load<Snapshot>,
+    worker: snapshot_work::Worker,
     pub badges: Option<Badges>,
     pub prefs: Prefs,
     pub route: Route,
@@ -437,7 +517,7 @@ pub struct BookRefresh {
     start_rev: Option<String>,
     started: Option<Instant>,
     refetch_pump: u64,
-    held: Vec<(&'static str, String, Reply)>,
+    held: Vec<(&'static str, String, Delivery)>,
     /// A refresh asked for while this one runs: one follow-up cycle.
     queued: bool,
     before: Option<BookView>,
@@ -544,8 +624,9 @@ impl App {
             daemon_error,
             daemon_ready: None,
             pending: HashMap::new(),
-            reads: HashMap::new(),
+            reads: ReadCache::default(),
             overview: Load::Idle,
+            worker: Default::default(),
             badges: None,
             prefs: Prefs::default(),
             route: Route("/overview".into()),
@@ -662,7 +743,8 @@ impl App {
         crate::theme::Tk::new(self.dark(), self.prefs.scale)
     }
 
-    pub fn set_waker(&self, wake: Wake) {
+    pub fn set_waker(&mut self, wake: Wake) {
+        self.worker.wake = Some(wake.clone());
         self.daemon.set_waker(wake);
     }
 
@@ -793,7 +875,7 @@ impl App {
 
     fn deliver_held(&mut self) {
         for (tag, id, reply) in std::mem::take(&mut self.cycle.held) {
-            self.deliver_as(tag, &id, reply);
+            self.deliver_ready(tag, &id, reply);
         }
     }
 
@@ -948,18 +1030,21 @@ impl App {
         let mut msgs: VecDeque<(u64, Incoming)> = std::mem::take(&mut self.local);
         msgs.extend(self.daemon.drain());
         let mut changed = !msgs.is_empty();
-        while let Some((pgen, m)) = msgs.pop_front() {
-            if let Err(panic) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(pgen, m)))
-            {
-                self.delivering_ticket = None;
-                self.quiet_errors = false;
-                // Ahead of anything queued since: the order the records came in is kept.
-                for item in msgs.into_iter().rev() {
-                    self.local.push_front(item);
-                }
-                std::panic::resume_unwind(panic);
+        // Keep the worker completion under the same recovery boundary as daemon
+        // messages. Each record leaves the queue just before it is handled.
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            changed |= self.poll_overview();
+            while let Some((pgen, m)) = msgs.pop_front() {
+                self.handle(pgen, m);
             }
+        })) {
+            self.delivering_ticket = None;
+            self.quiet_errors = false;
+            // Ahead of anything queued since: the order the records came in is kept.
+            for item in msgs.into_iter().rev() {
+                self.local.push_front(item);
+            }
+            std::panic::resume_unwind(panic);
         }
         changed |= self.step_switch();
         if !self.parked.is_empty() {
@@ -1012,7 +1097,12 @@ impl App {
         let mut ids: Vec<(u64, String)> = self
             .meta
             .iter()
-            .filter(|(id, m)| m.pgen == pgen && pgen != 0 && !self.parked.contains_key(*id))
+            .filter(|(id, m)| {
+                m.pgen == pgen
+                    && pgen != 0
+                    && !self.parked.contains_key(*id)
+                    && !self.worker.waiting(id)
+            })
             .map(|(id, m)| (m.seq, id.clone()))
             .collect();
         ids.sort();
@@ -1028,7 +1118,19 @@ impl App {
         self.busy.progress = None;
     }
 
-    fn on_record(&mut self, pgen: u64, request_id: String, mut envelope: Value) {
+    fn on_record(&mut self, pgen: u64, request_id: String, envelope: Value) {
+        if !self.worker.waiting(&request_id) {
+            self.route_answer(pgen, request_id, envelope, None);
+        }
+    }
+
+    fn route_answer(
+        &mut self,
+        pgen: u64,
+        request_id: String,
+        mut envelope: Value,
+        prepared: Option<(Box<Prepared>, Duration)>,
+    ) {
         let from_daemon = pgen != 0;
         let rec_kind = envelope
             .get("kind")
@@ -1069,11 +1171,24 @@ impl App {
                     return;
                 }
                 self.parked.remove(&request_id);
-                self.pending.remove(&request_id);
-                self.meta.remove(&request_id);
                 if from_daemon {
                     self.daemon.note_answer(pgen);
                 }
+                let elapsed = prepared
+                    .as_ref()
+                    .map_or_else(|| sent.elapsed(), |(_, t)| *t);
+                // Keep the request pending through preparation. Same-tag answers
+                // wait behind it, and the refresh cycle still swaps atomically.
+                if prepared.is_none()
+                    && tag == "app.overview"
+                    && rec_kind == "ui.overview.snapshot"
+                    && envelope["error"].is_null()
+                    && self.prepare_overview(elapsed, &request_id, &mut envelope)
+                {
+                    return;
+                }
+                self.pending.remove(&request_id);
+                self.meta.remove(&request_id);
                 if rec_kind == "error" && envelope["error"]["code"] == "internal_error" {
                     attach_stderr_tail(&mut envelope, self.daemon.stderr_tail(pgen));
                 }
@@ -1098,7 +1213,6 @@ impl App {
                     self.release_parked(tag);
                     return;
                 }
-                let reply = make_reply(&kind, &rec_kind, &envelope, sent.elapsed());
                 // Asked in this session (a challenge's lock below starts the next one).
                 let current = meta.session == self.session;
                 let challenged = rec_kind == "auth_required"
@@ -1115,6 +1229,10 @@ impl App {
                     self.release_parked(tag);
                     return;
                 }
+                let reply = Delivery {
+                    reply: make_reply(&kind, &rec_kind, envelope, elapsed),
+                    prepared: prepared.map(|(data, _)| data),
+                };
                 if meta.held && self.cycle.holding {
                     self.cycle.held.push((tag, request_id, reply));
                     self.release_parked(tag);
@@ -1124,7 +1242,7 @@ impl App {
                 // behind the lock) is not an error to show: the screens re-read instead.
                 let quiet = code == LOCKED_CODE || (stale && rec_kind == "error");
                 self.quiet_errors = quiet;
-                self.deliver_as(tag, &request_id, reply);
+                self.deliver_ready(tag, &request_id, reply);
                 self.quiet_errors = false;
                 if stale && !self.locked {
                     self.refresh_reads();
@@ -1193,9 +1311,21 @@ impl App {
         true
     }
 
+    #[cfg(test)]
+    pub(crate) fn deliver_as(&mut self, tag: &'static str, id: &str, reply: Reply) {
+        self.deliver_ready(
+            tag,
+            id,
+            Delivery {
+                reply,
+                prepared: None,
+            },
+        );
+    }
+
     /// Hands a finished reply to the app and every module. An answer whose caller dropped
     /// every clone of its ticket is not delivered.
-    pub(crate) fn deliver_as(&mut self, tag: &'static str, id: &str, reply: Reply) {
+    fn deliver_ready(&mut self, tag: &'static str, id: &str, reply: Delivery) {
         let ticket = self.tickets.remove(id);
         if ticket
             .as_ref()
@@ -1209,7 +1339,7 @@ impl App {
     }
 
     /// Hands a finished reply to the app and every module.
-    fn deliver(&mut self, tag: &'static str, reply: Reply) {
+    fn deliver(&mut self, tag: &'static str, Delivery { reply, prepared }: Delivery) {
         let kind = reply.kind.clone();
         self.timings.push_back((kind.clone(), reply.elapsed));
         if self.timings.len() > 200 {
@@ -1221,14 +1351,15 @@ impl App {
         {
             self.encrypted = reply.data["database_encrypted"] == true;
         }
-        self.on_reply(tag, &reply);
+        self.on_reply(tag, &reply, prepared);
+        let reply = Rc::new(reply);
         // Packages and page results live only in the open extension screen.
         if reply.error.is_none() && tag != "app.revision" && !kind.starts_with("ui.extensions.") {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
-            self.reads.insert(kind, reply.clone());
+            self.reads.insert_rc(kind, Rc::clone(&reply));
         }
         crate::shell::on_reply(self, tag, &reply);
         crate::overview::on_reply(self, tag, &reply);
@@ -1302,7 +1433,7 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
-        self.reset_book_state();
+        self.reset_book_state_with(false);
         self.toasts.clear();
         // What happened while unlocked is screen state too: the lock shows none of it after.
         self.shell.recent.clear();
@@ -1311,6 +1442,7 @@ impl App {
         if send_lock {
             self.send("daemon.lock", Value::Null, "app.lock");
         }
+        self.worker.stop();
     }
 
     /// The lock screen's submit (`unlockApp`): `daemon.unlock`, or `ui.projects.select` for a
@@ -1398,7 +1530,7 @@ impl App {
     /// and the shell's reads load again. The daemon, its unlock, the preferences, the identity
     /// and the Logs ring stay; requests in flight finish unheard.
     pub fn reload_ui(&mut self) {
-        self.reset_book_state();
+        self.reset_book_state_with(true);
         self.toasts.clear();
         // Holdings' view and the widget layout are preferences, not screen state.
         let (holdings, layout) = (
@@ -1417,6 +1549,10 @@ impl App {
     }
 
     pub(crate) fn reset_book_state(&mut self) {
+        self.reset_book_state_with(false);
+    }
+
+    fn reset_book_state_with(&mut self, retire_async: bool) {
         // A scene's sample-connections preview belongs to the book it was set on.
         self.demo.preview = false;
         let ids: Vec<String> = self
@@ -1428,8 +1564,12 @@ impl App {
         for id in ids {
             let (_, kind, _) = self.pending.remove(&id).expect("pending");
             let pgen = self.meta.remove(&id).map(|m| m.pgen).unwrap_or(0);
-            self.parked.remove(&id);
-            self.orphaned.insert(id, (kind, pgen));
+            if self.worker.waiting(&id) {
+                // Its terminal record has already arrived.
+                self.worker.cancel();
+            } else if self.parked.remove(&id).is_none() {
+                self.orphaned.insert(id, (kind, pgen));
+            }
         }
         self.tickets.retain(|id, _| self.pending.contains_key(id));
         // Touch ID work that waited on those answers (a passphrase change's, an enrollment's
@@ -1437,12 +1577,18 @@ impl App {
         crate::secrets::book_reset(self);
         self.cycle = BookRefresh::default();
         self.last_change = None;
-        self.reads.clear();
-        self.overview = Load::Idle;
+        let old_reads = if retire_async {
+            self.reads.take_unique()
+        } else {
+            self.reads.clear();
+            Vec::new()
+        };
+        let old_overview = std::mem::replace(&mut self.overview, Load::Idle);
         self.badges = None;
         self.busy = Busy::default();
 
         let sort = self.txs.filters.sort;
+        let old_txs = retire_async.then(|| self.txs.take_heavy());
         self.txs = Default::default();
         self.txs.filters.sort = sort;
         let (width, maximized) = (self.detail.width, self.detail.maximized);
@@ -1450,6 +1596,15 @@ impl App {
         self.detail.width = width;
         self.detail.maximized = maximized;
         self.graph = Default::default();
+        let (old_groups, old_period, old_conns) = if retire_async {
+            (
+                self.wallets.list.groups_mut().take(),
+                self.wallets.list.period_coverage_mut().take(),
+                self.wallets.conn_cache.get_mut().take_unique(),
+            )
+        } else {
+            (None, None, None)
+        };
         *self.wallets = Default::default();
         self.review = Default::default();
         *self.custody = Default::default();
@@ -1469,7 +1624,7 @@ impl App {
         self.reports.diag.popup = None;
         // Replay consent and its passphrase belong to the book they were given for.
         self.reports.diag.replay = Default::default();
-        let a = std::mem::take(&mut *self.assistant);
+        let mut a = std::mem::take(&mut *self.assistant);
         self.assistant.selection = a.selection;
         self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
@@ -1492,7 +1647,7 @@ impl App {
         self.settings.prefs = prefs;
         self.settings.fx = fx;
         self.settings.open = open;
-        let c = std::mem::take(&mut self.chart);
+        let mut c = std::mem::take(&mut self.chart);
         self.chart.period = c.period;
         self.chart.vis = c.vis;
         self.chart.inc_min = c.inc_min;
@@ -1502,6 +1657,7 @@ impl App {
         self.chart.log_x = c.log_x;
         self.chart.fit = c.fit;
         self.chart.show_last = c.show_last;
+        let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
         let sh = &mut self.shell;
         sh.popup = None;
@@ -1519,6 +1675,28 @@ impl App {
         sh.probes.clear();
         sh.probing = false;
         sh.search = rune::TextEdit::new("");
+        sh.clear_search_cache();
+        // Retire heavy book-switch / reload allocations off-thread; locks drop synchronously.
+        let old_txs_count = old_txs.as_ref().map_or(0, |(n, _)| *n);
+        if retire_async
+            && (matches!(old_overview, Load::Ready(_))
+                || old_txs_count >= 256
+                || !old_reads.is_empty()
+                || !a.messages.is_empty())
+        {
+            self.worker.start();
+            self.worker.retire((
+                old_reads,
+                old_overview,
+                old_txs,
+                old_chart,
+                old_conns,
+                old_groups,
+                old_period,
+                a.messages,
+                a.thread.take_markdown(),
+            ));
+        }
     }
 
     /// A successful book switch (`ui.profiles.switch`, `ui.projects.select`): a new session, as
@@ -1528,7 +1706,7 @@ impl App {
     /// notice and its Retry) starts over, and the shell reads the new book.
     pub fn begin_book_session(&mut self) {
         self.session += 1;
-        self.reset_book_state();
+        self.reset_book_state_with(true);
         if !self.locked {
             self.send("status", Value::Null, "app.status");
             self.load_shell_reads();
@@ -1585,21 +1763,30 @@ impl App {
         true
     }
 
-    fn on_reply(&mut self, tag: &str, r: &Reply) {
+    fn on_reply(&mut self, tag: &str, r: &Reply, prepared: Option<Box<Prepared>>) {
         match tag {
             "app.overview" => {
-                self.overview = match (&r.error, r.data.is_null()) {
-                    (Some(e), _) => Load::Failed(e.clone()),
-                    (None, true) => Load::Failed(
-                        "No real overview data is available for the current book.".into(),
+                let (next, chart) = match (&r.error, r.data.is_null(), prepared) {
+                    (Some(e), _, _) => (Load::Failed(e.clone()), None),
+                    (None, true, _) => (
+                        Load::Failed(
+                            "No real overview data is available for the current book.".into(),
+                        ),
+                        None,
                     ),
-                    (None, false) => match Snapshot::parse(&r.data) {
-                        Ok(s) => Load::Ready(s),
-                        Err(e) => Load::Failed(format!(
-                            "Kassiber could not read real overview data. ({e})"
-                        )),
-                    },
+                    (None, false, Some(p)) => (overview_result(p.snapshot), p.chart),
+                    (None, false, None) => (overview_result(Snapshot::parse(&r.data)), None),
                 };
+                let old = std::mem::replace(&mut self.overview, next);
+                let old_chart = self.chart.install(self.overview.ready(), chart);
+                // Successful replies replace the raw cache entry below. Failed
+                // requests leave the last successful reply readable as before.
+                let raw = if r.error.is_none() {
+                    self.reads.remove_unique(&r.kind)
+                } else {
+                    None
+                };
+                self.worker.retire((raw, old, old_chart));
             }
             "app.badges" if r.error.is_none() => {
                 self.badges = serde_json::from_value(r.data.clone()).ok();
@@ -1857,10 +2044,17 @@ impl App {
     }
 }
 
+fn overview_result(snapshot: Result<Snapshot, String>) -> Load<Snapshot> {
+    match snapshot {
+        Ok(s) => Load::Ready(s),
+        Err(e) => Load::Failed(format!("Kassiber could not read real overview data. ({e})")),
+    }
+}
+
 /// A terminal envelope as the UI keeps it. `auth_required` is an error reply to its caller
 /// (`DaemonAuthRequiredError`), its challenge in `error_detail.details`.
-fn make_reply(kind: &str, rec_kind: &str, env: &Value, elapsed: Duration) -> Reply {
-    let data = env.get("data").cloned().unwrap_or(Value::Null);
+fn make_reply(kind: &str, rec_kind: &str, mut env: Value, elapsed: Duration) -> Reply {
+    let data = env.get_mut("data").map(Value::take).unwrap_or_default();
     if rec_kind == "auth_required" {
         let label = data["label"]
             .as_str()
@@ -1882,7 +2076,7 @@ fn make_reply(kind: &str, rec_kind: &str, env: &Value, elapsed: Duration) -> Rep
             .map(str::to_owned)
             .unwrap_or_else(|| e.to_string())
     });
-    let error_detail = env.get("error").cloned().unwrap_or(Value::Null);
+    let error_detail = env.get_mut("error").map(Value::take).unwrap_or_default();
     Reply {
         kind: kind.to_owned(),
         data,
@@ -2152,7 +2346,7 @@ pub(crate) mod tests {
         let r = make_reply(
             "wallets.reveal_descriptor",
             "auth_required",
-            &env,
+            env,
             Duration::ZERO,
         );
         assert_eq!(r.error.as_deref(), Some("Re-enter it"));

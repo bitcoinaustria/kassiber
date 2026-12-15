@@ -71,10 +71,22 @@ pub fn art(
     frame: f32,
     icon_pt: f32,
 ) -> El {
+    art_at(app, cx.env().scale, tk, src, art, frame, icon_pt)
+}
+
+pub fn art_at(
+    app: &App,
+    scale: f32,
+    tk: &Tk,
+    src: &'static Source,
+    art: f32,
+    frame: f32,
+    icon_pt: f32,
+) -> El {
     match &src.art {
         Art::File(..) => logo_file(tk, src).map_or_else(
             || el().size(frame, frame),
-            |l| logos::fitted(app, cx, l, art, frame),
+            |l| logos::fitted_at(app, scale, l, art, frame),
         ),
         // `sourceIcon`: a 40 × 40 rounded square (rx 10) with a 10 px bold label, drawn at `art`.
         Art::Badge { fill, ink, label } => row().size(frame, frame).center().a11y_hidden().child(
