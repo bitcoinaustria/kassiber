@@ -13,9 +13,8 @@
 //! - **Start**: the limb as the website's hero.
 //!
 //! Everything drawn is a pure function of `app.clock` and the moments things started (an unlock,
-//! a refusal, a step change). The poll asks for frames, at most [`FRAME`] apart, only while one
-//! of those moves on screen; none while the window is hidden (it looks again every
-//! `HIDDEN_RECHECK`) and none for a still frame.
+//! a refusal, a step change). The poll asks for each display frame only while one
+//! of those moves on screen. A hidden window only rechecks visibility.
 
 pub mod field;
 
@@ -23,13 +22,10 @@ use crate::gpu::Frost;
 use rune::{Color, El, Shadow, Tx, el};
 
 use crate::app::App;
+use crate::shell::animation_delay;
 use crate::theme::Tk;
 pub use field::{Hole, Ink, Light};
 
-/// The frame cadence while the light moves: 30 fps.
-pub const FRAME: f64 = 1.0 / 30.0;
-/// While the window is hidden, how often to look whether it shows again.
-const HIDDEN_RECHECK: f64 = 0.25;
 /// The sun breaking over the limb.
 pub const RISE: f64 = 0.6;
 /// Then the page fading in over the light.
@@ -73,8 +69,7 @@ pub struct State {
     pin: Option<f64>,
     /// Scenes: draw as under Reduce Motion.
     force_reduced: bool,
-    /// The clock the last moving frame was drawn at, and whether the last poll saw motion.
-    drawn: f64,
+    /// Whether the last poll saw motion.
     moving: bool,
 }
 
@@ -178,29 +173,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed = true;
     }
     app.dawn.moving = moving;
-    if let Some(wait) = next_frame(app, now, crate::shell::wordmark::window_hidden) {
-        if wait == 0.0 {
-            app.dawn.drawn = now;
-            changed = true;
-            tx.wake_after(std::time::Duration::from_secs_f64(FRAME));
-        } else {
-            tx.wake_after(std::time::Duration::from_secs_f64(wait));
-        }
+    if let Some(wait) = animation_delay(moving, crate::shell::wordmark::window_hidden) {
+        tx.wake_after(wait);
+        changed |= wait.is_zero();
     }
     changed
-}
-
-/// How long until the next frame: None while nothing moves, `HIDDEN_RECHECK` while the window
-/// is hidden, 0 when one is due now. `hidden` is asked only while something moves.
-fn next_frame(app: &App, now: f64, hidden: impl FnOnce() -> bool) -> Option<f64> {
-    if !animates(app, now) {
-        return None;
-    }
-    if hidden() {
-        return Some(HIDDEN_RECHECK);
-    }
-    let due = app.dawn.drawn + FRAME;
-    Some(if now + 1e-4 >= due { 0.0 } else { due - now })
 }
 
 // ---- The light at each site ---------------------------------------------------------------------
@@ -579,7 +556,21 @@ mod tests {
         assert_eq!(commits_over(&mut rt, 1.0), 0, "a still lock draws nothing");
         assert_eq!(renders(&rt), drawn, "and renders no light");
         let now = rt.state.clock;
-        assert_eq!(next_frame(&rt.state, now, || false), None);
+        assert_eq!(animation_delay(animates(&rt.state, now), || false), None);
+    }
+
+    #[test]
+    fn lock_dim_follows_high_refresh_frames_then_stops() {
+        let mut rt = runtime(locked);
+        commits_over(&mut rt, 3.0);
+        rt.state.dawn.dim = Some(rt.state.clock);
+        let before = rt.stats.commits;
+        for _ in 0..12 {
+            rt.frame(1.0 / 120.0);
+        }
+        assert_eq!(rt.stats.commits - before, 12);
+        commits_over(&mut rt, DIM);
+        assert_eq!(commits_over(&mut rt, 0.5), 0);
     }
 
     /// Under Reduce Motion the lock dims nothing and the unlock is a short crossfade; a hidden
@@ -591,11 +582,15 @@ mod tests {
         rt.state.shell.marks.set_reduced_for_test(true);
         rt.state.dawn.dim = Some(rt.state.clock);
         let now = rt.state.clock;
-        assert_eq!(next_frame(&rt.state, now, || false), None, "no dim");
+        assert_eq!(
+            animation_delay(animates(&rt.state, now), || false),
+            None,
+            "no dim"
+        );
         rt.state.shell.marks.set_reduced_for_test(false);
         assert_eq!(
-            next_frame(&rt.state, now, || true),
-            Some(HIDDEN_RECHECK),
+            animation_delay(animates(&rt.state, now), || true),
+            Some(std::time::Duration::from_millis(250)),
             "hidden: only a look now and then"
         );
         rt.state.dawn.dim = None;

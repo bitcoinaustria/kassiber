@@ -186,8 +186,8 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
 
 /// The content height Tax year needs at `size`: the figures, then the cost basis line or the
 /// unrealized figure, and a two-line note where one shows.
-pub fn tax_natural(app: &App, tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32 {
-    let x = hm::Extras::parse(app.read("ui.overview.snapshot"));
+pub fn tax_natural(tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32 {
+    let x = &s.extras;
     let comp = &s.fiat.completeness;
     let figures = frame::label(tk).size * 1.5 + tk.r(0.125) + tk.r(1.75) * 1.15;
     let small_line = tk.t2xs(500.0).size * 1.5;
@@ -230,7 +230,7 @@ pub fn flows(app: &App, tk: &Tk, s: &Snapshot, slot: &Slot) -> El {
     // "Hide all": the bars' heights tell how money moved, so they go too.
     let hide_bars = app.prefs.hide_shares();
     let cur = s.fiat_currency();
-    let flows = hm::monthly_flows(s, hm::local_month(now_secs(app)));
+    let flows = hm::flows_for_month(s, hm::local_month(now_secs(app)));
     if !flows.has_activity {
         return frame::empty(
             tk,

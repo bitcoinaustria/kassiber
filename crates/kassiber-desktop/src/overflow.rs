@@ -156,6 +156,7 @@ fn settings(a: &mut App, section: usize) {
 fn transactions(a: &mut App) {
     a.navigate("/transactions");
     crate::transactions::prime(a, false);
+    a.txs.invalidate_wallet_labels();
     for (i, r) in a.txs.rows.iter_mut().enumerate().take(12) {
         r.wallet = WALLET.into();
         r.counterparty = COUNTERPARTY.into();

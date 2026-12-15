@@ -81,6 +81,17 @@ pub fn asset_badge(
     status: Option<&str>,
     md: bool,
 ) -> El {
+    asset_badge_at(app, cx.env().scale, tk, c, status, md)
+}
+
+pub fn asset_badge_at(
+    app: &App,
+    scale: f32,
+    tk: &Tk,
+    c: &Conn,
+    status: Option<&str>,
+    md: bool,
+) -> El {
     let h = |s: &str| rune::color::hex(s).expect("hex");
     let asset = c.asset_label();
     let core_ln = c.kind == "core-ln";
@@ -115,14 +126,14 @@ pub fn asset_badge(
     let brand = if core_ln || lnd { None } else { provider(c) };
     let (img, fill) = match brand {
         Some(src) => (
-            crate::wallets::add::picker::art(app, cx, tk, src, art, side - 2.0, tk.r(1.0)),
+            crate::wallets::add::picker::art_at(app, scale, tk, src, art, side - 2.0, tk.r(1.0)),
             match src.frame {
                 crate::overview::add_connection::Frame::Fill(c) => Some(h(c)),
                 crate::overview::add_connection::Frame::Default => fill,
             },
         ),
         None => (
-            logos::fitted(app, cx, logos::Logo::svg(bytes), art, side - 2.0),
+            logos::fitted_at(app, scale, logos::Logo::svg(bytes), art, side - 2.0),
             fill,
         ),
     };
@@ -160,7 +171,7 @@ pub fn asset_badge(
                 .center()
                 .radius(ring / 2.0)
                 .fill(tk.card)
-                .child(logos::fitted(app, cx, logos::Logo::svg(mark), d, d)),
+                .child(logos::fitted_at(app, scale, logos::Logo::svg(mark), d, d)),
         );
     }
     if let Some(st) = status {

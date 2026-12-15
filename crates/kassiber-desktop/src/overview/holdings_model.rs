@@ -2,9 +2,8 @@
 //! figures (ui-tauri `store/ui.ts` `HoldingsView` + `components/overview-dashboard/model.ts`
 //! `buildHoldingsBySource`, `monthEndTrend`, `monthlyFlows`, `displayBalanceBtc`).
 //!
-//! The fields the shared `model::Snapshot` does not carry (`lastTransactionAt`, `monthBalances`,
-//! `taxFreeBalance`, `balanceSummary.totalBtc`'s presence) are read from the raw snapshot here
-//! (`Extras`), so a daemon without them (before the `monthBalances` change) simply leaves the
+//! `Snapshot::parse` reads `lastTransactionAt`, `monthBalances`, `taxFreeBalance` and
+//! `balanceSummary.totalBtc`'s presence once as `Extras`. A daemon without them simply leaves the
 //! trend out instead of failing.
 
 use std::collections::HashMap;
@@ -607,6 +606,21 @@ fn tx_secs(tx: &Tx) -> Option<f64> {
     }
 }
 
+/// The last bar identifies the calendar window. Crossing into a new local month must
+/// advance it even when the daemon hasn't sent a new snapshot.
+pub fn flows_for_month(s: &Snapshot, now: (i32, u32)) -> std::cell::Ref<'_, MonthlyFlows> {
+    let last = s
+        .flows
+        .borrow()
+        .as_ref()
+        .and_then(|f| f.months.last())
+        .map(|m| (m.year, m.month));
+    if last != Some(now) {
+        s.flows.replace(Some(monthly_flows(s, now)));
+    }
+    std::cell::Ref::map(s.flows.borrow(), |f| f.as_ref().unwrap())
+}
+
 /// `monthlyFlows`: received and spent per calendar month over the last twelve, oldest first,
 /// read as the chart's activity dots read them; moves between own wallets count only their fees.
 pub fn monthly_flows(s: &Snapshot, now: (i32, u32)) -> MonthlyFlows {
@@ -883,6 +897,16 @@ mod tests {
             ..Snapshot::default()
         };
         monthly_flows(&s, (2026, 11))
+    }
+
+    #[test]
+    fn a_new_month_advances_the_flow_window_without_a_refresh() {
+        let s = Snapshot {
+            activity_txs: vec![tx("jan", "2026-01-15 12:00", 100_000_000.0, None)],
+            ..Default::default()
+        };
+        assert_eq!(flows_for_month(&s, (2026, 12)).in_btc, 1.0);
+        assert!(!flows_for_month(&s, (2027, 1)).has_activity);
     }
 
     #[test]

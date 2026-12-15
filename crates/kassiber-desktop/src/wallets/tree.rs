@@ -485,9 +485,9 @@ pub(crate) fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 a.navigate("/connections")
             }),
     );
-    let rows = conn::all(a);
+    let rows = conn::cached_all(a);
     let list = &a.wallets.list;
-    let data = list.groups.as_ref().filter(|_| {
+    let data = list.groups().filter(|_| {
         !list.groups_failed
             && list.groups_ticket.is_none()
             && list.groups_generation == Some(a.book_generation)
@@ -628,7 +628,7 @@ pub(super) fn scene(a: &mut App) {
         }
     }
     a.wallets.list.groups_generation = Some(a.book_generation);
-    a.wallets.list.groups = Some(json!({"groups":[
+    *a.wallets.list.groups_mut() = Some(json!({"groups":[
         {"key":"z","label":"Zitadelle","wallets":[{"wallet_id":id,"role":"mapped"},{"wallet_id":"ln","role":"mapped"}]},
         {"key":"web","label":"Webshop","wallets":[{"wallet_id":"shop","role":"payment_ledger"},{"wallet_id":"shop-ln","role":"payment_ledger"}]}
     ]}));
@@ -675,7 +675,7 @@ mod tests {
         };
         a.reads.insert(reply.kind.clone(), reply);
         a.wallets.list.groups_generation = Some(a.book_generation);
-        a.wallets.list.groups = Some(json!({"groups":[
+        *a.wallets.list.groups_mut() = Some(json!({"groups":[
             {"key":"A","label":"Store A","wallets":[{"wallet_id":"w"},{"wallet_id":"node"}]},
             {"key":"B","label":"Store B","wallets":[{"wallet_id":"w"},{"wallet_id":"ledger"}]},
             {"key":"C","label":"Records","records_only":[{"id":"invoice"}]},
@@ -823,7 +823,7 @@ mod tests {
         let mut rt = bar_runtime();
         rt.update(|a, _| {
             a.route = Route("/transactions".into());
-            let mut network = a.reads["ui.overview.snapshot"].clone();
+            let mut network = a.reads.get("ui.overview.snapshot").unwrap().clone();
             network.kind = "ui.network.offline".into();
             network.data = json!({"environment_blocked":true});
             a.reads.insert(network.kind.clone(), network);

@@ -5,6 +5,7 @@
 //! brush under the plot and these gestures are one state and follow each other.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{El, Key, KeyEvent, Phase, Tx};
 
@@ -139,8 +140,8 @@ struct Handles {
     cols: Rc<Vec<f32>>,
     /// The display index of each column.
     idx: Rc<Vec<usize>>,
-    times: Rc<Vec<f64>>,
-    display: Rc<Vec<data::Pt>>,
+    times: Arc<Vec<f64>>,
+    display: Arc<Vec<data::Pt>>,
     win: Win,
     chip: Win,
     /// The plot's sampling cap, to find the columns of a new window.

@@ -308,7 +308,7 @@ fn event_rows(c: &Ctx, p: &Pt, env: &TipEnv) -> usize {
 }
 
 /// The most events a merged dot's card lists.
-const MAX_ROWS: usize = 8;
+pub(super) const MAX_ROWS: usize = 8;
 
 fn status_text(status: Option<TxStatus>, conf: Option<f64>) -> String {
     match status {
@@ -431,13 +431,6 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
             .child(right),
     );
     if merged && e.members.len() > 1 {
-        let mut members: Vec<&Pt> = e.members.iter().collect();
-        members.sort_by(|a, b| {
-            b.ev.as_ref()
-                .unwrap()
-                .size
-                .total_cmp(&a.ev.as_ref().unwrap().size)
-        });
         let mut list = col()
             .key(format!("chart-tip-list-{}", c.view as usize))
             .w_full()
@@ -451,8 +444,8 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                     .color(tk.muted_fg),
             );
         let shown = max_rows.clamp(1, MAX_ROWS);
-        for m in members.iter().take(shown) {
-            let me = m.ev.as_ref().unwrap();
+        for &idx in e.tooltip_rows.iter().take(shown) {
+            let me = &e.members[idx];
             let who = me
                 .counter
                 .clone()
@@ -478,8 +471,8 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                     )),
             );
         }
-        if members.len() > shown {
-            let more = members.len() - shown;
+        if e.members.len() > shown {
+            let more = e.members.len() - shown;
             list = list.child(
                 text(tc("overview:tooltip.groupedMore", more, &[]))
                     .font(tk.t2xs(400.0))

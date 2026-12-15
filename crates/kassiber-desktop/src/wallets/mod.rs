@@ -92,6 +92,8 @@ pub struct Ui {
     pub imports_done: u64,
     /// Balance checks: the open book's, and the card on a connection's page.
     pub checks: checks::State,
+    /// Parsed `ui.overview.snapshot` connections cache, dropped on book reset / lock.
+    pub(super) conn_cache: std::cell::RefCell<conn::Cache>,
 }
 
 /// Whether this area renders `path` (the route without its query).

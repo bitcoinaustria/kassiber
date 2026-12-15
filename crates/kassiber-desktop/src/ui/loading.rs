@@ -4,7 +4,7 @@
 //!
 //! The assistant draws its loader from the app clock; this one hands each dot to the renderer as
 //! a wall-clock opacity loop (the way rune-kit's radar spinner does), so any view can draw it
-//! without the app, every loader on screen runs in phase, the renderer wakes for it at `FPS`
+//! without the app, every loader on screen runs in phase, the renderer samples at display rate
 //! only while one is on screen, and under Reduce Motion it holds a still pose.
 
 use std::sync::OnceLock;
@@ -14,8 +14,6 @@ use rune::{Color, Cycle, El, el};
 const GRID: usize = 5;
 /// One pass over the grid, as the assistant's cursor (0.7 passes a second).
 const LOOP: f32 = 1.0 / 0.7;
-/// The assistant's loader cadence.
-const FPS: f32 = 30.0;
 /// One dot's slot, as a fraction of the loop.
 const SLOT: f32 = 1.0 / (GRID * GRID) as f32;
 /// Where the still pose (Reduce Motion) stops the cursor: mid-ledger, as the assistant's does.
@@ -45,14 +43,13 @@ fn cycle(i: usize) -> Cycle {
         phase: 0.0,
         stops: stops(),
         still: 0.0,
-        fps: FPS,
+        fps: Cycle::DISPLAY_RATE,
     };
     Cycle {
         period: LOOP,
         phase,
-        stops: stops(),
         still: probe.sample(f64::from((STILL_AT - phase).rem_euclid(1.0))),
-        fps: FPS,
+        ..probe
     }
 }
 

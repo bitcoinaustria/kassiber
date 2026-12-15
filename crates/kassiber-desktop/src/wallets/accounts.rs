@@ -343,6 +343,7 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "wallets.accounts.list" if s.loading.as_ref().is_some_and(|t| t.answers(a)) => {
+            a.wallets.list.invalidate();
             let s = &mut a.wallets.accounts;
             s.loading = None;
             s.install(if r.error.is_some() {

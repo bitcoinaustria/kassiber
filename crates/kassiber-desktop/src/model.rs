@@ -51,6 +51,17 @@ pub struct Snapshot {
     /// snapshot): caches derived from one key by it.
     #[serde(skip)]
     pub rev: u64,
+    /// Derived display data lives only as long as this snapshot, including across locks.
+    #[serde(skip)]
+    pub extras: Box<crate::overview::holdings_model::Extras>,
+    #[serde(skip)]
+    pub flows: std::cell::RefCell<Option<crate::overview::holdings_model::MonthlyFlows>>,
+    #[serde(skip)]
+    pub search: std::cell::OnceCell<crate::shell::search::TransactionIndex>,
+    #[serde(skip)]
+    pub wallet_search: std::cell::RefCell<Option<crate::shell::search::WalletIndex>>,
+    #[serde(skip)]
+    pub daily_balances: std::cell::OnceCell<Vec<(i64, f64)>>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -293,10 +304,20 @@ pub struct BookStatus {
 }
 
 impl Snapshot {
-    pub fn parse(data: &serde_json::Value) -> Result<Snapshot, String> {
+    /// Scene edits and freshly parsed snapshots share one revision sequence.
+    pub(crate) fn invalidate_derived(&mut self) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.rev = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.search.take();
+        self.wallet_search.take();
+        self.flows.take();
+        self.daily_balances.take();
+    }
+
+    pub fn parse(data: &serde_json::Value) -> Result<Snapshot, String> {
         let mut s: Snapshot = Snapshot::deserialize(data).map_err(|e| e.to_string())?;
-        s.rev = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        s.invalidate_derived();
+        *s.extras = crate::overview::holdings_model::Extras::parse(Some(data));
         s.fiat.completeness.normalize();
         s.balance_series.retain(|v| v.is_finite());
         Ok(s)

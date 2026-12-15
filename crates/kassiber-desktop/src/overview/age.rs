@@ -99,14 +99,16 @@ pub fn bands(points: &[(i64, f64)], today: Day) -> Option<Ages> {
 }
 
 /// The snapshot's daily balance as (epoch day, BTC), oldest first.
-pub fn points(s: &Snapshot) -> Vec<(i64, f64)> {
-    let mut out: Vec<(i64, f64)> = s
-        .portfolio_series
-        .iter()
-        .filter_map(|p| Some((Day::parse(&p.date)?.epoch_days(), p.balance_btc)))
-        .collect();
-    out.sort_by_key(|p| p.0);
-    out
+pub fn points(s: &Snapshot) -> &[(i64, f64)] {
+    s.daily_balances.get_or_init(|| {
+        let mut out: Vec<(i64, f64)> = s
+            .portfolio_series
+            .iter()
+            .filter_map(|p| Some((Day::parse(&p.date)?.epoch_days(), p.balance_btc)))
+            .collect();
+        out.sort_by_key(|p| p.0);
+        out
+    })
 }
 
 /// Today in UTC (the scenes' pinned clock where set).
@@ -274,7 +276,7 @@ pub fn natural(app: &App, tk: &Tk, size: super::grid::model::Size) -> f32 {
 pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El {
     let hide = app.prefs.hide_sensitive();
     let hide_shares = app.prefs.hide_shares();
-    let Some(a) = bands(&points(s), today(app)) else {
+    let Some(a) = bands(points(s), today(app)) else {
         return frame::empty(tk, slot.key("age-empty"), none_held());
     };
     let rule = rule(app);

@@ -1161,11 +1161,10 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
     // put; only that scale eases (`duration-150 ease-out`). The label still sits on the grown dot.
     // The ring is `stroke=\"var(--background)\"`, the page colour, not the card's.
     let bg = tk.background;
-    let body: El = if e.mixed {
+    let body: El = if !e.shares.is_empty() {
         let mut s = Shape::new();
         let mut from = 0.0f32;
-        let shares = super::data::flow_shares(&e.members);
-        for (flow, share) in &shares {
+        for (flow, share) in &e.shares {
             let to = from + *share as f32;
             s = s.fill(
                 slice(r, r, r, from, to),
@@ -1199,12 +1198,8 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
         )
     };
     let view = c.view;
-    let members: Vec<String> = e
-        .members
-        .iter()
-        .filter_map(|p| p.ev.as_ref().and_then(|e| e.tx_id.clone()))
-        .collect();
-    let tx_id = e.tx_id.clone().or(e.id.clone());
+    // Keep the exact dot the user saw. Materialize its route only on activation.
+    let event = e.clone();
     let mut d = col()
         .key(format!("dot-{}-{i}", view as usize))
         .absolute(x - hit, y - hit)
@@ -1223,10 +1218,15 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
             }
         })
         .on_press(move |s: &mut App| {
+            let members: Vec<_> = event
+                .members
+                .iter()
+                .filter_map(|m| m.tx_id.clone())
+                .collect();
             if members.len() > 1 {
                 let href = super::transaction_set_href(s, &members);
                 s.navigate(&href);
-            } else if let Some(id) = &tx_id {
+            } else if let Some(id) = event.tx_id.as_ref().or(event.id.as_ref()) {
                 crate::overview::open_transaction_detail(s, id);
             }
         })

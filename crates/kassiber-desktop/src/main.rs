@@ -89,6 +89,15 @@ const SANS: &str =
 /// and their families appended to the sans stack.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn sans_stack() -> &'static str {
+    // Let Rune discover fallback fonts while we resolve the platform stack.
+    // New windows and headless runtimes share that stack for the process lifetime.
+    rune::text::prewarm_system_fonts();
+    static STACK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    STACK.get_or_init(linux_sans_stack)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn linux_sans_stack() -> String {
     const UI_SYMBOLS: [char; 3] = ['⌘', '⇧', '₿'];
     let mut stack = SANS.to_owned();
     for ch in UI_SYMBOLS {
@@ -99,7 +108,7 @@ fn sans_stack() -> &'static str {
             stack.push_str(&family);
         }
     }
-    Box::leak(stack.into_boxed_str())
+    stack
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -482,6 +491,14 @@ fn main() {
     // draw with wgpu everywhere (wgpu still uses Metal on macOS). RUNE_GPU_BACKEND overrides.
     .gpu_backend(rune::GpuBackend::Wgpu)
     .compositor(txdetail::graph::gpu::compositor())
+    // Let Rune follow the display for all focused motion. Live input also lifts
+    // the background cap immediately, even over an unfocused window.
+    .unfocused_fps(30.0)
+    .prewarm_effects(
+        rune::PrewarmEffects::ISOLATION
+            | rune::PrewarmEffects::LAYER_BLUR
+            | rune::PrewarmEffects::BACKDROP_BLUR,
+    )
     // Preferences and the window frame survive the launch (`persist`): the frame is sampled
     // through the window's handle and written as the window closes or the app quits.
     .on_window(persist::window::remember_handle)
@@ -939,6 +956,7 @@ static SCENES: &[crate::app::Scene] = &[
             c.missing_price_count = 2.0;
             c.basis_uncovered_msat = Some(150_000_000_000.0);
             c.earliest_incomplete_at = Some("2025-03-01T00:00:00Z".into());
+            s.invalidate_derived();
         }
         a.chart.popup = Some(chart::ChartPopup::BasisGap(chart::View::Compact, 1));
     }),

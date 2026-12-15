@@ -249,9 +249,16 @@ open, or setup finishes, the sun breaks over the limb behind the wordmark for
 sits low behind the step and rises a little with each step; the step's column
 stays clear of it from the top to just under its content. Light
 mode prints it in muted orange. The light is drawn locally from no book data,
-stays out of the accessibility tree, and redraws only while it moves (at most
-30 frames a second); still frames, hidden windows and reduced motion draw
-nothing new, and under reduced motion the unlock is a short crossfade.
+stays out of the accessibility tree, and redraws only while it moves. Under
+reduced motion the unlock is a short crossfade.
+
+Continuous animations follow the display's refresh rate while the window has
+focus, including the dawn light, assistant animations and loading glyphs.
+Streaming text updates as chunks arrive. Waiting for the next chunk alone
+doesn't trigger redraws.
+An unfocused window limits ambient motion to 30 frames per second until input
+resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
+its deliberate 12 steps per second.
 
 Setup opens on one primary action, creating books, under the wordmark and the
 headline. A language select beside the highlights sets the UI language, the

@@ -4,7 +4,7 @@
 //! latest", Copy 200, Clear, and exports (Markdown / JSONL / Log, the support bundle dialog)
 //! through the native Save dialog. Nothing is written unless the user exports.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -83,6 +83,7 @@ impl State {
     /// support-bundle dialog are the route's `useState`s. The RAM ring (`store`) is the app's
     /// and stays.
     pub fn leave(&mut self) {
+        *self.store.cache.get_mut() = Cache::default();
         let store = std::mem::replace(&mut self.store, Store::new());
         let seen = self.seen_count;
         *self = State {
@@ -97,14 +98,95 @@ thread_local! {
     /// Where the record viewport sits (set from `on_scroll_offset`, which can't touch state).
     static AT_BOTTOM: Cell<bool> = const { Cell::new(true) };
     static NEAR_TOP: Cell<bool> = const { Cell::new(false) };
-    static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
+}
+
+#[derive(PartialEq, Eq)]
+struct FilterKey {
+    generation: u64,
+    query: String,
+    regex: bool,
+    level: Option<&'static str>,
+    module: Option<String>,
+    redacted: bool,
+    mask_amounts: bool,
+}
+
+impl FilterKey {
+    fn from_state(s: &State) -> Self {
+        Self {
+            generation: s.store.generation,
+            query: s.query.text.clone(),
+            regex: s.regex,
+            level: s.level,
+            module: s.module.clone(),
+            redacted: s.redacted,
+            mask_amounts: s.mask_amounts,
+        }
+    }
+
+    fn matches(&self, s: &State) -> bool {
+        self.generation == s.store.generation
+            && self.query == s.query.text
+            && self.regex == s.regex
+            && self.level == s.level
+            && self.module == s.module
+            && self.redacted == s.redacted
+            && self.mask_amounts == s.mask_amounts
+    }
+}
+
+struct CachedRecord {
+    record: Rc<Record>,
+    formatted: OnceCell<(Rc<str>, Rc<str>)>,
 }
 
 #[derive(Default)]
-struct Cache {
-    key: String,
+pub(super) struct Cache {
+    key: Option<FilterKey>,
     filtered: Rc<Vec<usize>>,
-    rendered: HashMap<(String, bool, bool), Rc<Record>>,
+    mode: Option<(bool, bool)>,
+    rendered: HashMap<String, CachedRecord>,
+    #[cfg(test)]
+    redactions: usize,
+}
+
+impl Cache {
+    pub(super) fn evict(&mut self, id: &str) {
+        self.rendered.remove(id);
+    }
+
+    fn get_or_redact(&mut self, r: &Record, o: &Opts) -> &CachedRecord {
+        let mode = (o.redacted, o.mask_amounts);
+        if self.mode != Some(mode) {
+            self.rendered.clear();
+            self.mode = Some(mode);
+        }
+        if self.rendered.contains_key(&r.id) {
+            return &self.rendered[&r.id];
+        }
+        #[cfg(test)]
+        let redactions = &mut self.redactions;
+        self.rendered.entry(r.id.clone()).or_insert_with(|| {
+            #[cfg(test)]
+            {
+                *redactions += 1;
+            }
+            CachedRecord {
+                record: Rc::new(r.redacted(o)),
+                formatted: OnceCell::new(),
+            }
+        })
+    }
+
+    fn formatted_pair(&mut self, r: &Record, o: &Opts) -> (Rc<str>, Rc<str>) {
+        let entry = self.get_or_redact(r, o);
+        let pair = entry.formatted.get_or_init(|| {
+            let line = logstore::format_rendered(&entry.record);
+            let lower = line.to_lowercase();
+            (Rc::from(line), Rc::from(lower))
+        });
+        (Rc::clone(&pair.0), Rc::clone(&pair.1))
+    }
 }
 
 fn opts(s: &State) -> Opts {
@@ -115,40 +197,29 @@ fn has_filters(s: &State) -> bool {
     !s.query.text.trim().is_empty() || s.level.is_some() || s.module.is_some()
 }
 
-/// The filtered ring (indices), cached per ring generation and filter.
+/// The filtered ring (indices), cached per ring generation and filter on `State`.
 fn filtered(s: &State) -> Rc<Vec<usize>> {
-    let key = format!(
-        "{}|{}|{}|{:?}|{:?}|{}|{}",
-        s.store.generation, s.query.text, s.regex, s.level, s.module, s.redacted, s.mask_amounts
+    let mut c = s.store.cache.borrow_mut();
+    if c.key.as_ref().is_some_and(|k| k.matches(s)) {
+        return Rc::clone(&c.filtered);
+    }
+    let o = opts(s);
+    let indices = logstore::filter_with(
+        &s.store,
+        &s.query.text,
+        s.regex,
+        s.level,
+        s.module.as_deref(),
+        |r| c.formatted_pair(r, &o),
     );
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.key != key {
-            c.key = key;
-            c.filtered = Rc::new(logstore::filter(
-                &s.store,
-                &s.query.text,
-                s.regex,
-                s.level,
-                s.module.as_deref(),
-                &opts(s),
-            ));
-        }
-        c.filtered.clone()
-    })
+    c.key = Some(FilterKey::from_state(s));
+    c.filtered = Rc::new(indices);
+    Rc::clone(&c.filtered)
 }
 
-fn rendered(r: &Record, o: &Opts) -> Rc<Record> {
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.rendered.len() > 20_000 {
-            c.rendered.clear();
-        }
-        c.rendered
-            .entry((r.id.clone(), o.redacted, o.mask_amounts))
-            .or_insert_with(|| Rc::new(r.redacted(o)))
-            .clone()
-    })
+fn rendered(s: &State, r: &Record, o: &Opts) -> Rc<Record> {
+    let mut c = s.store.cache.borrow_mut();
+    Rc::clone(&c.get_or_redact(r, o).record)
 }
 
 /// Every frame on any route: fold the app's finished requests into the ring.
@@ -216,6 +287,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if let Some((until, _)) = s.raw_until {
         if app.clock >= until {
             s.redacted = true;
+            *s.store.cache.get_mut() = Cache::default();
             s.raw_until = None;
             changed = true;
         } else {
@@ -329,6 +401,7 @@ pub fn prime(app: &mut App) {
 
 pub fn set_redacted(app: &mut App, on: bool) {
     let s = &mut app.reports.diag.logs;
+    *s.store.cache.get_mut() = Cache::default();
     s.redacted = on;
     s.raw_until = if on {
         None
@@ -870,8 +943,8 @@ fn export_menu(tk: &Tk, layer: &mut Vec<El>) {
 
 /// One record: the panel's log line (`LogsSurface`'s `LogLine`) behind a disclosure chevron;
 /// open, the record's JSON underneath.
-fn log_row(tk: &Tk, r: &Record, o: &Opts, open: bool) -> El {
-    let rr = rendered(r, o);
+fn log_row(s: &State, tk: &Tk, r: &Record, o: &Opts, open: bool) -> El {
+    let rr = rendered(s, r, o);
     let id = r.id.clone();
     let location = if rr.line > 0 {
         format!("{}:{}:{}", rr.module, rr.file, rr.line)
@@ -1335,7 +1408,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         let mut rows = col().w_full();
         for &i in visible {
             let r = &s.store.records[i];
-            rows = rows.child(log_row(tk, r, &o, s.expanded.contains(&r.id)));
+            rows = rows.child(log_row(s, tk, r, &o, s.expanded.contains(&r.id)));
         }
         viewport = viewport.child(rows);
     }
@@ -1437,5 +1510,102 @@ mod transient_tests {
         );
         assert_eq!(s.seen_count, 7);
         assert_eq!(s.store.next_poll, 42.0);
+    }
+
+    #[test]
+    fn filtered_cache_isolates_stores_matches_reference_and_reuses_redaction() {
+        let rec = |id: &str, level: &str, module: &str, msg: &str| Record {
+            id: id.into(),
+            ts: "2026-04-01T10:00:00.000Z".into(),
+            level: level.into(),
+            module: module.into(),
+            file: "mod.rs".into(),
+            line: 10,
+            msg: msg.into(),
+            fields: vec![],
+        };
+
+        let mut a = State::default();
+        a.store.records.push_back(rec(
+            "r1",
+            "info",
+            "sync",
+            "Synced 0.12345678 BTC for bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+        ));
+        a.store
+            .records
+            .push_back(rec("r2", "error", "rpc", "Connection timeout on electrum"));
+
+        // Second independent State with the same initial generation (0) must never read `a`'s cache.
+        let mut b = State::default();
+        b.store
+            .records
+            .push_back(rec("b1", "warn", "ui", "Different store record"));
+
+        assert_eq!(*filtered(&a), vec![0, 1]);
+        assert_eq!(*filtered(&b), vec![0]);
+
+        // Substring, regex, level, module, redacted, raw, and mask_amounts must match logstore::filter.
+        for (query, regex, level, module, redacted, mask_amounts) in [
+            ("timeout", false, None, None, true, false),
+            ("bc1qw508", false, None, None, true, false),
+            ("bc1qw508", false, None, None, false, false),
+            ("0.12345678", false, None, None, true, true),
+            ("0.12345678", false, None, None, true, false),
+            (
+                "electr[a-z]+",
+                true,
+                Some("error"),
+                Some("rpc"),
+                true,
+                false,
+            ),
+            ("[unclosed", true, None, None, true, false),
+        ] {
+            a.query = TextEdit::new(query);
+            a.regex = regex;
+            a.level = level;
+            a.module = module.map(str::to_owned);
+            a.redacted = redacted;
+            a.mask_amounts = mask_amounts;
+            let got = filtered(&a);
+            let want = logstore::filter(&a.store, query, regex, level, module, &opts(&a));
+            assert_eq!(
+                *got, want,
+                "query={query:?} regex={regex} level={level:?} module={module:?} redacted={redacted} mask={mask_amounts}"
+            );
+        }
+
+        // Subsequent queries in the same redaction mode must reuse cached redacted records.
+        a.redacted = true;
+        a.mask_amounts = false;
+        a.level = None;
+        a.module = None;
+        a.regex = false;
+        a.query = TextEdit::new("synced");
+        let _ = filtered(&a);
+        let redactions_after_first = a.store.cache.borrow().redactions;
+        a.query = TextEdit::new("timeout");
+        assert_eq!(*filtered(&a), vec![1]);
+        a.query = TextEdit::new("sync|timeout");
+        a.regex = true;
+        assert_eq!(*filtered(&a), vec![0, 1]);
+        assert_eq!(
+            a.store.cache.borrow().redactions,
+            redactions_after_first,
+            "repeated queries in same redaction mode must not re-redact the ring"
+        );
+        assert!(!a.store.cache.borrow().rendered.is_empty());
+        a.store.clear();
+        assert!(a.store.cache.borrow().rendered.is_empty());
+        a.store.emit(rec("r1", "info", "ui", "Replacement"));
+        assert!(
+            filtered(&a).is_empty(),
+            "a reused ID must never match cleared text"
+        );
+        // Force one byte-budget eviction without constructing a multi-MiB log.
+        a.store.bytes = logstore::MAX_BYTES;
+        a.store.emit(rec("r3", "info", "ui", "Latest"));
+        assert!(!a.store.cache.borrow().rendered.contains_key("r1"));
     }
 }
