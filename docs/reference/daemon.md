@@ -1131,7 +1131,8 @@ and observation flags. Up to 32 submitted transaction references can be
 matched to unique local transaction rows. This action never returns PSBTs,
 addresses, amounts or key identities.
 
-`ui.wallets.inspection` accepts the following local actions.
+`ui.wallets.inspection` accepts the following actions. Only the optional
+Electrum lookup for `transaction_hex` can contact a server.
 
 - `summary` returns the wallet ID, threshold and key count. The overview
   receives no signer names or fingerprints. Use `list` for the named roster.
@@ -1157,6 +1158,23 @@ addresses, amounts or key identities.
   in `rows`. Only matching Bitcoin outflows with a receipt return a txid,
   source, verified count and threshold. The response omits wtxids, key
   identifiers and names.
+- `transaction_hex` takes `row` and the Bitcoin `txid`. It reads one
+  incoming or outgoing observation in the active workspace and profile.
+  The source is the row's stored bytes or the matching local BDK wallet.
+  Historical reads work while sync is paused or stale, even without a
+  freshness checkpoint. They neither refresh the wallet nor make its coins
+  eligible for spending.
+  A match returns `supported: true`, `row`, `network`, `txid`, `wtxid` and
+  `transaction_hex`. Missing bytes return `supported: false`. Inconsistent
+  bytes or conflicting witness IDs fail the read. There is no signature check.
+  Only on expansion may the desktop add `lookup: "wallet_electrum"`.
+  On a local miss, the daemon applies the wallet-backend privacy preference
+  and offline gates. Only a previously synced Bitcoin wallet's own Electrum
+  backend marked `infrastructure_owner: "self"` qualifies. The daemon checks
+  the genesis header before looking up that one txid. The six-second budget
+  covers the entire request. A successful fetch adds `source: "wallet_electrum"`.
+  A connection or chain check failure returns `supported: false` with
+  `reason: "electrum_failed"`. The lookup cannot change the stored observation.
 - `transaction` resolves one `row` and `txid` in the active book. The daemon
   derives the wallet from the outgoing BTC observation and its native txid.
   Unsupported records return `supported: false`. A matching record returns
@@ -1346,6 +1364,12 @@ Pro operations follow.
   amount for one destination. For a batch, supply an ordered `recipients`
   array of 2–3,225 objects with only `recipient` and `amount_sat`.
   The maximum signed weight and PSBT size can impose lower limits.
+  For one fixed recipient, optional `self_spend: true` adds an equal
+  output to a second fresh internal address of matching script type.
+  It excludes sweeps, fee subtraction, external proposals and fee bumps.
+  The review binds `self_spend` with `address`, `amount_sat` and zero-based
+  output `index`. The top-level amount and percentage fee cap refer to
+  the recipient alone. The queue pins both internal addresses.
   Optional `subtract_fee_from` is one zero-based recipient index (0 for a
   single recipient). It excludes sweeps and fee bumps. The request supplies
   gross amounts. The review binds the same index and reports net amounts

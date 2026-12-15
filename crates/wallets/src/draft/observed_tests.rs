@@ -90,13 +90,21 @@ pub(super) fn verify_synced(
         bad.apply_unconfirmed_txs([(invalid, 123)]);
         assert!(signatures::observed(&bad, txid, k).is_err());
     }
+    let expected_hex = bitcoin::consensus::encode::serialize_hex(&payment);
     store_witness(conn, &mut state, wallet(), payment);
     conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,
         direction,asset,amount,fee,created_at) VALUES('row','ws','p','w',?1,'txid','receipt','2026','outbound','BTC',100000000,4000,'2026')",
         [txid.to_string()]).unwrap();
     let mut inspect = json!({"action":"transaction","row":"row","txid":txid.to_string()});
     let before_open = conn.total_changes();
+    let hex = signers::inspection(
+        conn,
+        &json!({"action":"transaction_hex","row":"row","txid":txid.to_string()}),
+    )
+    .unwrap();
+    assert_eq!(hex["transaction_hex"], expected_hex);
     let prior = signers::inspection(conn, &inspect).unwrap();
+    assert!(prior.get("transaction_hex").is_none());
     assert_eq!(conn.total_changes(), before_open);
     // This account may have seen a proposal, never the final witness.
     assert!(prior["events"]

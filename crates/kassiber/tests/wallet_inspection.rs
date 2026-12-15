@@ -7,7 +7,7 @@ use support::Desk;
 #[test]
 fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     let desk = Desk::with_seed("inspection", None);
-    kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));
+    let seed = kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));
     desk.setup(&[("ui.backends.create", r#"{"name":"testserver","kind":"electrum","network":"signet","url":"ssl://electrum.example:50002"}"#)]);
     desk.change("");
     let ask = |kind: &str, args: &Value| -> Value {
@@ -26,6 +26,7 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     args["expected_scope"]["profile_id"] = json!("p");
     for mut action in [
         json!({"action":"transaction","row":"payment","txid":txid}),
+        json!({"action":"transaction_hex","row":"payment","txid":txid}),
         json!({"action":"statuses","wallet":"w","rows":["payment"]}),
         json!({"action":"transactions","wallet":"w"}),
     ] {
@@ -62,12 +63,36 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
                     "no observed transaction with this txid"
                 );
             }
+            "transaction_hex" => assert_eq!(data, &json!({"supported":false})),
             "statuses" => assert_eq!(data, &json!({"wallet":"w","rows":{}})),
             _ => assert_eq!(data["events"], json!([])),
         }
         action["proposal"] = json!({});
         assert!(inspect(&action)["error"].is_object());
     }
+    let incoming = seed["outpoint"]
+        .as_str()
+        .unwrap()
+        .split_once(':')
+        .unwrap()
+        .0;
+    desk.connection().execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,
+        direction,asset,amount,fee,created_at) VALUES('deposit','ws','p','w',?1,'txid','incoming','2026','inbound','BTC',100000000,0,'2026')",
+        [incoming]).unwrap();
+    let mut request = json!({"expected_scope":args["expected_scope"],"action":"transaction_hex","row":"deposit","txid":incoming});
+    let reply = inspect(&request);
+    assert_eq!(reply["data"]["txid"], incoming, "{reply}");
+    assert_eq!(reply["data"]["network"], "signet");
+    assert!(reply["data"]["transaction_hex"].is_string());
+    // The test daemon has egress disabled. Pausing sync cannot hide the
+    // already stored BDK bytes, even when the desktop allows a lookup.
+    desk.change("UPDATE freshness_source_states SET paused=1 WHERE source_key='onchain_wallet:w'");
+    let mut expanded = request.clone();
+    expanded["lookup"] = json!("wallet_electrum");
+    assert_eq!(inspect(&expanded)["data"], reply["data"]);
+    desk.change("UPDATE freshness_source_states SET paused=0 WHERE source_key='onchain_wallet:w'");
+    request["row"] = json!("payment");
+    assert_eq!(inspect(&request)["data"], json!({"supported":false}));
     let setup = "ui.wallets.configuration";
     assert!(ask(setup, &json!({"action":"network"}))["error"].is_object());
     let scope = args["expected_scope"].clone();
@@ -294,5 +319,110 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         inspect(&json!({"wallet":id,"action":"list","expected_scope":scope}))["data"]["names"]
             ["aa00bb11"],
         "Board Chair"
+    );
+}
+
+#[test]
+fn missing_hex_only_asks_the_synced_wallets_own_electrum_after_expansion() {
+    use kassiber_net::test_support::FakeElectrum;
+    use std::fs;
+    const ID: &str = "4b01e7b3c8b285c6b1151720d4467564813a8048a80b17f5b0521c9d0aedff66";
+    const HEADER: &str = "0100000000000000000000000000000000000000000000000000000000000000\
+                          000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa\
+                          4b1e5e4a29ab5f49ffff001d1dac2b7c";
+    let hex = format!(
+        "0200000001{}0000000000ffffffff01e803000000000000015100000000",
+        "00".repeat(32)
+    );
+    let script = |header: &str, tx: &str| {
+        [json!(["Fulcrum", "1.4"]), json!(header), json!(tx)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, result)| (1, format!("{}\n", json!({"id":i+1,"result":result}))))
+            .collect::<Vec<_>>()
+    };
+    let mut wrong_chain = script("00", &hex);
+    wrong_chain.pop();
+    let home = FakeElectrum::sessions(vec![
+        wrong_chain,
+        script(HEADER, &hex.replace("e803", "e903")),
+        script(HEADER, &hex),
+    ])
+    .unwrap();
+    let spare = FakeElectrum::script(script(HEADER, &hex)).unwrap();
+    let mut desk = Desk::new("wallet_hex");
+    let pref = desk
+        .base_path()
+        .join("preferences/wallet-backend-lookup.json");
+    desk.env.insert(
+        "KASSIBER_WALLET_BACKEND_LOOKUP_FILE".into(),
+        pref.display().to_string(),
+    );
+    let offline = desk.env["KASSIBER_OFFLINE_PREFERENCE_FILE"].clone();
+    desk.change(&format!(r#"
+        INSERT INTO backends(name,kind,chain,network,url,config_json,created_at,updated_at) VALUES
+        ('hex-home','electrum','bitcoin','main','{}','{{"infrastructure_owner":"self"}}','2025','2025'),
+        ('hex-spare','electrum','bitcoin','main','{}','{{"infrastructure_owner":"self"}}','2025','2025');
+        INSERT OR REPLACE INTO settings(key,value) VALUES ('default_backend','hex-spare');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+        ('hex-wallet','w','p','Hex','address','{{"addresses":["bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"],"chain":"bitcoin","network":"main","backend":"hex-home","last_synced_at":"2025-06-01T00:00:00Z"}}','2025');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,
+        direction,asset,amount,fee,created_at) VALUES('hex-row','w','p','hex-wallet','{ID}','txid','hex-fingerprint','2026','inbound','BTC',1000000,0,'2026');
+    "#,home.url(),spare.url()));
+    let ask = |desk: &Desk, args: &Value| -> Value {
+        let reply = desk.ask("ui.wallets.inspection", &args.to_string());
+        serde_json::from_str(&kassiber_pyjson::dumps(&reply, &Default::default()).unwrap()).unwrap()
+    };
+    let mut args = json!({"expected_scope":{"profile_id":"p","workspace_id":"w"},"action":"transaction_hex","row":"hex-row","txid":ID,"lookup":"wallet_electrum"});
+    let unavailable = json!({"supported":false});
+    assert_eq!(ask(&desk, &args)["data"], unavailable);
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    fs::write(&offline, r#"{"enabled":true,"schema_version":1}"#).unwrap();
+    assert_eq!(ask(&desk, &args)["data"], unavailable);
+    fs::remove_file(offline).unwrap();
+    for setting in [r#"{"enabled":false,"schema_version":1}"#, "{"] {
+        fs::write(&pref, setting).unwrap();
+        assert_eq!(ask(&desk, &args)["data"], unavailable);
+    }
+    fs::remove_file(pref).unwrap();
+    let mut plain = args.clone();
+    plain.as_object_mut().unwrap().remove("lookup");
+    assert_eq!(ask(&desk, &plain)["data"], unavailable);
+    args["txid"] = json!("01".repeat(32));
+    assert_eq!(ask(&desk, &args)["data"], unavailable);
+    args["txid"] = json!(ID);
+    desk.change("UPDATE backends SET config_json='{}' WHERE name='hex-home'");
+    assert_eq!(ask(&desk, &args)["data"], unavailable);
+    desk.change(r#"UPDATE backends SET config_json='{"infrastructure_owner":"self"}' WHERE name='hex-home'"#);
+    desk.change(&format!(
+        r#"UPDATE transactions SET raw_json='{{"raw_hex":"{hex}"}}' WHERE id='hex-row'"#
+    ));
+    assert_eq!(ask(&desk, &args)["data"]["transaction_hex"], hex);
+    desk.change("UPDATE transactions SET raw_json='{}' WHERE id='hex-row'");
+    assert!(home.requests().is_empty() && spare.requests().is_empty());
+
+    assert_eq!(ask(&desk, &args)["data"]["reason"], "electrum_failed");
+    assert_eq!(
+        home.requests().len(),
+        2,
+        "wrong genesis must stop before disclosing the txid"
+    );
+    assert!(
+        ask(&desk, &args)["error"].is_object(),
+        "different transaction bytes"
+    );
+    let reply = ask(&desk, &args);
+    assert_eq!(reply["data"]["transaction_hex"], hex, "{reply}");
+    assert_eq!(reply["data"]["source"], "wallet_electrum");
+    let requests = home.requests();
+    assert_eq!(requests.len(), 8);
+    let last: Value = serde_json::from_str(&requests[7]).unwrap();
+    assert_eq!(last["method"], "blockchain.transaction.get");
+    assert_eq!(last["params"], json!([ID]));
+    assert!(spare.requests().is_empty());
+    assert_eq!(
+        ask(&desk, &plain)["data"],
+        unavailable,
+        "lookup does not rewrite the observation"
     );
 }

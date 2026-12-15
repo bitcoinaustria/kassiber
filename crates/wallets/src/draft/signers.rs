@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(feature = "pro")]
 mod health;
+mod hex;
+pub use hex::inspect as transaction_hex;
 mod transactions;
 
 type Names = BTreeMap<String, String>;
@@ -452,6 +454,9 @@ pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
 /// Both desktop editions can inspect local on-chain evidence. This route
 /// cannot request setup, signing material, queue contents or a payment.
 pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "transaction_hex" {
+        return hex::inspect(conn, args, None);
+    }
     if matches!(
         args["action"].as_str(),
         Some("transaction" | "verify_transaction")

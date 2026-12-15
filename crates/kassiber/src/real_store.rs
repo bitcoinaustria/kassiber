@@ -146,7 +146,7 @@ fn live_offline_state() -> kassiber_net::Offline {
 }
 
 /// Whether offline mode (failing closed on an unreadable preference) or
-/// `KASSIBER_NO_EGRESS` refuses the graph's automatic wallet-backend lookup.
+/// `KASSIBER_NO_EGRESS` refuses automatic wallet-backend lookups.
 fn wallet_backend_offline(context: &Context) -> bool {
     let no_egress = context
         .environ
@@ -1904,10 +1904,32 @@ impl Book for RealBook {
         {
             let invalid = || AppError::new("validation", "Invalid wallet inspection");
             let args = kassiber_pyjson::dumps(args, &Default::default()).map_err(|_| invalid())?;
-            let args = serde_json::from_str(&args).map_err(|_| invalid())?;
+            let args: serde_json::Value = serde_json::from_str(&args).map_err(|_| invalid())?;
             use kassiber_wallets::draft::signers;
             let data = if operation == kassiber_daemon::WALLET_CONFIGURATION {
                 signers::configuration(self.conn()?, &args, &self.backends)?
+            } else if args["action"] == "transaction_hex" && args["lookup"] == "wallet_electrum" {
+                let allowed = || {
+                    context().is_ok_and(|ctx| {
+                        !wallet_backend_offline(&ctx)
+                            && kassiber_setup::wallet_backend_lookup::enabled_for(&ctx)
+                    })
+                };
+                let gate = kassiber_net::Gate::new(
+                    move || {
+                        if allowed() {
+                            kassiber_net::Offline::Online
+                        } else {
+                            kassiber_net::Offline::Offline
+                        }
+                    },
+                    kassiber_net::Ledger::process(),
+                );
+                signers::transaction_hex(
+                    self.conn()?,
+                    &args,
+                    allowed().then_some((&self.backends, &gate)),
+                )?
             } else {
                 signers::inspection(self.conn()?, &args)?
             };
