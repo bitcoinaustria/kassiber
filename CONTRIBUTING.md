@@ -196,8 +196,9 @@ packaging/ci/rune-checks.sh --scenes-only --kassiber-bin ../../target/debug/kass
 
 The last renders the scenes headless against a disposable book and fails on
 accessibility-tree problems and missing translations (offline, temporary `HOME`).
-The long-value wallet scenes need a demo book: they are skipped by name on the default
-empty book, and with `--book <data root>` they fail unless they draw their page.
+The long-value wallet and fee acceleration scenes need a demo book with the
+`Spending` wallet. The default empty book skips these scenes by name.
+With `--book <data root>` they fail unless they draw their page.
 
 Before push or PR, run the full gate:
 

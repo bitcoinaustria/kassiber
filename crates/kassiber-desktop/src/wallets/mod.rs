@@ -569,7 +569,7 @@ pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {
         .map(|c| c.id)
 }
 
-/// The page a long-value wallet scene exists to draw, for the scene check: a render counts
+/// The page a wallet scene requires for the scene check: a render counts
 /// only when the app shows that page afterwards, not Welcome or the page it was on.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -580,7 +580,7 @@ pub enum ScenePage {
     Wallet(&'static str),
 }
 
-/// The page scene `scene` must draw, if it is a long-value wallet scene.
+/// The page `scene` must draw when it requires a demo book.
 #[cfg(test)]
 pub fn scene_page(scene: &str) -> Option<ScenePage> {
     if let Some(label) = detail::scene_wallet(scene) {

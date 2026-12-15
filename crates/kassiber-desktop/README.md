@@ -83,7 +83,7 @@ packaging/ci/rune-checks.sh --kassiber-bin ../../target/debug/kassiber   # + the
 - The scene check (`src/checks.rs`, `#[ignore]`d in plain test runs) renders the scenes
   headless against a disposable book and fails on accessibility-tree problems and missing
   translations. It runs offline with `KASSIBER_NO_EGRESS=1` in a temporary `HOME`. The
-  long-value wallet scenes (`wallets::scene_page`) only count when their page drew: the wallets
+  long-value and fee acceleration scenes (`wallets::scene_page`) only count when they draw the wallets
   list, or the demo wallet's page they open. The default empty book has neither a wallet nor a
   book identity, so the launcher marks it (`KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) and those
   scenes are skipped there by name. With `--book <data root>` they must draw their page: a book

@@ -1308,13 +1308,16 @@ fn open_by_label(a: &mut App, label: &str) {
     }
 }
 
-/// The demo wallet a scene opens with [`open_wallet`], if it does: the long-value scenes. The
-/// scene check skips these by name on its default empty book, fails them on any other book
-/// without that wallet, and counts them only when the wallet's page drew
-/// (`super::ScenePage`).
+/// Long values need a real wallet page. Acceleration also needs its wallet ID
+/// to restore the replacement or child payment from the synthetic review.
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
-    scene.starts_with("wallets-detail-long").then_some(SPENDING)
+    (scene.starts_with("wallets-detail-long")
+        || matches!(
+            scene,
+            "wallets-pro-rbf" | "wallets-pro-rbf-sign" | "wallets-pro-cpfp" | "wallets-pro-spend"
+        ))
+    .then_some(SPENDING)
 }
 
 /// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
