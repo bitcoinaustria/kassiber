@@ -40,6 +40,10 @@ pub(super) fn select(a: &mut App, tab: Tab) {
     if tab != Tab::Coins {
         d.selected.clear();
     }
+    #[cfg(feature = "pro")]
+    if d.tab != tab {
+        d.queue.collapse();
+    }
     d.tab = tab;
 }
 
@@ -471,6 +475,12 @@ fn keys(app: &App, tk: &Tk, width: f32) -> El {
         return rune::el();
     };
     let label = signer_view::signing_rule(required, total);
+    #[cfg(feature = "pro")]
+    let label = if signers::health::due(app) {
+        format!("{label} · {}", t("connections:safety.due"))
+    } else {
+        label
+    };
     let group = row()
         .key("wd-manage-keys")
         .w_full()
@@ -519,6 +529,20 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         .padding(pad)
         .gap(tk.r(1.05))
         .child(top);
+    if crate::wallets::list::has_legacy_holdings(app, &c.id) {
+        balance = balance.child(
+            row()
+                .key("wd-tax-free")
+                .center_y()
+                .gap(tk.r(0.45))
+                .child(ic(&I::CIRCLE_CHECK, tk.r(1.), tk.good.text))
+                .child(
+                    text(t("connections:metrics.legacyHoldings"))
+                        .font(tk.tsm(500.))
+                        .color(tk.good.text),
+                ),
+        );
+    }
     if !app.prefs.hide_sensitive()
         && (history::has_history(app) || app.wallets.detail.history.failed())
     {
@@ -545,7 +569,8 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         }))
         .child(rune::el().key("wd-activity-space").grow(1.));
     let d = &app.wallets.detail;
-    if d.tx_cursor.is_some()
+    if super::txs::more_drafts(app, c)
+        || d.tx_cursor.is_some()
         || d.txs
             .ready()
             .is_some_and(|rows| rows.len() > d.recent.len())
@@ -681,11 +706,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_inventory_hint_is_current_wallet_specific_and_private() {
+        use crate::app::{Privacy, Reply, tests::quiet_app};
+        let mut a = quiet_app();
+        for (status, privacy, expected) in [
+            ("current", Privacy::Normal, true),
+            ("current", Privacy::HideAll, false),
+            ("needs_journals", Privacy::Normal, false),
+            ("quarantines", Privacy::Normal, false),
+        ] {
+            a.prefs.privacy = privacy;
+            let kind = "ui.overview.snapshot";
+            a.reads.insert(kind.into(),Reply{kind:kind.into(),error:None,error_detail:serde_json::Value::Null,elapsed:Default::default(),data:serde_json::json!({"taxFreeBalance":{"status":status,"taxFreeQuantitySats":10000,"wallets":[{"walletId":"a","hasTaxFreeBalance":true}]}})});
+            assert_eq!(crate::wallets::list::has_legacy_holdings(&a, "a"), expected);
+            assert!(!crate::wallets::list::has_legacy_holdings(&a, "b"));
+        }
+    }
+
+    #[test]
     fn overview_exposes_counts_only_and_has_one_empty_state() {
         use crate::app::{Privacy, Route, tests::quiet_app};
         fn make() -> App {
             let mut a = quiet_app();
             a.route = Route("/connections/w".into());
+            a.prefs.experimental_pro = cfg!(feature = "pro");
             a.locked = false;
             a.prefs.privacy = Privacy::Normal;
             let d = &mut a.wallets.detail;
@@ -712,8 +756,7 @@ mod tests {
                 ..Default::default()
             };
             let layout = col().w(790.);
-            #[cfg(feature = "pro")]
-            let layout = layout.children(draft::queue::panel(a, &tk));
+
             rune_kit::root(layout.child(activity(a, &tk, &c, 790., None)), vec![])
         }
         let mut rt = rune::App::new(rune::AppSpec::new("overview", (800., 680.), make, view))
@@ -723,10 +766,11 @@ mod tests {
         }
         let els = rt.elements();
         let has = |key: &str| els.iter().any(|e| e.key.as_deref() == Some(key));
-        assert!(has("wd-activity-first") && has("wd-manage-keys"));
+        assert_eq!(has("wd-activity-first"), !cfg!(feature = "pro"));
+        assert!(has("wd-manage-keys"));
         assert!(!has("wd-empty-refresh") && !has("wd-empty-import") && !has("wd-all-txs"));
         #[cfg(feature = "pro")]
-        assert!(has("wd-resume"));
+        assert!(has("wd-proposal-0") && !has("wd-resume"));
         for e in els {
             for s in [&e.text, &e.label, &e.help, &e.key].into_iter().flatten() {
                 assert!(!s.contains("Confidential Treasury") && !s.contains("aabbccdd"));

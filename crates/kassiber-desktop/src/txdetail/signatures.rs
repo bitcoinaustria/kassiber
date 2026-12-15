@@ -228,7 +228,114 @@ fn action(tk: &Tk, name: &str, label: &str) -> El {
     )
 }
 
+fn toggle(a: &mut App) {
+    if let Some(o) = &mut a.detail.open
+        && o.proofs.pending.is_none()
+    {
+        o.proofs.expanded = !o.proofs.expanded;
+        if !o.proofs.expanded && !o.proofs.cursors.is_empty() {
+            request(a, false, Some(0));
+        }
+    }
+}
+
+pub(super) fn indicator(a: &App, tk: &Tk, o: &Open) -> Option<El> {
+    use crate::{icons as I, ui::ic};
+    let s = &o.proofs;
+    if !active(a, o) || !s.asked || s.generation != a.book_generation {
+        return None;
+    }
+    let (row_id, txid) = identity(o.record.as_ref()?)?;
+    if s.data["supported"] != true || s.data["row"] != row_id || s.data["txid"] != txid {
+        return None;
+    }
+    let (required, total) = policy_size(&s.data)?;
+    let events = s.data["events"].as_array()?;
+    let best = s
+        .data
+        .get("representative")
+        .filter(|e| !e.is_null())
+        .or_else(|| events.first())
+        .unwrap_or(&Value::Null);
+    if !events.is_empty() && best["txid"] != txid {
+        return None;
+    }
+    let keys = best["names"].as_object().map_or(0, |names| names.len());
+    let (source, icon, ink) = if s.pending.is_some() {
+        ("connections:pro.checking", &I::CLOCK, tk.muted_fg)
+    } else if best["other_signers"] == "witness" {
+        (
+            "connections:proofs.differentWitnesses",
+            &I::CIRCLE_ALERT,
+            tk.warn.text,
+        )
+    } else if best["other_signers"] == "psbt" {
+        (
+            "connections:proofs.differentProposal",
+            &I::CIRCLE_ALERT,
+            tk.warn.text,
+        )
+    } else if events.is_empty() {
+        ("connections:proofs.none", &I::KEY_ROUND, tk.muted_fg)
+    } else {
+        crate::wallets::proof_style(tk, best["source"].as_str()?, keys, required)?
+    };
+    let mut hint = format!(
+        "{} · {}\n{}",
+        t("connections:workspace.signatures"),
+        signing_rule(required, total),
+        t(source)
+    );
+    if keys > 0 && best["other_signers"].is_null() && s.pending.is_none() {
+        hint.push_str(&format!(
+            " · {}\n{}",
+            tc("connections:proofs.keys", keys, &[]),
+            tc(
+                "connections:proofs.count",
+                s.data["checks"]
+                    .as_u64()
+                    .map_or(events.len(), |n| n as usize),
+                &[]
+            )
+        ));
+    }
+    hint.push('\n');
+    hint.push_str(&t(if s.expanded {
+        "connections:proofs.collapse"
+    } else {
+        "connections:proofs.showAll"
+    }));
+    Some(
+        row()
+            .key("txd-checks-expand")
+            .role("button")
+            .focusable(true)
+            .expanded(s.expanded)
+            .center()
+            .size(tk.r(1.7), tk.r(1.7))
+            .radius(tk.r(0.5))
+            .fill(if s.expanded {
+                tk.muted
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(tk.accent)
+            .label(hint.clone())
+            .help(hint)
+            .child(ic(icon, tk.r(1.08), ink))
+            .on_press(toggle),
+    )
+}
+
 pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
+    let s = &o.proofs;
+    if !s.expanded && s.error.is_none() && s.data["representative"]["other_signers"].is_null() {
+        return None;
+    }
+    panel(a, tk, o)
+}
+
+fn panel(a: &App, tk: &Tk, o: &Open) -> Option<El> {
     let s = &o.proofs;
     if !active(a, o) || !s.asked || s.generation != a.book_generation {
         return None;
@@ -286,35 +393,10 @@ pub(super) fn view(a: &App, tk: &Tk, o: &Open) -> Option<El> {
         let checks = s.data["checks"]
             .as_u64()
             .map_or(events.len(), |n| n as usize);
-        let caption = if s.expanded {
-            t("connections:proofs.collapse")
-        } else {
-            tc("connections:proofs.count", checks, &[])
-        };
-        let icon = if s.expanded {
-            &crate::icons::CHEVRON_UP
-        } else {
-            &crate::icons::CHEVRON_DOWN
-        };
         top = top.child(
-            button(
-                tk,
-                "txd-checks-expand",
-                Variant::Ghost,
-                Size::Xs,
-                Some(icon),
-                &caption,
-                true,
-            )
-            .expanded(s.expanded)
-            .on_press(|a: &mut App| {
-                if let Some(o) = &mut a.detail.open {
-                    o.proofs.expanded = !o.proofs.expanded;
-                    if !o.proofs.expanded && !o.proofs.cursors.is_empty() {
-                        request(a, false, Some(0));
-                    }
-                }
-            }),
+            text(tc("connections:proofs.count", checks, &[]))
+                .font(tk.txs(450.))
+                .color(tk.muted_fg),
         );
     }
     card = card.child(top).children(crate::wallets::signer_difference(
@@ -527,10 +609,28 @@ mod tests {
     }
 
     #[test]
+    fn icon_opens_local_history_without_dispatch_and_disappears_when_masked() {
+        let mut a = app();
+        scene(&mut a, false, Example::Both);
+        let calls = a.sent.len();
+        for expanded in [false, true, false] {
+            let o = a.detail.open.as_ref().unwrap();
+            assert!(indicator(&a, &a.tk(), o).is_some());
+            assert_eq!(view(&a, &a.tk(), o).is_some(), expanded);
+            toggle(&mut a);
+        }
+        assert_eq!(a.sent.len(), calls);
+        a.prefs.privacy = Privacy::HideAll;
+        let o = a.detail.open.as_ref().unwrap();
+        assert!(indicator(&a, &a.tk(), o).is_none());
+        assert!(view(&a, &a.tk(), o).is_none());
+    }
+
+    #[test]
     fn a_key_difference_is_shown_once_for_this_payment_only() {
         fn render(a: &App, _: &mut rune::Cx<App>) -> El {
             let o = a.detail.open.as_ref().unwrap();
-            rune_kit::root(view(a, &a.tk(), o).unwrap(), vec![])
+            rune_kit::root(view(a, &a.tk(), o).unwrap_or_else(rune::el), vec![])
         }
         let mut rt = rune::App::new(rune::AppSpec::new("checks", (500., 760.), app, render))
             .headless_runtime((500., 760.), rune::Env::new(true, 1.));
@@ -562,7 +662,7 @@ mod tests {
     fn multiple_witnesses_only_name_a_single_quorum_for_the_explicit_result() {
         fn render(a: &App, _: &mut rune::Cx<App>) -> El {
             let o = a.detail.open.as_ref().unwrap();
-            rune_kit::root(view(a, &a.tk(), o).unwrap(), vec![])
+            rune_kit::root(view(a, &a.tk(), o).unwrap_or_else(rune::el), vec![])
         }
         let mut rt = rune::App::new(rune::AppSpec::new("versions", (500., 760.), app, render))
             .headless_runtime((500., 760.), rune::Env::new(true, 1.));
@@ -661,8 +761,11 @@ mod tests {
         a.pump();
         assert!(!poll(&mut a));
         let o = a.detail.open.as_ref().unwrap();
-        assert!(view(&a, &a.tk(), o).is_some());
+        assert!(indicator(&a, &a.tk(), o).is_some());
+        assert!(view(&a, &a.tk(), o).is_none());
         assert_eq!(o.proofs.data["events"], json!([]));
+        toggle(&mut a);
+        assert!(view(&a, &a.tk(), a.detail.open.as_ref().unwrap()).is_some());
         request(&mut a, true, Some(0));
         request(&mut a, true, Some(0));
         let requests: Vec<_> = a
@@ -769,7 +872,7 @@ mod tests {
             assert!(a.read(KIND).is_none());
             let o = a.detail.open.as_ref().unwrap();
             assert_eq!(
-                view(&a, &a.tk(), o).is_some(),
+                indicator(&a, &a.tk(), o).is_some(),
                 scenario == "ok",
                 "{scenario}"
             );

@@ -227,14 +227,14 @@ pub(in crate::wallets::detail) fn actions(a: &App, tk: &Tk) -> El {
         }
     }
     line.child(
-        button(
+        icon_button(
             tk,
             "wd-collections",
             Variant::Ghost,
-            Size::Sm,
-            Some(&I::TAGS),
-            &t("connections:advanced.collections"),
-            true,
+            tk.r(2.),
+            &I::TAGS,
+            tk.r(1.),
+            t("connections:advanced.collections"),
         )
         .on_press(|a: &mut App| {
             let q = &mut a.wallets.detail.queue;

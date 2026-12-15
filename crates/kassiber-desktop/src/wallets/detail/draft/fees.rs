@@ -204,7 +204,15 @@ pub(super) fn summary(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form) -> El {
         compose::disclosure(
             tk,
             "wd-fee-toggle",
-            &t("connections:draft.networkFee"),
+            &t(if p.bump.as_ref().is_some_and(accelerate::Plan::spend) {
+                if p.absolute {
+                    "connections:bump.childFee"
+                } else {
+                    "connections:bump.packageRate"
+                }
+            } else {
+                "connections:draft.networkFee"
+            }),
             &labels.join(" · "),
             f.fee_open,
         )
@@ -319,7 +327,9 @@ fn rate_control(tk: &Tk, f: &Form) -> El {
 pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
     let p = &f.payment;
     let mut pane = col().key("output:fee").w_full().gap(tk.r(0.8));
-    if let Some(plan) = &p.bump {
+    if let Some(plan) = &p.bump
+        && !plan.spend()
+    {
         let title = if plan.child() {
             if p.absolute {
                 "connections:bump.childFee"
@@ -343,7 +353,7 @@ pub(super) fn editor(a: &App, tk: &Tk, f: &Form) -> El {
         );
     }
     pane = pane.child(rate_control(tk, f));
-    if p.bump.is_none() && !p.max && p.payees.len() == 1 {
+    if p.editable() && !p.max && p.payees.len() == 1 {
         pane = pane.child(compose::deduction(tk, p, p.payees[0].id));
     }
     pane.child(panel(a, tk, f))

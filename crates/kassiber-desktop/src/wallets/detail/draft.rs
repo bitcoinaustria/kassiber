@@ -10,6 +10,7 @@ mod fees;
 mod fiat;
 mod intent;
 mod invoice;
+pub(super) mod mempool;
 mod message;
 pub(super) mod organize;
 mod own;
@@ -20,6 +21,7 @@ mod quote;
 pub(in crate::wallets) use page::{payment_active, payment_page};
 pub(super) mod queue;
 mod receive;
+mod safety;
 mod slider;
 use super::ui;
 pub(super) use super::{sats, write_new};
@@ -133,7 +135,9 @@ pub(super) struct Form {
     scan_recipient: Option<u64>,
     opening: bool,
     privacy: Value,
-    privacy_pending: bool,
+    privacy_pending: Option<Ticket>,
+    privacy_failed: bool,
+    hints_open: bool,
     target: Option<String>,
     device: Option<usb::Device>,
     usb: Option<usb::Job>,
@@ -204,6 +208,9 @@ fn edit(a: &mut App) {
         f.slider = slider::State::default();
         f.review = None;
         f.privacy = Value::Null;
+        f.privacy_pending = None;
+        f.privacy_failed = false;
+        f.hints_open = false;
         f.graph = None;
         f.graph_open = None;
         f.quote = quote::Quote::default();
@@ -301,21 +308,17 @@ fn start_payment(a: &mut App) {
     // A changed inventory must never turn a selection into a different
     // transaction, including silently dropping one of the chosen inputs.
     if !d.selected.is_empty() {
-        let Some(inv) = d.utxos.ready().filter(|v| available(v)) else {
-            return;
-        };
-        if d.selected.len() > MAX_INPUTS
-            || d.selected.iter().any(|(op, value)| {
-                if d.queue.blocked(op) {
-                    return true;
-                }
-                let off_page = inv["summary"]["truncated"] == true
-                    && inv["utxos"].as_array().is_some_and(|coins| {
-                        coins.iter().all(|coin| coin["outpoint"] != op.as_str())
-                    });
-                !off_page && !spendable(inv).any(|(point, amount)| point == op && amount == *value)
-            })
+        if !d.utxos.ready().is_some_and(available)
+            || d.selected.len() > MAX_INPUTS
+            || d.selected.keys().any(|op| d.queue.blocked(op))
         {
+            return;
+        }
+        if mempool::selected(d) {
+            mempool::start(a);
+            return;
+        }
+        if !mempool::confirmed_selection(d) {
             return;
         }
     }
@@ -349,6 +352,7 @@ pub(super) fn send(tk: &Tk, inventory: &Value, key: &str, has_selection: bool) -
 
 pub(super) fn has_panel(f: &Form) -> bool {
     (f.peer.is_some()
+        || f.receive.zoomed
         || f.receive.checking
         || f.leaving.is_some()
         || f.message.is_some()
@@ -383,6 +387,7 @@ pub(super) fn back(a: &mut App) {
                 return;
             }
             f.message = None;
+            f.receive.zoomed = false;
             let Some(r) = &f.review else {
                 return;
             };
@@ -625,6 +630,9 @@ fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
                 return;
             }
             Action::Privacy => {
+                if f.privacy_pending.is_some() || !f.privacy.is_null() || f.step() != 1 {
+                    return;
+                }
                 kind = "ui.wallets.signatures";
                 more["document"] = json!("privacy");
                 args = more;
@@ -706,11 +714,15 @@ fn request_with_fee(a: &mut App, action: Action, confirmed_fee: Option<u64>) {
     }
     let ticket = a.send_ticket(kind, args, TAG);
     if let Some(f) = &mut a.wallets.detail.draft {
+        if matches!(action, Action::Privacy) {
+            f.privacy_pending = Some(ticket);
+            f.privacy_failed = false;
+            return;
+        }
         f.pending = Some(ticket);
         f.pending_large_fee = pending_large_fee;
         f.quote = quote::Quote::default();
         match action {
-            Action::Privacy => f.privacy_pending = true,
             Action::Sign(d) => f.device = Some(d),
             Action::Save(p) => f.destination = Some(p),
             Action::Broadcast => f.sending = true,
@@ -757,6 +769,9 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     }
     if f.peer.is_some() {
         return peer::poll(a, tx);
+    }
+    if safety::ready(f) && !a.demo.preview && a.demo.active.is_none() {
+        return safety::start(a);
     }
     if let Some(value) = f.copy_pending.take() {
         // The daemon answered in a context without a Rune Tx. Only complete
@@ -967,7 +982,8 @@ fn save(a: &mut App, tx: &mut Tx, format: Format) {
 }
 
 pub(super) fn on_reply(a: &mut App, r: &Reply) {
-    if peer::reply(a, r)
+    if safety::reply(a, r)
+        || peer::reply(a, r)
         || own::reply(a, r)
         || queue::on_reply(a, r)
         || fees::on_reply(a, r)
@@ -1022,18 +1038,6 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         .review
         .as_ref()
         .is_none_or(|v| v["review_id"] == r.data["review_id"]);
-    if std::mem::take(&mut f.privacy_pending) {
-        if r.error.is_none()
-            && matches_review
-            && r.data["wallet"] == a.wallets.detail.wallet
-            && r.data["privacy"]["links"].is_u64()
-        {
-            f.privacy = r.data["privacy"].clone();
-        } else {
-            f.error = Some(t("connections:advanced.privacyFailed"));
-        }
-        return;
-    }
     if matches!(path, Some(Destination::File(_, Format::Pdf)))
         && (r.error.is_some() || !matches_review || !r.data["pdf"].is_string())
     {
@@ -1238,6 +1242,18 @@ pub(super) fn scene_address(a: &mut App, step: u8) {
     });
 }
 
+pub(super) fn scene_safety(a: &mut App) {
+    if let Some(f) = &mut a.wallets.detail.draft {
+        f.privacy = json!({"seen":[0],"links":1,"complete":true,"reuse":1,"unknown":0});
+        f.hints_open = true;
+    }
+}
+
+pub(super) fn scene_zoom(a: &mut App) {
+    scene_receive(a, false, false);
+    receive::toggle_zoom(a);
+}
+
 pub(super) fn scene_receive(a: &mut App, checking: bool, compared: bool) {
     let address = bitcoin::Address::p2wsh(
         &bitcoin::ScriptBuf::from_bytes(vec![0x6a]),
@@ -1323,7 +1339,7 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
     f.signing = kind == "rbf-sign";
     let id = "d91fdac984c24e0b93cb5a22568ba6ef69415721cc33168720296fa392dd5272";
     f.fee_open = kind == "fees";
-    if kind == "batch" {
+    if matches!(kind, "batch" | "batch-review") {
         batch::scene(f, false);
         let rows = f
             .payment
@@ -1336,8 +1352,10 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
             .collect::<Vec<_>>();
         let sum = f.payment.subtotal().unwrap();
         let fee = 12_630_u64;
-        r.as_object_mut().unwrap().remove("review_id");
-        r["fee_preview"] = json!(true);
+        if kind == "batch" {
+            r.as_object_mut().unwrap().remove("review_id");
+            r["fee_preview"] = json!(true);
+        }
         r["fee_sat"] = json!(fee);
         r["sat_vb"] = json!(3);
         r["max_vbytes"] = json!(4210);
@@ -1348,7 +1366,7 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
         r["wallet_outputs"] = Value::Array((0..=128).map(|i| json!(i == 128)).collect());
         f.payment.rate = TextEdit::new("3");
     } else if kind != "fees" {
-        let child = kind == "cpfp";
+        let child = matches!(kind, "cpfp" | "spend");
         let (size, combined) = if child {
             (150_u64, 426_u64)
         } else {
@@ -1372,6 +1390,11 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
             r["amount_sat"] = json!(29447 - extra);
             r["wallet_outputs"] = json!([true]);
             r["send_max"] = json!(true);
+            if kind == "spend" {
+                r["fee_bump"]["method"] = json!("spend");
+                r["recipient"] = json!("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+                r["wallet_outputs"] = json!([false]);
+            }
             r["input_sat"] = json!(29447);
             r["input_values_sat"] = json!([29447]);
             r["outpoints"] = json!([point]);
@@ -1387,7 +1410,7 @@ pub(super) fn scene_fees(a: &mut App, kind: &str) {
     }
     f.graph = crate::txdetail::graph::Proposal::from_review(&r);
     f.review = Some(r);
-    if !f.signing {
+    if !f.signing && kind != "batch-review" {
         quote::scene(f, &d.wallet);
     }
 }
@@ -1638,6 +1661,57 @@ mod tests {
         assert_ne!(serial, f.serial);
         assert!(f.step() == 0 && f.slider.idle() && !f.signing);
         assert!(f.selected.contains_key("test:0"));
+    }
+
+    #[test]
+    fn privacy_read_is_one_shot_private_and_can_never_consume_a_new_review() {
+        for case in ["match", "edit", "stale", "hide"] {
+            let mut a = quiet_app();
+            a.prefs.experimental_pro = true;
+            a.prefs.privacy = Privacy::Normal;
+            let id = start(&mut a);
+            answer(
+                &mut a,
+                &id,
+                KIND,
+                json!({"outpoints":["test:0"],"input_values_sat":[200000],"review_id":"first"}),
+            );
+            a.pump();
+            assert!(safety::ready(a.wallets.detail.draft.as_ref().unwrap()));
+            assert!(safety::start(&mut a));
+            let f = a.wallets.detail.draft.as_ref().unwrap();
+            assert!(f.pending.is_none() && f.privacy_pending.is_some() && !safety::ready(f));
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == TAG)
+                .unwrap()
+                .0
+                .clone();
+            crate::app::tests::drop_answers(&mut a);
+            if case == "edit" {
+                edit(&mut a);
+            }
+            if case == "hide" {
+                a.prefs.privacy = Privacy::HideAll;
+            }
+            answer(
+                &mut a,
+                &id,
+                "ui.wallets.signatures",
+                json!({"wallet":"w","review_id":if case=="stale"{"other"}else{"first"},"privacy":{"seen":[0],"links":1,"reuse":0,"unknown":0,"complete":true}}),
+            );
+            a.pump();
+            assert!(!a.reads.contains_key("ui.wallets.signatures"));
+            if case == "hide" {
+                assert!(a.wallets.detail.draft.is_none());
+                continue;
+            }
+            let f = a.wallets.detail.draft.as_ref().unwrap();
+            assert_eq!(f.privacy.is_null(), case != "match");
+            assert_eq!(f.privacy_failed, case == "stale");
+            assert!(!safety::ready(f));
+        }
     }
 
     #[test]

@@ -311,6 +311,19 @@ fn tax_free(app: &App) -> Option<&Value> {
         .filter(|v| v.is_object())
 }
 
+/// The snapshot identifies wallets but only quantifies the whole book.
+pub(super) fn has_legacy_holdings(app: &App, id: &str) -> bool {
+    !app.locked
+        && !app.prefs.hide_sensitive()
+        && tax_free(app).is_some_and(|v| {
+            v["status"] == "current"
+                && v["wallets"].as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| r["walletId"] == id && r["hasTaxFreeBalance"] == true)
+                })
+        })
+}
+
 /// Wallet ids with a tax-free balance, when the tax-free column shows (`taxFreeBalanceIsCurrent`).
 fn tax_free_ids(app: &App) -> Option<Vec<String>> {
     let tfb = tax_free(app)?;

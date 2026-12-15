@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{Ticket, ToastTone},
-    ui::button::{Size, Variant, button},
+    ui::button::Variant,
 };
 use std::fmt::Write as _;
 
@@ -66,6 +66,24 @@ fn load(a: &mut App, branch: u32, start: u32) {
     };
 }
 
+fn more(a: &mut App) {
+    let d = &a.wallets.detail;
+    let s = &d.addresses;
+    if !active(a) || s.pending.is_some() || s.error.is_some() {
+        return;
+    }
+    let Some(rows) = s.page.as_ref().and_then(|v| v["rows"].as_array()) else {
+        return;
+    };
+    let index = s.start + rows.len() as u32;
+    if index >= LIMIT {
+        return;
+    }
+    let args = json!({"wallet":d.wallet,"action":"addresses","address_page":{"branch":s.branch,"index":index,"count":SIZE}});
+    let ticket = a.send_ticket(INSPECTION, args, TAG);
+    a.wallets.detail.addresses.pending = Some(ticket);
+}
+
 fn jump(a: &mut App) {
     let s = &mut a.wallets.detail.addresses;
     let input = s.input.text.trim();
@@ -118,14 +136,29 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     let d = &mut a.wallets.detail;
     let s = &mut d.addresses;
     s.pending = None;
-    if r.error.is_none() && valid_page(&r.data, &d.wallet, s.branch, s.start) {
-        s.page = Some(r.data.clone());
-    } else {
+    let index = s.start
+        + s.page
+            .as_ref()
+            .and_then(|v| v["rows"].as_array())
+            .map_or(0, |v| v.len() as u32);
+    if r.error.is_some() || index >= LIMIT || !valid_page(&r.data, &d.wallet, s.branch, index) {
         s.error = Some(t("connections:explorer.unavailable"));
+        return;
+    }
+    if let Some(page) = &mut s.page {
+        if page["tip"] != r.data["tip"] || page["network"] != r.data["network"] {
+            s.error = Some(t("connections:explorer.changed"));
+            return;
+        }
+        if let (Some(rows), Some(next)) = (page["rows"].as_array_mut(), r.data["rows"].as_array()) {
+            rows.extend_from_slice(next);
+        }
+    } else {
+        s.page = Some(r.data.clone());
     }
 }
 
-fn csv(v: &Value) -> Option<String> {
+fn csv(v: &Value, count: usize) -> Option<String> {
     let network = v["network"].as_str()?;
     let branch = v["branch"].as_u64()?;
     let name = match branch {
@@ -136,7 +169,7 @@ fn csv(v: &Value) -> Option<String> {
     let mut data = String::from(
         "network,branch,branch_index,index,address,observed_outputs,unspent_outputs,balance_sat\r\n",
     );
-    for r in v["rows"].as_array()? {
+    for r in v["rows"].as_array()?.get(..count)? {
         let addr = r["address"].as_str()?;
         if !addr.bytes().all(|c| c.is_ascii_alphanumeric())
             || !network.bytes().all(|c| c.is_ascii_alphanumeric())
@@ -164,6 +197,9 @@ fn save(a: &mut App, tx: &mut Tx) {
     let s = &d.addresses;
     let Some(page) = s.page.as_ref() else { return };
     let token = (a.book_generation, d.wallet.clone(), s.serial);
+    let Some(count) = page["rows"].as_array().map(Vec::len) else {
+        return;
+    };
     let branch = if s.branch == 0 { "receive" } else { "change" };
     let end = page["rows"]
         .as_array()
@@ -185,14 +221,14 @@ fn save(a: &mut App, tx: &mut Tx) {
             {
                 return;
             }
-            let Some(page) = &d.addresses.page else {
-                return;
-            };
             let saved = match result {
                 Ok(None) => return,
-                Ok(Some(path)) => {
-                    csv(page).is_some_and(|data| super::write_new(&path, data.as_bytes()).is_ok())
-                }
+                Ok(Some(path)) => d
+                    .addresses
+                    .page
+                    .as_ref()
+                    .and_then(|v| csv(v, count))
+                    .is_some_and(|data| super::write_new(&path, data.as_bytes()).is_ok()),
                 Err(_) => false,
             };
             if saved {
@@ -242,7 +278,10 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                 .on_press(move |a: &mut App| load(a, branch, 0)),
         );
     }
-    let mut tools = ui::strip(tk)
+    let mut tools = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
         .flex_wrap()
         .child(crate::ui::segmented(tk, tabs))
         .child(rune::el().grow(1.))
@@ -251,7 +290,7 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
                 .font(tk.txs(500.))
                 .color(tk.muted_fg),
         )
-        .child(row().w(tk.r(7.)).child(ui::input_submit(
+        .child(row().w(tk.r(6.5)).child(ui::input_submit(
             tk,
             "wa-index",
             &s.input,
@@ -262,32 +301,32 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
             jump,
         )))
         .child(
-            button(
+            crate::ui::button::icon_button(
                 tk,
                 "wa-jump",
                 Variant::Outline,
-                Size::Sm,
-                Some(&I::ARROW_RIGHT),
-                &t("connections:explorer.jump"),
-                true,
+                tk.r(2.1),
+                &I::ARROW_RIGHT,
+                tk.r(1.),
+                t("connections:explorer.jump"),
             )
             .on_press(jump),
         );
     if s.page.is_some() {
         tools = tools.child(
-            button(
+            crate::ui::button::icon_button(
                 tk,
                 "wa-csv",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::FILE_DOWN),
-                &t("connections:explorer.export"),
-                true,
+                Variant::Ghost,
+                tk.r(2.1),
+                &I::FILE_DOWN,
+                tk.r(1.1),
+                t("connections:explorer.export"),
             )
             .on_press(save),
         );
     }
-    let mut card = ui::card(tk).child(tools);
+    let mut card = col().w_full().gap(tk.r(0.85)).child(tools);
     if let Some(e) = &s.error {
         card = card.child(ui::strip(tk).child(crate::ui::error_line(tk, e)));
     }
@@ -305,13 +344,42 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     let branch = s.branch;
     let end = start + rows.len() as u32;
     let serial = s.serial;
-    let mut nav = ui::strip(tk)
+    let funded = rows
+        .iter()
+        .filter(|r| r["balance_sat"].as_u64().unwrap_or_default() > 0)
+        .count();
+    let seen = rows.iter().filter(|r| r["outputs"] != 0).count();
+    let nav = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.8))
         .flex_wrap()
         .child(
-            text(format!("{} / {}–{}", branch, start, end - 1))
-                .font(tk.tsm(600.).mono())
-                .color(tk.fg),
+            text(format!("#{start}–{}", end - 1))
+                .font(tk.txs(500.).mono())
+                .color(tk.muted_fg),
         )
+        .child(
+            text(tr(
+                "connections:explorer.observed",
+                &[("n", &seen.to_string())],
+            ))
+            .font(tk.txs(450.))
+            .color(tk.muted_fg),
+        )
+        .child(
+            text(tr(
+                "connections:explorer.funded",
+                &[("n", &funded.to_string())],
+            ))
+            .font(tk.txs(500.))
+            .color(if funded > 0 {
+                tk.good.text
+            } else {
+                tk.muted_fg
+            }),
+        )
+        .child(rune::el().grow(1.))
         .child(
             text(tr(
                 "connections:explorer.tip",
@@ -319,140 +387,172 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
             ))
             .font(tk.txs(400.))
             .color(tk.muted_fg),
-        )
-        .child(rune::el().grow(1.));
-    for (label, key, to) in [
-        (
-            "common:actions.back",
-            "wa-prev",
-            (start > 0).then(|| start.saturating_sub(SIZE)),
-        ),
-        (
-            "common:actions.next",
-            "wa-next",
-            (end < LIMIT).then_some(end),
-        ),
-    ] {
-        let mut b = button(
-            tk,
-            key,
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            &t(label),
-            to.is_some(),
         );
-        if let Some(index) = to {
-            b = b.on_press(move |a: &mut App| load(a, branch, index));
-        }
-        nav = nav.child(b);
-    }
     let wide = width >= tk.r(47.);
     let caption = |s: &str| text(t(s)).font(tk.txs(500.)).color(tk.muted_fg);
     let mut head = ui::strip(tk)
-        .child(caption("connections:explorer.index").w(tk.r(5.5)))
+        .py(tk.r(0.8))
+        .child(caption("connections:explorer.index").w(tk.r(3.75)))
         .child(caption("connections:explorer.address").grow(1.));
     if wide {
         head = head
-            .child(caption("connections:explorer.activity").w(tk.r(9.)))
-            .child(caption("connections:explorer.balance").w(tk.r(9.5)));
+            .child(caption("connections:explorer.activity").w(tk.r(8.)))
+            .child(
+                row()
+                    .w(tk.r(9.))
+                    .justify_end()
+                    .child(caption("connections:explorer.balance")),
+            )
+            .child(rune::el().w(tk.r(1.75)));
     }
-    let mut list = col()
+    let theme = tk.clone();
+    let count = rows.len();
+    let list = col()
         .key(format!("wa-list-{serial}"))
         .w_full()
-        .max_h(tk.r(28.))
+        .h((crate::shell::window_h(a) - tk.r(22.)).clamp(tk.r(14.), tk.r(44.)))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
-        });
-    for (i, r) in rows.iter().enumerate() {
-        let index = r["index"].to_string();
-        let addr = r["address"].as_str().unwrap_or_default();
-        let sat = r["balance_sat"].as_u64().unwrap_or_default();
-        let status = if r["outputs"] == 0 {
-            t("connections:explorer.unseen")
-        } else if r["coins"] == 0 {
-            t("connections:explorer.spent")
-        } else {
-            format!("{} UTXO", r["coins"])
-        };
-        let amount = if r["outputs"] == 0 {
-            "—".to_string()
-        } else {
-            super::sats(sat)
-        };
-        let line = ui::strip(tk).key(format!("wa-row-{index}"));
-        #[cfg(feature = "pro")]
-        let line = if a.prefs.experimental_pro {
-            line.role("button")
-                .focusable(true)
-                .label(format!(
-                    "{branch} / {index} · {} · {status} · {amount}",
-                    crate::ui::address::grouped(addr)
-                ))
-                .hover(tk.accent)
-        } else {
-            line
-        };
-        let mut line = line.child(
-            text(index)
-                .font(tk.txs(500.).mono())
-                .color(tk.muted_fg)
-                .w(tk.r(5.5)),
-        );
-        let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27)).child(
-            crate::ui::address::text(addr)
-                .font(tk.txs(500.).mono())
-                .color(tk.fg)
-                .wrap()
-                .w_full(),
-        );
-        if !wide {
-            middle = middle.child(
-                text(format!("{status} · {amount}"))
-                    .font(tk.txs(400.))
-                    .color(tk.muted_fg),
-            );
-        }
-        line = line.child(middle);
-        if wide {
-            line = line
-                .child(
-                    text(status)
-                        .font(tk.txs(500.))
-                        .color(if sat > 0 { tk.good.text } else { tk.muted_fg })
-                        .w(tk.r(9.)),
+        })
+        .child(
+            col()
+                .key("wa-addresses")
+                .w_full()
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    tk.r(3.2),
+                    move |_: &App, i| std::borrow::Cow::Owned(format!("wa-{serial}-{i}")),
+                    move |a: &App, i| {
+                        let Some(r) = a
+                            .wallets
+                            .detail
+                            .addresses
+                            .page
+                            .as_ref()
+                            .and_then(|v| v["rows"].get(i))
+                        else {
+                            return rune::el();
+                        };
+                        address_row(a, &theme, wide, branch, serial, i, r)
+                    },
                 )
-                .child(
-                    text(amount)
-                        .font(tk.txs(500.).mono())
-                        .color(tk.fg)
-                        .w(tk.r(7.75)),
-                );
-        }
-        if !a.prefs.experimental_pro {
-            let key = format!("wa-copy-{i}");
-            list = list.child(line.child(ui::copy_button(
-                tk,
-                &key,
-                addr,
-                None,
-                true,
-                a.wallets.detail.is_copied(&key, a.clock),
-            )));
-            continue;
-        }
-        #[cfg(feature = "pro")]
-        {
-            list = list.child(
-                line.child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                    .on_press(move |a: &mut App| inspect(a, serial, i)),
-            );
-        }
+                .virtual_rows_version((serial, count, wide))
+                .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
+                    if range.end + 5 < count
+                        || a.wallets.detail.addresses.serial != serial
+                        || end >= LIMIT
+                        || a.wallets.detail.addresses.pending.is_some()
+                    {
+                        return false;
+                    }
+                    more(a);
+                    a.wallets.detail.addresses.pending.is_some()
+                }),
+        );
+    card.child(ui::card(tk).child(head).child(list))
+        .child(nav)
+        .child(ui::helper(tk, &t("connections:explorer.privacy")))
+}
+
+fn address_row(a: &App, tk: &Tk, wide: bool, branch: u32, serial: u64, i: usize, r: &Value) -> El {
+    let index = r["index"].to_string();
+    let addr = r["address"].as_str().unwrap_or_default();
+    let sat = r["balance_sat"].as_u64().unwrap_or_default();
+    let status = if r["outputs"] == 0 {
+        t("connections:explorer.unseen")
+    } else if r["coins"] == 0 {
+        t("connections:explorer.spent")
+    } else {
+        format!("{} UTXO", r["coins"])
+    };
+    let amount = if r["outputs"] == 0 {
+        "—".to_string()
+    } else {
+        super::sats(sat)
+    };
+    let line = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.75))
+        .px(tk.r(1.))
+        .py(tk.r(0.85))
+        .key(format!("wa-row-{index}"))
+        .border_sides([0., 0., 1., 0.], tk.border.alpha(tk.border.a * 0.55));
+    #[cfg(feature = "pro")]
+    let line = if a.prefs.experimental_pro {
+        line.role("button")
+            .focusable(true)
+            .label(format!(
+                "{branch} / {index} · {} · {status} · {amount}",
+                crate::ui::address::grouped(addr)
+            ))
+            .hover(tk.accent)
+    } else {
+        line
+    };
+    let mut line = line.child(
+        text(format!("#{index}"))
+            .font(tk.txs(500.).mono())
+            .color(tk.muted_fg)
+            .w(tk.r(3.75)),
+    );
+    let mut middle = col().grow(1.).w(0.).min_w(0.).gap(tk.r(0.27)).child(
+        crate::ui::address::text(addr)
+            .font(rune::TextStyle::new(tk.r(0.81), 450.).mono().lh(tk.r(1.2)))
+            .color(if r["outputs"] == 0 {
+                tk.muted_fg
+            } else {
+                tk.fg
+            })
+            .wrap()
+            .w_full(),
+    );
+    if !wide {
+        middle = middle.child(
+            text(format!("{status} · {amount}"))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg),
+        );
     }
-    card.child(nav)
-        .child(head)
-        .child(list)
-        .child(ui::strip(tk).child(ui::helper(tk, &t("connections:explorer.privacy"))))
+    line = line.child(middle);
+    if wide {
+        line = line
+            .child(
+                text(status)
+                    .font(tk.txs(500.))
+                    .color(if sat > 0 { tk.good.text } else { tk.muted_fg })
+                    .w(tk.r(8.)),
+            )
+            .child(row().w(tk.r(9.)).justify_end().child(
+                text(amount).font(tk.tsm(550.).mono()).color(if sat > 0 {
+                    tk.fg
+                } else {
+                    tk.muted_fg
+                }),
+            ));
+    }
+    #[cfg(feature = "pro")]
+    if a.prefs.experimental_pro {
+        return line
+            .child(row().w(tk.r(1.75)).center().child(crate::ui::ic(
+                &I::CHEVRON_RIGHT,
+                tk.r(0.85),
+                tk.muted_fg,
+            )))
+            .on_press(move |a: &mut App| inspect(a, serial, i));
+    }
+    #[cfg(not(feature = "pro"))]
+    let _ = (branch, serial);
+    let key = format!("wa-copy-{i}");
+    line.child(ui::copy_button(
+        tk,
+        &key,
+        addr,
+        None,
+        true,
+        a.wallets.detail.is_copied(&key, a.clock),
+    ))
 }
 
 pub(super) fn scene(a: &mut App, branch: u32) {
@@ -514,6 +614,43 @@ mod tests {
     }
 
     #[test]
+    fn scroll_extends_only_the_same_branch_and_tip_and_keeps_csv_scope() {
+        use crate::app::{
+            Privacy, Route,
+            tests::{answer, inject_ticket},
+        };
+        for changed in [false, true] {
+            let mut a = quiet_app();
+            a.route = Route("/connections/w".into());
+            a.prefs.privacy = Privacy::Normal;
+            a.wallets.detail.wallet = "w".into();
+            a.wallets.detail.generation = a.book_generation;
+            scene(&mut a, 0);
+            let mut data = a.wallets.detail.addresses.page.clone().unwrap();
+            let original = csv(&data, 50).unwrap();
+            data["start"] = json!(50);
+            for (n, item) in data["rows"].as_array_mut().unwrap().iter_mut().enumerate() {
+                item["index"] = json!(50 + n);
+            }
+            if changed {
+                data["tip"] = json!(937113);
+            }
+            let (id, ticket) = inject_ticket(&mut a, INSPECTION, TAG);
+            a.wallets.detail.addresses.pending = Some(ticket);
+            answer(&mut a, &id, INSPECTION, data);
+            a.pump();
+            let state = &a.wallets.detail.addresses;
+            let page = state.page.as_ref().unwrap();
+            assert_eq!(state.error.is_some(), changed);
+            assert_eq!(
+                page["rows"].as_array().unwrap().len(),
+                if changed { 50 } else { 100 }
+            );
+            assert_eq!(csv(page, 50).unwrap(), original);
+        }
+    }
+
+    #[test]
     fn csv_uses_only_the_requested_branch_and_integer_sats() {
         let mut a = quiet_app();
         a.wallets.detail.wallet = "w".into();
@@ -523,7 +660,7 @@ mod tests {
         assert!(!valid_page(&page, "w", 0, 0));
         assert!(!valid_page(&page, "w", 1, 50));
         assert!(!valid_page(&page, "other", 1, 0));
-        let data = csv(&page).unwrap();
+        let data = csv(&page, SIZE as usize).unwrap();
         assert_eq!(data.lines().count(), 51);
         assert!(data.lines().nth(2).unwrap().ends_with(",1,1,365000"));
         assert!(
@@ -538,6 +675,6 @@ mod tests {
         assert!(valid_page(&page, "w", 1, LIMIT - 1));
         page["rows"][0]["address"] = json!("=malicious");
         assert!(!valid_page(&page, "w", 1, LIMIT - 1));
-        assert!(csv(&page).is_none());
+        assert!(csv(&page, 1).is_none());
     }
 }

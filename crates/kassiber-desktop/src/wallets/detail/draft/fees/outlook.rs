@@ -248,7 +248,14 @@ fn projection(tk: &Tk, pool: &Pool, selected: Option<u64>, width: f32) -> El {
     let mut strip = row().key("wd-mempool-blocks").w_full().gap(tk.r(0.36));
     let blocks = pool.blocks();
     let w = (width / VISIBLE as f32 - tk.r(0.65)).clamp(tk.r(1.9), tk.r(5.15));
+    // Mark only the first matching histogram band, not a confirmation target.
+    let matched = selected.and_then(|rate| {
+        blocks
+            .iter()
+            .position(|b| b.iter().any(|band| band.floor <= rate.saturating_mul(10)))
+    });
     for (i, bands) in blocks.iter().enumerate() {
+        let highlighted = matched == Some(i);
         let filled = bands.iter().map(|b| b.volume).sum::<u64>();
         let min = bands.last().map_or(0, |b| b.floor);
         let body = block(tk, bands, selected, w);
@@ -276,11 +283,24 @@ fn projection(tk: &Tk, pool: &Pool, selected: Option<u64>, width: f32) -> El {
             .role("img")
             .label(label.clone())
             .help(label)
+            .child(
+                row()
+                    .center()
+                    .gap(tk.r(0.18))
+                    .children(highlighted.then(|| ic(&I::ARROW_DOWN, tk.r(0.9), tk.good.text)))
+                    .child(text(format!("+{}", i + 1)).font(tk.txs(600.).mono()).color(
+                        if highlighted {
+                            tk.good.text
+                        } else {
+                            tk.muted_fg
+                        },
+                    )),
+            )
             .child(body)
             .child(
                 text(floor)
-                    .font(tk.txs(520.).mono())
-                    .color(tk.muted_fg)
+                    .font(tk.txs(570.).mono())
+                    .color(if highlighted { tk.good.text } else { tk.fg })
                     .truncate()
                     .shrink(),
             );

@@ -290,6 +290,8 @@ pub struct State {
     draft: Option<draft::Form>,
     signers: Option<signers::History>,
     policy: signers::Policy,
+    #[cfg(feature = "pro")]
+    reminder_policy: Option<String>,
     taproot: bool,
     proofs: proofs::State,
     #[cfg(feature = "pro")]
@@ -814,7 +816,7 @@ pub(super) fn focus_proposal(a: &mut App, wallet: &str, revision: &str) -> bool 
     {
         return false;
     }
-    overview::select(a, Tab::Overview);
+    overview::select(a, Tab::Transactions);
     draft::queue::focus(a, revision);
     true
 }
@@ -1028,6 +1030,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
+            #[cfg(feature = "pro")]
+            if d.queue.collapse() {
+                return true;
+            }
             return false;
         }
         return true;
@@ -1064,13 +1070,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     if workspace && let Some(query) = &app.wallets.detail.switching {
         overview::switcher(app, tk, layer, query);
     }
-    #[cfg(feature = "pro")]
-    if home
-        && overview::eligible(app, c)
-        && let Some(panel) = draft::queue::panel(app, tk)
-    {
-        page = page.child(panel);
-    }
     // Status: how far the source reaches and the one action that fixes it, then each item that
     // needs attention (no backend, the sync error, a balance check, review and prices) as one
     // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
@@ -1104,9 +1103,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     );
     rows.extend(notes.attention_rows);
     // On the overview the quiet pending count sits beside recent transactions.
-    if (!workspace || (app.wallets.detail.tab == Tab::Transactions && !signers::inline(app)))
-        && let Some(label) = notes.pending.take()
-    {
+    if !workspace && let Some(label) = notes.pending.take() {
         rows.push(notices::pending_row(tk, label));
     }
     let quiet = quiet && rows.len() == usize::from(header.is_some());
@@ -1671,6 +1668,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         draft::scene_receive(a, false, false);
     }),
     #[cfg(feature = "pro")]
+    ("wallets-pro-receive-zoom", |a| {
+        scene_payment(a, 0);
+        draft::scene_zoom(a);
+    }),
+    #[cfg(feature = "pro")]
     ("wallets-pro-verify", |a| {
         scene_payment(a, 0);
         draft::scene_receive(a, true, false);
@@ -1715,6 +1717,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_policy(a);
         signers::scene_manage(a, false);
     }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-signer-test", |a| {
+        scene_policy(a);
+        signers::health::scene(a);
+    }),
     ("wallets-workspace-history", |a| {
         scene_policy(a);
         signers::scene(a);
@@ -1737,9 +1744,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         let d = &mut a.wallets.detail;
         if let Some(mut item) = d.draft.take().and_then(draft::scene_review) {
             item["revision"] = json!("demo");
-            item["others"] = json!([{"revision":"demo-two","signed_count":0,"required":2,"amount_sat":170000,"recipient":"tb1qru0378clru0378clru0378clru0378clnfp0rf"}]);
+            item["others"] = json!([{"revision":"demo-two","signed_count":0,"required":2,"amount_sat":170000,"recipient_count":4}]);
             d.queue.set_saved(&item);
         }
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-conflict", |a| {
+        scene_policy(a);
+        a.wallets.detail.queue.set_saved(&json!({"revision":"synthetic","required":2,"signed_count":1,"amount_sat":125000,"recipient":"tb1qru0378clru0378clru0378clru0378clnfp0rf","proposal_txid":"ab".repeat(32),"conflict":true,"conflict_txids":["cd".repeat(32)]}));
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-chart", |a| {
@@ -1909,6 +1921,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         draft::scene_fees(a, "rbf");
     }),
     #[cfg(feature = "pro")]
+    ("wallets-pro-spend", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "spend");
+    }),
+    #[cfg(feature = "pro")]
     ("wallets-pro-cpfp", |a| {
         scene_payment(a, 1);
         draft::scene_fees(a, "cpfp");
@@ -1917,6 +1934,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-pro-rbf-sign", |a| {
         scene_payment(a, 1);
         draft::scene_fees(a, "rbf-sign");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-batch-review", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "batch-review");
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-large-fee", |a| {
@@ -1928,6 +1950,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.experimental_sharing = true;
         scene_payment(a, 1);
         draft::scene_pair(a, true);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-safety", |a| {
+        scene_payment(a, 1);
+        draft::scene_safety(a);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-review", |a| {

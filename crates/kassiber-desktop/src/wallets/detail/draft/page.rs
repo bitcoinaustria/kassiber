@@ -68,7 +68,7 @@ pub(in crate::wallets) fn payment_page(
         ["wd-compose", "wd-review", "wd-sign", "wd-broadcast"][step]
     };
     let mut layout = Layout::transaction(a, cx, tk);
-    if key == "wd-compose" && f.payment.bump.is_none() {
+    if key == "wd-compose" && f.payment.editable() {
         layout = layout.composer(tk);
     }
     let mut preview = None;
@@ -83,7 +83,7 @@ pub(in crate::wallets) fn payment_page(
         let side = peer::view(a, tk, panel);
         content = content.child(if let Some(review) = &f.review {
             let summary = diagram::receipt(a, cx, tk, review, f.graph.as_ref(), f);
-            let receipt = diagram::details(a, tk, review, f, summary);
+            let receipt = diagram::details(a, tk, review, f, summary, None);
             if layout.split {
                 layout.columns(tk, receipt, side)
             } else {
@@ -173,23 +173,23 @@ pub(in crate::wallets) fn payment_page(
         }
     } else if let Some(review) = &f.review {
         let summary = diagram::receipt(a, cx, tk, review, f.graph.as_ref(), f);
-        let receipt = diagram::details(a, tk, review, f, summary);
+        let mut recipients = None;
+        let receipt = diagram::details(
+            a,
+            tk,
+            review,
+            f,
+            summary,
+            (step == 1 && layout.split && !pending && !has_panel(f)).then_some(&mut recipients),
+        );
         let side = if pending {
             progress(tk, f)
         } else {
             controls(a, tk, layout, f, review, &mut actions)
         };
         let transient = step == 2 || has_panel(f) || pending;
-        let side = if step == 3 && !transient {
-            col()
-                .w_full()
-                .gap(tk.r(0.95))
-                .child(
-                    ui::card(tk)
-                        .padding(tk.r(1.1))
-                        .child(diagram::approvals(tk, review, false)),
-                )
-                .child(side)
+        let side = if let Some(list) = recipients {
+            col().w_full().gap(tk.r(1.)).child(list).child(side)
         } else {
             side
         };
@@ -219,6 +219,7 @@ pub(in crate::wallets) fn payment_page(
                 t("connections:draft.batch")
             } else if step == 0
                 && let Some(b) = &f.payment.bump
+                && !b.spend()
             {
                 t(if b.source["method"] == "cancel" {
                     "connections:advanced.cancel"
@@ -295,7 +296,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
                     "connections:walletTask.discard"
                 }),
             ))
-            .child(diagram::approvals(tk, r, false));
+            .child(diagram::approvals(tk, r, false, f.signing));
     }
     if let Some(scan) = &f.scan {
         actions.push(return_button(tk, "scan-back"));
@@ -364,7 +365,7 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             actions.push(queue_button(tk));
         }
         let primary = if r["taproot"] == true {
-            side.child(diagram::approvals(tk, r, false))
+            side.child(diagram::approvals(tk, r, false, f.signing))
                 .child(ui::helper(tk, &t("connections:advanced.taproot")))
         } else if let Some(fp) = &f.target {
             let name = r["names"][fp].as_str().unwrap_or_default();
@@ -407,20 +408,17 @@ fn controls(a: &App, tk: &Tk, layout: Layout, f: &Form, r: &Value, actions: &mut
             })
             .child(ui::helper(tk, &t("connections:draft.usbPrivacyNote")))
         } else {
-            side.child(diagram::approvals(tk, r, true))
+            side.child(diagram::approvals(tk, r, true, true))
         };
         return col()
             .w_full()
             .gap(tk.r(if layout.split { 1.5 } else { 1. }))
             .child(primary)
-            .child(external(
-                tk,
-                layout.compact_row(tk),
-                a.prefs.experimental_sharing,
-            ));
+            .child(external(tk, a.prefs.experimental_sharing));
     }
-    if f.step() != 3 {
-        side = side.child(diagram::approvals(tk, r, false));
+    side = side.child(diagram::approvals(tk, r, false, f.signing));
+    if f.step() == 3 {
+        side = side.child(workspace::divider(tk));
     }
     if let Some(txid) = r["txid"].as_str() {
         let copy = "wd-copy-txid";
@@ -636,16 +634,19 @@ pub(super) fn choice(
         .child(ic(&I::CHEVRON_RIGHT, tk.r(0.95), tk.muted_fg))
 }
 
-fn external(tk: &Tk, compact: bool, sharing: bool) -> El {
+fn external(tk: &Tk, sharing: bool) -> El {
     let transfer = |id: &str, icon, title, sub| {
-        let tile = pro::view::tile(tk, id, icon, &t(title), &t(sub), false);
-        if compact {
-            tile
-        } else {
-            tile.w_full().grow(0.)
-        }
+        button(
+            tk,
+            id,
+            Variant::Outline,
+            Size::Sm,
+            Some(icon),
+            &t(title),
+            true,
+        )
+        .help(t(sub))
     };
-    let actions = if compact { row() } else { col() };
     col()
         .w_full()
         .gap(tk.r(0.7))
@@ -653,11 +654,11 @@ fn external(tk: &Tk, compact: bool, sharing: bool) -> El {
             tk,
             &t("connections:draft.externalTitle"),
         ))
-        .child(ui::helper(tk, &t("connections:draft.externalHint")))
         .child(
-            actions
+            row()
                 .w_full()
-                .gap(tk.r(0.62))
+                .flex_wrap()
+                .gap(tk.r(0.5))
                 .child(
                     transfer(
                         "wd-draft-save",
@@ -678,14 +679,7 @@ fn external(tk: &Tk, compact: bool, sharing: bool) -> El {
                         back(a);
                         import(a, tx)
                     }),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .center_y()
-                .gap(tk.r(0.6))
+                )
                 .child(
                     button(
                         tk,
@@ -906,7 +900,8 @@ pub(super) mod tests {
                     .detail
                     .draft
                     .as_ref()
-                    .is_some_and(|f| f.unit_menu.is_some())
+                    .is_some_and(|f| f.unit_menu.is_some()
+                        || f.fiat.as_ref().is_some_and(|ed| ed.hours_open))
         );
         rune_kit::root(col().w_full().h_full().key("sh-root").child(page), layer)
     }
@@ -947,6 +942,7 @@ pub(super) mod tests {
                 assert!(rect("wd-send").is_none() && rect("wd-submit-destination").is_none());
                 assert!(rect("sign-4ba43603").is_none());
                 assert_eq!(rect("sign-8dfc9b34").is_some(), signing);
+                assert_eq!(rect("wd-signature-progress").is_some(), signing);
                 assert_eq!(rect("wd-draft-review").is_some(), !signing);
                 if signing {
                     let footer = rect("wallet-task-actions").unwrap();
@@ -1269,10 +1265,15 @@ pub(super) mod tests {
         assert_eq!(rect(&rt, "wd-draft-amount").unwrap(), amount);
         assert!(rect(&rt, "wd-fiat-bps-field").is_none());
         click(&mut rt, "wd-customize-price");
+        assert!(rect(&rt, "wd-fiat-bps-field").is_none());
+        click(&mut rt, "wd-adjust-rate");
         assert!(rect(&rt, "wd-fiat-bps-field").is_some());
         assert!(rect(&rt, "wd-fiat-time-field").is_none());
         click(&mut rt, "wd-fiat-then");
         assert!(rect(&rt, "wd-fiat-time-field").is_some());
+        click(&mut rt, "wd-fiat-time");
+        click(&mut rt, "wd-hour-2");
+        assert!(rect(&rt, "wd-hour-2").is_none());
         click(&mut rt, "wd-price-cancel");
         for (key, expected) in [("wd-price-cancel", "125000"), ("wd-price-apply", "111111")] {
             rt.update(|a, _| scene(a, 9));
@@ -1429,6 +1430,22 @@ pub(super) mod tests {
                 assert_eq!(has("wd-send"), step == 3);
                 assert_eq!(has("wd-submit-destination"), step == 3);
                 if step == 3 {
+                    let rings: Vec<_> = els
+                        .iter()
+                        .filter(|e| e.key.as_deref() == Some("wd-signature-progress"))
+                        .collect();
+                    assert_eq!(rings.len(), 1);
+                    // On narrow layouts the signer card scrolls below the receipt.
+                    // It must remain in the body, above the transaction ID.
+                    let txid = els
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some("wd-transaction-id"))
+                        .unwrap();
+                    assert!(rings[0].rect[1] + rings[0].rect[3] <= txid.rect[1]);
+                    assert!(
+                        rt.find("wallet-task-actions/wd-signature-progress")
+                            .is_none()
+                    );
                     let rect = els
                         .iter()
                         .find(|e| e.key.as_deref() == Some("wd-submit-destination"))

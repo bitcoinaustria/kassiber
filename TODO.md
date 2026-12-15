@@ -30,7 +30,8 @@ lasting contract in its owning reference. Git history retains prior checkpoints.
   device and match the receive and change paths after grouping and
   restoration. Document models, firmware, network support, policy
   registration, receive and change address display, BitBox02 and Trezor
-  BIP137 proofs, rejection and disconnect behavior. Review the signing and
+  BIP137 proofs, individual signer tests at BIP84 and external BIP48 paths,
+  rejection and disconnect behavior. Review the signing and
   broadcast path independently before recommending it for real funds.
 - [ ] Verify Trezor WebUSB BIP48 signing and address display on physical
   devices, including rejection, interrupted signing and firmware limits

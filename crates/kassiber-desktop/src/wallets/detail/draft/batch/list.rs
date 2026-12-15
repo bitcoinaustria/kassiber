@@ -114,7 +114,11 @@ pub(in crate::wallets::detail::draft) fn window(f: &Form, len: usize) -> Window 
     let page = f.batch.page.min(len.saturating_sub(1) / PAGE);
     if query.is_empty() {
         return Window {
-            indices: (page * PAGE..((page + 1) * PAGE).min(len)).collect(),
+            indices: if f.review.is_some() {
+                (0..len).collect()
+            } else {
+                (page * PAGE..((page + 1) * PAGE).min(len)).collect()
+            },
             matches: len,
             page,
         };
@@ -147,7 +151,11 @@ pub(in crate::wallets::detail::draft) fn window(f: &Form, len: usize) -> Window 
     let matches = matching.len();
     let page = page.min(matches.saturating_sub(1) / PAGE);
     Window {
-        indices: matching.into_iter().skip(page * PAGE).take(PAGE).collect(),
+        indices: if f.review.is_some() {
+            matching
+        } else {
+            matching.into_iter().skip(page * PAGE).take(PAGE).collect()
+        },
         matches,
         page,
     }
@@ -190,7 +198,11 @@ pub(in crate::wallets::detail::draft) fn controls(tk: &Tk, f: &Form, w: &Window,
             .center_y()
             .gap(tk.r(0.5))
             .child(search.w(0.).min_w(0.).grow(1.))
-            .child(pager(tk, w.page, w.matches, false)),
+            .children(
+                f.review
+                    .is_none()
+                    .then(|| pager(tk, w.page, w.matches, false)),
+            ),
     );
     if !f.batch.search.text.is_empty() {
         let n = |v| crate::format::count_in(v, crate::i18n::lang());

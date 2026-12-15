@@ -352,22 +352,20 @@ fn heading(
         &[],
     );
     let hint = format!("{} · {count}", g.name);
-    line(tk, format!("wt-group-{index}"), &g.name, active)
-        .role("button")
-        .expanded(expanded)
+    let toggle = move |a: &mut App| {
+        let state = &mut a.wallets.tree;
+        if expanded {
+            state.expanded.remove(&key);
+            state.collapsed.insert(key.clone());
+        } else {
+            state.expanded.insert(key.clone());
+            state.collapsed.remove(&key);
+        }
+    };
+    let item = line(tk, format!("wt-group-{index}"), &g.name, active)
         .label(hint.clone())
-        .help(hint)
-        .on_press(move |a: &mut App| {
-            let state = &mut a.wallets.tree;
-            if expanded {
-                state.expanded.remove(&key);
-                state.collapsed.insert(key.clone());
-            } else {
-                state.expanded.insert(key.clone());
-                state.collapsed.remove(&key);
-            }
-        })
-        .child(ic(glyph, tk.r(0.85), tk.sidebar_muted_fg))
+        .help(hint.clone())
+        .children(g.store.then(|| ic(glyph, tk.r(0.85), tk.sidebar_muted_fg)))
         .child(art)
         .child(label(tk, &g.name, true))
         .child(
@@ -375,21 +373,37 @@ fn heading(
                 .key(format!("wt-count-{index}"))
                 .font(tk.txs(500.).features("'tnum' 1"))
                 .color(tk.sidebar_muted_fg),
-        )
-}
-
-fn account_home(tk: &Tk, g: &Branch, index: usize, active: bool) -> El {
-    let name = t("connections:accounts.all");
+        );
+    if g.store {
+        return item.role("button").expanded(expanded).on_press(toggle);
+    }
     let id = g.key.clone();
-    line(tk, format!("wt-home-{index}"), &name, active)
-        .label(format!("{} · {name}", g.name))
-        .child(ic(&I::LAYOUT_DASHBOARD, tk.r(1.1), tk.sidebar_muted_fg))
-        .child(label(tk, &name, active))
-        .on_press(move |a: &mut App| {
-            a.wallets.tree.search = None;
-            a.wallets.tree.collapsed.remove(&id);
-            accounts::open(a, &id)
-        })
+    row()
+        .w_full()
+        .center_y()
+        .child(
+            icon_button(
+                tk,
+                format!("wt-toggle-{index}"),
+                Variant::Ghost,
+                tk.r(1.33),
+                glyph,
+                tk.r(0.85),
+                hint,
+            )
+            .expanded(expanded)
+            .on_press(toggle),
+        )
+        .child(
+            item.w(0.)
+                .grow(1.)
+                .label(format!("{} · {}", g.name, t("connections:accounts.all")))
+                .on_press(move |a: &mut App| {
+                    a.wallets.tree.search = None;
+                    a.wallets.tree.collapsed.remove(&id);
+                    accounts::open(a, &id)
+                }),
+        )
 }
 
 pub(crate) fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
@@ -529,7 +543,7 @@ pub(crate) fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
             g,
             i,
             expanded,
-            (home || selected) && !expanded,
+            home || (selected && !expanded),
         ));
         if expanded {
             let mut items = col()
@@ -537,9 +551,6 @@ pub(crate) fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .w_full()
                 .pl(tk.r(1.16))
                 .gap(tk.r(0.08));
-            if !g.store {
-                items = items.child(account_home(tk, g, i, home));
-            }
             for (j, c) in children.into_iter().enumerate() {
                 count += 1;
                 let active = selected && c.id == id;
@@ -700,7 +711,7 @@ mod tests {
     }
     #[cfg(feature = "pro")]
     #[test]
-    fn counts_align_and_the_account_summary_lives_inside_its_group() {
+    fn counts_align_and_only_the_group_name_opens_the_summary() {
         let mut rt = runtime();
         rt.update(|a, _| {
             let profile = Reply {
@@ -725,10 +736,13 @@ mod tests {
             r[0] + r[2]
         };
         assert!((right("wt-count-0") - right("wt-count-2")).abs() < 1.);
+        press(&mut rt, "wt-toggle-2");
+        assert!(rt.find("wt-items-2").is_some());
         assert!(rt.find("wt-home-2").is_none());
+        assert!(accounts::route(&rt.state).is_none());
+        press(&mut rt, "wt-toggle-2");
+        assert!(rt.find("wt-items-2").is_none());
         press(&mut rt, "wt-group-2");
-        assert!(rt.find("wt-home-2").is_some());
-        press(&mut rt, "wt-home-2");
         assert_eq!(
             accounts::route(&rt.state),
             Some(rt.state.wallets.accounts.groups[0].group.as_str())

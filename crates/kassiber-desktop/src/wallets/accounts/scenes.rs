@@ -175,6 +175,13 @@ pub(in crate::wallets) const SCENES: &[Scene] = &[
     ("wallets-accounts-detail", |a| {
         seed(a, true);
     }),
+    ("wallets-accounts-legacy", |a| {
+        seed(a, true);
+        if let Some(snap) = a.reads.get_mut("ui.overview.snapshot") {
+            snap.data["taxFreeBalance"] = json!({"status":"current","taxFreeQuantitySats":500000,"taxableQuantitySats":29535889,
+                "wallets":[{"walletId":a.wallets.detail.wallet,"hasTaxFreeBalance":true}]});
+        }
+    }),
     ("wallets-accounts-switch", |a| {
         seed(a, true);
         a.wallets.detail.show_switcher();

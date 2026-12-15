@@ -10,7 +10,7 @@ use rune_kit::Placement;
 use serde_json::json;
 
 use super::model::*;
-use super::style::{Chip, amount_color, coarse_chip, flow_chip, pricing_chip, status_chip, tw};
+use super::style::{Chip, amount_color, coarse_chip, flow_tile, pricing_chip, status_chip, tw};
 use super::{Popup, changed, fiat_mode, load_more, open_detail};
 use crate::app::{App, Currency};
 use crate::format;
@@ -20,11 +20,13 @@ use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive, surface};
 
+// Column widths in points at 100 % UI scale; [`sc`] scales them with the app's text.
 const W_AMOUNT: f32 = 150.0;
 const W_ACCOUNTING: f32 = 190.0;
 const W_PRICING: f32 = 180.0;
 const W_NETWORK: f32 = 150.0;
-const W_STATUS: f32 = 130.0;
+/// Room for the longest taxable label ("Nicht steuerpflichtig") in the macOS system font.
+const W_STATUS: f32 = 150.0;
 const W_ACTIONS: f32 = 48.0;
 /// `min-w-[1080px]`: the table's least width; narrower cards scroll it sideways.
 const W_TABLE: f32 = 1080.0;
@@ -46,12 +48,14 @@ struct Cols {
     lead: Option<f32>,
     /// The Transaction column's inner text width, for a route row's "From → To" line.
     route_w: f32,
+    /// The UI scale (`Tk::rem / 16`): the fixed columns grow with the text they hold.
+    scale: f32,
 }
 
 impl Cols {
     /// The fixed columns' widths together.
     fn fixed(self) -> f32 {
-        W_AMOUNT
+        (W_AMOUNT
             + W_STATUS
             + W_ACTIONS
             + [
@@ -62,18 +66,21 @@ impl Cols {
             .iter()
             .filter(|(on, _)| *on)
             .map(|(_, w)| w)
-            .sum::<f32>()
+            .sum::<f32>())
+            * self.scale
     }
 }
 
-fn cols(app: &App, cx: &Cx<App>) -> Cols {
-    let w = cols_w(app, cx);
+fn cols(app: &App, cx: &Cx<App>, tk: &Tk) -> Cols {
+    let scale = tk.rem / 16.;
+    let w = cols_w(app, cx) / scale;
     Cols {
         accounting: w >= 768.0,
         pricing: w >= 1024.0,
         network: w >= 1280.0,
         lead: None,
         route_w: 0.0,
+        scale,
     }
 }
 
@@ -178,12 +185,22 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
     })
 }
 
-/// One `TableCell` (`p-2 align-middle`), `w` wide including its padding.
-/// (Applied to the cell's own content element: one node fewer per cell, for mount cost.)
+/// The status cell's taxable line: cut with the whole label on hover rather than drawn into
+/// the next cell when a language or font runs it past the column.
+fn tb_sub(sub: String, font: rune::TextStyle, tk: &Tk) -> El {
+    crate::ui::table::cell_text(sub, font, tk.muted_fg)
+}
+
+/// A fixed column width at the current UI scale.
+fn sc(tk: &Tk, w: f32) -> f32 {
+    w * tk.rem / 16.0
+}
+
+/// Cell widths include the half-rem inset on either side.
 fn cell(tk: &Tk, w: Option<f32>, child: El) -> El {
     let c = child.padding(tk.r(0.5)).min_w(0.0);
     match w {
-        Some(w) => c.w(w),
+        Some(w) => c.w(sc(tk, w)),
         None => c.grow(1.0),
     }
 }
@@ -253,25 +270,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     let loan = ui.loans.get(&r.id);
     let cur = r.fiat_currency.clone();
     let xs = tk.txs(400.0);
-    // Cell 1: the 2 rem flow tile (`mt-0.5 rounded-md border`), `gap-3`, then the title line and
-    // the wrapping `text-xs` wallet · date (· txid) line.
-    let fc = flow_chip(tk, flow);
-    let glyph = match flow {
-        Flow::Incoming => &I::ARROW_DOWN_RIGHT,
-        Flow::Outgoing => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
-    };
-    // The table kit's leading slot: the direction glyph on its tinted 1.5 rem tile.
-    let lead = crate::ui::table::LEAD;
-    let tile = row()
-        .size(tk.r(lead), tk.r(lead))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(fc.bg)
-        .border(1.0, fc.ring)
-        .border_layout()
-        .a11y_hidden()
-        .child(ic(glyph, tk.r(0.875), fc.fg));
+    let tile = flow_tile(tk, flow);
     // A paired move or swap: its kind as the title ("Transfer", "Swap LBTC → BTC") and its two
     // wallets on their own line, "From → To", each name cut on its own.
     let route = route_of(r, flow);
@@ -337,7 +336,16 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 .child(if hide {
                     sensitive(id, line2_style.mono(), tk.muted_fg, true).single_line()
                 } else {
-                    crate::ui::table::cell_text(id, line2_style.mono(), tk.muted_fg).shrink()
+                    // Cut in the middle: an end cut of the already short id ("f93754…")
+                    // drops the tail it was shortened to keep.
+                    text(id.clone())
+                        .font(line2_style.mono())
+                        .color(tk.muted_fg)
+                        .single_line()
+                        .truncate_middle()
+                        .min_w(0.0)
+                        .shrink()
+                        .help_when_truncated(id)
                 });
         }
         l
@@ -519,10 +527,13 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     // muted provider summary.
     if c.pricing {
         let (style, label) = r.pricing_pill();
+        // The coarse badge drops under the source chip when a language or font leaves no room
+        // beside it, instead of running into the next column.
         let mut top = row()
-            .gap(tk.r(0.375))
+            .gaps(tk.r(0.125), tk.r(0.375))
             .center_y()
             .min_w(0.0)
+            .flex_wrap()
             .child(ring_chip(tk, pricing_chip(tk, style), None, label));
         if r.pricing_quality.as_deref() == Some("coarse_fallback") {
             let cc = coarse_chip(tk);
@@ -618,9 +629,9 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                         Some(sg),
                         r.status.label(),
                     ))
-                    .child(text(sub).font(xs).color(tk.muted_fg).mt(tk.r(0.25)));
+                    .child(tb_sub(sub, xs, tk).mt(tk.r(0.25)));
             } else {
-                c = c.child(text(sub).font(xs).color(tk.muted_fg));
+                c = c.child(tb_sub(sub, xs, tk));
             }
             c
         },
@@ -741,7 +752,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
         &mut p,
         "txs-menu-sof",
         &I::BADGE_CHECK,
-        t("sourceFunds:origin.open"),
+        t("sourceFunds:journey.traceTarget"),
         false,
         Box::new({
             let id = id.to_owned();
@@ -1511,8 +1522,7 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
     trigger
 }
 
-/// The sticky header row: `h-10 bg-muted/50 border-b`, `TableHead` = `px-2 align-middle
-/// text-sm font-medium text-muted-foreground`.
+/// The sticky header uses the same inset and height as the wallet tables.
 fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
     let th = |w: Option<f32>, child: El| {
         let r = row()
@@ -1522,16 +1532,12 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
             .min_w(0.0)
             .child(child);
         match w {
-            Some(w) => r.w(w),
+            Some(w) => r.w(sc(tk, w)),
             None => r.grow(1.0),
         }
     };
     let plain = |k: &str| text(t(k)).font(tk.tsm(500.0)).color(tk.muted_fg);
-    let mut r = row()
-        .w_full()
-        .fill(tk.muted.alpha(0.5))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .role("row")
+    let mut r = crate::ui::table::transaction_head(tk)
         .child(th(c.lead, sort_button(app, tk, SortKey::Date)).key("txs-th-lead"))
         .child(th(
             Some(W_AMOUNT),
@@ -1635,22 +1641,23 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let count = ui.filtered.len() + usize::from(ui.has_more);
     let tk2 = tk.clone();
-    let mut c = cols(app, cx);
+    let mut c = cols(app, cx, tk);
     let pad = 2.0 * tk.card_pad();
-    let overflow = crate::ui::table::overflows("txs-scroll", W_TABLE + pad);
+    let overflow = crate::ui::table::overflows("txs-scroll", sc(tk, W_TABLE) + pad);
     // The viewport's inner width (before its first layout: the window less the rail, the page
     // padding and the card's), never less than the table's minimum.
     let table_w =
-        crate::ui::table::width("txs-scroll", W_TABLE + pad, cols_w(app, cx) - 140.0) - pad;
+        crate::ui::table::width("txs-scroll", sc(tk, W_TABLE) + pad, cols_w(app, cx) - 140.0) - pad;
     if overflow && table_w - c.fixed() >= 0.34 * table_w {
-        c.lead = Some((0.34 * table_w).floor());
+        // Unscaled, like the other widths: `cell` and the header scale it.
+        c.lead = Some((0.34 * table_w / c.scale).floor());
     }
     // The cell less its padding, the leading tile and the gap after it.
     let lead_w = cx
         .layout_size("txs-th-lead")
         .map(|[w, _]| w)
         .filter(|w| *w > 0.0)
-        .unwrap_or(c.lead.unwrap_or(table_w - c.fixed()));
+        .unwrap_or(c.lead.map_or(table_w - c.fixed(), |l| sc(tk, l)));
     c.route_w = (lead_w
         - 2.0 * tk.r(0.5)
         - tk.r(crate::ui::table::LEAD)
@@ -1671,7 +1678,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            ROW_EST,
+            sc(tk, ROW_EST),
             |s: &App, i| match s.txs.filtered.get(i) {
                 Some(&ri) => Cow::Borrowed(s.txs.rows[ri].id.as_str()),
                 None => Cow::Borrowed("txs-loader"),

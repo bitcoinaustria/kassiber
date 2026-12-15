@@ -116,7 +116,7 @@ fn available_args(a: &App) -> Option<Value> {
         return None;
     }
     let args = preview(f, &d.wallet)?;
-    if f.payment.bump.is_some() {
+    if !f.payment.editable() {
         return Some(args);
     }
     // No calls for a partial address, a URI or a field holding other material.

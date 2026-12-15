@@ -17,6 +17,11 @@ fn amount(value: &Value) -> String {
 }
 
 pub(super) fn debit(r: &Value) -> Option<u64> {
+    if r["fee_bump"]["method"] == "spend" {
+        return r["amount_sat"]
+            .as_u64()?
+            .checked_add(r["fee_sat"].as_u64()?);
+    }
     r["acceleration"]["extra_fee_sat"].as_u64().or_else(|| {
         r["amount_sat"]
             .as_u64()?
@@ -32,7 +37,7 @@ pub(super) fn receipt(
     graph: Option<&crate::txdetail::graph::Proposal>,
     form: &Form,
 ) -> El {
-    let composing = form.review.is_none() && form.payment.bump.is_none();
+    let composing = form.review.is_none() && form.payment.editable();
 
     let count = r["recipients"].as_array().map_or(1, Vec::len);
     let mut totals = col()
@@ -86,7 +91,7 @@ pub(super) fn receipt(
     let rate = r["rate_tenths"]
         .as_u64()
         .or_else(|| r["sat_vb"].as_u64()?.checked_mul(10));
-    let child = r["fee_bump"]["method"] == "cpfp";
+    let child = matches!(r["fee_bump"]["method"].as_str(), Some("cpfp" | "spend"));
     let fee = if child {
         t("connections:bump.childFee")
     } else if matches!(r["fee_bump"]["method"].as_str(), Some("rbf" | "cancel")) {
@@ -136,7 +141,7 @@ pub(super) fn receipt(
                 .gap(tk.r(0.7))
                 .center_y()
                 .child(
-                    text(t(if form.payment.bump.is_some() {
+                    text(t(if !form.payment.editable() {
                         "connections:bump.extra"
                     } else {
                         "connections:draft.withFee"
@@ -153,6 +158,9 @@ pub(super) fn receipt(
                 ),
         );
     }
+    if form.step() <= 1 {
+        totals = totals.children(super::safety::notice(tk, form, r));
+    }
     if !composing {
         totals = totals.child(breakdown(a, cx, tk, r, graph, form));
     }
@@ -167,9 +175,13 @@ pub(super) fn breakdown(
     graph: Option<&crate::txdetail::graph::Proposal>,
     form: &Form,
 ) -> El {
-    let expanded = form.graph_expanded();
+    let compact_batch = r["recipients"].as_array().is_some_and(|v| v.len() > 2)
+        && !workspace::Layout::transaction(a, cx, tk).split;
+    let expanded = form
+        .graph_open
+        .unwrap_or_else(|| !compact_batch && form.graph_expanded());
     let mut totals = col().w_full().gap(tk.r(0.65));
-    let composing = form.review.is_none() && form.payment.bump.is_none();
+    let composing = form.review.is_none() && form.payment.editable();
     let show_details = !composing || expanded || graph.is_none();
     let mut facts = Vec::new();
     if let Some(i) = r["subtract_fee_from"].as_u64() {
@@ -234,9 +246,9 @@ pub(super) fn breakdown(
                     tk.r(1.),
                     tk.muted_fg,
                 ))
-                .on_press(|a: &mut App| {
+                .on_press(move |a: &mut App| {
                     if let Some(form) = &mut a.wallets.detail.draft {
-                        form.graph_open = Some(!form.graph_expanded());
+                        form.graph_open = Some(!expanded);
                     }
                 }),
         );
@@ -286,128 +298,198 @@ pub(super) fn breakdown(
     totals
 }
 
+#[allow(clippy::too_many_arguments)]
+fn output(
+    a: &App,
+    tk: &Tk,
+    dense: bool,
+    id: String,
+    title: String,
+    address: &str,
+    value: &Value,
+    change: bool,
+) -> El {
+    let copy = format!("wd-copy-{id}");
+    let (icon, tone) = if change {
+        (&I::UNDO_2, tk.good.text)
+    } else {
+        (&I::ARROW_UP_RIGHT, tk.chart_btc)
+    };
+    col()
+        .key(format!("output:{id}"))
+        .w_full()
+        .gap(tk.r(0.32))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(ic(icon, tk.r(1.), tone))
+                .child(
+                    text(title)
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .grow(1.)
+                        .w(0.)
+                        .wrap(),
+                )
+                .child(
+                    text(amount(value))
+                        .font(
+                            TextStyle::new(tk.r(if !change && !dense { 1.65 } else { 1.03 }), 620.)
+                                .mono(),
+                        )
+                        .color(tk.fg)
+                        .wrap(),
+                )
+                .child(ui::copy_button(
+                    tk,
+                    &copy,
+                    address,
+                    Some(t("connections:draft.copy")),
+                    true,
+                    a.wallets.detail.is_copied(&copy, a.clock),
+                )),
+        )
+        .child(if dense {
+            crate::ui::address::text(address)
+                .font(tk.tsm(500.).mono())
+                .color(tk.fg)
+                .w_full()
+                .wrap()
+        } else {
+            address_text::groups(tk, address, address_text::Comparison::Empty)
+        })
+}
+fn recipient(a: &App, tk: &Tk, r: &Value, f: &Form, i: usize) -> El {
+    let payees = r["recipients"]
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(r), Vec::as_slice);
+    let Some(payee) = payees.get(i) else {
+        return rune::el();
+    };
+    let mut card = col().w_full().gap(tk.r(0.35));
+    let child = matches!(r["fee_bump"]["method"].as_str(), Some("cpfp" | "cancel"));
+    let mut label = t(if child {
+        "connections:bump.self"
+    } else {
+        "connections:draft.payTo"
+    });
+    if payees.len() > 1 {
+        label = format!("{label} {}", i + 1);
+    }
+    let row = f.payment.payees.get(i);
+    if let Some(name) = row
+        .map(|row| row.label.text.trim())
+        .filter(|s| !s.is_empty())
+    {
+        label = format!("{label} · {name}");
+    }
+    if f.privacy["seen"].as_array().is_some_and(|indices| {
+        indices
+            .binary_search_by_key(&(i as u64), |v| v.as_u64().unwrap_or(u64::MAX))
+            .is_ok()
+    }) {
+        label = format!("{label} · {}", t("connections:advanced.seen"));
+    }
+    if !child && r["wallet_outputs"][i] == true {
+        label = format!("{} · {}", label, t("connections:draft.ownAddress"));
+    }
+    card = card.child(output(
+        a,
+        tk,
+        payees.len() > 2,
+        format!("payee-{i}"),
+        label,
+        payee["recipient"].as_str().unwrap_or_default(),
+        &payee["amount_sat"],
+        child,
+    ));
+    if let Some(price) = row.and_then(|row| row.conversion.as_ref()).filter(|v| {
+        !f.payment.max
+            && v["amount_sat"].as_u64()
+                == payee["amount_sat"].as_u64().and_then(|n| {
+                    n.checked_add(if r["subtract_fee_from"] == i {
+                        r["fee_sat"].as_u64()?
+                    } else {
+                        0
+                    })
+                })
+    }) {
+        card = card.child(super::fiat::annotation(tk, price));
+    }
+    card
+}
 fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
     let payees = r["recipients"]
         .as_array()
         .map_or_else(|| std::slice::from_ref(r), Vec::as_slice);
-    let mut card = col().key("wd-review-recipients").w_full().gap(tk.r(0.8));
-    let add = |id: String, title: String, address: &str, value: &Value, change: bool| {
-        let copy = format!("wd-copy-{id}");
-        let (icon, tone) = if change {
-            (&I::UNDO_2, tk.good.text)
-        } else {
-            (&I::ARROW_UP_RIGHT, tk.chart_btc)
-        };
-        col()
-            .key(format!("output:{id}"))
-            .w_full()
-            .gap(tk.r(0.32))
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(tk.r(0.5))
-                    .child(ic(icon, tk.r(1.), tone))
-                    .child(
-                        text(title)
-                            .font(tk.tsm(500.))
-                            .color(tk.fg)
-                            .grow(1.)
-                            .w(0.)
-                            .wrap(),
-                    )
-                    .child(
-                        text(amount(value))
-                            .font(
-                                TextStyle::new(
-                                    tk.r(if !change && payees.len() == 1 {
-                                        1.65
-                                    } else {
-                                        1.03
-                                    }),
-                                    620.,
-                                )
-                                .mono(),
-                            )
-                            .color(tk.fg)
-                            .wrap(),
-                    )
-                    .child(ui::copy_button(
-                        tk,
-                        &copy,
-                        address,
-                        Some(t("connections:draft.copy")),
-                        true,
-                        a.wallets.detail.is_copied(&copy, a.clock),
-                    )),
-            )
-            .child(address_text::groups(
-                tk,
-                address,
-                address_text::Comparison::Empty,
-            ))
-    };
+    let dense = payees.len() > 2;
+    let mut card = col()
+        .key("wd-review-recipients")
+        .w_full()
+        .gap(tk.r(if dense { 0.35 } else { 0.8 }));
     let shown = super::batch::window(f, payees.len());
     if payees.len() > super::batch::PAGE || shown.indices.len() != payees.len() {
         card = card.child(super::batch::controls(tk, f, &shown, payees.len()));
     }
-    for (n, i) in shown.indices.into_iter().enumerate() {
-        let payee = &payees[i];
-        if n > 0 {
-            card = card.child(workspace::divider(tk));
-        }
-        let child = matches!(r["fee_bump"]["method"].as_str(), Some("cpfp" | "cancel"));
-        let mut label = t(if child {
-            "connections:bump.self"
-        } else {
-            "connections:draft.payTo"
-        });
-        if payees.len() > 1 {
-            label = format!("{label} {}", i + 1);
-        }
-        let row = f.payment.payees.get(i);
-        if let Some(name) = row
-            .map(|row| row.label.text.trim())
-            .filter(|s| !s.is_empty())
-        {
-            label = format!("{label} · {name}");
-        }
-        if f.privacy["seen"].as_array().is_some_and(|indices| {
-            indices
-                .binary_search_by_key(&(i as u64), |v| v.as_u64().unwrap_or(u64::MAX))
-                .is_ok()
-        }) {
-            label = format!("{label} · {}", t("connections:advanced.seen"));
-        }
-        if !child && r["wallet_outputs"][i] == true {
-            label = format!("{} · {}", label, t("connections:draft.ownAddress"));
-        }
-        card = card.child(add(
-            format!("payee-{i}"),
-            label,
-            payee["recipient"].as_str().unwrap_or_default(),
-            &payee["amount_sat"],
-            child,
-        ));
-        if let Some(price) = row.and_then(|row| row.conversion.as_ref()).filter(|v| {
-            !f.payment.max
-                && v["amount_sat"].as_u64()
-                    == payee["amount_sat"].as_u64().and_then(|n| {
-                        n.checked_add(if r["subtract_fee_from"] == i {
-                            r["fee_sat"].as_u64()?
-                        } else {
-                            0
-                        })
-                    })
-        }) {
-            card = card.child(super::fiat::annotation(tk, price));
+    if dense {
+        let theme = tk.clone();
+        let indices = std::rc::Rc::new(shown.indices);
+        let keys = indices.clone();
+        let indices_version = indices.clone();
+        let list = col()
+            .key("wd-review-list")
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                indices.len(),
+                tk.r(5.5),
+                move |_: &App, n| std::borrow::Cow::Owned(format!("payee-{}", keys[n])),
+                move |a: &App, n| {
+                    let Some(f) = &a.wallets.detail.draft else {
+                        return rune::el();
+                    };
+                    let Some(review) = f.review.as_ref().or_else(|| {
+                        super::quote::current(f, &a.wallets.detail.wallet)?
+                            .view
+                            .as_ref()
+                            .map(|(r, _)| r)
+                    }) else {
+                        return rune::el();
+                    };
+                    recipient(a, &theme, review, f, indices[n])
+                        .py(theme.r(0.48))
+                        .border_sides([0., 0., 1., 0.], theme.border)
+                },
+            )
+            .virtual_rows_version((payees.len(), indices_version));
+        card = card.child(
+            col()
+                .w_full()
+                .key("wd-review-viewport")
+                .h(tk.r(5.6 * payees.len().min(5) as f32))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        );
+    } else {
+        for i in shown.indices {
+            if i > 0 {
+                card = card.child(workspace::divider(tk));
+            }
+            card = card.child(recipient(a, tk, r, f, i));
         }
     }
     let change = r["change"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(|change| {
-            add(
+            output(
+                a,
+                tk,
+                dense,
                 "change".into(),
                 t("connections:draft.return"),
                 change,
@@ -418,7 +500,14 @@ fn destinations(a: &App, tk: &Tk, r: &Value, f: &Form) -> (El, Option<El>) {
     (card, change)
 }
 
-pub(super) fn details(a: &App, tk: &Tk, r: &Value, f: &Form, summary: El) -> El {
+pub(super) fn details(
+    a: &App,
+    tk: &Tk,
+    r: &Value,
+    f: &Form,
+    summary: El,
+    aside: Option<&mut Option<El>>,
+) -> El {
     let count = r["outpoints"].as_array().map_or(0, Vec::len);
     let mut details = col().w_full().gap(tk.r(0.6)).child(workspace::divider(tk));
     let label = format!(
@@ -512,20 +601,7 @@ pub(super) fn details(a: &App, tk: &Tk, r: &Value, f: &Form, summary: El) -> El 
     ));
     if f.step() == 1 && f.pending.is_none() {
         details = details.children(super::organize::note(a, tk, r));
-        if f.privacy.is_null() {
-            details = details.child(
-                button(
-                    tk,
-                    "wd-check-privacy",
-                    Variant::Ghost,
-                    Size::Sm,
-                    Some(&I::SHIELD),
-                    &t("connections:advanced.privacy"),
-                    true,
-                )
-                .on_press(|a: &mut App| super::request(a, super::Action::Privacy)),
-            );
-        } else {
+        if f.details && !f.privacy.is_null() {
             for (key, label) in [
                 ("links", "connections:advanced.links"),
                 ("reuse", "connections:advanced.reuse"),
@@ -566,10 +642,15 @@ pub(super) fn details(a: &App, tk: &Tk, r: &Value, f: &Form, summary: El) -> El 
         if let Some(change) = change {
             receipt = receipt.child(workspace::divider(tk)).child(change);
         }
-        receipt
-            .child(details)
-            .child(workspace::divider(tk))
-            .child(recipients)
+        if let Some(slot) = aside {
+            *slot = Some(recipients);
+            receipt.child(details)
+        } else {
+            receipt
+                .child(details)
+                .child(workspace::divider(tk))
+                .child(recipients)
+        }
     } else {
         receipt = receipt.child(recipients);
         if let Some(change) = change {
@@ -579,7 +660,57 @@ pub(super) fn details(a: &App, tk: &Tk, r: &Value, f: &Form, summary: El) -> El 
     }
 }
 
-pub(super) fn approvals(tk: &Tk, r: &Value, interactive: bool) -> El {
+// A segment represents one required signature, never an assigned key.
+fn signature_progress(tk: &Tk, signed: usize, required: usize) -> El {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let mut ring = rune::Shape::new().view_box(64., 64.);
+    let slots = required.clamp(1, 15);
+    let sweep = TAU / slots as f32;
+    let gap = if slots == 1 {
+        0.
+    } else {
+        0.15_f32.min(sweep * 0.21)
+    };
+    for n in 0..slots {
+        let start = n as f32 * sweep - FRAC_PI_2 + gap;
+        let points: Vec<_> = (0..=48)
+            .map(|i| {
+                let angle = start + (sweep - 2. * gap) * i as f32 / 48.;
+                [32. + 27. * angle.cos(), 32. + 27. * angle.sin()]
+            })
+            .collect();
+        ring = ring.stroke(
+            points,
+            5.,
+            if n < signed { tk.good.text } else { tk.border },
+        );
+    }
+    if signed >= required && required > 0 {
+        ring = ring.stroke(vec![[20., 32.], [29., 41.], [45., 23.]], 4., tk.good.text);
+    } else {
+        ring = ring.stroke(vec![[32., 18.], [32., 32.], [41., 37.]], 3.5, tk.muted_fg);
+    }
+    row()
+        .key("wd-signature-progress")
+        .center_y()
+        .gap(tk.r(0.55))
+        .child(
+            text(format!("{signed}/{required}"))
+                .font(tk.tsm(600.).mono())
+                .color(tk.fg),
+        )
+        .child(
+            rune::canvas(ring)
+                .size(tk.r(2.15), tk.r(2.15))
+                .role("img")
+                .label(format!(
+                    "{} {signed}/{required}",
+                    t("connections:draft.validations")
+                )),
+        )
+}
+
+pub(super) fn approvals(tk: &Tk, r: &Value, interactive: bool, signing: bool) -> El {
     let signed = r["signed_by"]
         .as_array()
         .map(Vec::as_slice)
@@ -589,44 +720,21 @@ pub(super) fn approvals(tk: &Tk, r: &Value, interactive: bool) -> El {
         .map(Vec::as_slice)
         .unwrap_or(signed);
     let required = r["required"].as_u64().unwrap_or_default() as usize;
-    let mut group = col().w_full().gap(tk.r(0.28)).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.6))
-            .py(tk.r(0.45))
-            .child(ic(&I::SHIELD_CHECK, tk.r(1.18), tk.chart_btc))
-            .child(
-                text(if interactive && signed.len() < required {
-                    crate::i18n::tc(
-                        "connections:draft.pendingSignatures",
-                        required - signed.len(),
-                        &[],
-                    )
-                } else {
-                    t("connections:draft.validations")
-                })
-                .font(TextStyle::new(
-                    tk.r(if interactive { 1.55 } else { 1.04 }),
-                    620.,
-                ))
-                .color(tk.fg)
-                .grow(1.0)
-                .w(0.)
-                .wrap(),
-            )
-            .children((required <= 6).then(|| view::meter(tk, signed.len(), required)))
-            .child(
-                text(format!("{} / {required}", signed.len()))
-                    .font(tk.tsm(600.0))
-                    .color(tk.fg),
-            ),
-    );
-    group = group
-        .child(ui::helper(
-            tk,
-            &crate::wallets::signing_rule(required, keys.len()),
-        ))
+    let group = col()
+        .w_full()
+        .gap(tk.r(0.45))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.6))
+                .child(
+                    workspace::heading(tk, &crate::wallets::signing_rule(required, keys.len()))
+                        .grow(1.)
+                        .w(0.),
+                )
+                .children(signing.then(|| signature_progress(tk, signed.len(), required))),
+        )
         .child(workspace::divider(tk));
     let mut roster = col().w_full().gap(tk.r(0.28));
     if keys.len() > 4 {
@@ -638,6 +746,9 @@ pub(super) fn approvals(tk: &Tk, r: &Value, interactive: bool) -> El {
             });
     }
     for key in keys {
+        if signing && r["confirmation"].is_string() && !signed.contains(key) {
+            continue;
+        }
         let fp = key.as_str().unwrap_or_default();
         let name = r["names"][fp].as_str().unwrap_or_default();
         let done = signed.contains(key);

@@ -17,6 +17,8 @@ pub(super) struct Editor {
     pub(super) currency: &'static str,
     historical: bool,
     customize: bool,
+    adjusting: bool,
+    pub(super) hours_open: bool,
     day: String,
     clock: TextEdit,
     amount: TextEdit,
@@ -85,6 +87,8 @@ impl Editor {
             currency,
             historical: false,
             customize: false,
+            adjusting: false,
+            hours_open: false,
             day: date_picker::format_iso(y, m, d),
             clock: TextEdit::new("00:00"),
             amount: TextEdit::default(),
@@ -193,7 +197,14 @@ pub(super) fn open(a: &mut App, id: u64, currency: &'static str, tx: &mut Tx) {
         if let Some((date, time)) = price["as_of"].as_str().and_then(|v| v.split_once('T')) {
             ed.historical = true;
             ed.day = date.to_owned();
-            ed.clock = TextEdit::new(time.trim_end_matches('Z'));
+            // Keep older, minute-precise quotes intact until the user picks a new hour.
+            let value = time.trim_end_matches('Z');
+            ed.clock = TextEdit::new(
+                value
+                    .strip_suffix(":00")
+                    .filter(|v| v.len() == 5)
+                    .unwrap_or(value),
+            );
         }
     }
     f.quote = quote::Quote::default();
@@ -390,6 +401,60 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
 
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
     if let Some(ed) = f.fiat.as_ref().filter(|ed| ed.historical) {
+        if ed.hours_open {
+            let close = |a: &mut App| {
+                if let Some(ed) = active(a) {
+                    ed.hours_open = false;
+                }
+            };
+            let mut menu = crate::ui::popup::Popup::listbox("wd-fiat-time", close).max_h(tk.r(15.));
+            for h in 0..24 {
+                let value = format!("{h:02}:00");
+                let selected = ed.clock.text == value;
+                let label = format!("{value} UTC");
+                menu.item(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .px(tk.r(0.65))
+                        .h(tk.r(2.))
+                        .hover(tk.accent)
+                        .focus_highlight(tk.accent)
+                        .role("option")
+                        .checked(selected)
+                        .label(label.clone())
+                        .focusable(true)
+                        .focus_selected(selected)
+                        .child(text(label.clone()).font(tk.tsm(500.).mono()).color(tk.fg))
+                        .children(selected.then(|| crate::ui::ic(&I::CHECK, tk.r(0.9), tk.fg)))
+                        .on_press(move |a: &mut App| {
+                            if let Some(ed) = active(a)
+                                && ed.historical
+                                && ed.hours_open
+                            {
+                                ed.clock = TextEdit::new(value.clone());
+                                ed.hours_open = false;
+                            }
+                        }),
+                    format!("wd-hour-{h}"),
+                    label,
+                    true,
+                    selected,
+                );
+            }
+            menu.mount(
+                tk,
+                layer,
+                col()
+                    .w(tk.r(10.))
+                    .padding(tk.r(0.25))
+                    .label(t("connections:draft.rateTime")),
+                |l| crate::shell::glass(tk, col().min_h(0.).child(l)),
+                rune_kit::Placement::BottomStart,
+                4.,
+            );
+        }
         date_picker::mount(
             a,
             tk,
@@ -441,12 +506,12 @@ pub(super) fn scene(f: &mut Form, wallet: &str, lang: crate::i18n::Lang) {
     let mut ed = Editor::new(f.payment.payees[0].id, "EUR");
     ed.historical = true;
     ed.day = "2026-12-10".into();
-    ed.clock = TextEdit::new("14:30");
+    ed.clock = TextEdit::new("14:00");
     ed.amount = TextEdit::new("90");
     ed.adjustment = TextEdit::new(crate::format::decimal_input_in("1.25", lang));
     ed.requested = ed.args(wallet);
     ed.result = Some(json!({"minor":9000,"basis_points":125,"currency":"EUR",
-        "as_of":"2026-12-10T14:30:00Z","timestamp":"2026-12-10T14:30:00Z",
+        "as_of":"2026-12-10T14:00:00Z","timestamp":"2026-12-10T14:00:00Z",
         "rate":"80000.00","adjusted":"81000.00","source":"manual","amount_sat":111111}));
     f.fiat = Some(ed);
 }
@@ -555,6 +620,7 @@ pub(super) fn panel(a: &App, tk: &Tk, ed: &Editor) -> El {
                     .on_press(move |a: &mut App| {
                         dismiss_calendar(a);
                         if let Some(ed) = active(a) {
+                            ed.hours_open = false;
                             ed.historical = past;
                         }
                     })
@@ -574,6 +640,7 @@ pub(super) fn panel(a: &App, tk: &Tk, ed: &Editor) -> El {
                 .child(mode),
         );
         if ed.historical {
+            use crate::ui::popup::TriggerExt;
             let date = ed.day.clone();
             let label = date_picker::format_display(&date, crate::i18n::lang())
                 .unwrap_or_else(|| date.clone());
@@ -609,65 +676,102 @@ pub(super) fn panel(a: &App, tk: &Tk, ed: &Editor) -> El {
                             }),
                     )
                     .child(
-                        input(
-                            tk,
-                            "wd-fiat-time",
-                            "connections:draft.rateTime",
-                            &ed.clock,
-                            "12:00",
-                            "UTC",
-                            |e| &mut e.clock,
-                        )
-                        .w(tk.r(9.)),
+                        crate::ui::fields::select(tk)
+                            .key("wd-fiat-time")
+                            .h(tk.r(2.25))
+                            .w(tk.r(10.))
+                            .role("combobox")
+                            .label(t("connections:draft.rateTime"))
+                            .a11y_value(format!("{} UTC", ed.clock.text))
+                            .child(
+                                text(format!("{} UTC", ed.clock.text))
+                                    .key("wd-fiat-time-field")
+                                    .font(tk.tsm(500.).mono())
+                                    .color(tk.fg)
+                                    .grow(1.),
+                            )
+                            .child(crate::ui::ic(&I::CHEVRON_DOWN, tk.r(0.9), tk.muted_fg))
+                            .select_trigger(ed.hours_open, |a| {
+                                dismiss_calendar(a);
+                                if let Some(ed) = active(a) {
+                                    ed.hours_open = !ed.hours_open;
+                                }
+                            }),
                     ),
             );
         }
-        let sign = segmented(
-            tk,
-            [false, true]
-                .into_iter()
-                .map(|discount| {
-                    segment(
-                        tk,
-                        if discount {
-                            "wd-discount"
-                        } else {
-                            "wd-premium"
-                        },
-                        t(if discount {
-                            "connections:draft.discount"
-                        } else {
-                            "connections:draft.premium"
-                        }),
-                        ed.discount == discount,
-                    )
-                    .on_press(move |a: &mut App| {
-                        if let Some(ed) = active(a) {
-                            ed.discount = discount;
-                        }
-                    })
-                })
-                .collect(),
-        );
-        let adjustment = input(
-            tk,
-            "wd-fiat-bps",
-            "connections:draft.priceAdjustment",
-            &ed.adjustment,
-            "0",
-            "%",
-            |e| &mut e.adjustment,
-        );
+        let adjustment_label = if ed.adjustment.text.trim().is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{}{} %",
+                if ed.discount { "−" } else { "+" },
+                ed.adjustment.text.trim()
+            )
+        };
         group = group.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.55))
-                .flex_wrap()
-                .child(sign)
-                .child(rune::el().grow(1.))
-                .child(adjustment.w(tk.r(9.))),
+            compose::disclosure(
+                tk,
+                "wd-adjust-rate",
+                &t("connections:draft.adjustment"),
+                &adjustment_label,
+                ed.adjusting,
+            )
+            .on_press(|a: &mut App| {
+                if let Some(ed) = active(a) {
+                    ed.adjusting = !ed.adjusting;
+                }
+            }),
         );
+        if ed.adjusting {
+            let sign = segmented(
+                tk,
+                [false, true]
+                    .into_iter()
+                    .map(|discount| {
+                        segment(
+                            tk,
+                            if discount {
+                                "wd-discount"
+                            } else {
+                                "wd-premium"
+                            },
+                            t(if discount {
+                                "connections:draft.discount"
+                            } else {
+                                "connections:draft.premium"
+                            }),
+                            ed.discount == discount,
+                        )
+                        .on_press(move |a: &mut App| {
+                            if let Some(ed) = active(a) {
+                                ed.discount = discount;
+                            }
+                        })
+                    })
+                    .collect(),
+            );
+            let adjustment = input(
+                tk,
+                "wd-fiat-bps",
+                "connections:draft.priceAdjustment",
+                &ed.adjustment,
+                "0",
+                "%",
+                |e| &mut e.adjustment,
+            );
+            group = group.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .key("wd-price-adjustment")
+                    .gap(tk.r(0.55))
+                    .flex_wrap()
+                    .child(sign)
+                    .child(rune::el().grow(1.))
+                    .child(adjustment.w(tk.r(9.))),
+            );
+        }
     } else {
         group = group.child(
             compose::disclosure(

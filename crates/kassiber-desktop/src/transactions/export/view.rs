@@ -1378,11 +1378,7 @@ fn amount_cell(tk: &Tk, l: &Line, hide: bool) -> El {
         _ => Flow::Transfer,
     };
     let chip = super::super::style::flow_chip(tk, flow);
-    let glyph: &'static rune::Icon = match flow {
-        Flow::Incoming => &I::ARROW_DOWN_RIGHT,
-        Flow::Outgoing => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
-    };
+    let glyph = super::super::style::flow_glyph(flow);
     let dir_name = match flow {
         Flow::Incoming => t("transactions:flow.incoming"),
         Flow::Outgoing => t("transactions:flow.outgoing"),
@@ -1427,16 +1423,21 @@ fn amount_cell(tk: &Tk, l: &Line, hide: bool) -> El {
     r
 }
 
-/// `previewColumnWidths`: each column's longest cell in characters (at most 40), drawn as
-/// `calc(Nch + 1.5rem)`; 1 ch of DM Sans at `text-xs` is 0.555 em.
+/// Size the preview from the actual glyphs. Long values keep their full text on hover.
 fn col_width(tk: &Tk, columns: &[String], rows: &[Value], c: usize) -> f32 {
-    let mut longest = columns.get(c).map(|s| s.chars().count()).unwrap_or(0);
-    for r in rows {
-        if let Some(s) = r.get(c).and_then(Value::as_str) {
-            longest = longest.max(s.chars().count());
-        }
-    }
-    longest.min(40) as f32 * 0.555 * tk.r(0.75) + tk.r(1.5)
+    let measure = |s: &str, style| {
+        let end = s.char_indices().nth(40).map_or(s.len(), |(i, _)| i);
+        tb::text_width(&s[..end], style)
+    };
+    let head = columns
+        .get(c)
+        .map(|h| measure(h, tk.txs(500.)))
+        .unwrap_or_default();
+    rows.iter()
+        .filter_map(|r| r.get(c).and_then(Value::as_str))
+        .map(|s| measure(s, tk.txs(400.).features("'tnum' 1")))
+        .fold(head, f32::max)
+        + tk.r(1.5)
 }
 
 fn is_numeric(s: &str) -> bool {
@@ -1455,11 +1456,17 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
                 .collect()
         })
         .unwrap_or_default();
-    let rows = sheet["rows"].as_array().cloned().unwrap_or_default();
+    let rows = sheet["rows"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let widths: Vec<f32> = (0..columns.len())
-        .map(|c| col_width(tk, &columns, &rows, c))
+        .map(|c| col_width(tk, &columns, rows, c))
         .collect();
-    let num_w = tk.r(2.25);
+    let row_h = tk.r(1.75);
+    let num_w = tk
+        .r(2.25)
+        .max(tb::text_width(&rows.len().to_string(), tk.txs(400.).features("'tnum' 1")) + tk.r(1.));
     let total_w: f32 = widths.iter().sum::<f32>() + num_w;
     let font = tk.txs(400.0);
     let head_h = tk.r(tb::HEAD_H_COMPACT);
@@ -1497,7 +1504,7 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             n,
-            28.0,
+            row_h,
             |_s: &App, i| Cow::Owned(format!("r{i}")),
             move |s: &App, i| {
                 let Some(r) = s
@@ -1507,11 +1514,11 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
                     .as_ref()
                     .and_then(|p| p["sheets"][0]["rows"].get(i))
                 else {
-                    return el().h(28.0);
+                    return el().h(row_h);
                 };
                 let mut rr = row()
                     .w(total_w)
-                    .h(28.0)
+                    .h(row_h)
                     .fill(if i % 2 == 1 {
                         tk2.muted.alpha(0.3)
                     } else {
@@ -1521,7 +1528,7 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
                 rr = rr.child(
                     row()
                         .w(num_w)
-                        .h(28.0)
+                        .h(row_h)
                         .px(tk2.r(0.5))
                         .center_y()
                         .justify_end()
@@ -1535,7 +1542,7 @@ fn raw_table(tk: &Tk, sheet: &Value) -> El {
                 );
                 for (c, w) in widths2.iter().enumerate() {
                     let v = r.get(c).and_then(Value::as_str).unwrap_or("");
-                    let mut cell = row().w(*w).h(28.0).px(tk2.r(0.75)).center_y();
+                    let mut cell = row().w(*w).h(row_h).px(tk2.r(0.75)).center_y();
                     if is_numeric(v) {
                         cell = cell.justify_end();
                     }
@@ -1671,10 +1678,12 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                         ),
                 )
                 .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
+                    text(crate::i18n::reason_label(
+                        tx["reason"].as_str().unwrap_or(""),
+                    ))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .single_line(),
                 ),
         );
     }

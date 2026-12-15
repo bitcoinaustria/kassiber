@@ -60,7 +60,7 @@ impl State {
 fn enabled(a: &App) -> bool {
     a.prefs.experimental_pro && !a.locked && !a.prefs.hide_sensitive() && a.shell.book.is_some()
 }
-pub(super) fn poll(a: &mut App) -> bool {
+pub(super) fn poll(a: &mut App, tx: &mut rune::Tx) -> bool {
     if !enabled(a) {
         if !a.prefs.experimental_pro || a.locked {
             a.wallets.inbox = State::default()
@@ -76,6 +76,7 @@ pub(super) fn poll(a: &mut App) -> bool {
         && super::detail::focus_proposal(a, &id, &rev)
     {
         a.wallets.inbox.target = None;
+        tx.scroll_to_instant("app-main", 0., 0.);
         return true;
     }
     if a.refreshing_book()
@@ -359,6 +360,6 @@ fn bell_is_book_scoped_hides_private_data_and_bounds_submissions() {
     assert_eq!(count(&a), 0);
     assert!(panel(&a, &a.tk()).is_none());
     a.prefs.experimental_pro = false;
-    poll(&mut a);
+    poll(&mut a, &mut rune::Tx::default());
     assert!(a.wallets.inbox.sent.is_empty());
 }

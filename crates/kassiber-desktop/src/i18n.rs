@@ -393,6 +393,21 @@ pub fn tc(key: &str, count: usize, args: &[(&str, &str)]) -> String {
     }
 }
 
+/// A quarantine reason code as the user reads it: its category label when the bundles have
+/// one, else the code in words ("unpaired_transfer" → "Unpaired transfer"), never the raw code.
+pub fn reason_label(code: &str) -> String {
+    let key = format!("journals:quarantine.category.{code}");
+    if has(&key) {
+        return t(&key);
+    }
+    let words = code.replace('_', " ");
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// Whether a key exists in the current language or English.
 pub fn has(key: &str) -> bool {
     let key = qualify(key);

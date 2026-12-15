@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 pub(super) const TAG: &str = "wallets.detail.signers";
 
+#[cfg(feature = "pro")]
+pub(super) mod health;
 type Names = std::collections::BTreeMap<String, String>;
 
 #[derive(Default)]
@@ -81,6 +83,7 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
     {
         #[cfg(feature = "pro")]
         {
+            d.reminder_policy = r.data["policy_id"].as_str().and_then(txid);
             d.queue.set_saved(&r.data["queued"]);
             d.queue.workspace = r.data["workspace"].clone();
             d.queue.held = r.data["held"].clone();
@@ -95,6 +98,8 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
 
 #[derive(Default)]
 pub(super) struct History {
+    #[cfg(feature = "pro")]
+    health: Option<health::State>,
     data: Value,
     pending: Option<Ticket>,
     editing: Option<String>,
@@ -155,6 +160,15 @@ pub(super) fn poll(a: &mut App, _tx: &mut rune::Tx) -> bool {
         close(a);
         return true;
     }
+    #[cfg(feature = "pro")]
+    if a.wallets
+        .detail
+        .signers
+        .as_ref()
+        .is_some_and(|h| h.health.is_some())
+    {
+        return health::poll(a, _tx);
+    }
     if let Some(qr) = a
         .wallets
         .detail
@@ -195,7 +209,7 @@ fn request(a: &mut App, mut args: Value) {
     h.verified = args["action"] == "verify";
     if !matches!(
         args["action"].as_str(),
-        Some("list" | "transactions" | "export" | "verify")
+        Some("list" | "transactions" | "export" | "verify" | "health")
     ) {
         h.cursors.clear();
     }
@@ -306,6 +320,11 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
     let d = &mut a.wallets.detail;
     let Some(h) = &mut d.signers else { return };
     h.pending = None;
+    #[cfg(feature = "pro")]
+    if h.health.is_some() {
+        health::reply(a, r);
+        return;
+    }
     {
         let saving = h.save.take();
         if h.export
@@ -402,6 +421,15 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
 // The docked transaction may have acquired a new receipt while the signer
 // workspace stays open. Never interrupt a rename, export or manual check.
 pub(super) fn refresh(a: &mut App) {
+    #[cfg(feature = "pro")]
+    if a.wallets
+        .detail
+        .signers
+        .as_ref()
+        .is_some_and(|h| h.health.is_some())
+    {
+        return;
+    }
     if visible(a)
         && a.wallets.detail.signers.as_ref().is_some_and(|h| {
             h.inline
@@ -459,7 +487,7 @@ fn policy_heading(tk: &Tk, required: usize, total: usize) -> El {
         )
 }
 
-fn transaction_id(a: &App, tk: &Tk, index: usize, txid: &str) -> El {
+pub(super) fn transaction_id(a: &App, tk: &Tk, index: usize, txid: &str) -> El {
     let key = format!("signer-copy-{index}-{txid}");
     let copied = a
         .wallets
@@ -716,6 +744,13 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
     if !visible(a) {
         return None;
     }
+    #[cfg(feature = "pro")]
+    if let Some(test) = &h.health {
+        return a
+            .prefs
+            .experimental_pro
+            .then(|| health::panel(a, tk, h, test));
+    }
     if h.export {
         export_dialog(a, tk, layer, h);
         if !h.inline {
@@ -817,25 +852,35 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                     .filter(|n| !n.is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| t("connections:pro.unnamed"));
-                items.push(
+                let entry = row()
+                    .key(format!("signer-{fp}"))
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("{} {label} {fp}", t("connections:draft.edit")))
+                    .help(t("connections:draft.edit"))
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.7))
+                    .radius(tk.r(0.45))
+                    .py(tk.r(0.18))
+                    .pr(tk.r(0.5))
+                    .hover(tk.accent)
+                    .focus_highlight(tk.accent)
+                    .child(view::signer(tk, fp, &label, false))
+                    .child(ic(&I::PENCIL, tk.r(0.95), tk.muted_fg))
+                    .on_press(move |a: &mut App| edit(a, &id));
+                #[cfg(feature = "pro")]
+                let entry = if a.prefs.experimental_pro && h.inline {
                     row()
-                        .key(format!("signer-{fp}"))
-                        .role("button")
-                        .focusable(true)
-                        .label(format!("{} {label} {fp}", t("connections:draft.edit")))
-                        .help(t("connections:draft.edit"))
                         .w_full()
                         .center_y()
-                        .gap(tk.r(0.7))
-                        .radius(tk.r(0.45))
-                        .py(tk.r(0.18))
-                        .pr(tk.r(0.5))
-                        .hover(tk.accent)
-                        .focus_highlight(tk.accent)
-                        .child(view::signer(tk, fp, &label, false))
-                        .child(ic(&I::PENCIL, tk.r(0.95), tk.muted_fg))
-                        .on_press(move |a: &mut App| edit(a, &id)),
-                );
+                        .gap(tk.r(0.35))
+                        .child(entry.w(0.).grow(1.))
+                        .child(health::entry(a, tk, h, fp))
+                } else {
+                    entry
+                };
+                items.push(entry);
             }
             actions.push(
                 button(
@@ -1075,7 +1120,7 @@ mod tests {
         tests::{answer, answer_error, drop_answers, inject_ticket, quiet_app},
     };
 
-    fn history() -> App {
+    pub(super) fn history() -> App {
         let mut a = quiet_app();
         a.prefs.experimental_pro = cfg!(feature = "pro");
         a.route = Route("/connections/w".into());
@@ -1095,7 +1140,7 @@ mod tests {
         a
     }
 
-    fn pending(a: &mut App) -> String {
+    pub(super) fn pending(a: &mut App) -> String {
         let id = a
             .pending
             .iter()

@@ -8,6 +8,8 @@ pub(super) struct State {
     pub(super) index: Option<u64>,
     pub(super) location: Option<Value>,
     pub(super) checking: bool,
+    pub(super) copied: bool,
+    pub(super) zoomed: bool,
     pub(super) displayed: bool,
     pub(super) comparison: TextEdit,
 }
@@ -208,6 +210,7 @@ fn next(a: &mut App) {
 fn copy_target(tk: &Tk, key: &str, el: El) -> El {
     el.key(key.to_owned())
         .role("button")
+        .cursor(rune::Cursor::Pointer)
         .label(t("connections:draft.copy"))
         .focusable(true)
         .focus_highlight(tk.accent)
@@ -226,6 +229,9 @@ fn copy(a: &mut App, tx: &mut Tx) {
         && let Some(address) = r["address"].as_str()
     {
         crate::osleaks::clipboard::copy(a, tx, address);
+        if let Some(f) = &mut a.wallets.detail.draft {
+            f.receive.copied = true;
+        }
         a.toast(
             ToastTone::Success,
             &t("connections:draft.addressCopied"),
@@ -428,6 +434,17 @@ fn select_action(a: &mut App, pay: bool) {
     }
 }
 
+pub(super) fn toggle_zoom(a: &mut App) {
+    if let Some(f) = &mut a.wallets.detail.draft
+        && f.receiving
+        && !f.receive.checking
+        && f.review.is_some()
+        && f.message.is_none()
+    {
+        f.receive.zoomed = !f.receive.zoomed;
+    }
+}
+
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
     if let Some(m) = &f.message {
         message::mount(a, tk, layer, f, m);
@@ -490,26 +507,80 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                     ),
             );
         content = content.child(head);
-        if !f.receive.checking
-            && let Some(qr) = exchange::Frames::address(tk, address)
-        {
-            content = content.child(row().w_full().center().child(copy_target(
-                tk,
-                "wd-copy-qr",
-                col().child(qr),
-            )));
-        }
         let block = address_block(tk, r, address, compare(&f.receive.comparison.text, address));
-        content = content.child(if f.receive.checking {
-            block
-        } else {
-            copy_target(tk, "wd-copy-address", block)
-        });
         if f.receive.checking {
+            content = content.child(block);
             content = content
                 .child(ui::helper(tk, &t("connections:draft.compareHint")))
                 .child(check_panel(a, tk, f, r, address));
         } else {
+            let zoomed = f.receive.zoomed;
+            let wide = a.shell.window_w >= tk.r(52.);
+            let mut detail = col().gap(tk.r(0.65));
+            detail = if wide {
+                detail.w(0.).grow(1.)
+            } else {
+                detail.w_full()
+            };
+            if let Some(wallet) = super::super::current(a) {
+                detail = detail.child(
+                    text(wallet.label.clone())
+                        .font(tk.tlg(600.))
+                        .color(tk.fg)
+                        .w_full()
+                        .wrap_anywhere(),
+                );
+            }
+            detail = detail.child(copy_target(tk, "wd-copy-address", block));
+            if f.receive.location.is_none() && r["next_index"].is_u64() {
+                detail = detail.child(
+                    row().child(
+                        button(
+                            tk,
+                            "wd-next-address",
+                            Variant::Ghost,
+                            Size::Sm,
+                            Some(&I::ARROW_RIGHT),
+                            &t("connections:draft.nextAddress"),
+                            true,
+                        )
+                        .on_press(next),
+                    ),
+                );
+            }
+            let mut body = if wide {
+                row().center_y()
+            } else {
+                col().items_center()
+            };
+            let size = if zoomed {
+                let w = a.shell.window_w / tk.r(1.) - if wide { 32. } else { 6. };
+                let h = crate::shell::window_h(a) / tk.r(1.) - if wide { 17. } else { 33. };
+                w.min(h).clamp(21., 34.)
+            } else {
+                15.
+            };
+            if let Some(qr) = exchange::Frames::address_sized(tk, address, size) {
+                let hint = t(if zoomed {
+                    "connections:draft.shrinkQr"
+                } else {
+                    "connections:draft.enlargeQr"
+                });
+                body = body.child(
+                    col()
+                        .key("wd-zoom-qr")
+                        .role("button")
+                        .cursor(rune::Cursor::Pointer)
+                        .focusable(true)
+                        .focus_highlight(tk.accent)
+                        .label(hint.clone())
+                        .help(hint)
+                        .expanded(zoomed)
+                        .child(qr)
+                        .on_press(toggle_zoom),
+                );
+            }
+            content = content.child(body.w_full().gap(tk.r(1.35)).child(detail));
             if f.receive.location.is_some() {
                 let mut actions = row().w_full().gap(tk.r(0.5)).flex_wrap();
                 if can_pay(a, r) {
@@ -547,20 +618,6 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                     content = content.child(ui::helper(tk, &t("connections:explorer.multisig")));
                 }
             }
-            if f.receive.location.is_none() && r["next_index"].is_u64() {
-                content = content.child(
-                    button(
-                        tk,
-                        "wd-next-address",
-                        Variant::Outline,
-                        Size::Sm,
-                        Some(&I::ARROW_RIGHT),
-                        &t("connections:draft.nextAddress"),
-                        true,
-                    )
-                    .on_press(next),
-                );
-            }
             content = content
                 .child(ui::helper(
                     tk,
@@ -568,10 +625,16 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                         "connections:explorer.changeWarning"
                     } else if f.receive.location.is_some() {
                         "connections:explorer.depositWarning"
+                    } else if f.receive.copied {
+                        "connections:safety.compare"
                     } else {
                         "connections:draft.receiveHelp"
                     }),
                 ))
+                .children(
+                    (f.receive.copied && (f.receive.location.is_some() || r["branch"] == 1))
+                        .then(|| ui::helper(tk, &t("connections:safety.compare"))),
+                )
                 .child(
                     ui::dialog_footer(
                         tk,
@@ -579,7 +642,11 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                             button(
                                 tk,
                                 "wd-verify-address",
-                                Variant::Outline,
+                                if f.receive.copied {
+                                    Variant::Default
+                                } else {
+                                    Variant::Outline
+                                },
                                 Size::Sm,
                                 Some(&I::SHIELD_CHECK),
                                 &t("connections:draft.checkAddress"),
@@ -589,13 +656,18 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                                 if let Some(f) = &mut a.wallets.detail.draft
                                     && f.receiving
                                 {
+                                    f.receive.zoomed = false;
                                     f.receive.checking = true;
                                 }
                             }),
                             button(
                                 tk,
                                 "wd-copy-receive",
-                                Variant::Default,
+                                if f.receive.copied {
+                                    Variant::Outline
+                                } else {
+                                    Variant::Default
+                                },
                                 Size::Sm,
                                 Some(&I::COPY),
                                 &t("connections:draft.copy"),
@@ -619,7 +691,17 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
         tk,
         layer,
         "wd-receive-dialog",
-        tk.r(34.),
+        if f.receive.zoomed {
+            tk.r(if a.shell.window_w >= tk.r(52.) {
+                66.
+            } else {
+                39.
+            })
+        } else if !f.receive.checking && a.shell.window_w >= tk.r(52.) {
+            tk.r(49.)
+        } else {
+            tk.r(34.)
+        },
         &title,
         content,
         close,
@@ -638,6 +720,86 @@ mod tests {
         );
         json!({"wallet":"w","address":address.to_string(),"network":"signet","index":12,
            "total":3,"required":2,"device_display":true})
+    }
+
+    #[test]
+    fn zoom_only_changes_the_presentation_of_the_current_address() {
+        let mut a = quiet_app();
+        scene_receive(&mut a, false, false);
+        let before = a.wallets.detail.draft.as_ref().unwrap().review.clone();
+        let calls = a.sent.len();
+        toggle_zoom(&mut a);
+        assert!(a.wallets.detail.draft.as_ref().unwrap().receive.zoomed);
+        back(&mut a);
+        let f = a.wallets.detail.draft.as_ref().unwrap();
+        assert!(!f.receive.zoomed);
+        assert_eq!(f.review, before);
+        assert_eq!(a.sent.len(), calls);
+    }
+
+    #[test]
+    fn qr_click_enlarges_in_place_and_preserves_the_copy_button() {
+        fn render(a: &App, _: &mut rune::Cx<App>) -> El {
+            let mut layer = vec![];
+            mount(
+                a,
+                &a.tk(),
+                &mut layer,
+                a.wallets.detail.draft.as_ref().unwrap(),
+            );
+            rune_kit::root(col().key("sh-root").w_full().h_full(), layer)
+        }
+        for size in [(860., 740.), (1440., 960.)] {
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "receive",
+                size,
+                page::tests::payment,
+                render,
+            ))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.shell.window_w = size.0;
+                a.shell.window_h = size.1;
+                scene_receive(a, false, false);
+            });
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            let rect = |rt: &rune::Runtime<App>, key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect
+            };
+            let qr = rect(&rt, "wd-zoom-qr");
+            rt.click("wd-zoom-qr");
+            rt.settle_all();
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            assert!(rect(&rt, "wd-zoom-qr")[2] > qr[2]);
+            let [_, y, _, h] = rect(&rt, "wd-copy-receive");
+            assert!(y + h <= size.1, "{size:?} {y} {h}");
+            let calls = rt.state.sent.len();
+            rt.click("wd-copy-receive");
+            rt.settle_all();
+            let f = rt.state.wallets.detail.draft.as_ref().unwrap();
+            assert!(f.receive.copied && !f.receive.checking && f.usb.is_none());
+            assert_eq!(rt.state.sent.len(), calls);
+            rt.click("wd-zoom-qr");
+            rt.settle_all();
+            assert!(
+                !rt.state
+                    .wallets
+                    .detail
+                    .draft
+                    .as_ref()
+                    .unwrap()
+                    .receive
+                    .zoomed
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
-//! Keep one inventory and transaction page, plus the four latest rows for
-//! the overview. Cursors and explicit coin selections survive paging.
-use super::{App, Conn, El, Read, Reply, Tab, Tk, coins, count, json, row, t, text, tr, txs, ui};
+//! Virtual transaction rows keep their keys when the oldest/newest chunk
+//! scrolls out of the three-chunk window. Only cursor strings survive eviction.
+use super::{App, Conn, El, Read, Reply, Tab, Tk, json, t, ui};
 use crate::{
     app::Ticket,
     ui::button::{Size, Variant, button},
@@ -9,11 +9,18 @@ use crate::{
 #[derive(Default)]
 pub(super) struct State {
     inventory: usize,
+    // These are display rows only. Keep the payment inventory unchanged.
+    pub(super) extra: Vec<serde_json::Value>,
     cursors: Vec<String>,
+    sizes: std::collections::VecDeque<usize>,
+    retry_forward: bool,
     pending: Option<(Ticket, Tab, bool)>,
     failed: Option<Tab>,
 }
 impl State {
+    pub(super) fn skipped(&self) -> usize {
+        (self.cursors.len() + 1).saturating_sub(self.sizes.len().max(1)) * super::RECENT_LIMIT
+    }
     pub(super) fn without_request(self) -> Self {
         Self {
             pending: None,
@@ -23,8 +30,68 @@ impl State {
     }
 }
 
-pub(super) fn use_pages(app: &App, c: &Conn) -> bool {
+/// A horizontal-only scroll would report the entire table as visible to
+/// Rune. Keep the outer viewport for wide windows and bound both axes when
+/// the table needs its own horizontal scrollbar.
+pub(super) fn viewport(a: &App, tk: &Tk, key: &str, label: String, overflow: bool, grid: El) -> El {
+    if !overflow {
+        return grid;
+    }
+    crate::ui::table::region(
+        rune::col()
+            .w_full()
+            .min_w(0.)
+            .max_h((a.shell.window_h - tk.r(17.)).max(tk.r(18.)))
+            .scroll_xy()
+            .child(grid),
+        key,
+        label,
+        true,
+        true,
+    )
+}
+
+pub(super) fn windowed(app: &App, c: &Conn) -> bool {
     super::overview::active(c) || !app.wallets.detail.pages.cursors.is_empty()
+}
+
+pub(super) fn visible(a: &mut App, range: std::ops::Range<usize>) -> bool {
+    let d = &a.wallets.detail;
+    if d.tab != Tab::Transactions
+        || d.pages.pending.is_some()
+        || d.pages.failed == Some(Tab::Transactions)
+        || range.is_empty()
+    {
+        return false;
+    }
+    let n = d.txs.ready().map_or(0, Vec::len);
+    if range.end + 8 >= n && d.tx_cursor.is_some() {
+        navigate(a, Tab::Transactions, true);
+    } else if range.start <= 8 && d.pages.cursors.len() >= d.pages.sizes.len().max(1) {
+        navigate(a, Tab::Transactions, false);
+    }
+    a.wallets.detail.pages.pending.is_some()
+}
+
+pub(super) fn retry(a: &App, tk: &Tk, tab: Tab) -> Option<El> {
+    let pages = &a.wallets.detail.pages;
+    let forward = pages.retry_forward;
+    (pages.failed == Some(tab)).then(|| {
+        ui::strip(tk)
+            .child(ui::helper(tk, &t("connections:workspace.pageFailed")))
+            .child(
+                button(
+                    tk,
+                    "wd-retry",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("connections:accounts.reload"),
+                    pages.pending.is_none(),
+                )
+                .on_press(move |a: &mut App| navigate(a, tab, forward)),
+            )
+    })
 }
 
 fn navigate(a: &mut App, tab: Tab, forward: bool) {
@@ -56,10 +123,10 @@ fn navigate(a: &mut App, tab: Tab, forward: bool) {
                 let Some(cursor) = &d.tx_cursor else { return };
                 Some(cursor)
             } else {
-                if d.pages.cursors.is_empty() {
+                if d.pages.cursors.len() < d.pages.sizes.len().max(1) {
                     return;
                 }
-                d.pages.cursors.iter().rev().nth(1)
+                d.pages.cursors.iter().rev().nth(d.pages.sizes.len())
             };
             if let Some(cursor) = cursor {
                 args["cursor"] = json!(cursor)
@@ -88,119 +155,124 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         return;
     };
     d.pages.failed = Some(tab);
+    d.pages.retry_forward = forward;
     if r.error.is_some() || d.generation != a.book_generation {
         return;
     }
     match tab {
         Tab::Coins => {
             let Some(inv) = d.utxos.ready() else { return };
-            if r.data["wallet"]["id"] != d.wallet
+            let Some(first) = inv["utxos"].as_array() else {
+                return;
+            };
+            let Some(next) = r.data["utxos"].as_array() else {
+                return;
+            };
+            let loaded = first.len() + d.pages.extra.len();
+            let mut ids = std::collections::HashSet::new();
+            if !forward
+                || r.data["wallet"]["id"] != d.wallet
+                || r.data["wallet"] != inv["wallet"]
                 || r.data["freshness"] != inv["freshness"]
+                || r.data["totals"] != inv["totals"]
                 || r.data["summary"]["count"] != inv["summary"]["count"]
-                || r.data["utxos"].as_array().is_none_or(Vec::is_empty)
+                || r.data["summary"]["row_limit"] != inv["summary"]["row_limit"]
+                || next.is_empty()
+                || inv["summary"]["row_limit"].as_u64().is_some_and(|limit| {
+                    let remaining = inv["summary"]["count"]
+                        .as_u64()
+                        .unwrap_or_default()
+                        .saturating_sub(loaded as u64);
+                    loaded as u64 != (d.pages.inventory as u64 + 1).saturating_mul(limit)
+                        || next.len() as u64 != limit.min(remaining)
+                })
+                || !first.iter().chain(&d.pages.extra).chain(next).all(|r| {
+                    r["outpoint"]
+                        .as_str()
+                        .is_some_and(|v| !v.is_empty() && ids.insert(v))
+                })
             {
                 d.selected.clear();
                 return;
             }
-            d.pages.inventory =
-                d.pages
-                    .inventory
-                    .saturating_add_signed(if forward { 1 } else { -1 });
-            d.utxo_visible = coins::PAGE;
-            d.utxos = Read::Ready(r.data.clone());
+            d.pages.inventory += 1;
+            d.pages.extra.extend_from_slice(next);
+            d.utxo_visible += super::coins::PAGE;
         }
         Tab::Transactions => {
-            let Some(rows) = r.data["txs"].as_array().filter(|v| !v.is_empty()) else {
+            let Some(chunk) = r.data["txs"]
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= super::RECENT_LIMIT)
+            else {
                 return;
             };
+            let Read::Ready(rows) = &mut d.txs else {
+                return;
+            };
+            let mut ids = std::collections::HashSet::new();
+            if rows
+                .iter()
+                .chain(chunk)
+                .any(|r| r["id"].is_null() || !ids.insert(&r["id"]))
+            {
+                return;
+            }
+            let pages = &mut d.pages;
+            if pages.sizes.is_empty() {
+                pages.sizes.push_back(rows.len());
+            }
+            let next = super::next_cursor(r);
             if forward {
-                let Some(cursor) = d.tx_cursor.take() else {
+                let Some(cursor) = &d.tx_cursor else {
                     return;
                 };
-                d.pages.cursors.push(cursor);
+                if next.as_ref() == Some(cursor) {
+                    return;
+                }
+                pages.cursors.push(cursor.clone());
+                d.tx_cursor = next;
+                pages.sizes.push_back(chunk.len());
+                rows.extend_from_slice(chunk);
+                if pages.sizes.len() > 3 {
+                    let drop = pages.sizes.pop_front().unwrap();
+                    rows.drain(..drop);
+                }
             } else {
-                d.pages.cursors.pop();
+                if next.as_ref() != pages.cursors.iter().rev().nth(pages.sizes.len() - 1) {
+                    return;
+                }
+                pages.sizes.push_front(chunk.len());
+                rows.splice(0..0, chunk.iter().cloned());
+                if pages.sizes.len() > 3 {
+                    let drop = pages.sizes.pop_back().unwrap();
+                    rows.truncate(rows.len() - drop);
+                    d.tx_cursor = pages.cursors.pop();
+                }
             }
-            d.tx_cursor = super::next_cursor(r);
-            d.tx_visible = txs::PAGE;
-            d.txs = Read::Ready(rows.clone());
-            d.proofs = Default::default();
+            d.proofs
+                .shift(rows, if forward { rows.len() - chunk.len() } else { 0 });
         }
         Tab::Overview | Tab::Details | Tab::Addresses => return,
     }
     d.pages.failed = None;
 }
 
-pub(super) fn controls(a: &App, tk: &Tk, tab: Tab) -> Option<El> {
+pub(super) fn more_coins(a: &mut App) {
     let d = &a.wallets.detail;
-    let (prev, next, label) = match tab {
-        Tab::Coins => {
-            let inv = d.utxos.ready()?;
-            let total = inv["summary"]["count"].as_u64()?;
-            let limit = inv["summary"]["row_limit"].as_u64()?;
-            let start = d.pages.inventory as u64 * limit;
-            let end = start + inv["utxos"].as_array()?.len() as u64;
-            (
-                start > 0,
-                end < total,
-                tr(
-                    "connections:draft.inventoryRange",
-                    &[
-                        ("start", &count((start + 1) as f64)),
-                        ("end", &count(end as f64)),
-                        ("total", &count(total as f64)),
-                    ],
-                ),
-            )
-        }
-        Tab::Transactions => {
-            let page = d.pages.cursors.len();
-            (
-                page > 0,
-                d.tx_cursor.is_some(),
-                tr(
-                    "connections:workspace.transactionPage",
-                    &[("page", &count((page + 1) as f64))],
-                ),
-            )
-        }
-        Tab::Overview | Tab::Details | Tab::Addresses => return None,
+    if d.tab != Tab::Coins || d.pages.failed == Some(Tab::Coins) || d.pages.pending.is_some() {
+        return;
+    }
+    let Some(inv) = d.utxos.ready() else {
+        return;
     };
-    if !prev && !next {
-        return None;
+    if let (Some(limit), Some(total)) = (
+        inv["summary"]["row_limit"].as_u64(),
+        inv["summary"]["count"].as_u64(),
+    ) && limit > 0
+        && (d.pages.inventory as u64 + 1).saturating_mul(limit) < total
+    {
+        navigate(a, Tab::Coins, true);
     }
-    let mut bar = ui::strip(tk)
-        .flex_wrap()
-        .child(
-            text(if d.pages.failed == Some(tab) {
-                t("connections:workspace.pageFailed")
-            } else {
-                label
-            })
-            .font(tk.txs(400.))
-            .color(tk.muted_fg)
-            .wrap()
-            .shrink(),
-        )
-        .child(row().grow(1.));
-    for (forward, enabled, key) in [(false, prev, "back"), (true, next, "next")] {
-        let enabled = enabled && d.pages.pending.is_none();
-        let b = button(
-            tk,
-            format!("wd-page-{key}"),
-            Variant::Outline,
-            Size::Xs,
-            None,
-            &t(&format!("common:actions.{key}")),
-            enabled,
-        );
-        bar = bar.child(if enabled {
-            b.on_press(move |a: &mut App| navigate(a, tab, forward))
-        } else {
-            b
-        });
-    }
-    Some(bar)
 }
 
 #[cfg(test)]
@@ -209,7 +281,7 @@ mod tests {
     use crate::app::tests::{answer, inject_ticket, quiet_app};
 
     #[test]
-    fn many_transaction_pages_keep_only_the_current_rows() {
+    fn many_transaction_pages_keep_a_bounded_window() {
         let mut a = quiet_app();
         a.wallets.detail.generation = a.book_generation;
         let (initial, _ticket) =
@@ -234,11 +306,25 @@ mod tests {
             );
             a.pump();
             let d = &a.wallets.detail;
-            assert_eq!(d.txs.ready().unwrap().len(), 100);
-            assert_eq!(d.txs.ready().unwrap()[0]["id"], 100 * i);
+            let rows = d.txs.ready().unwrap();
+            assert!(rows.len() <= 300);
+            assert_eq!(rows[rows.len() - 100]["id"], 100 * i);
             assert_eq!(d.pages.cursors.len(), i);
             assert_eq!(d.recent[0]["id"], 1);
         }
+        let (id, ticket) = inject_ticket(&mut a, "ui.transactions.list", "wallets.detail.page");
+        a.wallets.detail.pages.pending = Some((ticket, Tab::Transactions, false));
+        let rows = (9700..9800).map(|id| json!({"id":id})).collect::<Vec<_>>();
+        answer(
+            &mut a,
+            &id,
+            "ui.transactions.list",
+            json!({"txs":rows,"hasMore":true,"nextCursor":"c97"}),
+        );
+        a.pump();
+        let d = &a.wallets.detail;
+        assert_eq!(d.txs.ready().unwrap()[0]["id"], 9700);
+        assert_eq!(d.tx_cursor.as_deref(), Some("c99"));
     }
 
     #[test]
@@ -311,6 +397,9 @@ mod tests {
         a.pump();
         assert!(proofs::marker(&a, &a.tk(), &row(0)).is_none());
         assert!(proofs::marker(&a, &a.tk(), &row(144)).is_some());
+        // The surviving rows whose earlier request was cancelled are retried.
+        assert!(proofs::poll(&mut a, &c));
+        assert!(!proofs::poll(&mut a, &c));
     }
 
     #[test]

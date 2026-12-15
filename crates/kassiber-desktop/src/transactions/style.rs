@@ -150,6 +150,30 @@ pub fn flow_chip(tk: &Tk, flow: super::model::Flow) -> Chip {
     }
 }
 
+pub fn flow_glyph(flow: super::model::Flow) -> &'static rune::Icon {
+    use super::model::Flow;
+    match flow {
+        Flow::Incoming => &crate::icons::ARROW_DOWN_RIGHT,
+        Flow::Outgoing => &crate::icons::ARROW_UP_RIGHT,
+        _ => &crate::icons::ARROW_LEFT_RIGHT,
+    }
+}
+
+/// Shared leading cell for wallet history and the book's transaction table.
+pub fn flow_tile(tk: &Tk, flow: super::model::Flow) -> rune::El {
+    let c = flow_chip(tk, flow);
+    let size = tk.r(crate::ui::table::LEAD);
+    rune::row()
+        .size(size, size)
+        .center()
+        .radius(tk.r(0.375))
+        .fill(c.bg)
+        .border(1., c.ring)
+        .border_layout()
+        .a11y_hidden()
+        .child(crate::ui::ic(flow_glyph(flow), tk.r(0.875), c.fg))
+}
+
 /// The row amount's tone: `text-emerald-700 dark:text-emerald-300` / red, else muted.
 pub fn amount_color(tk: &Tk, flow: super::model::Flow) -> Color {
     use super::model::Flow;

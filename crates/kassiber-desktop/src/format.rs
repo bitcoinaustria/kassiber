@@ -267,12 +267,10 @@ pub fn signed_msat_sats(msat: i128) -> String {
 
 /// Localize an exact decimal without grouping or parsing it as a float.
 /// The editor retains every significant and trailing digit.
-#[cfg(feature = "pro")]
 pub fn decimal_input(s: &str) -> String {
     decimal_input_in(s, crate::i18n::lang())
 }
 
-#[cfg(feature = "pro")]
 pub fn decimal_input_in(s: &str, lang: crate::i18n::Lang) -> String {
     use crate::i18n::Lang;
     match lang {

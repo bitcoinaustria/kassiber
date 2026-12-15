@@ -112,7 +112,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
                 .on_press(|a: &mut App| super::overview::select(a, super::Tab::Details)),
         );
     }
-    if super::overview::active(c) {
+    {
         // "last" can be the creation time or last payment, even on a never-synced wallet.
         let when = c
             .last_sync_at
@@ -490,30 +490,6 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         }
         None => t("connections:detail.metric.noActivity"),
     };
-    // The overview's syncMode is backend_descriptor, file_import, btcpay, …; coverage names the
-    // mode itself.
-    let mode = c
-        .coverage
-        .as_ref()
-        .and_then(|v| v["source_mode"].as_str())
-        .map(str::to_owned)
-        .or_else(|| match c.sync_mode.as_deref() {
-            Some("file_import") => Some("file".into()),
-            Some(m) if m.starts_with("backend_") || m == "btcpay" => Some("live".into()),
-            _ => None,
-        });
-    let source = match mode.as_deref() {
-        Some("live" | "hybrid") => t("connections:detail.source.live"),
-        Some("file") => t("connections:detail.source.file"),
-        _ => t("connections:detail.source.wallet"),
-    };
-    // A backend name is cut in the middle (two backends often share a prefix); the fallback
-    // says where the data comes from in words, so it cuts at the end.
-    let backend = super::wallet_detail(app, c)
-        .and_then(|w| w.get("backend"))
-        .and_then(|b| s(b, "name"))
-        .map(|n| (n.to_owned(), Cut::Middle))
-        .unwrap_or((source, Cut::End));
     let has_history = super::history::has_history(app);
     // `grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)]`: the fact column takes 19 rem, or what
     // its amount needs (its padding and border around it). An amount that would take the
@@ -524,29 +500,47 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         .max(tk.r(16.0))
         .max((amount_w + 2.0 * tk.r(1.0) + 1.0).ceil());
     let wide = width >= tk.r(56.0) && lw <= width * 0.5;
-    let three = !has_history && width >= tk.r(42.0);
-    let facts_items = [
-        (
+    let tracks_coins = app
+        .wallets
+        .detail
+        .utxos
+        .ready()
+        .is_none_or(|inv| inv["support"]["supported"] != false);
+    if !has_history && !tracks_coins {
+        let transactions = tc("overview:holdings.transactions", tx_count as usize, &[]);
+        let summary = if tx_count > 0. && dash_history.and_then(|h| s(h, "earliest")).is_some() {
+            format!("{transactions} · {span}")
+        } else {
+            transactions
+        };
+        return ui::card(tk).child(
+            col()
+                .w_full()
+                .padding(tk.r(1.))
+                .gap(tk.r(0.65))
+                .child(balance)
+                .child(
+                    text(summary)
+                        .font(tk.txs(400.).features("'tnum' 1"))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                ),
+        );
+    }
+    let mut facts_items = Vec::new();
+    if tracks_coins {
+        facts_items.push((
             t("connections:detail.metric.utxos"),
             uv.map(crate::format::count).unwrap_or_else(|| "—".into()),
             ud.map(|d| (d, Some(Cut::End))),
-        ),
-        (
-            t("connections:detail.metric.transactions"),
-            count(tx_count),
-            // A date range: never cut, it wraps below the count.
-            Some((span, None)),
-        ),
-        (
-            t("connections:detail.metric.lastSync"),
-            c.last_sync_at
-                .as_deref()
-                .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()))
-                .unwrap_or_else(|| t("connections:table.never")),
-            Some((backend.0, Some(backend.1))),
-        ),
-    ];
-    let facts: El = if three {
+        ));
+    }
+    facts_items.push((
+        t("connections:detail.metric.transactions"),
+        count(tx_count),
+        Some((span, None)),
+    ));
+    let facts: El = if !has_history && width >= tk.r(42.) {
         let mut r = row()
             .w_full()
             .gap(tk.r(1.5))

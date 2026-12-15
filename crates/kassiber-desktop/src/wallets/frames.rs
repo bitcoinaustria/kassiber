@@ -63,6 +63,11 @@ impl Frames {
 
     #[cfg(feature = "pro")]
     pub(in crate::wallets) fn address(tk: &Tk, address: &str) -> Option<El> {
+        Self::address_sized(tk, address, 15.)
+    }
+
+    #[cfg(feature = "pro")]
+    pub(in crate::wallets) fn address_sized(tk: &Tk, address: &str, size: f32) -> Option<El> {
         let current = QrCode::new(address.as_bytes()).ok()?;
         let view = Self {
             current,
@@ -72,7 +77,7 @@ impl Frames {
             label: "",
             parts: Vec::new(),
         };
-        Some(view.image(tk, 15.0))
+        Some(view.image(tk, size))
     }
     #[cfg(feature = "pro")]
     pub(in crate::wallets) fn new(data: Vec<u8>) -> Option<Self> {

@@ -689,7 +689,8 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
     let d = &app.wallets.detail;
     let hide = app.prefs.hide_sensitive();
     let inv = d.utxos.ready();
-    let all = inv.map(rows).unwrap_or_default();
+    let mut all = inv.map(rows).unwrap_or_default();
+    all.extend_from_slice(&d.pages.extra);
     let total = inv
         .and_then(|i| {
             i.get("summary")
@@ -697,16 +698,8 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
                 .or_else(|| i.get("freshness").and_then(|x| f(x, "active_count")))
         })
         .unwrap_or(all.len() as f64);
-    let returned = inv
-        .and_then(|i| i.get("summary").and_then(|x| f(x, "returned_count")))
-        .unwrap_or(all.len() as f64);
-    let truncated = inv
-        .and_then(|i| {
-            i.get("summary")
-                .and_then(|x| x.get("truncated"))
-                .and_then(Value::as_bool)
-        })
-        .unwrap_or(false);
+    let returned = all.len() as f64;
+    let truncated = returned < total;
     let unsupported = inv.and_then(|i| {
         i.get("support")
             .and_then(|x| x.get("supported"))
@@ -756,17 +749,17 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
     let head = if let Some(inv) = inv.filter(|inv| can_select(app, inv))
         && !d.selected.is_empty()
     {
-        use crate::ui::button::{Size, Variant, button};
+        use crate::ui::button::Variant;
         ui::strip(tk)
             .flex_wrap()
             .child(ic(&I::COINS, tk.r(1.), tk.chart_btc))
             .child(
                 text(format!(
-                    "{} · {}  /  {}",
+                    "{} · {}",
                     t("connections:draft.inputs"),
-                    d.selected.len(),
-                    super::draft::MAX_INPUTS
+                    d.selected.len()
                 ))
+                .help(t("connections:draft.linkCoins"))
                 .font(tk.tsm(500.))
                 .color(tk.muted_fg),
             )
@@ -777,14 +770,14 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
             )
             .child(el().grow(1.))
             .child(
-                button(
+                crate::ui::button::icon_button(
                     tk,
                     "wd-reset-selection",
                     Variant::Ghost,
-                    Size::Sm,
-                    None,
-                    &t("common:actions.reset"),
-                    true,
+                    tk.r(1.7),
+                    &I::X,
+                    tk.r(0.9),
+                    t("common:actions.reset"),
                 )
                 .on_press(|a: &mut App| a.wallets.detail.selected.clear()),
             )
@@ -809,7 +802,7 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
     } else {
         card
     };
-    let card = card.children(super::pages::controls(app, tk, super::Tab::Coins));
+    let card = card.children(super::pages::retry(app, tk, super::Tab::Coins));
     let content: El = match &d.utxos {
         Read::Loading => col()
             .w_full()
@@ -857,20 +850,25 @@ fn can_select(app: &App, inv: &Value) -> bool {
 }
 
 #[cfg(feature = "pro")]
-fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
+fn pick(app: &App, tk: &Tk, r: &Value, key: &str, single: bool) -> El {
+    let pending = super::draft::mempool::candidate(r);
     let point = outpoint(r).to_owned();
     let Some(sats) = r["amount_sat"]
         .as_u64()
-        .filter(|_| confirmed(r) && r["asset"] == "BTC" && !point.is_empty())
+        .filter(|_| (confirmed(r) || pending) && r["asset"] == "BTC" && !point.is_empty())
     else {
         return el().w(tk.r(2.));
     };
-    if app.wallets.detail.queue.held.get(&point).is_some() {
-        return row()
-            .size(tk.r(2.), tk.r(2.))
-            .center()
-            .help(t("connections:advanced.reserved"))
-            .child(ic(&I::CLOCK, tk.r(1.), tk.warn.text));
+    if let Some(reserved) = app.wallets.detail.queue.held.get(&point) {
+        let mut hint = t("connections:advanced.reserved");
+        if let Some(id) = reserved.as_str().and_then(super::signers::txid) {
+            hint.push_str(&format!(" · {id}"));
+        }
+        return row().size(tk.r(2.), tk.r(2.)).center().help(hint).child(ic(
+            &I::CLOCK,
+            tk.r(1.),
+            tk.warn.text,
+        ));
     }
     let q = &app.wallets.detail.queue;
     if q.locked(&point) {
@@ -888,7 +886,11 @@ fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
     }
     let chosen = &app.wallets.detail.selected;
     let on = chosen.contains_key(&point);
-    let enabled = on || chosen.len() < super::draft::MAX_INPUTS;
+    let allowed = move |d: &super::State, single: bool| {
+        d.selected.is_empty()
+            || (!pending && !single && d.selected.len() < super::draft::MAX_INPUTS)
+    };
+    let enabled = on || allowed(&app.wallets.detail, single);
     let action = t(if on {
         "connections:draft.remove"
     } else {
@@ -903,7 +905,11 @@ fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
         .disabled(!enabled)
         .focusable(enabled)
         .label(format!("{action} · {} · {point}", super::draft::sats(sats)))
-        .help(t("connections:draft.linkCoins"))
+        .help(t(if pending || single {
+            "connections:bump.spendHelp"
+        } else {
+            "connections:draft.linkCoins"
+        }))
         .child(ui::checkbox_box(tk, on, enabled));
     if enabled {
         control = control.on_press(move |a: &mut App| {
@@ -919,11 +925,11 @@ fn pick(app: &App, tk: &Tk, r: &Value, key: &str) -> El {
             if a.wallets.detail.queue.blocked(&point) {
                 return;
             }
-            let chosen = &mut a.wallets.detail.selected;
+            let d = &mut a.wallets.detail;
             if on {
-                chosen.remove(&point);
-            } else if chosen.len() < super::draft::MAX_INPUTS {
-                chosen.insert(point.clone(), sats);
+                d.selected.remove(&point);
+            } else if allowed(d, super::draft::mempool::selected(d)) {
+                d.selected.insert(point.clone(), sats);
             }
         });
     }
@@ -988,63 +994,69 @@ fn table(
     // The browser's auto table layout: each column's widest cell, then the spare width shared
     // in proportion to those widths.
     let shown_rows = &sorted_rows[..shown];
-    let chars = |s: &str| s.chars().count() as f32;
-    let hdr = |k: &str| chars(&t(k)) * 7.4 + 20.0;
-    // Amounts are measured in their own font: they are never cut.
+    use crate::ui::table::{header_width, text_width as measure};
+    let sorted = |key| header_width(tk, key) + tk.r(0.875 + 0.25 + 0.375);
     let amount_w = shown_rows
         .iter()
-        .map(|r| {
-            rune::text::measure(
-                &utxo_amount_text(r),
-                &[],
-                tk.tsm(500.0).features("'tnum' 1"),
-                None,
-            )
-            .0
-        })
-        .fold(hdr("connections:utxos.column.amount"), f32::max);
-    // A location label asks for at most 18 rem; a longer one cuts in the middle (whole on
-    // hover) rather than widening the table.
+        .map(|r| measure(&utxo_amount_text(r), tk.tsm(500.).features("'tnum' 1")))
+        .fold(sorted("connections:utxos.column.amount"), f32::max);
+    let copy_width = tk.r(0.25 + 1.75);
     let loc_w = shown_rows
         .iter()
         .map(|r| {
-            (chars(&location(r)) * 6.6).min(tk.r(18.0)).max(
-                s(r, "address")
-                    .map(|a| chars(&fmt_address(a)) * 6.5 + 22.0)
-                    .unwrap_or(0.0),
-            )
+            let address = s(r, "address")
+                .map(|a| measure(&fmt_address(a), tk.txs(400.).mono()) + copy_width)
+                .unwrap_or_default();
+            measure(&location(r), tk.tsm(400.))
+                .min(tk.r(18.))
+                .max(address)
         })
-        .fold(hdr("connections:utxos.column.location"), f32::max);
+        .fold(
+            header_width(tk, "connections:utxos.column.location"),
+            f32::max,
+        );
     let conf_w = shown_rows
         .iter()
         .map(|r| {
-            chars(
-                &s(r, "block_time")
-                    .map(date_label)
-                    .unwrap_or_else(|| "—".into()),
-            ) * 5.7
+            let date = s(r, "block_time")
+                .map(date_label)
+                .unwrap_or_else(|| "—".into());
+            measure(&date, tk.txs(400.).features("'tnum' 1"))
         })
-        .fold(hdr("connections:utxos.column.confirmed"), f32::max);
-    let status_w = shown_rows
-        .iter()
-        .map(|r| chars(&status_label(r)) * 5.7 + 18.0)
-        .fold(hdr("connections:utxos.column.status"), f32::max);
-    let op_w = shown_rows
-        .iter()
-        .map(|r| chars(&fmt_outpoint(outpoint(r))) * 6.5 + 26.0)
-        .fold(hdr("connections:utxos.column.outpoint"), f32::max);
+        .fold(sorted("connections:utxos.column.confirmed"), f32::max);
     #[cfg(feature = "pro")]
     let can_draft = can_select(app, inv);
+    #[cfg(not(feature = "pro"))]
+    let can_draft = false;
+    let show_status = can_draft || shown_rows.iter().any(|r| !confirmed(r));
+    let status_w = shown_rows
+        .iter()
+        .filter(|r| can_draft || !confirmed(r))
+        .map(|r| {
+            measure(
+                &status_label(r),
+                tk.txs(if confirmed(r) { 400. } else { 500. }),
+            )
+        })
+        .fold(
+            header_width(tk, "connections:utxos.column.status"),
+            f32::max,
+        );
+    let op_w = shown_rows
+        .iter()
+        .map(|r| measure(&fmt_outpoint(outpoint(r)), tk.txs(400.).mono()) + copy_width)
+        .fold(sorted("connections:utxos.column.outpoint"), f32::max);
+    #[cfg(feature = "pro")]
+    let single = super::draft::mempool::selected(d);
     #[cfg(feature = "pro")]
     let selector_width = if can_draft { tk.r(2.) } else { 0. };
     #[cfg(not(feature = "pro"))]
     let selector_width = 0.;
     let pad = tk.r(1.0);
-    let content = [amount_w, loc_w, conf_w, status_w, op_w];
-    let total_w: f32 = content.iter().sum::<f32>() + 5.0 * pad + selector_width;
+    let sum = amount_w + loc_w + conf_w + op_w + if show_status { status_w } else { 0. };
+    let total_w = sum + (if show_status { 5. } else { 4. }) * pad + selector_width;
     let avail = (width - 2.0 - 2.0 * tk.r(1.0)).max(total_w);
     let spare = avail - total_w;
-    let sum: f32 = content.iter().sum();
     let col_w = |c: f32| c + pad + spare * c / sum;
     let (w_amount, w_loc, w_conf, w_status) = (
         col_w(amount_w),
@@ -1052,10 +1064,7 @@ fn table(
         col_w(conf_w),
         col_w(status_w),
     );
-    let mut hr = crate::ui::table::head(tk)
-        .px(tk.r(1.0))
-        .h(tk.r(crate::ui::table::HEAD_H))
-        .center_y();
+    let mut hr = crate::ui::table::transaction_head(tk).px(tk.r(1.0));
     if selector_width > 0. {
         hr = hr.child(el().w(selector_width));
     }
@@ -1083,15 +1092,15 @@ fn table(
             d.utxo_sort,
             false,
         )))
-        .child(
+        .children(show_status.then(|| {
             row()
                 .w(w_status)
                 .px(tk.r(0.5))
                 .child(crate::ui::table::th_text(
                     tk,
                     t("connections:utxos.column.status"),
-                )),
-        )
+                ))
+        }))
         .child(row().grow(1.0).min_w(0.0).px(tk.r(0.5)).child(sort_head(
             tk,
             &t("connections:utxos.column.outpoint"),
@@ -1099,8 +1108,14 @@ fn table(
             d.utxo_sort,
             true,
         )));
-    let mut body = col().w_full().px(tk.r(1.0));
-    for (i, r) in sorted_rows.iter().take(shown).enumerate() {
+    let length = sorted_rows.len();
+    let data = std::rc::Rc::new(sorted_rows);
+    let keys = data.clone();
+    let theme = tk.clone();
+    let build = move |app: &App, i: usize| {
+        let tk = &theme;
+        let d = &app.wallets.detail;
+        let r = &data[i];
         let reference = s(r, "transaction_id")
             .or_else(|| s(r, "txid"))
             .unwrap_or("")
@@ -1199,7 +1214,7 @@ fn table(
         let line = row();
         #[cfg(feature = "pro")]
         let line = if can_draft {
-            line.child(pick(app, tk, r, &key))
+            line.child(pick(app, tk, r, &key, single))
         } else {
             line
         };
@@ -1242,7 +1257,7 @@ fn table(
                     .color(tk.muted_fg),
                 ),
             )
-            .child(row().w(w_status).px(tk.r(0.5)).child(status))
+            .children(show_status.then(|| row().w(w_status).px(tk.r(0.5)).child(status)))
             .child(
                 row()
                     .grow(1.0)
@@ -1266,29 +1281,59 @@ fn table(
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                 .border_layout();
         }
-        body = body.child(tr_);
-    }
+        tr_
+    };
+    let body = col().w_full().px(tk.r(1.0));
+    let body = if length > PAGE {
+        body.key("wd-coin-rows")
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                shown,
+                tk.r(3.6),
+                move |_: &App, i| {
+                    std::borrow::Cow::Owned(format!(
+                        "wd-utxo-{}",
+                        s(&keys[i], "id").unwrap_or_else(|| outpoint(&keys[i]))
+                    ))
+                },
+                build,
+            )
+            .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
+                if range.is_empty()
+                    || range.end + 6 < shown
+                    || a.wallets.detail.tab != super::Tab::Coins
+                {
+                    return false;
+                }
+                if shown < length && a.wallets.detail.utxo_visible == shown {
+                    a.wallets.detail.utxo_visible += PAGE;
+                    return true;
+                }
+                if shown == length && truncated {
+                    super::pages::more_coins(a);
+                }
+                false
+            })
+    } else {
+        body.children((0..shown).map(|i| build(app, i)))
+    };
     // shadcn's `overflow-x-auto` table container: below the columns' least widths the rows
     // scroll sideways inside the card instead of running past its edge.
     let overflow = total_w > width - 2.0 - 2.0 * tk.r(1.0) + 0.5;
     let grid = col().w(avail + 2.0 * tk.r(1.0)).child(hr).child(body);
-    c = c.child(crate::ui::table::hscroll_if(
+    c = c.child(super::pages::viewport(
+        app,
+        tk,
         "wd-utxo-scroll",
         t("connections:utxos.title"),
         overflow,
         grid,
     ));
-    // The next coins show as the table's end scrolls into view.
-    if shown < sorted_rows.len() {
-        c = c.child(crate::ui::more::end("wd-utxo", shown, |a: &mut App| {
-            a.wallets.detail.utxo_visible += PAGE
-        }));
-    }
-    if shown < sorted_rows.len() || truncated {
+    if shown < length || truncated {
         let (loaded, tot) = if truncated {
             (returned, total)
         } else {
-            (shown as f64, sorted_rows.len() as f64)
+            (shown as f64, length as f64)
         };
         let foot = row()
             .w_full()

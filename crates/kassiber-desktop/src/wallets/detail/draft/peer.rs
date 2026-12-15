@@ -5,7 +5,7 @@ use crate::reports::diag::activity::transfer::{self, Payload};
 use crate::{txdetail::graph::sources::offline, wallets::workspace};
 use std::{sync::Arc, time::Duration};
 
-const PEER: &str = "ui.wallets.peer";
+pub(super) const PEER: &str = "ui.wallets.peer";
 
 #[derive(Default)]
 pub(super) struct Panel {

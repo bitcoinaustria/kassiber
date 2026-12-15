@@ -9,6 +9,7 @@ mod export;
 mod menu;
 pub mod model;
 mod style;
+pub(crate) use style::{amount_color, flow_chip, flow_glyph, flow_tile};
 mod table;
 mod workbench;
 

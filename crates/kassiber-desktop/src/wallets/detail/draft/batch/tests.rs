@@ -191,7 +191,7 @@ fn subtotal_tracks_every_amount_before_a_quote_and_after_an_edit() {
 }
 
 #[test]
-fn filtering_a_batch_keeps_the_whole_transaction_above_the_recipient_list() {
+fn filtering_a_batch_keeps_totals_visible_beside_or_above_the_recipient_list() {
     let size = (1440., 962.);
     let mut rt = rune::App::new(rune::AppSpec::new("batch-review", size, payment, view))
         .headless_runtime(size, rune::Env::new(true, 1.));
@@ -224,8 +224,12 @@ fn filtering_a_batch_keeps_the_whole_transaction_above_the_recipient_list() {
         };
         let list = rect("wd-review-recipients").unwrap();
         for key in ["wd-bdk-preview", "output:change", "payment-inputs"] {
-            let [_, y, _, h] = rect(key).unwrap();
-            assert!(y > 0. && y + h <= list[1], "{query} {key}");
+            let [x, y, w, h] = rect(key).unwrap();
+            let beside = x + w <= list[0] && y + h <= rect("wallet-task-actions").unwrap()[1];
+            assert!(
+                y > 0. && if signing { y + h <= list[1] } else { beside },
+                "{query} {key}"
+            );
         }
         assert!(list[1] < rect("wallet-task-actions").unwrap()[1]);
         assert_eq!(rect(&format!("output:payee-{index}")).is_some(), index < 25);

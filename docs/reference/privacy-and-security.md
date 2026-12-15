@@ -1889,6 +1889,13 @@ the paired daemon for local verification. Pro keeps messages and proofs
 out of the book, signer history, AI tools and payment approvals. Copied
 signatures can remain in another application's clipboard history.
 
+**Test signer** uses a fresh message containing the network, policy
+digest, fingerprint and random nonce. Sharing that text can link the key
+to the policy. Verification runs locally and never creates a PSBT.
+Only a separate USB choice requests the public account information for
+the device check. Optional reminders store a scoped hash and a due day
+in desktop preferences. They do not sync or include names or proofs.
+
 [Account groups](kassiber-pro.md#group-accounts-under-a-wallet) link
 public Bitcoin accounts in this book. Keep group labels free of secrets.
 A wallet listing can share the group ID and label with the CLI and
@@ -1917,6 +1924,12 @@ and may remain in backups. A wallet deletion or full wipe removes the
 corresponding database rows. A normal reset preserves them. These records
 are excluded from the standard inspection response and AI tools.
 The summary contains no extended public keys or signature history.
+
+The Pro speedometer checks replacement options locally on click.
+Automatic coin selection excludes unconfirmed outputs. Explicitly choosing
+one such output in **UTXOs** and selecting **Send** checks its parent
+locally. At confirmed broadcast the wallet's Electrum server also sees
+the parent ID and the script hashes used to recheck the selected output.
 
 **Hold for later** saves up to 64 disjoint proposals per account in the book,
 including any verified partial PSBT. Full backups can contain these data
@@ -2042,8 +2055,9 @@ accounting authority. Loading or creating history sends no network traffic.
 No device key or history name is exposed through AI tools.
 
 The transaction editor computes BDK previews, coin suggestions, acceleration
-options and historical conversions locally. **Check privacy locally** uses
-the book's existing history on request. No graph lookup leaves the device.
+options and historical conversions locally. Opening transaction review
+automatically checks the book's existing history once per review. The
+user can retry failed checks. No graph lookup leaves the device.
 Bitcoin URIs never trigger URL requests.
 Local restrictions cannot revoke a PSBT already shared with another party.
 **Fetch fees & mempool** contacts only the wallet's named Electrum backend

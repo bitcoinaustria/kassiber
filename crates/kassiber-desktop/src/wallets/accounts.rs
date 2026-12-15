@@ -252,12 +252,28 @@ fn request_page(a: &mut App, page: u64) {
         return;
     }
     let mut args = json!({"action":"group_activity","group":group,"page":page});
-    if page != 0
-        && let Some(p) = &a.wallets.accounts.page
-    {
+    if page != 0 {
+        let Some(p) = &a.wallets.accounts.page else {
+            return;
+        };
+        if p.loading.is_some()
+            || p.failed
+            || p.group != group
+            || p.data["more"] != true
+            || p.data["page"] != page - 1
+            || !p.data["version"].is_string()
+        {
+            return;
+        }
         args["version"] = p.data["version"].clone();
     }
     let ticket = a.send_ticket(pro::CONFIG, args, "wallets.accounts.activity");
+    if page != 0
+        && let Some(p) = &mut a.wallets.accounts.page
+    {
+        p.loading = Some(ticket);
+        return;
+    }
     a.wallets.accounts.page = Some(Page {
         group,
         loading: Some(ticket),
@@ -349,7 +365,26 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             p.failed =
                 r.error.is_some() || r.data["group"] != p.group || !r.data["entries"].is_array();
             if !p.failed {
-                p.data = r.data.clone();
+                if p.data.is_null() {
+                    p.failed = r.data["page"] != 0;
+                    if !p.failed {
+                        p.data = r.data.clone();
+                    }
+                } else if p.data["version"] != r.data["version"]
+                    || p.data["total"] != r.data["total"]
+                    || p.data["page"].as_u64().and_then(|n| n.checked_add(1))
+                        != r.data["page"].as_u64()
+                    || r.data["entries"].as_array().is_none_or(Vec::is_empty)
+                {
+                    p.failed = true;
+                } else if let (Some(entries), Some(next)) = (
+                    p.data["entries"].as_array_mut(),
+                    r.data["entries"].as_array(),
+                ) {
+                    entries.extend_from_slice(next);
+                    p.data["page"] = r.data["page"].clone();
+                    p.data["more"] = r.data["more"].clone();
+                }
             }
         }
         "wallets.accounts.options" | "wallets.accounts.save"
@@ -426,6 +461,34 @@ mod tests {
         json!({"groups":[{"group":ID,"label":"Treasury","network":"regtest","balance_msat":9007199254741000i64,"accounts":[
             {"wallet":"a","name":"A","script":"wsh","required":2,"total":3,"index":0,"path":"m/48'/1'/0'/2'","available":true},
             {"wallet":"b","name":"B","script":"tr","index":1,"available":true}]}]})
+    }
+    #[test]
+    fn activity_only_appends_a_contiguous_matching_snapshot() {
+        for (page, version, valid) in [(1, "v1", true), (1, "v2", false), (2, "v1", false)] {
+            let mut a = setup();
+            let (id, ticket) = inject_ticket(&mut a, pro::CONFIG, "wallets.accounts.activity");
+            a.wallets.accounts.page = Some(Page {
+                group: ID.into(),
+                loading: Some(ticket),
+                expanded: Some(0),
+                data: json!({"page":0,"entries":[1],"version":"v1","total":2,"more":true}),
+                ..Default::default()
+            });
+            answer(
+                &mut a,
+                &id,
+                pro::CONFIG,
+                json!({"group":ID,"version":version,"page":page,"entries":[2],"total":2,"more":false}),
+            );
+            a.pump();
+            let p = a.wallets.accounts.page.as_ref().unwrap();
+            assert_eq!(p.failed, !valid);
+            assert_eq!(p.expanded, Some(0));
+            assert_eq!(
+                p.data["entries"],
+                if valid { json!([1, 2]) } else { json!([1]) }
+            );
+        }
     }
     #[test]
     fn old_book_wrong_scope_and_superseded_reads_are_inert() {

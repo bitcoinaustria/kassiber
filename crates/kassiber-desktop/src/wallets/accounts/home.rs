@@ -260,7 +260,7 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
     }
     for (i, c) in g.accounts.iter().enumerate() {
         let id = c.wallet.clone();
-        let mut info = c.detail(a.prefs.hide_sensitive());
+        let mut info = c.policy();
         if !wide
             && let Some(n) = c.utxos
             && !a.prefs.hide_sensitive()
@@ -314,11 +314,22 @@ fn accounts(a: &App, tk: &Tk, g: &Group, wide: bool) -> El {
                 );
             }
             if wide && let Some(n) = c.utxos {
-                right = right.child(text(coins(n)).font(tk.txs(400.)).color(tk.muted_fg));
+                let mut summary = coins(n);
+                if let (Some(b), Some(total)) = (c.balance_msat, g.balance_msat.filter(|n| *n > 0))
+                {
+                    let share = (i128::from(b) * 1000 + i128::from(total) / 2) / i128::from(total);
+                    summary = format!(
+                        "{}  ·  {} %",
+                        summary,
+                        crate::format::decimal_input(&format!("{}.{:01}", share / 10, share % 10))
+                    );
+                }
+                right = right.child(text(summary).font(tk.txs(400.)).color(tk.muted_fg));
             }
         }
         list = list.child(
             entry
+                .help(c.detail(a.prefs.hide_sensitive()))
                 .child(right)
                 .child(ic(&I::CHEVRON_RIGHT, tk.r(0.9), tk.muted_fg))
                 .on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}"))),
@@ -513,7 +524,7 @@ fn activity(a: &App, tk: &Tk, g: &Group) -> El {
         .accounts
         .page
         .as_ref()
-        .filter(|p| p.group == g.group && p.loading.is_none())
+        .filter(|p| p.group == g.group && (p.loading.is_none() || !p.data.is_null()))
     else {
         return card
             .child(top)
@@ -546,43 +557,42 @@ fn activity(a: &App, tk: &Tk, g: &Group) -> El {
         if entries.is_empty() {
             body = body.child(ui::helper(tk, &key("noActivity")).padding(tk.card_pad()));
         }
-        for (i, tx) in entries.iter().enumerate() {
-            body = body.child(transaction(a, tk, g, p, i, tx));
-        }
-    }
-    if page > 0 || p.data["more"] == true {
-        if page > 0 {
-            top = top.child(
-                icon_button(
-                    tk,
-                    "accounts-prev",
-                    Variant::Ghost,
-                    tk.r(1.75),
-                    &I::CHEVRON_LEFT,
-                    tk.r(1.),
-                    key("previous"),
+        if !entries.is_empty() {
+            let theme = tk.clone();
+            let n = entries.len();
+            let has_more = p.data["more"] == true;
+            body = body
+                .key("accounts-activity-list")
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    n,
+                    tk.r(4.1),
+                    |_: &App, i| std::borrow::Cow::Owned(format!("activity-{i}")),
+                    move |a: &App, i| {
+                        let Some(g) = current(a) else {
+                            return rune::el();
+                        };
+                        let Some(p) = &a.wallets.accounts.page else {
+                            return rune::el();
+                        };
+                        transaction(a, &theme, g, p, i, &p.data["entries"][i])
+                    },
                 )
-                .on_press(move |a: &mut App| request_page(a, page - 1)),
-            );
-        }
-        top = top.child(
-            text((page + 1).to_string())
-                .font(tk.txs(500.))
-                .color(tk.muted_fg),
-        );
-        if p.data["more"] == true {
-            top = top.child(
-                icon_button(
-                    tk,
-                    "accounts-next",
-                    Variant::Ghost,
-                    tk.r(1.75),
-                    &I::CHEVRON_RIGHT,
-                    tk.r(1.),
-                    key("next"),
-                )
-                .on_press(move |a: &mut App| request_page(a, page + 1)),
-            );
+                .virtual_rows_version((g.group.clone(), n, p.expanded))
+                .on_visible_rows(move |a: &mut App, r: std::ops::Range<usize>| {
+                    if has_more
+                        && r.end + 4 >= n
+                        && a.wallets
+                            .accounts
+                            .page
+                            .as_ref()
+                            .is_some_and(|p| p.loading.is_none() && p.data["page"] == page)
+                    {
+                        request_page(a, page + 1);
+                        return true;
+                    }
+                    false
+                });
         }
     }
     card.child(top).child(body)
@@ -664,8 +674,8 @@ pub(in crate::wallets) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
                 .w_full()
                 .items_start()
                 .gap(tk.card_gap())
-                .child(holdings.w(0.).grow(0.94))
-                .child(txs.w(0.).grow(1.06)),
+                .child(txs.w(0.).grow(1.14))
+                .child(holdings.w(0.).grow(0.86)),
         )
     } else {
         page.child(holdings).child(txs)

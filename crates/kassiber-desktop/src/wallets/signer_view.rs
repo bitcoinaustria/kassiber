@@ -160,7 +160,7 @@ pub(crate) fn bitcoin_identity(record: &serde_json::Value) -> Option<(&str, Stri
     Some((id, txid.to_ascii_lowercase()))
 }
 
-pub(super) fn proof_style(
+pub(crate) fn proof_style(
     tk: &Tk,
     source: &str,
     n: usize,

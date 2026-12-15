@@ -2,7 +2,7 @@
 use super::super::signers;
 use super::*;
 use crate::i18n::tr;
-use crate::ui::{button::icon_button, ic};
+use crate::ui::button::icon_button;
 
 #[derive(Default)]
 pub(in crate::wallets::detail) struct State {
@@ -13,7 +13,7 @@ pub(in crate::wallets::detail) struct State {
     pub(in crate::wallets::detail) workspace: Value,
     pub(in crate::wallets::detail) tools: super::organize::Tools,
     items: Vec<Value>,
-    page: usize,
+    expanded: bool,
     pub(in crate::wallets::detail) held: Value,
 }
 impl State {
@@ -24,7 +24,8 @@ impl State {
     /// Keep a count-only projection even when reopening an older draft.
     /// Names, fingerprints and partial PSBTs belong to the transaction.
     pub(in crate::wallets::detail) fn set_saved(&mut self, r: &Value) {
-        self.page = 0;
+        self.expanded = false;
+        self.failed = false;
         self.items = std::iter::once(r)
             .chain(r["others"].as_array().into_iter().flatten())
             .filter_map(Self::project)
@@ -52,6 +53,19 @@ impl State {
                     item[key] = value.clone();
                 }
             }
+            if let Some(id) = r["proposal_txid"].as_str().and_then(signers::txid) {
+                item["proposal_txid"] = json!(id);
+            }
+            if r["conflict"] == true
+                && let Some(ids) = r["conflict_txids"].as_array()
+            {
+                item["conflict_txids"] = json!(
+                    ids.iter()
+                        .take(128)
+                        .filter_map(|v| signers::txid(v.as_str()?))
+                        .collect::<std::collections::BTreeSet<_>>()
+                );
+            }
             if let Some(bump) = r.get("fee_bump") {
                 item["fee_bump"] = json!({"txid":bump["txid"],"method":bump["method"]});
             }
@@ -76,14 +90,14 @@ impl State {
 }
 pub(super) enum Action {
     Save(u64),
+    Spend(mempool::Selection),
     Organize,
     Resume,
     Discard,
 }
 
 pub(super) fn send(a: &mut App, args: Value, action: Action) {
-    if !a.prefs.experimental_pro || !signers::visible(a) || a.wallets.detail.queue.pending.is_some()
-    {
+    if !payment_scope(a) || a.wallets.detail.queue.pending.is_some() {
         return;
     }
     let ticket = if matches!(action, Action::Resume)
@@ -92,7 +106,7 @@ pub(super) fn send(a: &mut App, args: Value, action: Action) {
     {
         let mut args = args;
         args["purpose"] = json!("queue");
-        a.send_ticket("ui.wallets.peer", args, TAG)
+        a.send_ticket(peer::PEER, args, TAG)
     } else {
         a.send_ticket(pro::SIGNERS, args, TAG)
     };
@@ -101,23 +115,76 @@ pub(super) fn send(a: &mut App, args: Value, action: Action) {
     queue.removing = false;
     queue.failed = false;
 }
-pub(in crate::wallets::detail) fn focus(a: &mut App, revision: &str) {
-    let q = &mut a.wallets.detail.queue;
-    if q.pending.is_some() || q.removing {
-        return;
+impl State {
+    pub(in crate::wallets::detail) fn collapse(&mut self) -> bool {
+        if self.busy() || !self.expanded {
+            return false;
+        }
+        self.removing = false;
+        self.expanded = false;
+        self.failed = false;
+        true
     }
-    if let Some(i) = q.items.iter().position(|v| v["revision"] == revision) {
-        q.page = i;
-        q.saved = Some(q.items[i].clone());
-        q.failed = false;
-    } else {
-        q.failed = true;
-        a.wallets.inbox.invalidate();
+    fn selected(&self, revision: &str) -> bool {
+        self.expanded
+            && self
+                .saved
+                .as_ref()
+                .is_some_and(|v| v["revision"] == revision)
     }
 }
-fn resume(a: &mut App) {
+
+/// A notification may target any of 64 rows. Bring that revision to the
+/// start without changing the order when interacting with the list itself.
+pub(in crate::wallets::detail) fn focus(a: &mut App, revision: &str) {
+    let q = &mut a.wallets.detail.queue;
+    if q.busy() {
+        return;
+    }
+    q.removing = false;
+    if let Some(i) = q.items.iter().position(|v| v["revision"] == revision) {
+        q.items[..=i].rotate_right(1);
+        q.saved = Some(q.items[0].clone());
+        q.expanded = true;
+        q.failed = false;
+    } else {
+        q.collapse();
+        q.failed = true;
+        a.wallets.inbox.invalidate();
+        a.toast(
+            ToastTone::Warning,
+            &t("connections:draft.queueFailed"),
+            None,
+            None,
+        );
+    }
+}
+
+fn toggle(a: &mut App, revision: &str) {
+    if !payment_scope(a) || a.wallets.detail.draft.is_some() {
+        return;
+    }
+    let q = &mut a.wallets.detail.queue;
+    if q.busy() {
+        return;
+    }
+    if q.selected(revision) {
+        q.collapse();
+    } else if let Some(item) = q.items.iter().find(|r| r["revision"] == revision) {
+        q.saved = Some(item.clone());
+        q.failed = false;
+        q.removing = false;
+        q.expanded = true;
+    }
+}
+
+fn resume(a: &mut App, revision: &str) {
     let d = &a.wallets.detail;
-    if d.draft.is_some() || d.queue.saved.as_ref().is_none_or(|v| v["conflict"] == true) {
+    if d.draft.is_some()
+        || !d.queue.selected(revision)
+        || d.queue.removing
+        || d.queue.saved.as_ref().is_none_or(|v| v["conflict"] == true)
+    {
         return;
     }
     send(
@@ -192,7 +259,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
     {
         return false;
     }
-    if !signers::visible(a) {
+    if !payment_scope(a) {
         a.wallets.detail.queue = State::default();
         return true;
     }
@@ -200,6 +267,10 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
     let Some((_, action)) = d.queue.pending.take() else {
         return false;
     };
+    if let Action::Spend(selection) = action {
+        selection.finish(a, r);
+        return true;
+    }
     if r.error.is_none() && r.data["wallet"] == d.wallet {
         match action {
             Action::Organize if r.data["workspace"]["revision"].is_i64() => {
@@ -226,6 +297,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
             }
             Action::Resume
                 if r.data["revision"].is_string()
+                    && r.data["revision"] == d.queue.revision()
                     && d.draft.is_none()
                     && !r.data["confirmation"].is_string() =>
             {
@@ -261,194 +333,258 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
     true
 }
 
-pub(in crate::wallets::detail) fn panel(a: &App, tk: &Tk) -> Option<El> {
+/// A display-only row. Never insert a proposal into the ledger or its cursor window.
+pub(in crate::wallets::detail) struct Entry<'a> {
+    item: &'a Value,
+    revision: &'a str,
+    pub(in crate::wallets::detail) destination: String,
+    pub(in crate::wallets::detail) amount: String,
+    pub(in crate::wallets::detail) progress: String,
+    pub(in crate::wallets::detail) status: String,
+    pub(in crate::wallets::detail) expanded: bool,
+}
+
+pub(in crate::wallets::detail) fn entries<'a>(
+    a: &'a App,
+    c: &super::super::Conn,
+) -> impl Iterator<Item = Entry<'a>> {
     let q = &a.wallets.detail.queue;
-    let r = q.saved.as_ref()?;
-    let signed = r["signed_count"].as_u64()? as usize;
-    let k = r["required"].as_u64()? as usize;
-    if !(1..=15).contains(&k) || signed >= k {
-        return None;
-    }
-    let ready = a.prefs.experimental_sharing
-        && a.wallets.inbox.complete(&q.revision())
-        && r["conflict"] != true
-        && r["observed"] != true;
-    let signed = if ready { k } else { signed };
-    let mut panel = ui::card(tk).padding(tk.r(1.)).gap(tk.r(0.5));
-    if q.items.len() > 1 && q.pending.is_none() && !q.removing {
-        let mut nav = row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
-            .child(
-                text(t("connections:advanced.queue"))
-                    .font(tk.tsm(550.))
-                    .color(tk.fg),
-            )
-            .child(rune::el().grow(1.));
-        for (i, icon, label) in [
-            (-1, &I::CHEVRON_LEFT, "common:actions.back"),
-            (1, &I::CHEVRON_RIGHT, "common:actions.next"),
-        ] {
-            if i == 1 {
-                nav = nav.child(
-                    text(format!("{} / {}", q.page + 1, q.items.len()))
-                        .font(tk.txs(500.))
-                        .color(tk.muted_fg),
-                );
+    let visible = super::super::overview::eligible(a, c) && a.wallets.detail.wallet == c.id;
+    q.items
+        .iter()
+        .filter(move |_| visible)
+        .filter_map(move |r| {
+            let revision = r["revision"].as_str()?;
+            let signed = r["signed_count"].as_u64()?;
+            let required = r["required"].as_u64()?;
+            if !(1..=15).contains(&required) || signed >= required {
+                return None;
             }
-            nav = nav.child(
-                icon_button(
-                    tk,
-                    format!("wd-queue-{i}"),
-                    Variant::Ghost,
-                    tk.r(1.8),
-                    icon,
-                    tk.r(1.),
-                    t(label),
-                )
-                .on_press(move |a: &mut App| {
-                    let q = &mut a.wallets.detail.queue;
-                    if !q.removing && q.pending.is_none() && !q.items.is_empty() {
-                        q.page = (q.page as isize + i).rem_euclid(q.items.len() as isize) as usize;
-                        q.saved = q.items.get(q.page).cloned();
-                        q.failed = false;
-                    }
-                }),
-            );
-        }
-        panel = panel.child(nav);
-    }
-    let mut header = row()
-        .w_full()
-        .gap(tk.r(0.65))
-        .center_y()
-        .flex_wrap()
-        .child(ic(&I::FILE_TEXT, tk.r(1.1), tk.warn.text))
-        .child(
-            text(if let Some(source) = r.get("fee_bump") {
-                format!(
-                    "{} · {}",
-                    super::accelerate::method(source),
-                    t("connections:workspace.savedProposal")
-                )
-            } else {
-                t("connections:workspace.savedProposal")
-            })
-            .font(tk.tsm(600.))
-            .color(tk.fg),
-        )
-        .child(pro::view::meter(tk, signed, k))
-        .child(
-            text(if ready {
+            let ready = a.prefs.experimental_sharing
+                && a.wallets.inbox.complete(&r["revision"])
+                && r["conflict"] != true
+                && r["observed"] != true;
+            let signed = if ready { required } else { signed };
+            let progress = if ready {
                 t("settings:devices.queueComplete")
             } else {
                 tr(
                     "connections:workspace.savedCount",
                     &[
                         ("signed", &signed.to_string()),
-                        ("required", &k.to_string()),
+                        ("required", &required.to_string()),
                     ],
                 )
-            })
-            .font(tk.txs(500.))
-            .color(tk.muted_fg),
-        )
-        .child(rune::el().grow(1.))
-        .child(
-            text(if let Some(n) = r["extra_fee_sat"].as_u64() {
-                format!("+ {}", sats(n))
+            };
+            let status = if r["conflict"] == true {
+                t("connections:workspace.draftConflict")
+            } else if r["observed"] == true {
+                t("connections:workspace.draftObserved")
             } else {
-                sats(r["amount_sat"].as_u64()?)
+                format!("{signed}/{required}")
+            };
+            let destination =
+                if let Some(bump) = r.get("fee_bump").filter(|b| b["method"] != "spend") {
+                    format!(
+                        "{} · {}",
+                        super::accelerate::method(bump),
+                        super::super::txs::short_txid(bump["txid"].as_str()?)
+                    )
+                } else if let Some(count) = r["recipient_count"].as_u64().filter(|n| *n > 1) {
+                    tr(
+                        "connections:draft.payeeCount",
+                        &[("count", &count.to_string())],
+                    )
+                } else {
+                    crate::ui::address::short(r["recipient"].as_str()?)
+                };
+            let amount = if let Some(extra) = r["extra_fee_sat"]
+                .as_u64()
+                .filter(|_| r["fee_bump"]["method"] != "spend")
+            {
+                format!("+ {}", sats(extra))
+            } else {
+                let sat = r["amount_sat"].as_u64()?;
+                format!("₿ {}.{:08}", sat / 100_000_000, sat % 100_000_000)
+            };
+            Some(Entry {
+                item: r,
+                revision,
+                destination,
+                amount,
+                progress,
+                status,
+                expanded: q.selected(revision),
             })
-            .font(tk.tbase(600.))
-            .color(tk.fg),
-        );
-    if q.pending.is_some() {
-        header = header.child(ui::helper(tk, &t("connections:draft.pending")));
-    } else if !q.removing {
-        header = header
-            .child(
-                button(
-                    tk,
-                    "wd-resume",
-                    Variant::Default,
-                    Size::Sm,
-                    Some(&I::ARROW_RIGHT),
-                    &t("connections:draft.resume"),
-                    r["conflict"] != true,
-                )
-                .on_press(resume),
-            )
-            .child(
-                icon_button(
-                    tk,
-                    "wd-remove-request",
-                    Variant::Ghost,
-                    tk.r(2.),
-                    &I::TRASH_2,
-                    tk.r(1.),
-                    t("connections:draft.removeQueued"),
-                )
-                .on_press(|a: &mut App| a.wallets.detail.queue.removing = true),
-            );
+        })
+}
+
+impl Entry<'_> {
+    pub(in crate::wallets::detail) fn warning(&self) -> bool {
+        self.item["conflict"] == true || self.item["observed"] == true
     }
-    panel = panel.child(header).child(
-        if let Some(txid) = r["fee_bump"]["txid"].as_str() {
-            text(format!("{} · {txid}", t("connections:bump.original")))
-        } else if let Some(count) = r["recipient_count"].as_u64().filter(|n| *n > 1) {
-            text(tr(
-                "connections:draft.payeeCount",
-                &[("count", &count.to_string())],
-            ))
-        } else {
-            crate::ui::address::text(r["recipient"].as_str()?)
+    pub(in crate::wallets::detail) fn row(&self, a: &App, tk: &Tk, index: usize, last: bool) -> El {
+        use crate::ui::table as tb;
+        let revision = self.revision.to_owned();
+        let label = format!(
+            "{} · {} · {} · {} · {}",
+            t("connections:workspace.savedProposal"),
+            self.destination,
+            self.amount,
+            self.status,
+            self.progress
+        );
+        tb::interactive(tb::tr(tk, last || self.expanded), tk, self.expanded)
+            .key(format!("wd-proposal-{index}"))
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .expanded(self.expanded)
+            .disabled(a.wallets.detail.queue.busy())
+            .on_press(move |a: &mut App| toggle(a, &revision))
+    }
+    pub(in crate::wallets::detail) fn details(&self, a: &App, tk: &Tk) -> Option<El> {
+        if !self.expanded {
+            return None;
         }
-        .wrap()
-        .w_full()
-        .font(tk.txs(400.).mono())
-        .color(tk.muted_fg),
-    );
-    if r["conflict"] == true {
-        panel = panel.child(crate::ui::error_line(tk, t("chrome:signing.conflict")));
-    }
-    if r["observed"] == true {
-        panel = panel.child(
-            ui::helper(tk, &t("connections:workspace.savedObserved")).key("wd-queued-observed"),
-        );
-    }
-    if q.failed {
-        panel = panel.child(crate::ui::error_line(
-            tk,
-            t("connections:draft.queueFailed"),
-        ));
-    }
-    if q.removing {
-        panel = panel
-            .child(ui::helper(tk, &t("connections:draft.queueWarning")))
-            .child(
-                ui::dialog_footer(
-                    tk,
-                    vec![
+        let q = &a.wallets.detail.queue;
+        let r = self.item;
+        let mut panel = col()
+            .w_full()
+            .px(tk.r(1.))
+            .py(tk.r(0.65))
+            .gap(tk.r(0.45))
+            .border_sides([0., 0., 1., 0.], tk.border)
+            .border_layout();
+        if let Some(txid) = r["fee_bump"]["txid"].as_str() {
+            panel = panel
+                .child(ui::label(tk, &t("connections:bump.original")))
+                .child(signers::transaction_id(a, tk, 129, txid));
+        }
+        if (r.get("fee_bump").is_none() || r["fee_bump"]["method"] == "spend")
+            && r["recipient_count"].as_u64().unwrap_or(1) == 1
+        {
+            panel = panel.child(
+                crate::ui::address::text(r["recipient"].as_str()?)
+                    .wrap()
+                    .w_full()
+                    .font(tk.txs(440.).mono())
+                    .color(tk.fg),
+            );
+        }
+        if r["conflict"] == true {
+            panel = panel.child(crate::ui::error_line(tk, t("chrome:signing.conflict")));
+            if let Some(ids) = r["conflict_txids"].as_array().filter(|v| !v.is_empty()) {
+                let mut list = col().w_full().key("wd-queue-conflicts").gap(tk.r(0.35));
+                if ids.len() > 3 {
+                    list = list.max_h(tk.r(10.)).scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    });
+                }
+                for (i, id) in ids.iter().enumerate() {
+                    list = list.child(signers::transaction_id(a, tk, i, id.as_str()?));
+                }
+                panel = panel
+                    .child(ui::label(tk, &t("connections:safety.spent")))
+                    .child(list);
+            }
+        }
+        if let Some(id) = r["proposal_txid"].as_str()
+            && (self.warning() || r["fee_bump"].is_object() || q.items.len() > 1)
+        {
+            panel = panel
+                .child(ui::label(tk, &t("connections:safety.proposal")))
+                .child(signers::transaction_id(a, tk, 128, id));
+        }
+        if r["observed"] == true {
+            panel = panel.child(
+                ui::helper(tk, &t("connections:workspace.savedObserved")).key("wd-queued-observed"),
+            );
+        }
+        if q.failed {
+            panel = panel.child(crate::ui::error_line(
+                tk,
+                t("connections:draft.queueFailed"),
+            ));
+        }
+        if q.removing {
+            panel = panel
+                .child(ui::helper(tk, &t("connections:draft.queueWarning")))
+                .child(
+                    ui::dialog_footer(
+                        tk,
+                        vec![
+                            button(
+                                tk,
+                                "wd-keep",
+                                Variant::Outline,
+                                Size::Sm,
+                                None,
+                                &t("common:actions.cancel"),
+                                true,
+                            )
+                            .on_press(|a: &mut App| {
+                                a.wallets.detail.queue.removing = false;
+                            }),
+                            slider::control(a, tk, slider::Target::Remove),
+                        ],
+                    )
+                    .flex_wrap(),
+                );
+        }
+        if !q.removing {
+            let mut actions = row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .child(
+                    text(self.progress.clone())
+                        .font(tk.txs(450.))
+                        .color(tk.muted_fg),
+                )
+                .child(rune::el().grow(1.));
+            if q.busy() {
+                actions = actions.child(ui::helper(tk, &t("connections:draft.pending")));
+            } else {
+                let rev = self.revision.to_owned();
+                actions = actions.child(
+                    icon_button(
+                        tk,
+                        "wd-remove-request",
+                        Variant::Ghost,
+                        tk.r(2.),
+                        &I::TRASH_2,
+                        tk.r(1.),
+                        t("connections:draft.removeQueued"),
+                    )
+                    .on_press(move |a: &mut App| {
+                        let q = &mut a.wallets.detail.queue;
+                        if q.selected(&rev) && !q.busy() {
+                            q.removing = true;
+                        }
+                    }),
+                );
+                if r["conflict"] != true {
+                    let rev = self.revision.to_owned();
+                    actions = actions.child(
                         button(
                             tk,
-                            "wd-keep",
-                            Variant::Outline,
+                            "wd-resume",
+                            Variant::Default,
                             Size::Sm,
-                            None,
-                            &t("common:actions.cancel"),
+                            Some(&I::ARROW_RIGHT),
+                            &t("connections:draft.resume"),
                             true,
                         )
-                        .on_press(|a: &mut App| {
-                            a.wallets.detail.queue.removing = false;
-                        }),
-                        slider::control(a, tk, slider::Target::Remove),
-                    ],
-                )
-                .flex_wrap(),
-            );
+                        .on_press(move |a: &mut App| resume(a, &rev)),
+                    );
+                }
+            }
+            panel = panel.child(actions);
+        }
+        Some(panel)
     }
-    Some(panel)
 }
 
 #[cfg(test)]
@@ -458,6 +594,49 @@ mod tests {
         Privacy, Route,
         tests::{answer, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn multiple_rows_are_private_revision_bound_and_never_ledger_entries() {
+        use crate::wallets::detail::{Read, Tab, current, focus_proposal};
+        let mut a = page::tests::payment();
+        close(&mut a);
+        let c = current(&a).unwrap();
+        let d = &mut a.wallets.detail;
+        d.policy = signers::Policy::Ready {
+            required: 2,
+            total: 3,
+        };
+        d.txs = Read::Ready(vec![json!({"id":"ledger"})]);
+        d.queue.set_saved(&json!({"revision":"first","amount_sat":1300,"recipient":"test","required":2,"signed_count":1,
+            "others":[{"revision":"second","amount_sat":2200,"recipient_count":4,"required":2,"signed_count":0},
+            {"revision":"third","amount_sat":1000,"recipient":"test","required":2,"signed_count":1,"conflict":true}]}));
+        assert_eq!(entries(&a, &c).count(), 3);
+        assert!(entries(&a, &c).all(|r| !r.expanded));
+        assert!(focus_proposal(&mut a, "w", "third"));
+        assert_eq!(a.wallets.detail.tab, Tab::Transactions);
+        assert!(
+            entries(&a, &c)
+                .next()
+                .is_some_and(|r| r.expanded && r.warning() && r.revision == "third")
+        );
+        resume(&mut a, "third");
+        assert!(a.pending.is_empty());
+        toggle(&mut a, "second");
+        a.wallets.detail.queue.removing = true;
+        toggle(&mut a, "first");
+        assert!(!a.wallets.detail.queue.removing);
+        discard(&mut a, Some("second"));
+        resume(&mut a, "second");
+        assert!(a.pending.is_empty());
+        assert_eq!(a.wallets.detail.txs.ready().unwrap().len(), 1);
+        a.wallets.inbox.applied(&json!(["first"]));
+        assert!(entries(&a, &c).any(|e| e.revision == "first" && e.status == "2/2"));
+        a.prefs.privacy = Privacy::HideAmounts;
+        assert_eq!(entries(&a, &c).count(), 0);
+        a.prefs.privacy = Privacy::Normal;
+        a.prefs.experimental_pro = false;
+        assert_eq!(entries(&a, &c).count(), 0);
+    }
 
     #[test]
     fn synced_quorum_requires_review_before_import_and_never_asks_to_sign_or_send() {
@@ -520,6 +699,17 @@ mod tests {
         assert_eq!(a.wallets.detail.draft.as_ref().unwrap().serial, 2);
     }
     #[test]
+    fn conflicts_only_project_valid_distinct_transaction_ids() {
+        let id = "ab".repeat(32);
+        let mut r = json!({"revision":"r","conflict":true,"proposal_txid":"malformed","conflict_txids":[id,id,"untrusted",1]});
+        let item = State::project(&r).unwrap();
+        assert_eq!(item["conflict_txids"], json!([id]));
+        assert!(item.get("proposal_txid").is_none());
+        r["conflict"] = json!(false);
+        assert!(State::project(&r).unwrap().get("conflict_txids").is_none());
+    }
+
+    #[test]
     fn queue_keeps_no_signer_identity_and_still_warns_on_a_changed_key() {
         let mut a = quiet_app();
         a.prefs.experimental_pro = true;
@@ -545,11 +735,11 @@ mod tests {
 
     #[test]
     fn resume_always_returns_to_review_without_authorizing_signing() {
-        for masked in [false, true] {
+        for case in ["current", "masked", "stale", "disabled"] {
             let mut a = quiet_app();
-            a.prefs.experimental_pro = true;
+            a.prefs.experimental_pro = case != "disabled";
             a.route = Route("/connections/w".into());
-            a.prefs.privacy = if masked {
+            a.prefs.privacy = if case == "masked" {
                 Privacy::HideAll
             } else {
                 Privacy::Normal
@@ -558,7 +748,8 @@ mod tests {
             let d = &mut a.wallets.detail;
             d.generation = a.book_generation;
             d.wallet = "w".to_string();
-            d.queue.saved = Some(json!({"revision":"x"}));
+            d.queue.saved =
+                Some(json!({"revision":if case == "stale" { "newer" } else { "requested" }}));
             d.queue.pending = Some((ticket, Action::Resume));
             answer(
                 &mut a,
@@ -569,7 +760,7 @@ mod tests {
             );
             a.pump();
             assert!(a.read(pro::SIGNERS).is_none());
-            if masked {
+            if case != "current" {
                 assert!(a.wallets.detail.draft.is_none());
                 continue;
             }

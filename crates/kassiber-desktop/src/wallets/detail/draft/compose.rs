@@ -474,7 +474,9 @@ pub(super) fn form(
     f: &Form,
     buttons: &mut Vec<El>,
 ) -> (El, Option<El>) {
-    if let Some(plan) = &f.payment.bump {
+    if let Some(plan) = &f.payment.bump
+        && !plan.spend()
+    {
         let mut options = ui::card(tk)
             .padding(tk.r(1.22))
             .gap(tk.r(1.1))
@@ -485,7 +487,7 @@ pub(super) fn form(
         let q = quote::current(f, &a.wallets.detail.wallet);
         let left = if let Some((r, graph)) = q.and_then(|q| q.view.as_ref()) {
             let summary = diagram::receipt(a, cx, tk, r, Some(graph), f);
-            diagram::details(a, tk, r, f, summary)
+            diagram::details(a, tk, r, f, summary, None)
         } else {
             let mut section = accelerate::comparison(tk, plan, None);
             if let Some(error) = q.and_then(|q| q.error.as_ref()) {
@@ -523,7 +525,7 @@ pub(super) fn form(
             );
         }
     }
-    if !f.payment.max && f.fiat.is_none() {
+    if !f.payment.max && f.fiat.is_none() && f.payment.bump.is_none() {
         let actions = recipient_actions(tk, f).w_full().child(rune::el().grow(1.));
         payments = payments.child(if table || f.payment.payees.len() > 1 {
             actions.child(batch::export_button(tk))
@@ -539,7 +541,11 @@ pub(super) fn form(
         fields = fields
             .child(workspace::divider(tk))
             .child(fees::summary(a, cx, tk, f));
-        fields = options(a, tk, f, fields);
+        if f.payment.bump.as_ref().is_some_and(accelerate::Plan::spend) {
+            fields = fields.child(ui::helper(tk, &t("connections:bump.spendHelp")));
+        } else {
+            fields = options(a, tk, f, fields);
+        }
     }
     let mut actions = Vec::new();
     footer(a, tk, layout, f, &mut actions);
@@ -803,7 +809,7 @@ pub(super) fn disclosure(tk: &Tk, key: &str, title: &str, summary: &str, expande
 
 fn footer(a: &App, tk: &Tk, layout: workspace::Layout, f: &Form, buttons: &mut Vec<El>) {
     let wallet = &a.wallets.detail.wallet;
-    let standard = f.payment.bump.is_none();
+    let standard = f.payment.editable();
     let side = standard && layout.split;
     if standard && !side {
         let debit = quote::current(f, wallet)

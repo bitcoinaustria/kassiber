@@ -421,6 +421,9 @@ impl UiPrefs {
                     if k.len() != 64
                         || !k.bytes().all(|b| b.is_ascii_hexdigit())
                         || !(value == "unlock"
+                            || value.strip_prefix("check:").is_some_and(|s| {
+                                (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+                            })
                             || matches!(value.as_bytes(), [b'1'..=b'9', b'0'..=b'5']))
                     {
                         return None;
@@ -787,6 +790,7 @@ mod tests {
             wallet_options: [
                 ("a".repeat(64), "12".into()),
                 ("c".repeat(64), "unlock".into()),
+                ("d".repeat(64), "check:20999".into()),
             ]
             .into(),
             book_periods: [(

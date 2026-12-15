@@ -33,7 +33,8 @@ bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 ```
 
 Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
-to see its verified witness, transaction graph and RBF and CPFP options. Use
+to see its verified witness and transaction graph. Select the speedometer
+to check RBF options. To spend unconfirmed change, open **UTXOs**. Use
 **All wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
 a draft in the first. You can review or export the unsigned PSBT. The example
@@ -217,10 +218,12 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- To switch accounts, expand the wallet in the sidebar and select an account.
-  Select **All accounts** inside the group for its combined overview. Choose
-  **Manage accounts** to change membership, rename the wallet or dissolve
-  the group. Dissolving keeps every underlying account and its history.
+- In the sidebar, the arrow expands or collapses the account list.
+  Select a group name to see its shared transaction history and each
+  account's share of a known positive total. **All wallets** covers the entire
+  book. Scrolling loads older entries while the group and its journal version
+  match. Choose **Manage accounts** to change membership, rename the wallet
+  or dissolve the group. Dissolving keeps every underlying account and its history.
 - Choose **Add account** to read another public account. When the selected
   account has a standard, unambiguous BIP84 or BIP48 origin, Kassiber
   suggests the next index for that script type in the group. Review the
@@ -273,14 +276,38 @@ on eligible accounts.
 Liquid stays watch-only. Lightning and exchange connections keep their
 source-specific pages.
 
-The wallet loads 100 transactions per page. **UTXOs** shows up to 500
-outputs per page, sorted within the page. Totals cover the whole inventory.
-Select coins across pages before choosing **Send**. Pro checks the selected
+The wallet loads transactions as you scroll, in groups of up to 100. It
+keeps up to three groups in memory and reads older or newer rows locally
+when needed. **UTXOs** loads up to 500 outputs at a time and sorts the
+loaded outputs together. Totals cover the whole inventory. Select coins
+as you scroll before choosing **Send**. Pro checks the selected
 outpoints and amounts again at review. **Signature history** loads ten
 payments at a time, ordered by the most recent local check. Open one for
 its individual checks, also ten per page. When exactly one active outgoing
 record in this account matches, select its transaction ID to open that
 payment beside the history. Unmatched proposals retain their local checks.
+
+For Austrian books with current journals, the wallet overview can flag
+possible tax-free legacy holdings. Only the book has a calculated tax-free
+amount. The flag does not assign a tax regime to individual coins.
+
+## Test one signer
+
+In **Signers**, choose the shield beside a key. Each test generates a
+fresh message for this wallet policy and fingerprint. Compare the message
+and path on your device. For BIP84 accounts you can select BitBox02 or
+Trezor over USB. For external checks, sign the exact text with **Bitcoin
+Signed Message** at the displayed path and paste the Base64 signature.
+Some devices cannot sign messages at multisig paths. Keep the keys on
+the signer even if the device declines the request.
+
+The test verifies just that key at the first receiving path. It creates
+no payment, PSBT or signature history entry. Verify backups, other keys
+and the full wallet policy separately.
+
+The optional reminder appears in the wallet after 90 days. A successful
+test starts the interval again. A clock marks the due signer in **Signers**.
+Clear the checkbox on the same device to stop reminders.
 
 ## Receive and verify an address
 
@@ -291,10 +318,14 @@ the original bytes. You can paste a continuous address or its grouped form
 into the payment and comparison fields. For grouped addresses in an address
 list, paste one per line.
 
-Choose **Receive** to see a QR code, the whole address grouped in fours,
-the network and the receive index. A common BIP84 or BIP48 origin also
-shows the full path. Selecting the QR code, the address or **Copy address**
-copies the same address without spaces. BDK derives the unused address
+Choose **Receive** to see the wallet name, QR code, full address grouped
+in fours, network and receive index. A common BIP84 or BIP48 origin also
+shows the full path. Select the QR code to enlarge it in place. Select it
+again to restore its size. Select the address or **Copy address** to copy
+the original address without spaces. After copying, compare the entire
+pasted address with the one displayed by your signer. The prompt stays
+in the receive view. USB access requires a separate device selection.
+BDK derives the unused address
 from the last local sync. **Next address** moves forward within the
 configured gap limit beyond the last observed deposit. This only changes
 the preview. It does not reserve addresses or extend the scan range.
@@ -323,10 +354,13 @@ outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
 
-In either mode, **Page as CSV** saves just the current page to a new unencrypted file,
+In either mode, **Export CSV** saves the range loaded when the
+file picker opened to a new unencrypted file,
 with network, branch, index, address, observed and unspent output counts
 and balance in sats. Keep it private. In Pro, open a row to compare the address,
-copy it or see its QR and derivation. **Select coins** opens a payment
+copy it or see its QR and derivation. The same dialog opens on that specific
+address, which may be used or internal. Only **Receive** offers **Next address**.
+**Select coins** opens a payment
 with no preselected inputs, restricted to that address. The picker offers
 up to 500 confirmed, mature, unlocked outputs. The normal 128-input limit,
 review and external signing flow apply to both single-sig and multisig.
@@ -342,8 +376,10 @@ Physical device and firmware compatibility still needs testing.
 
 ## Send
 
-Select **Send** on the wallet or start with confirmed BTC outputs in
-**UTXOs**. The account and network stay visible through the four steps.
+Select **Send** on the wallet or choose BTC outputs in **UTXOs** first.
+Automatic selection uses confirmed coins only. To spend an unconfirmed
+output, [select it on its own](#speed-up-an-unconfirmed-transaction).
+The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
 The wallet sidebar stays available while editing. Leaving the editor
@@ -383,8 +419,9 @@ The bottom action bar stays in view while you scroll.
   readout shows the adjusted rate and equivalent in the last selected
   Bitcoin unit. **Refresh spot** requests a live rate
   only when online and with market-rate access enabled. Open **Adjust rate**
-  for a premium, discount or historical quote. **Historical** uses
-  a UTC date and time and the last stored sample at or before that instant.
+  for a historical quote or expand **Premium or discount** to adjust the
+  price. **Historical** offers whole hours in UTC and uses the last stored
+  sample at or before that hour. The displayed price is a single sample. Existing quotes retain their original time until edited.
   Compare its actual timestamp and source. No interpolation or automatic
   historical download occurs. Premium and discount adjust the price of
   one BTC. A higher price yields fewer sats for the same invoice. **Apply amount**
@@ -432,8 +469,9 @@ The bottom action bar stays in view while you scroll.
 
 The six targets range from one block to 144 blocks. Time assumes ten
 minutes per block. The mempool diagram groups the server's descending
-fee histogram into up to six 1,000,000 vB windows. It shows where the
-selected rate falls in that snapshot. These are estimates. Miners may
+fee histogram into up to six 1,000,000 vB windows. Each shows its lower
+fee bound. An arrow marks the first window containing a band with a lower
+bound at or below your rate. A band can span multiple blocks. These are estimates. Miners may
 choose different transactions, packages compete as a group and the
 mempool can change before the next block. Neither the diagram nor the
 target automatically changes a fee. The data expire after ten minutes
@@ -441,25 +479,28 @@ and are unavailable offline. Editing the transaction makes no requests.
 
 ### Speed up an unconfirmed transaction
 
-Open the transaction in **Transactions**. Pro checks the active account's
-local Bitcoin observation and offers the available actions. Verify the
-original transaction ID, the new fee and the additional cost.
+For an unconfirmed outgoing Bitcoin transaction, open **Transactions**
+and select the speedometer in the transaction details. Pro checks local
+replacement options when you click. Verify the original transaction ID,
+the new fee and the additional cost.
 
 - **Replace · RBF** uses BDK to rebuild an explicitly replaceable outgoing
   transaction. The recipients and their amounts remain unchanged. The
   difference comes from change. If needed, choose one additional confirmed
   coin. This links that coin to the original inputs. A replacement needs
   a fresh quorum, including when the original was fully signed.
-- **Use output · CPFP** spends one of this wallet's unspent outputs back
-  to a new internal address. This also works for an incoming transaction
-  when the fee and previous outputs are known. With a rate target,
-  Kassiber computes the child fee for the combined size of parent and
-  child. A fixed amount sets the child's own fee. The original transaction
-  is unchanged. The child has its own signatures and transaction ID.
-
 - **Attempt cancellation** builds a higher-fee replacement that returns
   the value to a new internal address, less the fee. It requires a fresh
   quorum. The original can still confirm first.
+
+For **child pays for parent (CPFP)**, open the wallet's **UTXOs**, select
+one eligible unconfirmed output and choose **Send**. This can be an
+incoming payment or your own change. Enter one recipient and an amount,
+deduct the fee from that amount, or use **Max**. Any change goes back to
+the wallet. The editor keeps that input fixed and excludes batch payments.
+The child spends the selected output and has its own signatures and ID.
+A rate target applies to the combined size of both transactions. A fixed
+fee applies only to the child. Either way the combined rate must improve.
 
 All three use **Review Transaction**, PSBT export, external signing and the
 separate broadcast slider. A competing saved proposal must be resolved
@@ -496,9 +537,17 @@ Keep the signed PSBT, sync once the chain reaches H, then open the PSBT
 again. Submission requires an explicit confirmation. This setting neither
 locks a coin against other transactions nor creates a spending policy.
 
-**Check privacy locally** estimates input links, matches against known
-receive addresses and missing history from the local book. It marks
-recipient scripts already seen in this account's other transactions.
+The preview flags links across named coin collections, multiple external
+recipients, repeated destinations and mixed address types. With one
+external output and one wallet output, a recipient amount divisible by
+100,000 sat can make an uneven change amount easier to recognize.
+These are hints. They never alter the amounts or coin selection.
+
+Opening review automatically checks the local book for possible input
+links, reused addresses and missing history. Expand a warning to see
+additional findings. The input details include the counts. If the check
+fails, retry it from the review. The check marks recipient scripts seen
+in this account's other transactions, excluding the original being replaced.
 Absence of a match cannot establish an address is new. Review also
 accepts a private note and a collection for change. Notes follow the
 transaction ID. A replacement has a new ID.
@@ -519,8 +568,10 @@ or dust amount blocks the import. Search by label, address, amount or
 `#128` for row 128. The list header shows the full recipient total even
 before coin selection. An incomplete amount hides the subtotal. Filtering
 and paging leave every recipient in the transaction in source order.
-For three or more recipients the review and signing pages show the total
-including fees, change, inputs and last sync above the list.
+For three or more recipients, review shows the total including fees,
+change, inputs and last sync beside the scrollable list on wide screens.
+On narrow screens and during signing these appear above the list. Searching
+the list leaves the entire transaction and its totals intact.
 CSV export includes the entire list, with
 entered amounts in sats before any deduction. CSV does not store fee settings.
 Labels are local to the editor and CSV.
@@ -539,15 +590,16 @@ and QR formats may have lower limits. Split the list if needed.
 2. **Export** works directly from review. To finish in another wallet,
    verify and sign there and sync Kassiber after external broadcast.
    To coordinate here, choose **Continue to signing**. **Sign Transaction**
-   shows the named keys and verified progress. Choose **USB** beside a
-   pending signer, or use **Sign externally** to exchange a PSBT by file,
+   shows a progress ring beside the wallet policy. Each segment represents
+   one required signature. Choose **USB** beside a pending signer, or use **Sign externally** to exchange a PSBT by file,
    QR or clipboard. A key counts only after verification on every input.
    Check all outputs independently on the signer.
 3. Save partial signatures with **Hold for later**. Editing or discarding
    unsaved signatures requires a separate confirmation button. Exported
    copies stay valid.
-4. **Broadcast Transaction** shows the final transaction ID and server.
-   Drag the confirmation handle to the right end and release, or use the
+4. **Broadcast Transaction** shows the final transaction ID and the keys
+   that signed. The network and server stay beside the confirmation slider.
+   Drag the **Slide to Broadcast** handle to the right end and release, or use the
    right arrow to step to the end and press Enter. No signature triggers
    broadcast. Closing the window cannot cancel a submitted transaction.
    A matching server reply acknowledges submission only. Sync to check
@@ -555,12 +607,20 @@ and QR formats may have lower limits. Split the list if needed.
 
 ## Waiting for signatures
 
+Saved proposals appear as **Draft** rows above observed transactions in
+the wallet's **Transactions** table. Expand a row to inspect, resume or
+remove it. The overview previews up to two drafts. Drafts never increase
+the transaction count or affect the balance.
+
 Open the bell for saved proposals across the active book. Choose an entry
-to select its revision in the wallet, then **Resume** to review it.
+to expand its revision in the wallet, then **Resume** to review it.
 The bell shows approval counts and local conflict warnings. Signer names
 stay in the wallet's signer and transaction views. When another transaction
 spends a reserved input, the proposal stays available for inspection and
-removal. An RBF proposal can still reference its own original spend.
+removal. The wallet shows the draft ID and any valid local spending
+transaction IDs. The clock on a reserved UTXO identifies its draft when
+available. A fee replacement or cancellation can still reference its own
+original spend.
 
 While the editor is open the desktop defers automatic refresh work and
 keeps pending display updates until the editor closes. A live subscription
@@ -573,8 +633,9 @@ unconfirmed observation or report confirmation. A reorganization can
 return an entry to pending. The bell does no polling of external services.
 
 Select **Hold for later** at review or after importing partial signatures.
-The wallet shows the saved amount, destination and signature count. For
-acceleration it shows the original transaction ID and additional cost.
+The wallet shows the saved amount, destination and signature count, including
+payments from an unconfirmed output. For replacements and cancellations
+it shows the original transaction ID and additional cost.
 Choose **Resume** to rebuild the payment and recheck all saved signatures.
 This returns to review. It never prompts a device or broadcasts automatically.
 Share the PSBT by file, clipboard, animated QR or a [one-time local
@@ -905,12 +966,13 @@ Names must be distinct when present, with a maximum of 40 characters. A
 rename invalidates the open payment review. Earlier entries retain the names
 in use when checked. A blank label leaves the fingerprint as the identifier.
 
-Open an outgoing payment under **Transactions**. A small count on a row
-indicates saved evidence. The **Signatures** section under the amount
-shows the account rule and the strongest local check. Each check counts
-the keys verified on every input. Expand the check count to see the records
-for this one payment. A 2-of-3 wallet might show the following sequence
-of local observations.
+Open an outgoing payment under **Transactions**. A shield indicates a local
+witness check and a document indicates a PSBT check. Hover over the icon for
+the source and counts. Select the icon beside the network in the transaction
+header to see this payment's local checks. A key icon offers a first check
+when none is saved. Each check counts the keys verified on every input.
+Warnings about different sets of keys remain visible with the history closed.
+A 2-of-3 wallet might show the following sequence of local observations.
 
 1. Pro verified Alice’s key on every input of a partially signed PSBT.
 2. After sync, someone chose **Verify locally and save**. Kassiber verified
@@ -978,8 +1040,10 @@ book restoration before moving to another BDK release.
 
 The Rust core restores an in-memory BDK wallet from a current native
 Electrum observation. It checks matching receive and change policies, book
-network and regtest instance, checkpoint, confirmed inventory, maturity, lock
-state, scripts and exact values. BDK builds the transaction using the selected
+network and regtest instance, checkpoint, inventory, maturity, lock
+state, scripts and exact values. Only a child transaction can spend a
+single explicitly selected unconfirmed output after checking its parent.
+BDK builds the transaction using the selected
 coins. A digest covers the PSBT, review, profile, instance, journal version,
 observer epoch and tip. Every round reproduces that proposal.
 

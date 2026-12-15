@@ -51,7 +51,7 @@ fn base(
     let method = source["method"].as_str()?;
     let txid = source["txid"].as_str()?.parse::<bitcoin::Txid>().ok()?;
     source["row"].as_str().filter(|s| !s.is_empty())?;
-    if method == "cpfp" {
+    if matches!(method, "cpfp" | "spend") {
         let vout = u32::try_from(source["vout"].as_u64()?).ok()?;
         if original.len() != 1
             || original[0].0 != bitcoin::OutPoint::new(txid, vout).to_string()
@@ -100,8 +100,11 @@ impl Plan {
         plan.ready().then_some(plan)
     }
 
+    pub(super) fn spend(&self) -> bool {
+        self.source["method"] == "spend"
+    }
     pub(super) fn child(&self) -> bool {
-        self.source["method"] == "cpfp"
+        self.spend() || self.source["method"] == "cpfp"
     }
     pub(super) fn ready(&self) -> bool {
         !self.needs_coin || self.source["additional"].is_string()
@@ -140,7 +143,8 @@ impl Plan {
         got.starts_with(&self.original)
             && got.len() == selected.len()
             && got.iter().all(|(p, n)| selected.get(p) == Some(n))
-            && ((!self.child() && self.source["method"] != "cancel")
+            && (self.spend()
+                || (!self.child() && self.source["method"] != "cancel")
                 || (r["wallet_outputs"] == json!([true])
                     && r["change_sat"] == 0
                     && r["send_max"] == true))
@@ -154,10 +158,10 @@ impl Plan {
             let coin = v["outputs"]
                 .as_array()?
                 .iter()
-                .find(|c| c["vout"] == index)?;
-            source["method"] = json!("cpfp");
+                .find(|c| c["vout"] == index)
+                .filter(|c| c.get("reserved_by").is_none())?;
+            source["method"] = json!("spend");
             source["vout"] = json!(index);
-            payment.max = true;
             base(
                 v,
                 source,
@@ -267,7 +271,7 @@ pub(crate) fn open(a: &mut App, data: &Value, vout: Option<u32>) -> bool {
 pub(super) fn method(source: &Value) -> &'static str {
     if source["method"] == "cancel" {
         "RBF ↩"
-    } else if source["method"] == "cpfp" {
+    } else if matches!(source["method"].as_str(), Some("cpfp" | "spend")) {
         "CPFP"
     } else {
         "RBF"
@@ -281,7 +285,7 @@ fn rate(fee: u64, size: u64) -> String {
 
 pub(super) fn total_size(r: &Value) -> Option<u64> {
     let size = r["vbytes"].as_u64().or_else(|| r["max_vbytes"].as_u64())?;
-    if r["fee_bump"]["method"] == "cpfp" {
+    if matches!(r["fee_bump"]["method"].as_str(), Some("cpfp" | "spend")) {
         size.checked_add(r["acceleration"]["parent_vbytes"].as_u64()?)
     } else {
         Some(size)
@@ -340,6 +344,8 @@ pub(super) fn comparison(tk: &Tk, plan: &Plan, quote: Option<&Value>) -> El {
         tk,
         &t(if plan.source["method"] == "cancel" {
             "connections:advanced.cancelHelp"
+        } else if plan.spend() {
+            "connections:bump.spendHelp"
         } else if plan.child() {
             "connections:bump.childHelp"
         } else {
@@ -542,19 +548,27 @@ mod tests {
             if !applied {
                 continue;
             }
-            let f = a.wallets.detail.draft.as_ref().unwrap();
+            let f = a.wallets.detail.draft.as_mut().unwrap();
             assert!(f.review.is_none() && f.pending.is_none());
+            if case == "child" {
+                assert!(!f.payment.complete());
+                f.payment.payees[0].address =
+                    TextEdit::new("tb1qru0378clru0378clru0378clru0378clnfp0rf");
+                f.payment.payees[0].amount = TextEdit::new("18000");
+            }
             assert!(f.payment.complete());
             assert!(source_matches(f, "w"));
             assert!(!source_matches(f, "another"));
             let args = f.payment.request("w", &f.selected).unwrap();
-            assert!(args.get("recipient").is_none() && args.get("outpoint").is_none());
+            assert_eq!(args.get("recipient").is_some(), case == "child");
+            assert!(args.get("outpoint").is_none());
             assert_eq!(args["sat_vb"], "3.1");
             assert_eq!(args["fee_bump"]["txid"], options["fee_bump"]["txid"]);
             if case == "child" {
                 assert_eq!(f.selected.len(), 1);
                 assert_eq!(args["fee_bump"]["vout"], 1);
-                assert_eq!(args["fee_bump"]["method"], "cpfp");
+                assert_eq!(args["fee_bump"]["method"], "spend");
+                assert_eq!(args["amount_sat"], "18000");
             } else {
                 assert_eq!(f.selected.len(), 2);
                 assert_eq!(args["fee_bump"]["method"], "rbf");
@@ -598,7 +612,7 @@ mod tests {
 
     #[test]
     fn exact_parent_child_and_input_values_survive_queue_and_reject_mismatches() {
-        for kind in ["rbf", "cpfp"] {
+        for kind in ["rbf", "cpfp", "spend"] {
             let mut a = payment();
             scene_fees(&mut a, kind);
             let f = a.wallets.detail.draft.as_ref().unwrap();

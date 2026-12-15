@@ -1,4 +1,4 @@
-//! A single, bounded local request covers the visible account page.
+//! One local request at a time covers the account’s scroll window.
 //! No names, descriptors, key identifiers or PSBT bytes are cached here.
 use super::{App, Conn, El, INSPECTION, RECENT_LIMIT, Reply, Tab, Tk, signers};
 use crate::{
@@ -7,7 +7,7 @@ use crate::{
     ui::ic,
     wallets::{payment_identity, signer_view},
 };
-use rune::{row, text};
+use rune::row;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -16,11 +16,29 @@ pub(super) const TAG: &str = "wallets.detail.proofs";
 #[derive(Default)]
 pub(super) struct State {
     preview: Option<bool>,
+    first: usize,
+    more: bool,
+    checked: BTreeMap<String, String>,
     ticket: Option<Ticket>,
-    // A wallet transaction page replaces its predecessor. Keep only the
-    // requested observation/txid pairs and the display counts for this page.
+    // Only the active local request may add markers to the bounded window.
     requested: BTreeMap<String, String>,
     data: BTreeMap<String, Status>,
+}
+impl State {
+    pub(super) fn shift(&mut self, rows: &[Value], start: usize) {
+        let visible = rows
+            .iter()
+            .filter_map(payment_identity)
+            .collect::<BTreeMap<_, _>>();
+        self.data
+            .retain(|id, status| visible.get(id.as_str()) == Some(&status.txid));
+        self.ticket = None;
+        self.requested.clear();
+        self.preview = None;
+        self.first = start;
+        self.checked
+            .retain(|id, txid| visible.get(id.as_str()) == Some(txid));
+    }
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,28 +58,45 @@ pub(super) fn poll(a: &mut App, c: &Conn) -> bool {
         return false;
     }
     let preview = d.tab == Tab::Overview;
-    if d.proofs.preview == Some(preview) {
+    if d.proofs.preview == Some(preview) && (d.proofs.ticket.is_some() || !d.proofs.more) {
         return false;
     }
     let Some(rows) = d.txs.ready() else {
         return false;
     };
     let rows = if preview { &d.recent } else { rows };
-    let requested: BTreeMap<_, _> = rows
+    // Prioritize the newly visible chunk. If scrolling overtook an
+    // outstanding read, also schedule its surviving rows with a fresh ticket.
+    let first = if preview {
+        0
+    } else {
+        d.proofs.first.min(rows.len())
+    };
+    let mut missing = rows[first..]
         .iter()
-        .take(RECENT_LIMIT)
         .filter_map(payment_identity)
+        .filter(|(id, txid)| d.proofs.checked.get(*id) != Some(txid));
+    let requested: BTreeMap<_, _> = missing
+        .by_ref()
+        .take(RECENT_LIMIT)
         .map(|(id, txid)| (id.to_owned(), txid))
         .collect();
+    let more = missing.next().is_some()
+        || rows[..first]
+            .iter()
+            .filter_map(payment_identity)
+            .any(|(id, txid)| d.proofs.checked.get(id) != Some(&txid));
     let args =
         json!({"action":"statuses","wallet":d.wallet,"rows":requested.keys().collect::<Vec<_>>()});
     let ticket = (!requested.is_empty()).then(|| a.send_ticket(INSPECTION, args, TAG));
-    a.wallets.detail.proofs = State {
-        preview: Some(preview),
-        ticket,
-        requested,
-        ..State::default()
-    };
+    let state = &mut a.wallets.detail.proofs;
+    state.preview = Some(preview);
+    state.ticket = ticket;
+    state.requested = requested;
+    state.more = more;
+    if !preview {
+        state.first = 0;
+    }
     true
 }
 
@@ -85,6 +120,9 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             rows.into_iter()
                 .filter(|(id, status)| s.requested.get(id) == Some(&status.txid)),
         );
+        s.checked.append(&mut s.requested);
+    } else {
+        s.more = false;
     }
     s.requested.clear();
 }
@@ -124,12 +162,7 @@ pub(super) fn marker(a: &App, tk: &Tk, record: &Value) -> Option<(String, El)> {
             .center_y()
             .a11y_hidden()
             .help(label)
-            .child(ic(icon, tk.r(0.9), color))
-            .child(
-                text(format!("{n}/{required}"))
-                    .font(tk.txs(500.))
-                    .color(color),
-            ),
+            .child(ic(icon, tk.r(1.), color)),
     ))
 }
 

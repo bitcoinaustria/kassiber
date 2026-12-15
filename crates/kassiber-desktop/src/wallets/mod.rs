@@ -52,7 +52,7 @@ mod signer_view;
 #[cfg(feature = "pro")]
 pub(crate) use signer_view::bitcoin_identity;
 pub(crate) use signer_view::{
-    payment_identity, receipt as signature_receipt, signer_difference, signing_rule,
+    payment_identity, proof_style, receipt as signature_receipt, signer_difference, signing_rule,
 };
 mod marks;
 pub mod sources;
@@ -252,7 +252,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= watch::poll(app, tx);
     #[cfg(feature = "pro")]
     {
-        changed |= inbox::poll(app);
+        changed |= inbox::poll(app, tx);
     }
     {
         changed |= pro::poll(app, tx);

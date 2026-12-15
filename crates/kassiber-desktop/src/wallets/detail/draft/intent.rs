@@ -117,6 +117,10 @@ pub(super) fn localized_rate(t: u64) -> String {
 }
 
 impl Payment {
+    pub fn editable(&self) -> bool {
+        self.bump.as_ref().is_none_or(accelerate::Plan::spend)
+    }
+
     /// Switching the unit must never reinterpret the same digits. Keep a
     /// malformed field (and its unit) intact until the user fixes it.
     pub fn switch(&mut self, to_btc: bool) -> bool {
@@ -215,7 +219,9 @@ impl Payment {
         if !valid_fee {
             return Some("connections:draft.checkFee");
         }
-        if let Some(b) = &self.bump {
+        if let Some(b) = &self.bump
+            && !b.spend()
+        {
             return (!b.ready()).then_some("connections:draft.checkInputs");
         }
         if !self.height.text.trim().is_empty() && self.lock_height().is_none() {
@@ -267,7 +273,12 @@ impl Payment {
                 return None;
             }
             args["fee_bump"] = b.source.clone();
-            return Some(args);
+            if !b.spend() {
+                return Some(args);
+            }
+            if self.payees.len() != 1 || self.no_rbf || !self.height.text.is_empty() {
+                return None;
+            }
         }
         if let Some(id) = self.deduct {
             if self.max {
