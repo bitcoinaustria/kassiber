@@ -232,7 +232,7 @@
     },
     "wealth": {
       "title": "Vermögensübersicht",
-      "detail": "Bestände zum {{date}} · PDF, XLSX, CSV",
+      "detail": "Bestände zum {{date}} · PDF, XLSX, CSV",
       "asOf": "Stichtag",
       "pickDate": "Stichtag wählen",
       "today": "Heute",
@@ -274,11 +274,11 @@
     },
     "handoff": {
       "title": "Buchhaltungsübergabe",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
       "title": "Zusammenfassung",
-      "detail": "Portfolio {{year}}, ohne Steuertabellen · PDF",
+      "detail": "Portfolio {{year}}, ohne Steuertabellen · PDF",
       "someWallets": "{{selected}} von {{total}} Wallets",
       "oneWallet": "1 Wallet",
       "allWallets": "Alle Wallets",

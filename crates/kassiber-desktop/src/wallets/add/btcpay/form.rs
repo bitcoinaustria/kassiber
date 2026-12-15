@@ -294,10 +294,12 @@ pub fn grid2(gap: f32, cells: Vec<El>) -> El {
             .w_full()
             .gap(gap)
             .items_stretch()
-            .child(col().grow(1.0).min_w(0.0).child(a));
+            .child(col().grow(1.0).w(0.0).min_w(0.0).child(a));
+        // `grid-cols-2`: two equal columns, whatever their content (a zero basis, so a long
+        // unbreakable line cannot widen one column into the other).
         r = match it.next() {
-            Some(b) => r.child(col().grow(1.0).min_w(0.0).child(b)),
-            None => r.child(col().grow(1.0).min_w(0.0)),
+            Some(b) => r.child(col().grow(1.0).w(0.0).min_w(0.0).child(b)),
+            None => r.child(col().grow(1.0).w(0.0).min_w(0.0)),
         };
         c = c.child(r);
     }

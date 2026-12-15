@@ -539,7 +539,7 @@ fn book_row(
         .gap(tk.r(0.125))
         .child(name_line)
         .child(
-            text(facts.join(" · "))
+            text(facts.join("\u{a0}· "))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .truncate(),

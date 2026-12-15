@@ -290,6 +290,7 @@
     "replaces": "Ersetzt aktive Datensatz-ID (optional)",
     "visibilityHelp": "Öffentlich macht die Behauptungen im öffentlichen Beobachtermodell sichtbar. Es wird nichts hochgeladen.",
     "formatHelp": "Generische Zeilen: subject, label, optional category. Die Vorschau validiert die gesamte Datei.",
+    "moreOptions": "Weitere Optionen",
     "validating": "Gesamte Datei wird validiert…",
     "preview": "Validieren und Vorschau anzeigen",
     "previewChanged": "Quelle oder Manifest geändert. Validiere vor dem Import eine neue Vorschau.",

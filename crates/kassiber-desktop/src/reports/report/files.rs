@@ -1303,36 +1303,48 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .filter(|s| !s.is_empty())
             .or_else(|| tx["transaction_ref"].as_str())
             .unwrap_or("");
+        // Two lines: the wallet and why on top, when and which below. On one line the wallet
+        // shrank to "…" in the narrow Files card.
         list = list.child(
-            row()
+            col()
                 .w_full()
                 .px(tk.r(0.5))
                 .py(tk.r(0.375))
-                .gap(tk.r(0.75))
-                .center_y()
+                .gap(tk.r(0.125))
                 .radius(tk.r(0.375))
                 .fill(tk.background.alpha(0.6))
                 .child(
-                    text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
-                        .font(super::widgets::tnum(tk.txs(400.0)))
-                        .color(tk.muted_fg),
+                    row()
+                        .w_full()
+                        .gap(tk.r(0.75))
+                        .center_y()
+                        .child(
+                            row().grow(1.0).w(0.0).min_w(0.0).child(
+                                revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
+                                    .font(tk.txs(500.0))
+                                    .color(tk.fg),
+                            ),
+                        )
+                        .child(
+                            text(crate::i18n::reason_label(
+                                tx["reason"].as_str().unwrap_or(""),
+                            ))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg)
+                            .single_line(),
+                        ),
                 )
                 .child(
                     row()
-                        .grow(1.0)
-                        .min_w(0.0)
+                        .w_full()
                         .gap(tk.r(0.5))
+                        .center_y()
                         .child(
-                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
-                                .font(tk.txs(500.0))
-                                .color(tk.fg),
+                            text(medium_date(tx["occurred_at"].as_str().unwrap_or("")))
+                                .font(super::widgets::tnum(tk.txs(400.0)))
+                                .color(tk.muted_fg),
                         )
                         .child(txid_el(tk, id, hidden)),
-                )
-                .child(
-                    text(tx["reason"].as_str().unwrap_or("").to_owned())
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
                 ),
         );
     }

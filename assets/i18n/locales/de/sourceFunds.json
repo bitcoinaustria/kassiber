@@ -82,7 +82,6 @@
     "reuse": "Frühere Angaben intern übernehmen"
   },
   "origin": {
-    "open": "Woher stammen diese Mittel?",
     "sharedNote": "Dieser Weg führt über eine gemeinsame Transaktion. Du siehst nur deine eigenen Ein- und Ausgänge.",
     "questions_zero": "Letzte Entscheidungen in diesem Buch",
     "questions_one": "Eine Frage in diesem Buch",
@@ -209,10 +208,12 @@
     "clear": "Zurücksetzen",
     "direction": {
       "ariaLabel": "Nach Richtung filtern",
+      "label": "Richtung",
       "all": "Alle Richtungen"
     },
     "date": {
       "ariaLabel": "Nach Datum filtern",
+      "label": "Zeitraum",
       "all": "Alle Zeiträume",
       "today": "Heute",
       "yesterday": "Gestern",
@@ -222,6 +223,7 @@
     },
     "status": {
       "ariaLabel": "Nach Status filtern",
+      "label": "Status",
       "all": "Alle Status",
       "confirmed": "Bestätigt",
       "pending": "Ausstehend",
@@ -229,14 +231,17 @@
     },
     "network": {
       "ariaLabel": "Nach Netzwerk filtern",
+      "label": "Netzwerk",
       "all": "Alle Netzwerke"
     },
     "asset": {
       "ariaLabel": "Nach Asset filtern",
+      "label": "Asset",
       "all": "Alle Assets"
     },
     "wallet": {
       "ariaLabel": "Nach Wallet filtern",
+      "label": "Wallet",
       "all": "Alle Wallets"
     }
   },
@@ -822,7 +827,7 @@
     "back": "Zurück",
     "changeTarget": "Ändern",
     "targetOptions": "Geplanter Verkauf oder Transaktionsreferenz",
-    "traceTitle": "Woher stammen diese Mittel?",
+    "traceTitle": "Mittelherkunft",
     "traceHint": "Folge dem erfassten Weg. Ergänze die Nachweise dort, wo die Historie endet.",
     "resolveWithAssistant": "Fehlende Nachweise klären",
     "manualTools": "Manuelle Werkzeuge",

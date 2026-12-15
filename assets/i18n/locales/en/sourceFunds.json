@@ -82,7 +82,6 @@
     "reuse": "Reuse prior details privately"
   },
   "origin": {
-    "open": "Where did this come from?",
     "sharedNote": "This route passes through a shared transaction. Only your inputs and outputs are shown.",
     "questions_zero": "Recent decisions in this book",
     "questions_one": "One question in this book",
@@ -209,10 +208,12 @@
     "clear": "Clear",
     "direction": {
       "ariaLabel": "Filter by direction",
+      "label": "Direction",
       "all": "All flows"
     },
     "date": {
       "ariaLabel": "Filter by date",
+      "label": "Period",
       "all": "All dates",
       "today": "Today",
       "yesterday": "Yesterday",
@@ -222,6 +223,7 @@
     },
     "status": {
       "ariaLabel": "Filter by status",
+      "label": "Status",
       "all": "All statuses",
       "confirmed": "Confirmed",
       "pending": "Pending",
@@ -229,14 +231,17 @@
     },
     "network": {
       "ariaLabel": "Filter by network",
+      "label": "Network",
       "all": "All networks"
     },
     "asset": {
       "ariaLabel": "Filter by asset",
+      "label": "Asset",
       "all": "All assets"
     },
     "wallet": {
       "ariaLabel": "Filter by wallet",
+      "label": "Wallet",
       "all": "All wallets"
     }
   },
@@ -822,7 +827,7 @@
     "back": "Back",
     "changeTarget": "Change",
     "targetOptions": "Planned sale or transaction reference",
-    "traceTitle": "Where did these funds come from?",
+    "traceTitle": "Source of funds",
     "traceHint": "Follow the recorded route. Complete the evidence where the history stops.",
     "resolveWithAssistant": "Resolve missing evidence",
     "manualTools": "Manual tools",

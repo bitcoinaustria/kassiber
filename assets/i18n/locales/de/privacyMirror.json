@@ -99,6 +99,7 @@
     "title_other": "{{count}} bedingte Interpretationsanalysen",
     "body": "Diese Zahlen hängen von einem expliziten Transaktionsmodell ab. Sie sind keine Eigentumswahrscheinlichkeiten oder Anonymitätswerte.",
     "interpretations": "{{countText}} Interpretationen unter dem gewählten Modell",
+    "interpretationOne": "Eine Interpretation unter dem gewählten Modell",
     "inspect": "Modell prüfen",
     "omitted_one": "{{count}} geeignete Transaktion lag außerhalb des Analysebudgets dieses Berichts.",
     "omitted_other": "{{count}} geeignete Transaktionen lagen außerhalb des Analysebudgets dieses Berichts.",

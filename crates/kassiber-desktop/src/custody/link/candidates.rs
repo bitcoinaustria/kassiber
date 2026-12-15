@@ -576,8 +576,9 @@ pub fn view(
         let (w_date, w_amount, w_diff, w_booked, w_link) = (
             if wide { tk.r(7.75) } else { tk.r(7.0) },
             tk.r(8.0),
+            // Room for "10 Min. später" in the macOS system font.
             if wide && anchored && !ticking {
-                Some(tk.r(8.5))
+                Some(tk.r(9.5))
             } else {
                 None
             },

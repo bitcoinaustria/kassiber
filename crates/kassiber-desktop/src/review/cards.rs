@@ -205,29 +205,37 @@ fn cause_panel(
     if count > 0 {
         let att_count = snap.attention_count();
         let waiting = snap.waiting_count();
-        let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.125)).child(
-            row()
-                .gap(tk.r(0.5))
-                .items_end()
-                .flex_wrap()
-                .role("heading")
-                .level(2)
-                .child(
-                    text(t("journals:quarantine.section.title"))
-                        .font(tk.tsm(600.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(tc("journals:quarantine.summary.needsYou", att_count, &[]))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
-        );
+        // A zero basis: the summary takes what the Fix button leaves and wraps there, instead of
+        // sizing to its longest line and running under the button in a narrow panel.
+        let mut left = col()
+            .w(0.0)
+            .min_w(tk.r(16.0))
+            .grow(1.0)
+            .gap(tk.r(0.125))
+            .child(
+                row()
+                    .gap(tk.r(0.5))
+                    .items_end()
+                    .flex_wrap()
+                    .role("heading")
+                    .level(2)
+                    .child(
+                        text(t("journals:quarantine.section.title"))
+                            .font(tk.tsm(600.0))
+                            .color(tk.fg),
+                    )
+                    .child(
+                        text(tc("journals:quarantine.summary.needsYou", att_count, &[]))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg),
+                    ),
+            );
         if waiting > 0 {
             let mut w = row().gap(tk.r(0.25)).center_y().flex_wrap().child(
                 text(tc("journals:quarantine.summary.waiting", waiting, &[]))
                     .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
+                    .color(tk.muted_fg)
+                    .wrap(),
             );
             if !app.review.rv.q.waiting_shown {
                 w = w.child(
@@ -249,15 +257,19 @@ fn cause_panel(
             left = left.child(
                 text(t("journals:quarantine.summary.reportsBlocked"))
                     .font(tk.txs(400.0))
-                    .color(kit::red_text(tk)),
+                    .color(kit::red_text(tk))
+                    .wrap(),
             );
         }
+        // Wraps: in a narrow panel the Fix button drops under the summary instead of covering
+        // the title.
         let mut summary = row()
             .key("rv-quarantine-summary")
             .w_full()
-            .gap(tk.r(0.5))
+            .gaps(tk.r(0.5), tk.r(0.5))
             .items_start()
             .justify_between()
+            .flex_wrap()
             .child(left);
         if app.prefs.ai_features && att_count > 0 {
             // `FixWithAssistant`: disabled while an answer streams.
@@ -1507,7 +1519,9 @@ fn pair_list(
         let facts = model::cause_facts(it.evidence());
         let on = is_picked(it);
         let mut li = kit::inset(tk).role("listitem").clip_rounded(tk.r(0.5));
-        let mut line = row().w_full().gap(tk.r(0.5)).items_stretch();
+        // Wraps: in a narrow panel the Unpair button drops under the legs instead of squeezing
+        // them to a few characters a line.
+        let mut line = row().w_full().gap(tk.r(0.5)).items_stretch().flex_wrap();
         if pairs.len() > 1 {
             let (gk, item) = (g.key.clone(), (*it).clone());
             let mut cb = kit::checkbox(
@@ -1568,7 +1582,7 @@ fn pair_list(
             row()
                 .key(format!("{key_id}-pair-{}", it.id))
                 .w(0.0)
-                .min_w(0.0)
+                .min_w(tk.r(16.0))
                 .grow(1.0)
                 .padding(tk.r(0.75))
                 .gap(tk.r(0.75))

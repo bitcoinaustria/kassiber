@@ -5,7 +5,7 @@
 use rune::{Color, Cx, El, Icon, TextEdit, col, el, row, text};
 use serde_json::Value;
 
-use super::kit::{self, emerald, red, zinc};
+use super::kit::{self, emerald};
 use super::model;
 use crate::app::App;
 use crate::i18n::{t, tr};
@@ -415,10 +415,15 @@ pub fn optional_section(
 fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
-    let filters_open = c.show_filters;
-    let wide = ww >= 1024.0;
-    let left = col()
+    let wide = ww >= tk.r(64.);
+    // One line: what the list is and how much of it is loaded, then the search, Filters (a
+    // menu, as on Activity and Transactions) and Clear. The filters used to sit open as six
+    // selects under the search.
+    let title = row()
         .min_w(0.0)
+        .gap(tk.r(0.5))
+        .items_end()
+        .flex_wrap()
         .child(
             text(target_label.to_owned())
                 .font(tk.tsm(500.0))
@@ -442,26 +447,14 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
         edit_search,
     );
     let mut bar = row()
-        .w_full()
         .gap(tk.r(0.5))
-        .child(if filters_open || !wide {
-            col().grow(1.0).min_w(220.0).child(search)
+        .center_y()
+        .child(if wide {
+            col().w(tk.r(15.0)).child(search)
         } else {
-            col().w(220.0).child(search)
+            col().grow(1.0).w(0.0).min_w(0.0).child(search)
         })
-        .child(
-            button(
-                tk,
-                "sof-filters",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::SLIDERS_HORIZONTAL),
-                &t("sourceFunds:filters.title"),
-                true,
-            )
-            .expanded(filters_open)
-            .on_press(|a: &mut App| case(a).show_filters ^= true),
-        );
+        .child(filters_menu(app, tk, layer));
     if c.filters.active() || !c.search.text.is_empty() {
         bar = bar.child(
             button(
@@ -480,16 +473,7 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
             }),
         );
     }
-    let mut right = col().gap(tk.r(0.75)).child(bar);
-    if filters_open {
-        right = right.child(filter_grid(app, tk, layer, ww));
-    }
     let head = if wide {
-        let right = if filters_open {
-            right.grow(1.0).w(0.0).min_w(0.0)
-        } else {
-            right
-        };
         row()
             .w_full()
             .padding(tk.r(0.75))
@@ -498,17 +482,17 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
             .justify_between()
             .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
             .border_layout()
-            .child(left.shrink())
-            .child(right)
+            .child(title.shrink())
+            .child(bar)
     } else {
         col()
             .w_full()
             .padding(tk.r(0.75))
-            .gap(tk.r(0.75))
+            .gap(tk.r(0.5))
             .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
             .border_layout()
-            .child(left)
-            .child(right.w_full())
+            .child(title)
+            .child(bar.w_full())
     };
     let mut list = kit::inset(tk)
         .key("sof-picker")
@@ -524,38 +508,36 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
                 .role("alert"),
         );
     }
-    let md = ww >= 768.0;
+    let md = ww >= tk.r(56.);
     if md {
         // The table kit's header band and labels.
         use crate::ui::table as tb;
         list = list.child(
-            tb::head(tk)
-                .h(tk.r(tb::HEAD_H))
+            tb::transaction_head(tk)
                 .px(tk.r(0.75))
                 .gap(tk.r(0.75))
-                .center_y()
                 .child(row().grow(1.0).w(0.0).min_w(0.0).child(tb::th_text(
                     tk,
                     t("sourceFunds:transactionRow.header.transaction"),
                 )))
                 .child(
                     row()
-                        .w(150.0)
+                        .w(tk.r(10.))
                         .justify_end()
                         .child(tb::th_text(tk, t("sourceFunds:sourceOrGap.amount"))),
                 )
                 .child(
                     row()
-                        .w(160.0)
+                        .w(tk.r(10.))
                         .child(tb::th_text(tk, t("sourceFunds:fallback.wallet"))),
                 )
                 .child(
                     row()
-                        .w(130.0)
+                        .w(tk.r(8.5))
                         .justify_end()
                         .child(tb::th_text(tk, t("sourceFunds:transactionRow.header.flow"))),
                 )
-                .child(el().w(44.0 - tk.r(0.75)).a11y_hidden()),
+                .child(el().w(tk.r(2.)).a11y_hidden()),
         );
     }
     let body = if c.pages.is_empty() {
@@ -607,235 +589,228 @@ fn targets_at_end(a: &mut App) -> &mut bool {
     &mut a.provenance.sof.targets_at_end
 }
 
-fn filter_grid(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32) -> El {
-    let c = app.provenance.sof.case.as_ref().expect("case");
+/// The Filters menu: a toolbar trigger with the number of set filters in its label, and one
+/// submenu per filter (its current choice as the row's description), as Activity has it.
+fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    use crate::ui::kit_menu::{Entry, Item};
+    let sof = &app.provenance.sof;
+    let c = sof.case.as_ref().expect("case");
     let fl = &c.filters;
-    let o = |v: &str, l: String| (v.to_owned(), l, false);
-    let direction = vec![
-        o("all", t("sourceFunds:filters.direction.all")),
-        o("incoming", t("sourceFunds:flow.incoming")),
-        o("outgoing", t("sourceFunds:flow.outgoing")),
-        o("transfer", t("sourceFunds:flow.transfer")),
-        o("swap", t("sourceFunds:linkType.swap")),
-    ];
-    let date = vec![
-        o("all", t("sourceFunds:filters.date.all")),
-        o("today", t("sourceFunds:filters.date.today")),
-        o("yesterday", t("sourceFunds:filters.date.yesterday")),
-        o("7days", t("sourceFunds:filters.date.last7days")),
-        o("30days", t("sourceFunds:filters.date.last30days")),
-        o("older", t("sourceFunds:filters.date.older")),
-    ];
-    let status = vec![
-        o("all", t("sourceFunds:filters.status.all")),
-        o("confirmed", t("sourceFunds:filters.status.confirmed")),
-        o("pending", t("sourceFunds:filters.status.pending")),
-        o("review", t("sourceFunds:filters.status.review")),
-    ];
-    let mut network = vec![o("all", t("sourceFunds:filters.network.all"))];
-    network.extend(
-        ["on-chain", "lightning", "liquid", "exchange"]
-            .iter()
-            .map(|n| o(n, (*n).to_owned())),
-    );
-    let mut asset = vec![o("all", t("sourceFunds:filters.asset.all"))];
-    asset.extend(["BTC", "LBTC"].iter().map(|n| o(n, (*n).to_owned())));
-    let mut wallet = vec![o("all", t("sourceFunds:filters.wallet.all"))];
-    let names: Vec<String> = match app.provenance.sof.wallets.data() {
-        Some(d) => model::unique_sorted(
-            model::arr(d, "wallets")
+    let open = matches!(sof.popup, Some(super::Popup::Filters(_)));
+    if open {
+        let sub = match sof.popup {
+            Some(super::Popup::Filters(s)) => s,
+            _ => None,
+        };
+        let o = |v: &str, l: String| (v.to_owned(), l);
+        let direction = vec![
+            o("all", t("sourceFunds:filters.direction.all")),
+            o("incoming", t("sourceFunds:flow.incoming")),
+            o("outgoing", t("sourceFunds:flow.outgoing")),
+            o("transfer", t("sourceFunds:flow.transfer")),
+            o("swap", t("sourceFunds:linkType.swap")),
+        ];
+        let date = vec![
+            o("all", t("sourceFunds:filters.date.all")),
+            o("today", t("sourceFunds:filters.date.today")),
+            o("yesterday", t("sourceFunds:filters.date.yesterday")),
+            o("7days", t("sourceFunds:filters.date.last7days")),
+            o("30days", t("sourceFunds:filters.date.last30days")),
+            o("older", t("sourceFunds:filters.date.older")),
+        ];
+        let status = vec![
+            o("all", t("sourceFunds:filters.status.all")),
+            o("confirmed", t("sourceFunds:filters.status.confirmed")),
+            o("pending", t("sourceFunds:filters.status.pending")),
+            o("review", t("sourceFunds:filters.status.review")),
+        ];
+        let mut network = vec![o("all", t("sourceFunds:filters.network.all"))];
+        network.extend(
+            ["on-chain", "lightning", "liquid", "exchange"]
                 .iter()
-                .map(|w| model::s(w, "label").to_owned()),
-        ),
-        None => model::unique_sorted(c.pages.iter().map(model::tx_wallet)),
-    };
-    wallet.extend(names.into_iter().map(|n| (n.clone(), n, false)));
-    let h = tk.r(2.0);
-    let items = vec![
-        kit::select(
-            app,
+                .map(|n| o(n, (*n).to_owned())),
+        );
+        let mut asset = vec![o("all", t("sourceFunds:filters.asset.all"))];
+        asset.extend(["BTC", "LBTC"].iter().map(|n| o(n, (*n).to_owned())));
+        let mut wallet = vec![o("all", t("sourceFunds:filters.wallet.all"))];
+        let names: Vec<String> = match sof.wallets.data() {
+            Some(d) => model::unique_sorted(
+                model::arr(d, "wallets")
+                    .iter()
+                    .map(|w| model::s(w, "label").to_owned()),
+            ),
+            None => model::unique_sorted(c.pages.iter().map(model::tx_wallet)),
+        };
+        wallet.extend(names.into_iter().map(|n| (n.clone(), n)));
+        type Set = fn(&mut App, &str);
+        /// (submenu name, label, options as (value, label), current value, setter).
+        type Group<'a> = (&'static str, String, Vec<(String, String)>, &'a str, Set);
+        let groups: [Group<'_>; 6] = [
+            (
+                "flow",
+                t("sourceFunds:filters.direction.label"),
+                direction,
+                &fl.flow,
+                |a, v| case(a).filters.flow = v.to_owned(),
+            ),
+            (
+                "date",
+                t("sourceFunds:filters.date.label"),
+                date,
+                &fl.date,
+                |a, v| case(a).filters.date = v.to_owned(),
+            ),
+            (
+                "status",
+                t("sourceFunds:filters.status.label"),
+                status,
+                &fl.status,
+                |a, v| case(a).filters.status = v.to_owned(),
+            ),
+            (
+                "network",
+                t("sourceFunds:filters.network.label"),
+                network,
+                &fl.network,
+                |a, v| case(a).filters.network = v.to_owned(),
+            ),
+            (
+                "asset",
+                t("sourceFunds:filters.asset.label"),
+                asset,
+                &fl.asset,
+                |a, v| case(a).filters.asset = v.to_owned(),
+            ),
+            (
+                "wallet",
+                t("sourceFunds:filters.wallet.label"),
+                wallet,
+                &fl.wallet,
+                |a, v| case(a).filters.wallet = v.to_owned(),
+            ),
+        ];
+
+        let mut entries = Vec::new();
+        for (name, label, options, current, set) in groups.iter() {
+            let (name, set) = (*name, *set);
+            let shown = options
+                .iter()
+                .find(|(v, _)| v == current)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_default();
+            let items = options
+                .iter()
+                .map(|(v, l)| {
+                    let v = v.clone();
+                    Entry::Item(
+                        Item::new(l.clone())
+                            .revealed(crate::ui::oneline::Cut::Middle)
+                            .checked(&v == current)
+                            .on_select(move |a: &mut App| {
+                                set(a, &v);
+                                a.provenance.sof.popup = Some(super::Popup::Filters(None));
+                            }),
+                    )
+                })
+                .collect();
+            entries.push(Entry::Item(
+                Item::new(label.clone()).description(shown).submenu(
+                    items,
+                    sub == Some(name),
+                    move |a: &mut App| {
+                        a.provenance.sof.popup = Some(super::Popup::Filters(Some(name)))
+                    },
+                    |a: &mut App| a.provenance.sof.popup = Some(super::Popup::Filters(None)),
+                ),
+            ));
+        }
+        crate::ui::kit_menu::mount(
             tk,
             layer,
-            "f-flow",
-            &t("sourceFunds:filters.direction.ariaLabel"),
-            direction,
-            &fl.flow,
-            "",
-            h,
-            |a, v| case(a).filters.flow = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-date",
-            &t("sourceFunds:filters.date.ariaLabel"),
-            date,
-            &fl.date,
-            "",
-            h,
-            |a, v| case(a).filters.date = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-status",
-            &t("sourceFunds:filters.status.ariaLabel"),
-            status,
-            &fl.status,
-            "",
-            h,
-            |a, v| case(a).filters.status = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-network",
-            &t("sourceFunds:filters.network.ariaLabel"),
-            network,
-            &fl.network,
-            "",
-            h,
-            |a, v| case(a).filters.network = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-asset",
-            &t("sourceFunds:filters.asset.ariaLabel"),
-            asset,
-            &fl.asset,
-            "",
-            h,
-            |a, v| case(a).filters.asset = v.to_owned(),
-        ),
-    ];
-    let wallet_sel = kit::select(
-        app,
-        tk,
-        layer,
-        "f-wallet",
-        &t("sourceFunds:filters.wallet.ariaLabel"),
-        wallet,
-        &fl.wallet,
-        "",
-        h,
-        |a, v| case(a).filters.wallet = v.to_owned(),
-    );
-    let gap = tk.r(0.5);
-    let grid = if ww >= 1280.0 {
-        // `xl:grid-cols-5`, the wallet select spanning two columns.
-        col()
-            .w_full()
-            .gap(gap)
-            .child(kit::grid(tk, 5, gap, items))
-            .child(
-                row()
-                    .w_full()
-                    .gap(gap)
-                    .child(col().grow(2.0).w(0.0).child(wallet_sel))
-                    .child(el().grow(3.0).w(0.0)),
-            )
+            "sof-filters-menu",
+            "sof-filters",
+            rune_kit::Placement::BottomEnd,
+            4.0,
+            tk.r(15.0),
+            entries,
+            std::rc::Rc::new(|a: &mut App| a.provenance.sof.popup = None),
+        );
+    }
+    let set_count = fl.selection_count();
+    let label = t("sourceFunds:filters.title");
+    let label = if set_count > 0 {
+        format!("{label} ({set_count})")
     } else {
-        let mut all = items;
-        all.push(wallet_sel);
-        kit::grid(tk, if ww >= 640.0 { 2 } else { 1 }, gap, all)
+        label
     };
-    col()
-        .w_full()
-        .pt(tk.r(0.75))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(grid)
+    let b = crate::ui::button::trigger(
+        tk,
+        "sof-filters",
+        Some(&I::SLIDERS_HORIZONTAL),
+        &label,
+        true,
+    );
+    crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
+        let open = matches!(a.provenance.sof.popup, Some(super::Popup::Filters(_)));
+        a.provenance.sof.popup = if open {
+            None
+        } else {
+            Some(super::Popup::Filters(None))
+        };
+    })
 }
 
-/// The flow tones of a picker row: (pill fill, pill border, ink).
-fn flow_tone(tk: &Tk, flow: &str) -> (Color, Color, Color) {
-    match flow {
-        "incoming" => {
-            let e = emerald();
-            (
-                if tk.dark { e.c900.alpha(0.25) } else { e.c50 },
-                e.c600.alpha(0.2),
-                kit::ink(tk, &e),
-            )
-        }
-        "outgoing" => {
-            let r = red();
-            (
-                if tk.dark { r.c900.alpha(0.25) } else { r.c50 },
-                r.c600.alpha(0.2),
-                kit::ink(tk, &r),
-            )
-        }
-        _ => {
-            let z = zinc();
-            (
-                if tk.dark { z.c800.alpha(0.7) } else { z.c50 },
-                z.c500.alpha(0.2),
-                if tk.dark { z.c300 } else { z.c700 },
-            )
-        }
+/// The short ID is either the title or secondary text. Mask before building
+/// the row so its accessible name and truncation hints use the same strings.
+fn target_identity(r: &Value, hidden: bool) -> (String, String, String) {
+    if hidden {
+        return ("••••".into(), String::new(), "••••".into());
     }
+    let txid = model::first(r, &["external_id", "externalId", "id"]);
+    let title = if r["pair"]["type"] == "transfer" {
+        crate::transactions::model::Row::parse(r).title()
+    } else {
+        model::first(r, &["counter", "description", "note"]).to_owned()
+    };
+    let title = if title.is_empty() && txid.is_empty() {
+        t("sourceFunds:transactionRow.fallbackDescription")
+    } else if title == txid {
+        String::new()
+    } else {
+        title
+    };
+    (
+        title,
+        crate::transactions::model::short_txid(txid),
+        model::tx_wallet(r),
+    )
 }
 
 /// `TransactionTargetRow`: the select button and the eye that opens the detail panel.
 fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bool) -> El {
     let flow = model::tx_flow(r);
-    let glyph: &'static Icon = match flow {
-        "incoming" => &I::ARROW_DOWN_RIGHT,
-        "outgoing" => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
-    };
-    let (fill, border, ink) = flow_tone(tk, flow);
-    let amount_ink = match flow {
-        "incoming" => kit::ink(tk, &emerald()),
-        "outgoing" => kit::ink(tk, &red()),
-        _ => tk.muted_fg,
-    };
-    let txid = model::first(r, &["external_id", "externalId", "id"]).to_owned();
-    let desc = {
-        let d = model::first(r, &["counter", "description", "note"]);
-        if r["pair"]["type"] == "transfer" {
-            crate::transactions::model::Row::parse(r).title()
-        } else if !d.is_empty() {
-            d.to_owned()
-        } else if !txid.is_empty() {
-            txid.clone()
-        } else {
-            t("sourceFunds:transactionRow.fallbackDescription")
-        }
-    };
-    let desc_name = desc.clone();
+    let direction = crate::transactions::model::Flow::parse(flow)
+        .unwrap_or(crate::transactions::model::Flow::Transfer);
+    let amount_ink = crate::transactions::amount_color(tk, direction);
+    let (desc, txid, wallet) = target_identity(r, hidden);
     let id = model::tx_ref(r);
     let flow_label = t(&format!("sourceFunds:flow.{flow}"));
     // The table kit's leading slot: the direction glyph on its tinted 1.5 rem tile.
     use crate::ui::table as tb;
-    let icon_box = row()
-        .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, border)
-        .border_layout()
-        .a11y_hidden()
-        .child(ic(glyph, tk.r(0.875), ink));
-    let meta = row()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .child(
-            text(model::s(r, "asset").to_owned())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg),
-        )
-        .child(
-            text(model::short_id(&txid))
+    let icon_box = crate::transactions::flow_tile(tk, direction);
+    let mut meta = row().gap(tk.r(0.5)).flex_wrap().child(
+        text(model::s(r, "asset").to_owned())
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg),
+    );
+    if !desc.is_empty() && !txid.is_empty() {
+        meta = meta.child(
+            text(txid.clone())
                 .font(tk.txs(400.0).mono())
-                .color(tk.muted_fg),
+                .color(tk.muted_fg)
+                .truncate_middle(),
         );
+    }
     let main = row()
         .grow(1.0)
         .w(0.0)
@@ -848,33 +823,32 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
                 .min_w(0.0)
                 .shrink()
                 .gap(tk.r(0.25))
-                .child(if desc == txid {
-                    // A bare txid keeps both ends.
-                    tb::cell_text(desc, tk.tsm(500.0), tk.fg).truncate_middle()
+                .child(if desc.is_empty() {
+                    tb::cell_text(&txid, tk.tsm(500.0).mono(), tk.fg).truncate_middle()
                 } else {
-                    tb::cell_text(desc, tk.tsm(500.0), tk.fg)
+                    tb::cell_text(&desc, tk.tsm(500.0), tk.fg)
                 })
                 .child(meta),
         );
     let amount = tb::num(tk, model::tx_signed_amount(r), amount_ink, hidden);
     // The direction is the leading tile; the flow column says it in words, without a second badge.
     let flow_col = col()
-        .w(130.0)
+        .w(tk.r(8.5))
         .gap(tk.r(0.25))
         .items_end()
         .child(text(flow_label).font(tk.tsm(400.0)).color(tk.fg))
         .child(tb::num_sub(tk, model::tx_date(r), false));
     let row_name = format!(
         "{} {} {} {} {} {} {}",
-        desc_name,
+        desc,
         model::s(r, "asset"),
-        model::short_id(&txid),
+        txid,
         if hidden {
             "••••".to_owned()
         } else {
             model::tx_signed_amount(r)
         },
-        model::tx_wallet(r),
+        wallet,
         t(&format!("sourceFunds:flow.{flow}")),
         model::tx_date(r)
     );
@@ -896,10 +870,13 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
     button = if md {
         button
             .child(main)
-            .child(row().w(150.0).justify_end().child(amount))
-            .child(row().w(160.0).min_w(0.0).child(
-                tb::cell_text(model::tx_wallet(r), tk.tsm(400.0), tk.muted_fg).truncate_middle(),
-            ))
+            .child(row().w(tk.r(10.)).justify_end().child(amount))
+            .child(
+                row()
+                    .w(tk.r(10.))
+                    .min_w(0.0)
+                    .child(tb::cell_text(wallet, tk.tsm(400.0), tk.muted_fg).truncate_middle()),
+            )
             .child(flow_col)
     } else {
         button.child(
@@ -912,7 +889,7 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
                     text(format!(
                         "{}{}",
                         t("sourceFunds:transactionRow.walletMobile"),
-                        model::tx_wallet(r)
+                        wallet
                     ))
                     .font(tk.tsm(400.0))
                     .color(tk.muted_fg)
@@ -924,7 +901,7 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
     let eye_l = t("sourceFunds:workstation.viewTransactionDetails");
     // The row's own cell (a hairline before it) around the shared ghost icon button.
     let eye = row()
-        .w(44.0)
+        .w(tk.r(2.75))
         .h_full()
         .center()
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
@@ -1228,4 +1205,33 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool) -> El 
         tk.r(1.0),
         cells,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target_identity;
+    use serde_json::json;
+
+    #[test]
+    fn picker_shows_the_id_once_and_masks_both_title_and_wallet() {
+        let id = "a".repeat(64);
+        let mut row = json!({"external_id": id, "wallet": "Reserve"});
+        let short = "aaaaaaaaaa...aaaaaa";
+        for title in ["", &id] {
+            row["description"] = json!(title);
+            assert_eq!(
+                target_identity(&row, false),
+                (String::new(), short.into(), "Reserve".into())
+            );
+        }
+        row["description"] = json!("Invoice");
+        assert_eq!(
+            target_identity(&row, false),
+            ("Invoice".into(), short.into(), "Reserve".into())
+        );
+        assert_eq!(
+            target_identity(&row, true),
+            ("••••".into(), String::new(), "••••".into())
+        );
+    }
 }

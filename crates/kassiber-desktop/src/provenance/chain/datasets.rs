@@ -93,6 +93,8 @@ pub struct Datasets {
     pub visibility: String,
     pub format: String,
     pub adapter: String,
+    /// Whether the optional adapter and replacement settings are visible.
+    pub more: bool,
     pub preview: Option<(String, Value)>,
     pub submitted: String,
     pub notice: Option<String>,
@@ -641,6 +643,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             |a: &mut App, v: &str| ds(a).network = v.to_owned(),
         ),
     ));
+    // Scope and visibility must stay legible even when the optional fields are closed.
     fields.push(field(
         tk,
         &t("chainAnalysis:datasets.visibility"),
@@ -676,7 +679,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             |a: &mut App, v: &str| ds(a).format = v.to_owned(),
         ),
     ));
-    fields.push(field(
+    let adapter = field(
         tk,
         &t("chainAnalysis:datasets.adapter"),
         select(
@@ -694,8 +697,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             32.0,
             |a: &mut App, v: &str| ds(a).adapter = v.to_owned(),
         ),
-    ));
-    fields.push(field(
+    );
+    let replaces = field(
         tk,
         &t("chainAnalysis:datasets.replaces"),
         input(
@@ -709,19 +712,41 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             !busy,
             None,
         ),
-    ));
-    let mut grid = col().w_full().gap(12.0);
-    let mut it = fields.into_iter();
-    while let Some(a) = it.next() {
-        let b = it.next().unwrap_or_else(col);
-        grid = grid.child(
-            row()
-                .w_full()
-                .gap(12.0)
-                .child(a.w(0.0).grow(1.0))
-                .child(b.w(0.0).grow(1.0)),
-        );
-    }
+    );
+    let pairs = |fields: Vec<El>| {
+        let mut grid = col().w_full().gap(12.0);
+        let mut it = fields.into_iter();
+        while let Some(a) = it.next() {
+            let b = it.next().unwrap_or_else(col);
+            grid = grid.child(
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .child(a.w(0.0).grow(1.0))
+                    .child(b.w(0.0).grow(1.0)),
+            );
+        }
+        grid
+    };
+    let grid = pairs(fields);
+    let more_open = d.more;
+    let more_toggle = row().child(
+        crate::ui::button::button(
+            tk,
+            "ds-more",
+            Variant::Link,
+            Size::Sm,
+            Some(if more_open {
+                &I::CHEVRON_DOWN
+            } else {
+                &I::CHEVRON_RIGHT
+            }),
+            &t("chainAnalysis:datasets.moreOptions"),
+            true,
+        )
+        .expanded(more_open)
+        .on_press(|a: &mut App| ds(a).more ^= true),
+    );
     let required_ok = TEXT_FIELDS
         .iter()
         .all(|f| !val(app, &format!("ds.{f}")).is_empty());
@@ -744,21 +769,33 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }),
         d.source.is_some() && !busy,
     );
-    form = form
-        .child(grid)
-        .child(
-            text(t("chainAnalysis:datasets.visibilityHelp"))
-                .font(small)
-                .color(tk.muted_fg)
-                .wrap(),
-        )
-        .child(
+    // Nothing to describe before a file is chosen: the manifest follows the file.
+    if d.source.is_none() && val(app, "ds.replaces").is_empty() {
+        form = form.child(
             text(t("chainAnalysis:datasets.formatHelp"))
                 .font(small)
                 .color(tk.muted_fg)
                 .wrap(),
-        )
-        .child(row().child(if can_validate {
+        );
+    } else {
+        form = form
+            .child(grid)
+            .child(
+                text(t("chainAnalysis:datasets.visibilityHelp"))
+                    .font(small)
+                    .color(tk.muted_fg)
+                    .wrap(),
+            )
+            .child(more_toggle);
+        if more_open {
+            form = form.child(pairs(vec![adapter, replaces])).child(
+                text(t("chainAnalysis:datasets.formatHelp"))
+                    .font(small)
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
+        form = form.child(row().child(if can_validate {
             validate.on_press(|a: &mut App| {
                 let key = preview_key(a);
                 let args = args(a);
@@ -771,6 +808,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             validate
         }));
+    }
     let is_ready = ready(app);
     if d.preview.is_some() && !is_ready {
         form = form.child(
@@ -1212,6 +1250,7 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
                             .unwrap_or(""),
                     );
                     let d = ds(a);
+                    d.more = true;
                     d.chain = m
                         .get("chain")
                         .and_then(Value::as_str)

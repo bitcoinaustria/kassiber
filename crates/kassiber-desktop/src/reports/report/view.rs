@@ -15,7 +15,6 @@ use crate::icons as I;
 use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths, tw};
 use crate::theme::Tk;
 use crate::ui::button::{self as w, Size, Variant};
-use crate::ui::oneline::{Cut, revealed};
 use crate::ui::table::{EDGE, PX};
 use crate::ui::{ic, sensitive, surface};
 
@@ -764,19 +763,20 @@ fn breakdown(
         .filter(|(i, _)| !(austrian && *i == 1))
         .map(|(_, w)| *w)
         .sum::<f32>()
-        + if austrian { 2.0 * tk.r(PX) } else { 0.0 };
+        + if austrian {
+            2.0 * tk.r(PX) + tk.r(9.)
+        } else {
+            0.0
+        };
     let (table_w, overflow) = crate::ui::table::fit(avail(cx, "rep-breakdown", width) - 2.0, least);
-    let mut widths = column_widths(&cols, &padded, table_w);
-    if austrian {
-        // `w-full max-w-0` on the description: it takes the rest.
-        let others: f32 = widths
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != 1)
-            .map(|(_, w)| *w)
-            .sum();
-        widths[1] = (table_w - others).max(0.0);
-    }
+    let widths = if austrian {
+        // Preserve the financial columns and give the remaining space to the description.
+        let mut widths = padded;
+        widths[1] += table_w - widths.iter().sum::<f32>();
+        widths
+    } else {
+        column_widths(&cols, &padded, table_w)
+    };
     let cell = |i: usize, h: f32, content: El| {
         let mut b = row()
             .w(widths[i])
@@ -837,12 +837,24 @@ fn breakdown(
                 } else {
                     tk.fg
                 };
-                let mut desc = row().min_w(0.0).gap(tk.r(0.375)).center_y().child(
-                    text(row_.label.clone())
-                        .font(tk.tsm(400.0))
-                        .color(ink)
-                        .truncate(),
-                );
+                // The description fills its column (`w-full max-w-0`) and its label truncates
+                // there: a long German label must not run into the Transactions column.
+                let mut desc = row()
+                    .grow(1.0)
+                    .w(0.0)
+                    .min_w(0.0)
+                    .gap(tk.r(0.375))
+                    .center_y()
+                    .child(
+                        text(row_.label.clone())
+                            .font(tk.tsm(400.0))
+                            .color(ink)
+                            .single_line()
+                            .truncate()
+                            .min_w(0.0)
+                            .max_w(f32::INFINITY)
+                            .help_when_truncated(row_.label.clone()),
+                    );
                 if let Some(note) = &row_.note
                     && let Some(n) = info_note(
                         app,
@@ -1176,74 +1188,67 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
         .label(aria)
         .on_press(move |a: &mut App| a.navigate(&to))
     };
-    let line = |key: String| {
-        row()
-            .key(key)
-            .w_full()
-            .min_w(0.0)
-            .px(edge)
-            .py(tk.r(0.5))
-            .gap(tk.r(1.0))
-            .center_y()
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-    };
-    let mut list = col().w_full().role("list");
-    for s in behind.iter().take(COVERAGE_ROWS) {
+    // One line of names, not a row per source: the rows all said the same "Behind for …".
+    // Each name opens its connection; the rest are one link to Wallets & sources.
+    let mut names = row()
+        .w_full()
+        .min_w(0.0)
+        .px(edge)
+        .mt(-tk.r(0.5))
+        .pb(tk.r(0.875))
+        .pl(edge + tk.r(1.75))
+        .gaps(tk.r(0.25), tk.r(0.5))
+        .flex_wrap()
+        .center_y()
+        .role("list");
+    for (i, s) in behind.iter().take(COVERAGE_ROWS).enumerate() {
         let id = s["wallet_id"].as_str().unwrap_or("").to_owned();
         let name = s["wallet"].as_str().unwrap_or("").to_owned();
         let summary = crate::wallets::coverage::summary(s, Some(period), now);
-        list = list.child(
-            line(format!("rep-coverage-row-{id}"))
-                .role("listitem")
-                .child(
-                    revealed(name.clone(), Cut::Middle)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .min_w(0.0)
-                        .grow(1.0)
-                        .w(0.0)
-                        .key(format!("rep-coverage-{id}"))
-                        .role("link")
-                        .label(name)
-                        .focusable(true)
-                        .on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}"))),
-                )
-                .child(
-                    text(summary)
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
-                ),
+        let label = if i + 1 < behind.len().min(COVERAGE_ROWS) {
+            format!("{name},")
+        } else {
+            name.clone()
+        };
+        names = names.child(
+            text(label)
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
+                .max_w(tk.r(17.))
+                .truncate_middle()
+                .key(format!("rep-coverage-{id}"))
+                .role("link")
+                .label(name)
+                .help(summary)
+                .focusable(true)
+                .on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}"))),
         );
     }
     let rest = behind.len().saturating_sub(COVERAGE_ROWS);
     if rest > 0 {
-        list = list.child(
-            line("rep-coverage-more".into()).child(
-                w::button(
-                    tk,
-                    "rep-coverage-more-link",
-                    Variant::Link,
-                    Size::Sm,
-                    None,
-                    &tc("connections:coverage.report.more", rest, &[]),
-                    true,
-                )
-                .role("link")
-                .on_press(move |a: &mut App| a.navigate(&to)),
-            ),
+        names = names.child(
+            w::button(
+                tk,
+                "rep-coverage-more-link",
+                Variant::Link,
+                Size::Sm,
+                None,
+                &tc("connections:coverage.report.more", rest, &[]),
+                true,
+            )
+            .role("link")
+            .on_press(move |a: &mut App| a.navigate(&to)),
         );
     }
     Some(
         card(tk, "rep-coverage-notice")
             .role("status")
             .child(head(
-                t("connections:coverage.report.title"),
+                tc("connections:coverage.report.titleCount", behind.len(), &[]),
                 t("connections:coverage.report.body"),
                 Some(open),
             ))
-            .child(list),
+            .child(names),
     )
 }
 

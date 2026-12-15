@@ -1153,8 +1153,10 @@ fn results_column(
             .child(a.w(lead_w))
             .child(b.w(tk.r(16.0)).shrink().min_w(tk.r(8.0)))
             .child(c2.w(tk.r(7.5)))
-            .child(d.grow(1.0).w(0.0).min_w(tk.r(7.0)))
-            .child(e.grow(1.0).w(0.0).min_w(tk.r(7.0)).pr(tk.r(tb::EDGE)))
+            // The match is a wallet name or a dash; the classification is two lines of words
+            // ("External address", "Not derived from …"), so it gets the larger share.
+            .child(d.grow(1.0).w(0.0).min_w(tk.r(5.0)))
+            .child(e.grow(2.0).w(0.0).min_w(tk.r(9.0)).pr(tk.r(tb::EDGE)))
     };
     let th = |s: String| {
         row()

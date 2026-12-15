@@ -318,18 +318,22 @@ impl Default for Filters {
 }
 
 impl Filters {
+    pub fn selection_count(&self) -> usize {
+        [
+            &self.flow,
+            &self.date,
+            &self.status,
+            &self.network,
+            &self.asset,
+            &self.wallet,
+        ]
+        .iter()
+        .filter(|value| value.as_str() != "all")
+        .count()
+    }
+
     pub fn active(&self) -> bool {
-        !self.query.is_empty()
-            || [
-                &self.flow,
-                &self.date,
-                &self.status,
-                &self.network,
-                &self.asset,
-                &self.wallet,
-            ]
-            .iter()
-            .any(|v| v.as_str() != "all")
+        !self.query.is_empty() || self.selection_count() != 0
     }
 }
 
@@ -909,6 +913,20 @@ pub fn layout(g: &Graph) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_menu_counts_only_selected_groups() {
+        let mut f = Filters {
+            query: "sample".into(),
+            ..Default::default()
+        };
+        assert!(f.active());
+        assert_eq!(f.selection_count(), 0);
+        f.wallet = "sample".into();
+        f.date = "today".into();
+        assert_eq!(f.selection_count(), 2);
+        assert!(!Filters::default().active());
+    }
 
     fn link(over: Value) -> Value {
         let mut l = json!({"id": "link-1", "to_transaction_id": "in", "link_type": "self_transfer", "state": "suggested", "confidence": "strong", "method": "custody_component", "asset": "BTC", "allocation_amount": 1e-11, "allocation_amount_msat": 1234, "from_allocation_amount": 1e-11, "from_allocation_amount_msat": 1234, "allocation_policy": "heuristic", "explanation": ""});

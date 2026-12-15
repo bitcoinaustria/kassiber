@@ -176,12 +176,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("provenance-sof-filters", |a| {
         open(a, "/source-of-funds");
-        with(a, |c| c.show_filters = true);
+        a.provenance.sof.popup = Some(super::Popup::Filters(None));
     }),
     ("provenance-sof-filter-menu", |a| {
         open(a, "/source-of-funds");
-        with(a, |c| c.show_filters = true);
-        a.provenance.sof.popup = Some(super::Popup::Select("f-date"));
+        a.provenance.sof.popup = Some(super::Popup::Filters(Some("date")));
     }),
     ("provenance-sof-empty", |a| {
         open(a, "/source-of-funds");

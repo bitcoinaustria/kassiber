@@ -1202,6 +1202,7 @@ fn sub_disclosure(tk: &Tk, k: &str, open: bool, label: String) -> El {
 /// "What was examined": population, the per-check coverage, stop reasons, the conditional
 /// interpretations and the report's assumptions.
 fn coverage_section(app: &App, tk: &Tk, summary: &Value, coverage: &Value, p: &Value) -> El {
+    let hide = app.prefs.hide_sensitive();
     let open = is_open(app, "coverage");
     let small = tk.txs(400.0);
     let label = t("privacyMirror:coverage.title");
@@ -1371,44 +1372,55 @@ fn coverage_section(app: &App, tk: &Tk, summary: &Value, coverage: &Value, p: &V
             );
             for (i, r) in results.iter().enumerate() {
                 let inv = r.get("investigation").cloned().unwrap_or(Value::Null);
+                let subject = short_subject(&inv);
+                let label = entropy_label(r);
+                // The row opens the model (a pressable row with a quiet arrow, as tables do),
+                // not an "Inspect model" button repeated on every row.
                 body = body.child(
                     row()
+                        .key(format!("pm-ent-{i}"))
                         .w_full()
-                        .py(tk.r(0.25))
+                        .py(tk.r(0.5))
+                        .px(tk.r(0.5))
                         .gap(tk.r(0.75))
                         .center_y()
-                        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
-                        .border_layout()
+                        .radius(tk.r(0.375))
+                        .hover(tk.muted.alpha(0.35))
+                        .cursor(rune::Cursor::Pointer)
+                        .role("button")
+                        .label(format!(
+                            "{} {} {}",
+                            t("privacyMirror:entropy.inspect"),
+                            if hide {
+                                ""
+                            } else {
+                                subject.as_deref().unwrap_or("")
+                            },
+                            label
+                        ))
+                        .focusable(true)
+                        .on_press(move |a: &mut App| {
+                            investigate(a, &inv, Workspace::Graph, "entropy")
+                        })
                         .child(
-                            text(format!("{}", i + 1))
-                                .font(small.mono())
-                                .color(tk.muted_fg)
-                                .w(tk.r(1.5))
-                                .a11y_hidden(),
+                            crate::ui::sensitive(
+                                subject.unwrap_or_else(|| format!("{}", i + 1)),
+                                small.mono(),
+                                tk.fg,
+                                hide,
+                            )
+                            .single_line()
+                            .w(tk.r(9.0)),
                         )
                         .child(
-                            text(entropy_label(r))
+                            text(label)
                                 .font(tk.tsm(400.0))
-                                .color(tk.fg)
+                                .color(tk.muted_fg)
                                 .wrap()
                                 .grow(1.0)
                                 .min_w(0.0),
                         )
-                        .child(
-                            button::button_trailing(
-                                tk,
-                                format!("pm-ent-{i}"),
-                                Variant::Outline,
-                                Size::Xs,
-                                None,
-                                &t("privacyMirror:entropy.inspect"),
-                                &I::ARROW_UP_RIGHT,
-                                true,
-                            )
-                            .on_press(move |a: &mut App| {
-                                investigate(a, &inv, Workspace::Graph, "entropy")
-                            }),
-                        ),
+                        .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden()),
                 );
             }
             let omitted = entropy.get("omitted").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -1449,6 +1461,21 @@ fn coverage_section(app: &App, tk: &Tk, summary: &Value, coverage: &Value, p: &V
     d.child(a)
 }
 
+/// The transaction a row's investigation opens, shortened (`tx:…` prefix dropped, the id cut in
+/// the middle), if it names one.
+fn short_subject(inv: &Value) -> Option<String> {
+    let id = inv["query"]["subject"].as_str()?;
+    let id = id.rsplit(':').next().unwrap_or(id);
+    let n = id.chars().count();
+    Some(if n > 16 {
+        let head: String = id.chars().take(8).collect();
+        let tail: String = id.chars().skip(n - 6).collect();
+        format!("{head}…{tail}")
+    } else {
+        id.to_owned()
+    })
+}
+
 /// One conditional-interpretation row's text: the exact count, a lower bound when the search
 /// stopped early, else the reason (or status) it could not be evaluated.
 pub fn entropy_label(r: &Value) -> String {
@@ -1464,6 +1491,9 @@ pub fn entropy_label(r: &Value) -> String {
         as_text("interpretation_count"),
         as_text("interpretation_count_lower_bound"),
     );
+    if status == "exact" && count.as_deref() == Some("1") {
+        return t("privacyMirror:entropy.interpretationOne");
+    }
     if status == "exact" && count.is_some() {
         return tr(
             "privacyMirror:entropy.interpretations",

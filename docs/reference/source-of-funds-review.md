@@ -317,7 +317,8 @@ bundle makes no explorer request.
 ### Shared transactions and exchange records
 
 Start from the transfer out of an owned wallet or the matching credit on
-the selling exchange. In the desktop, choose **Where did this come from?** on the transaction. To trace the deposit locally from the CLI, run
+the selling exchange. In the desktop, choose **Trace these funds** from
+the transaction's context menu. To trace the deposit locally from the CLI, run
 the following after syncing wallets and importing exchange records.
 
 ```sh

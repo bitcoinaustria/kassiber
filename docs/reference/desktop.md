@@ -566,9 +566,10 @@ descriptors also have Addresses and Signers. Both editions can inspect
 [signatures on observed payments](kassiber-pro.md#signers-and-history).
 The header shows sync status. The overview pairs the balance with its history
 and any available payment actions. Other wallet views keep a compact balance
-in the header. The overview keeps the four
-latest transactions available even after paging through older ones. Other
-sources keep their existing detail tabs.
+in the header. The overview previews four rows, including up to two saved
+drafts in Pro. The most recent activity stays available after scrolling
+through older transactions. Sources without a coin inventory omit the UTXO
+count from their balance summary.
 
 Choose **… → Group accounts** to [organize Bitcoin accounts](kassiber-pro.md#group-accounts-under-a-wallet).
 The wallet list counts a group once, even when expanded or filtered.
@@ -590,8 +591,8 @@ witness stored in this account. The expanded entry includes a copyable
 **wtxid** for comparing the exact signed version. The time records when
 this book first verified each distinct proof. It cannot establish who
 operated a device, the time of signing or the order in which the keys
-signed. Pro also shows a saved proposal's own signer names, fingerprints
-and progress on the overview.
+signed. Pro shows signature counts on draft rows. Signer names and
+fingerprints stay in the signer and transaction views.
 
 The monthly booked balance comes from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
@@ -604,8 +605,8 @@ attention follows as a row of its own: no backend (Add backend replaces Sync
 now), the last sync error, a balance check, and transactions marked for
 review, failed or without a price (counted by the wallet-scoped
 `ui.transactions.dashboard` read the Transactions page uses, linking into
-that page filtered to the wallet). The pending count appears beside recent
-transactions on the wallet overview and in its own row elsewhere. Pending
+that page filtered to the wallet). The wallet overview shows the pending
+count beside recent transactions. The table marks individual pending rows. Pending
 transactions have no confirmation time yet and do not block a report.
 A balance check shows there only when the
 latest reported balance differs (or waits for the next sync), with its
@@ -627,9 +628,11 @@ with View history and Add balance, and the header's More menu has Add
 balance too ([balance checkpoints](balance-checkpoints.md)); the wallets list
 marks a wallet whose latest reported balance differs, and such a wallet is a
 Needs attention condition until a later read shows it matching. Transactions is
-a table of the wallet's transactions (date, type, description, amount, value,
-status) whose rows open in the docked transaction detail; its footer opens the
-full list on the Transactions page. Coins groups the unspent outputs by size
+a table of the wallet's transactions. Open a row for its docked details.
+Status appears when a row needs attention or a draft is present. In narrow
+windows it sits below the date. Expand a draft to resume or remove it.
+The footer opens the full list on the Transactions page.
+Coins groups the unspent outputs by size
 and by age since confirmation, with the largest, median and smallest coin;
 these are chain facts, not tax lots, so a coin's age says nothing about its
 holding period. With values hidden, the size bands show nothing, since their
@@ -695,9 +698,11 @@ quarantines, custody gaps, or missing prices exist, and names the cause with a
 link to the page that resolves it. Reports copy stays English under the
 deferred reporting-language policy in [i18n.md](i18n.md).
 
-**Where did this come from?** in a transaction's menu or detail opens
+**Trace these funds** in a transaction's context menu opens
 **Source of funds** directly on **Trace & resolve** for the full selected
-transaction. It is also available under Extras without developer tools.
+transaction. Under **Extras → Source of funds**, search for a transaction
+or use **Filters** to narrow the list by direction, period, status, network,
+asset or wallet. The filter count excludes the search text.
 Opening an incomplete route assembles local links once per target and book
 revision. After a decision changes the book, the trace can continue from a
 previously blocked hop. The graph distinguishes wallet or exchange records,

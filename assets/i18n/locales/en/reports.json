@@ -232,7 +232,7 @@
     },
     "wealth": {
       "title": "Wealth statement",
-      "detail": "Holdings as of {{date}} · PDF, XLSX, CSV",
+      "detail": "Holdings as of {{date}} · PDF, XLSX, CSV",
       "asOf": "Cutoff date",
       "pickDate": "Choose cutoff date",
       "today": "Today",
@@ -274,11 +274,11 @@
     },
     "handoff": {
       "title": "Bookkeeping handoff",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
       "title": "Summary",
-      "detail": "Portfolio {{year}}, no tax tables · PDF",
+      "detail": "Portfolio {{year}}, no tax tables · PDF",
       "someWallets": "{{selected}} of {{total}} wallets",
       "oneWallet": "1 wallet",
       "allWallets": "All wallets",
