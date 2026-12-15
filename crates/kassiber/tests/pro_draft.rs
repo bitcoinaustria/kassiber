@@ -70,6 +70,26 @@ fn scoped_review_and_export_stay_local_and_leave_the_book_unchanged() {
             && u["asset"] == "BTC"));
     assert_eq!(ask(&desk, &args)["error"]["code"], "validation");
     args["expected_scope"] = json!({"workspace_id":"ws","profile_id":"p"});
+    let mut privacy = args.clone();
+    privacy["amount_sat"] = json!("40000");
+    privacy["self_spend"] = json!(true);
+    let quote = ask(&desk, &privacy);
+    assert_eq!(quote["data"]["self_spend"]["amount_sat"], 40000, "{quote}");
+    assert_eq!(quote["data"]["amount_sat"], 40000);
+    assert_eq!(quote["data"]["rbf"], true);
+    assert!(quote["data"].get("psbt").is_none());
+    let mut sweep = args.clone();
+    sweep.as_object_mut().unwrap().remove("amount_sat");
+    sweep["send_max"] = json!(true);
+    sweep["additional"] = json!([args["outpoint"].as_str().unwrap().replace(":0", ":1")]);
+    let quote = ask(&desk, &sweep);
+    let net = &quote["data"];
+    assert_eq!(net["input_sat"], 250000, "{quote}");
+    assert_eq!(
+        net["amount_sat"].as_u64().unwrap() + net["fee_sat"].as_u64().unwrap(),
+        250000
+    );
+    assert_eq!(net["change_sat"], 0);
     let review = ask(&desk, &args);
     assert_eq!(review["kind"], "ui.wallets.draft", "{review}");
     let review = &review["data"];

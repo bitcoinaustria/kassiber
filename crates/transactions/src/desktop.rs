@@ -503,7 +503,11 @@ fn queue_items(
             conditions.push(time::predicate(conn, "t.occurred_at", op)?);
         }
     }
-    Ok(format!("SELECT leg.id,leg.item_key,MAX(leg.rank) OVER (PARTITION BY leg.item_key) AS item_rank FROM (SELECT t.id,{} AS item_key,CASE ({}) WHEN 'review' THEN 3 WHEN 'failed' THEN 2 WHEN 'pending' THEN 1 ELSE 0 END AS rank {FROM} WHERE {}) leg", group(current),sql::STATUS,conditions.join(" AND ")))
+    Ok(format!("SELECT leg.id,leg.item_key,MAX(leg.rank) OVER (PARTITION BY leg.item_key) AS item_rank,
+        MIN(leg.waiting) OVER (PARTITION BY leg.item_key) AS waiting
+        FROM (SELECT t.id,{} AS item_key,
+        CASE WHEN jq.reason='pending_onchain_confirmation' AND COALESCE(t.review_status,'')='' AND t.confirmed_at IS NULL THEN 1 ELSE 0 END AS waiting,
+        CASE ({}) WHEN 'review' THEN 3 WHEN 'failed' THEN 2 WHEN 'pending' THEN 1 ELSE 0 END AS rank {FROM} WHERE {}) leg", group(current),sql::STATUS,conditions.join(" AND ")))
 }
 fn queue_args(scope: &Scope<'_>, wallet: &str, since: &str, until: &str) -> Vec<SqlValue> {
     let mut args = vec![SqlValue::Text(scope.profile_id.into())];

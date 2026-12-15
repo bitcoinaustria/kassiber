@@ -977,7 +977,7 @@ pub(super) fn execute(
     let queue_sql = queue_items(conn, &wallet, &since, &until, current)?;
     let counts = rows(
         conn,
-        &format!("SELECT queue_leg.item_rank AS rank,COUNT(DISTINCT queue_leg.item_key) AS count FROM ({queue_sql}) queue_leg GROUP BY queue_leg.item_rank"),
+        &format!("SELECT queue_leg.item_rank AS rank,COUNT(DISTINCT queue_leg.item_key) AS count, COUNT(DISTINCT CASE WHEN queue_leg.waiting=1 THEN queue_leg.item_key END) AS waiting FROM ({queue_sql}) queue_leg GROUP BY queue_leg.item_rank"),
         params_from_iter(queue_args(scope, &wallet, &since, &until)),
     )?;
     for row in &counts {
@@ -987,6 +987,11 @@ pub(super) fn execute(
             1 => "pending",
             _ => continue,
         };
+        // Keep the journal hold and queue totals intact. The wallet can explain
+        // a hold that only needs a block without asking for a manual review.
+        if status == "review" && num(row, "waiting") > 0 {
+            set(&mut summary, "awaitingConfirmation", val(row, "waiting"));
+        }
         set(&mut summary, status, val(row, "count"));
     }
     let swaps = val(&summary, "swaps");

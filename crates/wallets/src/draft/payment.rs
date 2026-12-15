@@ -122,6 +122,7 @@ impl Fee {
 pub(super) struct Payment {
     payees: Vec<(Address, Amount)>,
     max: bool,
+    self_index: Option<usize>,
     deduct: Option<usize>,
     fee: Fee,
     budget: u64,
@@ -138,6 +139,7 @@ impl Payment {
     ) -> Self {
         Self {
             payees,
+            self_index: None,
             max: child,
             deduct: None,
             fee: Fee::Absolute(fee),
@@ -217,6 +219,7 @@ impl Payment {
         };
         Ok(Self {
             payees,
+            self_index: None,
             max,
             deduct: args
                 .get("subtract_fee_from")
@@ -245,6 +248,24 @@ impl Payment {
                 _ => return Err(invalid()),
             },
         })
+    }
+
+    // Both equal outputs have the same script type. Order them symmetrically
+    // so the recipient cannot be identified by a fixed output position.
+    pub fn add_self_spend(&mut self, own: Address) -> Result<()> {
+        let [(recipient, amount)] = self.payees.as_slice() else {
+            return Err(invalid());
+        };
+        if self.max || self.deduct.is_some() || recipient == &own {
+            return Err(invalid());
+        }
+        if recipient.address_type() != own.address_type() {
+            return Err(super::AppError::new("draft_script_mismatch","The destination and wallet must use the same address type for an equal self-payment."));
+        }
+        let index = usize::from(own.script_pubkey() > recipient.script_pubkey());
+        self.payees.insert(index, (own, *amount));
+        self.self_index = Some(index);
+        Ok(())
     }
 
     /// A package target is translated to an exact child fee after sizing.
@@ -493,7 +514,16 @@ impl Payment {
         if paid.checked_add(remainder).and_then(|n| n.checked_add(fee)) != Some(total) {
             return Err(stale());
         }
-        if fee.to_sat() > self.budget && self.payees.len() > 1 {
+        let own = if let Some(index) = self.self_index {
+            let item = destinations.remove(index);
+            paid = paid.checked_sub(self.payees[index].1).ok_or_else(stale)?;
+            Some(
+                json!({"address":item["recipient"], "amount_sat":item["amount_sat"],"index":index}),
+            )
+        } else {
+            None
+        };
+        if fee.to_sat() > self.budget && destinations.len() > 1 {
             return Err(over_budget());
         }
         if fee == Amount::ZERO
@@ -507,6 +537,9 @@ impl Payment {
             "amount_sat":paid.to_sat(), "change_sat":remainder.to_sat(), "fee_sat":fee.to_sat(),
             "recipient":null, "change":null, "sat_vb":null
         });
+        if let Some(own) = own {
+            data["self_spend"] = own;
+        }
         if self.budget != DEFAULT_BUDGET {
             data["batch_fee_limit_sat"] = json!(self.budget);
         }

@@ -208,6 +208,46 @@ fn reviewed_move(conn: &kassiber_store::rusqlite::Connection) {
 }
 
 #[test]
+fn dashboard_separates_mempool_waits_without_clearing_review_holds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch("UPDATE journal_quarantines SET reason='pending_onchain_confirmation' WHERE transaction_id='c';
+        UPDATE transactions SET confirmed_at=NULL,review_status=NULL WHERE id='c'").unwrap();
+    let display = |key: &str| Ok(kassiber_pytext::zone::Zone::utc(key));
+    let book_zone = |_: Option<&str>| {
+        Ok::<_, kassiber_envelope::AppError>(kassiber_pytext::zone::Zone::utc("UTC"))
+    };
+    let dashboard = || {
+        desktop::dashboard(
+            conn,
+            &Scope {
+                workspace_id: "w",
+                profile_id: "p",
+            },
+            &kassiber_envelope::dict([("period", s("all"))]),
+            &[],
+            &desktop::Zones {
+                display: &display,
+                book: &book_zone,
+            },
+        )
+        .unwrap()
+    };
+    let first = dashboard();
+    let before = get(&first, "summary").unwrap();
+    assert_eq!(get(before, "awaitingConfirmation"), Some(&1.into()));
+    conn.execute_batch("UPDATE transactions SET review_status='review' WHERE id='c'")
+        .unwrap();
+    let second = dashboard();
+    let after = get(&second, "summary").unwrap();
+    assert!(get(after, "awaitingConfirmation").is_none());
+    assert_eq!(get(before, "review"), get(after, "review"));
+}
+
+#[test]
 fn dashboard_transfer_volume_counts_the_amount_a_pair_moved() {
     let tmp = tempfile::tempdir().unwrap();
     let book = Book::create(tmp.path(), None).unwrap();

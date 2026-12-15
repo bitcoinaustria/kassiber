@@ -793,3 +793,53 @@ fn quote_hints_distinguish_batches_change_and_named_groups() {
     outputs[1] = outputs[0].clone();
     assert_eq!(hints(&outputs, json!([false, false]))["repeated"], true);
 }
+
+#[test]
+fn privacy_self_spend_is_separate_from_payment_and_binds_both_internal_outputs() {
+    for multi in [false, true] {
+        let (c, mut a) = book(multi);
+        a["amount_sat"] = json!("40000");
+        let mut b = a.clone();
+        let normal = prepare(&c, &a).unwrap();
+        a["self_spend"] = json!(true);
+        let (view, psbt) = export(&c, &mut a);
+        let own = &view["self_spend"];
+        let i = own["index"].as_u64().unwrap() as usize;
+        assert_eq!(view["rbf"], true);
+        assert_eq!(view["amount_sat"], normal["amount_sat"]);
+        assert_eq!(view["recipient"], normal["recipient"]);
+        assert_eq!(own["amount_sat"], view["amount_sat"]);
+        assert_ne!(own["address"], view["change"]);
+        assert_eq!(view["wallet_outputs"][i], true);
+        assert!(view["fee_sat"].as_u64().unwrap() > normal["fee_sat"].as_u64().unwrap());
+        let outs = &psbt.unsigned_tx.output;
+        assert_eq!(outs.len(), 3);
+        assert_eq!(outs[i].value, outs[1 - i].value);
+        assert_eq!(
+            bitcoin::Address::from_script(&outs[i].script_pubkey, bitcoin::Network::Signet)
+                .unwrap()
+                .to_string(),
+            own["address"]
+        );
+        let saved =
+            signers::dispatch(&c, &json!({"action":"queue","wallet":"w","proposal":a})).unwrap();
+        let resumed = signers::dispatch(
+            &c,
+            &json!({"action":"resume","wallet":"w","revision":saved["queued"]["revision"]}),
+        )
+        .unwrap();
+        assert_eq!(resumed["self_spend"], *own);
+        b["outpoint"] = json!(a["outpoint"].as_str().unwrap().replace(":0", ":1"));
+        b["amount_sat"] = json!("15000");
+        b["self_spend"] = json!(true);
+        let next = prepare(&c, &b).unwrap();
+        for address in [&next["change"], &next["self_spend"]["address"]] {
+            assert_ne!(address, &view["change"]);
+            assert_ne!(address, &own["address"]);
+        }
+        b["subtract_fee_from"] = json!(0);
+        assert!(prepare(&c, &b).is_err());
+        a.as_object_mut().unwrap().remove("self_spend");
+        assert!(prepare(&c, &a).is_err());
+    }
+}

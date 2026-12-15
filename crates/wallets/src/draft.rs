@@ -319,6 +319,7 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
                 | "batch_fee_limit_sat"
                 | "subtract_fee_from"
                 | "send_max"
+                | "self_spend"
                 | "recipients"
                 | "rbf"
                 | "selection"
@@ -343,6 +344,20 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
             || fields.contains_key("selection")
             || fields.contains_key("subtract_fee_from")
             || args.get("zero_lock").is_some_and(|v| v != true))
+    {
+        return Err(invalid());
+    }
+    if fields.contains_key("self_spend")
+        && (args["self_spend"] != true
+            || [
+                "external",
+                "fee_bump",
+                "send_max",
+                "subtract_fee_from",
+                "recipients",
+            ]
+            .iter()
+            .any(|k| fields.contains_key(*k)))
     {
         return Err(invalid());
     }
@@ -457,12 +472,18 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         }
         built
     } else {
-        let payment = payment.ok_or_else(invalid)?;
-        let change = if args["send_max"] == true {
-            wallet.next_unused_address(KeychainKind::Internal).address
+        let mut payment = payment.ok_or_else(invalid)?;
+        let (change, own) = if args["send_max"] == true {
+            (
+                wallet.next_unused_address(KeychainKind::Internal).address,
+                None,
+            )
         } else {
-            reservations.change(&mut wallet, gap)?
+            reservations.fresh(&mut wallet, gap, args["self_spend"] == true)?
         };
+        if let Some(address) = own {
+            payment.add_self_spend(address)?;
+        }
         let candidates = pool
             .iter()
             .copied()

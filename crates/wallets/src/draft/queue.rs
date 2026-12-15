@@ -46,6 +46,7 @@ pub(super) struct Reservations {
     pub blocked: BTreeMap<OutPoint, Option<bitcoin::Txid>>,
     changes: BTreeSet<String>,
     pinned: Option<String>,
+    pinned_self: Option<String>,
 }
 pub(super) fn guard(
     conn: &Connection,
@@ -57,8 +58,10 @@ pub(super) fn guard(
     for entry in entries(conn, profile, id)? {
         let p = entry.progress;
         let address = p["reserve"].as_str().map(str::to_owned);
+        let own = p["reserve_self"].as_str().map(str::to_owned);
         if review.as_str() == Some(&entry.review) {
             r.pinned = address;
+            r.pinned_self = own;
             continue;
         }
         let txid = p["proposal_txid"].as_str().and_then(|s| s.parse().ok());
@@ -76,6 +79,7 @@ pub(super) fn guard(
                 txid,
             );
         }
+        r.changes.extend(own);
         if let Some(address) = address {
             r.changes.insert(address);
         }
@@ -121,6 +125,14 @@ impl Reservations {
     // Mark only the ephemeral BDK instance. Bound the search by the wallet's
     // discovery window. A saved draft keeps its address after earlier removals.
     pub fn change(&self, wallet: &mut Wallet, gap: u32) -> Result<Address> {
+        self.fresh(wallet, gap, false).map(|p| p.0)
+    }
+    pub fn fresh(
+        &self,
+        wallet: &mut Wallet,
+        gap: u32,
+        pair: bool,
+    ) -> Result<(Address, Option<Address>)> {
         let branch = KeychainKind::Internal;
         let ceiling = wallet
             .spk_index()
@@ -128,16 +140,26 @@ impl Reservations {
             .map_or(0, |i| i + 1)
             .saturating_add(gap)
             .min(1 << 31);
-        for _ in 0..=LIMIT {
+        let mut change = None;
+        for _ in 0..=2 * LIMIT + 1 {
             let next = wallet.next_unused_address(branch);
             if next.index >= ceiling {
                 return Err(conflict());
             }
             let address = next.address.to_string();
-            if !self.changes.contains(&address)
-                && self.pinned.as_ref().is_none_or(|a| a == &address)
-            {
-                return Ok(next.address);
+            let pin = if change.is_some() {
+                &self.pinned_self
+            } else {
+                &self.pinned
+            };
+            if !self.changes.contains(&address) && pin.as_ref().is_none_or(|a| a == &address) {
+                if let Some(first) = change {
+                    return Ok((first, Some(next.address)));
+                }
+                if !pair {
+                    return Ok((next.address, None));
+                }
+                change = Some(next.address);
             }
             wallet.mark_used(branch, next.index);
         }
@@ -496,6 +518,9 @@ pub(super) fn dispatch(
 
     progress["inputs"] = review["outpoints"].clone();
     progress["reserve"] = review["reserved_change"].clone();
+    if let Some(own) = review.get("self_spend") {
+        progress["reserve_self"] = own["address"].clone();
+    }
     let group = if table == "bitcoin_pending" {
         BITCOIN_WORKSPACE
     } else {
