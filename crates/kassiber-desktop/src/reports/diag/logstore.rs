@@ -140,8 +140,7 @@ pub fn format_fields(fields: &[(String, Field)]) -> String {
 }
 
 /// `formatLogRecord`.
-pub fn format_record(r: &Record, o: &Opts) -> String {
-    let r = r.redacted(o);
+pub fn format_rendered(r: &Record) -> String {
     let fields = format_fields(&r.fields);
     let parts = [
         iso_time(&r.ts),
@@ -155,6 +154,10 @@ pub fn format_record(r: &Record, o: &Opts) -> String {
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub fn format_record(r: &Record, o: &Opts) -> String {
+    format_rendered(&r.redacted(o))
 }
 
 /// `new Date(ts).toISOString()`: always milliseconds and `Z`.
@@ -188,6 +191,9 @@ pub fn now_iso() -> String {
 #[derive(Default)]
 pub struct Store {
     pub records: VecDeque<Record>,
+    /// Rendered lines share the lifetime of their source records, including
+    /// when a burst of messages evicts records between frames.
+    pub(super) cache: std::cell::RefCell<super::logs::Cache>,
     pub bytes: usize,
     next_local: u64,
     /// `ui.logs.snapshot` cursor and the daemon run it belongs to.
@@ -216,6 +222,7 @@ impl Store {
 
     pub fn clear(&mut self) {
         self.records.clear();
+        *self.cache.get_mut() = Default::default();
         self.bytes = 2;
         self.generation += 1;
     }
@@ -248,6 +255,7 @@ impl Store {
         self.records.push_back(r);
         while self.records.len() > MAX_RECORDS {
             if let Some(old) = self.records.pop_front() {
+                self.cache.get_mut().evict(&old.id);
                 self.bytes -= old.bytes();
             }
         }
@@ -255,6 +263,7 @@ impl Store {
             let drop = (self.records.len() as f64 * 0.1).ceil().max(1.0) as usize;
             for _ in 0..drop {
                 if let Some(old) = self.records.pop_front() {
+                    self.cache.get_mut().evict(&old.id);
                     self.bytes -= old.bytes();
                 }
             }
@@ -493,6 +502,7 @@ pub fn text(s: &str) -> Field {
 }
 
 /// The table filter (`filterRecords`): indices into the ring.
+#[cfg(test)]
 pub fn filter(
     store: &Store,
     query: &str,
@@ -501,6 +511,26 @@ pub fn filter(
     module: Option<&str>,
     o: &Opts,
 ) -> Vec<usize> {
+    filter_with(store, query, regex, level, module, |r| {
+        let line = format_record(r, o);
+        let lower = line.to_lowercase();
+        (std::rc::Rc::from(line), std::rc::Rc::from(lower))
+    })
+}
+
+/// [`filter`] using caller-cached formatted/lowercased lines so repeated queries avoid
+/// re-redacting every record in the ring.
+pub fn filter_with<F>(
+    store: &Store,
+    query: &str,
+    regex: bool,
+    level: Option<&str>,
+    module: Option<&str>,
+    mut formatted: F,
+) -> Vec<usize>
+where
+    F: FnMut(&Record) -> (std::rc::Rc<str>, std::rc::Rc<str>),
+{
     let needle = query.trim();
     enum M {
         None,
@@ -529,8 +559,8 @@ pub fn filter(
             match &m {
                 M::None => true,
                 M::Never => false,
-                M::Sub(s) => format_record(r, o).to_lowercase().contains(s),
-                M::Re(re) => re.is_match(&format_record(r, o)),
+                M::Sub(s) => formatted(r).1.contains(s.as_str()),
+                M::Re(re) => re.is_match(&formatted(r).0),
             }
         })
         .map(|(i, _)| i)
