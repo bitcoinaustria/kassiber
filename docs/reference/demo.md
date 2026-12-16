@@ -13,7 +13,7 @@ with sample prices, separate from the user's books.
   uses the earlier Merchant wallet, and Wholesale uses Liquid Payments.
   Online shop maps Lightning to a separate LND wallet. Café Wien uses a
   Bark (Ark) wallet for BTC-ARK and keeps Lightning invoices as records only.
-  **Manage** shows the payment methods and sample record counts. The 72
+  **… → Payment methods** shows the sample record counts. The 72
   invoice and payment pairs refer to existing receipts and add no new balance.
 
 ## The roastery

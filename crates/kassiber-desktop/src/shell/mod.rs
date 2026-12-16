@@ -11,6 +11,7 @@ pub(crate) mod crash;
 mod keys;
 pub(crate) mod maint;
 mod network;
+pub(crate) use network::offline;
 mod notifications;
 pub(crate) mod overlays;
 pub(crate) mod progress;
@@ -52,14 +53,17 @@ pub(crate) fn animation_delay(
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Wallets,
     Search,
     Books,
     UserMenu,
+    Tools,
     RefreshMenu,
     RailSupport,
     RailExtras,
     Notifications,
     Network,
+    NetworkStatus,
     Theme,
     Privacy,
     Alpha,
@@ -407,6 +411,46 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
 pub const DEV_LOCKED: &[&str] = &["/activity", "/custody-gaps", "/exit-tax"];
 /// Routes whose rows disappear without developer tools.
 pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
+
+/// A page's own selector doubles as its heading. Callers supply the popup semantics.
+pub(crate) fn context_title(
+    tk: &Tk,
+    key: &'static str,
+    name: &str,
+    font: rune::TextStyle,
+    open: bool,
+) -> El {
+    row()
+        .key(key)
+        .min_w(0.)
+        .shrink()
+        .center_y()
+        .gap(tk.r(0.35))
+        .px(tk.r(0.35))
+        .mx(-tk.r(0.35))
+        .py(tk.r(0.125))
+        .radius(tk.r(0.4))
+        .fill(if open {
+            tk.row_active
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(tk.row_hover)
+        .role("button")
+        .label(name.to_owned())
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(2., 0., tk.ring)
+        .child(
+            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+                .font(font)
+                .color(tk.fg)
+                .role("heading")
+                .level(1)
+                .shrink(),
+        )
+        .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
+}
 
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
@@ -1081,7 +1125,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 .min_h(0.)
                 .child(sidebar::view(app, cx, tk, folded, layer))
                 .child(page.w(0.).min_w(0.).grow(1.)),
-            titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer),
+            titlebar::view(app, tk, cx.chrome_insets(), is_narrow, layer),
         )
     } else if task {
         (
@@ -1091,7 +1135,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     } else {
         (
             page_body(app, cx, tk, page, layer, folded),
-            titlebar::view(app, tk, cx.chrome_insets(), folded, is_narrow, layer),
+            titlebar::view(app, tk, cx.chrome_insets(), is_narrow, layer),
         )
     };
     frame(app, cx, tk, body, Some(bar), layer)
@@ -1135,6 +1179,12 @@ fn page_body(
             // The docked transaction detail panel sits beside the scrolling page (both screens).
             let main = col()
                 .key("app-main")
+                .role("main")
+                .label(if app.locked {
+                    t("chrome:shell.lockKassiber")
+                } else {
+                    page_title(app.route.path()).to_owned()
+                })
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()

@@ -1,7 +1,7 @@
 //! BCR-2020-010 crypto-output. Only native SegWit accounts with full
 //! origins and the implicit /<0;1>/* children used by this wallet setup.
 //! All decoded text goes through the daemon's normal descriptor validation.
-use super::{Purpose, public_key};
+use super::{Script, public_key};
 use bitcoin::bip32::{DerivationPath, Xpub};
 use minicbor::{Decoder, Encoder, data::Tag};
 use serde_json::Value;
@@ -13,7 +13,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<String> {
         kind = d.tag().ok()?.as_u64()
     }
     if kind == 404 {
-        let key = public_key(&bytes[d.position()..], None, Purpose::Single).ok()?;
+        let key = public_key(&bytes[d.position()..], None, Script::Wpkh).ok()?;
         return Some(format!("wpkh({key}/<0;1>/*)"));
     }
     if kind != 401 || d.tag().ok()?.as_u64() != 410 || d.map().ok()?? != 2 || d.u8().ok()? != 1 {
@@ -32,7 +32,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<String> {
     for _ in 0..n {
         let pos = d.position();
         d.skip().ok()?;
-        let key = public_key(&bytes[pos..d.position()], None, Purpose::Multi).ok()?;
+        let key = public_key(&bytes[pos..d.position()], None, Script::Wsh).ok()?;
         let x = key.split_once(']')?.1.parse::<Xpub>().ok()?;
         if !seen.insert(x.public_key) {
             return None;

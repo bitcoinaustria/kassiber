@@ -1,9 +1,7 @@
-//! Connection methods for a selected catalog entry. A choice is scoped to
-//! its source and rechecked on Continue. Browsing never opens a device.
+//! Catalog actions open setup forms. Browsing never opens a device.
 use super::super::usb::{DEVICES, Device};
-use crate::ui::ic;
 use crate::{app::App, i18n::t, icons as I, overview::add_connection::Source, theme::Tk};
-use rune::{El, col, el, row, text};
+use rune::{El, col};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(in crate::wallets) enum Method {
@@ -53,15 +51,24 @@ fn methods(id: &str) -> impl Iterator<Item = Method> {
     .flatten()
 }
 
-pub(in crate::wallets) fn selected(app: &App, id: &str) -> Option<Method> {
-    if !available(app) {
-        return None;
+pub(super) fn has_methods(app: &App, id: &str) -> bool {
+    available(app) && methods(id).next().is_some()
+}
+
+pub(in crate::wallets) fn offers(app: &App, id: &str, method: Method) -> bool {
+    available(app)
+        && methods(id).any(|m| m == method)
+        && super::picker::choice(app, &super::picker::visible(app)).is_some_and(|s| s.id == id)
+}
+
+pub(super) fn choose(app: &mut App, id: &'static str, method: Method) {
+    if method == Method::Import {
+        if offers(app, id, method) {
+            super::continue_to_setup(app);
+        }
+    } else {
+        super::super::pro::from_catalog(app, id, method);
     }
-    super::st(app)
-        .method
-        .filter(|(source, m)| *source == id && methods(id).any(|option| option == *m))
-        .map(|(_, m)| m)
-        .or_else(|| methods(id).next())
 }
 
 pub(super) fn ordered(app: &App, mut shown: Vec<&'static Source>) -> Vec<&'static Source> {
@@ -108,64 +115,30 @@ pub(super) fn formats(app: &App, id: &str) -> Option<String> {
 }
 
 pub(super) fn panel(app: &App, tk: &Tk, id: &'static str) -> Option<El> {
-    let selected = selected(app, id)?;
-    let mut panel = col().w_full().gap(tk.r(0.2));
-    let mut detail = String::new();
+    if !has_methods(app, id) {
+        return None;
+    }
+    let mut panel = col().w_full().gap(tk.r(0.6));
     for method in methods(id) {
         let (key, icon, title, hint) = match method {
             Method::Usb(_) => ("usb", &I::CABLE, "usb", "usbHint"),
             Method::Airgap => ("air", &I::SCAN_LINE, "offlineKey", "offlineHint"),
-            Method::Keys => ("keys", &I::KEY_ROUND, "combine", "combineHint"),
+            Method::Keys => ("keys", &I::KEY_ROUND, "setup", "combineHint"),
             Method::Import if id == "ledger" => ("csv", &I::FILE_INPUT, "csv", "csvHint"),
-            Method::Import => ("import", &I::FILE_INPUT, "import", "importHint"),
+            Method::Import => ("import", &I::FILE_INPUT, "importWallet", "importHint"),
         };
-        let active = method == selected;
-        let title = t(&format!("connections:pro.{title}"));
-        let hint = t(&format!("connections:pro.{hint}"));
-        if active {
-            detail = hint.clone();
-        }
-        let mut line = row()
-            .key(format!("add-method-{key}"))
-            .w_full()
-            .min_h(tk.r(2.8))
-            .px(tk.r(0.65))
-            .py(tk.r(0.5))
-            .gap(tk.r(0.65))
-            .center_y()
-            .radius(tk.r(0.5))
-            .role("radio")
-            .label(title.clone())
-            .help(hint)
-            .checked(active)
-            .focusable(true)
-            .hover(tk.accent)
-            .focus_highlight(tk.accent)
-            .child(ic(icon, tk.r(1.1), tk.muted_fg))
-            .child(
-                text(title)
-                    .font(tk.tsm(if active { 550. } else { 450. }))
-                    .color(tk.fg)
-                    .grow(1.)
-                    .min_w(0.)
-                    .wrap(),
-            );
-        if active {
-            line = line.fill(tk.accent).child(ic(&I::CHECK, tk.r(1.), tk.fg));
-        }
-        panel = panel.child(line.on_press(move |a: &mut App| {
-            if available(a) {
-                a.wallets.add.method = Some((id, method));
-            }
-        }));
+        let action = super::super::signer_view::tile(
+            tk,
+            &format!("add-method-{key}"),
+            icon,
+            &t(&format!("connections:pro.{title}")),
+            &t(&format!("connections:pro.{hint}")),
+            false,
+        )
+        .w_full()
+        .focus_highlight(tk.accent)
+        .on_press(move |a: &mut App| choose(a, id, method));
+        panel = panel.child(action);
     }
-    Some(
-        panel.child(el().h(tk.r(0.4))).child(
-            text(detail)
-                .font(tk.txs(400.))
-                .color(tk.muted_fg)
-                .px(tk.r(0.65))
-                .wrap(),
-        ),
-    )
+    Some(panel)
 }

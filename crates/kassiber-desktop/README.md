@@ -29,6 +29,8 @@ it matches other apps in the Dock; the other formats fill the canvas.
 For an [offline Pro demo](../../docs/reference/kassiber-pro.md#try-the-offline-demos),
 run either command at the repository root. Both create isolated temporary
 books, build the paired binaries and block network requests in the app.
+Both launch the optimized release desktop with Rune tooling. The demo daemon
+and Signet generator use the dev profile to keep rebuilds quick.
 
 ```bash
 bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de  # Single-sig and 2-of-2, PSBT drafts, RBF and CPFP
@@ -112,6 +114,17 @@ $bin --data-root … --lang de --snap de.png --scene transactions
   a `SCENES` table (`crate::app::Scene`); `all_scenes` in `src/main.rs` collects them. Scenes
   marked `SYNTHETIC` inject sample state the demo book can't reach; nothing they inject is
   written to the book unless the scene name says so.
+- On a disposable Signet demo, the tooling scenes `wallets-setup-bitbox`
+  and `wallets-setup-trezor` let you simulate reading account 0. Each uses
+  distinct public test accounts for all seven script types. For a 2-of-2
+  simulation, choose Multisig, reduce the signer count to two and select
+  USB for the second slot to read the other simulated device. Launch with
+  `bash crates/kassiber-desktop/scripts/run.sh --demo-signet --simulate bitbox`
+  or replace `bitbox` with `trezor`. The regular daemon checks the account and
+  derives the addresses. USB access and wallet creation are disabled in
+  these scenes. Append `-review` to open the result directly. Use
+  `wallets-import-sparrow` and `wallets-import-review` for the file import
+  form and its local review.
 - **Scripts** (`scripts/*.json`, `scripts/a11y/`) are recorded input sequences: clicks, keys,
   waits and captures.
 - **Fixtures** (`parity/fixtures.json`, read by `src/fixtures.rs`) name the demo-book rows

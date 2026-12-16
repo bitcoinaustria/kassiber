@@ -8,11 +8,10 @@ use crate::{
     icons as I,
     theme::Tk,
     ui::{
-        button::{Size, Variant, button, button_trailing},
+        button::{Size, Variant, button_trailing},
         ic,
-        oneline::{Cut, revealed},
     },
-    wallets::{accounts, conn, signer_view},
+    wallets::{conn, signer_view},
 };
 use rune::{El, col, row, text};
 
@@ -27,6 +26,7 @@ pub(super) fn active(c: &Conn) -> bool {
 #[cfg(feature = "pro")]
 pub(super) fn eligible(app: &App, c: &Conn) -> bool {
     app.prefs.experimental_pro
+        && app.wallets.detail.watch_script.is_none()
         && active(c)
         && signers::available(app, c)
         && !actions::is_deprecated(app, c)
@@ -36,7 +36,6 @@ pub(super) fn select(a: &mut App, tab: Tab) {
     super::addresses::clear(a);
     let d = &mut a.wallets.detail;
     d.signers = None;
-    d.switching = None;
     if tab != Tab::Coins {
         d.selected.clear();
     }
@@ -47,12 +46,14 @@ pub(super) fn select(a: &mut App, tab: Tab) {
     d.tab = tab;
 }
 
-fn go(next: impl Fn(&mut App)) -> impl Fn(&mut App, &mut rune::Tx) {
+fn go(next: impl Fn(&mut App) + Clone) -> impl Fn(&mut App, &mut rune::Tx) + Clone {
     move |a, tx| {
         #[cfg(feature = "pro")]
         if super::composing(a) {
             draft::close(a);
         }
+        a.wallets.detail.view_menu = false;
+        crate::wallets::tree::dismiss(a);
         next(a);
         tx.scroll_to_instant("app-main", 0., 0.);
     }
@@ -66,132 +67,59 @@ pub(super) fn kind(kind: &str) -> String {
     }
 }
 
-pub(crate) fn sidebar(a: &App, tk: &Tk, folded: bool, pad: f32) -> Option<El> {
-    let c = super::current(a).filter(active)?;
-    Some(menu(a, tk, &c, folded, pad, false))
+// The tree and compact picker expose the same destinations and actions.
+struct Destination {
+    id: &'static str,
+    icon: &'static rune::Icon,
+    label: String,
+    selected: bool,
+    open: fn(&mut App),
 }
 
-pub(in crate::wallets) fn tree_menu(a: &App, tk: &Tk, c: &Conn) -> El {
-    menu(a, tk, c, false, 0., true)
-}
-
-fn menu(a: &App, tk: &Tk, c: &Conn, folded: bool, pad: f32, nested: bool) -> El {
+fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
     let workspace = active(c);
     let d = &a.wallets.detail;
-    let managing = signers::inline(a);
     let available = workspace && signers::available(a, c);
-    let item = |id: &str, icon, label: &str, on| {
-        if nested {
-            return crate::wallets::tree::link(tk, format!("wd-tab-{id}"), icon, t(label), on);
-        }
-        crate::shell::sidebar::nav_button(
-            tk,
-            format!("wd-tab-{id}"),
-            icon,
-            &t(label),
-            on,
-            folded,
-            false,
-        )
+    let managing = signers::inline(a);
+    let selected = |tab| {
+        !super::composing(a)
+            && !managing
+            && (d.tab == tab || (!workspace && d.tab == Tab::Overview && tab == Tab::Transactions))
     };
-    let section = |label: String| {
-        if folded {
-            rune::el().h(tk.r(0.5))
-        } else {
-            revealed(label, Cut::Middle)
-                .font(tk.txs(500.))
-                .color(tk.sidebar_muted_fg)
-                .px(tk.r(0.5))
-                .mt(tk.r(1.1))
-                .mb(tk.r(0.25))
-                .w_full()
-        }
-    };
-    let mut menu = col().w_full().px(pad).py(tk.r(0.375)).gap(tk.r(0.25));
-    if folded {
-        menu = menu.items_center();
-    }
-    if nested {
-        menu = menu.py(0.).gap(tk.r(0.06));
-    }
-    let tab = |tab: Tab, icon, label: &str| {
-        item(
-            tab.key(),
-            icon,
-            label,
-            !super::composing(a)
-                && !managing
-                && (d.tab == tab
-                    || (!workspace && d.tab == Tab::Overview && tab == Tab::Transactions)),
-        )
-        .on_press(go(move |a: &mut App| select(a, tab)))
-    };
-    let mut transactions = tab(
-        Tab::Transactions,
-        &I::ARROW_LEFT_RIGHT,
-        "connections:detail.tabs.transactions",
-    );
-    if !nested
-        && !folded
-        && !a.prefs.hide_sensitive()
-        && let Some(n) = c.transaction_count
-    {
-        transactions = transactions.child(
-            text(super::count(n))
-                .font(tk.txs(500.))
-                .color(tk.sidebar_muted_fg),
-        );
-    }
-    if !nested {
-        menu = menu
-            .child(
-                item("back", &I::ARROW_LEFT, "connections:workspace.all", false)
-                    .on_press(|a: &mut App| a.navigate("/connections")),
-            )
-            .child(section(c.label.clone()));
-    }
+    let mut views = Vec::new();
     if workspace {
-        menu = menu.child(tab(
-            Tab::Overview,
-            &I::LAYOUT_DASHBOARD,
-            "connections:workspace.overview",
-        ));
+        views.push(Destination {
+            id: "overview",
+            icon: &I::LAYOUT_DASHBOARD,
+            label: t("connections:workspace.overview"),
+            selected: selected(Tab::Overview),
+            open: |a| select(a, Tab::Overview),
+        });
     }
-    menu = menu.child(transactions);
+    views.push(Destination {
+        id: "transactions",
+        icon: &I::ARROW_LEFT_RIGHT,
+        label: t("connections:detail.tabs.transactions"),
+        selected: selected(Tab::Transactions),
+        open: |a| select(a, Tab::Transactions),
+    });
     if super::composing(a) {
-        menu = menu.child(item(
-            "send",
-            &I::ARROW_UP_RIGHT,
-            "connections:draft.createNav",
-            true,
-        ));
-    }
-    if !nested {
-        menu = menu.child(section(t("connections:workspace.holdings")));
+        views.push(Destination {
+            id: "send",
+            icon: &I::ARROW_UP_RIGHT,
+            label: t("connections:draft.createNav"),
+            selected: true,
+            open: |_| {},
+        });
     }
     if available {
-        menu = menu.child(
-            item(
-                "addresses",
-                &I::BOOK_OPEN,
-                "connections:explorer.title",
-                !super::composing(a) && !managing && d.tab == Tab::Addresses,
-            )
-            .on_press(go(super::addresses::open)),
-        );
-    }
-    let mut coins = tab(Tab::Coins, &I::COINS, "connections:detail.metric.utxos");
-    if !nested
-        && !folded
-        && !a.prefs.hide_sensitive()
-        && d.wallet == c.id
-        && let Some(n) = d.utxos.ready().and_then(super::hero::active_count)
-    {
-        coins = coins.child(
-            text(super::count(n))
-                .font(tk.txs(500.))
-                .color(tk.sidebar_muted_fg),
-        );
+        views.push(Destination {
+            id: "addresses",
+            icon: &I::BOOK_OPEN,
+            label: t("connections:explorer.title"),
+            selected: selected(Tab::Addresses),
+            open: super::addresses::open,
+        });
     }
     if workspace
         || d.tab == Tab::Coins
@@ -201,247 +129,117 @@ fn menu(a: &App, tk: &Tk, c: &Conn, folded: bool, pad: f32, nested: bool) -> El 
                     || v["utxos"].as_array().is_some_and(|rows| !rows.is_empty())
             }))
     {
-        menu = menu.child(coins);
-    }
-    if !nested {
-        menu = menu.child(section(t("connections:workspace.manage")));
+        views.push(Destination {
+            id: "coins",
+            icon: &I::COINS,
+            label: t("connections:detail.metric.utxos"),
+            selected: selected(Tab::Coins),
+            open: |a| select(a, Tab::Coins),
+        });
     }
     if available {
-        menu = menu.child(
-            item("keys", &I::KEY_ROUND, "connections:pro.keys", managing)
-                .on_press(go(signers::manage)),
-        );
+        views.push(Destination {
+            id: "keys",
+            icon: &I::KEY_ROUND,
+            label: t("connections:pro.keys"),
+            selected: managing,
+            open: signers::manage,
+        });
     }
-    menu.child(tab(
-        Tab::Details,
-        &I::SETTINGS_2,
-        "connections:detail.tabs.details",
-    ))
-}
-
-fn choices(app: &App, wallets: Vec<Conn>, current: &str, query: &str) -> Vec<(Conn, String)> {
-    let query = query.trim().to_lowercase();
-    let group = accounts::parent(app, current).map(|p| p.0.group.as_str());
-    let mut choices = Vec::new();
-    for c in wallets.into_iter().filter(active) {
-        let chain = if c.chain.as_deref() == Some("liquid") {
-            "Liquid"
-        } else {
-            "Bitcoin"
-        };
-        let ty = kind(&c.kind);
-        let network = c.network.as_deref().unwrap_or_default();
-        let parent = accounts::parent(app, &c.id);
-        let mut info = if let Some((g, account)) = parent {
-            let mut description = format!("{} · {}", g.label, account.policy());
-            if !app.prefs.hide_sensitive()
-                && let Some(n) = account.index
-            {
-                description.push_str(&format!(" · #{n}"));
-            }
-            description
-        } else {
-            format!("{ty} · {chain}")
-        };
-        if !network.is_empty() {
-            info.push_str(" · ");
-            info.push_str(network);
-        }
-        let haystack = format!("{} {info} {ty} {chain}", c.label).to_lowercase();
-        if query.split_whitespace().all(|word| haystack.contains(word)) {
-            choices.push((c, info));
-        }
-    }
-    choices.sort_by_cached_key(|(c, _)| {
-        let p = accounts::parent(app, &c.id);
-        let same = p.is_some_and(|(g, _)| group == Some(g.group.as_str()));
-        (
-            c.id != current,
-            !same,
-            p.is_none(),
-            p.map(|(g, _)| g.label.to_lowercase()),
-            p.and_then(|(_, a)| a.index).unwrap_or(u32::MAX),
-        )
+    views.push(Destination {
+        id: "details",
+        icon: &I::SETTINGS_2,
+        label: t("connections:detail.tabs.details"),
+        selected: selected(Tab::Details),
+        open: |a| select(a, Tab::Details),
     });
-    choices
+    views
 }
 
-pub(super) fn switcher(app: &App, tk: &Tk, layer: &mut Vec<El>, query: &rune::TextEdit) {
-    let label = t("connections:workspace.switch");
-    let search = t("connections:workspace.search");
-    let mut body = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(
-            text(label.clone())
-                .role("heading")
-                .font(tk.tlg(600.))
-                .color(tk.fg),
-        )
-        .child(ui::input(
-            tk,
-            "wd-filter",
-            query,
-            &search,
-            &search,
-            |a| {
-                a.wallets
-                    .detail
-                    .switching
-                    .get_or_insert_with(Default::default)
-            },
-            false,
-        ));
-    let current_id = &app.wallets.detail.wallet;
-    let group = accounts::parent(app, current_id).map(|p| p.0);
-    let choices = choices(app, conn::all(app), current_id, &query.text);
-    if let Some(g) = group {
-        let id = g.group.clone();
-        let name = format!("{} · {}", g.label, t("connections:accounts.all"));
-        body = body.child(
-            row()
-                .key("wd-parent")
-                .role("button")
-                .label(name.clone())
-                .focusable(true)
-                .center_y()
-                .w_full()
-                .hover(tk.accent)
-                .radius(tk.r(0.5))
-                .padding(tk.r(0.65))
-                .gap(tk.r(0.75))
-                .child(ic(&I::WALLET_CARDS, tk.r(1.15), tk.chart_btc))
-                .child(
-                    revealed(name, Cut::Middle)
-                        .font(tk.tsm(600.))
-                        .color(tk.fg)
-                        .grow(1.)
-                        .w(0.),
-                )
-                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                .on_press(move |a: &mut App| {
-                    a.wallets.detail.switching = None;
-                    accounts::open(a, &id)
-                }),
-        );
+pub(super) fn title(a: &App, c: &Conn, name: String) -> String {
+    match destinations(a, c).into_iter().find(|v| v.selected) {
+        Some(v) if v.id != "overview" => format!("{name} · {}", v.label),
+        _ => name,
     }
-    let row_height = tk.r(3.25);
-    let mut list = col()
-        .key("wd-choices")
-        .w_full()
-        .h(row_height * choices.len().clamp(1, 7) as f32)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        });
-    if choices.is_empty() {
-        list = list.child(ui::helper(tk, &t("connections:workspace.noMatches")).py(tk.r(1.)));
-    }
-    for (c, info) in choices {
-        let balance = (!app.prefs.hide_sensitive()).then(|| match accounts::parent(app, &c.id) {
-            Some((_, acc)) => acc
-                .balance_msat
-                .map(accounts::value)
-                .unwrap_or_else(|| "—".into()),
-            None => super::hero::asset_amount(&c),
-        });
-        let id = c.id;
-        let current = id == app.wallets.detail.wallet;
-        let mut description = format!("{} · {info}", c.label);
-        if let Some(value) = &balance {
-            description.push_str(&format!(" · {value}"));
-        }
-        let mut line = ui::strip(tk)
-            .h(row_height)
-            .px(tk.r(0.65))
-            .py(tk.r(0.48))
-            .key(format!("wd-switch-{id}"))
-            .role("button")
-            .focusable(true)
-            .label(description)
-            .radius(tk.r(0.5))
-            .hover(tk.accent)
-            .child(ic(
-                if current { &I::CHECK } else { &I::WALLET },
-                tk.r(1.1),
-                if current { tk.good.text } else { tk.muted_fg },
-            ))
-            .child(
-                col()
-                    .grow(1.)
-                    .w(0.)
-                    .child(
-                        revealed(c.label, Cut::Middle)
-                            .font(tk.tsm(600.))
-                            .color(tk.fg),
-                    )
-                    .child(
-                        revealed(info, Cut::End)
-                            .font(tk.txs(400.))
-                            .color(tk.muted_fg),
-                    ),
+}
+
+pub(in crate::wallets) fn tree_menu(
+    a: &App,
+    tk: &Tk,
+    c: &Conn,
+    q: &str,
+    first: &mut crate::wallets::tree::FirstMatch,
+) -> Vec<El> {
+    destinations(a, c)
+        .into_iter()
+        .filter(|v| v.label.to_lowercase().contains(q))
+        .map(|view| {
+            let link = crate::wallets::tree::link(
+                tk,
+                format!("wd-tab-{}", view.id),
+                view.icon,
+                view.label,
+                view.selected,
             );
-        if let Some(balance) = balance {
-            line = line.child(
-                text(balance)
-                    .font(tk.tsm(500.).features("'tnum' 1"))
-                    .color(tk.fg),
-            );
-        }
-        if current {
-            line = line.fill(tk.muted);
-        }
-        list = list.child(line.on_press(move |a: &mut App| {
-            a.wallets.detail.switching = None;
-            if !current {
-                a.navigate(&format!("/connections/{id}"))
+            if view.id == "send" {
+                link
+            } else {
+                first.bind(link, go(view.open))
             }
-        }));
-    }
-    let mut bottom = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .flex_wrap()
-        .child(
-            button(
-                tk,
-                "wd-switch-all",
-                Variant::Ghost,
-                Size::Sm,
-                Some(&I::ARROW_LEFT),
-                &t("connections:workspace.all"),
+        })
+        .collect()
+}
+
+// Privacy mode keeps view navigation while hiding every other wallet.
+pub(super) fn view_picker(
+    a: &App,
+    tk: &Tk,
+    c: &Conn,
+    layer: &mut Vec<El>,
+    name: &str,
+    font: rune::TextStyle,
+) -> El {
+    use crate::ui::popup::{Popup, TriggerExt};
+    let d = &a.wallets.detail;
+    let title = t("connections:workspace.view");
+    let trigger = crate::shell::context_title(tk, "wd-view", name, font, d.view_menu)
+        .label(format!("{title} · {name}"))
+        .menu_trigger(d.view_menu, |a: &mut App| {
+            a.wallets.detail.view_menu = !a.wallets.detail.view_menu;
+        });
+    if d.view_menu {
+        let mut menu = Popup::menu("wd-view", |a: &mut App| a.wallets.detail.view_menu = false);
+        for view in destinations(a, c) {
+            let key = format!("wd-view-{}", view.id);
+            let mut item = super::dialogs::menu_item(tk, &key, view.icon, &view.label, false, true)
+                .role("menuitemradio")
+                .checked(view.selected);
+            if view.selected {
+                item = item
+                    .child(rune::el().grow(1.))
+                    .child(ic(&I::CHECK, tk.r(0.9), tk.fg));
+            }
+            menu.item(
+                item.on_press(go(view.open)),
+                key,
+                view.label,
                 true,
-            )
-            .on_press(|a: &mut App| {
-                a.wallets.detail.switching = None;
-                a.navigate("/connections")
-            }),
-        );
-    if let Some(c) = super::current(app).filter(|c| accounts::eligible(app, c)) {
-        bottom = bottom.child(
-            button(
-                tk,
-                "wd-switch-manage",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::WALLET_CARDS),
-                &t("connections:accounts.manage"),
-                true,
-            )
-            .on_press(move |a: &mut App| accounts::manage(a, &c.id)),
+                view.selected,
+            );
+        }
+        menu.mount(
+            tk,
+            layer,
+            col().w(tk.r(13.)).label(title),
+            |list| {
+                crate::shell::glass(tk, col().min_h(0.).padding(tk.r(0.25)).child(list))
+                    .key("wd-views")
+            },
+            rune_kit::Placement::BottomStart,
+            4.,
         );
     }
-    body = body.child(list).child(bottom);
-    ui::dialog(
-        app,
-        tk,
-        layer,
-        "wd-switch-dialog",
-        tk.r(34.),
-        &label,
-        body,
-        |a| a.wallets.detail.switching = None,
-    );
+    trigger
 }
 
 #[cfg(feature = "pro")]
@@ -462,7 +260,7 @@ pub(super) fn payments(app: &App, tk: &Tk, c: &Conn, actions: El) -> El {
         .gap(tk.r(0.5))
         .flex_wrap()
         .child(draft::receive(tk));
-    if draft::spendable(inv).any(|(op, _)| !d.queue.blocked(op)) {
+    if d.queue.can_send(inv) {
         group = group.child(draft::send(tk, inv, "wd-send-bitcoin", false));
     }
     actions.child(group)
@@ -520,7 +318,7 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         .justify_between()
         .flex_wrap()
         .gap(tk.r(0.8))
-        .child(super::hero::balance(app, tk, c, false).0);
+        .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Hero).0);
     #[cfg(feature = "pro")]
     let top = payments(app, tk, c, top);
     let mut balance = ui::card(tk)
@@ -603,87 +401,6 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn picker_filters_duplicate_names_by_network_and_keeps_wallet_ids() {
-        let wallet = |id: &str, kind: &str, network: &str| Conn {
-            id: id.into(),
-            label: "Treasury".into(),
-            network: Some(network.into()),
-            kind: kind.into(),
-            ..Default::default()
-        };
-        let wallets = vec![
-            wallet("a", "address", "regtest"),
-            wallet("b", "descriptor", "signet"),
-            wallet("c", "exchange", "regtest"),
-        ];
-        let app = crate::app::tests::quiet_app();
-        let all = choices(&app, wallets.clone(), "b", "  ");
-        assert_eq!(
-            all.iter().map(|(c, _)| &*c.id).collect::<Vec<_>>(),
-            ["b", "a"]
-        );
-        let filtered = choices(&app, wallets, "b", "REGTEST  treas");
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].0.id, "a");
-    }
-
-    #[test]
-    fn picker_shows_matching_wallet_but_omits_balance_when_masked() {
-        fn view(a: &App, _: &mut rune::Cx<App>) -> El {
-            let mut layer = Vec::new();
-            switcher(a, &a.tk(), &mut layer, &rune::TextEdit::new("treas"));
-            rune_kit::root(col().w_full(), layer)
-        }
-        let mut rt = rune::App::new(rune::AppSpec::new(
-            "picker",
-            (940., 810.),
-            crate::app::tests::quiet_app,
-            view,
-        ))
-        .headless_runtime((940., 810.), rune::Env::new(true, 1.));
-        let snapshot = crate::app::Reply {
-            kind: "ui.overview.snapshot".into(),
-            data: serde_json::json!({"connections":[
-                {"id":"w","label":"Treasury","kind":"descriptor","balance":0.125},
-                {"id":"x","label":"Savings","kind":"address","balance":0.5}
-            ]}),
-            error: None,
-            error_detail: serde_json::Value::Null,
-            elapsed: Default::default(),
-        };
-        rt.state.reads.insert(snapshot.kind.clone(), snapshot);
-        use crate::app::Privacy;
-        for privacy in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
-            rt.update(|a, _| a.prefs.privacy = privacy);
-            for _ in 0..3 {
-                rt.frame(1. / 60.);
-            }
-            let elements = rt.elements();
-            let viewport = elements
-                .iter()
-                .find(|e| e.key.as_deref() == Some("wd-choices"))
-                .unwrap();
-            assert!(viewport.rect[3] > 40.);
-            assert!(
-                elements
-                    .iter()
-                    .any(|e| e.key.as_deref() == Some("wd-switch-w"))
-            );
-            assert!(
-                !elements
-                    .iter()
-                    .any(|e| e.key.as_deref() == Some("wd-switch-x"))
-            );
-            assert_eq!(
-                elements
-                    .iter()
-                    .any(|e| e.text.as_deref() == Some("₿ 0.12500000")),
-                privacy == Privacy::Normal
-            );
-        }
-    }
-
     #[test]
     fn only_on_chain_wallets_use_the_workspace() {
         for (kind, chain, expected) in [
@@ -782,11 +499,10 @@ mod tests {
     fn leaving_coins_drops_selection_and_returning_home_closes_sensitive_panels() {
         let mut a = crate::app::tests::quiet_app();
         a.wallets.detail.selected.insert("a:0".into(), 12);
-        a.wallets.detail.switching = Some(rune::TextEdit::new("treasury"));
         signers::scene_manage(&mut a, false);
         select(&mut a, Tab::Overview);
         let d = &a.wallets.detail;
-        assert!(d.signers.is_none() && d.selected.is_empty() && d.switching.is_none());
+        assert!(d.signers.is_none() && d.selected.is_empty());
         assert_eq!(d.tab, Tab::Overview);
     }
 }

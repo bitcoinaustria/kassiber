@@ -201,7 +201,11 @@ fn sync_after(app: &App, tk: &Tk, label: &str) -> El {
 
 /// `renderConnectionLabelField`.
 fn label_field(app: &App, tk: &Tk) -> El {
-    let name = t("connections:add.field.connectionLabel");
+    let name = t(if selected(app).id == "descriptor" {
+        "connections:pro.name"
+    } else {
+        "connections:add.field.connectionLabel"
+    });
     setup_field(
         tk,
         &name,
@@ -286,11 +290,16 @@ fn backend_select(
     options: Vec<Value>,
     helper: Option<String>,
 ) -> El {
-    let control = if !options.is_empty() {
+    let optional = selected(app).id == "descriptor";
+    let control = if optional || !options.is_empty() {
         let mut opts = vec![(
             String::new(),
-            t("connections:add.field.selectBackend"),
-            false,
+            t(if optional {
+                "connections:pro.local"
+            } else {
+                "connections:add.field.selectBackend"
+            }),
+            optional,
         )];
         for b in &options {
             opts.push((name_of(b).to_owned(), backend_option_label(b), true));
@@ -305,6 +314,9 @@ fn backend_select(
             &st(app).form.backend,
             true,
             |a: &mut App, v: &str| {
+                if selected(a).id == "descriptor" {
+                    stm(a).form.sync_after = false;
+                }
                 stm(a).form.backend = v.to_owned();
                 stm(a).errors.remove("backend");
                 submit::coverage_inputs_changed(a);
@@ -1037,7 +1049,9 @@ fn material_feedback(app: &App, tk: &Tk) -> Option<El> {
     match d.kind {
         wallet_material::Kind::Empty => None,
         wallet_material::Kind::BareXpub => {
-            let s = if f.script_type.is_empty() {
+            let s = if f.script_type.is_empty() && selected(app).id == "descriptor" {
+                d.label
+            } else if f.script_type.is_empty() {
                 tr(
                     "connections:add.descriptor.bareXpubAutoDetect",
                     &[("label", &d.label)],
@@ -1097,7 +1111,15 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
     let list = s.preview_addresses.as_ref().filter(|l| !l.is_empty())?;
     let mut ul = col().w_full().gap(tk.r(0.25));
     for (branch, index, address) in list {
-        let branch_label = if branch == "change" {
+        let branch_label = if selected(app).id == "descriptor"
+            && matches!(branch.as_str(), "change" | "receive")
+        {
+            t(if branch == "change" {
+                "connections:pro.changeShort"
+            } else {
+                "connections:pro.receiveShort"
+            })
+        } else if branch == "change" {
             t("connections:add.descriptor.branchChange")
         } else if branch == "receive" {
             tr(
@@ -1156,8 +1178,37 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
     ))
 }
 
-fn open_wallet_file(a: &mut App, tx: &mut Tx) {
+fn load_wallet_file(a: &mut App, path: Option<&std::path::Path>) {
     use crate::wallets::airgap::{self, Purpose};
+    if a.locked
+        || a.prefs.hide_sensitive()
+        || !a.ov.add_open
+        || super::submitting(a)
+        || st(a).step != super::Step::Setup
+        || selected(a).id != "descriptor"
+        || super::reviewing_wallet(a)
+        || scanner::is_open(a)
+    {
+        return;
+    }
+    let material = path
+        .and_then(|path| airgap::read(path, Purpose::Wallet))
+        .and_then(|b| String::from_utf8(b).ok())
+        .filter(|s| {
+            !matches!(
+                wallet_material::detect(s).kind,
+                wallet_material::Kind::Empty | wallet_material::Kind::Unknown
+            )
+        });
+    if let Some(material) = material {
+        stm(a).setup_error = None;
+        super::on_material_scanned(a, material);
+    } else {
+        stm(a).setup_error = Some(t("connections:pro.badWalletFile"));
+    }
+}
+
+fn open_wallet_file(a: &mut App, tx: &mut Tx) {
     let binding = |a: &App| (a.book_generation, st(a).form_gen, st(a).preview_gen);
     let initial = binding(a);
     tx.open_file(
@@ -1173,23 +1224,7 @@ fn open_wallet_file(a: &mut App, tx: &mut Tx) {
             {
                 return;
             }
-            let material = result
-                .ok()
-                .flatten()
-                .and_then(|path| airgap::read(&path, Purpose::Wallet))
-                .and_then(|b| String::from_utf8(b).ok())
-                .filter(|s| {
-                    !matches!(
-                        wallet_material::detect(s).kind,
-                        wallet_material::Kind::Empty | wallet_material::Kind::Unknown
-                    )
-                });
-            if let Some(material) = material {
-                stm(a).setup_error = None;
-                super::on_material_scanned(a, material);
-            } else {
-                stm(a).setup_error = Some(t("connections:pro.badWalletFile"));
-            }
+            load_wallet_file(a, result.ok().flatten().as_deref());
         },
     );
 }
@@ -1262,17 +1297,58 @@ fn choose_account(a: &mut App, index: usize, generation: u64) {
 }
 fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &st(app).form;
-    let mut out = vec![
-        label_field(app, tk),
-        backend_select(
+    let importing = selected(app).id == "descriptor";
+    let mut out = Vec::new();
+    if !importing || super::reviewing_wallet(app) {
+        out.push(label_field(app, tk));
+        if importing && let Some(preview) = descriptor_preview(app, tk) {
+            out.push(preview);
+        }
+        out.push(backend_select(
             app,
             tk,
             layer,
             &t("connections:add.field.backend"),
             submit::descriptor_options(app),
             None,
-        ),
-    ];
+        ));
+        if importing {
+            if !f.backend.is_empty() {
+                out.push(sync_after(
+                    app,
+                    tk,
+                    &t("connections:add.descriptor.scanAfter"),
+                ));
+            }
+            let advanced = st(app).advanced;
+            out.push(
+                row().child(
+                    button(
+                        tk,
+                        "wallet-advanced",
+                        Variant::Ghost,
+                        Size::Sm,
+                        Some(if advanced {
+                            &I::CHEVRON_DOWN
+                        } else {
+                            &I::CHEVRON_RIGHT
+                        }),
+                        &t("connections:pro.advanced"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        let s = stm(a);
+                        s.advanced = !s.advanced;
+                        s.date_picker = None;
+                    }),
+                ),
+            );
+            if advanced {
+                out.extend(descriptor_settings(app, tk, layer));
+            }
+            return out;
+        }
+    }
     let wm_name = t("connections:add.descriptor.walletExport");
     let title = tr(
         "connections:scanner.scanTitle",
@@ -1284,12 +1360,16 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         .center_y()
         .justify_between()
         .child(
-            text(t("connections:add.descriptor.scanHint"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
+            text(t(if importing {
+                "connections:pro.dropFile"
+            } else {
+                "connections:add.descriptor.scanHint"
+            }))
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap()
+            .grow(1.0)
+            .min_w(0.0),
         )
         .child(
             button(
@@ -1335,6 +1415,7 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             None,
             Some(|a: &mut App| {
                 let s = stm(a);
+                s.setup_error = None;
                 s.form.script_type.clear();
                 s.preview_addresses = None;
                 s.preview_error = None;
@@ -1345,6 +1426,23 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 s.preview_req = None;
             }),
         ));
+    if importing && !app.prefs.hide_sensitive() {
+        wm = wm
+            .on_drop_files(|a: &mut App, paths: &[std::path::PathBuf], _: &mut Tx| {
+                stm(a).drop_hover = false;
+                load_wallet_file(
+                    a,
+                    match paths {
+                        [path] => Some(path.as_path()),
+                        _ => None,
+                    },
+                );
+            })
+            .on_drop_hover(|a: &mut App, over: bool, _: &mut Tx| stm(a).drop_hover = over);
+        if st(app).drop_hover {
+            wm = wm.radius(tk.r(0.5)).border(2., tk.chart_btc);
+        }
+    }
     if !app.prefs.hide_sensitive()
         && (f.wallet_material.text.contains("\"descriptors\"")
             || (f.wallet_material.text.trim_start().starts_with('[')
@@ -1407,8 +1505,12 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     if wallet_material::detect(&f.wallet_material.text).kind == wallet_material::Kind::BareXpub {
         let mut opts = vec![(
             String::new(),
-            t("connections:add.descriptor.scriptTypeDetect"),
-            true,
+            t(if importing {
+                "connections:pro.chooseScript"
+            } else {
+                "connections:add.descriptor.scriptTypeDetect"
+            }),
+            !importing,
         )];
         for v in wallet_material::BARE_XPUB_SCRIPT_TYPES {
             opts.push((v.to_owned(), script_label(v), true));
@@ -1440,9 +1542,79 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             &name,
             sel,
             None,
-            Some(t("connections:add.descriptor.scriptTypeHelperAuto")),
+            Some(t(if importing {
+                "connections:pro.scriptHelp"
+            } else {
+                "connections:add.descriptor.scriptTypeHelperAuto"
+            })),
         ));
     }
+    if importing {
+        if wallet_material::private_fields(&f.wallet_material.text)
+            || f.wallet_material.text.len() > 1024 * 1024
+        {
+            out.push(crate::ui::error_line(
+                tk,
+                t("connections:pro.badWalletFile"),
+            ));
+        } else if let Some(error) = descriptor_preview(app, tk) {
+            out.push(error);
+        }
+        out.push(notice(
+            tk,
+            Tone::Neutral,
+            t("connections:pro.privateWarning"),
+        ));
+        return out;
+    }
+    out.extend(descriptor_settings(app, tk, layer));
+    let pending = st(app).preview_pending;
+    let enabled = !pending && !f.wallet_material.text.trim().is_empty();
+    let pb = button(
+        tk,
+        "add-preview-addresses",
+        Variant::Outline,
+        Size::Sm,
+        None,
+        &t(if pending {
+            "connections:add.descriptor.deriving"
+        } else {
+            "connections:add.descriptor.previewAddresses"
+        }),
+        enabled,
+    );
+    out.push(
+        row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(if enabled {
+                pb.on_press(submit::preview_addresses)
+            } else {
+                pb
+            })
+            .child(
+                text(t("connections:add.descriptor.previewHint"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            ),
+    );
+    if let Some(p) = descriptor_preview(app, tk) {
+        out.push(p);
+    }
+    out.push(sync_after(
+        app,
+        tk,
+        &t("connections:add.descriptor.scanAfter"),
+    ));
+    out
+}
+
+fn descriptor_settings(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
+    let mut out = Vec::new();
     let gap_name = t("connections:add.descriptor.gapLimit");
     out.push(setup_field(
         tk,
@@ -1487,48 +1659,6 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     if let Some(c) = core_coverage(app, tk) {
         out.push(c);
     }
-    let pending = st(app).preview_pending;
-    let enabled = !pending && !f.wallet_material.text.trim().is_empty();
-    let pb = button(
-        tk,
-        "add-preview-addresses",
-        Variant::Outline,
-        Size::Sm,
-        None,
-        &t(if pending {
-            "connections:add.descriptor.deriving"
-        } else {
-            "connections:add.descriptor.previewAddresses"
-        }),
-        enabled,
-    );
-    out.push(
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .center_y()
-            .child(if enabled {
-                pb.on_press(submit::preview_addresses)
-            } else {
-                pb
-            })
-            .child(
-                text(t("connections:add.descriptor.previewHint"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            ),
-    );
-    if let Some(p) = descriptor_preview(app, tk) {
-        out.push(p);
-    }
-    out.push(sync_after(
-        app,
-        tk,
-        &t("connections:add.descriptor.scanAfter"),
-    ));
     out
 }
 
@@ -4024,12 +4154,109 @@ fn bisq_held_block(tk: &Tk, r: &Value) -> Option<El> {
 }
 
 /// The setup step's body: summary rail and form.
+fn import_summary_panel(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
+    let s = st(app);
+    let src = s
+        .origin
+        .and_then(|id| {
+            super::meta::source(id).or_else(|| {
+                crate::overview::catalog::DEVICES
+                    .iter()
+                    .find(|src| src.id == id)
+            })
+        })
+        .unwrap_or_else(|| selected(app));
+    let mut panel = col().w_full().gap(tk.r(1.)).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.7))
+            .child(super::picker::art(
+                app,
+                cx,
+                tk,
+                src,
+                tk.r(2.0),
+                tk.r(2.25),
+                tk.r(1.5),
+            ))
+            .child(
+                text(src.title())
+                    .font(tk.tsm(600.))
+                    .color(tk.fg)
+                    .wrap()
+                    .w(0.)
+                    .grow(1.),
+            ),
+    );
+    if super::reviewing_wallet(app) {
+        panel = panel.child(
+            text(format!(
+                "Bitcoin · {}",
+                s.form.import_network.as_deref().unwrap_or_default()
+            ))
+            .font(tk.tsm(550.))
+            .color(tk.fg),
+        );
+        let mut last = None;
+        for branch in &s.import_rows {
+            let origins = &branch["origins"];
+            let policy = &branch["policy"];
+            let script = &branch["script"];
+            if last == Some((script, policy, origins)) {
+                continue;
+            }
+            last = Some((script, policy, origins));
+            let mut label = script.as_str().unwrap_or("Descriptor").to_owned();
+            if let (Some(k), Some(n)) = (policy["required"].as_u64(), policy["total"].as_u64()) {
+                label.push_str(&format!(" · {k} / {n}"));
+            }
+            panel = panel.child(text(label).font(tk.tsm(500.)).color(tk.fg).wrap());
+            for key in origins.as_array().into_iter().flatten() {
+                panel = panel.child(
+                    col()
+                        .w_full()
+                        .gap(tk.r(0.25))
+                        .child(
+                            text(key["fingerprint"].as_str().unwrap_or_default().to_owned())
+                                .font(tk.tsm(550.).mono())
+                                .color(tk.fg),
+                        )
+                        .child(
+                            text(key["path"].as_str().unwrap_or_default().to_owned())
+                                .font(tk.txs(450.).mono())
+                                .color(tk.muted_fg)
+                                .wrap_anywhere(),
+                        ),
+                );
+            }
+        }
+    } else {
+        let hint = match src.id {
+            "sparrow" => t("connections:pro.sparrowHelp"),
+            "nunchuk" => t("connections:pro.nunchukHelp"),
+            _ => t("connections:pro.importHint"),
+        };
+        panel = panel.child(text(hint).font(tk.tsm(450.)).color(tk.fg).wrap());
+    }
+    panel.child(
+        text(t("connections:pro.localPreview"))
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap(),
+    )
+}
+
 pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let src = selected(app);
     let wide = meta(src.id).kind() == SetupKind::Btcpay;
     let rail_w = if wide { 240.0 } else { 310.0 };
     let mut form = col()
-        .key("connection-setup-form")
+        .key(if super::reviewing_wallet(app) {
+            "wallet-import-review-form"
+        } else {
+            "connection-setup-form"
+        })
         .w_full()
         .max_w(tk.r(if wide { 48.0 } else { 36.0 }))
         .gap(tk.r(1.0))
@@ -4224,6 +4451,8 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         col()
             .key(if reviewing {
                 "btcpay-review-scroll"
+            } else if super::reviewing_wallet(app) {
+                "wallet-import-review-scroll"
             } else {
                 "add-setup-scroll"
             })
@@ -4255,17 +4484,32 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(col().w_full().padding(tk.r(1.25)).child(if reviewing {
-                    super::btcpay::summary(
-                        app,
-                        tk,
-                        super::picker::art(app, cx, tk, src, tk.r(2.0), tk.r(2.25), tk.r(1.5)),
-                        label_field(app, tk),
-                        sync_after(app, tk, &t("connections:add.btcpay.refreshWallets")),
-                    )
-                } else {
-                    super::picker::summary_of(app, cx, tk, src)
-                })),
+                .child(
+                    col()
+                        .w_full()
+                        .padding(tk.r(1.25))
+                        .child(if src.id == "descriptor" {
+                            import_summary_panel(app, cx, tk)
+                        } else if reviewing {
+                            super::btcpay::summary(
+                                app,
+                                tk,
+                                super::picker::art(
+                                    app,
+                                    cx,
+                                    tk,
+                                    src,
+                                    tk.r(2.0),
+                                    tk.r(2.25),
+                                    tk.r(1.5),
+                                ),
+                                label_field(app, tk),
+                                sync_after(app, tk, &t("connections:add.btcpay.refreshWallets")),
+                            )
+                        } else {
+                            super::picker::summary_of(app, cx, tk, src)
+                        }),
+                ),
         )
         .child(right)
 }

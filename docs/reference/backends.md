@@ -578,7 +578,7 @@ wallet you already track.
 
 #### Multiple stores and keys
 
-- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+- In **Wallets & sources**, choose **+ Add → BTCPay Server**, select a saved instance or
   enter a new one and press **Check key and stores**. Each batch uses one
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show
@@ -599,7 +599,7 @@ wallet you already track.
   to review or adjust the result before saving.
 - The Save button counts checked stores even when a search hides them.
   Unchecked stores keep their current setup. Choose
-  **Wallets & sources → Stores**, then **Manage** to unlink
+  **Wallets & sources → Stores**, then **… → Payment methods** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
   route. **Leave unchanged** omits an existing wallet source or payment
   ledger from the batch. Archive or delete those wallets in **Wallets &

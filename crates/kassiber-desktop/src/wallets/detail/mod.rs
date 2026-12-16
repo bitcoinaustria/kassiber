@@ -16,6 +16,7 @@ mod actions;
 mod addresses;
 mod archive;
 mod coins;
+mod descriptor;
 mod dialogs;
 #[cfg(feature = "pro")]
 mod draft;
@@ -26,6 +27,7 @@ pub(super) use draft::{payment_active, payment_page, previous as payment_back};
 mod hero;
 mod history;
 mod info;
+pub(crate) mod menu;
 mod notices;
 mod overview;
 mod pages;
@@ -45,8 +47,17 @@ use crate::theme::Tk;
 
 /// Rows of `ui.transactions.list` the page loads (`RECENT_TRANSACTION_PREVIEW_LIMIT`).
 pub const RECENT_LIMIT: usize = 100;
-pub(crate) use overview::sidebar;
 pub(super) use overview::tree_menu;
+
+pub(super) fn picker_balance(a: &App, c: &Conn) -> Option<String> {
+    if a.prefs.hide_sensitive() || !overview::active(c) {
+        return None;
+    }
+    match super::accounts::parent(a, &c.id) {
+        Some((_, account)) => account.balance_msat.map(super::accounts::value),
+        None => Some(hero::asset_amount(c)),
+    }
+}
 
 pub(super) fn watch_only(a: &App, c: &Conn) -> bool {
     !cfg!(feature = "pro")
@@ -56,7 +67,8 @@ pub(super) fn watch_only(a: &App, c: &Conn) -> bool {
         || c.deprecated
         || (a.wallets.detail.wallet == c.id
             && signers::visible(a)
-            && matches!(a.wallets.detail.policy, signers::Policy::Unsupported))
+            && (a.wallets.detail.watch_script.is_some()
+                || matches!(a.wallets.detail.policy, signers::Policy::Unsupported)))
 }
 const INSPECTION: &str = "ui.wallets.inspection";
 pub(crate) fn write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -293,11 +305,11 @@ pub struct State {
     #[cfg(feature = "pro")]
     reminder_policy: Option<String>,
     taproot: bool,
+    watch_script: Option<String>,
     proofs: proofs::State,
     #[cfg(feature = "pro")]
     queue: draft::queue::State,
     pages: pages::State,
-    switching: Option<TextEdit>,
     recent: Vec<Value>,
     selected: std::collections::BTreeMap<String, u64>,
     /// Counts dialog openings (edit, delete, reveal), for `EditForm::serial` and the like.
@@ -333,11 +345,13 @@ pub struct State {
     pub range: Range,
     pub hist_hover: Option<usize>,
     pub menu: bool,
+    pub(super) view_menu: bool,
     pub select: Option<Select>,
     pub date_picker: Option<crate::ui::date_picker::PickerState>,
     pub edit: Option<EditForm>,
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
+    output: Option<Box<descriptor::Output>>,
     pub archive: Option<archive::ArchiveForm>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
@@ -362,12 +376,6 @@ pub struct State {
 }
 
 impl State {
-    pub(super) fn close_switcher(&mut self) {
-        self.switching = None;
-    }
-    pub(super) fn show_switcher(&mut self) {
-        self.switching = Some(TextEdit::default());
-    }
     pub fn is_copied(&self, key: &str, clock: f64) -> bool {
         crate::ui::copied(&self.copied, key, clock)
     }
@@ -451,6 +459,8 @@ pub fn editing_or_reviewing(a: &App) -> bool {
         || d.delete.is_some()
         || d.rollback.is_some()
         || d.reveal.is_some()
+        || d.output.is_some()
+        || d.addresses.export.is_some()
         || !d.selected.is_empty()
         || d.signers.is_some()
 }
@@ -580,11 +590,11 @@ fn send_reads(app: &mut App, id: &str) {
         draft::close(app);
         app.wallets.detail.queue = Default::default();
     }
-    app.wallets.detail.switching = None;
     app.wallets.detail.recent.clear();
     addresses::clear(app);
     app.wallets.detail.selected.clear();
     app.wallets.detail.signers = None;
+    app.wallets.detail.output = None;
     app.wallets.detail.policy = Default::default();
     app.wallets.detail.pages = Default::default();
     app.wallets.detail.proofs = Default::default();
@@ -835,7 +845,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         draft::close(app);
         return true;
     }
-    if signers::poll(app, tx) {
+    if addresses::poll(app, tx) || descriptor::poll(app, tx) || signers::poll(app, tx) {
         return true;
     }
     let Some(c) = current(app) else { return false };
@@ -904,8 +914,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let d = &mut app.wallets.detail;
     match tag {
         "wallets.detail.policy" => signers::policy_reply(app, r),
+        descriptor::TAG => descriptor::reply(app, r),
         proofs::TAG => proofs::reply(app, r),
         addresses::TAG => addresses::reply(app, r),
+        addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
         "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
@@ -966,6 +978,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.utxos" => {
             d.selected.clear();
             d.utxos = read_of(r, Value::clone);
+            #[cfg(feature = "pro")]
+            d.queue.can_send.take();
         }
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r
@@ -1010,7 +1024,14 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if d.draft.take().is_some() {
             return true;
         }
-        if d.switching.take().is_some() || d.signers.take().is_some() {
+        if d.addresses.export.take().is_some() || d.output.take().is_some() {
+            return true;
+        }
+        if d.view_menu {
+            d.view_menu = false;
+            return true;
+        }
+        if d.signers.take().is_some() {
             return true;
         }
         if let Some(p) = d.date_picker.take() {
@@ -1063,12 +1084,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .fill(tk.background);
     let workspace = overview::active(c);
     let home = workspace && app.wallets.detail.tab == Tab::Overview && !signers::inline(app);
-    page = page.child(hero::header(app, cx, tk, layer, c));
+    page = page.child(hero::header(app, cx, tk, layer, c, width));
     if !workspace {
         page = page.child(hero::hero(app, tk, c, width));
-    }
-    if workspace && let Some(query) = &app.wallets.detail.switching {
-        overview::switcher(app, tk, layer, query);
     }
     // Status: how far the source reaches and the one action that fixes it, then each item that
     // needs attention (no backend, the sync error, a balance check, review and prices) as one
@@ -1122,7 +1140,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     for n in notes.cards {
         page = page.child(n);
     }
-    if !workspace && (c.is_backend() || !super::tree::visible(app, cx)) {
+    if c.is_backend() {
         page = page.child(txs::tabs(app, tk, c));
     }
     page = if let Some(keys) = signers::mount(app, tk, layer, width) {
@@ -1141,6 +1159,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         }
     };
     dialogs::mount(app, tk, layer, c);
+    addresses::export::mount(app, tk, layer);
     #[cfg(feature = "pro")]
     {
         if app.prefs.experimental_pro {
@@ -1651,6 +1670,12 @@ pub const SCENES: &[crate::app::Scene] = &[
         addresses::scene(a);
     }),
     #[cfg(feature = "pro")]
+    ("wallets-pro-address-export", |a| {
+        scene_policy(a);
+        addresses::scene(a);
+        addresses::export::open(a);
+    }),
+    #[cfg(feature = "pro")]
     ("wallets-pro-address-detail", |a| {
         scene_payment(a, 0);
         draft::scene_address(a, 0);
@@ -1735,7 +1760,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-workspace-switch", |a| {
         scene_policy(a);
-        a.wallets.detail.switching = Some(TextEdit::default());
+        super::tree::toggle(a);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-detail", |a| {
@@ -1888,6 +1913,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         draft::close(a);
         super::tree::scene(a);
         super::tree::expand_demo(a);
+        a.shell.popup = Some(crate::shell::Popup::Wallets);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-tree-send", |a| {

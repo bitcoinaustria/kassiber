@@ -122,7 +122,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         || coverage_provisional(app.reports.report.coverage.as_ref().map(|(_, l, _)| l));
     let mut page = lc::shell(tk)
         .key("rep-page")
-        .child(header(app, cx, tk, layer, &report, year));
+        .child(header(app, cx, tk, layer, &report, year).key("rep-heading"));
     if let Some(n) = preview_notice(tk, &report.jurisdiction) {
         page = page.child(n);
     }
@@ -218,15 +218,15 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
-    // A toolbar menu, so a button with its chevron after the label (docs/buttons.md); it keeps
-    // the select's semantics: named "Tax year", valued by the period.
     let period = report.period_of(year);
-    let trigger =
-        crate::ui::button::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
-            .role("combobox")
-            .label(t("reports:page.taxYear"))
-            .a11y_value(period.clone())
-            .help(t("reports:page.taxYear"));
+    let name = format!("{} · {period}", crate::shell::page_title(app.route.path()));
+    let trigger = crate::shell::context_title(tk, "rep-year", &name, tk.tlg(600.), open)
+        .role("combobox")
+        .disabled(locked)
+        .focusable(!locked)
+        .label(t("reports:page.taxYear"))
+        .a11y_value(period.clone())
+        .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger
     } else {

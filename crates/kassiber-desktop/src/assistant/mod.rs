@@ -975,7 +975,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     evidence::on_reply(app, tag, r);
 }
 
-/// Opens the History submenu: its list reads only while it is open (`enabled: open`).
+/// Opens the History menu: its list reads only while it is open (`enabled: open`).
 pub fn open_history(app: &mut App) {
     app.assistant.menu = Some(Menu::History);
     app.assistant.resume_error = None;

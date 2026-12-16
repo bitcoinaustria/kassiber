@@ -653,18 +653,11 @@ fn version_line(app: &App, tk: &Tk) -> El {
 }
 
 pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
-    if crate::wallets::tree::visible(app, cx) {
-        row()
-            .h_full()
-            .w(tk.r(crate::wallets::tree::WIDTH + 3.))
-            .child(primary(app, tk, true, true, layer))
-            .child(crate::wallets::tree::view(app, cx, tk))
-    } else {
-        primary(app, tk, folded, false, layer)
-    }
+    crate::wallets::tree::mount(app, cx, tk, layer);
+    primary(app, tk, folded, layer)
 }
 
-fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) -> El {
+fn primary(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
     let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
     let pad = tk.r(0.5);
 
@@ -745,7 +738,7 @@ fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) ->
         .child(search);
 
     // The Main group.
-    let mut nav = col().w_full().gap(tk.r(0.25));
+    let mut nav = col().key("sh-main-links").w_full().gap(tk.r(0.25));
     if folded {
         nav = nav.items_center();
     }
@@ -755,15 +748,14 @@ fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) ->
         }
         nav = nav.child(main_row(app, tk, item, folded));
     }
-    // SidebarGroup `gap-1.5 px-2 py-1.5`; the label `mb-1 text-xs font-medium`. Folded, the label
-    // stays in layout at `-mt-8` and opacity 0: with its line, margin and the group's gap that nets
-    // the items up to the group's top edge, so the folded group has no top padding.
+    // Keep the links mounted when the section label disappears on the icon rail.
     let mut group = col().w_full().px(pad).py(tk.r(0.375)).gap(tk.r(0.375));
     if folded {
         group = group.pt(0.0);
     } else {
         group = group.child(
             text(t("nav:section.main"))
+                .key("sh-main-label")
                 .font(tk.txs(500.0))
                 .color(tk.sidebar_muted_fg.alpha(0.8))
                 .px(tk.r(0.5))
@@ -778,12 +770,7 @@ fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) ->
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(if tree {
-            group.child(nav)
-        } else {
-            crate::wallets::detail::sidebar(app, tk, folded, pad)
-                .unwrap_or_else(|| group.child(nav))
-        });
+        .child(group.child(nav));
 
     // Footer actions.
     let mut actions = col().w_full().gap(tk.r(0.25));
@@ -922,16 +909,7 @@ fn primary(app: &App, tk: &Tk, folded: bool, tree: bool, layer: &mut Vec<El>) ->
         .key("sh-rail")
         .w(tk.r(1.0))
         .h_full()
-        .absolute(
-            width
-                + if tree {
-                    tk.r(crate::wallets::tree::WIDTH)
-                } else {
-                    0.
-                }
-                - tk.r(0.5),
-            0.0,
-        )
+        .absolute(width - tk.r(0.5), 0.)
         .paint_order(20)
         .role("button")
         .label(crate::i18n::t("chrome:shell.toggleSidebar"))

@@ -1403,6 +1403,7 @@ impl App {
             if !matches!(
                 kind.as_str(),
                 "ui.books.exchange"
+                    | "wallets.reveal_descriptor"
                     | "ui.onboarding.receive"
                     | "ui.wallets.peer"
                     | "ui.wallets.configuration"

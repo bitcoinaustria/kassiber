@@ -227,7 +227,15 @@ pub(in crate::wallets) fn payment_page(
             } else {
                 t(TITLES[step])
             },
-            wallet: &wallet.label,
+            wallet: Some(if super::editing(a) {
+                crate::wallets::tree::title(a, tk, wallet.label.clone(), tk.tsm(600.))
+            } else {
+                text(wallet.label.clone())
+                    .font(tk.tsm(600.))
+                    .color(tk.fg)
+                    .wrap_anywhere()
+                    .w_full()
+            }),
             network,
             steps: &STEPS,
             step,
@@ -1530,7 +1538,7 @@ pub(super) mod tests {
                 } else if size.0 < 1100. {
                     tk.r(3.)
                 } else {
-                    tk.r(3. + crate::wallets::tree::WIDTH)
+                    tk.r(16.)
                 };
                 assert_eq!(
                     has("wallet-task-progress"),

@@ -1,11 +1,10 @@
-//! The title bar keeps refresh, appearance, privacy, network and lock in stable positions.
-//! Notifications appear to their left when the book has something to show.
+//! Keep the book centered as the sidebar changes. Local navigation lives in the page.
 
 use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
-use super::{Popup, books, check_row, menu_row, menu_sep, network, notifications, page_title};
+use super::{Popup, books, check_row, menu_row, menu_sep, network, notifications};
 use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -196,19 +195,16 @@ fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
         .a11y_hidden()
 }
 
-/// Show only problems next to the button. A quiet local book says nothing
+/// Show progress and problems. A quiet local book says nothing
 /// about the remote chain tip. Keep the live region for screen readers.
 fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
-    let (color, label, _) = freshness_look(tk, f);
+    let (color, label, pulse) = freshness_look(tk, f);
     // The open refresh card shows (and announces) the running step; the title bar gives way.
     if f == Freshness::Syncing && super::progress::card_open(app) {
         return el().key("sh-freshness").size(0.0, 0.0);
     }
-    if matches!(
-        f,
-        Freshness::Idle | Freshness::Offline | Freshness::Syncing | Freshness::Processing
-    ) {
+    if matches!(f, Freshness::Idle | Freshness::Offline) {
         return el()
             .key("sh-freshness")
             .size(0.0, 0.0)
@@ -224,7 +220,7 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
         .role("status")
         .label(label.clone())
         .help(format!("{} · {label}", t("chrome:shell.freshness.label")))
-        .child(freshness_dot(app, tk, color, false));
+        .child(freshness_dot(app, tk, color, pulse));
     if narrow {
         return r;
     }
@@ -239,170 +235,143 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
 
 /// Opening the menu only reads local state. Even away from a wallet the
 /// book-wide network action requires a choice or its explicit shortcut.
-fn refresh_controls(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let open = app.shell.popup == Some(Popup::RefreshMenu);
+fn refresh_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let book_busy = app.busy.syncing || app.busy.processing || crate::wallets::watch::running(app);
     let working = book_busy
         || (crate::wallets::tree::area(app)
             && (app.wallets.detail.syncing || app.wallets.node.fetching));
     let label = t("chrome:shell.refreshMenu.title");
-    let h = tk.r(2.);
-    let mut trigger = button::sized_surface(
-        tk,
-        row().key("sh-refresh-caret").size(h, h).center(),
-        button::Variant::Ghost,
-        h,
-    )
-    .role("button")
-    .label(label.clone())
-    .help(format!(
-        "{} · {}",
-        label,
-        freshness_look(tk, freshness_state(app)).1
-    ))
-    .focusable(true)
-    .busy(working)
-    .child(if working {
-        crate::ui::loading(tk.r(1.), tk.muted_fg)
-    } else {
-        ic(&I::REFRESH_CW, tk.r(1.), tk.muted_fg)
-    })
-    .menu_trigger(open, |a: &mut App| a.shell.toggle(Popup::RefreshMenu));
-    if open {
-        trigger = trigger.fill(button::soft_fill(tk));
-        let mut p = Popup_::menu("sh-refresh-caret", |s: &mut App| s.shell.popup = None)
-            .list_key("sh-refresh-menu-surface");
-        let local = crate::wallets::RefreshTarget::current(app).map(|target| {
-            let label = t(if target.node {
-                "chrome:shell.refreshMenu.node"
-            } else {
-                "chrome:shell.refreshMenu.wallet"
-            });
-            let enabled = !target.busy && !book_busy;
-            let mut item = menu_row(
-                tk,
-                "sh-refresh-current",
-                Some(if target.node { &I::ZAP } else { &I::WALLET }),
-                &label,
-                None,
-            );
-            if enabled {
-                item = item.on_press(move |a: &mut App| {
-                    a.shell.popup = None;
-                    target.run(a);
-                });
-            } else {
-                item = item.opacity(0.5);
-            }
-            p.prepare(item, "sh-refresh-current", label, enabled, false)
+    let mut p = Popup_::menu("sh-more", |s: &mut App| s.shell.popup = None)
+        .list_key("sh-refresh-menu-surface");
+    let local = crate::wallets::RefreshTarget::current(app).map(|target| {
+        let label = t(if target.node {
+            "chrome:shell.refreshMenu.node"
+        } else {
+            "chrome:shell.refreshMenu.wallet"
         });
-        let mut action =
-            |key: &str, icon: &'static Icon, label: &str, keys: String, run: fn(&mut App)| {
-                let label = t(label);
-                let item = menu_row(tk, key, Some(icon), &label, Some(&keys));
-                let item = if book_busy {
-                    item.opacity(0.5)
-                } else {
-                    item.on_press(move |a: &mut App| {
-                        a.shell.popup = None;
-                        run(a);
-                    })
-                };
-                p.prepare(item, key, label, !book_busy, false)
-            };
-        let book = action(
-            "sh-refresh-all",
-            &I::REFRESH_CW,
-            "chrome:shell.refreshMenu.book",
-            shortcut("R", false),
-            |a| a.refresh_book_from_title_bar(false),
-        );
-        let journals = action(
-            "sh-refresh-journals",
-            &I::CLIPBOARD_LIST,
-            "chrome:shell.refreshMenu.reprocessJournals",
-            shortcut("J", true),
-            App::process_journals,
-        );
-        let rescan = action(
-            "sh-refresh-rescan",
-            &I::ROTATE_CCW,
-            "chrome:shell.refreshMenu.rescanBook",
-            shortcut("R", true),
-            |a| a.refresh_book_from_title_bar(true),
-        );
-        let live = crate::wallets::watch::current(app).map(|(wallet, active, online)| {
-            let target = wallet.clone();
-            let title = t(if active {
-                "chrome:watch.stop"
-            } else {
-                "chrome:watch.start"
-            });
-            let hint = if active {
-                t("chrome:watch.duration")
-            } else {
-                tr(
-                    "chrome:watch.privacy",
-                    &[("backend", wallet["backend"].as_str().unwrap_or_default())],
-                )
-            };
-            let enabled = active || (online && !working);
-            let mut item = check_row(
-                tk,
-                "sh-wallet-live",
-                active,
-                false,
-                None,
-                &title,
-                Some(&hint),
-            );
-            if enabled {
-                item = item.on_press(move |a: &mut App| crate::wallets::watch::toggle(a, &target))
-            } else {
-                item = item.opacity(0.5)
-            }
-            let mut section = col().w_full().child(menu_sep(tk)).child(p.prepare(
-                item,
-                "sh-wallet-live",
-                title,
-                enabled,
-                false,
-            ));
-            let label = t("chrome:watch.settings");
-            let options = menu_row(tk, "sh-watch-settings", Some(&I::SETTINGS), &label, None)
-                .on_press(|a: &mut App| crate::settings::open_section(a, "bitcoin"));
-            section = section.child(p.prepare(options, "sh-watch-settings", label, true, false));
-            section
-        });
-        let menu = col()
-            .w(tk.r(21.))
-            .label(label.clone())
-            .child(refresh_header(app, tk, &label))
-            .child(
-                col()
-                    .w_full()
-                    .padding(super::menu_pad(tk))
-                    .children(local)
-                    .child(book)
-                    .child(menu_sep(tk))
-                    .child(journals)
-                    .child(rescan)
-                    .children(live),
-            );
-        let (menu, keys) = p.finish_custom(menu);
-        super::mount_menu_at(
+        let enabled = !target.busy && !book_busy;
+        let mut item = menu_row(
             tk,
-            layer,
-            "sh-refresh-menu",
-            "sh-refresh-caret",
-            Placement::BottomEnd,
-            menu,
-            keys,
-            true,
-            4.0,
+            "sh-refresh-current",
+            Some(if target.node { &I::ZAP } else { &I::WALLET }),
+            &label,
+            None,
         );
-    }
-    trigger
+        if enabled {
+            item = item.on_press(move |a: &mut App| {
+                a.shell.popup = None;
+                target.run(a);
+            });
+        } else {
+            item = item.opacity(0.5);
+        }
+        p.prepare(item, "sh-refresh-current", label, enabled, false)
+    });
+    let mut action =
+        |key: &str, icon: &'static Icon, label: &str, keys: String, run: fn(&mut App)| {
+            let label = t(label);
+            let item = menu_row(tk, key, Some(icon), &label, Some(&keys));
+            let item = if book_busy {
+                item.opacity(0.5)
+            } else {
+                item.on_press(move |a: &mut App| {
+                    a.shell.popup = None;
+                    run(a);
+                })
+            };
+            p.prepare(item, key, label, !book_busy, false)
+        };
+    let book = action(
+        "sh-refresh-all",
+        &I::REFRESH_CW,
+        "chrome:shell.refreshMenu.book",
+        shortcut("R", false),
+        |a| a.refresh_book_from_title_bar(false),
+    );
+    let journals = action(
+        "sh-refresh-journals",
+        &I::CLIPBOARD_LIST,
+        "chrome:shell.refreshMenu.reprocessJournals",
+        shortcut("J", true),
+        App::process_journals,
+    );
+    let rescan = action(
+        "sh-refresh-rescan",
+        &I::ROTATE_CCW,
+        "chrome:shell.refreshMenu.rescanBook",
+        shortcut("R", true),
+        |a| a.refresh_book_from_title_bar(true),
+    );
+    let live = crate::wallets::watch::current(app).map(|(wallet, active, online)| {
+        let target = wallet.clone();
+        let title = t(if active {
+            "chrome:watch.stop"
+        } else {
+            "chrome:watch.start"
+        });
+        let hint = if active {
+            t("chrome:watch.duration")
+        } else {
+            tr(
+                "chrome:watch.privacy",
+                &[("backend", wallet["backend"].as_str().unwrap_or_default())],
+            )
+        };
+        let enabled = active || (online && !working);
+        let mut item = check_row(
+            tk,
+            "sh-wallet-live",
+            active,
+            false,
+            None,
+            &title,
+            Some(&hint),
+        );
+        if enabled {
+            item = item.on_press(move |a: &mut App| crate::wallets::watch::toggle(a, &target))
+        } else {
+            item = item.opacity(0.5)
+        }
+        let mut section = col().w_full().child(menu_sep(tk)).child(p.prepare(
+            item,
+            "sh-wallet-live",
+            title,
+            enabled,
+            false,
+        ));
+        let label = t("chrome:watch.settings");
+        let options = menu_row(tk, "sh-watch-settings", Some(&I::SETTINGS), &label, None)
+            .on_press(|a: &mut App| crate::settings::open_section(a, "bitcoin"));
+        section = section.child(p.prepare(options, "sh-watch-settings", label, true, false));
+        section
+    });
+    let menu = col()
+        .w(tk.r(21.))
+        .label(label.clone())
+        .child(refresh_header(app, tk, &label))
+        .child(
+            col()
+                .w_full()
+                .padding(super::menu_pad(tk))
+                .children(local)
+                .child(book)
+                .child(menu_sep(tk))
+                .child(journals)
+                .child(rescan)
+                .children(live),
+        );
+    let (menu, keys) = p.finish_custom(menu);
+    super::mount_menu_at(
+        tk,
+        layer,
+        "sh-refresh-menu",
+        "sh-more",
+        Placement::BottomEnd,
+        menu,
+        keys,
+        true,
+        4.0,
+    );
 }
 
 fn refresh_header(app: &App, tk: &Tk, title: &str) -> El {
@@ -428,102 +397,87 @@ fn refresh_header(app: &App, tk: &Tk, title: &str) -> El {
     super::popover_header(tk, title, detail, trailing)
 }
 
-fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let open = app.shell.popup == Some(Popup::Theme);
+fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, anchor: &'static str) {
     let task = crate::wallets::focused(app);
-    let glyph = if task {
-        &I::SUN_MOON
-    } else {
-        &I::SLIDERS_HORIZONTAL
-    };
-    let b = bar_button(tk, "sh-theme", glyph, &t("chrome:theme.label"), open)
-        .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::Theme));
-    if open {
-        let mut p = Popup_::menu("sh-theme", |s: &mut App| s.shell.popup = None)
-            .list_key("sh-theme-menu-surface");
-        let mut item = |mode: ThemeMode, key: &str, glyph: &'static Icon| {
-            let label = t(key);
-            let row = check_row(
-                tk,
-                format!("sh-theme-{mode:?}"),
-                app.prefs.theme == mode,
-                true,
-                Some(glyph),
-                &label,
-                None,
-            )
-            .on_press(move |s: &mut App| {
-                s.prefs.theme = mode;
-                s.shell.popup = None;
-            });
-            p.prepare(
-                row,
-                format!("sh-theme-{mode:?}"),
-                label,
-                true,
-                app.prefs.theme == mode,
-            )
-        };
-        let (i1, i2, i3) = (
-            item(ThemeMode::System, "chrome:theme.system", &I::SUN_MOON),
-            item(ThemeMode::Light, "chrome:theme.light", &I::SUN),
-            item(ThemeMode::Dark, "chrome:theme.dark", &I::MOON),
-        );
-        let mut rows = col()
-            .w_full()
-            .padding(super::menu_pad(tk))
-            .child(i1)
-            .child(i2)
-            .child(i3);
-        if !task {
-            let btc = app.prefs.currency == Currency::Btc;
-            let unit = if btc {
-                crate::format::book_currency(app)
-            } else {
-                "BTC".into()
-            };
-            let label = tr("chrome:currencyToggle.switchTo", &[("unit", &unit)]);
-            let currency = menu_row(tk, "sh-currency", Some(&I::ARROW_RIGHT_LEFT), &label, None)
-                .on_press(|a: &mut App| {
-                    a.prefs.currency = if a.prefs.currency == Currency::Btc {
-                        Currency::Fiat
-                    } else {
-                        Currency::Btc
-                    };
-                    a.shell.popup = None;
-                });
-            rows = rows.child(menu_sep(tk)).child(p.prepare(
-                currency,
-                "sh-currency",
-                label,
-                true,
-                false,
-            ));
-        }
-        let menu = col()
-            .w(tk.r(if task { 11. } else { 16. }))
-            .label(t("chrome:theme.label"))
-            .child(super::popover_header(
-                tk,
-                &t("chrome:theme.label"),
-                None,
-                None,
-            ))
-            .child(rows);
-        let (menu, keys) = p.finish_custom(menu);
-        super::mount_menu_at(
+    let mut p =
+        Popup_::menu(anchor, |s: &mut App| s.shell.popup = None).list_key("sh-theme-menu-surface");
+    let mut item = |mode: ThemeMode, key: &str, glyph: &'static Icon| {
+        let label = t(key);
+        let row = check_row(
             tk,
-            layer,
-            "sh-theme-menu",
-            "sh-theme",
-            Placement::BottomEnd,
-            menu,
-            keys,
+            format!("sh-theme-{mode:?}"),
+            app.prefs.theme == mode,
             true,
-            4.0,
-        );
+            Some(glyph),
+            &label,
+            None,
+        )
+        .on_press(move |s: &mut App| {
+            s.prefs.theme = mode;
+            s.shell.popup = None;
+        });
+        p.prepare(
+            row,
+            format!("sh-theme-{mode:?}"),
+            label,
+            true,
+            app.prefs.theme == mode,
+        )
+    };
+    let (i1, i2, i3) = (
+        item(ThemeMode::System, "chrome:theme.system", &I::SUN_MOON),
+        item(ThemeMode::Light, "chrome:theme.light", &I::SUN),
+        item(ThemeMode::Dark, "chrome:theme.dark", &I::MOON),
+    );
+    let mut rows = col()
+        .w_full()
+        .padding(super::menu_pad(tk))
+        .child(i1)
+        .child(i2)
+        .child(i3);
+    if !task {
+        let btc = app.prefs.currency == Currency::Btc;
+        let unit = if btc {
+            crate::format::book_currency(app)
+        } else {
+            "BTC".into()
+        };
+        let label = tr("chrome:currencyToggle.switchTo", &[("unit", &unit)]);
+        let currency = menu_row(tk, "sh-currency", Some(&I::ARROW_RIGHT_LEFT), &label, None)
+            .on_press(|a: &mut App| {
+                a.prefs.currency = if a.prefs.currency == Currency::Btc {
+                    Currency::Fiat
+                } else {
+                    Currency::Btc
+                };
+                a.shell.popup = None;
+            });
+        rows =
+            rows.child(menu_sep(tk))
+                .child(p.prepare(currency, "sh-currency", label, true, false));
     }
-    b
+    let menu = col()
+        .w(tk.r(if task { 11. } else { 16. }))
+        .label(t("chrome:theme.label"))
+        .child(super::popover_header(
+            tk,
+            &t("chrome:theme.label"),
+            None,
+            None,
+        ))
+        .child(rows);
+    let (menu, keys) = p.finish_custom(menu);
+    super::mount_menu_at(
+        tk,
+        layer,
+        "sh-theme-menu",
+        anchor,
+        Placement::BottomEnd,
+        menu,
+        keys,
+        true,
+        4.0,
+    );
 }
 
 pub(crate) fn privacy_label(p: Privacy) -> String {
@@ -737,9 +691,75 @@ pub(super) fn wallet_task(
         ))
         .children(app.prefs.alpha_visible.then(|| alpha_chip(app, tk, layer)))
         .child(el().grow(1.))
-        .child(theme_menu(app, tk, layer))
+        .child({
+            let theme = app.shell.popup == Some(Popup::Theme);
+            if theme {
+                theme_menu(app, tk, layer, "sh-theme");
+            }
+            bar_button(
+                tk,
+                "sh-theme",
+                &I::SUN_MOON,
+                &t("chrome:theme.label"),
+                theme,
+            )
+            .menu_trigger(theme, |a: &mut App| a.shell.toggle(Popup::Theme))
+        })
         .child(privacy_menu(app, tk, layer))
         .child(lock_button(tk))
+}
+
+fn tools(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let label = t("chrome:shell.tools");
+    let open = matches!(
+        app.shell.popup,
+        Some(Popup::Tools | Popup::RefreshMenu | Popup::Theme | Popup::Network)
+    );
+    match app.shell.popup {
+        Some(Popup::Tools) => {
+            let mut menu = Popup_::menu("sh-more", |a: &mut App| a.shell.popup = None);
+            let (glyph, status) = network::menu_entry(app);
+            for (key, icon, name, popup) in [
+                (
+                    "sh-refresh-caret",
+                    &I::REFRESH_CW,
+                    t("chrome:shell.refreshMenu.title"),
+                    Popup::RefreshMenu,
+                ),
+                (
+                    "sh-theme",
+                    &I::SLIDERS_HORIZONTAL,
+                    t("chrome:theme.label"),
+                    Popup::Theme,
+                ),
+                ("sh-network", glyph, status, Popup::Network),
+            ] {
+                let item = menu_row(tk, key, Some(icon), &name, None)
+                    .child(ic(&I::CHEVRON_RIGHT, tk.r(0.9), tk.muted_fg))
+                    .on_press(move |a: &mut App| a.shell.toggle(popup));
+                menu.item(item, key, name, true, false);
+            }
+            menu.mount(
+                tk,
+                layer,
+                col().w(tk.r(16.)).label(label.clone()),
+                |list| super::glass(tk, col().min_h(0.).padding(super::menu_pad(tk)).child(list)),
+                Placement::BottomEnd,
+                4.,
+            );
+        }
+        Some(Popup::RefreshMenu) => refresh_menu(app, tk, layer),
+        Some(Popup::Theme) => theme_menu(app, tk, layer, "sh-more"),
+        Some(Popup::Network | Popup::NetworkStatus) => network::mount(app, tk, layer),
+        _ => {}
+    }
+    bar_button(tk, "sh-more", &I::ELLIPSIS, &label, open).menu_trigger(open, move |a: &mut App| {
+        if open {
+            a.shell.popup = None;
+        } else {
+            a.shell.toggle(Popup::Tools);
+        }
+    })
 }
 
 /// `chrome`: what the window's own controls take of the bar (`Cx::chrome_insets`). On Windows
@@ -749,7 +769,6 @@ pub fn view(
     app: &App,
     tk: &Tk,
     chrome: rune::ChromeInsets,
-    folded: bool,
     narrow: bool,
     layer: &mut Vec<El>,
 ) -> El {
@@ -759,15 +778,11 @@ pub fn view(
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).
     let leading_pad = leading_pad(tk);
-    let tree = crate::wallets::tree::allowed(app);
-    let leading_w = if folded || tree {
-        leading_pad + tk.r(6.75)
-    } else {
-        tk.r(16.0)
-    };
     let leading = row()
         .key("sh-leading")
-        .w(leading_w)
+        .w(0.)
+        .grow(1.)
+        .min_w(leading_pad + tk.r(6.75))
         .pl(leading_pad)
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -799,62 +814,22 @@ pub fn view(
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
-    // The breadcrumbs and the right cluster both take their content's width and share any
-    // shortfall (a spacer takes the rest): a long book name or status is cut, not the buttons.
-    let crumbs = if tree {
-        row()
-            .key("sh-crumbs")
-            .shrink()
-            .center_y()
-            .child(books::crumb(app, tk, layer))
-    } else {
-        row()
-            .key("sh-crumbs")
-            .shrink()
-            .pl(tk.r(1.25))
-            .gap(tk.r(0.75))
-            .center_y()
-            // BreadcrumbBook: the crumb button and its `/` in a `gap-2` span. It may shrink (the
-            // book name truncates) rather than run under the right cluster.
-            .child(
-                row()
-                    .shrink()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(books::crumb(app, tk, layer))
-                    .child(
-                        text("/")
-                            .font(tk.tbase(400.0))
-                            .color(tk.sidebar_muted_fg.alpha(0.4))
-                            .a11y_hidden(),
-                    ),
-            )
-            .child(
-                // The page's own short name stays whole: the book name and the status beside the
-                // buttons give way first.
-                text(page_title(app.route.path()))
-                    .font(tk.tsm(500.0))
-                    .color(tk.sidebar_fg)
-                    .role("heading")
-                    .level(1),
-            )
-    };
-
-    // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
+    // Equal flexible sides keep the book still when a badge appears or the sidebar folds.
     let right = row()
         .key("sh-right")
-        .shrink()
+        .w(0.)
+        .grow(1.)
+        .justify_end()
         .gap(tk.r(0.125))
         .pl(tk.r(0.5))
         .pr(tk.r(0.5) + chrome.trailing)
         .center_y()
         .child(freshness(app, tk, narrow))
         .children(notifications::button(app, tk, layer))
-        .child(refresh_controls(app, tk, layer))
-        .child(theme_menu(app, tk, layer))
+        .children(network::indicator(app, tk))
         .child(privacy_menu(app, tk, layer))
-        .child(network::button(app, tk, layer))
         .child(lock_button(tk))
+        .child(tools(app, tk, layer))
         .children(panel_button(app, tk));
 
     row()
@@ -865,8 +840,7 @@ pub fn view(
         .fill(tk.chrome)
         .window_drag()
         .child(leading)
-        .child(crumbs)
-        .child(el().grow(1.0))
+        .child(books::crumb(app, tk, layer))
         .child(right)
         .child(el().size(0.0, 0.0))
 }

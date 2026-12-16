@@ -238,7 +238,6 @@ pub fn header_at(
         }
     }
     let key = g.key.clone();
-    let methods_key = key.clone();
     let mut heading = row()
         .key(format!("wallets-group-{}", g.key))
         .w_full()
@@ -325,28 +324,6 @@ pub fn header_at(
         .center_y()
         .fill(tk.muted.alpha(0.3))
         .child(heading.min_w(0.0).grow(1.0).center_y())
-        .child(
-            button(
-                tk,
-                format!("wallets-methods-{}", g.key),
-                Variant::Outline,
-                Size::Xs,
-                None,
-                &t("connections:groups.manage"),
-                true,
-            )
-            .label(tr(
-                "connections:storeMethods.title",
-                &[("store", &g.name())],
-            ))
-            .on_press(move |a: &mut App| {
-                super::store_methods::open(
-                    a,
-                    super::store_methods::Kind::Methods,
-                    methods_key.clone(),
-                )
-            }),
-        )
         .child(
             row()
                 .w(bal_w)

@@ -13,10 +13,17 @@ pub(in crate::wallets::detail) struct State {
     pub(in crate::wallets::detail) workspace: Value,
     pub(in crate::wallets::detail) tools: super::organize::Tools,
     items: Vec<Value>,
+    pub(in crate::wallets::detail) can_send: std::cell::OnceCell<bool>,
     expanded: bool,
     pub(in crate::wallets::detail) held: Value,
 }
 impl State {
+    /// Menu state is polled every frame. Invalidate on inventory, policy or queue changes.
+    pub(in crate::wallets::detail) fn can_send(&self, inv: &Value) -> bool {
+        *self
+            .can_send
+            .get_or_init(|| spendable(inv).any(|(op, _)| !self.blocked(op)))
+    }
     pub(in crate::wallets::detail) fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -272,6 +279,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
         return true;
     }
     if r.error.is_none() && r.data["wallet"] == d.wallet {
+        d.queue.can_send.take();
         match action {
             Action::Organize if r.data["workspace"]["revision"].is_i64() => {
                 d.queue.workspace = r.data["workspace"].clone();

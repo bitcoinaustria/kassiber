@@ -407,7 +407,7 @@ pub fn page(
     if let Some(checks) = checks {
         out = out.child(checks);
     }
-    if c.is_backend() || !crate::wallets::tree::visible(app, cx) {
+    if !crate::wallets::tree::allowed(app) {
         out = out.child(tabs(tk, sm, st.tab));
     }
     let content = match st.tab {
@@ -521,20 +521,26 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .children((!crate::wallets::tree::visible(app, cx)).then_some(back));
+        .children((!crate::wallets::tree::allowed(app)).then_some(back));
     if sm {
         left = left.child(node_badge(app, cx, tk, c));
     }
     left.child(
         col()
             .min_w(0.0)
-            .child(
-                text(c.label.clone())
-                    .font(title_font)
-                    .color(tk.fg)
-                    .truncate()
-                    .role("heading"),
-            )
+            .child(crate::wallets::tree::title(
+                app,
+                tk,
+                if node.is_some()
+                    && app.wallets.node.tab != Tab::Overview
+                    && crate::wallets::tree::allowed(app)
+                {
+                    format!("{} · {}", c.label, tab_label(app.wallets.node.tab))
+                } else {
+                    c.label.clone()
+                },
+                title_font,
+            ))
             .child(sub),
     )
 }

@@ -1,4 +1,4 @@
-//! Read-only comparison of native SegWit addresses during setup and receive.
+//! Read-only comparison of Bitcoin addresses during setup and receive.
 //! A match says only that the supplied text is identical to the expected address.
 use crate::{
     theme::Tk,
@@ -25,7 +25,15 @@ pub(super) fn compare(value: &str, address: &str) -> Comparison {
         return Comparison::Different;
     }
     let entry = value.replace(' ', "");
-    let uppercase = address.to_ascii_uppercase();
+    // Base58 is case-sensitive, including for legacy and nested SegWit.
+    let uppercase = if ["bc1", "tb1", "bcrt1"]
+        .iter()
+        .any(|hrp| address.starts_with(hrp))
+    {
+        address.to_ascii_uppercase()
+    } else {
+        address.to_owned()
+    };
     if entry == address || entry == uppercase {
         Comparison::Equal
     } else if address.starts_with(&entry) || uppercase.starts_with(&entry) {

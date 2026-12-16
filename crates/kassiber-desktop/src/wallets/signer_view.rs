@@ -72,20 +72,6 @@ pub(in crate::wallets) fn signer(tk: &Tk, fp: &str, name: &str, done: bool) -> E
         .child(avatar(tk, fp, name, done))
         .child(label)
 }
-pub(in crate::wallets) fn meter(tk: &Tk, done: usize, total: usize) -> El {
-    let mut meter = row().center_y().gap(tk.r(0.22));
-    for i in 0..total {
-        meter = meter.child(
-            rune::el()
-                .w(tk.r(if total > 6 { 0.45 } else { 1.45 }))
-                .h(tk.r(0.34))
-                .radius(tk.r(0.17))
-                .fill(if i < done { tk.good.solid } else { tk.border }),
-        );
-    }
-    meter
-}
-
 pub(in crate::wallets) fn tile(
     tk: &Tk,
     key: &str,

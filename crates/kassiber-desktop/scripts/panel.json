@@ -1,5 +1,5 @@
 {"events": [
-  {"t": 0.1, "type": "tap", "key": "sh-theme"},
+  {"t": 0.1, "type": "tap", "key": "sh-more"},
   {"t": 0.2, "type": "tap", "key": "sh-side-panel"},
   {"t": 0.5, "type": "tap", "key": "sh-privacy"},
   {"t": 0.7, "type": "tap", "key": "sh-privacy-HideAll"},

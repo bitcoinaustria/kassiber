@@ -133,7 +133,7 @@ fn signers(tk: &Tk, v: &Value) -> El {
         v["required"].as_u64().unwrap_or_default() as usize,
         rows.len(),
     );
-    let mut keys = col()
+    let keys = col()
         .w_full()
         .gap(tk.r(0.85))
         .child(workspace::heading(tk, &t("connections:pro.keys")))
@@ -152,11 +152,24 @@ fn signers(tk: &Tk, v: &Value) -> El {
                         .wrap(),
                 )
                 .child(
-                    text(if rows.len() > 1 { "P2WSH" } else { "P2WPKH" })
-                        .font(tk.txs(500.).mono())
-                        .color(tk.muted_fg),
+                    text(
+                        v["script_type"]
+                            .as_str()
+                            .unwrap_or(if rows.len() > 1 { "p2wsh" } else { "p2wpkh" })
+                            .to_ascii_uppercase(),
+                    )
+                    .font(tk.txs(500.).mono())
+                    .color(tk.muted_fg),
                 ),
         );
+    let mut list = col()
+        .key("pro-review-signers")
+        .w_full()
+        .gap(tk.r(0.85))
+        .max_h(tk.r(17.))
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
     for (i, key) in rows.iter().enumerate() {
         let name = key["name"]
             .as_str()
@@ -165,7 +178,7 @@ fn signers(tk: &Tk, v: &Value) -> El {
             .unwrap_or_else(|| tr("connections:pro.signer", &[("n", &(i + 1).to_string())]));
         let fp = key["fingerprint"].as_str().unwrap_or_default();
         let path = key["path"].as_str().unwrap_or_default();
-        keys = keys.child(workspace::divider(tk)).child(
+        list = list.child(workspace::divider(tk)).child(
             row()
                 .w_full()
                 .gap(tk.r(0.75))
@@ -212,7 +225,7 @@ fn signers(tk: &Tk, v: &Value) -> El {
                 ),
         );
     }
-    keys
+    keys.child(list)
 }
 
 fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
@@ -381,6 +394,16 @@ pub(super) fn panel(a: &App, tk: &Tk, layout: workspace::Layout, v: &Value) -> E
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn base58_comparison_preserves_case() {
+        let addr = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        assert_eq!(
+            compare(&addr.to_ascii_uppercase(), addr),
+            Comparison::Different
+        );
+        assert_eq!(compare("1Boa tSLR", addr), Comparison::Partial(8));
+        assert_eq!(compare(addr, addr), Comparison::Equal);
+    }
     #[test]
     fn both_branches_must_match_if_checked_even_after_collapsing() {
         let value = json!({"receive":"tb1qabcd01234","change":"tb1q56789012"});

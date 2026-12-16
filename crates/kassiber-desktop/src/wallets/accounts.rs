@@ -55,6 +55,8 @@ impl Account {
         match self.script.as_str() {
             "wpkh" => "P2WPKH".into(),
             "wsh" => format!("P2WSH {}/{}", self.required, self.total),
+            "sh" => format!("P2SH {}/{}", self.required, self.total),
+            "sh-wsh" => format!("P2SH-P2WSH {}/{}", self.required, self.total),
             "tr" => "P2TR".into(),
             "pkh" => "P2PKH".into(),
             "sh-wpkh" => "P2SH-P2WPKH".into(),
@@ -211,7 +213,6 @@ pub(super) fn manage(a: &mut App, anchor: &str) {
         return;
     }
     a.wallets.detail.menu = false;
-    a.wallets.detail.close_switcher();
     let ticket = a.send_ticket(
         pro::CONFIG,
         json!({"action":"group_options","wallet":anchor}),

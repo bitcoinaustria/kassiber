@@ -16,31 +16,16 @@ use crate::ui::popup::TriggerExt;
 use crate::ui::sensitive;
 use crate::wallets::conn::Conn;
 
-fn network_name(chain: Option<&str>, network: Option<&str>) -> String {
-    let chain = match chain {
-        Some("bitcoin") => "Bitcoin",
-        Some("liquid") => "Liquid",
-        other => other.unwrap_or_default(),
-    };
-    let network = match network {
-        Some("bitcoin" | "mainnet") if chain == "Bitcoin" => "Mainnet",
-        Some("mainnet" | "liquid" | "liquidv1") if chain == "Liquid" => "Mainnet",
-        Some("testnet") => "Testnet",
-        Some("testnet4") => "Testnet4",
-        Some("regtest") => "Regtest",
-        Some("signet") => "Signet",
-        other => other.unwrap_or_default(),
-    };
-    [chain, network]
-        .into_iter()
-        .filter(|v| !v.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn) -> El {
+pub fn header(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    c: &Conn,
+    width: f32,
+) -> El {
     let detail = super::wallet_detail(app, c);
-    let network = network_name(
+    let network = crate::wallets::common::network_name(
         detail.and_then(|w| s(w, "chain")).or(c.chain.as_deref()),
         detail
             .and_then(|w| s(w, "network"))
@@ -49,7 +34,9 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
     let kind = if super::signers::available(app, c)
         && let super::signers::Policy::Ready { total, .. } = app.wallets.detail.policy
     {
-        if app.wallets.detail.taproot {
+        if let Some(script) = app.wallets.detail.watch_script.as_deref() {
+            script
+        } else if app.wallets.detail.taproot {
             "P2TR"
         } else if total == 1 {
             "P2WPKH"
@@ -163,53 +150,39 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
     .role("link")
     .on_press(|a: &mut App| a.navigate("/connections"));
     let left = row()
+        .key("wd-identity")
         .min_w(0.0)
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .children(
-            (!super::overview::active(c) && !crate::wallets::tree::visible(app, cx))
-                .then_some(back),
-        )
+        .children((c.is_backend() || !crate::wallets::tree::allowed(app)).then_some(back))
         .child(crate::wallets::common::asset_badge(
             app, cx, tk, c, None, true,
         ))
         .child(
             col()
+                .items_start()
                 .shrink()
                 .child({
                     let title = crate::wallets::accounts::parent(app, &c.id).map_or_else(
                         || c.label.clone(),
                         |(g, _)| format!("{}  /  {}", g.label, c.label),
                     );
-                    let name = revealed(title, Cut::Middle)
-                        .font(tk.tlg(600.0).lh(tk.r(1.4)))
-                        .color(tk.fg)
-                        .role("heading")
-                        .shrink();
-                    if super::overview::active(c) && !crate::wallets::tree::visible(app, cx) {
-                        row()
-                            .key("wd-switch")
-                            .role("button")
-                            .focusable(true)
-                            .label(format!(
-                                "{} · {}",
-                                t("connections:workspace.switch"),
-                                c.label
-                            ))
-                            .expanded(app.wallets.detail.switching.is_some())
-                            .center_y()
-                            .gap(tk.r(0.55))
-                            .hover(tk.accent)
-                            .radius(tk.r(0.3))
-                            .child(name)
-                            .child(crate::ui::ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
-                            .on_press(|a: &mut App, tx: &mut rune::Tx| {
-                                a.wallets.detail.switching = Some(rune::TextEdit::default());
-                                tx.focus("wd-filter-field".to_owned(), false);
-                            })
+                    let font = tk.tlg(600.).lh(tk.r(1.4));
+                    if c.is_backend() {
+                        revealed(title, Cut::Middle)
+                            .font(font)
+                            .color(tk.fg)
+                            .role("heading")
+                            .level(1)
+                            .shrink()
                     } else {
-                        name
+                        let name = super::overview::title(app, c, title);
+                        if crate::wallets::tree::allowed(app) {
+                            crate::wallets::tree::title(app, tk, name, font)
+                        } else {
+                            super::overview::view_picker(app, tk, c, layer, &name, font)
+                        }
                     }
                 })
                 .child(meta.mt(tk.r(0.25))),
@@ -229,22 +202,27 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
     if app.wallets.detail.menu {
         super::dialogs::menu(app, tk, layer, c);
     }
-    let actions = row().gap(tk.r(0.5)).flex_wrap().center_y();
-    let actions = if super::overview::active(c)
-        && (app.wallets.detail.tab != super::Tab::Overview || super::signers::inline(app))
-    {
-        actions.child(balance(app, tk, c, true).0.mr(tk.r(0.6)))
-    } else {
-        actions
-    };
-    row()
+    let show_balance = super::overview::active(c)
+        && (app.wallets.detail.tab != super::Tab::Overview || super::signers::inline(app));
+    // Keep room for the name and view selector when the assistant narrows the wallet pane.
+    let narrow = width < tk.r(36.);
+    let heading = row()
+        .key("wd-heading")
         .w_full()
         .gap(tk.r(0.75))
         .center_y()
-        .justify_between()
-        .flex_wrap()
         .child(left)
-        .child(actions.child(more))
+        .children((show_balance && !narrow).then(|| {
+            balance(app, tk, c, BalanceLayout::Right)
+                .0
+                .key("wd-header-balance")
+        }))
+        .child(more);
+    col()
+        .key("wd-header")
+        .w_full()
+        .child(heading)
+        .children((show_balance && narrow).then(|| balance(app, tk, c, BalanceLayout::Inline).0))
 }
 
 /// The UTXO fact (`utxoMetric`): value and detail.
@@ -382,7 +360,14 @@ pub(super) fn asset_amount(c: &Conn) -> String {
     }
 }
 
-pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, compact: bool) -> (El, f32) {
+pub(super) enum BalanceLayout {
+    Hero,
+    Right,
+    Inline,
+}
+
+pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
+    let compact = !matches!(layout, BalanceLayout::Hero);
     let hide = app.prefs.hide_sensitive();
     let (cur, rate) = super::fiat(app);
     let missing = super::rate_missing(app);
@@ -417,14 +402,14 @@ pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, compact: bool) -> (El, f32) 
     let amount_w = rune::text::measure(&big, &[], big_style, None)
         .0
         .max(rune::text::measure(&small, &[], small_style, None).0);
-    let balance = if compact {
-        col().items_end()
-    } else {
-        col().child(
+    let balance = match layout {
+        BalanceLayout::Right => col().items_end(),
+        BalanceLayout::Inline => row().gap(tk.r(0.6)).center_y().flex_wrap(),
+        BalanceLayout::Hero => col().child(
             text(t("connections:detail.metric.balance"))
                 .font(tk.txs(500.0))
                 .color(tk.muted_fg),
-        )
+        ),
     }
     .min_w(0.)
     .shrink()
@@ -464,7 +449,7 @@ pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, compact: bool) -> (El, f32) 
     (balance, amount_w)
 }
 pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
-    let (balance, amount_w) = balance(app, tk, c, false);
+    let (balance, amount_w) = balance(app, tk, c, BalanceLayout::Hero);
     let (uv, ud) = utxo_metric(app);
     let tx_count = c.transaction_count.unwrap_or_else(|| {
         app.wallets

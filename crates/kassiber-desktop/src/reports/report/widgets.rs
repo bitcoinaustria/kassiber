@@ -138,8 +138,8 @@ pub fn select_menu(
         }
         p.item(item, format!("{anchor}-opt-{v}"), label, !disabled, checked);
     }
-    // Item-aligned: the selected option's row centred on the trigger (h-8).
-    let gap = match selected {
+    // The report heading stays visible above its year choices. Ordinary fields align to the selected item.
+    let gap = match selected.filter(|_| anchor != "rep-year") {
         Some(i) => -(tk.r(2.0) / 2.0 + item_h / 2.0 + pad + 1.0 + i as f32 * item_h),
         None => 4.0,
     };

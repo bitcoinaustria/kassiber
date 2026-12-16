@@ -48,6 +48,8 @@ pub mod list;
 pub mod node;
 mod pro;
 pub mod reimport;
+#[path = "../../../wallets/src/draft/script.rs"]
+mod script;
 mod signer_view;
 pub(crate) use signer_view::bitcoin_identity;
 pub(crate) use signer_view::{
@@ -80,6 +82,8 @@ pub struct Ui {
     pub list: list::State,
     pub imports: imports::State,
     pub detail: detail::State,
+    /// Once per unlocked book, even when switching between wallet pages.
+    descriptor_notice_shown: bool,
     pub node: node::State,
     pub add: add::State,
     pub assets: assets::State,
@@ -169,7 +173,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Replace the page itself. There is no interactive wallet, add dialog or
     // transaction behind the setup and payment screens.
     if pro::visible(app) {
-        return pro::page(app, tk, workspace::Layout::new(app, cx, tk));
+        return pro::page(app, cx, tk, layer);
     }
     #[cfg(feature = "pro")]
     if let Some(page) = detail::payment_page(app, cx, tk, layer) {
@@ -263,7 +267,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= accounts::poll(app);
     changed |= list::poll(app, tx);
-    changed |= tree::poll(app, tx);
+    tree::poll(app);
     changed |= imports::poll(app, tx);
     changed |= detail::poll(app, tx);
     changed |= node::poll(app, tx);
@@ -366,8 +370,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if focused(app) && (app.shell.popup.is_some() || app.shell.settings_open) {
         return false;
     }
-    if matches!(ev.key, rune::Key::Escape) && tree::dismiss_search(app) {
-        return true;
+    if app.shell.popup == Some(crate::shell::Popup::Wallets) {
+        return false;
     }
     if focused(app) {
         return matches!(ev.key, rune::Key::Escape) && task_back(app);

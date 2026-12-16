@@ -52,7 +52,9 @@ Use the Signet demo above to create a transaction.
 
 Both commands start with a fresh private directory under `/tmp` and isolated
 preferences, including a fresh watch-only default. They set `KASSIBER_NO_EGRESS=1` for the running app and daemon.
-Each run prints its directory in the terminal. The directory can be removed
+Both demos build the desktop in release mode so you can evaluate scrolling,
+hover and animations. The first optimized build takes longer. Each run prints
+the demo directory and desktop executable path in the terminal. The directory can be removed
 after closing the app. Use `--lang en` for English.
 
 ### Use an existing test book
@@ -75,29 +77,37 @@ start a camera or sync. In wide windows, pick a category on the left, search the
 source list in the middle and choose the import method on the right.
 In narrow windows the category menu sits next to search.
 
-1. Open a book bound to a Bitcoin network. Select **Wallets & sources → Add wallet**.
-   In **Add connection**, select a hardware wallet under **Wallets**, then
-   choose USB or a QR code or file where supported. **Continue** carries
-   the selection to the first signer. Reading a device or scanning a code
-   requires a separate action. To assemble multisig from individual keys,
-   choose **Wallet export → Set up multisig**. These options are hidden
-   while amounts are masked and when importing history.
-   For an existing descriptor or plaintext BSMS configuration, choose
-   **Wallet export → Import wallet**. The Ledger entry also offers Ledger
-   Live CSV import. **Address list** watches individual addresses.
-   For external signers, name the wallet and choose single signature
-   (native SegWit P2WPKH, BIP84) or multisig
-   (P2WSH sortedmulti, BIP48 script type 2). The multisig preset is 2 of 3.
-   Choose a threshold from 1 through the signer count, with 2 to 15 signers.
-2. The setup page fills the window below the title bar. Select **Add signers**.
-   Each slot accepts one public account and
-   an optional local name, such as “Finance” or “Backup”. If you picked
+1. In a book bound to a Bitcoin network, open **Wallets & sources → + Add**.
+   The **Add connection** dialog starts on **Wallet export**.
+   Choose **Import wallet** for an existing descriptor or plaintext BSMS
+   configuration. Choose **Set up wallet** for individual public keys.
+   Or select a hardware wallet in the catalog to start with a specific USB device or
+   offline method. Reading a device or scanning a code requires a separate
+   action. The Ledger entry also offers Ledger Live CSV import.
+   **Address list** watches individual addresses.
+2. Choose **Single signature** or **Multisig**, then **Script type**.
+   Native SegWit is the default in both cases. Single signature also
+   supports Taproot, nested SegWit and legacy. Multisig uses sorted keys
+   and also supports nested SegWit and legacy. Legacy and nested SegWit
+   wallets are watch-only even when Pro is enabled.
+   The multisig preset is 2 of 3. Choose a threshold from 1 through the
+   signer count, with 2 to 15 signers.
+   Pick a signer in the list to edit its public key. With more than five
+   signers, search by number, name or fingerprint. The key count shows
+   how many keys you have entered. Review checks them all. Each signer accepts one
+   public account and an optional local name, such as “Finance” or “Backup”. If you picked
    USB in the catalog, the first slot opens with that device selected.
    For another slot, choose **Connected hardware wallet** to use USB.
    Check the device's account path. The default is account 0
    with coin type 0 on mainnet and 1 on test networks. Set **Account index**
-   to read another account. The displayed path updates to
-   `m/84'/coin'/account'` or `m/48'/coin'/account'/2'`. Each account is a
+   to read another account. The standard path for a single key is
+   `m/purpose'/coin'/account'` with purpose 84 (P2WPKH), 86 (P2TR),
+   49 (P2SH-P2WPKH) or 44 (P2PKH). For multisig, native P2WSH uses
+   `m/48'/coin'/account'/2'` and P2SH-P2WSH ends in `/1'` instead.
+   Legacy P2SH uses `m/45'` with no index. Use the pencil beside the
+   account path (**Advanced · Edit path**) for a custom hardened origin,
+   then check it with the signer. Reset restores the standard path.
+   A device may decline an unsupported path. Each account is a
    separate wallet record. A public account key cannot derive a hardened
    sibling account. Kassiber does not scan or merge sibling accounts.
    Connect one unlocked
@@ -105,8 +115,8 @@ In narrow windows the category menu sits next to search.
    codes if prompted. Never enter private keys, PINs, seed words or wallet
    passphrases in Kassiber.
 3. Alternatively, choose **Air-gapped hardware wallet** to scan a QR or open a file, or
-   **Paste an extended public key** to enter a public account key (xpub/tpub and matching
-   zpub/vpub or Zpub/Vpub), its master fingerprint and path. An origin such
+   **Paste public key** to enter a public account key (xpub/tpub and matching
+   zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit), its master fingerprint and path. An origin such
    as `[12345678/84'/1'/0']` may precede the key. Supported public JSON
    forms include Coldcard generic and multisig exports and records with
    `masterFingerprint`, `derivation` and `xpub`. Account text is limited to 32 KiB.
@@ -116,12 +126,12 @@ In narrow windows the category menu sits next to search.
    during review. A failed signature blocks creation. For a complete
    coordinator file use **Import wallet → Open wallet file or BSMS**.
    Encrypted BSMS files and BIP322 signatures are unsupported.
-4. In multisig, enter a name and import a public key. **Next signer**
+4. In multisig, import one public key per signer. **Next signer**
    advances to the next empty slot. Select any signer in the list to edit
-   that slot. Changing
-   wallet type clears the keys and reducing the count removes trailing
+   that slot. Changing the policy or script type clears the keys.
+   Reducing the count removes trailing
    slots. Choose **Review wallet** to check all
-   the keys together. Check the threshold, every fingerprint and
+   the keys together. Name the wallet here. Check the threshold, every fingerprint and
    derivation, and compare the first receive and change addresses independently
    on trusted devices. **Compare address** accepts either address as
    shown on the corresponding device. A partial entry or a mismatch blocks
@@ -141,8 +151,8 @@ In narrow windows the category menu sits next to search.
 
 For devices such as Passport or COLDCARD, use the public account export
 appropriate to the chosen script. In a BC-UR `crypto-account` containing
-several script types, Kassiber requires one matching native SegWit account
-(BIP84 or BIP48 P2WSH cosigner). A public `crypto-hdkey` needs the origin,
+several script types, Kassiber requires exactly one account matching the
+selected script and standard derivation. A public `crypto-hdkey` needs the origin,
 chain code and parent fingerprint. Verify each origin independently. QR
 support depends on the device's encoding and firmware.
 
@@ -218,14 +228,14 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- In the sidebar, the arrow expands or collapses the account list.
+- In the wallet menu, the arrow expands or collapses the account list.
   Select a group name to see its shared transaction history and each
   account's share of a known positive total. **All wallets** covers the entire
   book. Scrolling loads older entries while the group and its journal version
   match. Choose **Manage accounts** to change membership, rename the wallet
   or dissolve the group. Dissolving keeps every underlying account and its history.
 - Choose **Add account** to read another public account. When the selected
-  account has a standard, unambiguous BIP84 or BIP48 origin, Kassiber
+  account has an unambiguous standard path with an account index, Kassiber
   suggests the next index for that script type in the group. Review the
   path with each signer. An empty shared index allows individual origins.
   Read or import each account key again. A new account, signer names and
@@ -238,25 +248,25 @@ receive, spend or inspect its signatures.
 
 ## Wallet details
 
-In both modes, **Wallets & sources** sits beside the main navigation icons.
+Select a wallet name to choose a view or switch wallets in one menu.
+The current wallet's views come first. Type to filter the results and
+press Enter to open the first matching view or wallet. The main sidebar
+and docked assistant keep their widths. Privacy modes hide the list of
+wallets and keep the current wallet's views available.
 Expand a BTCPay store or an account group to choose a wallet. A wallet that
-receives payments from several stores appears under each one. The selected
-entry opens its own navigation and all entries share the same history.
+receives payments from several stores appears under each one. All entries for that wallet share the same history.
 The count beside a store or an account group shows how many wallets or
 accounts it contains. Hover over a wallet to see its type and read-only
 status. Invoice-only methods stay in **All wallets**. Search by name, type
 or network, or choose **All wallets** for the full list, including backends.
 
-Open the circular arrows in the title bar to choose **Just this wallet**
+Open **More actions → Refresh** in the title bar to choose **Just this wallet**
 or **Entire book**. The latter refreshes the active book, including its
 configured exchange APIs, as does Cmd/Ctrl+R. A Lightning node with an
 existing snapshot offers **Just this node**. Opening the menu starts no
 requests. For optional Electrum updates, see
 [wallet icons and automatic updates](desktop.md#wallet-icons-and-automatic-updates).
 
-On narrow windows the sidebar folds to icons. Use the sidebar toggle to
-open the tree. The privacy modes hide the tree. On a compact on-chain
-wallet page the wallet name opens the wallet switcher.
 Select the balance to switch units. The overview shows the booked balance,
 its history from the first available observation and up to four recent
 transactions. A single balance appears as a point. Short histories use
@@ -347,17 +357,32 @@ can use the manual comparison. No verification status persists.
 ## Explore wallet addresses
 
 Open **Addresses** on a synced, supported Bitcoin descriptor wallet.
-Switch between **Receive · 0** and **Change · 1**, scroll through 50 rows
-at a time or jump to an unhardened index (0 through 2,147,483,647).
+Scroll **Receive** and **Change** independently, 50 rows at a time.
+Type an unhardened index (0 through 2,147,483,647) into the shared search.
+Typing `42` or `#42` starts both lists there after a short pause.
+Clearing the search returns to index 0.
 The table uses the last local BDK observation. It distinguishes spent
 outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
 
-In either mode, **Export CSV** saves the range loaded when the
-file picker opened to a new unencrypted file,
-with network, branch, index, address, observed and unspent output counts
-and balance in sats. Keep it private. In Pro, open a row to compare the address,
+In either mode, **Export CSV** offers 250 addresses starting at the search
+index, capped at the last unhardened index. Choose receive or change and set inclusive
+endpoints for 1 to 1,000 addresses. The new unencrypted file
+contains network, branch, index, address, observed and unspent output counts
+and balance in sats from one local snapshot. The save notification shows
+the path and offers to open the CSV or reveal it in the file manager.
+
+In Pro, **Sign CSV** uses the first P2WPKH address in the selected range.
+The message binds the network, branch, inclusive indices and SHA-256 digest
+of the exact CSV bytes including CRLF line endings. Sign externally as
+described below. Only after local verification can you save the CSV with
+its detached Bitcoin signed message in `<filename>.sig`. To verify, compare
+the file digest, check the range and verify the message against the expected
+first address. This proves control of that key alone. It does not certify
+other addresses, current balances or account ownership.
+
+In Pro, open a row to compare the address,
 copy it or see its QR and derivation. The same dialog opens on that specific
 address, which may be used or internal. Only **Receive** offers **Next address**.
 **Select coins** opens a payment
@@ -382,7 +407,7 @@ output, [select it on its own](#speed-up-an-unconfirmed-transaction).
 The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
-The wallet sidebar stays available while editing. Leaving the editor
+The wallet name opens the same menu while editing. Leaving the editor
 discards unsaved edits. Review and signing use the focused view.
 On wide windows the editor scrolls independently of the preview on the
 right. The preview shows the recipient total, fee, total debit and review

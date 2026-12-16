@@ -26,7 +26,7 @@ fn close_menu(a: &mut App) {
     a.wallets.detail.menu = false;
 }
 
-fn menu_item(
+pub(super) fn menu_item(
     tk: &Tk,
     key: &str,
     glyph: &'static Icon,
@@ -112,11 +112,11 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             false,
         );
     }
-    if has_descriptor {
-        let l = t("connections:detail.reveal.menuItem");
+    if has_descriptor && !app.prefs.hide_sensitive() {
+        let l = super::descriptor::copy_label(app, c);
         p.item(
             menu_item(tk, "wd-menu-reveal", &I::COPY, &l, false, true)
-                .on_press(actions::open_reveal),
+                .on_press(super::descriptor::copy),
             "wd-menu-reveal",
             l,
             true,
@@ -236,6 +236,7 @@ pub fn menu(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
 
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     super::super::marks::mount(app, tk, layer, c);
+    super::descriptor::dialog(app, tk, layer, c);
     if app.wallets.detail.edit.is_some() {
         edit(app, tk, layer, c);
     }

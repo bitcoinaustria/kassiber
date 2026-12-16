@@ -1228,7 +1228,9 @@ OpenTelemetry collector only when `RUNE_PERF=1` or
   the hint honor; other history tools may still record it. With **Clear
   clipboard after copy** (on by default) a copy is cleared after 30 seconds,
   but only if the clipboard still holds it (compared by change count, so a
-  later copy by the user is never cleared). A copy still held is also cleared
+  later copy by the user is never cleared). The dedicated public output
+  descriptor copy always uses a 60-second timeout, even with clearing off.
+  A copy still held is also cleared
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
   copy is held for 24 hours and then cleared if unchanged. Limitation: text
@@ -1846,8 +1848,12 @@ requests through the shared book service. See the
 ## Public Bitcoin wallet setup
 
 Both desktop modes can import public account keys and descriptors.
-Browsing the catalog, selecting a model or editing the account index starts
-no device scan. An explicit USB read sends the requested account path to
+Bitcoin wallet import reads an explicitly opened or dropped file locally.
+The desktop asks for the address type of a bare xpub or tpub before local
+preview. Import does not probe a server for the address type. Server
+selection is optional and scanning after import is off by default.
+Browsing the catalog or changing the device, script type, account index
+or derivation path starts no device scan. An explicit USB read sends the requested account path to
 the selected device family. QR scanning starts only on request. Wallet
 configuration exchange works locally without a hosted service. Files,
 clipboard history and QR codes can expose every cosigner key, the signing
@@ -1856,6 +1862,13 @@ export can also disclose labels. For multisig, a signed BSMS key file can
 include a signer name, account key and origin. The public BSMS coordinator
 file includes all cosigner public keys and the first receive address. It
 can be saved before wallet creation. Never load a private wallet backup.
+
+In an unlocked book, viewing, copying or saving a public Bitcoin output
+descriptor needs no second passphrase. The daemon rebuilds the descriptor
+from public keys and checks its branches. A recipient can follow the
+wallet's funds. The first copy after unlocking includes a privacy reminder.
+Hiding amounts or locking dismisses the view and cancels pending copies.
+The separate flow for raw wallet material still requires local confirmation.
 
 ## Experimental Pro wallet
 
@@ -1881,9 +1894,13 @@ the wallet policy. Multisig display can share other signers' public keys
 and prompt for registration. Manual address comparison stays in the dialog.
 Closing it discards the entered text. No address verification is logged.
 
-The address explorer shows local BDK observations in two independently scrollable
-lists, receive above change. Each CSV export links the addresses and balances
-loaded in its list in an unencrypted file. A message
+The address explorer shows local BDK observations in independently scrollable
+receive and change lists. Exporting a CSV links
+all addresses and balances in the selected range in an unencrypted file,
+including addresses outside the current view. Signing an export in Pro
+shares the file digest, branch, range and network with the selected signer.
+The detached signature identifies the first address of that range. The
+desktop offers open and reveal actions only after saving. A message
 proof links an address to the exact text and may authenticate you to a
 third party. Reject unfamiliar challenges. Choosing a device for message
 signing sends it the message and derivation path after checking its public

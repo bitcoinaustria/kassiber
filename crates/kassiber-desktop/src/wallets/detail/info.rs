@@ -167,53 +167,13 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             None,
         ));
     }
-    if wd
-        .and_then(|w| w.get("descriptor"))
-        .and_then(Value::as_bool)
-        == Some(true)
+    if !app.prefs.hide_sensitive()
+        && wd
+            .and_then(|w| w.get("descriptor"))
+            .and_then(Value::as_bool)
+            == Some(true)
     {
-        let status = t(
-            if wd
-                .and_then(|w| w.get("change_descriptor"))
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                "connections:detail.reveal.descriptorWithChange"
-            } else {
-                "connections:detail.reveal.descriptorOnly"
-            },
-        );
-        let copy = crate::ui::button::icon_button(
-            tk,
-            "wd-reveal-inline",
-            Variant::Outline,
-            tk.r(1.75),
-            &I::COPY,
-            tk.r(0.75),
-            t("connections:detail.reveal.menuItem"),
-        )
-        .on_press(super::actions::open_reveal);
-        rows.push(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(tk.r(0.75))
-                .center_y()
-                .child(
-                    text(t("connections:detail.connectionDetails.descriptorMaterial"))
-                        .font(tk.txs(500.0))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    row().grow(1.0).shrink().justify_end().child(
-                        text(status)
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .truncate(),
-                    ),
-                )
-                .child(copy),
-        );
+        rows.push(super::descriptor::controls(app, tk, c));
     }
     if let Some(g) = c.gap {
         rows.push(ui::detail_row(

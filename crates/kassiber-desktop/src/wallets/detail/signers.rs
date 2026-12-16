@@ -85,9 +85,11 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
         {
             d.reminder_policy = r.data["policy_id"].as_str().and_then(txid);
             d.queue.set_saved(&r.data["queued"]);
+            d.queue.can_send.take();
             d.queue.workspace = r.data["workspace"].clone();
             d.queue.held = r.data["held"].clone();
         }
+        d.watch_script = r.data["watch_script"].as_str().map(str::to_owned);
         d.taproot = r.data["taproot"] == true;
         d.policy = Policy::Ready {
             required: required as usize,
@@ -183,6 +185,22 @@ pub(super) fn poll(a: &mut App, _tx: &mut rune::Tx) -> bool {
 pub(super) fn inline(a: &App) -> bool {
     visible(a) && a.wallets.detail.signers.as_ref().is_some_and(|h| h.inline)
 }
+pub(super) fn editing(a: &App) -> bool {
+    let Some(h) = &a.wallets.detail.signers else {
+        return false;
+    };
+    #[cfg(feature = "pro")]
+    if h.health.is_some() {
+        return true;
+    }
+    !h.inline
+        || h.pending.is_some()
+        || h.editing.is_some()
+        || h.export
+        || h.save.is_some()
+        || h.checking
+}
+
 pub(super) fn manage(a: &mut App) {
     super::addresses::clear(a);
     a.wallets.detail.selected.clear();
@@ -685,6 +703,9 @@ fn check_payment(tk: &Tk) -> El {
 }
 
 fn workspace(a: &App, tk: &Tk, h: &History, width: f32, roster: El) -> El {
+    if a.wallets.detail.watch_script.is_some() {
+        return roster;
+    }
     let actions = pagination(tk, h);
     let history = ui::card(tk)
         .key("wd-signer-history")
@@ -870,7 +891,10 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                     .child(ic(&I::PENCIL, tk.r(0.95), tk.muted_fg))
                     .on_press(move |a: &mut App| edit(a, &id));
                 #[cfg(feature = "pro")]
-                let entry = if a.prefs.experimental_pro && h.inline {
+                let entry = if a.prefs.experimental_pro
+                    && h.inline
+                    && a.wallets.detail.watch_script.is_none()
+                {
                     row()
                         .w_full()
                         .center_y()
@@ -965,7 +989,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
             }
         }
         if !h.managing && (!h.checking || h.verified || h.transaction.is_some()) {
-            if !h.verified && !h.checking {
+            if !h.verified && !h.checking && a.wallets.detail.watch_script.is_none() {
                 actions.push(check_payment(tk));
             }
             items.extend(records(a, tk, h));

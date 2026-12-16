@@ -184,7 +184,7 @@ pub(in crate::wallets) const SCENES: &[Scene] = &[
     }),
     ("wallets-accounts-switch", |a| {
         seed(a, true);
-        a.wallets.detail.show_switcher();
+        super::super::tree::toggle(a);
     }),
     ("wallets-accounts-edit", edit),
     ("wallets-accounts-add", |a| {

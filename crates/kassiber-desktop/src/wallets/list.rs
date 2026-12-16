@@ -437,15 +437,12 @@ fn total_btc(app: &App, conns: &[Conn]) -> f64 {
         .unwrap_or_else(|| conns.iter().map(|c| c.balance).sum())
 }
 
-fn wallet_matches(c: &Conn, query: &str) -> bool {
-    [
-        &c.label,
-        &c.kind,
-        &c.type_label(),
-        &super::conn::category_display(c.category_label()),
-    ]
-    .iter()
-    .any(|v| v.to_lowercase().contains(query))
+fn wallet_matches(app: &App, c: &Conn, query: &str) -> bool {
+    let group = super::accounts::parent(app, &c.id).map_or("", |(g, _)| g.label.as_str());
+    super::tree::matches(c, group, query)
+        || super::conn::category_display(c.category_label())
+            .to_lowercase()
+            .contains(query)
 }
 
 fn group_matches(app: &App, g: &groups::Group, query: &str) -> bool {
@@ -723,14 +720,14 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
             let c = &conns[idx];
             let store = linked.get(c.id.as_str());
             (st.server.is_empty() || store.is_some())
-                && (!searching || store == Some(&true) || wallet_matches(c, &query))
+                && (!searching || store == Some(&true) || wallet_matches(app, c, &query))
         });
     }
 
     let direct: BTreeSet<&str> = if searching {
         shown_indices
             .iter()
-            .filter(|&&idx| wallet_matches(&conns[idx], &query))
+            .filter(|&&idx| wallet_matches(app, &conns[idx], &query))
             .map(|&idx| conns[idx].id.as_str())
             .collect()
     } else {
@@ -1027,42 +1024,49 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
     r
 }
 
-/// `WalletsDashboardHeader`: the sync line, then a right-aligned `Add wallet` (`size="sm" h-8 gap-2 min-w-[112px]`).
 fn header(app: &App, tk: &Tk) -> El {
-    let label = t("connections:dashboard.addWallet");
-    let actions = row().center_y().gap(tk.r(0.5));
-
+    use crate::ui::button::{Size, Variant, button};
     row()
         .w_full()
         .justify_between()
         .center_y()
-        .gap(tk.r(1.0))
-        .child(sync_line(app, tk))
+        .flex_wrap()
+        .gap(tk.r(0.75))
         .child(
-            actions.child(
-                crate::ui::button::button(
-                    tk,
-                    "wallets-add",
-                    crate::ui::button::Variant::Default,
-                    crate::ui::button::Size::Sm,
-                    Some(&I::PLUS),
-                    &label,
-                    true,
+            col()
+                .items_start()
+                .gap(tk.r(0.18))
+                .child(
+                    text(t("connections:workspace.all"))
+                        .font(tk.tlg(600.))
+                        .color(tk.fg)
+                        .role("heading")
+                        .level(1),
                 )
-                .min_w(112.0)
-                .on_press(|a: &mut App| super::add::open(a, None)),
-            ),
+                .child(sync_line(app, tk)),
+        )
+        .child(
+            button(
+                tk,
+                "wallets-add",
+                Variant::Default,
+                Size::Sm,
+                Some(&I::PLUS),
+                &t("common:actions.add"),
+                true,
+            )
+            .on_press(|a: &mut App| super::add::open(a, None)),
         )
 }
 
-/// `CurrencyToggleText`: the amount names the control, the switch it makes is its tooltip.
+/// Both amounts switch the same preference, so each balance is one tab stop.
 fn currency_toggle(
     app: &App,
     tk: &Tk,
-    key: &str,
-    s: String,
-    style: rune::TextStyle,
-    color: Color,
+    key: String,
+    top: String,
+    bottom: String,
+    weight: f32,
 ) -> El {
     let hint = t(if app.prefs.currency == Currency::Btc {
         "chrome:currencyToggleText.showFiat"
@@ -1070,14 +1074,15 @@ fn currency_toggle(
         "chrome:currencyToggleText.showBitcoin"
     });
     let hidden = app.prefs.hide_sensitive();
-    row()
-        .key(key.to_owned())
+    col()
+        .key(key)
+        .items_end()
         .radius(tk.r(0.125))
         .role("button")
         .label(if hidden {
             crate::ui::hidden_amount()
         } else {
-            s.clone()
+            format!("{top} · {bottom}")
         })
         .help(hint)
         .focusable(true)
@@ -1088,7 +1093,18 @@ fn currency_toggle(
                 Currency::Btc
             };
         })
-        .child(sensitive(s, style, color, hidden))
+        .child(sensitive(
+            top,
+            tk.tsm(weight).features("'tnum' 1"),
+            tk.fg,
+            hidden,
+        ))
+        .child(sensitive(
+            bottom,
+            tk.txs(400.).features("'tnum' 1"),
+            tk.muted_fg,
+            hidden,
+        ))
 }
 
 /// Balance and trend first, with current coverage and review links alongside.
@@ -1478,6 +1494,25 @@ fn close_popup(a: &mut App) {
     a.wallets.list.popup = None;
 }
 
+/// Enter follows the same row as a click, respecting filters, sort order and folded groups.
+fn open_first_result(app: &mut App, tx: &mut Tx) {
+    if app.wallets.list.query.text.trim().is_empty() {
+        return;
+    }
+    let list = prepare_list(app);
+    for row in &list.display_rows {
+        if let DisplayRow::Wallet {
+            conn_idx, member, ..
+        } = row
+        {
+            let parent = member.map(|(i, _)| list.all_groups[i].key.as_str());
+            super::tree::open(app, &list.conns[*conn_idx].id, parent);
+            tx.scroll_to_instant("app-main", 0., 0.);
+            return;
+        }
+    }
+}
+
 /// `WalletsFilters`: the heading, its count, the Filters menu and the active chips.
 fn filters(
     app: &App,
@@ -1526,7 +1561,6 @@ fn filters(
             Some(Popup::Filters)
         }
     });
-    let count_badge = crate::ui::count(tk, count, if sm { tk.tbase(400.0) } else { tk.tsm(400.0) });
     // "Needs action": only sources behind, failed or never imported (for the route's period).
     let cov = search(app);
     let needs_label = match cov.period.as_deref() {
@@ -1556,17 +1590,11 @@ fn filters(
         .gap(tk.r(0.5))
         .center_y()
         .child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(
-                    text(t("connections:filters.heading"))
-                        .font(if sm { tk.tbase(500.0) } else { tk.tsm(500.0) })
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(2),
-                )
-                .child(count_badge),
+            text(tc("connections:filters.entries", count, &[]))
+                .font(if sm { tk.tbase(500.) } else { tk.tsm(500.) })
+                .color(tk.fg)
+                .role("heading")
+                .level(2),
         );
     if open {
         filters_menu(app, tk, layer, groups, has_archive);
@@ -1671,7 +1699,8 @@ fn filters(
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .grow(1.0)
                 .min_w(0.0)
-                .on_edit(|a: &mut App| &mut a.wallets.list.query),
+                .on_edit(|a: &mut App| &mut a.wallets.list.query)
+                .on_submit(open_first_result),
         );
     if !st.query.text.is_empty() {
         field = field.child(
@@ -1694,6 +1723,7 @@ fn filters(
     head = head.child(trigger);
     if !groups.is_empty() {
         let mut views = row()
+            .key("wallets-grouping")
             .center_y()
             .padding(tk.r(0.125))
             .radius(tk.r(0.5))
@@ -2907,24 +2937,7 @@ fn wallet_row_at(
                     .color(tk.muted_fg),
             )
     } else {
-        col()
-            .items_end()
-            .child(currency_toggle(
-                app,
-                tk,
-                &format!("wallets-bal-{key}"),
-                top,
-                tk.tsm(500.0).features("'tnum' 1"),
-                tk.fg,
-            ))
-            .child(currency_toggle(
-                app,
-                tk,
-                &format!("wallets-bal2-{key}"),
-                bottom,
-                tk.txs(400.0).features("'tnum' 1"),
-                tk.muted_fg,
-            ))
+        currency_toggle(app, tk, format!("wallets-bal-{key}"), top, bottom, 500.)
     };
     r.child(cell(next(), tk.r(0.5), tk.r(0.5)).justify_end().child(bal))
         .child(row().center_y().child(super::store_link::more(
@@ -2960,24 +2973,14 @@ fn group_lines(app: &App, tk: &Tk, key: &str, btc: f64, bitcoin: String) -> El {
     } else {
         (bitcoin, fiat)
     };
-    col()
-        .items_end()
-        .child(currency_toggle(
-            app,
-            tk,
-            &format!("wallets-group-bal-{key}"),
-            top,
-            tk.tsm(600.0).features("'tnum' 1"),
-            tk.fg,
-        ))
-        .child(currency_toggle(
-            app,
-            tk,
-            &format!("wallets-group-bal2-{key}"),
-            bottom,
-            tk.txs(400.0).features("'tnum' 1"),
-            tk.muted_fg,
-        ))
+    currency_toggle(
+        app,
+        tk,
+        format!("wallets-group-bal-{key}"),
+        top,
+        bottom,
+        600.,
+    )
 }
 
 /// `ScreenSkeleton titleWidth="w-32" metricCount={3}`.
@@ -3369,6 +3372,22 @@ fn scene_store_lightning(a: &mut App, mode: StoreLn) {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-bitbox", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::BitBox, false)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-bitbox-review", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::BitBox, true)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-trezor", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::Trezor, false)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-trezor-review", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::Trezor, true)
+    }),
     ("wallets-pro-connect", super::pro::scene_connect),
     ("wallets-pro-device", super::pro::scene_device),
     ("wallets-pro-airgap", super::pro::scene_air),

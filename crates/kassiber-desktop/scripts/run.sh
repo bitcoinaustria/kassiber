@@ -3,7 +3,7 @@
 #
 #   crates/kassiber-desktop/scripts/run.sh --data-root /path/to/book/data [rune args…]
 #   crates/kassiber-desktop/scripts/run.sh --demo [--lang de]
-#   crates/kassiber-desktop/scripts/run.sh --demo-signet [--lang de]
+#   crates/kassiber-desktop/scripts/run.sh --demo-signet [--simulate bitbox|trezor] [--lang de]
 # Enable Pro in Settings → Experimental in the running app.
 # --demo creates a fresh offline copy of the bundled book in a private directory.
 # --demo-signet creates a tiny offline book with spendable synthetic observations.
@@ -21,11 +21,22 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 
 demo=
+signer_scene=
 if [[ ${1:-} == --demo || ${1:-} == --demo-signet ]]; then
   demo=$1
   shift
+  if [[ $demo == --demo-signet && ${1:-} == --simulate ]]; then
+    case "${2:-}" in
+      bitbox|trezor) signer_scene="wallets-setup-$2" ;;
+      *) echo "--simulate expects bitbox or trezor" >&2; exit 2 ;;
+    esac
+    shift 2
+  fi
   for arg in "$@"; do
     case "$arg" in
+      --simulate|--simulate=*)
+        echo "use --simulate bitbox or --simulate trezor directly after --demo-signet" >&2
+        exit 2 ;;
       --data-root|--data-root=*|--project|--project=*|--kassiber-bin|--kassiber-bin=*|--demo|--demo-signet|--scene|--scene=*|--route|--route=*)
         echo "$demo selects its own book, route and paired daemon" >&2
         exit 2 ;;
@@ -48,12 +59,9 @@ elif ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-desktop_build=(--release)
-profile=release
 if [[ -n $demo ]]; then
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target/demo}"
-  profile=debug
-  desktop_build=(--locked)
+  # Keep the demo helpers quick to build. Only the desktop runs the frame loop.
   "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber --locked
   if [[ $demo == --demo-signet ]]; then
     # Only the generator needs the BDK test hook. Keep the full test harness
@@ -61,7 +69,7 @@ if [[ -n $demo ]]; then
     "${cargo_cmd[@]}" build --manifest-path "$repo/Cargo.toml" -p kassiber-wallets --locked \
       --example pro_demo --features pro,test-hooks
   fi
-  export KASSIBER_BIN="$CARGO_TARGET_DIR/$profile/kassiber"
+  export KASSIBER_BIN="$CARGO_TARGET_DIR/debug/kassiber"
 else
   export KASSIBER_BIN="${KASSIBER_BIN:-$repo/target/release/kassiber}"
 fi
@@ -70,7 +78,8 @@ if [[ ! -x "$KASSIBER_BIN" ]]; then
   exit 1
 fi
 
-"${cargo_cmd[@]}" build "${desktop_build[@]}"
+# Exercise the same optimized UI for demos and disposable books, with Rune tooling.
+"${cargo_cmd[@]}" build --release --locked
 target="${CARGO_TARGET_DIR:-$here/target}"
 
 if [[ -n $demo ]]; then
@@ -90,8 +99,9 @@ if [[ -n $demo ]]; then
   export KASSIBER_DESKTOP_PREFS_TOOLING=1 KASSIBER_DESKTOP_PREFS_FILE="$scratch/prefs/desktop-ui.json"
   mkdir -p "$HOME" "$KASSIBER_DESKTOP_SCRATCH_PREFS"
   echo "Offline demo: $scratch" >&2
+  echo "Desktop (release): $target/release/kassiber-desktop" >&2
   if [[ $demo == --demo-signet ]]; then
-    "$target/$profile/examples/pro_demo" "$scratch/signet"
+    "$target/debug/examples/pro_demo" "$scratch/signet"
     "$KASSIBER_BIN" --data-root "$scratch/signet" journals process >/dev/null
     # This synthetic book has already completed setup. Keep its temporary
     # identity out of the user's saved books, including on macOS.
@@ -102,7 +112,11 @@ if [[ -n $demo ]]; then
   "assistantPanelOpen":false,"assistantClosedBar":"hidden"
 }}
 JSON
-    set -- --data-root "$scratch/signet" --scene route --route /connections/treasury "$@"
+    if [[ -n $signer_scene ]]; then
+      set -- --data-root "$scratch/signet" --scene "$signer_scene" "$@"
+    else
+      set -- --data-root "$scratch/signet" --scene route --route /connections/treasury "$@"
+    fi
   else
     # Use the app's own demo session so it marks sample data as such and
     # evaluates coverage at the end of the demo instead of today's date.
@@ -120,4 +134,4 @@ export KASSIBER_UPDATE_CACHE_FILE="${KASSIBER_UPDATE_CACHE_FILE:-$prefs/update-c
 # scratch preferences too, so a preview never writes into the default Kassiber state root.
 export KASSIBER_DESKTOP_PREFS_FILE="${KASSIBER_DESKTOP_PREFS_FILE:-$prefs/desktop-ui.json}"
 
-exec "$target/$profile/kassiber-desktop" "$@"
+exec "$target/release/kassiber-desktop" "$@"

@@ -1,6 +1,7 @@
 //! Offline interchange shared by the key and payment dialogs. A scanner
 //! belongs to one open form. Dropping that form also stops camera capture.
 use super::add::{bbqr, camera};
+use super::script::Script;
 use crate::{i18n::t, theme::Tk};
 use rune::{El, col, el, row, text};
 use std::collections::BTreeMap;
@@ -21,13 +22,7 @@ pub(crate) enum Purpose {
     #[cfg(feature = "pro")]
     Queue,
     Wallet,
-    Single,
-    Multi,
-}
-impl Purpose {
-    pub fn signer(n: usize) -> Self {
-        if n == 1 { Self::Single } else { Self::Multi }
-    }
+    Signer(Script),
 }
 
 const LIMIT: usize = 128 * 1024;
@@ -145,7 +140,7 @@ impl Collector {
                 return Ok(Some(output::decode(&payload).ok_or(())?.into_bytes()));
             }
             if kind.ends_with("hdkey") || kind.ends_with("account") {
-                // Only complete public, origin-bearing BIP84 or BIP48 accounts.
+                // Match exactly one public account for the selected script.
                 return Ok(Some(
                     account(&payload, kind.ends_with("account"), purpose)?.into_bytes(),
                 ));
@@ -199,11 +194,11 @@ impl Collector {
 // BC-UR registry HDKey and Account. Require explicit public key, chain
 // code, source fingerprint and a supported hardened account path.
 fn account(input: &[u8], wrapped: bool, purpose: Purpose) -> Result<String, ()> {
-    if !matches!(purpose, Purpose::Single | Purpose::Multi) {
+    let Purpose::Signer(script) = purpose else {
         return Err(());
-    }
+    };
     if !wrapped {
-        return public_key(input, None, purpose);
+        return public_key(input, None, script);
     }
     // A BCR-2020-015 export can include legacy, wrapped SegWit and Taproot
     // alongside the two native SegWit accounts. Never pick by array order.
@@ -231,19 +226,26 @@ fn account(input: &[u8], wrapped: bool, purpose: Purpose) -> Result<String, ()> 
         if tag == 308 {
             tag = tags.tag().map_err(|_| ())?.as_u64();
         }
-        if !matches!(
-            (tag, purpose),
-            (404, Purpose::Single) | (401, Purpose::Multi)
-        ) {
-            continue;
-        }
-        if tag == 401 && tags.tag().map_err(|_| ())?.as_u64() != 410 {
+        let expected: &[u64] = match script {
+            Script::Wpkh => &[404],
+            Script::Pkh => &[403],
+            Script::ShWpkh => &[400, 404],
+            Script::Tr => &[409],
+            Script::Sh => &[400, 410],
+            Script::Wsh => &[401, 410],
+            Script::ShWsh => &[400, 401, 410],
+        };
+        if tag != expected[0]
+            || !expected[1..]
+                .iter()
+                .all(|n| tags.tag().is_ok_and(|tag| tag.as_u64() == *n))
+        {
             continue;
         }
         if tags.tag().map_err(|_| ())?.as_u64() != 303 || found.is_some() {
             return Err(());
         }
-        found = Some(public_key(&item[tags.position()..], Some(fp), purpose)?);
+        found = Some(public_key(&item[tags.position()..], Some(fp), script)?);
     }
     if d.position() != input.len() {
         return Err(());
@@ -251,7 +253,7 @@ fn account(input: &[u8], wrapped: bool, purpose: Purpose) -> Result<String, ()> 
     found.ok_or(())
 }
 
-fn public_key(input: &[u8], root: Option<u32>, purpose: Purpose) -> Result<String, ()> {
+fn public_key(input: &[u8], root: Option<u32>, script: Script) -> Result<String, ()> {
     use bitcoin::bip32::{ChildNumber, Xpub};
     use minicbor::data::Type;
     let mut d = minicbor::Decoder::new(input);
@@ -307,7 +309,7 @@ fn public_key(input: &[u8], root: Option<u32>, purpose: Purpose) -> Result<Strin
                                 .array()
                                 .ok()
                                 .flatten()
-                                .filter(|n| matches!(n, 6 | 8))
+                                .filter(|n| matches!(n, 2 | 6 | 8))
                                 .ok_or(())?;
                             for _ in 0..n / 2 {
                                 let v = d.u32().map_err(|_| ())?;
@@ -330,20 +332,18 @@ fn public_key(input: &[u8], root: Option<u32>, purpose: Purpose) -> Result<Strin
             _ => return Err(()),
         }
     }
+    let coin = path.get(1).copied().or(test).unwrap_or_default();
     if d.position() != input.len()
-        || !matches!(path.as_slice(), [84, 0 | 1, _] | [48, 0 | 1, _, 2])
-        || !matches!(
-            (purpose, path[0]),
-            (Purpose::Single, 84) | (Purpose::Multi, 48)
-        )
-        || test.is_some_and(|n| n != path[1])
+        || coin > 1
+        || test.is_some_and(|n| n != coin)
+        || path != script.standard(coin, path.get(2).copied().unwrap_or_default())
         || (root.is_some() && fp.is_some() && root != fp)
     {
         return Err(());
     }
     let fp = fp.or(root).ok_or(())?;
     let x = Xpub {
-        network: if path[1] == 0 {
+        network: if coin == 0 {
             bitcoin::NetworkKind::Main
         } else {
             bitcoin::NetworkKind::Test
@@ -521,6 +521,18 @@ mod tests {
         for &script in types {
             e.tag(Tag::new(308)).unwrap();
             let path: &[u32] = match script {
+                44 => {
+                    e.tag(Tag::new(403)).unwrap();
+                    &[44, 1, 7]
+                }
+                49 => {
+                    e.tag(Tag::new(400)).unwrap().tag(Tag::new(404)).unwrap();
+                    &[49, 1, 7]
+                }
+                86 => {
+                    e.tag(Tag::new(409)).unwrap();
+                    &[86, 1, 7]
+                }
                 48 => {
                     e.tag(Tag::new(401)).unwrap().tag(Tag::new(410)).unwrap();
                     &[48, 1, 7, 2]
@@ -588,11 +600,14 @@ mod tests {
     }
 
     #[test]
-    fn native_accounts_match_exactly_one_public_slot() {
-        let v = sample(&[44, 84, 48], false);
+    fn accounts_match_exactly_one_selected_script() {
+        let v = sample(&[44, 84, 48, 49, 86], false);
         for (purpose, prefix) in [
-            (Purpose::Single, "[01234567/84'/1'/7']tpub"),
-            (Purpose::Multi, "[01234567/48'/1'/7'/2']tpub"),
+            (Purpose::Signer(Script::Pkh), "[01234567/44'/1'/7']tpub"),
+            (Purpose::Signer(Script::ShWpkh), "[01234567/49'/1'/7']tpub"),
+            (Purpose::Signer(Script::Tr), "[01234567/86'/1'/7']tpub"),
+            (Purpose::Signer(Script::Wpkh), "[01234567/84'/1'/7']tpub"),
+            (Purpose::Signer(Script::Wsh), "[01234567/48'/1'/7'/2']tpub"),
         ] {
             let key = Collector::default().push(&v, purpose).unwrap().unwrap();
             assert!(std::str::from_utf8(&key).unwrap().starts_with(prefix));
@@ -602,7 +617,11 @@ mod tests {
             sample(&[48], false),
             sample(&[84], true),
         ] {
-            assert!(Collector::default().push(&v, Purpose::Single).is_err());
+            assert!(
+                Collector::default()
+                    .push(&v, Purpose::Signer(Script::Wpkh))
+                    .is_err()
+            );
         }
         assert!(Collector::default().push(&v, Purpose::Payment).is_err());
     }

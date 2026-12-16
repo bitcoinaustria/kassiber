@@ -12,6 +12,13 @@ pub(super) struct State {
     pub(super) verified: Option<String>,
 }
 
+pub(super) fn export_review(message: String) -> State {
+    State {
+        reviewed: Some(message),
+        ..Default::default()
+    }
+}
+
 fn state(a: &mut App) -> &mut State {
     a.wallets
         .detail
@@ -102,7 +109,11 @@ pub(super) fn verified(f: &mut Form, r: &Reply, wallet: &str) {
 
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) {
     let Some(r) = &f.review else { return };
-    let title = t("connections:explorer.message");
+    let title = t(if f.address_export.is_some() {
+        "connections:explorer.sign"
+    } else {
+        "connections:explorer.message"
+    });
     let mut body = col()
         .w_full()
         .gap(tk.r(0.85))
@@ -149,7 +160,31 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                         .w_full(),
                 ),
         );
+        if f.address_export.is_some() && m.verified.is_none() {
+            body = body.child(ui::copy_button(
+                tk,
+                "wd-csv-message-copy",
+                msg,
+                None,
+                false,
+                a.wallets.detail.is_copied("wd-csv-message-copy", a.clock),
+            ));
+        }
         if let Some(proof) = &m.verified {
+            if f.address_export.is_some() {
+                footer.push(
+                    button(
+                        tk,
+                        "wd-save-csv-proof",
+                        Variant::Default,
+                        Size::Sm,
+                        Some(&I::FILE_DOWN),
+                        &t("connections:explorer.saveSigned"),
+                        true,
+                    )
+                    .on_press(crate::wallets::detail::addresses::export::save_signed),
+                );
+            }
             let key = "wd-proof-copy";
             let copied = a
                 .wallets
@@ -252,11 +287,16 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                 Variant::Outline,
                 Size::Sm,
                 None,
-                &t("common:actions.back"),
+                &t(if f.address_export.is_some() {
+                    "common:actions.cancel"
+                } else {
+                    "common:actions.back"
+                }),
                 true,
             )
             .on_press(|a: &mut App| {
                 if let Some(f) = &mut a.wallets.detail.draft
+                    && f.address_export.is_none()
                     && let Some(m) = &mut f.message
                     && m.reviewed.is_some()
                     && m.verified.is_none()
@@ -292,6 +332,38 @@ mod tests {
         Privacy,
         tests::{answer, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn signed_export_requires_verified_proof_of_the_frozen_message() {
+        use crate::wallets::detail::{addresses::export, menu};
+        let mut a = menu::test_wallet();
+        a.prefs.experimental_pro = true;
+        scene_address(&mut a, 0);
+        let review = a.wallets.detail.draft.take().unwrap().review.unwrap();
+        let file = export::test_export(&review);
+        let expected = file.message.clone();
+        assert!(valid(&expected));
+        sign_export(&mut a, file);
+        assert!(verified_export(&a).is_none());
+        let (id, ticket) = inject_ticket(&mut a, pro::POLICY, TAG);
+        a.wallets.detail.draft.as_mut().unwrap().pending = Some(ticket);
+        answer(&mut a, &id, pro::POLICY, review.clone());
+        a.pump();
+        assert_eq!(state(&mut a).reviewed.as_ref(), Some(&expected));
+        assert!(verified_export(&a).is_none());
+        let (id, ticket) = inject_ticket(&mut a, pro::POLICY, TAG);
+        a.wallets.detail.draft.as_mut().unwrap().pending = Some(ticket);
+        state(&mut a).submitted = Some("test-proof".into());
+        let mut verified = review;
+        verified["verified"] = json!(true);
+        answer(&mut a, &id, pro::POLICY, verified);
+        a.pump();
+        assert_eq!(verified_export(&a).unwrap().1, "test-proof");
+        state(&mut a).reviewed = Some("different file".into());
+        assert!(verified_export(&a).is_none());
+        back(&mut a);
+        assert!(a.wallets.detail.draft.is_none());
+    }
 
     #[test]
     fn exact_message_and_verified_reply_only() {

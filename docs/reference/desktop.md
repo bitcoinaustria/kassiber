@@ -188,11 +188,11 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-The shell draws one 40pt title bar carrying the nav toggle, history buttons,
-book breadcrumb, alpha chip, and shell actions, over a flush side nav and an
-inset page panel (`src/shell/titlebar.rs`). The sliders icon opens **Appearance**
-with theme and display currency (BTC or the book's currency).
-Privacy, network, lock and the right panel have dedicated buttons.
+The 40pt title bar keeps the book switcher centered. The sidebar toggle and
+history buttons sit on the left. Privacy, lock and the right panel have
+dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
+**Appearance** (theme and display currency), and network status. Offline
+mode and network issues also show a network icon in the bar.
 On macOS the window uses an overlay
 title bar with the traffic lights in that row; only the bar's empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
@@ -376,10 +376,9 @@ which include deleting a backend or a provider and forgetting remembered
 unlock, open with the dialog itself focused, so Enter never approves them.
 
 Screens share one spacing scale in `src/theme.rs` (page inset, gap between
-cards, gap between blocks, card padding). The title bar names the page and is
-its heading, so a page does not repeat its name or add an eyebrow line. A page
-shows a title only when the title bar does not already say it, such as a
-settings section or a wallet's name.
+cards, gap between blocks, card padding). Page titles with a chevron open
+choices for that page. Select **Transactions** to choose a year when available,
+**Reports** to change the tax year or **Assistant** to open saved chats.
 Settings takes over the window while keeping the current route and navigation
 history. **Back to app** returns to that route. The sidebar and content scroll
 independently. Categories and nested forms share the same title position and
@@ -571,19 +570,45 @@ between legs is UI-only when the daemon data is already available.
 
 **Wallets & sources** shows the balance and trend across the book alongside
 transaction counts, the tax-free split where available and any coverage issues.
-**Add wallet** opens the same searchable connection catalog in both editions.
-Use the category filter next to search, or type to search across categories.
+Choose **+ Add** to open the **Add connection** catalog in either edition.
+The first entry, **Wallet export**, offers **Import wallet** for an existing
+Bitcoin wallet and **Set up wallet** to assemble one from public keys.
+Selecting a method opens its form directly. Device access and saving each
+require a separate action.
+Choose a category in the list or, in narrow windows, next to search.
+Type to search across categories.
 Select a device or **Wallet export** to see its
 [available connection methods](kassiber-pro.md#add-a-wallet). Both editions
 can read public accounts and share [wallet configurations](kassiber-pro.md#offline-devices-and-recovery)
 from **Signers**. Only Pro can coordinate a payment.
 
-Open an on-chain wallet to work in that wallet.
-Select its name to switch wallets. The picker puts the current account and
-its siblings first, and filters by wallet or account name, type and network
-using the local snapshot. It omits
-balances when values are hidden. **All wallets** returns to the global list.
-The sidebar shows Overview, Transactions, Coins and Details. Supported Bitcoin
+On macOS, the **Wallet** menu groups wallet import (⌘⇧A), setup, file import and sync
+for one wallet or all wallets (⌘R). Open a wallet to navigate its pages
+from the menu. **Receive Bitcoin** and **Send Bitcoin** in Pro open the
+same flows as the wallet overview. The menu cannot sign or broadcast.
+The menu uses generic labels and reads local state. Sync starts only
+when selected. Windows and Linux retain the keyboard shortcuts.
+
+For Bitcoin descriptor wallets, use **Details → Output descriptor** or
+the **Wallet** menu to view, show as QR or copy the checksummed public
+descriptor. The viewer can also save a text file. Compatible receive and
+change branches share a single multipath descriptor. The copy clears
+after 60 seconds if unchanged. Sharing it exposes wallet activity.
+
+The sidebar toggle always controls the app navigation. **Wallets & sources**
+in the sidebar returns to the full list. Use the table search on **All wallets**
+to find wallets by name, account group, type or network. Enter opens the first
+visible wallet that matches the query and active filters. On a detail page,
+select the account group, node or wallet name to open the floating menu. It keeps
+the page and the docked assistant at their current widths.
+
+The current wallet's views come first, followed by wallets, account groups
+and stores. Type a view, wallet name, group, type or network to filter locally.
+You can combine a wallet name and a network. Enter opens the first matching
+view or wallet. Escape closes the menu. Privacy modes hide the wallet list
+and keep the current wallet's view selector.
+
+Bitcoin wallet views include Overview, Transactions, UTXOs and Details. Supported Bitcoin
 descriptors also have Addresses and Signers. Both editions can inspect
 [signatures on observed payments](kassiber-pro.md#signers-and-history).
 The header shows sync status. The overview pairs the balance with its history
@@ -592,6 +617,12 @@ in the header. The overview previews four rows, including up to two saved
 drafts in Pro. The most recent activity stays available after scrolling
 through older transactions. Sources without a coin inventory omit the UTXO
 count from their balance summary.
+
+On **Addresses**, type an index in the shared search field to start both the
+receive and change lists there. Each list scrolls independently. **Export CSV** lets you
+set both endpoints regardless of how far you scrolled. After saving, the
+notification shows the path and offers to open or reveal the file.
+See [address exports and optional signatures](kassiber-pro.md#explore-wallet-addresses).
 
 Choose **… → Group accounts** to [organize Bitcoin accounts](kassiber-pro.md#group-accounts-under-a-wallet).
 The wallet list counts a group once, even when expanded or filtered.
@@ -1075,8 +1106,7 @@ Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
-urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-title bar, which names the page, so the header does not repeat the title: an
+urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header shows an
 "Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
 public by script type; never reassuring while coverage is incomplete), and
 coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
@@ -1515,7 +1545,7 @@ The Coverage column replaces "Last activity", and the metric that counted
 wallets with any transaction as "Up to date" now counts current sources.
 
 ```
- Wallets & sources                                     [ + Add wallet ]
+ All wallets                                                       [ + Add ]
  ┌───────────────┬───────────────┬────────────────┐
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │
@@ -1578,11 +1608,11 @@ whose wallets are all hidden indicates that its wallet links still exist.
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
   **Collapse all** reduces the sections to their headers and payment methods.
-  **Manage** opens payment methods, the latest record sync status and
+  **… → Payment methods** shows the latest record sync status and
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.
 - **Filters → BTCPay server** appears when stores span multiple backends.
-  It filters either view. Use **Add wallet → BTCPay Server** to import stores.
+  It filters either view. Use **+ Add → BTCPay Server** to import stores.
   The book metrics remain book-wide. Choose **Wallets**
   to return to the wallet list. Changing views or filters contacts no server.
 
@@ -1601,7 +1631,7 @@ over the list. Deleting here keeps the selected coverage period. **Show
 transactions** uses the full wallet label, including arrows in names, and
 matches either leg of a transfer. Compatible active wallets also offer
 **Add to store**.
-The store header also offers **Payment methods**, **Add wallet to store**
+The store’s **…** menu offers **Payment methods**, **Add wallet to store**
 and **Unlink store**. Payment methods lists, per method, the wallets it pays into
 (Unlink for a link the user made, Open wallet for a wallet imported from
 BTCPay, which is archived or removed on its own page) and its invoice records
@@ -1620,7 +1650,7 @@ stays in the dialog.
 ### On-chain wallet overview
 
 Both desktop editions put **Overview**, **Transactions**, **UTXOs** and
-**Details** in the wallet sidebar. The overview shows the balance, its
+**Details** in the wallet view menu. The overview shows the balance, its
 booked history and up to four recent transactions. A short history can
 start in the first hour with a single real point. It needs no second month.
 The chart uses the existing local balance report for this wallet, with
@@ -1682,10 +1712,26 @@ the gap from its date on; clearing it asks again.
 
 ### Add connection: key or file
 
-In both editions, choosing public signer setup from **Add connection**
-opens a full-window page for the policy, signers and address checks.
+For an existing Bitcoin wallet, open or drop one public export file, paste
+the export or scan its QR code. Selecting a source such as Sparrow keeps its
+instructions in the dialog. For a bare xpub or tpub, select the address type.
+**Review wallet** derives addresses locally for the active book. Check the
+addresses and origins, name the wallet and optionally select a server.
+The scan window and birthday are under **Advanced settings**. Saving without
+opting into a scan makes no network request.
+
+In both editions, **Wallet export → Set up wallet** opens the signer editor.
+Pick a signature policy
+and a compatible **Script type** at the top. The same editor accepts each
+public key. Multisig adds a scrollable signer list beside the editor or
+above it on narrow windows. With more than five signers you can search by
+number, name or fingerprint. The account path
+follows the selected type, book network and account index. The pencil beside
+the path allows a manual origin for USB and public key entry. The reset
+button restores the standard path. Changing the script clears the keys. Fill the
+signer slots together, then name the wallet and compare addresses in review.
 Both editions can load a signed BSMS key per signer and export the public
-coordinator file during wallet review. Pro uses the same layout for
+coordinator file during wallet review. Pro uses dedicated pages for
 **Create Transaction** and **Sign Transaction**. Review offers direct PSBT
 export. Signing keeps USB and external exchange visible together. Back
 steps through the current task without changing page history. Closing
@@ -1747,7 +1793,7 @@ rebuilding journals or fetching graph references. See
 
 ### Refresh all and reports
 
-The title bar's refresh icon opens a local menu. An eligible wallet or node
+Select **More actions → Refresh** in the title bar to open the local menu. An eligible wallet or node
 has a separate action for that connection. **Entire book** and **Rescan
 entire book**, Cmd/Ctrl+R and Cmd/Ctrl+Shift+R, and the command palette's
 refresh and rescan actions apply to the active book. After the book refresh

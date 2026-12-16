@@ -99,6 +99,7 @@ pub(super) struct Form {
     selected: std::collections::BTreeMap<String, u64>,
     source: Option<Value>,
     message: Option<message::State>,
+    address_export: Option<Box<super::addresses::export::Prepared>>,
     choosing: bool,
     replacement: Option<Value>,
     before_max: Option<&'static str>,
@@ -265,6 +266,28 @@ pub(super) fn inspect(a: &mut App, location: Value) {
     });
 }
 
+pub(super) fn sign_export(a: &mut App, file: super::addresses::export::Prepared) {
+    if a.wallets.detail.draft.is_some() {
+        return;
+    }
+    inspect(a, file.location.clone());
+    if let Some(f) = &mut a.wallets.detail.draft {
+        f.address_export = Some(Box::new(file));
+    }
+}
+
+pub(super) fn verified_export(a: &App) -> Option<(&super::addresses::export::Prepared, &str)> {
+    let f = a.wallets.detail.draft.as_ref()?;
+    let file = f.address_export.as_deref()?;
+    let m = f.message.as_ref()?;
+    if m.reviewed.as_ref() != Some(&file.message)
+        || f.receive.location.as_ref() != Some(&file.location)
+    {
+        return None;
+    }
+    Some((file, m.verified.as_deref()?))
+}
+
 pub(super) fn receive(tk: &Tk) -> El {
     button(
         tk,
@@ -275,29 +298,31 @@ pub(super) fn receive(tk: &Tk) -> El {
         &t("connections:draft.receiveButton"),
         true,
     )
-    .on_press(|a: &mut App| {
-        if !a.prefs.experimental_pro
-            || a.locked
-            || a.prefs.hide_sensitive()
-            || a.wallets.detail.generation != a.book_generation
-            || a.wallets.detail.queue.pending.is_some()
-            || a.wallets.detail.draft.is_some()
-        {
-            return;
-        }
-        let args = json!({"wallet":a.wallets.detail.wallet});
-        let ticket = a.send_ticket(pro::POLICY, args, TAG);
-        a.wallets.detail.draft = Some(Form {
-            receiving: true,
-            pending: Some(ticket),
-            ..Default::default()
-        });
-    })
+    .on_press(start_receive)
+}
+
+pub(super) fn start_receive(a: &mut App) {
+    if !a.prefs.experimental_pro
+        || a.locked
+        || a.prefs.hide_sensitive()
+        || a.wallets.detail.generation != a.book_generation
+        || a.wallets.detail.queue.pending.is_some()
+        || a.wallets.detail.draft.is_some()
+    {
+        return;
+    }
+    let args = json!({"wallet":a.wallets.detail.wallet});
+    let ticket = a.send_ticket(pro::POLICY, args, TAG);
+    a.wallets.detail.draft = Some(Form {
+        receiving: true,
+        pending: Some(ticket),
+        ..Default::default()
+    });
 }
 
 pub(super) const MAX_INPUTS: usize = 128;
 
-fn start_payment(a: &mut App) {
+pub(super) fn start_payment(a: &mut App) {
     if !a.prefs.experimental_pro || super::sync_running(a) {
         return;
     }
@@ -387,7 +412,7 @@ pub(super) fn back(a: &mut App) {
             return;
         }
         if f.receiving {
-            if f.pending.is_some() || f.usb.is_some() {
+            if f.address_export.is_some() || f.pending.is_some() || f.usb.is_some() {
                 close(a);
                 return;
             }
@@ -1035,6 +1060,21 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
     f.pending = None;
     if f.receiving {
         receive::reply(f, r, &a.wallets.detail.wallet);
+        if let Some(file) = &f.address_export
+            && f.message.is_none()
+            && let Some(review) = &f.review
+        {
+            if review["inspected"] == true
+                && review["total"] == 1
+                && review["taproot"] != true
+                && f.receive.location.as_ref() == Some(&file.location)
+            {
+                f.message = Some(message::export_review(file.message.clone()));
+            } else {
+                f.review = None;
+                f.error = Some(t("connections:explorer.failed"));
+            }
+        }
         return;
     }
     if f.opening {

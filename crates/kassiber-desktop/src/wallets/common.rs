@@ -9,6 +9,28 @@ use crate::i18n::t;
 use crate::logos;
 use crate::theme::Tk;
 
+pub(super) fn network_name(chain: Option<&str>, network: Option<&str>) -> String {
+    let chain = match chain {
+        Some("bitcoin") => "Bitcoin",
+        Some("liquid") => "Liquid",
+        other => other.unwrap_or_default(),
+    };
+    let network = match network {
+        Some("bitcoin" | "main" | "mainnet") if chain == "Bitcoin" => "Mainnet",
+        Some("mainnet" | "liquid" | "liquidv1") if chain == "Liquid" => "Mainnet",
+        Some("testnet") => "Testnet",
+        Some("testnet4") => "Testnet4",
+        Some("regtest") => "Regtest",
+        Some("signet") => "Signet",
+        other => other.unwrap_or_default(),
+    };
+    [chain, network]
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// A connection's status as a label in its ink (`ConnectionStatusPill`); `synced` renders
 /// nothing when `hide_when_synced`.
 pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> {

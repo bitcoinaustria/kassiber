@@ -1,6 +1,7 @@
 //! The same editor adds existing accounts and starts the public key setup.
 //! Changing membership has no effect on a descriptor, PSBT or account name.
 use super::*;
+use crate::wallets::script::Script;
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -172,6 +173,15 @@ pub(super) fn start(a: &mut App) {
         wallet: e.anchor.clone(),
         label: e.name.text.trim().to_owned(),
         revision: e.options["revision"].as_str().unwrap_or_default().into(),
+        script: match anchor.script.as_str() {
+            "pkh" => Script::Pkh,
+            "sh-wpkh" => Script::ShWpkh,
+            "tr" => Script::Tr,
+            "wsh" => Script::Wsh,
+            "sh-wsh" => Script::ShWsh,
+            "sh" => Script::Sh,
+            _ => Script::Wpkh,
+        },
         total: anchor.total.clamp(1, 15),
         required: anchor.required.clamp(1, 15),
         index: e.options["next_index"]

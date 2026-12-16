@@ -642,19 +642,19 @@ pub(in crate::wallets) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
         .w_full()
         .gap(tk.r(0.75))
         .center_y()
-        .child(back)
+        .children((!crate::wallets::tree::allowed(a)).then_some(back))
         .child(mark(tk, &I::WALLET_CARDS, tk.chart_btc, 2.55))
         .child(
             col()
                 .grow(1.)
                 .w(0.)
                 .gap(tk.r(0.1))
-                .child(
-                    revealed(g.label.clone(), Cut::Middle)
-                        .role("heading")
-                        .font(tk.txl(600.))
-                        .color(tk.fg),
-                )
+                .child(crate::wallets::tree::title(
+                    a,
+                    tk,
+                    g.label.clone(),
+                    tk.txl(600.),
+                ))
                 .child(
                     text(format!(
                         "Bitcoin · {} · {}",

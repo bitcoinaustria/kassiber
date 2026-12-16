@@ -2248,8 +2248,9 @@ shared keys, ownership, internal transfers or authority from membership.
 The user can change membership in the desktop's
 [account manager](kassiber-pro.md#group-accounts-under-a-wallet).
 
-In either desktop edition, direct the user to **Add connection** to read
-a public account from a device or import a wallet configuration. They
+In either desktop edition, **Wallets & sources → + Add** opens the
+**Add connection** dialog. Users can select a device to read a public
+account or choose **Wallet export → Import wallet**. They
 choose the account and review its derivation locally. An outgoing payment's
 **Signatures** section shows saved checks in this book. These checks do
 not identify a person or establish signing order. The Assistant and MCP

@@ -15,49 +15,45 @@ const RAIL: f32 = 14.75;
 pub(super) struct Layout {
     rail: bool,
     transaction: bool,
-    tree: bool,
     focused: bool,
+    simulation: bool,
     width: f32,
     pub split: bool,
     pad: f32,
 }
 
 impl Layout {
-    pub fn new(a: &App, cx: &Cx<App>, tk: &Tk) -> Self {
-        let w = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
-        let rail = w >= tk.r(70.);
-        let width = w - if rail { tk.r(RAIL) } else { 0. };
+    pub fn setup(a: &App, cx: &Cx<App>, tk: &Tk, simulation: bool) -> Self {
+        let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
         Self {
-            rail,
+            rail: false,
             transaction: false,
-            tree: false,
-            focused: false,
+            focused: true,
+            simulation,
             width,
-            split: width >= tk.r(54.),
-            pad: (width * 0.016).clamp(tk.r(1.), tk.r(1.45)),
+            split: width >= tk.r(51.),
+            pad: tk.r(1.),
         }
     }
 
     #[cfg(feature = "pro")]
     pub fn transaction(a: &App, cx: &Cx<App>, tk: &Tk) -> Self {
-        let tree = super::detail::composing(a) && super::tree::visible(a, cx);
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0])
             - if super::detail::composing(a) {
-                tk.r(if tree {
-                    super::tree::WIDTH + 3.
-                } else if crate::shell::nav_folded(a, cx) {
+                let nav = if crate::shell::nav_folded(a, cx) {
                     3.
                 } else {
                     16.
-                })
+                };
+                tk.r(nav)
             } else {
                 0.
             };
         Self {
             rail: false,
             transaction: true,
-            tree,
             focused: false,
+            simulation: false,
             width,
             split: width >= tk.r(57.),
             pad: (width * 0.027).clamp(tk.r(1.), tk.r(2.4)),
@@ -84,17 +80,18 @@ impl Layout {
 
     /// The two halves stay in reading order on a narrow window.
     pub fn columns(self, tk: &Tk, primary: El, secondary: El) -> El {
-        if self.split {
+        if !self.transaction && self.width >= tk.r(44.) {
+            row()
+                .w_full()
+                .gap(tk.r(1.))
+                .child(primary.w(0.).min_w(0.).grow(1.))
+                .child(secondary.w(0.).min_w(0.).grow(1.))
+        } else if self.split {
             row()
                 .w_full()
                 .items_start()
-                .gap(tk.r(if self.transaction { 2.15 } else { 0.95 }))
-                .child(
-                    primary
-                        .w(0.)
-                        .min_w(0.)
-                        .grow(if self.transaction { 1.19 } else { 1.32 }),
-                )
+                .gap(tk.r(2.15))
+                .child(primary.w(0.).min_w(0.).grow(1.19))
                 .child(secondary.w(0.).min_w(tk.r(20.5)).grow(1.))
         } else {
             col()
@@ -109,7 +106,7 @@ impl Layout {
 pub(super) struct Page<'a> {
     pub key: &'static str,
     pub title: String,
-    pub wallet: &'a str,
+    pub wallet: Option<El>,
     pub network: &'a str,
     pub steps: &'a [(&'static str, &'static rune::Icon)],
     pub step: usize,
@@ -119,16 +116,10 @@ pub(super) struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn identity(&self, tk: &Tk) -> El {
+    fn identity(&mut self, tk: &Tk) -> El {
         let mut info = col().min_w(0.).shrink().gap(tk.r(0.1));
-        if !self.wallet.is_empty() {
-            info = info.child(
-                text(self.wallet.to_owned())
-                    .font(tk.tsm(600.))
-                    .color(tk.fg)
-                    .wrap_anywhere()
-                    .w_full(),
-            );
+        if let Some(wallet) = self.wallet.take() {
+            info = info.child(wallet);
         }
         let network = if self.network.is_empty() {
             "Bitcoin".to_owned()
@@ -151,7 +142,7 @@ impl Page<'_> {
             .child(info.child(text(network).font(tk.txs(450.)).color(tk.muted_fg)))
     }
 
-    fn rail(&self, tk: &Tk) -> El {
+    fn rail(&mut self, tk: &Tk) -> El {
         let mut rail = col()
             .key("wallet-task-progress")
             .w(tk.r(RAIL))
@@ -226,8 +217,9 @@ impl Page<'_> {
             }))
     }
 
-    fn header(&self, tk: &Tk, layout: Layout) -> El {
-        let inline = layout.transaction && (layout.split || layout.compact_row(tk));
+    fn header(&mut self, tk: &Tk, layout: Layout) -> El {
+        let inline =
+            (layout.transaction || layout.focused) && (layout.split || layout.compact_row(tk));
         let mut group = col()
             .w_full()
             .gap(tk.r(if layout.split { 1.1 } else { 0.72 }));
@@ -235,14 +227,7 @@ impl Page<'_> {
             .w_full()
             .center_y()
             .gap(tk.r(if layout.split { 1.1 } else { 0.75 }));
-        if layout.tree {
-            group = group.child(
-                text(format!("{}  ·  Bitcoin  ·  {}", self.wallet, self.network))
-                    .font(tk.txs(500.))
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
-            );
-        } else if inline {
+        if inline {
             head = head
                 .child(
                     self.identity(tk)
@@ -275,7 +260,7 @@ impl Page<'_> {
                 .grow(1.)
                 .w(0.),
         );
-        if inline || layout.tree {
+        if inline {
             head = head.child(self.progress(
                 tk,
                 layout.split || (layout.focused && layout.width >= tk.r(42.)),
@@ -293,11 +278,108 @@ impl Page<'_> {
         group
     }
 
-    pub fn render(self, tk: &Tk, layout: Layout) -> El {
-        self.render_with_preview(tk, layout, None)
+    fn setup_frame(self, tk: &Tk, layout: Layout) -> El {
+        let inset = tk.r(if layout.split { 1.6 } else { 1.1 });
+        let mut meta = row().center_y().gap(tk.r(0.65)).flex_wrap().child(
+            text(super::common::network_name(
+                Some("bitcoin"),
+                Some(self.network),
+            ))
+            .font(tk.txs(450.))
+            .color(tk.muted_fg),
+        );
+        if layout.simulation {
+            meta = meta.child(
+                crate::ui::tag(tk, tk.warn.text, None, t("connections:pro.simulationBadge"))
+                    .help(t("connections:pro.simulation")),
+            );
+        }
+        let header = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.85))
+            .px(inset)
+            .py(tk.r(1.15))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .gap(tk.r(0.22))
+                    .child(
+                        text(self.title.clone())
+                            .role("heading")
+                            .level(1)
+                            .font(tk.txl(620.))
+                            .color(tk.fg)
+                            .wrap(),
+                    )
+                    .child(meta),
+            )
+            .child(self.progress(tk, false))
+            .child(
+                icon_button(tk, "wallet-task-close", &I::X, &t("common:actions.close"))
+                    .on_press(self.close),
+            );
+        let mut frame = crate::ui::surface(tk)
+            .key("wallet-task-viewport")
+            .w_full()
+            .max_w(tk.r(55.))
+            .min_h(0.)
+            .shrink()
+            .clip_rounded(tk.r(1.))
+            .child(header)
+            .child(divider(tk))
+            .child(
+                col()
+                    .key(format!("{}-body", self.key))
+                    .w_full()
+                    .min_h(0.)
+                    .shrink()
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(self.content.px(inset).py(tk.r(1.5))),
+            );
+        let mut actions = self.actions.into_iter();
+        if let Some(back) = actions.next() {
+            frame = frame.child(divider(tk)).child(
+                row()
+                    .key("wallet-task-actions")
+                    .w_full()
+                    .center_y()
+                    .flex_wrap()
+                    .gap(tk.r(0.55))
+                    .px(inset)
+                    .py(tk.r(1.))
+                    .child(back)
+                    .child(el().grow(1.))
+                    .children(actions),
+            );
+        }
+        row()
+            .key("wallet-workspace")
+            .w_full()
+            .min_h(0.)
+            .grow(1.)
+            .child(
+                col()
+                    .key("app-main")
+                    .role("main")
+                    .label(self.title)
+                    .w_full()
+                    .h_full()
+                    .min_h(0.)
+                    .center()
+                    .padding(tk.r(1.))
+                    .fill(tk.background)
+                    .child(frame),
+            )
     }
 
-    pub fn render_with_preview(self, tk: &Tk, layout: Layout, preview: Option<El>) -> El {
+    pub fn render_with_preview(mut self, tk: &Tk, layout: Layout, preview: Option<El>) -> El {
+        if !layout.transaction && layout.focused {
+            return self.setup_frame(tk, layout);
+        }
         let mut body = row()
             .key("wallet-workspace")
             .w_full()
