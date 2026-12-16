@@ -565,7 +565,9 @@ mod tests {
         document.generated_at = "2026-01-02T03:04:05Z".into();
         let stamp = kassiber_pdf::engine::Stamp::parse("2026-01-02T03:04:05Z").unwrap();
         let pdf = crate::report_design::pdf_data(&document, stamp);
-        assert_eq!(value(value(&pdf, "meta"), "notice"), &s(notice));
+        let meta = value(&pdf, "meta");
+        assert_eq!(value(meta, "notice"), &Value::Null);
+        assert_eq!(value(meta, "disclaimer"), &s(Lang::Es.t("doc.disclaimer")));
         let files = crate::report_design::csv(&document).unwrap();
         let summary = String::from_utf8(files[0].1.clone()).unwrap();
         assert!(summary.contains(notice));

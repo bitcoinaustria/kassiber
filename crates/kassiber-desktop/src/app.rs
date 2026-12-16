@@ -1358,8 +1358,12 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Packages and page results live only in the open extension screen.
-        if reply.error.is_none() && tag != "app.revision" && !kind.starts_with("ui.extensions.") {
+        // Keep extension payloads and private page drawings in their owning screen only.
+        if reply.error.is_none()
+            && tag != "app.revision"
+            && kind != "ui.reports.preview_layout"
+            && !kind.starts_with("ui.extensions.")
+        {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);

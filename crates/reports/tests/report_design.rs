@@ -349,3 +349,174 @@ fn document_display(document: &report_design::Document) -> String {
         _ => unreachable!(),
     }
 }
+
+#[test]
+fn one_month_keeps_the_balance_in_the_table_without_empty_charts() {
+    use report_design::Block;
+    let model = kassiber_pytext::loads(
+        r#"{
+        "profile":{"tax_country":"generic"},
+        "summary":{
+            "fiat_currency":"EUR",
+            "timeframe":{"start":"2025-01-01","end":"2025-01-31"},
+            "balance_history":[{"period":"2025-01","quantity":0.5,"market_value":123.0}],
+            "flow_periods":[{"period":"2025-01","inflow_volume":0,"outflow_volume":0}]
+        }
+    }"#,
+    )
+    .unwrap();
+    let doc = report_design::summary(&model);
+    let activity = doc.sections.iter().find(|s| s.id == "activity").unwrap();
+    let [Block::Table(table)] = activity.blocks.as_slice() else {
+        panic!("one month with no flows should only show a table");
+    };
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.rows[0].last().unwrap().display(doc.lang), "123.00");
+}
+
+#[test]
+fn private_summary_explains_repeated_custody_labels_and_keeps_each_basis() {
+    use report_design::{Block, Cell, Document};
+    let holdings = |doc: &Document| {
+        let section = doc.sections.iter().find(|s| s.id == "holdings").unwrap();
+        let Block::Table(table) = &section.blocks[0] else {
+            panic!()
+        };
+        (section.lead.clone(), table.rows.clone())
+    };
+    for country in ["generic", "at", "es", "jp"] {
+        for scope in ["global", "wallet", "global_then_wallet"] {
+            let model = kassiber_pytext::loads(
+                &serde_json::json!({
+                    "profile":{"tax_country":country,"cost_basis_pool_scope":scope},
+                    "summary":{"fiat_currency":"EUR","wallet_holdings":[
+                        {"wallet":"First","quantity":0.5,"cost_basis":10.0},
+                        {"wallet":"Second","quantity":1.0,"cost_basis":20.0}
+                    ]}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let mut doc = report_design::summary(&model);
+            let (lead, rows) = holdings(&doc);
+            assert_eq!(
+                lead,
+                doc.lang.t(if scope == "global" {
+                    "holdings.lead"
+                } else {
+                    "holdings.lead_wallet"
+                })
+            );
+            doc.apply_privacy_mode();
+            let (private, redacted) = holdings(&doc);
+            assert_eq!(
+                private,
+                format!("{} {lead}", doc.lang.t("holdings.custody"))
+            );
+            assert_eq!(redacted.len(), 2);
+            for (row, original) in redacted.iter().zip(rows) {
+                assert_eq!(
+                    row[0],
+                    Cell::Text(doc.lang.t("privacy.self_custody").into())
+                );
+                // Privacy also removes scope and transaction count.
+                assert_eq!(row[1..], original[2..7]);
+            }
+        }
+    }
+}
+
+#[test]
+fn hiding_an_account_name_never_infers_custody_from_it() {
+    use report_design::{Block, Cell};
+    let model = kassiber_pytext::loads(
+        r#"{
+        "profile":{"tax_country":"generic"},
+        "balances":[{"account":"Secret account","asset":"BTC","quantity":0.5}],
+        "portfolio":[{"wallet":"Hosted","account":"Secret account","asset":"BTC","quantity":0.5}]
+    }"#,
+    )
+    .unwrap();
+    let mut doc = report_design::full(&model);
+    doc.apply_privacy_mode_for(&[("Hosted".to_owned(), "platform")].into());
+    let holdings = doc.sections.iter().find(|s| s.id == "holdings").unwrap();
+    let [Block::Table(accounts), Block::Table(wallets)] = holdings.blocks.as_slice() else {
+        panic!("expected both holdings tables");
+    };
+    assert_eq!(accounts.rows[0][0], Cell::Text("Hidden".into()));
+    assert_eq!(
+        accounts.total.as_ref().unwrap()[0],
+        Cell::Text("Total".into())
+    );
+    assert_eq!(wallets.rows[0][0], Cell::Text("Exchange / platform".into()));
+    assert_eq!(wallets.title, doc.lang.t("wealth.custody.title"));
+    assert!(wallets.columns.iter().all(|c| c.key != "account"));
+    assert!(!format!("{holdings:?}").contains("Secret account"));
+}
+
+#[test]
+fn summary_labels_an_open_year_and_keeps_real_activity_at_utc_boundaries() {
+    use report_design::Block;
+    for (fees, months) in [("0", 1), ("0.00000001", 2)] {
+        let model = kassiber_pytext::loads(
+            &r#"{
+            "profile":{"tax_country":"at"},
+            "summary":{
+                "fiat_currency":"EUR","generated_at":"2026-12-15T12:00:00Z",
+                "timeframe":{"start":"2025-12-31T23:00:00Z","end":"2026-12-31T22:59:59Z",
+                    "first_day":"2026-01-01","last_day":"2026-12-31"},
+                "flow_periods":[{"period":"2025-12","fees_btc":FEE},{"period":"2026-01"}]
+            }
+        }"#
+            .replace("FEE", fees),
+        )
+        .unwrap();
+        let doc = report_design::summary(&model);
+        assert!(doc.sections[0].blocks.iter().any(
+            |b| matches!(b, Block::Note { text, accent: true } if text.contains("Vorläufig"))
+        ));
+        let activity = doc.sections.iter().find(|s| s.id == "activity").unwrap();
+        assert!(activity
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Table(t) if t.rows.len() == months)));
+    }
+}
+
+#[test]
+fn private_exit_table_names_the_visible_custody_column() {
+    use report_design::Block;
+    let model = kassiber_pytext::loads(r#"{"report":{"jurisdictionCode":"at","walletHoldings":[{"wallet":"Hosted","asset":"BTC"}]}}"#).unwrap();
+    let mut doc = report_design::exit_tax(&model);
+    doc.apply_privacy_mode_for(&[("Hosted".to_owned(), "platform")].into());
+    let table = doc
+        .sections
+        .iter()
+        .flat_map(|s| &s.blocks)
+        .find_map(|block| match block {
+            Block::Table(table) if table.id == "wallet_holdings" => Some(table),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(table.title, doc.lang.t("wealth.custody.title"));
+    assert_eq!(table.columns[0].label, doc.lang.t("privacy.col.custody"));
+    assert_eq!(
+        table.rows[0][0].display(doc.lang),
+        doc.lang.t("privacy.platform")
+    );
+}
+
+#[test]
+fn incomplete_departure_estimates_have_a_visible_watermark() {
+    for (missing, expected) in [("[]", None), (r#"["BTC"]"#, Some("ENTWURF"))] {
+        let model = kassiber_pytext::loads(
+            &r#"{"report":{"jurisdictionCode":"at","status":{"missingFmvAssets":MISSING}}}"#
+                .replace("MISSING", missing),
+        )
+        .unwrap();
+        assert_eq!(
+            report_design::exit_tax(&model).watermark.as_deref(),
+            expected
+        );
+    }
+}

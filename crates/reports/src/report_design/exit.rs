@@ -7,30 +7,33 @@ use crate::report_design::{
     Section, Table,
 };
 
-/// Keys of the exit-tax notes Python writes in English; the English table
-/// holds Python's text verbatim, so a note is found by its text.
-const NOTES: [&str; 11] = [
-    "exit.note.altbestand",
-    "exit.note.rate",
-    "exit.note.eu_eea",
-    "exit.note.third_country",
-    "exit.note.fmv_window",
-    "exit.note.fmv_missing",
-    "exit.note.tightening",
-    "exit.note.income",
-    "exit.note.non_reportable",
-    "exit.note.non_austrian",
-    "exit.note.review_gate",
+// Match the original model wording independently of the language of the
+// handoff. Preserve unfamiliar notes verbatim, including their cautions.
+const NOTES: &[(&str, &str)] = &[
+    ("EXIT_TAX_REVIEW_GATE", "exit.note.review_gate"),
+    ("_ASSUMPTION_ALT_EXCLUDED", "exit.note.altbestand"),
+    ("_ASSUMPTION_RATE", "exit.note.rate"),
+    ("_ASSUMPTION_DERIVED_TOKENS", "exit.note.income"),
+    ("_ASSUMPTION_UNTAGGED_DISPOSAL", "exit.note.non_reportable"),
+    ("_ASSUMPTION_DEFERRAL_EU", "exit.note.eu_eea"),
+    ("_ASSUMPTION_DEFERRAL_THIRD", "exit.note.third_country"),
+    ("_ASSUMPTION_FMV", "exit.note.fmv_window"),
+    ("_ASSUMPTION_FUTURE_TIGHTENING", "exit.note.tightening"),
+    ("_ASSUMPTION_GENERIC", "exit.note.non_austrian"),
+    ("_ASSUMPTION_OLD_RULES", "exit.note.old_rules"),
+    ("_ASSUMPTION_ASSUMED_PRICE", "exit.note.assumed_price"),
+    ("missing", "exit.note.fmv_missing"),
 ];
 
 fn translated(lang: Lang, note: &str) -> String {
     NOTES
         .iter()
-        .find(|key| Lang::En.get(key) == Some(note))
-        .and_then(|key| lang.get(key))
+        .find(|(id, _)| crate::exit_tax::matches_note(id, note))
+        .and_then(|(_, key)| lang.get(key))
         .unwrap_or(note)
         .to_owned()
 }
+
 /// A float amount, `None` when Python left it unknown.
 fn amount(v: &Value, key: &str) -> Cell {
     match value(v, key) {
@@ -271,7 +274,7 @@ pub fn exit_tax(model: &Value) -> Document {
         "deemed_disposal_totals",
         t("exit.totals").into(),
         vec![
-            col("regime", t("at.col.regime"), Kind::Text, 1.4),
+            col("regime", t("at.col.regime"), Kind::Text, 2.0),
             col("quantity", t("col.quantity_btc"), Kind::Btc, 1.2),
             col("quantity_msat", t("col.quantity_msat"), Kind::Msat, 1.0),
             col("market_value", tf("col.market_value"), Kind::Fiat, 1.2),
@@ -417,8 +420,27 @@ pub fn exit_tax(model: &Value) -> Document {
         fiat: currency,
         country,
         lang,
-        watermark: None,
+        watermark: exit_pdf_draft(report).then(|| t("doc.watermark.draft").into()),
         privacy_mode: false,
         sections,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_assumptions_use_localized_prose_and_keep_unknown_warnings() {
+        for lang in [Lang::De, Lang::En, Lang::Es, Lang::Ja] {
+            for &(id, key) in NOTES {
+                let raw = py_str(&crate::exit_tax::note(id));
+                let shown = translated(lang, &raw);
+                assert_eq!(shown, lang.t(key));
+                assert!(!shown.starts_with("EXIT"));
+                assert!(!shown.contains("kassiber rates"));
+            }
+            assert_eq!(translated(lang, "additional caution"), "additional caution");
+        }
     }
 }

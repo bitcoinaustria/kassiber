@@ -81,6 +81,13 @@ wallet labels with custody categories and strips transaction IDs), and `draft`
 record). `draft` and `privacy_mode` are also accepted by the other report
 export kinds (`export_pdf`, `export_xlsx`, `export_csv`, `export_summary_pdf`,
 `export_austrian_e1kv_*`, `export_exit_tax_*`, `export_year_handoff`).
+Rendered wealth statements show provisional figures when selected
+sources fall short of the cutoff. The read model's `isDraft` still reports
+draft admission separately.
+For `ui.reports.export_exit_tax_pdf`, a managed filename includes `-draft`
+when the estimate has missing market prices or quarantined rows. This
+reflects the PDF watermark. Only an explicit draft request allows draft
+admission.
 
 `ui.journals.verify` (read) runs the [reproducibility check](replay-bundle.md) on
 the open book; it accepts only `limit` (1-200, default 20) and returns the
@@ -1109,6 +1116,22 @@ store. A moved, shared or detached wallet causes a conflict. An individual
 wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
+
+`ui.reports.preview_layout` is a scoped, read-only desktop request. It
+takes a report kind, its typed export options and a one-based page number.
+The source-of-funds variant requires the current review fingerprint.
+The reply contains document language, draft and provisional flags, the reasons
+for provisional figures (`period_open` and `incomplete_coverage`), missing
+rate status, page count and generated
+page drawings (up to five pages within a 4 MiB drawing budget, otherwise
+only the requested page). The request cannot supply a document, template
+or file path. It creates no export and grants no disclosure. The assistant
+has no preview tool.
+
+The wealth and exit-tax PDF export replies include a `missing_rates`
+boolean derived from the report used to write the file. The desktop
+uses that value for the confirmation even if the earlier preview
+used different market data.
 
 `ui.loans.review` reads one local BTC transaction by internal `transaction` id.
 It returns available choices with exact msat strings and a `plan_digest` per

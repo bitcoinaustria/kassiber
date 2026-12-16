@@ -77,6 +77,18 @@ allows it): links then open only on an explorer the user added, and without
 one no explorer link is shown. The choice is a renderer preference, kept apart
 from the setup-derived fallback so a backend refresh cannot re-enable it.
 
+The desktop's local service generates report PDFs with Typst. Templates
+can access only bundled resources and data supplied in memory. Rendering
+runs with the service's permissions, without a separate OS sandbox or
+container. **PDF preview** uses this same layout step. The service supplies
+freshly drawn pages to the desktop, which displays them as inert images.
+The preview accepts only report selections. It cannot open PDF bytes, file
+paths, URLs or attached invoices. The page images stay in memory and leave
+the view when the book changes, the app locks or masking is enabled.
+**Open** hands a saved file or a managed attachment to the system's default
+application on request. That application has its own permissions and network
+policy.
+
 PDFs are portable. Their internal links stay inside the document. The
 final footer links to `https://github.com/bitcoinaustria/kassiber` with
 no book data or tracking parameters. Creating a PDF contacts no site. For
@@ -92,8 +104,8 @@ omits all transaction IDs by default. If you include the target ID, only
 an existing link to the matching public explorer can appear with it.
 The [payment path](source-of-funds-review.md#payment-path) can include
 individually selected ordinary transfers. The compact diagram groups
-shared transactions. Equal-width bands conceal the split unless the user
-selects branch amounts, which also reveals the last network fee. Exact
+shared transactions. Lines omit the split by default. Selecting branch
+amounts shows proportional bands and reveals the last network fee. Exact
 amounts can help identify transactions even without IDs. Publishing both a preparation
 transaction and a later spend may link previously separate histories even
 when the shared rounds themselves are omitted. Each reference can reveal
@@ -101,7 +113,9 @@ other public inputs and outputs. Neither compact layout includes custom
 server names. Amounts and dates can still identify a
 payment. The local case, machine response and diagrams can contain the
 underlying records. Selecting originals for a Minimal bundle shares their
-full contents and metadata. The PDF is the holder’s declaration. The project
+full contents and metadata. Source-of-funds PDF keywords omit the tax
+country. The language and formatting of the PDF can still suggest a region.
+The PDF is the holder’s declaration. The project
 does not authenticate the document or its author. A modified program can
 produce a similar document, including the project link and file hashes.
 

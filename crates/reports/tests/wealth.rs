@@ -363,6 +363,75 @@ fn missing_cutoff_rate_fails_closed_for_market_value() {
     assert_eq!(field(totals, "lowerOfCostOrMarket"), &Value::Null);
     assert_eq!(field(totals, "unrealizedPnl"), &Value::Null);
     assert!(!list(field(&report, "missingFmvAssets")).is_empty());
+    for valuation in [true, false] {
+        let path = dir.path().join(format!("wealth-{valuation}.pdf"));
+        let args = dict([
+            ("workspace", s("Privat")),
+            ("profile", s("Hauptbuch AT")),
+            ("as_of", s("2024-12-31")),
+            ("include_valuation", Value::Bool(valuation)),
+            ("file", s(path.to_str().unwrap())),
+        ]);
+        let model = kassiber_reports::wealth::model(conn, &args, &Fixed).unwrap();
+        let doc = report_design::wealth(&model);
+        let summary = doc.sections.iter().find(|s| s.id == "summary").unwrap();
+        let report_design::Block::Kpis(figures) = &summary.blocks[0] else {
+            panic!("expected wealth summary figures");
+        };
+        assert_eq!(figures[0].key, "total_quantity");
+        assert_eq!(figures[0].detail.is_empty(), !valuation);
+        for key in ["alt_quantity", "neu_quantity"] {
+            assert_eq!(figures.iter().any(|kpi| kpi.key == key), !valuation);
+        }
+        let saved = kassiber_reports::export_request::execute(
+            conn,
+            "reports.export-wealth-pdf",
+            &args,
+            dir.path(),
+            &Fixed,
+        )
+        .unwrap();
+        assert_eq!(field(&saved, "missing_rates"), &Value::Bool(valuation));
+    }
+    let path = dir.path().join("exit.pdf");
+    let saved = kassiber_reports::export_request::execute(
+        conn,
+        "reports.export-exit-tax-pdf",
+        &dict([
+            ("workspace", s("Privat")),
+            ("profile", s("Hauptbuch AT")),
+            ("departure_date", s("2024-12-31")),
+            ("file", s(path.to_str().unwrap())),
+        ]),
+        dir.path(),
+        &Fixed,
+    )
+    .unwrap();
+    assert_eq!(field(&saved, "missing_rates"), &Value::Bool(true));
+
+    // The managed PDF should identify the watermark even when the caller
+    // requested a regular export. An estimate with rates stays unmarked.
+    conn.execute_batch(
+        "INSERT INTO settings(key,value) VALUES('context_workspace','ws-1'),('context_profile','prof-at')",
+    )
+    .unwrap();
+    for (day, draft) in [("2024-12-31", true), ("2025-12-31", false)] {
+        let saved = kassiber_reports::export_request::execute(
+            conn,
+            "ui.reports.export_exit_tax_pdf",
+            &dict([
+                ("departure_date", s(day)),
+                ("privacy_mode", Value::Bool(true)),
+            ]),
+            dir.path(),
+            &Fixed,
+        )
+        .unwrap();
+        assert_eq!(field(&saved, "missing_rates"), &Value::Bool(draft));
+        let name = py_str(field(&saved, "filename"));
+        assert!(name.contains("-minimal-"), "{name}");
+        assert_eq!(name.contains("-draft-"), draft, "{name}");
+    }
 }
 
 #[test]
@@ -886,6 +955,58 @@ fn us_global_then_wallet_post_2025_reports_exact_wallet_basis() {
 }
 
 #[test]
+fn private_wealth_scope_includes_empty_wallets_only_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(&dir.path().join("data"), None).unwrap();
+    let conn = book.connection();
+    seed_austrian_book(conn);
+    conn.execute_batch(
+        "INSERT INTO wallets(id, workspace_id, profile_id, label, kind, config_json, created_at)
+         VALUES ('empty', 'ws-1', 'prof-at', 'Empty exchange', 'strike', '{}', '2020-01-01T00:00:00Z')",
+    ).unwrap();
+    for (selected, expected) in [
+        (Value::Null, vec![s("platform"), s("self_custody")]),
+        (Value::List(vec![s("Empty exchange")]), vec![s("platform")]),
+        (
+            Value::List(vec![s("Coldcard Tresor")]),
+            vec![s("self_custody")],
+        ),
+    ] {
+        let args = dict([
+            ("workspace", s("Privat")),
+            ("profile", s("Hauptbuch AT")),
+            ("privacy_mode", Value::Bool(true)),
+            ("as_of", s("2025-12-31")),
+            ("wallets", selected),
+        ]);
+        let model = kassiber_reports::wealth::model(conn, &args, &Fixed).unwrap();
+        let report = field(&model, "report");
+        assert_eq!(list(field(report, "scopeCustodyClasses")), expected);
+        assert!(list(field(report, "walletScope")).is_empty());
+        let mut doc = report_design::wealth(&model);
+        // The export applies redaction to the shared source coverage table too.
+        doc.apply_privacy_mode_for(
+            &[
+                ("Empty exchange".to_owned(), "platform"),
+                ("Coldcard Tresor".to_owned(), "self_custody"),
+                ("Sparrow Alltag".to_owned(), "self_custody"),
+            ]
+            .into(),
+        );
+        let visible = format!("{doc:?}");
+        assert!(!visible.contains("Empty exchange"));
+        assert_eq!(
+            visible.contains("Handelsplattform"),
+            expected.contains(&s("platform"))
+        );
+        assert_eq!(
+            visible.contains("Eigenverwahrung"),
+            expected.contains(&s("self_custody"))
+        );
+    }
+}
+
+#[test]
 fn custodial_exchange_kinds_classify_as_platform() {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(&dir.path().join("data"), None).unwrap();
@@ -1105,4 +1226,68 @@ fn daemon_exit_tax_draft_export_admits_a_stale_book() {
         kassiber_reports::export_request::execute(conn, command, &dict(draft), dir.path(), &Fixed)
             .unwrap_or_else(|e| panic!("{command} draft: {} {}", e.code, e.message));
     }
+}
+
+#[test]
+fn preview_layout_is_read_only_and_refuses_document_inputs() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(&dir.path().join("data"), None).unwrap();
+    let conn = book.connection();
+    seed_austrian_book(conn);
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO settings(key,value) VALUES
+        ('context_workspace','ws-1'),('context_profile','prof-at'),
+        ('database_instance_id','0123456789abcdef0123456789abcdef');",
+    )
+    .unwrap();
+    let changes = conn.total_changes();
+    let call = |request: serde_json::Value| {
+        let args = kassiber_pytext::loads(&request.to_string()).unwrap();
+        kassiber_reports::execute_with_sources(conn, "ui.reports.preview_layout", &args, &Fixed)
+    };
+    let request = json!({"report":"wealth","options":{"as_of":"2025-12-31","include_valuation":false,"privacy_mode":true},"page":1});
+    let result = call(request.clone()).unwrap();
+    let summary =
+        call(json!({"report":"summary","options":{"year":2026,"privacy_mode":true},"page":1}))
+            .unwrap();
+    assert_eq!(field(&summary, "provisional"), &Value::Bool(true));
+    assert_eq!(field(&summary, "period_open"), &Value::Bool(true));
+    assert_eq!(field(&result, "period_open"), &Value::Bool(false));
+    assert_eq!(
+        field(&result, "incomplete_coverage"),
+        field(&result, "provisional")
+    );
+    assert_eq!(field(&summary, "draft"), &Value::Bool(false));
+    let sheet = &list(field(&result, "sheets"))[0];
+    assert!(py_str(field(sheet, "svg")).starts_with("<svg"));
+    assert_eq!(field(&result, "language"), &s("de"));
+    for key in [
+        "path",
+        "file",
+        "url",
+        "attachment",
+        "pdf",
+        "svg",
+        "template",
+        "profile",
+        "assumed_btc_price",
+    ] {
+        let mut bad = request.clone();
+        bad["options"][key] = json!("example");
+        assert!(call(bad).is_err(), "{key}");
+        let mut bad = request.clone();
+        bad[key] = json!("example");
+        assert!(call(bad).is_err(), "{key}");
+    }
+    for (field, invalid) in [
+        ("report", json!("attachment")),
+        ("page", json!(0)),
+        ("page", json!(-1)),
+    ] {
+        let mut bad = request.clone();
+        bad[field] = invalid;
+        assert!(call(bad).is_err());
+    }
+    assert_eq!(changes, conn.total_changes());
 }

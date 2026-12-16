@@ -2,8 +2,9 @@
 
 **Status:** implemented in the Rust backend as a **preview** country
 (2026-11-07; [implementation](#implementation)). Not reviewed by a German
-tax adviser (Steuerberater). Every German report and screen carries the
-preview notice until one does. Nothing here is tax advice.
+tax adviser (Steuerberater).
+XLSX and CSV exports carry the preview notice.
+Nothing here is tax advice.
 
 This document says what a German book must compute and report so that an
 implementation on the Rust country registry can be written and tested without
@@ -283,7 +284,7 @@ Austrian Jänner); numbers `1.234,56`, dates `15.03.2025`, as for Austria.
 
 1. **Scope** adds: method („FIFO je Wallet“ or „Durchschnittsmethode,
    Haltefrist nach FIFO, je Wallet“), the price source and the count of rows
-   priced exactly vs with daily prices (Rn. 90, 91), and the preview notice.
+   priced exactly vs with daily prices (Rn. 90, 91).
 2. **Anlage SO** section (after Income), per tax year:
    - Kryptowerte (§ 23): Bezeichnung „Kryptowerte lt. Aufstellung“, period,
      Veräußerungspreis, Anschaffungskosten, Werbungskosten and Gewinn/Verlust,
@@ -486,7 +487,7 @@ sections after Income, in German (`Januar`, `1.234,56`, `15.03.2025`):
 
 The Method section states the holding rule, the per-wallet method, the fee
 treatment, how many rows were priced at which granularity (Rn. 90, 91) and
-what stays unbooked. The preview notice is on every page, the XLSX summary
+what stays unbooked. The preview notice appears in the XLSX summary
 and the CSV summary and manifest.
 
 ### Using it

@@ -1638,8 +1638,10 @@ wallets) and the Austrian report (its tax year's end, or today for the running
 year) add a provisional note and a table of the lagging sources with their
 action to the issues section of the PDF and XLSX, `source_coverage.csv` plus a
 `source_coverage,notice` row in `summary.csv`, and `source_coverage_notice` in
-the CSV manifest. Export proceeds, no figure changes, and a book whose sources
-all reach the period end exports exactly as before.
+the CSV manifest. The wealth statement checks the selected wallets through
+its cutoff date and puts the same warning and table in Scope. A draft keeps
+its watermark and draft status. Coverage alone changes no figures and does
+not block export.
 `ui.report.blockers` is unchanged and takes no period. The assistant
 reads `ui_sources_coverage` with the report's period end instead
 ([AI](ai.md)).
