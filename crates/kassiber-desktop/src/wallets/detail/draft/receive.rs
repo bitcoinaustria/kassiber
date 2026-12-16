@@ -8,6 +8,7 @@ pub(super) struct State {
     pub(super) index: Option<u64>,
     pub(super) location: Option<Value>,
     pub(super) checking: bool,
+    pub(super) label: TextEdit,
     pub(super) copied: bool,
     pub(super) zoomed: bool,
     pub(super) displayed: bool,
@@ -36,7 +37,7 @@ pub(super) fn valid(r: &Value) -> bool {
     };
     a.to_string() == address
         && r["index"].as_u64().is_some_and(|n| n < 1 << 31)
-        && matches!((r["total"].as_u64(),r["required"].as_u64()),(Some(n),Some(k)) if (1..=15).contains(&n) && (1..=n).contains(&k)
+        && matches!((r["total"].as_u64(),r["required"].as_u64()),(Some(n),Some(k)) if (1..=16).contains(&n) && (1..=n).contains(&k)
         && if n==1 && r["taproot"]==true{a.script_pubkey().is_p2tr() && r["device_display"]!=true}else if n == 1 { a.script_pubkey().is_p2wpkh() } else { a.script_pubkey().is_p2wsh() })
 }
 
@@ -85,7 +86,7 @@ fn display(a: &mut App, model: usb::Device, signing: bool) {
     let mut args = json!({"wallet":d.wallet,"display_address":r["address"],"index":r["index"],"network":r["network"]});
     if let Some(location) = &f.receive.location {
         args["inspect"] = location.clone();
-    } else if let Some(i) = f.receive.index {
+    } else if let Some(i) = r["index"].as_u64() {
         args["receive_index"] = json!(i);
     }
     if signing {
@@ -166,10 +167,47 @@ pub(super) fn reply(f: &mut Form, r: &Reply, wallet: &str) {
             f.error = Some(t("connections:draft.receiveError"));
         }
     } else if ok && v.get("accounts").is_none() && v.get("policy").is_none() {
+        f.receive.label = TextEdit::new(v["label"].as_str().unwrap_or_default());
         f.review = Some(v.clone());
     } else {
-        f.error = Some(t("connections:draft.receiveError"));
+        f.error = Some(t(
+            if r.error_detail["code"].as_str() == Some("receive_gap") {
+                "connections:explorer.gap"
+            } else {
+                "connections:draft.receiveError"
+            },
+        ));
     }
+}
+
+fn save_label(a: &mut App) {
+    if !payment_scope(a) {
+        return;
+    }
+    let Some(f) = &a.wallets.detail.draft else {
+        return;
+    };
+    let Some(r) = &f.review else { return };
+    if !f.receiving
+        || f.receive.checking
+        || f.pending.is_some()
+        || f.usb.is_some()
+        || !valid(r)
+        || f.message.is_some()
+    {
+        return;
+    }
+    let label = f.receive.label.text.trim();
+    if label.chars().count() > 120 || label == r["label"].as_str().unwrap_or_default() {
+        return;
+    }
+    let subject = format!("{}/{}", r["branch"], r["index"]);
+    organize::update(
+        a,
+        "address",
+        json!([subject]),
+        json!({"branch":r["branch"],"index":r["index"],"network":r["network"],"address":r["address"],"label":label}),
+    );
 }
 
 fn next(a: &mut App) {
@@ -390,6 +428,52 @@ fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El 
     ))
 }
 
+// A bulk action must cover the entire list shown. Never release a held
+// coin, a collection lock or a mixture of existing individual locks.
+fn address_lock(q: &queue::State, r: &Value) -> Option<(bool, Vec<String>)> {
+    if q.busy() || !q.workspace["revision"].is_i64() || r["more_coins"] == true {
+        return None;
+    }
+    let mut points = Vec::new();
+    let mut locked = None;
+    for (op, _) in spendable(r) {
+        let coin = &q.workspace["coin"][op];
+        let current = coin["locked"] == true;
+        if q.held.get(op).is_some()
+            || q.workspace["collection"][coin["tag"].as_str().unwrap_or("")]["locked"] == true
+            || locked.is_some_and(|was| was != current)
+            || points.len() >= MAX_INPUTS
+        {
+            return None;
+        }
+        locked = Some(current);
+        points.push(op.to_owned());
+    }
+    Some((!locked?, points))
+}
+
+fn change_lock(a: &mut App, lock: bool, points: &[String]) {
+    let d = &a.wallets.detail;
+    let Some(f) = &d.draft else { return };
+    let Some(r) = &f.review else { return };
+    if !payment_scope(a)
+        || super::super::sync_running(a)
+        || !f.receiving
+        || f.receive.location.is_none()
+        || f.pending.is_some()
+        || f.message.is_some()
+        || f.usb.is_some()
+        || f.receive.checking
+        || r["wallet"] != d.wallet
+        || r["inspected"] != true
+        || !valid(r)
+        || !address_lock(&d.queue, r).is_some_and(|(to, now)| to == lock && now == points)
+    {
+        return;
+    }
+    organize::update(a, "coin", json!(points), json!({"locked":lock}));
+}
+
 fn can_pay(a: &App, r: &Value) -> bool {
     let d = &a.wallets.detail;
     !super::super::sync_running(a)
@@ -428,7 +512,6 @@ fn select_action(a: &mut App, pay: bool) {
             ..Default::default()
         });
     } else if !pay
-        && r["taproot"] != true
         && r["total"] == 1
         && let Some(f) = &mut a.wallets.detail.draft
     {
@@ -535,7 +618,69 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                 );
             }
             detail = detail.child(copy_target(tk, "wd-copy-address", block));
-            if f.receive.location.is_none() && r["next_index"].is_u64() {
+            let dirty = f.receive.label.text.trim() != r["label"].as_str().unwrap_or_default();
+            if a.wallets.detail.queue.workspace["revision"].is_i64() {
+                let name = t("connections:explorer.addressLabel");
+                let input = rune::text_input(&f.receive.label, tk.tsm(400.))
+                    .key("wd-address-label")
+                    .single_line()
+                    .grow(1.)
+                    .min_w(0.)
+                    .px(tk.r(0.7))
+                    .color(tk.fg)
+                    .label(name.clone())
+                    .placeholder(name, tk.muted_fg)
+                    .on_edit_opt(|a: &mut App| {
+                        Some(&mut a.wallets.detail.draft.as_mut()?.receive.label)
+                    })
+                    .on_submit(|a: &mut App, _| save_label(a));
+                let mut line = row().w_full().gap(tk.r(0.4)).center_y().child(
+                    ui::field_frame(tk, "wd-label-frame")
+                        .grow(1.)
+                        .min_w(0.)
+                        .h(tk.r(2.25))
+                        .center_y()
+                        .child(input),
+                );
+                if dirty {
+                    let enabled = !a.wallets.detail.queue.busy()
+                        && f.receive.label.text.trim().chars().count() <= 120;
+                    let save = button(
+                        tk,
+                        "wd-label-save",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.save"),
+                        enabled,
+                    );
+                    line = line.child(if enabled {
+                        save.on_press(save_label)
+                    } else {
+                        save
+                    });
+                }
+                detail = detail.child(line);
+                if r["branch"] == 0 && (dirty || r["label"].is_string()) {
+                    detail = detail.child(ui::helper(tk, &t("connections:explorer.assigned")));
+                }
+            }
+            let last = if r["pending"] == true {
+                t("connections:explorer.pendingUse")
+            } else if let Some(date) = r["last_used"].as_str() {
+                tr(
+                    "connections:explorer.lastUse",
+                    &[("date", &crate::format::tx_date(date, true))],
+                )
+            } else {
+                t("connections:explorer.unseen")
+            };
+            detail = detail.child(ui::helper(tk, &last));
+            if f.receive.location.is_none()
+                && r["next_index"].is_u64()
+                && !dirty
+                && !a.wallets.detail.queue.busy()
+            {
                 detail = detail.child(
                     row().child(
                         button(
@@ -601,7 +746,28 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                         .on_press(|a: &mut App| select_action(a, true)),
                     );
                 }
-                if r["total"] == 1 && r["taproot"] != true {
+                if !super::super::sync_running(a)
+                    && let Some((lock, points)) = address_lock(&a.wallets.detail.queue, r)
+                {
+                    let label = t(if lock {
+                        "connections:explorer.freezeCoins"
+                    } else {
+                        "connections:explorer.thawCoins"
+                    });
+                    actions = actions.child(
+                        button(
+                            tk,
+                            "wd-address-lock",
+                            Variant::Outline,
+                            Size::Sm,
+                            Some(if lock { &I::LOCK } else { &I::LOCK_OPEN }),
+                            &format!("{label} ({})", points.len()),
+                            true,
+                        )
+                        .on_press(move |a: &mut App| change_lock(a, lock, &points)),
+                    );
+                }
+                if r["total"] == 1 {
                     actions = actions.child(
                         button(
                             tk,
@@ -825,6 +991,29 @@ mod tests {
         assert!(f.review.is_none() && f.error.is_some());
     }
 
+    #[test]
+    fn address_locks_exclude_partial_mixed_held_and_collection_locked_sets() {
+        let mut q = queue::State::default();
+        q.workspace = json!({"revision":0});
+        let mut r = json!({"utxos":[{"asset":"BTC","amount_sat":1,"confirmation_status":"confirmed","outpoint":"a"},{"asset":"BTC","amount_sat":2,"confirmation_status":"confirmed","outpoint":"b"}]});
+        assert_eq!(
+            address_lock(&q, &r),
+            Some((true, vec!["a".into(), "b".into()]))
+        );
+        q.workspace["coin"]["a"]["locked"] = json!(true);
+        assert!(address_lock(&q, &r).is_none());
+        q.workspace["coin"]["b"]["locked"] = json!(true);
+        assert!(!address_lock(&q, &r).unwrap().0);
+        r["more_coins"] = json!(true);
+        assert!(address_lock(&q, &r).is_none());
+        r["more_coins"] = json!(false);
+        q.held = json!({"a":"draft"});
+        assert!(address_lock(&q, &r).is_none());
+        q.held = Value::Null;
+        q.workspace["coin"]["a"]["tag"] = json!("reserve");
+        q.workspace["collection"]["reserve"]["locked"] = json!(true);
+        assert!(address_lock(&q, &r).is_none());
+    }
     #[test]
     fn address_picker_is_scoped_and_never_preselects() {
         let mut a = quiet_app();

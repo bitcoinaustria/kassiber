@@ -77,7 +77,7 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
     d.policy = Policy::Unsupported;
     if r.error.is_none()
         && r.data["wallet"] == d.wallet
-        && let Some(total @ 1..=15) = r.data["total"].as_u64()
+        && let Some(total @ 1..=16) = r.data["total"].as_u64()
         && let Some(required) = r.data["required"].as_u64()
         && (1..=total).contains(&required)
     {

@@ -2,6 +2,7 @@
 //! Only a verified response to the pending private ticket releases a proof.
 use super::*;
 use crate::{ui::ic, wallets::detail::signers};
+use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
 
 #[derive(Default)]
 pub(super) struct State {
@@ -9,6 +10,10 @@ pub(super) struct State {
     signature: TextEdit,
     pub(super) reviewed: Option<String>,
     submitted: Option<String>,
+    requesting: bool,
+    challenge: Option<String>,
+    qr: Option<exchange::Frames>,
+    scan: Option<airgap::Scan>,
     pub(super) verified: Option<String>,
 }
 
@@ -50,6 +55,39 @@ fn review(a: &mut App) {
     }
 }
 
+fn request(a: &mut App) {
+    if !payment_scope(a) || !signers::visible(a) {
+        return;
+    }
+    let d = &a.wallets.detail;
+    let Some(f) = &d.draft else { return };
+    let (Some(m), Some(loc)) = (&f.message, &f.receive.location) else {
+        return;
+    };
+    let Some(msg) = &m.reviewed else { return };
+    if !f.receiving
+        || f.pending.is_some()
+        || f.usb.is_some()
+        || f.device.is_some()
+        || m.verified.is_some()
+        || f.address_export.is_some()
+    {
+        return;
+    }
+    let ticket = a.send_ticket(
+        pro::POLICY,
+        json!({"wallet":d.wallet,"inspect":loc,"message":msg,"bip322_request":true}),
+        TAG,
+    );
+    if let Some(f) = &mut a.wallets.detail.draft
+        && let Some(m) = &mut f.message
+    {
+        m.requesting = true;
+        f.pending = Some(ticket);
+        f.error = None;
+    }
+}
+
 pub(super) fn verify(a: &mut App, proof: String) {
     if !signers::visible(a) {
         return;
@@ -69,7 +107,8 @@ pub(super) fn verify(a: &mut App, proof: String) {
         || m.verified.is_some()
         || m.submitted.is_some()
         || !valid(msg)
-        || proof.len() != 88
+        || !(1..=16384).contains(&proof.len())
+        || (f.address_export.is_some() && proof.len() != 88)
     {
         return;
     }
@@ -87,24 +126,178 @@ pub(super) fn verify(a: &mut App, proof: String) {
 pub(super) fn verified(f: &mut Form, r: &Reply, wallet: &str) {
     let Some(m) = &mut f.message else { return };
     let proof = m.submitted.take();
+    let requesting = std::mem::take(&mut m.requesting);
     if r.error.is_none()
         && r.kind == pro::POLICY
-        && r.data["verified"] == true
+        && ((requesting && r.data["challenge"].is_string())
+            || (!requesting && r.data["verified"] == true && proof.is_some()))
         && r.data["wallet"] == wallet
         && m.reviewed.is_some()
-        && proof.is_some()
         && f.receive.location.as_ref().is_some_and(|loc| {
             ["address", "index", "branch", "network"]
                 .iter()
                 .all(|k| r.data[*k] == loc[*k])
         })
     {
-        m.verified = proof;
+        if requesting {
+            m.challenge = r.data["challenge"].as_str().map(str::to_owned);
+        } else {
+            m.verified = r.data["simple"].as_str().map(str::to_owned).or(proof);
+        }
         f.error = None;
     } else {
         m.verified = None;
         f.error = Some(t("connections:explorer.failed"));
     }
+}
+
+// Bind asynchronous file dialogs to the reviewed message, book and address.
+// File import is always verification, never a payment or a signing request.
+#[derive(PartialEq)]
+struct Selection {
+    generation: u64,
+    wallet: String,
+    serial: u64,
+    location: Value,
+    message: String,
+}
+impl Selection {
+    fn current(a: &App) -> Option<Self> {
+        if !payment_scope(a) {
+            return None;
+        }
+        let d = &a.wallets.detail;
+        let f = d.draft.as_ref()?;
+        let m = f.message.as_ref()?;
+        if !f.receiving
+            || f.address_export.is_some()
+            || f.pending.is_some()
+            || f.usb.is_some()
+            || f.device.is_some()
+            || m.verified.is_some()
+            || m.qr.is_some()
+            || m.scan.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            generation: a.book_generation,
+            wallet: d.wallet.clone(),
+            serial: f.serial,
+            location: f.receive.location.clone()?,
+            message: m.reviewed.clone()?,
+        })
+    }
+}
+fn save_challenge(a: &mut App, tx: &mut Tx) {
+    let Some(token) = Selection::current(a) else {
+        return;
+    };
+    tx.save_file(
+        rune::FileDialogOptions {
+            file_name: Some("bip322-signmessage.psbt".into()),
+            ..Default::default()
+        },
+        move |a: &mut App, result, _: &mut Tx| {
+            if Selection::current(a).as_ref() != Some(&token) || matches!(result, Ok(None)) {
+                return;
+            }
+            let Some(f) = &mut a.wallets.detail.draft else {
+                return;
+            };
+            let raw = f
+                .message
+                .as_ref()
+                .and_then(|m| m.challenge.as_ref())
+                .and_then(|s| STANDARD.decode(s).ok())
+                .filter(|b| b.starts_with(b"psbt\xff"));
+            if let (Ok(Some(path)), Some(bytes)) = (result, raw)
+                && write_new(&path, &bytes).is_ok()
+            {
+                let name = path.to_string_lossy();
+                crate::toastopen::saved_toast(
+                    a,
+                    ToastTone::Success,
+                    &t("connections:draft.saved"),
+                    Some(name.to_string()),
+                    Some("wallet-message"),
+                    &name,
+                    false,
+                );
+            } else {
+                f.error = Some(t("connections:draft.writeError"));
+            }
+        },
+    );
+}
+fn import_proof(a: &mut App, tx: &mut Tx) {
+    let Some(token) = Selection::current(a) else {
+        return;
+    };
+    tx.open_file(
+        rune::FileDialogOptions::default(),
+        move |a: &mut App, result, _: &mut Tx| {
+            if Selection::current(a).as_ref() != Some(&token) || matches!(result, Ok(None)) {
+                return;
+            }
+            accept_response(
+                a,
+                result
+                    .ok()
+                    .flatten()
+                    .and_then(|path| pro::read_file(&path, 16384)),
+            );
+        },
+    );
+}
+
+fn accept_response(a: &mut App, raw: Option<Vec<u8>>) {
+    if Selection::current(a).is_none() {
+        return;
+    }
+    let proof = raw.filter(|b| b.len() <= 16384).and_then(|raw| {
+        if raw.starts_with(b"psbt\xff") {
+            Some(STANDARD.encode(raw))
+        } else {
+            String::from_utf8(raw).ok().map(|s| s.trim().to_owned())
+        }
+    });
+    if let Some(proof) = proof.filter(|s| (1..=16384).contains(&s.len())) {
+        verify(a, proof);
+    } else if let Some(f) = &mut a.wallets.detail.draft {
+        f.error = Some(t("connections:explorer.failed"));
+    }
+}
+
+fn display_request(a: &mut App, ur: bool) {
+    if Selection::current(a).is_none() {
+        return;
+    }
+    let m = state(a);
+    let Some(bytes) = m.challenge.as_ref().and_then(|s| STANDARD.decode(s).ok()) else {
+        return;
+    };
+    m.qr = if ur {
+        exchange::Frames::ur(&bytes, "crypto-psbt")
+    } else {
+        exchange::Frames::new(bytes)
+    };
+}
+
+pub(super) fn exchanging(m: &State) -> bool {
+    m.qr.is_some() || m.scan.is_some()
+}
+pub(super) fn poll(a: &mut App, tx: &mut Tx) -> Option<bool> {
+    let m = a.wallets.detail.draft.as_mut()?.message.as_mut()?;
+    if let Some(qr) = &mut m.qr {
+        return Some(qr.poll(tx));
+    }
+    let (changed, response) = m.scan.as_mut()?.poll(airgap::Purpose::Payment);
+    if response.is_some() {
+        m.scan = None;
+        accept_response(a, response);
+    }
+    Some(changed)
 }
 
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) {
@@ -132,7 +325,14 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                 .child(rune::el().grow(1.))
                 .child(
                     text(format!(
-                        "BIP137 · {}",
+                        "{} · {}",
+                        if r["taproot"] == true {
+                            "BIP322"
+                        } else if f.address_export.is_some() {
+                            "BIP137"
+                        } else {
+                            "BIP137 / BIP322"
+                        },
                         r["network"].as_str().unwrap_or_default()
                     ))
                     .font(tk.txs(500.))
@@ -170,7 +370,40 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                 a.wallets.detail.is_copied("wd-csv-message-copy", a.clock),
             ));
         }
-        if let Some(proof) = &m.verified {
+        if let Some(qr) = &m.qr {
+            body = body.child(qr.display(tk));
+            if qr.parts.len() > 1 {
+                footer.push(
+                    button(
+                        tk,
+                        "wd-message-pause",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t(if qr.paused {
+                            "connections:draft.resume"
+                        } else {
+                            "connections:draft.pause"
+                        }),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        if let Some(qr) = a
+                            .wallets
+                            .detail
+                            .draft
+                            .as_mut()
+                            .and_then(|f| f.message.as_mut())
+                            .and_then(|m| m.qr.as_mut())
+                        {
+                            qr.paused = !qr.paused;
+                        }
+                    }),
+                );
+            }
+        } else if let Some(scan) = &m.scan {
+            body = body.child(scan.panel(tk));
+        } else if let Some(proof) = &m.verified {
             if f.address_export.is_some() {
                 footer.push(
                     button(
@@ -225,14 +458,86 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                     .child(ui::helper(tk, &t("connections:explorer.warning")))
                     .child(rune::el().w_full().h(1.).fill(tk.border));
             }
+            if f.address_export.is_none() {
+                if let Some(psbt) = &m.challenge {
+                    body = body
+                        .child(ui::label(
+                            tk,
+                            &t("connections:explorer.challengeContainsMessage"),
+                        ))
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(tk.r(0.5))
+                                .child(
+                                    button(
+                                        tk,
+                                        "wd-bip322-save",
+                                        Variant::Outline,
+                                        Size::Sm,
+                                        Some(&I::FILE_DOWN),
+                                        &t("connections:explorer.saveChallenge"),
+                                        true,
+                                    )
+                                    .on_press(save_challenge),
+                                )
+                                .children(["BBQr", "BC-UR"].into_iter().map(|label| {
+                                    button(
+                                        tk,
+                                        format!("wd-proof-{label}"),
+                                        Variant::Outline,
+                                        Size::Sm,
+                                        None,
+                                        label,
+                                        true,
+                                    )
+                                    .on_press(
+                                        move |a: &mut App| display_request(a, label == "BC-UR"),
+                                    )
+                                }))
+                                .flex_wrap()
+                                .child(ui::copy_button(
+                                    tk,
+                                    "wd-bip322-copy",
+                                    psbt,
+                                    Some(t("connections:explorer.bip322Copy")),
+                                    false,
+                                    a.wallets.detail.is_copied("wd-bip322-copy", a.clock),
+                                )),
+                        );
+                } else if r["path"].is_string() {
+                    body = body.child(
+                        button(
+                            tk,
+                            "wd-bip322",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
+                            &t("connections:explorer.bip322Request"),
+                            true,
+                        )
+                        .on_press(request),
+                    );
+                }
+            }
             body = body.child(field(
                 tk,
                 "wd-proof",
-                "connections:explorer.external",
+                if f.address_export.is_some() {
+                    "connections:explorer.external"
+                } else {
+                    "connections:explorer.proofOrPsbt"
+                },
                 &m.signature,
                 |a| &mut state(a).signature,
             ));
-            let enabled = m.signature.text.trim().len() == 88;
+            let len = m.signature.text.trim().len();
+            let enabled = if f.address_export.is_some() {
+                len == 88
+            } else {
+                (1..=16384).contains(&len)
+            };
             let mut check = button(
                 tk,
                 "wd-proof-verify",
@@ -247,6 +552,36 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                     let proof = state(a).signature.text.trim().to_owned();
                     verify(a, proof);
                 });
+            }
+            if f.address_export.is_none() {
+                footer.push(
+                    button(
+                        tk,
+                        "wd-proof-scan",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::SCAN_LINE),
+                        &t("connections:pro.scan"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        if Selection::current(a).is_some() {
+                            state(a).scan = Some(airgap::Scan::start());
+                        }
+                    }),
+                );
+                footer.push(
+                    button(
+                        tk,
+                        "wd-proof-file",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("connections:explorer.loadProof"),
+                        true,
+                    )
+                    .on_press(import_proof),
+                );
             }
             footer.push(check);
         }
@@ -301,7 +636,11 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                     && m.reviewed.is_some()
                     && m.verified.is_none()
                 {
+                    if m.qr.take().is_some() || m.scan.take().is_some() {
+                        return;
+                    }
                     m.reviewed = None;
+                    m.challenge = None;
                     m.signature = TextEdit::default();
                     f.error = None;
                 } else {
@@ -333,6 +672,43 @@ mod tests {
         tests::{answer, inject_ticket, quiet_app},
     };
 
+    #[test]
+    fn message_psbt_exchange_never_routes_to_payment_and_drops_stale_files() {
+        let mut a = quiet_app();
+        a.prefs.experimental_pro = true;
+        a.prefs.privacy = Privacy::Normal;
+        a.route = crate::app::Route("/connections/w".into());
+        a.wallets.detail.wallet = "w".into();
+        a.wallets.detail.generation = a.book_generation;
+        scene_address(&mut a, 1);
+        let token = Selection::current(&a).unwrap();
+        a.wallets.detail.draft.as_mut().unwrap().serial += 1;
+        assert!(Selection::current(&a).as_ref() != Some(&token));
+        let token = Selection::current(&a).unwrap();
+        let mut raw = b"psbt\xff".to_vec();
+        raw.extend(0..=255);
+        state(&mut a).challenge = Some(STANDARD.encode(&raw));
+        for ur in [false, true] {
+            display_request(&mut a, ur);
+            assert!(Selection::current(&a).is_none());
+            let qr = state(&mut a).qr.take().unwrap();
+            let mut reader = airgap::Collector::default();
+            let mut response = None;
+            for part in qr.parts {
+                response = reader.push(&part, airgap::Purpose::Payment).unwrap();
+            }
+            assert_eq!(response.as_ref(), Some(&raw));
+        }
+        state(&mut a).reviewed = Some("a different message".into());
+        assert!(Selection::current(&a).as_ref() != Some(&token));
+        a.sent.clear();
+        accept_response(&mut a, Some(raw.clone()));
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, pro::POLICY);
+        assert_eq!(a.sent[0].1["signature"], STANDARD.encode(raw));
+        assert!(state(&mut a).verified.is_none());
+        assert!(Selection::current(&a).is_none());
+    }
     #[test]
     fn signed_export_requires_verified_proof_of_the_frozen_message() {
         use crate::wallets::detail::{addresses::export, menu};

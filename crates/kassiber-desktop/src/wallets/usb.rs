@@ -125,7 +125,7 @@ impl Receive {
         let policy = r["policy"].as_str()?;
         let accounts = r["accounts"].as_object()?;
         let multi = accounts.len() > 1;
-        if !(1..=15).contains(&accounts.len())
+        if !(1..=16).contains(&accounts.len())
             || r["total"].as_u64()? != accounts.len() as u64
             || !model.can_display()
             || index >= 1 << 31
@@ -184,7 +184,7 @@ impl Receive {
 }
 
 pub enum Action {
-    Read(DerivationPath),
+    Read(Vec<DerivationPath>),
     #[cfg(feature = "pro")]
     Display(Receive),
     #[cfg(feature = "pro")]
@@ -193,7 +193,7 @@ pub enum Action {
     Sign(Psbt, String, Fingerprint, usize),
 }
 pub enum Output {
-    Account(Fingerprint, Xpub),
+    Accounts(Fingerprint, Vec<Xpub>),
     #[cfg(feature = "pro")]
     Displayed,
     #[cfg(feature = "pro")]
@@ -546,16 +546,17 @@ async fn run(
         }
         #[cfg(feature = "pro")]
         Action::Display(_) | Action::Message(..) => None,
-        Action::Read(path) => {
+        Action::Read(paths) => {
             let fp = device.get_master_fingerprint().await.ok()?;
-            if !live.load(Ordering::Acquire) {
-                return None;
-            }
             device.display(true);
-            Some(Output::Account(
-                fp,
-                device.get_extended_pubkey(&path).await.ok()?,
-            ))
+            let mut keys = Vec::new();
+            for path in paths {
+                if !live.load(Ordering::Acquire) {
+                    return None;
+                }
+                keys.push(device.get_extended_pubkey(&path).await.ok()?);
+            }
+            Some(Output::Accounts(fp, keys))
         }
         #[cfg(feature = "pro")]
         Action::Sign(mut psbt, _, expected, _) => {
@@ -631,10 +632,18 @@ fn trezor(network_id: Network, action: Action, live: &AtomicBool) -> Option<Outp
             }
             trezor_witness::display(&mut dev, network_id, &r, &path)
         }
-        Action::Read(path) => Some(Output::Account(
-            fp,
-            handle_interaction(dev.get_public_key(&path, network_id, true).ok()?).ok()?,
-        )),
+        Action::Read(paths) => {
+            let mut keys = Vec::new();
+            for path in paths {
+                if !live.load(Ordering::Acquire) {
+                    return None;
+                }
+                keys.push(
+                    handle_interaction(dev.get_public_key(&path, network_id, true).ok()?).ok()?,
+                );
+            }
+            Some(Output::Accounts(fp, keys))
+        }
         #[cfg(feature = "pro")]
         Action::Sign(p, _, expected, required) => {
             if fp != expected {

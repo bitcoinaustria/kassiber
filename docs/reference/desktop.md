@@ -397,7 +397,10 @@ the app closes Settings. Requests made while locked are dropped.
 The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
 everyday actions with their shortcuts, before anything is typed. The
 palette, its actions, and the workflow shortcuts stay closed while the app is
-locked.
+locked. Search also finds saved address labels, observed Bitcoin addresses,
+outpoints and whole-satoshi amounts such as `200000 sat` in the current
+book. It uses local data only. Opening a match does not select coins for
+payment. The index search in **Addresses** stays within one wallet.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the

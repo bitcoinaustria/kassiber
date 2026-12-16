@@ -37,7 +37,9 @@ lasting contract in its owning reference. Git history retains prior checkpoints.
   devices, including rejection, interrupted signing and firmware limits
   on large batches. The Rust client has an offline protocol replay test.
 - [ ] Evaluate native Rust support for KeepKey, OneKey, additional device
-  address display paths, encrypted BSMS and BIP322 proofs. Test wallet
+  address display paths, encrypted BSMS and direct USB BIP322 signing.
+  Verify external BIP322 Simple PSBT exchange and the ten-account USB
+  discovery flow across supported hardware and firmware. Test wallet
   recovery and fee replacement before adding those actions.
 - [ ] Revisit [Greenhold](https://github.com/benknab/greenhold) later for
   private proofs of Bitcoin holdings and independent verification.

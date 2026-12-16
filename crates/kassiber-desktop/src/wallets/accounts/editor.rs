@@ -182,8 +182,12 @@ pub(super) fn start(a: &mut App) {
             "sh" => Script::Sh,
             _ => Script::Wpkh,
         },
-        total: anchor.total.clamp(1, 15),
-        required: anchor.required.clamp(1, 15),
+        total: anchor
+            .total
+            .clamp(1, crate::wallets::script::Script::MAX_COSIGNERS),
+        required: anchor
+            .required
+            .clamp(1, crate::wallets::script::Script::MAX_COSIGNERS),
         index: e.options["next_index"]
             .as_u64()
             .and_then(|n| n.try_into().ok()),

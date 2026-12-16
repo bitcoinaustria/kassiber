@@ -1,6 +1,7 @@
 //! Native hardware and public-key setup. A slot contains public account data
 //! only. The daemon builds both branches and derives the verification addresses.
 pub(super) use super::signer_view as view;
+mod discovery;
 mod roster;
 #[cfg(feature = "tooling")]
 mod simulation;
@@ -74,6 +75,7 @@ pub(super) struct Setup {
     adding: bool,
     busy: Option<Ticket>,
     usb: Option<usb::Job>,
+    discovery: Option<discovery::Scan>,
     review: Option<Value>,
     comparison: verification::Check,
     setup: Value,
@@ -139,6 +141,9 @@ impl Setup {
             return;
         }
         self.script = script;
+        if self.slots.len() > script.max_signers() {
+            self.resize(script.max_signers());
+        }
         self.serial += 1;
         self.review = None;
         self.setup = Value::Null;
@@ -190,6 +195,7 @@ impl Setup {
                 .filter(|v| Script::choices(n > 1).contains(v))
                 .unwrap_or(Script::choices(n > 1)[0]);
         }
+        let n = n.clamp(1, self.script.max_signers());
         let suggested = self.parent.as_ref().map_or(Some(0), |p| {
             if (n == 1) == (p.total == 1) {
                 p.index
@@ -452,7 +458,11 @@ fn device(a: &mut App, model: usb::Device) {
     };
     s.signer().path = TextEdit::new(&raw);
     s.error = None;
-    s.usb = Some(usb::Job::start(model, &s.network, usb::Action::Read(path)));
+    s.usb = Some(usb::Job::start(
+        model,
+        &s.network,
+        usb::Action::Read(vec![path]),
+    ));
 }
 pub(super) fn visible(a: &App) -> bool {
     let s = &a.wallets.pro;
@@ -488,10 +498,12 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     let (changed, out) = job.poll(tx);
     if let Some(result) = out {
         s.usb = None;
-        if let usb::Output::Account(fp, key) = result {
-            accept_account(s, fp, key);
-        } else {
-            s.error = Some(t("connections:pro.usbError"));
+        match result {
+            usb::Output::Accounts(fp, keys) if s.discovery.is_some() => {
+                discovery::accept(s, fp, keys)
+            }
+            usb::Output::Accounts(fp, keys) if keys.len() == 1 => accept_account(s, fp, keys[0]),
+            _ => s.error = Some(t("connections:pro.usbError")),
         }
     }
     changed
@@ -744,6 +756,10 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     }
     let s = &mut a.wallets.pro;
     s.busy = None;
+    if tag == discovery::TAG {
+        discovery::reply(a, r);
+        return;
+    }
     if r.error.is_some() {
         if tag == "wallets.pro.review"
             && let Some(n) = r.error_detail["details"]["slot"].as_u64()
@@ -1132,7 +1148,7 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
                 .gap(tk.r(1.3))
                 .flex_wrap()
                 .child(counter(tk, true, s.k, n))
-                .child(counter(tk, false, n, 15))
+                .child(counter(tk, false, n, s.script.max_signers()))
                 .child(
                     text(view::signing_rule(s.k, n))
                         .font(tk.tsm(550.))
@@ -1362,6 +1378,17 @@ fn signer_panel(
                 }
                 return;
             }
+            if discovery::available(s) {
+                actions.push(
+                    choice(
+                        tk,
+                        "find-accounts",
+                        &t("connections:explorer.findAccounts"),
+                        false,
+                    )
+                    .on_press(discovery::open),
+                );
+            }
             items.push(ui::helper(tk, &t("connections:pro.instruction")));
             if let Some(model) = slot.model {
                 actions.push(
@@ -1536,6 +1563,8 @@ pub(super) fn escape(a: &mut App) {
     let s = &a.wallets.pro;
     if s.menu {
         a.wallets.pro.menu = false;
+    } else if s.discovery.is_some() {
+        discovery::back(a);
     } else if s.busy.is_some() || s.usb.is_some() {
         close(a);
     } else if s.slots.is_empty() || !s.adding {
@@ -1590,7 +1619,9 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
     if let Some(error) = &s.error {
         content = content.child(crate::ui::error_line(tk, error));
     }
-    if s.busy.is_some() {
+    if let Some(scan) = &s.discovery {
+        content = content.child(discovery::panel(a, tk, scan, &mut actions));
+    } else if s.busy.is_some() {
         content = content.child(
             row()
                 .gap(tk.r(0.6))
@@ -2046,4 +2077,19 @@ mod tests {
         assert!(public_input(&format!("[12345678/84'/1'/0']{key}")).is_some());
         assert!(public_input(&format!("xprv{}", &key[4..])).is_none());
     }
+}
+
+#[test]
+fn legacy_script_reduces_the_quorum_and_keeps_the_selected_slot_valid() {
+    let mut setup = Setup::default();
+    setup.resize(16);
+    setup.k = 16;
+    setup.select(15);
+    setup.switch_script(Script::Sh);
+    assert_eq!((setup.slots.len(), setup.k, setup.index), (15, 15, 14));
+    setup.resize(16);
+    assert_eq!(setup.slots.len(), 15);
+    setup.switch_script(Script::ShWsh);
+    setup.resize(16);
+    assert_eq!(setup.slots.len(), 16);
 }

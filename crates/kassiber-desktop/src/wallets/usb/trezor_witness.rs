@@ -27,7 +27,7 @@ fn multisig(
     required: usize,
     mut keys: Vec<PublicKey>,
 ) -> Option<(ScriptBuf, protos::MultisigRedeemScriptType)> {
-    if !(2..=15).contains(&keys.len()) || !(1..=keys.len()).contains(&required) {
+    if !(2..=16).contains(&keys.len()) || !(1..=keys.len()).contains(&required) {
         return None;
     }
     keys.sort_by_key(PublicKey::serialize);

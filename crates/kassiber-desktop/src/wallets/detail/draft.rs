@@ -255,7 +255,9 @@ pub(super) fn inspect(a: &mut App, location: Value) {
     }
     let args = json!({"wallet":a.wallets.detail.wallet,"inspect":location});
     let ticket = a.send_ticket(pro::POLICY, args, TAG);
+    a.wallets.detail.dialogs += 1;
     a.wallets.detail.draft = Some(Form {
+        serial: a.wallets.detail.dialogs,
         receiving: true,
         pending: Some(ticket),
         receive: receive::State {
@@ -809,6 +811,9 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     }
     if f.peer.is_some() {
         return peer::poll(a, tx);
+    }
+    if f.receiving && f.message.as_ref().is_some_and(message::exchanging) {
+        return message::poll(a, tx).unwrap_or_default();
     }
     if safety::ready(f) && !a.demo.preview && a.demo.active.is_none() {
         return safety::start(a);

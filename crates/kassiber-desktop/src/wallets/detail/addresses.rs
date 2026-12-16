@@ -45,6 +45,9 @@ fn active(a: &App) -> bool {
 }
 
 pub(super) fn open(a: &mut App) {
+    open_at(a, None);
+}
+pub(super) fn open_at(a: &mut App, index: Option<u32>) {
     if !signers::visible(a) {
         return;
     }
@@ -53,8 +56,11 @@ pub(super) fn open(a: &mut App) {
     d.selected.clear();
     d.tab = Tab::Addresses;
     d.addresses = State::default();
-    load(a, 0, 0);
-    load(a, 1, 0);
+    if let Some(i) = index {
+        d.addresses.input = TextEdit::new(i.to_string());
+    }
+    load(a, 0, index.unwrap_or(0));
+    load(a, 1, index.unwrap_or(0));
 }
 
 fn load(a: &mut App, branch: usize, start: u32) {
@@ -523,6 +529,20 @@ fn address_row(
             .wrap()
             .w_full(),
     );
+    #[cfg(feature = "pro")]
+    if a.prefs.experimental_pro
+        && let Some(entry) =
+            a.wallets.detail.queue.workspace["address"].get(format!("{branch}/{index}"))
+        && entry["address"] == addr
+        && let Some(label) = entry["label"].as_str()
+    {
+        middle = middle.child(
+            text(label.to_owned())
+                .font(tk.txs(500.))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        );
+    }
     if !wide {
         middle = middle.child(
             text(format!("{status} · {amount}"))

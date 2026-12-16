@@ -228,7 +228,7 @@ fn signers(tk: &Tk, v: &Value) -> El {
     keys.child(list)
 }
 
-fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
+pub(super) fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
     let option = |key: String, name: &str| {
         let selected = s.backend == name;
         let label = if name.is_empty() {
@@ -287,9 +287,8 @@ fn backend(a: &App, tk: &Tk, s: &Setup) -> El {
             && b["chain"]
                 .as_str()
                 .is_none_or(|c| c.is_empty() || c == "bitcoin")
-            && b["network"]
-                .as_str()
-                .is_none_or(|n| n.is_empty() || n == s.network)
+            && (b["network"] == s.network
+                || (s.discovery.is_none() && b["network"].as_str().is_none_or(str::is_empty)))
             && let Some(name) = b["name"].as_str().filter(|n| !n.is_empty())
         {
             list = list.child(option(format!("pro-server-{i}"), name));

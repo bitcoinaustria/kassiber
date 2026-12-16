@@ -257,6 +257,26 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     d.pages.failed = None;
 }
 
+/// Only after a palette jump, continue through the local inventory until
+/// the matching display row is loaded. Never add anything to coin selection.
+pub(super) fn seek_coin(a: &mut App) {
+    let d = &a.wallets.detail;
+    if d.tab != Tab::Coins || a.locked || a.prefs.hide_sensitive() {
+        return;
+    }
+    let Some(point) = &d.focused_coin else { return };
+    let Some(inv) = d.utxos.ready() else { return };
+    if !inv["utxos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(&d.pages.extra)
+        .any(|row| row["outpoint"] == *point)
+    {
+        more_coins(a);
+    }
+}
+
 pub(super) fn more_coins(a: &mut App) {
     let d = &a.wallets.detail;
     if d.tab != Tab::Coins || d.pages.failed == Some(Tab::Coins) || d.pages.pending.is_some() {

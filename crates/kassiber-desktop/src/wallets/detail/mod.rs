@@ -342,6 +342,7 @@ pub struct State {
     pub tx_fetch: Option<crate::app::Ticket>,
     pub utxo_visible: usize,
     pub utxo_sort: Sort,
+    focused_coin: Option<String>,
     pub range: Range,
     pub hist_hover: Option<usize>,
     pub menu: bool,
@@ -703,6 +704,34 @@ pub(crate) fn review_import(app: &mut App, id: &str, batch: Value) {
     }
     actions::open_rollback(app, batch);
 }
+/// A palette result changes the view only. It never picks coins for a payment.
+pub(crate) fn search_hit(app: &mut App, id: &str, index: Option<u32>, point: Option<String>) {
+    if app.locked
+        || app.prefs.hide_sensitive()
+        || super::focused(app)
+        || id.contains(['/', '?', '#'])
+    {
+        return;
+    }
+    let Some(c) = super::conn::find(app, id).filter(overview::active) else {
+        return;
+    };
+    app.navigate(&format!("/connections/{id}"));
+    if super::route_id(app).as_deref() != Some(id) {
+        return;
+    }
+    if app.wallets.detail.wallet != id || app.wallets.detail.generation != app.book_generation {
+        load(app, &c);
+    }
+    if point.is_none() && c.kind == "descriptor" && index.is_some() {
+        addresses::open_at(app, index);
+    } else {
+        overview::select(app, Tab::Coins);
+        app.wallets.detail.focused_coin = point;
+        pages::seek_coin(app);
+    }
+}
+
 pub fn open_remove(app: &mut App, id: &str) {
     list_target(app, id);
     actions::open_delete(app);
@@ -966,7 +995,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             d.tx_fetch = None;
         }
         "wallets.detail.txs_more" => txs::on_more(app, r),
-        "wallets.detail.page" => pages::reply(app, r),
+        "wallets.detail.page" => {
+            pages::reply(app, r);
+            pages::seek_coin(app);
+        }
         #[cfg(feature = "pro")]
         draft::TAG | draft::RATE_TAG | draft::POOL_TAG if app.prefs.experimental_pro => {
             draft::on_reply(app, r)
@@ -980,6 +1012,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             d.utxos = read_of(r, Value::clone);
             #[cfg(feature = "pro")]
             d.queue.can_send.take();
+            pages::seek_coin(app);
         }
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r

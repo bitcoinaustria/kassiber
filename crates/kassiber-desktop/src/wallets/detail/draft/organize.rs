@@ -12,7 +12,7 @@ pub(in crate::wallets::detail) struct Tools {
     pub(super) note: TextEdit,
     pub(super) change: TextEdit,
 }
-fn update(a: &mut App, kind: &str, subjects: Value, detail: Value) {
+pub(super) fn update(a: &mut App, kind: &str, subjects: Value, detail: Value) {
     let d = &a.wallets.detail;
     if d.queue.pending.is_some() || !d.queue.workspace["revision"].is_i64() {
         return;

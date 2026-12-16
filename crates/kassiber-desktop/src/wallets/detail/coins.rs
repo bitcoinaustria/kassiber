@@ -635,6 +635,7 @@ fn sort_head(tk: &Tk, label: &str, col_: Column, cur: Sort, right: bool) -> El {
         right,
     )
     .on_press(move |a: &mut App| {
+        a.wallets.detail.focused_coin = None;
         a.wallets.detail.utxo_sort = next_sort(a.wallets.detail.utxo_sort, col_);
         a.wallets.detail.utxo_visible = PAGE;
     });
@@ -949,7 +950,13 @@ fn table(
     width: f32,
 ) -> El {
     let d = &app.wallets.detail;
-    let sorted_rows = sorted(all, d.utxo_sort);
+    let mut sorted_rows = sorted(all, d.utxo_sort);
+    if !hide
+        && let Some(point) = &d.focused_coin
+        && let Some(i) = sorted_rows.iter().position(|r| outpoint(r) == point)
+    {
+        sorted_rows[..=i].rotate_right(1);
+    }
     let shown = d.utxo_visible.min(sorted_rows.len());
     let mut c = col().w_full();
     if inv
@@ -1227,7 +1234,9 @@ fn table(
             .w_full()
             .min_h(tk.r(3.6))
             .center_y()
-            .fill(if chosen {
+            .fill(if !hide && d.focused_coin.as_ref() == Some(&op) {
+                tk.accent
+            } else if chosen {
                 tk.chart_btc.alpha(0.075)
             } else if mempool {
                 tk.muted.alpha(0.2)

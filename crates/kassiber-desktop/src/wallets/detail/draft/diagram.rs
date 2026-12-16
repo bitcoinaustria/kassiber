@@ -697,7 +697,7 @@ pub(super) fn details(
 fn signature_progress(tk: &Tk, signed: usize, required: usize) -> El {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let mut ring = rune::Shape::new().view_box(64., 64.);
-    let slots = required.clamp(1, 15);
+    let slots = required.clamp(1, crate::wallets::script::Script::MAX_COSIGNERS);
     let sweep = TAU / slots as f32;
     let gap = if slots == 1 {
         0.

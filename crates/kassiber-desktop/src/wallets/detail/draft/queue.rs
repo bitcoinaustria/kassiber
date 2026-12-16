@@ -286,6 +286,12 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) -> bool {
                 d.queue.tools = Default::default();
                 d.selected.retain(|p, _| !d.queue.blocked(p));
                 if let Some(f) = &mut d.draft {
+                    if f.receiving
+                        && let Some(r) = &mut f.review
+                    {
+                        let key = format!("{}/{}", r["branch"], r["index"]);
+                        r["label"] = d.queue.workspace["address"][key]["label"].clone();
+                    }
                     f.clear_restriction = false;
                     f.own = Default::default();
                     f.quote = Default::default();
@@ -365,7 +371,7 @@ pub(in crate::wallets::detail) fn entries<'a>(
             let revision = r["revision"].as_str()?;
             let signed = r["signed_count"].as_u64()?;
             let required = r["required"].as_u64()?;
-            if !(1..=15).contains(&required) || signed >= required {
+            if !(1..=16).contains(&required) || signed >= required {
                 return None;
             }
             let ready = a.prefs.experimental_sharing

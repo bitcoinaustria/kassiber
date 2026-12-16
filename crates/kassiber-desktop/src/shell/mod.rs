@@ -199,6 +199,9 @@ impl ShellUi {
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Search) {
+            self.resolved = None;
+            self.resolving = None;
+            self.resolve_due = None;
             self.search = TextEdit::new("");
             self.search.focused = true;
             self.search_sel = 0;

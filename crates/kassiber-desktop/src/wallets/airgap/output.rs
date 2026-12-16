@@ -24,7 +24,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let n = d.array().ok()??;
-    if !(2..=15).contains(&n) || k == 0 || u64::from(k) > n {
+    if !(2..=16).contains(&n) || k == 0 || u64::from(k) > n {
         return None;
     }
     let mut keys = vec![];
@@ -111,7 +111,7 @@ pub(in crate::wallets) fn encode(data: &Value) -> Option<Vec<u8>> {
     let keys = data["accounts"].as_array()?;
     let total = data["names"].as_object()?.len();
     let k = u8::try_from(data["required"].as_u64()?).ok()?;
-    if keys.len() != total || !(1..=15).contains(&total) || !(1..=total).contains(&(k as usize)) {
+    if keys.len() != total || !(1..=16).contains(&total) || !(1..=total).contains(&(k as usize)) {
         return None;
     }
     let mut bytes = Vec::new();

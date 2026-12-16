@@ -91,7 +91,8 @@ In narrow windows the category menu sits next to search.
    and also supports nested SegWit and legacy. Legacy and nested SegWit
    wallets are watch-only even when Pro is enabled.
    The multisig preset is 2 of 3. Choose a threshold from 1 through the
-   signer count, with 2 to 15 signers.
+   signer count. Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
+   allows 2 to 15. Individual devices may support fewer keys.
    Pick a signer in the list to edit its public key. With more than five
    signers, search by number, name or fingerprint. The key count shows
    how many keys you have entered. Review checks them all. Each signer accepts one
@@ -109,7 +110,13 @@ In narrow windows the category menu sits next to search.
    then check it with the signer. Reset restores the standard path.
    A device may decline an unsupported path. Each account is a
    separate wallet record. A public account key cannot derive a hardened
-   sibling account. Kassiber does not scan or merge sibling accounts.
+   sibling account. For single-signature USB wallets with a standard path
+   outside regtest, **Find accounts** reads accounts 0–9 from the device.
+   Choose an Electrum server for the book network. **Check accounts**
+   checks the first 20 receive and 20 change addresses of each account for
+   the selected script type. The server can link these addresses. A miss
+   says nothing about later addresses. Choose one account for review and
+   compare its addresses before saving. No accounts are merged automatically.
    Connect one unlocked
    device of the selected type and choose its USB button. Compare pairing
    codes if prompted. Never enter private keys, PINs, seed words or wallet
@@ -125,7 +132,7 @@ In narrow windows the category menu sits next to search.
    origin and the legacy Bitcoin message signature against the public key
    during review. A failed signature blocks creation. For a complete
    coordinator file use **Import wallet → Open wallet file or BSMS**.
-   Encrypted BSMS files and BIP322 signatures are unsupported.
+   Encrypted BSMS files and BIP322 signatures on BSMS key records are unsupported.
 4. In multisig, import one public key per signer. **Next signer**
    advances to the next empty slot. Select any signer in the list to edit
    that slot. Changing the policy or script type clears the keys.
@@ -335,11 +342,15 @@ again to restore its size. Select the address or **Copy address** to copy
 the original address without spaces. After copying, compare the entire
 pasted address with the one displayed by your signer. The prompt stays
 in the receive view. USB access requires a separate device selection.
-BDK derives the unused address
-from the last local sync. **Next address** moves forward within the
-configured gap limit beyond the last observed deposit. This only changes
-the preview. It does not reserve addresses or extend the scan range.
-Reopening Receive can show a previously shared address.
+BDK uses the last local sync. **Next address** previews another unused
+address within the configured gap after the last observed deposit. To
+mark an address as assigned, enter a label and press Enter or **Save**.
+Receive skips labelled addresses, including after reopening. Clearing
+the label makes an unused address eligible again. Previewing and copying
+alone do not mark it as assigned. If all addresses in the gap have labels,
+check usage and sync before sharing another address. An address row shows
+pending activity or the last locally observed confirmed deposit when known.
+Labels live in this book and do not change tax or ownership records.
 
 Choose **Verify address** before sharing. Check the same wallet, network
 and index on a trusted device. For a manual comparison, enter its address
@@ -389,6 +400,10 @@ address, which may be used or internal. Only **Receive** offers **Next address**
 with no preselected inputs, restricted to that address. The picker offers
 up to 500 confirmed, mature, unlocked outputs. The normal 128-input limit,
 review and external signing flow apply to both single-sig and multisig.
+**Freeze coins** and **Unfreeze coins** apply to the listed confirmed
+outputs at that address, up to 128 together. The action is unavailable
+for a partial list, mixed lock states, reserved outputs or collection
+locks. Future deposits are unaffected.
 
 For native SegWit single-sig (P2WPKH), **Sign or verify a message** accepts
 1–240 printable ASCII characters without leading or trailing spaces.
@@ -396,7 +411,18 @@ Check the exact text before choosing BitBox02 or Trezor. USB requires a
 known account origin and a supported network outside regtest. Alternatively,
 paste a BIP137 Base64 signature from another wallet. The daemon checks the
 signature against the selected address and exact message locally before
-offering a copy. BIP322 and multisig message proofs are unsupported.
+offering a copy.
+
+P2WPKH and single-key Taproot also accept BIP322 Simple proofs for the
+same message format. With a known account origin, copy the Base64 PSBT
+or save the binary PSBT for an external signer. You can also show it
+as BBQr or BC-UR. The PSBT contains the full message. Verify the
+message and address on the signer. Scan, open or paste the signed
+PSBT or the Simple proof to verify it locally.
+Kassiber rebuilds the virtual transaction, verifies the signature and
+offers the Simple proof for copying. There is no broadcast step. Direct
+USB message signing and CSV signing still use BIP137. Multisig message
+proofs and BIP322 Full are unsupported.
 Physical device and firmware compatibility still needs testing.
 
 ## Send

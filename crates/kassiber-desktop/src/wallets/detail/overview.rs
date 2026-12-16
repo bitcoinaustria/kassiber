@@ -43,6 +43,7 @@ pub(super) fn select(a: &mut App, tab: Tab) {
     if d.tab != tab {
         d.queue.collapse();
     }
+    d.focused_coin = None;
     d.tab = tab;
 }
 
