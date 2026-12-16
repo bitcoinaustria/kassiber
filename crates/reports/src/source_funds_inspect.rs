@@ -52,7 +52,17 @@ fn run(
             .chain(kassiber_paths::tool_fallback_dirs())
             .filter(|p| p.is_absolute())
             .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
-            .find(|p| p.is_file())?;
+            .find(|p| {
+                let Ok(meta) = p.metadata() else { return false };
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if meta.permissions().mode() & 0o111 == 0 {
+                        return false;
+                    }
+                }
+                meta.is_file()
+            })?;
     let mut child = kassiber_paths::document::reader(&program)
         .ok()?
         .args(args)
@@ -114,8 +124,8 @@ fn document(bytes: &[u8], deadline: Instant) -> Option<String> {
     if !bytes.starts_with(b"%PDF-") {
         return ocr(bytes, deadline);
     }
-    let mut out = String::new();
-    for page in ["1", "2", "3"] {
+    let info = run("pdfinfo", &["-"], bytes, 128 * 1024, deadline)?;
+    inspected_pages(&info, |page| {
         let text = run(
             "pdftotext",
             &["-f", page, "-l", page, "-", "-"],
@@ -124,34 +134,43 @@ fn document(bytes: &[u8], deadline: Instant) -> Option<String> {
             deadline,
         )
         .and_then(|b| String::from_utf8(b).ok());
-        if let Some(t) = text.filter(|s| !s.trim().is_empty()) {
-            out.push_str(&t);
-        } else if let Some(t) = run(
-            "pdftoppm",
-            &[
-                "-png",
-                "-singlefile",
-                "-scale-to",
-                "2000",
-                "-f",
-                page,
-                "-l",
-                page,
-                "-",
-            ],
-            bytes,
-            MAX,
-            deadline,
-        )
-        .and_then(|b| ocr(&b, deadline))
-        {
-            out.push_str(&t);
-        } else if Instant::now() >= deadline {
-            break;
-        }
+        text.filter(|s| !s.trim().is_empty()).or_else(|| {
+            run(
+                "pdftoppm",
+                &[
+                    "-png",
+                    "-singlefile",
+                    "-scale-to",
+                    "2000",
+                    "-f",
+                    page,
+                    "-l",
+                    page,
+                    "-",
+                ],
+                bytes,
+                MAX,
+                deadline,
+            )
+            .and_then(|b| ocr(&b, deadline))
+        })
+    })
+}
+
+fn inspected_pages(info: &[u8], mut read: impl FnMut(&str) -> Option<String>) -> Option<String> {
+    let info = String::from_utf8_lossy(info);
+    let mut counts = info.lines().filter_map(|line| line.strip_prefix("Pages:"));
+    let count = counts.next()?.trim().parse::<usize>().ok()?;
+    if count == 0 || counts.next().is_some() {
+        return None;
+    }
+    let mut out = String::new();
+    for page in ["1", "2", "3"].into_iter().take(count) {
+        let text = read(page).filter(|s| !s.trim().is_empty())?;
+        out.push_str(&text);
         out.push('\n');
     }
-    (!out.trim().is_empty()).then_some(out)
+    Some(out)
 }
 
 fn extract(bytes: &[u8], kind: &str) -> Result<(String, J)> {
@@ -201,13 +220,17 @@ fn extract_until(bytes: &[u8], kind: &str, deadline: Instant) -> Result<(String,
             Some(out)
         }
         "text" | "table" => std::str::from_utf8(bytes).ok().map(str::to_owned),
-        "pdf" | "image" => document(bytes, deadline),
+        "pdf" => Some(document(bytes, deadline).ok_or_else(|| invalid("Could not read all inspected PDF pages. Check the original manually before selecting a purchase"))?),
+        "image" => document(bytes, deadline),
         _ => None,
     };
     let content = content.ok_or_else(|| {
         invalid("No readable text. Check local Poppler and Tesseract or enter details manually")
     })?;
-    Ok((content.chars().take(256 * 1024).collect(), local))
+    if content.chars().nth(256 * 1024).is_some() {
+        return Err(invalid("Too much text to compare safely. Check the original manually before selecting a purchase"));
+    }
+    Ok((content, local))
 }
 
 #[derive(Default)]
@@ -506,6 +529,34 @@ mod tests {
         )
         .unwrap();
         assert!(ocr(&page, deadline).is_some());
+        // The statement fixture has no readable text on its opening pages.
+        assert!(extract(pdf, "pdf").is_err());
+        let render = |template| {
+            kassiber_pdf::engine::render(kassiber_pdf::engine::Document {
+                template,
+                data: Value::Null,
+                files: Vec::new(),
+                created: kassiber_pdf::engine::Stamp::parse("2026-01-02T03:04:05Z").unwrap(),
+            })
+            .unwrap()
+            .bytes
+        };
+        let readable = render("450 EUR #pagebreak() 600 EUR");
+        let body = extract(&readable, "pdf").unwrap().0;
+        assert!(body.contains("450") && body.contains("600"));
+        let partial = render("450 EUR #pagebreak() #box(width: 1cm, height: 1cm)");
+        assert!(extract(&partial, "pdf").is_err());
+    }
+
+    #[test]
+    fn partial_pdf_text_cannot_supply_a_purchase_match() {
+        let first = |page: &str| (page == "1").then(|| "2025-01-01 450.00 EUR".to_owned());
+        assert!(inspected_pages(b"Pages: 1", first).is_some());
+        assert!(inspected_pages(b"Pages: 2", first).is_none());
+        assert!(inspected_pages(b"Pages: 2", |p| first(p).or_else(|| Some(" ".into()))).is_none());
+        assert!(inspected_pages(b"Pages: 1\nPages: 2", first).is_none());
+        assert!(inspected_pages(b"Pages: 10", |p| Some(p.into())).is_some_and(|s| s == "1\n2\n3\n"));
+        assert!(extract(&vec![b'a'; 256 * 1024 + 1], "text").is_err());
     }
 
     #[test]
