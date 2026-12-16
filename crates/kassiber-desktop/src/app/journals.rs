@@ -53,6 +53,7 @@ impl App {
         !self.locked
             && !self.switching()
             && self.cycle.phase == Phase::Idle
+            && !self.busy.processing
             && !self.busy.syncing
             && !self.busy.rate_refresh
             && !crate::custody::updating(self)
@@ -78,16 +79,19 @@ impl App {
         }
     }
 
-    pub(crate) fn check_report_journals(&mut self) {
-        if self.journals_updating() || !self.journal_slot_free() {
-            return;
+    pub(crate) fn check_report_journals(&mut self) -> bool {
+        if self.journals.check.is_some() || self.journals.running {
+            return true;
+        }
+        if !self.journal_slot_free() {
+            return false;
         }
         let scope = self.expected_scope();
         if !["workspace_id", "profile_id"]
             .iter()
             .all(|k| scope[*k].as_str().is_some_and(|id| !id.trim().is_empty()))
         {
-            return;
+            return false;
         }
         let ticket = self.send_ticket("ui.workspace.health", Value::Null, "app.journal_health");
         self.journals.check = Some(Check {
@@ -95,6 +99,7 @@ impl App {
             scope,
             inputs: None,
         });
+        true
     }
 
     pub(super) fn journal_check_reply(&mut self, tag: &str, r: &Reply) {
@@ -136,11 +141,13 @@ impl App {
                 scope: check.scope,
                 inputs: Some(inputs),
             });
-        } else if check.inputs.is_some() && allowed(data, &check.scope) {
+        } else if check.inputs.is_some()
+            && allowed(data, &check.scope)
+            && self.start_journal_processing(false, true)
+        {
             // Remember even a failed attempt. Its own refresh must never start a retry loop.
             self.journals.attempted = check.inputs;
             self.journals.running = true;
-            self.process_journals_with(false);
         }
     }
 }
@@ -210,7 +217,7 @@ mod tests {
                 ("ui.freshness.status".into(), Value::Null),
                 (
                     "ui.journals.process".into(),
-                    json!({"auto_pair":false,
+                    json!({"auto_pair":false,"automatic":true,
                 "expected_scope":{"workspace_id":"w","profile_id":"p"}})
                 ),
             ]
@@ -277,6 +284,18 @@ mod tests {
             assert!(!a.journals_updating());
         }
         assert!(a.sent.iter().all(|(k, _)| crate::kinds::is_read(k)));
+    }
+
+    #[test]
+    fn a_manual_run_owns_its_reply_even_if_an_automatic_check_was_in_flight() {
+        let mut a = book();
+        a.check_report_journals();
+        respond(&mut a, "ui.workspace.health", health(4));
+        a.process_journals();
+        respond(&mut a, "ui.freshness.status", policy());
+        assert!(a.busy.processing);
+        assert!(!a.automatic_journals());
+        assert!(a.journals.attempted.is_none());
     }
 
     #[test]

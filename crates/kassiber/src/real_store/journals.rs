@@ -202,6 +202,7 @@ pub(super) fn explicit<'a>(
     conn: &'a Connection,
     context: &kassiber_runtime::store::BookContext,
     auto_pair: bool,
+    automatic: bool,
     cancel: &kassiber_wallets::scan::Cancellation,
     progress: &mut dyn FnMut(&Value) -> Result<(), kassiber_envelope::AppError>,
 ) -> Result<Committed<'a>, kassiber_envelope::AppError> {
@@ -219,12 +220,31 @@ pub(super) fn explicit<'a>(
         // retirement and a context change stop it.
         deadline: std::time::Instant::now() + std::time::Duration::from_secs(u64::from(u32::MAX)),
     };
+    // Re-read policy once at admission and once after BEGIN IMMEDIATE. No other
+    // connection can pause the source between that second read and commit.
+    let checked_in_transaction = std::cell::Cell::new(None);
     let output_error = std::cell::RefCell::new(None);
     let check = || {
         if let Some(error) = output_error.borrow().clone() {
             return Err(error);
         }
-        control.check(conn)
+        control.check(conn)?;
+        let in_transaction = !conn.is_autocommit();
+        if automatic && checked_in_transaction.get() != Some(in_transaction) {
+            if auto_pair
+                || !kassiber_wallets::freshness::settings::automatic_journals_allowed(
+                    conn,
+                    &context.profile_id,
+                )?
+            {
+                return Err(kassiber_envelope::AppError::new(
+                    "cancelled",
+                    "Automatic journal processing is no longer enabled or available",
+                ));
+            }
+            checked_in_transaction.set(Some(in_transaction));
+        }
+        Ok(())
     };
     check()?;
     #[cfg(feature = "test-harness")]

@@ -175,6 +175,27 @@ fn present<'a>(args: &'a Value, key: &str) -> Option<&'a Value> {
     get(args, key).filter(|value| !matches!(value, Value::Null))
 }
 
+/// Automatic desktop maintenance must still be allowed after reserving the writer.
+pub fn automatic_journals_allowed(conn: &Connection, profile: &str) -> Result<bool> {
+    let state = snapshot(conn, profile)?;
+    let classes = field(field(&state, "policy"), "source_classes");
+    let (Value::List(sources), Value::List(jobs)) =
+        (field(&state, "sources"), field(&state, "jobs"))
+    else {
+        return Ok(false);
+    };
+    Ok(!profile.is_empty()
+        && field(classes, "journals") == &Value::Bool(true)
+        && !sources.iter().any(|source| {
+            field(source, "source_type") == &s("journals")
+                && (field(source, "paused") == &Value::Bool(true)
+                    || field(source, "status") == &s("paused"))
+        })
+        && !jobs.iter().any(|job| {
+            field(job, "job_type") == &s("journal_refresh") || field(job, "status") == &s("running")
+        }))
+}
+
 /// `_freshness_status_payload(conn)`.
 pub fn status(conn: &Connection) -> Result<Value> {
     let Some(profile) = active_profile(conn)? else {

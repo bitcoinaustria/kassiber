@@ -2034,10 +2034,17 @@ impl App {
     /// `runJournalProcessingWith`: `auto_pair: false` recalculates without pairing exact
     /// matches (a Retry repeats the failed run's choice).
     pub fn process_journals_with(&mut self, auto_pair: bool) {
+        self.start_journal_processing(auto_pair, false);
+    }
+
+    fn start_journal_processing(&mut self, auto_pair: bool, automatic: bool) -> bool {
         if self.busy.processing || self.busy.syncing {
-            return;
+            return false;
         }
         let mut args = json!({"expected_scope": self.expected_scope()});
+        if automatic {
+            args["automatic"] = json!(true);
+        }
         if !auto_pair {
             args["auto_pair"] = json!(false);
         }
@@ -2047,7 +2054,9 @@ impl App {
         {
             self.busy.processing = true;
             crate::shell::maint::start_journals(self, auto_pair);
+            return true;
         }
+        false
     }
 }
 

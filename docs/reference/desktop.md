@@ -1627,7 +1627,9 @@ reads `ui_sources_coverage` with the report's period end instead
 After a book refresh reports stale journals and when opening Reports,
 the desktop checks the active book's local journal
 status. If processing is needed, it checks the journal policy and runs
-`ui.journals.process` with `auto_pair: false`. This is independent of
+`ui.journals.process` with `auto_pair: false` and `automatic: true`. If the profile
+or processing slot is unavailable, Reports waits and retries on a later poll.
+The daemon rechecks the policy after reserving the database writer. This is independent of
 background network sync. No wallet, price or exchange requests are made by
 this step. Disabled or paused journals and pending journal jobs take
 precedence.

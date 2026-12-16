@@ -254,6 +254,7 @@ pub trait Book: Send {
         &mut self,
         _context: &BookContext,
         _auto_pair: bool,
+        _automatic: bool,
         _cancel: &kassiber_wallets::scan::Cancellation,
         _progress: &mut dyn FnMut(&Value) -> Result<(), AppError>,
     ) -> Result<Box<dyn JournalReply + '_>, AppError> {

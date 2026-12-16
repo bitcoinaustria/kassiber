@@ -66,6 +66,39 @@ fn journals_desktop_match_ordered_envelopes_events_and_all_tables() {
     desk.check();
 }
 
+#[test]
+fn automatic_journal_processing_respects_disabled_policy_but_manual_processing_remains_available() {
+    let desk = journal_desk("automatic_journal_policy", "auto-exact");
+    let env = paused(&desk, "writer_wait");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut daemon = Daemon::spawn(&desk, &env);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let args = Some(r#"{"automatic":true,"auto_pair":false}"#);
+    daemon.request(KIND, "auto", args);
+    read_until_phase(&mut daemon, "writer_wait");
+    // Simulate a policy change after admission but before the worker gets the writer.
+    desk.connection().execute_batch(r#"INSERT OR REPLACE INTO settings(key,value) SELECT 'freshness.policy.profile.' || id, '{"source_classes":{"journals":false}}' FROM profiles;"#).unwrap();
+    let before = desk.tables();
+    std::fs::write(desk.base_path().join("release-writer_wait"), []).unwrap();
+    let refused = daemon.until("auto", KIND);
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("cancelled"),
+        "{refused:?}"
+    );
+    assert_eq!(before, desk.tables());
+    let refused = daemon.step("disabled", KIND, args);
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("cancelled")
+    );
+    daemon.request(KIND, "manual", Some(r#"{"auto_pair":false}"#));
+    let manual = daemon.until("manual", KIND);
+    assert!(path(&manual, &["data"]).is_some(), "{manual:?}");
+    daemon.exit_cleanly();
+}
+
 /// Review recalculates after the owner's own decisions (#707): nothing is
 /// paired, and the rebuild recounts the cached transfer candidates.
 #[test]
