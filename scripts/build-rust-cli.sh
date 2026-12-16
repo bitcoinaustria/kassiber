@@ -75,12 +75,13 @@ cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 # Checkout and registry paths otherwise end up in panic locations, which
 # makes the bytes depend on where the build ran.
 # Cargo splits RUSTFLAGS on spaces, which breaks a checkout path that has one.
-# CARGO_ENCODED_RUSTFLAGS takes one flag per \x1f-separated field and wins
-# over RUSTFLAGS, so the caller's flags move over into it.
+# CARGO_ENCODED_RUSTFLAGS takes one flag per \x1f-separated field and, when
+# set (even empty), wins over RUSTFLAGS, so the caller's RUSTFLAGS move over
+# into it, split on any whitespace as Cargo does.
 sep=$'\x1f'
-rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
-if [ -z "$rustflags" ] && [ -n "${RUSTFLAGS:-}" ]; then
-  read -ra caller_flags <<<"$RUSTFLAGS"
+rustflags="${CARGO_ENCODED_RUSTFLAGS-}"
+if [ -z "${CARGO_ENCODED_RUSTFLAGS+set}" ] && [ -n "${RUSTFLAGS:-}" ]; then
+  read -r -d '' -a caller_flags <<<"$RUSTFLAGS" || true
   rustflags="$(IFS="$sep"; printf '%s' "${caller_flags[*]+"${caller_flags[*]}"}")"
 fi
 for flag in "--remap-path-prefix=$(native_path "$ROOT")=/kassiber" \

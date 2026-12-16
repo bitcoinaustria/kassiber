@@ -129,7 +129,8 @@ macOS build and its `otool -L` check refuses any non-system dylib.
 Release binaries are reproducible for a rebuild at the same paths: the same
 commit, toolchain (`rust-toolchain.toml`), lockfile and C compiler, built at
 the same checkout path and Cargo target directory with the same
-`SOURCE_DATE_EPOCH`, give byte-identical files. The CLI also embeds its build
+`SOURCE_DATE_EPOCH` and the same (or no) caller `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS`, give byte-identical files. The CLI also embeds its build
 channel: pass the published binary's `--channel` to `build-rust-cli.sh`
 (`kassiber --version` shows it; CI builds tags as `prerelease` and pull
 requests as `dev`). `scripts/build-rust-cli.sh` (CLI) and `scripts/build-desktop-release.sh`
