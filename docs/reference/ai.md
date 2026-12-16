@@ -1604,7 +1604,10 @@ boundary between read-only information and mutating actions. It also carries
 one hard figure rule: when an overview's `fiat.completeness.costBasisComplete`
 is false, the model must call cost basis and unrealized/realized gains
 incomplete and name the blockers, never state them as exact (see
-[the daemon overview contract](daemon.md)). Another crypto asset's basis
+[the daemon overview contract](daemon.md)). For `bookedBasisOnly`, the
+dashboard visual flags `booked_basis_excludes_unconfirmed`. Its figures
+cover booked holdings while the observed balance may include unconfirmed
+payments. Another crypto asset's basis
 that covers only part of its quantity (`otherAssets[].basisComplete` false)
 reaches the model as `partialCostBasis`, with `costBasis` null, so it cannot
 be read as the full basis. Its evidence rules answer failure

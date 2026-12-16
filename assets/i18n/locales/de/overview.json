@@ -599,6 +599,8 @@
       "costBasis": "Anschaffungskosten",
       "taxFree": "Steuerfrei (Altbestand)",
       "taxable": "Steuerpflichtig (Neubestand)",
+      "booked": "Gebuchter Bestand",
+      "bookedOnly": "Anschaffungskosten und Gewinne ohne unbestätigte Zahlungen.",
       "basisIncomplete": "Die Anschaffungskosten sind unvollständig; Gewinne erscheinen erst, wenn das geklärt ist.",
       "taxFreeNeedsJournals": "Verarbeite die Journale, bevor du dich auf die Aufteilung in steuerfrei und steuerpflichtig verlässt.",
       "taxFreeQuarantines_one": "Kläre {{count}} Eintrag in Quarantäne, bevor du dich auf die Aufteilung in steuerfrei und steuerpflichtig verlässt.",

@@ -306,7 +306,13 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
     let note = issue_text
         .as_ref()
         .map(|(copy, _)| copy.clone())
-        .unwrap_or_else(|| super::l10n::comparison(stat.comparison));
+        .unwrap_or_else(|| {
+            if c.booked_basis_only {
+                t("overview:widgets.tax.booked")
+            } else {
+                super::l10n::comparison(stat.comparison)
+            }
+        });
     let href = warning_href.unwrap_or(stat.href);
     let value_style = frame::figure(tk, small);
     let value_fig = if unavailable {

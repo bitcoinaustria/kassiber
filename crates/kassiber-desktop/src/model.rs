@@ -214,10 +214,13 @@ pub struct Completeness {
     #[serde(deserialize_with = "nullable")]
     pub state: String,
     pub cost_basis_complete: bool,
+    pub booked_basis_only: bool,
     #[serde(deserialize_with = "nullable")]
     pub reasons: Vec<String>,
     #[serde(deserialize_with = "num")]
     pub quarantine_count: f64,
+    #[serde(deserialize_with = "opt_num")]
+    pub basis_covered_msat: Option<f64>,
     #[serde(deserialize_with = "opt_num")]
     pub basis_uncovered_msat: Option<f64>,
     pub earliest_incomplete_at: Option<String>,
@@ -232,8 +235,10 @@ impl Default for Completeness {
         Completeness {
             state: "unavailable".into(),
             cost_basis_complete: false,
+            booked_basis_only: false,
             reasons: vec![],
             quarantine_count: 0.0,
+            basis_covered_msat: None,
             basis_uncovered_msat: None,
             earliest_incomplete_at: None,
             missing_price_count: 0.0,
@@ -243,6 +248,11 @@ impl Default for Completeness {
 }
 
 impl Completeness {
+    /// Overview totals only. Report and historical coverage still require the full basis.
+    pub fn show_basis(&self) -> bool {
+        self.cost_basis_complete || (self.booked_basis_only && self.state == "incomplete")
+    }
+
     /// `normalizeFiatCompleteness`.
     fn normalize(&mut self) {
         if !matches!(
@@ -586,7 +596,7 @@ pub fn completeness_issue(s: &Snapshot) -> Option<CompletenessIssue> {
     if c.market_rate_missing {
         return Some(CompletenessIssue { href: None });
     }
-    if c.cost_basis_complete {
+    if c.show_basis() {
         return None;
     }
     Some(CompletenessIssue {
@@ -610,7 +620,7 @@ pub struct PortfolioStat {
 pub fn portfolio_stat(s: &Snapshot) -> PortfolioStat {
     let c = &s.fiat.completeness;
     let f = &s.fiat;
-    let change_percent = if c.cost_basis_complete && f.eur_cost_basis != 0.0 {
+    let change_percent = if c.show_basis() && f.eur_cost_basis != 0.0 {
         f.eur_unrealized / f.eur_cost_basis * 100.0
     } else {
         0.0
@@ -618,7 +628,7 @@ pub fn portfolio_stat(s: &Snapshot) -> PortfolioStat {
     let issue = completeness_issue(s);
     let badge = if c.market_rate_missing {
         Some("No market rate".to_owned())
-    } else if c.cost_basis_complete {
+    } else if c.show_basis() {
         None
     } else if c.state == "stale" {
         Some("Outdated".into())
@@ -627,7 +637,11 @@ pub fn portfolio_stat(s: &Snapshot) -> PortfolioStat {
     } else {
         Some("Incomplete".into())
     };
-    let q = s.quarantines();
+    let q = if c.booked_basis_only && c.show_basis() {
+        0.0
+    } else {
+        s.quarantines()
+    };
     let status = badge.or_else(|| {
         if s.needs_journals() {
             Some("Needs journals".into())
@@ -862,6 +876,23 @@ impl Badges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_only_shows_booked_gains_but_does_not_grant_report_coverage() {
+        let s=Snapshot::parse(&serde_json::json!({
+          "fiat":{"eurCostBasis":100,"eurBalance":90,"eurUnrealized":20,"completeness":{
+              "state":"incomplete","bookedBasisOnly":true,"costBasisComplete":false,
+              "quarantineCount":1,"basisCoveredMsat":100000000000_i64,
+              "reasons":["quarantines"],"earliestIncompleteAt":"2026-03-04T12:00:00Z"}},
+          "portfolioSeries":[{"date":"2026-03-04","balanceBtc":0.75,"valueEur":90,"costBasisEur":100}],
+          "balanceSummary":{"quarantines":1}
+        })).unwrap();
+        let stat = portfolio_stat(&s);
+        assert!(stat.status.is_none() && stat.issue.is_none());
+        assert_eq!(stat.change_percent, 20.);
+        assert!(!s.fiat.completeness.cost_basis_complete);
+        assert_eq!(s.quarantines(), 1.);
+    }
 
     #[test]
     fn readiness_rules_follow_the_web_order() {

@@ -1698,6 +1698,17 @@ basis, from processed wallet holdings or the journal-entry net), and
 has `earliestIncompleteAt`, the first quarantined, custody-blocked, or unpriced
 instant, plus `missingPriceCount` and `marketRateMissing`. Stale journals
 report `null` coverage and `null` start, which means every point is affected.
+
+With current journals and only pending on-chain confirmations,
+`bookedBasisOnly: true` permits displaying the booked subset with a label.
+`eurCostBasis` and `eurRealizedYTD` still come from journal entries.
+`eurUnrealized` uses `basisCoveredMsat` at the book rate less that basis.
+`eurBalance` still values the observed balance. Missing prices on those
+pending rows do not count as missing booked prices. A rollup carries this
+flag only when each incomplete book qualifies. A missing market rate still
+prevents showing market gains. Report readiness and quarantine counts stay
+unchanged.
+
 When `costBasisComplete` is false, basis, unrealized, and realized figures must
 not be presented as exact. Series points at or after `earliestIncompleteAt`
 share that limit; earlier points stay valid. `eurBalance` keeps its

@@ -712,7 +712,8 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     // `basisIncompleteFromMs`, shown when the first plotted day reaches past it.
     let from = data::basis_from_ms(s);
     let region = from.filter(|f| {
-        ui.vis.basis
+        !completeness.booked_basis_only
+            && ui.vis.basis
             && plot
                 .iter()
                 .any(|q| *f == f64::NEG_INFINITY || data::day_ms(&q.date) + data::DAY_MS > *f)
@@ -751,7 +752,7 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         last_price: last(&|p| p.l_price),
         last_value: last(&|p| p.l_val),
         last_avg: last(&|p| p.l_avg),
-        basis_trusted: completeness.cost_basis_complete,
+        basis_trusted: completeness.show_basis(),
         region,
         counts,
         sums,
@@ -1479,6 +1480,13 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                 ));
             }
         }
+        if s.fiat.completeness.booked_basis_only {
+            sum = sum.child(
+                text(t("overview:widgets.tax.booked"))
+                    .font(small)
+                    .color(tk.muted_fg),
+            );
+        }
         let detail = model::completeness_issue(s);
         let detail_text = crate::overview::completeness_text(s);
         if let Some(d) = &detail {
@@ -1524,7 +1532,7 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
         }
         let f = &s.fiat;
         if f.eur_cost_basis != 0.0 && detail.is_none() && !f.completeness.market_rate_missing {
-            let gain = f.eur_balance - f.eur_cost_basis;
+            let gain = f.eur_unrealized;
             let pct = gain / f.eur_cost_basis.abs() * 100.0;
             let pct_text = format!("{:.2}", pct.abs());
             sum = sum.child(crate::ui::sensitive(

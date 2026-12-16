@@ -601,6 +601,8 @@
       "next": "Weiter"
     },
     "summary": {
+      "pending_one": "{{count}} Transaktion wartet auf Bestätigung",
+      "pending_other": "{{count}} Transaktionen warten auf Bestätigung",
       "needsYou_one": "{{count}} Transaktion braucht deine Prüfung",
       "needsYou_other": "{{count}} Transaktionen brauchen deine Prüfung",
       "waiting_one": "{{count}} weitere wartet nur darauf und löst sich von selbst.",

@@ -699,7 +699,15 @@ incomplete cost basis to the tile and the chart.
 
 Overview, Wallets, the book-set overview, and the Reports metric strip read the
 daemon's `fiat.completeness` block (see [the daemon reference](daemon.md)) instead of
-trusting cost basis as-is. While it is incomplete, the fiat portfolio card turns amber
+trusting cost basis as-is. When the only holds are unconfirmed payments
+and the booked history is current and priced, Overview labels cost basis and
+gains as **Booked holdings**. It values the booked quantity for that comparison.
+The displayed wallet balance can already include the pending payment. The
+latest chart close uses the booked quantity, while historical points keep
+their own coverage limits. Review labels these payments as awaiting confirmation.
+A wallet sync after confirmation can clear the hold. Report checks still apply.
+
+For other incomplete histories the fiat portfolio card turns amber
 and shows an Incomplete or Outdated badge instead of the "vs cost basis"
 percentage. It names the BTC without cost basis and links to Review, or to
 Journals when stale. The holdings header and chart summary drop their unrealized

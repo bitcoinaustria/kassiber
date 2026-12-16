@@ -204,6 +204,15 @@ fn cause_panel(
     }
     if count > 0 {
         let att_count = snap.attention_count();
+        // The summary covers all pages. Pending rows have no corrective action.
+        let pending = snap.summary["by_reason"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["reason"] == "pending_onchain_confirmation")
+            .map_or(0, |r| model::num(r, "count") as usize)
+            .min(att_count);
+        let actionable = att_count - pending;
         let waiting = snap.waiting_count();
         // A zero basis: the summary takes what the Fix button leaves and wraps there, instead of
         // sizing to its longest line and running under the button in a narrow panel.
@@ -225,9 +234,13 @@ fn cause_panel(
                             .color(tk.fg),
                     )
                     .child(
-                        text(tc("journals:quarantine.summary.needsYou", att_count, &[]))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg),
+                        text(if actionable == 0 && pending > 0 {
+                            tc("journals:quarantine.summary.pending", pending, &[])
+                        } else {
+                            tc("journals:quarantine.summary.needsYou", actionable, &[])
+                        })
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg),
                     ),
             );
         if waiting > 0 {
@@ -271,7 +284,7 @@ fn cause_panel(
             .justify_between()
             .flex_wrap()
             .child(left);
-        if app.prefs.ai_features && att_count > 0 {
+        if app.prefs.ai_features && actionable > 0 {
             // `FixWithAssistant`: disabled while an answer streams.
             let idle = !app.assistant.streaming;
             let mut b = btn::button(
@@ -284,7 +297,7 @@ fn cause_panel(
                 idle,
             );
             if idle {
-                b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, att_count));
+                b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, actionable));
             }
             summary = summary.child(b);
         }

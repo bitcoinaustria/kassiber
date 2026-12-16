@@ -623,6 +623,23 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
     base.extend(filled);
     base.sort_by(|a, b| a.sort_ms.total_cmp(&b.sort_ms));
 
+    // Only the latest daily close has an independently known booked quantity.
+    // Earlier points and transaction markers retain their own coverage boundary.
+    let c = &s.fiat.completeness;
+    if c.booked_basis_only
+        && c.show_basis()
+        && !c.market_rate_missing
+        && let Some(last) = base.last_mut()
+        && let Some(msat) = c.basis_covered_msat
+        && last.basis_incomplete
+    {
+        last.cost_basis = s.fiat.eur_cost_basis;
+        last.unrealized = s.fiat.eur_unrealized;
+        last.basis_incomplete = false;
+        last.avg_cost =
+            (msat > 0. && last.cost_basis > 0.).then(|| last.cost_basis / (msat / 1e11));
+        last.l_avg = last.avg_cost;
+    }
     let latest_balance = s.latest_balance_btc();
     let mut by_day = std::collections::HashMap::with_capacity(base.len());
     for (i, p) in base.iter().enumerate() {
@@ -1090,6 +1107,23 @@ fn btc_to_msat(btc: f64) -> i128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_last_close_can_use_the_current_booked_quantity() {
+        let s=Snapshot::parse(&serde_json::json!({
+          "fiat":{"eurCostBasis":100,"eurBalance":90,"eurUnrealized":20,"completeness":{
+              "state":"incomplete","bookedBasisOnly":true,"costBasisComplete":false,
+              "quarantineCount":1,"basisCoveredMsat":100000000000_i64,
+              "reasons":["quarantines"],"earliestIncompleteAt":"2026-03-04T12:00:00Z"}},
+          "portfolioSeries":[{"date":"2026-03-04","balanceBtc":0.75,"valueEur":80,"costBasisEur":100},
+                             {"date":"2026-03-05","balanceBtc":0.75,"valueEur":90,"costBasisEur":100}]
+        })).unwrap();
+        let points = build(&s, &[]);
+        assert!(points[0].basis_incomplete && points[0].avg_cost.is_none());
+        assert_eq!(points[1].avg_cost, Some(100.));
+        assert_eq!(points[1].unrealized, 20.);
+        assert_eq!(points[1].value_eur, 90.);
+    }
 
     #[test]
     fn grouped_dots_keep_event_order_and_original_balances_after_rebasing() {
