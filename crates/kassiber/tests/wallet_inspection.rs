@@ -98,6 +98,7 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
                 assert_eq!(data["total"], 3);
                 assert_eq!(data["events"], json!([]));
                 assert!(data.get("names").is_none());
+                assert!(data.get("identity").is_none());
                 let mut verify = action.clone();
                 verify["action"] = json!("verify_transaction");
                 verify["wallet"] = json!("w");
@@ -216,9 +217,14 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     assert_eq!(ask(setup, &public)["error"]["code"], "validation");
     public["expected_scope"] = scope.clone();
     let result = ask(setup, &public);
+    let account = inspect(&json!({"wallet":"w","action":"transactions","expected_scope":scope}))
+        ["data"]["identity"]
+        .clone();
+    assert_eq!(account["account"].as_str().unwrap().len(), 64);
+    assert_eq!(account["keys"].as_object().unwrap().len(), 3);
     assert_eq!(
         result["data"],
-        json!({"wallet":"w","descriptor":cfg["data"]["combined"].as_str().unwrap().trim()})
+        json!({"wallet":"w","account_id":account["account"],"policy_id":roster["data"]["policy"],"descriptor":cfg["data"]["combined"].as_str().unwrap().trim()})
     );
     public["material"] = json!("unexpected");
     assert!(ask(setup, &public)["error"].is_object());

@@ -1,6 +1,7 @@
 //! Local names and signature evidence, independent of wallet sync and accounting.
 //! Labels never enter a descriptor or PSBT. Each event snapshots the names at
 //! verification, including blank labels. No claim is made about a human identity.
+use super::policy_snapshot::WalletPolicySnapshot;
 use super::*;
 use kassiber_store::optional::{self, BITCOIN_SIGNERS};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +36,21 @@ fn schema(conn: &Connection) -> Result<bool> {
     optional::present(conn, BITCOIN_SIGNERS).map_err(|e| AppError::new(e.code, e.message))
 }
 
+/// Read the current validated receive/change policy without deriving addresses,
+/// opening a backend, creating tables or touching the signing queue.
+pub fn policy_snapshot(conn: &Connection, id: &str) -> Result<WalletPolicySnapshot> {
+    kassiber_setup::networks::read_snapshot(conn, || Ok(Roster::configuration(conn, id)?.snapshot))
+}
+
+fn digest(data: &Value) -> String {
+    Sha256::digest(data.to_string())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 struct Roster {
+    snapshot: WalletPolicySnapshot,
     wallet: String,
     profile: String,
     network: String,
@@ -59,6 +74,14 @@ pub(super) fn coordinator(template: &str, first: &str) -> Result<String> {
 }
 
 impl Roster {
+    // Fingerprints only connect the private desktop roster to the opaque IDs.
+    // The local history never needs to persist this mapping.
+    fn identity(&self) -> Value {
+        let s = &self.snapshot;
+        let keys: BTreeMap<_, _> = self.names.keys().zip(&s.key_ids).collect();
+        json!({"account":s.account_id,"policy":s.policy_id,"keys":keys,
+               "network":s.network,"script":s.script_type,"required":s.required})
+    }
     fn public_summary(&self) -> Value {
         let mut view =
             json!({"wallet":self.wallet,"required":self.required,"total":self.names.len()});
@@ -184,10 +207,27 @@ impl Roster {
         if !matches!(kind, "wpkh" | "wsh") {
             material.insert(0, kind.to_owned());
         }
-        let policy = Sha256::digest(json!([network, instance, required, material]).to_string())
+        // Keep the existing signer digest byte-for-byte, including the implicit
+        // native script tags. Group membership has its own independent binding.
+        let policy = digest(&json!([network, instance, required, material]));
+        let account_id = digest(&json!(["account/v1", workspace, profile, id]));
+        let by_fp: BTreeMap<_, _> = keys
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
+            .map(|k| {
+                (
+                    k.master_fingerprint().to_string(),
+                    digest(&json!(["account-key/v1", account_id, k.to_string()])),
+                )
+            })
+            .collect();
+        let snapshot = WalletPolicySnapshot {
+            account_id,
+            policy_id: policy.clone(),
+            network: network.clone(),
+            script_type: kind.into(),
+            required,
+            key_ids: by_fp.into_values().collect(),
+        };
         let mut revision = 0;
         if schema(conn)? {
             let record: Option<(i64, String)> = conn
@@ -210,6 +250,7 @@ impl Roster {
             }
         }
         Ok(Self {
+            snapshot,
             branches: [receive.selected_descriptor(), change.selected_descriptor()],
             watch_script: match kind {
                 "pkh" => Some("P2PKH"),
@@ -564,7 +605,14 @@ fn output_descriptor(conn: &Connection, id: &str) -> Result<Value> {
     let config: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
     network::guard(conn, &profile, &config, None)?;
     match crate::interchange::output_descriptor(&config) {
-        Ok(descriptor) => Ok(json!({"wallet":id,"descriptor":descriptor})),
+        Ok(descriptor) => {
+            let mut out = json!({"wallet":id,"descriptor":descriptor});
+            if let Ok(roster) = Roster::configuration(conn, id) {
+                out["account_id"] = json!(roster.snapshot.account_id);
+                out["policy_id"] = json!(roster.policy);
+            }
+            Ok(out)
+        }
         Err(_) => Ok(json!({"wallet":id,"supported":false})),
     }
 }

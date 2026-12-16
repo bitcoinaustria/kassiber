@@ -18,6 +18,9 @@ fn address_pages_are_bounded_local_and_do_not_advance_the_wallet() {
         let (conn, _) = book(multi);
         let before = conn.total_changes();
         let current = setup::preview(&conn, &json!({"wallet":"w"})).unwrap();
+        let snapshot = signers::policy_snapshot(&conn, "w").unwrap();
+        assert_eq!(current["account_id"], snapshot.account_id);
+        assert_eq!(current["policy_id"], snapshot.policy_id);
         let page = |branch: i64, index: i64, count: i64| {
             setup::preview(
                 &conn,
@@ -50,7 +53,10 @@ fn address_pages_are_bounded_local_and_do_not_advance_the_wallet() {
         }
         assert!(!deposit.to_string().contains("tpub"));
         let mut req = json!({"wallet":"w","inspect":{"branch":1,"index":0,"address":change["rows"][0]["address"],"network":"signet"}});
-        assert_eq!(setup::preview(&conn, &req).unwrap()["branch"], 1);
+        let inspected = setup::preview(&conn, &req).unwrap();
+        assert_eq!(inspected["branch"], 1);
+        assert_eq!(inspected["account_id"], snapshot.account_id);
+        assert_eq!(inspected["policy_id"], snapshot.policy_id);
         req["inspect"]["branch"] = json!(0);
         assert!(setup::preview(&conn, &req).is_err());
         req["inspect"]["address"] = deposit["rows"][0]["address"].clone();
@@ -757,6 +763,28 @@ fn signer_names_are_atomic_and_bound_to_the_full_policy() {
         .unwrap()
         .to_owned();
     assert_eq!(saved["names"][&fp], "Finance");
+    let before = conn.total_changes();
+    let snapshot = signers::policy_snapshot(&conn, id.as_str().unwrap()).unwrap();
+    assert_eq!(conn.total_changes(), before);
+    assert_eq!(snapshot.required, 2);
+    assert_eq!(snapshot.script_type, "wsh");
+    assert_eq!(snapshot.key_ids.len(), 3);
+    assert_eq!(snapshot.policy_id, saved["policy"]);
+    let private = signers::dispatch(&conn, &json!({"wallet":id,"action":"transactions"})).unwrap();
+    assert_eq!(private["identity"]["account"], snapshot.account_id);
+    assert!(snapshot.applies(
+        &snapshot.account_id,
+        &snapshot.policy_id,
+        private["identity"]["keys"][&fp].as_str()
+    ));
+    assert!(!snapshot.applies(&snapshot.account_id, &snapshot.policy_id, Some("unknown")));
+    let mut rename = json!({"action":"rename","wallet":id,"policy":snapshot.policy_id,"revision":saved["revision"],"names":saved["names"]});
+    rename["names"][&fp] = json!("Custodian");
+    signers::dispatch(&conn, &rename).unwrap();
+    assert_eq!(
+        signers::policy_snapshot(&conn, id.as_str().unwrap()).unwrap(),
+        snapshot
+    );
     // Same fingerprints and account keys, different quorum.
     setup["required"] = json!(1);
     let other = setup::preview(&conn, &setup).unwrap();
@@ -772,11 +800,43 @@ fn signer_names_are_atomic_and_bound_to_the_full_policy() {
     )
     .unwrap();
     let current = signers::dispatch(&conn, &list).unwrap();
-    assert_eq!(current["names"][fp], "");
+    assert_eq!(current["names"][&fp], "");
     assert_ne!(saved["policy"], current["policy"]);
+    let changed = signers::policy_snapshot(&conn, id.as_str().unwrap()).unwrap();
+    assert_eq!(changed.account_id, snapshot.account_id);
+    assert_eq!(changed.key_ids, snapshot.key_ids);
+    assert!(!changed.applies(&snapshot.account_id, &snapshot.policy_id, None));
     saved["action"] = json!("rename");
     saved["revision"] = current["revision"].clone();
     assert!(signers::dispatch(&conn, &saved).is_err());
+
+    // A replacement account key can carry the same claimed fingerprint.
+    setup["signers"][0]["key"] = simulated(4, true).1["key"].clone();
+    let replacement = setup::preview(&conn, &setup).unwrap();
+    let (receive, change) = replacement["material"]
+        .as_str()
+        .unwrap()
+        .split_once('\n')
+        .unwrap();
+    let config = json!({"chain":"bitcoin","network":"signet","descriptor":receive,"change_descriptor":change});
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id=?",
+        params![config.to_string(), id.as_str().unwrap()],
+    )
+    .unwrap();
+    let rotated = signers::policy_snapshot(&conn, id.as_str().unwrap()).unwrap();
+    assert_eq!(rotated.account_id, changed.account_id);
+    assert_ne!(rotated.policy_id, changed.policy_id);
+    let old_key = private["identity"]["keys"][&fp].as_str().unwrap();
+    assert!(!rotated.applies(&changed.account_id, &rotated.policy_id, Some(old_key)));
+    assert_eq!(
+        rotated
+            .key_ids
+            .iter()
+            .filter(|k| changed.key_ids.contains(k))
+            .count(),
+        2
+    );
 }
 
 #[test]

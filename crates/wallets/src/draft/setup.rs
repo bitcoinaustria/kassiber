@@ -156,6 +156,10 @@ pub(super) fn key(
 }
 
 pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
+    kassiber_setup::networks::read_snapshot(conn, || preview_inner(conn, args))
+}
+
+fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
     let context = kassiber_setup::context::snapshot(conn)?;
     let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
     let (network_id, instance) = network::binding(conn, &profile)?.ok_or_else(unsupported)?;
@@ -243,6 +247,12 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             result["next_index"] = json!(following);
         }
         if args.get("message").is_none() && args.get("display_address").is_none() {
+            // Bind an independent comparison to the exact account displayed.
+            // A receive preview can also support policies without a unique roster.
+            if let Ok(snapshot) = signers::policy_snapshot(conn, id) {
+                result["account_id"] = json!(snapshot.account_id);
+                result["policy_id"] = json!(snapshot.policy_id);
+            }
             let entry = &workspace["address"][format!("{branch}/{}", next.index)];
             if entry["address"] == result["address"] {
                 result["label"] = entry["label"].clone();

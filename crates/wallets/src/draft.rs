@@ -32,6 +32,7 @@ mod organize;
 mod payment;
 #[cfg(feature = "pro")]
 pub mod peer;
+pub mod policy_snapshot;
 #[cfg(feature = "pro")]
 mod price;
 #[cfg(feature = "pro")]

@@ -1149,7 +1149,10 @@ Electrum lookup for `transaction_hex` can contact a server.
   from one BDK snapshot and rejects ranges crossing the unhardened limit.
   Both return data to the requesting desktop. Neither writes files or signs.
 - `transactions` returns up to ten distinct payments for `wallet`, ordered
-  by most recent local check. Each has a `checks` count and one representative
+  by most recent local check. Its private roster includes `identity` with
+  account and policy digests, network, script type, threshold and a map
+  from fingerprint to account-scoped key ID. Summary and individual payment
+  replies omit this map. Each payment has a `checks` count and one representative
   receipt. A verified witness takes precedence, followed by the most complete
   PSBT and then the latest event. A witness summary includes `other_signers`
   when a different witness (`witness`) or a proposal (`psbt`) for this
@@ -1212,9 +1215,23 @@ The last action reads only the named descriptor wallet in the active book.
 It serializes a checksummed public Bitcoin descriptor from typed keys.
 For a pair, the multipath descriptor must expand back to both branches.
 The response contains `wallet` and either `descriptor` or `supported: false`.
-It needs no sync, hardware connection or second authentication. The desktop
+For accounts with a validated signer roster, a successful response and
+the ordinary Pro receive or address inspection preview also include
+`account_id` and `policy_id`. These bind local observations to the
+displayed account without exposing the roster in those responses.
+Reading the descriptor needs no sync, hardware connection or second authentication. The desktop
 requests it only on an explicit view, QR or copy action and keeps it out
 of the shared read cache.
+
+Rust callers can read `kassiber_wallets::draft::signers::policy_snapshot`
+under one database snapshot. It validates both descriptor branches and
+returns the account and policy IDs, network, script type, threshold and
+opaque key IDs. Account identity uses workspace, profile and wallet IDs.
+The policy digest retains the existing signer history binding. A key ID
+binds the full public account key and origin to the account. A fingerprint
+alone cannot identify a checked key. The interface writes no book data and
+does not read desktop history. The daemon, CLI, AI and MCP gain no access
+to the desktop's optional observations.
 
 `preview` accepts `p2wpkh`, `p2tr`, `p2sh-p2wpkh` or `p2pkh` for one
 signer and `p2wsh`, `p2sh-p2wsh` or `p2sh` for multiple signers. Omitting

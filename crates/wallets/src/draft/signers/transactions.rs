@@ -80,6 +80,9 @@ impl Roster {
     ) -> Result<Value> {
         let mut result = json!({"wallet":self.wallet,"policy":self.policy,"revision":self.revision,
             "required":self.required,"names":self.names,"events":[],"more":false,"next":null});
+        if payment.is_none() {
+            result["identity"] = self.identity();
+        }
         if !schema(conn)? {
             return Ok(result);
         }
