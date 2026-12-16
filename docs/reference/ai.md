@@ -2190,6 +2190,9 @@ sees depends on its [agent access](#agent-access):
   such calls are allowed per process. When saturated, chat reports busy
   readers and skips the PDF until a worker becomes available.
   Rendering shares a 20-second budget across pages and stops on cancellation.
+  If a later scan page fails to render, the attachment note identifies that
+  page and retains the preceding images. A normal three-page cutoff is
+  labelled as a preview limit.
   One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a
   saved native session (Claude, Codex, Copilot), the files of earlier turns go

@@ -472,16 +472,29 @@ fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFil
     }
     // No text layer: a scan or a photo saved as PDF.
     let last = total.min(MAX_PDF_IMAGE_PAGES);
-    let images = pdf_page_images(&input, last, cancelled);
+    scanned_pdf_view(pdf_page_images(&input, last, cancelled), total)
+}
+
+fn scanned_pdf_view(images: Vec<Value>, total: u64) -> ChatFileView {
     if images.is_empty() {
         return ChatFileView::not_shown(
             "not shown: the PDF has no text and its pages could not be rendered",
         );
     }
-    let span = page_span(images.len() as u64, total);
+    let rendered = images.len() as u64;
+    let span = page_span(rendered, total);
+    let mut shown = format!("shown below as images of {span}");
+    if rendered < total.min(MAX_PDF_IMAGE_PAGES) {
+        shown.push_str(&format!(
+            ". Rendering stopped because page {} could not be rendered",
+            rendered + 1
+        ));
+    } else if rendered < total {
+        shown.push_str(" (preview limit)");
+    }
     ChatFileView {
         parts: images,
-        shown: format!("shown below as images of {span}"),
+        shown,
     }
 }
 
@@ -984,6 +997,24 @@ mod tests {
             .starts_with("Kassiber note for this turn"));
         assert_eq!(parts.len(), 2);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn scanned_pdf_distinguishes_failed_pages_from_the_preview_limit() {
+        let pages = |n| vec![image_part(b"page", "image/png"); n];
+        let partial = scanned_pdf_view(pages(1), 5);
+        assert_eq!(partial.parts, pages(1));
+        assert!(partial.shown.contains("page 1 of 5"));
+        assert!(partial.shown.contains("page 2 could not be rendered"));
+        assert_eq!(
+            scanned_pdf_view(pages(3), 5).shown,
+            "shown below as images of pages 1-3 of 5 (preview limit)"
+        );
+        assert_eq!(
+            scanned_pdf_view(pages(2), 2).shown,
+            "shown below as images of pages 1-2"
+        );
+        assert!(scanned_pdf_view(vec![], 2).shown.starts_with("not shown"));
     }
 
     #[test]
