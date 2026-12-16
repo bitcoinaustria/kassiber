@@ -529,6 +529,39 @@ pub fn links(tk: &Tk, actions: &[ToastAction], key: impl Fn(&ToastAction) -> Str
     r
 }
 
+/// Outlined actions for a saved report, with the same targets as the toast.
+pub fn buttons(tk: &Tk, items: &[ToastAction], prefix: &str, open_width: Option<f32>) -> El {
+    use crate::icons as I;
+    use crate::ui::button::{Size, Variant, button};
+    let mut actions = row().justify_end().flex_wrap().gap(tk.r(0.5));
+    for action in items {
+        let run = action.run.clone();
+        let icon = if action.id == "open" {
+            &I::EXTERNAL_LINK
+        } else {
+            &I::FOLDER_OPEN
+        };
+        let mut control = button(
+            tk,
+            format!("{prefix}-{}", action.id),
+            Variant::Outline,
+            Size::Sm,
+            Some(icon),
+            &action.label,
+            true,
+        )
+        .label(action.name.clone())
+        .on_press(move |a: &mut App| run(a));
+        if action.id == "open"
+            && let Some(width) = open_width
+        {
+            control = control.min_w(width);
+        }
+        actions = actions.child(control);
+    }
+    actions
+}
+
 // ---- Scenes ---------------------------------------------------------------------------------
 
 /// A file written for the scenes (in the temp folder; never opened: scenes are tooling runs).

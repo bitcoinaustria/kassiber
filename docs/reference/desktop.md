@@ -1022,9 +1022,11 @@ three seconds before accepting another save. The confirmation calls out
 missing rates in saved wealth and exit-tax PDFs.
 Other export results appear at the top of the panel.
 
-**PDF preview** uses one viewer for the summary, wealth, tax and exit-tax reports. The toolbar keeps the report title, any warnings,
+**PDF preview** uses one viewer for the summary, wealth, tax, exit-tax and
+source-of-funds reports. The toolbar keeps the report title, any warnings,
 active disclosures and the main action in view. The sliders open options
-for the current report. The book's tax country determines the PDF language.
+for the current report. For source of funds, **Edit selection** returns to
+the disclosure form. The book's tax country determines the PDF language.
 The preview opens at 100% when the page fits horizontally
 and at **Fit width** in narrower windows. Use **Fit page** to see a whole
 sheet, the zoom percentage to return to 100%, and the
@@ -1130,6 +1132,15 @@ listing earlier versions even when the confirmation is collapsed.
 Opening an earlier file leaves the current selection and disclosure settings
 unchanged. The file selector and copy action apply only to the latest version.
 The menu lives in memory and is scoped to the current book and confirmation.
+For [Source of funds](source-of-funds-review.md), **Edit selection**
+returns to the disclosure step. The file actions remain available there
+while the saved selection matches. **Done** returns to the form with the
+saved file above the reviewed disclosures. **Go to reports** brings the
+confirmation and selected file to the top of Reports.
+This action carries no disclosure permissions into Reports.
+The preview indicates whether the
+PDF includes transaction IDs before saving. Kassiber checks the reviewed selection
+again at export and requires separate confirmation for extra disclosures.
 
 Privacy Mirror is the dedicated desktop page for local privacy linkage. It
 reads `ui.reports.privacy_mirror` and shows exposure summary, adversary cards,
@@ -1777,13 +1788,13 @@ reads `ui_sources_coverage` with the report's period end instead
 
 ## Loading and freshness
 
-After a book refresh reports stale journals and when opening Reports,
-the desktop checks the active book's local journal
+After a book refresh reports stale journals and when opening Reports or a
+source-of-funds report, the desktop checks the active book's local journal
 status. If processing is needed, it checks the journal policy and runs
 `ui.journals.process` with `auto_pair: false`. This is independent of
 background network sync. No wallet, price or exchange requests are made by
 this step. Disabled or paused journals and pending journal jobs take
-precedence.
+precedence. Opening the transaction picker alone does not request a rebuild.
 
 Reports wait for the calculation and its follow-up refresh. A successful
 automatic run without warnings finishes quietly. A failed run keeps the

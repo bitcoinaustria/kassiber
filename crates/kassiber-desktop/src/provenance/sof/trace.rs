@@ -1,13 +1,12 @@
-//! Stage 2, `TraceStage`: the recorded route (the flow graph), the assembly summary, the open
-//! questions (finding cards with their one-click fixes) and the advanced review editor (review
-//! queue, link review, source or gap, manual link) with the case brief.
+//! Inspect the payment path. Keep findings for this payment visible and
+//! separate the optional book-wide review tools from the graph.
 
 use rune::{Color, Cx, El, col, el, row, text};
 use serde_json::Value;
 
 use super::kit::{self, amber, emerald};
-use super::model::{self, CONFIDENCE_LEVELS, LINK_TYPES, NO_ATTACHMENT, SOURCE_TYPES};
-use super::target::{optional_section, stage_header, toggle_open};
+use super::model::{self, CONFIDENCE_LEVELS, LINK_TYPES, NO_ATTACHMENT};
+use super::target::{optional_section, toggle_open};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -36,7 +35,7 @@ fn label_or_pretty(prefix: &str, v: &str) -> String {
     }
 }
 
-/// `FlowPathPreview`: the section title, the privacy-hop pill, the route's limits and the graph.
+/// The local inspection view and the technical appendix share the same canvas.
 pub fn flow_preview(
     app: &App,
     cx: &mut Cx<App>,
@@ -48,59 +47,15 @@ pub fn flow_preview(
     if model::arr(flow, "levels").is_empty() {
         return None;
     }
-    let mut head = row()
-        .w_full()
-        .gap(tk.r(0.75))
-        .center_y()
-        .justify_between()
-        .child(
-            text(t("sourceFunds:flowPath.title"))
-                .font(tk.tsm(600.0))
-                .color(tk.fg)
-                .role("heading")
-                .level(3),
-        );
+    let mut out = col().w_full().min_w(0.0).gap(tk.r(0.5));
     if !model::arr(flow, "deferred_privacy_hops").is_empty() {
-        let a = amber();
-        let (_, _, ink) = kit::notice(tk, &a, a.c900, a.c200);
-        head = head.child(
-            row().child(
-                text(t("sourceFunds:flowPath.privacyHopDeferred"))
-                    .font(tk.txs(400.0))
-                    .color(ink),
-            ),
+        out = out.child(
+            text(t("sourceFunds:flowPath.privacyHopDeferred"))
+                .font(tk.tsm(500.0))
+                .color(kit::ink(tk, &amber()))
+                .wrap()
+                .role("status"),
         );
-    }
-    let mut out = col().w_full().min_w(0.0).gap(tk.r(0.5)).child(head);
-    let note = model::s(flow, "note");
-    if !note.is_empty() {
-        let k = format!("flow-limits-{key}");
-        let open = app
-            .provenance
-            .sof
-            .case
-            .as_ref()
-            .is_some_and(|c| c.is_open(&k));
-        let k2 = k.clone();
-        let mut d = col().w_full().child(kit::summary(
-            tk,
-            &format!("sof-{k}"),
-            open,
-            &t("sourceFunds:journey.flowLimits"),
-            tk.txs(400.0),
-            tk.muted_fg,
-            move |a| toggle_open(a, &k2),
-        ));
-        if open {
-            d = d.child(
-                text(note.to_owned())
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap()
-                    .mt(tk.r(0.5)),
-            );
-        }
-        out = out.child(d);
     }
     Some(out.child(super::graph::view(app, cx, tk, key, flow, open_tx)))
 }
@@ -108,6 +63,40 @@ pub fn flow_preview(
 /// `GateRow`: one finding, its localized copy and its direct action.
 pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) -> El {
     let (title_k, msg_k, next_k) = model::finding_keys(finding);
+    if msg_k.as_deref()
+        == Some(
+            "sourceFunds:findings.missing_history.messages.reviewedMissinghistoryGapIncludedItIsNot",
+        )
+    {
+        let mut line = row()
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .justify_between()
+            .flex_wrap()
+            .child(
+                text(t("sourceFunds:journey.declared"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.fg)
+                    .wrap()
+                    .shrink(),
+            );
+        if actions && super::exportable(app) {
+            line = line.child(
+                button(
+                    tk,
+                    format!("sof-declared-{i}"),
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("sourceFunds:journey.reportView"),
+                    true,
+                )
+                .on_press(|a: &mut App| super::go_stage(a, super::Stage::Disclose)),
+            );
+        }
+        return line;
+    }
     let code = model::s(finding, "code");
     let blocker = model::s(finding, "severity") == "blocker";
     let raw_head = finding["next_step"]["headline"]
@@ -126,36 +115,35 @@ pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) ->
         .to_owned();
     let action_label = (!action.is_empty() && model::GAP_ACTIONS.contains(&action.as_str()))
         .then(|| label_or_pretty("gapAction", &action));
-    let a = amber();
-    let (fill, border, ink) = if blocker {
-        kit::notice(tk, &a, a.c950, a.c100)
-    } else {
-        (Color::TRANSPARENT, tk.border, tk.fg)
-    };
+    let ink = if blocker { tk.fg } else { tk.muted_fg };
     let title = title_k
         .map(|k| t(&k))
         .unwrap_or_else(|| model::pretty(code));
-    let message = msg_k
-        .map(|k| t(&k))
-        .unwrap_or_else(|| model::s(finding, "message").to_owned());
-    let mut b = col()
-        .key(format!("sof-gate-{i}"))
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, border)
-        .border_layout()
-        .child(text(title).font(tk.tsm(500.0)).color(ink).wrap())
-        .child(
-            text(message)
-                .font(tk.txs(400.0))
-                .color(ink.alpha(0.8))
-                .wrap()
-                .mt(tk.r(0.25)),
+    let (title, message) = if model::origin_gap(finding) {
+        let amount = super::disclose::quantity(
+            &finding["amount_msat"],
+            model::s(finding, "asset"),
+            app.prefs.hide_sensitive(),
         );
+        (
+            tr("sourceFunds:journey.gapAt", &[("amount", &amount)]),
+            t("sourceFunds:journey.gapHelp"),
+        )
+    } else {
+        (
+            title,
+            msg_k
+                .map(|k| t(&k))
+                .unwrap_or_else(|| model::s(finding, "message").to_owned()),
+        )
+    };
+    let mut b = col()
+        .gap(tk.r(0.25))
+        .grow(1.0)
+        .w(0.0)
+        .min_w(tk.r(18.0))
+        .child(text(title).font(tk.tsm(500.0)).color(ink).wrap())
+        .child(text(message).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
     if !headline.is_empty() && (!actions || action_label.is_none() || next_k.is_none()) {
         b = b.child(
             text(tr("sourceFunds:gates.nextStep", &[("headline", &headline)]))
@@ -165,18 +153,44 @@ pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) ->
                 .mt(tk.r(0.5)),
         );
     }
-    let mut row_ = row().gap(tk.r(0.75)).flex_wrap();
+    let mut row_ = col().items_end().gap(tk.r(0.25));
     if actions {
+        let mut choices = row().gap(tk.r(0.5)).center_y().justify_end().flex_wrap();
+        if action == "open_source_creator" && model::origin_gap(finding) {
+            let gap = finding.clone();
+            choices = choices.child(
+                button(
+                    tk,
+                    format!("sof-gate-{i}-document"),
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t("sourceFunds:journey.recordGap"),
+                    true,
+                )
+                .on_press(move |a: &mut App| super::gap_action(a, "document_gap", &gap)),
+            );
+        }
         if let Some(l) = action_label {
             let f = finding.clone();
             let act = action.clone();
-            row_ = row_.child(kit::gate_link(
-                tk,
-                format!("sof-gate-{i}-act"),
-                &I::ARROW_RIGHT,
-                &l,
-                move |a: &mut App| super::gap_action(a, &act, &f),
-            ));
+            choices = choices.child(
+                button(
+                    tk,
+                    format!("sof-gate-{i}-act"),
+                    if blocker && i == 0 {
+                        Variant::Default
+                    } else {
+                        Variant::Outline
+                    },
+                    Size::Sm,
+                    None,
+                    &l,
+                    true,
+                )
+                .on_press(move |a: &mut App| super::gap_action(a, &act, &f)),
+            );
+            row_ = row_.child(choices);
         }
         let reff = model::s(finding, "ref").to_owned();
         if !reff.is_empty() && super::tx_by_id(app).contains_key(&reff) {
@@ -189,12 +203,180 @@ pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) ->
             ));
         }
     }
-    b.child(row_)
+    row()
+        .key(format!("sof-gate-{i}"))
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(0.5))
+        .justify_between()
+        .center_y()
+        .flex_wrap()
+        .py(tk.r(0.625))
+        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_layout()
+        .child(b)
+        .child(row_)
+}
+
+fn needs_journals(app: &App) -> bool {
+    crate::shell::titlebar::freshness_state(app) == crate::shell::titlebar::Freshness::NeedsJournals
+}
+
+/// Only a deliberate press on this case may recalculate the current book.
+/// The regular journal completion handler refreshes the report and its gates.
+fn recalculate(app: &mut App, scope: &Value, recipe: &str) {
+    if super::stage(app) == super::Stage::Trace
+        && super::still_current(app, recipe)
+        && super::scope_value(app).as_ref() == Some(scope)
+        && app.expected_scope() == *scope
+        && needs_journals(app)
+        && !super::mutating(app)
+    {
+        app.process_journals_with(false);
+    }
+}
+
+fn journal_action(app: &App, tk: &Tk, count: usize) -> El {
+    let scope = super::scope_value(app).unwrap_or_default();
+    let recipe = super::recipe_key(app);
+    let enabled = needs_journals(app)
+        && scope.is_object()
+        && scope == app.expected_scope()
+        && !super::mutating(app);
+    let mut action = button(
+        tk,
+        "sof-recalculate",
+        Variant::Default,
+        Size::Sm,
+        None,
+        &t(if app.busy.processing {
+            "sourceFunds:journey.processing"
+        } else {
+            "sourceFunds:journey.recalculate"
+        }),
+        enabled,
+    );
+    if enabled {
+        action = action.on_press(move |a: &mut App| recalculate(a, &scope, &recipe));
+    }
+    let heading = if count == 0 {
+        t("sourceFunds:journey.recheckTitle")
+    } else {
+        tc("sourceFunds:journey.unassigned", count, &[])
+    };
+    row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .gap(tk.r(1.0))
+        .child(
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .min_w(tk.r(18.0))
+                .gap(tk.r(0.375))
+                .child(
+                    text(heading)
+                        .font(tk.tbase(600.0))
+                        .color(tk.fg)
+                        .wrap()
+                        .role("heading")
+                        .level(2),
+                )
+                .child(
+                    text(t("sourceFunds:journey.refreshReason"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                ),
+        )
+        .child(action)
+}
+
+fn input_row(
+    app: &App,
+    tk: &Tk,
+    node: &Value,
+    findings: &[Value],
+    link: usize,
+    allocation: usize,
+) -> El {
+    let id = model::s(node, "transaction_id");
+    let key = format!("input-issue-{id}");
+    let open = app
+        .provenance
+        .sof
+        .case
+        .as_ref()
+        .is_some_and(|c| c.is_open(&key));
+    let hidden = app.prefs.hide_sensitive();
+    let amount = super::disclose::quantity(&node["amount_msat"], model::s(node, "asset"), hidden);
+    let mut line = row()
+        .w_full()
+        .gap(tk.r(1.0))
+        .center_y()
+        .flex_wrap()
+        .justify_between()
+        .child(
+            text(format!(
+                "{} · {}",
+                model::tx_date(node),
+                model::s(node, "wallet")
+            ))
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .wrap_anywhere()
+            .shrink(),
+        );
+    let control = kit::summary(
+        tk,
+        &format!("sof-{key}"),
+        open,
+        &t("sourceFunds:journey.inspect"),
+        tk.tsm(500.0),
+        tk.fg,
+        move |a| toggle_open(a, &key),
+    );
+    line = line.child(
+        row()
+            .gap(tk.r(1.5))
+            .center_y()
+            .child(crate::ui::sensitive(
+                amount,
+                kit::tnum(tk.tsm(500.0)),
+                tk.fg,
+                hidden,
+            ))
+            .child(control),
+    );
+    let mut out = col()
+        .w_full()
+        .gap(tk.r(0.5))
+        .py(tk.r(0.625))
+        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_layout()
+        .child(line);
+    if open {
+        out = out
+            .child(gate_row(app, tk, link, &findings[link], true))
+            .child(gate_row(app, tk, allocation, &findings[allocation], true));
+    }
+    out
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
+    if c.manual_source.is_some() {
+        if sof.busy.contains("create_source") || sof.busy.contains("create_link") {
+            return crate::reports::ledger::common::inline_status(
+                tk,
+                t("sourceFunds:journey.linking"),
+            );
+        }
+        return source_card(app, tk, layer);
+    }
     let report = super::report(app).cloned();
     let blockers = report
         .as_ref()
@@ -205,47 +387,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .map(|r| model::arr(&r["explain_gates"], "warnings").to_vec())
         .unwrap_or_default();
     let gaps: Vec<Value> = blockers.iter().chain(warnings.iter()).cloned().collect();
-    let action = app.prefs.ai_features.then(|| {
-        let label = t(if gaps.is_empty() {
-            "sourceFunds:journey.reviewWithAssistant"
-        } else {
-            "sourceFunds:journey.resolveWithAssistant"
-        });
-        let on = super::assistant_available(app);
-        let b = button(
-            tk,
-            "sof-investigate",
-            Variant::Outline,
-            Size::Sm,
-            Some(&I::SPARKLES),
-            &label,
-            on,
-        );
-        if on {
-            b.on_press(super::investigate)
-        } else {
-            b
-        }
-    });
-    let mut out = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.r(1.25))
-        .child(stage_header(
-            tk,
-            &t("sourceFunds:journey.traceTitle"),
-            &t("sourceFunds:journey.traceHint"),
-            action,
-        ));
-    if let Some(panel) = super::questions::view(app, tk) {
-        out = out.child(panel);
-    }
+    let mut out = col().w_full().min_w(0.0).gap(tk.r(1.0));
     if let Some(r) = &report
         && let Some(f) = flow_preview(app, cx, tk, "trace", &r["simplified_flow"], true)
     {
         out = out.child(f);
     }
-    if let Some(asm) = &c.assembled {
+    let tools_open = c.is_open("trace-tools");
+    if let Some(asm) = &c.assembled
+        && (tools_open || asm["awaiting_manual_review"].as_u64().unwrap_or_default() > 0)
+    {
         let methods: Vec<String> = asm["methods"]
             .as_object()
             .map(|m| {
@@ -293,36 +444,50 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         out = out.child(b);
     }
-    // Open questions.
     let mut q = col()
         .w_full()
         .gap(tk.r(0.5))
         .role("region")
-        .label(t("sourceFunds:case.findingsTitle"))
-        .child(
-            row()
-                .w_full()
-                .items_end()
-                .justify_between()
-                .child(
-                    text(t("sourceFunds:journey.openQuestions").to_uppercase())
-                        .font(tk.tsm(600.0).tracking(1.4))
-                        .color(tk.muted_fg)
-                        .role("heading")
-                        .level(2),
-                )
-                .child(
-                    text(tr(
-                        "sourceFunds:case.findings",
-                        &[
-                            ("blockers", &blockers.len().to_string()),
-                            ("warnings", &warnings.len().to_string()),
-                        ],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-                ),
-        );
+        .label(t("sourceFunds:case.findingsTitle"));
+    let grouped = model::input_issues(
+        &blockers,
+        super::context(app)
+            .map(|p| model::arr(p, "links"))
+            .unwrap_or_default(),
+        report
+            .as_ref()
+            .map(|r| model::arr(&r["graph"], "nodes"))
+            .unwrap_or_default(),
+    );
+    let stale = blockers
+        .iter()
+        .any(|b| b["code"] == "stale_custody_component_lineage");
+    let recalc = stale && (needs_journals(app) || app.busy.processing);
+    if recalc {
+        q = q.child(journal_action(app, tk, grouped.len()));
+    } else if !grouped.is_empty() {
+        q = q
+            .child(
+                text(tc("sourceFunds:journey.unassigned", grouped.len(), &[]))
+                    .font(tk.tbase(600.0))
+                    .color(tk.fg)
+                    .wrap()
+                    .role("heading")
+                    .level(2),
+            )
+            .child(
+                text(t("sourceFunds:journey.checkTransfer"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+    }
+    let mut handled = vec![false; blockers.len()];
+    for (node, link, allocation) in grouped {
+        handled[link] = true;
+        handled[allocation] = true;
+        q = q.child(input_row(app, tk, node, &blockers, link, allocation));
+    }
     if sof.preview.loading() {
         q = q.child(kit::empty_state(
             tk,
@@ -332,23 +497,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if sof.preview.error() {
         q = q.child(gate_row(app, tk, 9999, &serde_json::json!({"code": "preview_unavailable", "message": t("sourceFunds:gates.previewUnavailable")}), false));
     }
-    if !sof.preview.loading() && !sof.preview.error() && gaps.is_empty() && report.is_some() {
-        let e = emerald();
-        let (fill, border, ink) = kit::notice(tk, &e, e.c900, e.c200);
-        q = q.child(
-            kit::notice_box(tk, (fill, border, ink)).child(
-                text(t("sourceFunds:case.noBlockers"))
-                    .font(tk.tsm(400.0))
-                    .color(ink)
-                    .wrap(),
-            ),
-        );
-    }
-    let origins: Vec<&Value> = gaps
+    let origins: Vec<&Value> = blockers
         .iter()
         .filter(|g| model::s(g, "code") == "missing_history")
         .collect();
-    if origins.len() >= 2 {
+    if origins.len() >= 2 && !app.prefs.hide_sensitive() {
         let total: f64 = origins
             .iter()
             .map(|g| model::f(g, "amount").unwrap_or(0.0))
@@ -369,19 +522,85 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .wrap(),
         );
     }
-    let cards: Vec<El> = gaps
-        .iter()
-        .enumerate()
-        .map(|(i, g)| gate_row(app, tk, i, g, true))
-        .collect();
     let ww = crate::reports::ledger::common::win_w(app, cx);
-    q = q.child(kit::grid(
+    for (group, offset, label) in [
+        (&blockers, 0, "sourceFunds:journey.reportBlocked"),
+        (&warnings, blockers.len(), "sourceFunds:journey.advisory"),
+    ] {
+        let mut heading = true;
+        for (i, gap) in group.iter().enumerate() {
+            if handled.get(offset + i) == Some(&true) {
+                continue;
+            }
+            if heading && !(group.len() == 1 && model::origin_gap(gap) && offset == 0) {
+                q = q.child(
+                    text(t(label))
+                        .font(tk.tbase(600.0))
+                        .color(tk.fg)
+                        .role("heading")
+                        .level(2),
+                );
+                heading = false;
+            }
+            q = q.child(gate_row(app, tk, offset + i, gap, true));
+        }
+    }
+    if !gaps.is_empty() || sof.preview.loading() || sof.preview.error() {
+        out = out.child(q);
+    }
+    let shared = report
+        .as_ref()
+        .map(|r| model::arr(&r["simplified_flow"], "shared_transactions"))
+        .unwrap_or_default();
+    let toggle = kit::summary(
         tk,
-        if ww >= 1280.0 { 2 } else { 1 },
-        tk.r(0.5),
-        cards,
+        "sof-tools",
+        tools_open,
+        &t("sourceFunds:journey.tools"),
+        tk.tsm(500.0),
+        tk.fg,
+        |a| toggle_open(a, "trace-tools"),
+    );
+    out = out.child(super::graph::shared_history(
+        app,
+        cx,
+        tk,
+        "trace",
+        shared,
+        Some(toggle),
     ));
-    out = out.child(q);
+    if !tools_open {
+        return out;
+    }
+    let action = app.prefs.ai_features.then(|| {
+        let label = t(if gaps.is_empty() {
+            "sourceFunds:journey.reviewWithAssistant"
+        } else {
+            "sourceFunds:journey.resolveWithAssistant"
+        });
+        let on = super::assistant_available(app);
+        let b = button(
+            tk,
+            "sof-investigate",
+            Variant::Ghost,
+            Size::Sm,
+            Some(&I::SPARKLES),
+            &label,
+            on,
+        );
+        if on {
+            b.on_press(super::investigate)
+        } else {
+            b
+        }
+    });
+    let mut tools = col().w_full();
+    if let Some(action) = action {
+        tools = tools.child(row().pb(tk.r(0.5)).child(action));
+    }
+    if let Some(panel) = super::questions::view(app, tk) {
+        tools = tools.child(panel);
+    }
     // The advanced review editor.
     let summary = tr(
         "sourceFunds:advancedReview.summary",
@@ -396,17 +615,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         el()
     };
-    out.child(optional_section(
-        tk,
-        "sof-advanced",
-        c.show_advanced,
-        &I::SLIDERS_HORIZONTAL,
-        &t("sourceFunds:advancedReview.title"),
-        Some(summary),
-        |a| case(a).show_advanced ^= true,
-        body,
-    ))
-    .child(super::bank::view(app, tk))
+    out.child(
+        tools
+            .child(optional_section(
+                tk,
+                "sof-advanced",
+                c.show_advanced,
+                &I::SLIDERS_HORIZONTAL,
+                &t("sourceFunds:advancedReview.title"),
+                Some(summary),
+                |a| case(a).show_advanced ^= true,
+                body,
+            ))
+            .child(super::bank::view(app, tk)),
+    )
 }
 
 fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, ww: f32) -> El {
@@ -886,155 +1108,265 @@ fn source_card(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
     let s = &c.source;
+    let focused = c.manual_source.is_some();
+    let missing = focused && s.source_type == "missing_history";
+    let label = t(if focused {
+        "sourceFunds:journey.optionalName"
+    } else {
+        "sourceFunds:sourceOrGap.label"
+    });
+    let note = t(if focused {
+        "sourceFunds:journey.optionalNote"
+    } else {
+        "sourceFunds:sourceOrGap.evidenceNote"
+    });
+    let evidence = t(if focused {
+        "sourceFunds:journey.optionalFile"
+    } else {
+        "sourceFunds:evidence.label"
+    });
     let h = tk.r(2.5);
-    let fields = vec![
-        kit::field(
+    let mut fields = vec![kit::field(
+        tk,
+        &t("sourceFunds:sourceOrGap.sourceType"),
+        kit::select(
+            app,
             tk,
+            layer,
+            "src-type",
             &t("sourceFunds:sourceOrGap.sourceType"),
-            kit::select(
-                app,
-                tk,
-                layer,
-                "src-type",
-                &t("sourceFunds:sourceOrGap.sourceType"),
-                opts(SOURCE_TYPES),
-                &s.source_type,
-                "",
-                h,
-                |a, v| {
-                    let s = &mut case(a).source;
-                    s.source_type = v.to_owned();
-                    s.link_type = if v == "missing_history" {
-                        "missing_history".into()
-                    } else if s.link_type == "missing_history" {
-                        "manual_source".into()
-                    } else {
-                        s.link_type.clone()
-                    };
-                },
-            ),
+            model::source_types(focused)
+                .map(|ty| (ty.to_string(), label_or_pretty("sourceType", ty), false))
+                .collect(),
+            &s.source_type,
+            &t("sourceFunds:journey.chooseOrigin"),
+            h,
+            |a, v| case(a).source.select_type(v),
         ),
-        kit::field(
+    )];
+    if !missing {
+        fields.push(kit::field(
             tk,
-            &t("sourceFunds:sourceOrGap.linkType"),
-            kit::select(
-                app,
-                tk,
-                layer,
-                "src-link",
-                &t("sourceFunds:sourceOrGap.linkType"),
-                opts(LINK_TYPES),
-                &s.link_type,
-                "",
-                h,
-                |a, v| case(a).source.link_type = v.to_owned(),
-            ),
-        ),
-        kit::field(
-            tk,
-            &t("sourceFunds:sourceOrGap.label"),
+            &label,
             kit::input(
                 tk,
                 "sof-src-label",
                 &s.label,
-                &t("sourceFunds:sourceOrGap.label"),
+                &label,
                 "",
                 |a| &mut case(a).source.label,
                 tk.r(2.25),
             ),
-        ),
-        kit::field(
-            tk,
-            &t("sourceFunds:sourceOrGap.amount"),
-            kit::input(
+        ));
+    }
+    if !focused {
+        fields.extend([
+            kit::field(
                 tk,
-                "sof-src-amount",
-                &s.amount,
+                &t("sourceFunds:sourceOrGap.linkType"),
+                kit::select(
+                    app,
+                    tk,
+                    layer,
+                    "src-link",
+                    &t("sourceFunds:sourceOrGap.linkType"),
+                    opts(LINK_TYPES),
+                    &s.link_type,
+                    "",
+                    h,
+                    |a, v| case(a).source.link_type = v.to_owned(),
+                ),
+            ),
+            kit::field(
+                tk,
                 &t("sourceFunds:sourceOrGap.amount"),
-                "",
-                |a| &mut case(a).source.amount,
-                tk.r(2.25),
+                kit::input(
+                    tk,
+                    "sof-src-amount",
+                    &s.amount,
+                    &t("sourceFunds:sourceOrGap.amount"),
+                    "",
+                    |a| &mut case(a).source.amount,
+                    tk.r(2.25),
+                ),
             ),
-        ),
-        kit::field(
-            tk,
-            &t("sourceFunds:sourceOrGap.asset"),
-            kit::input(
+            kit::field(
                 tk,
-                "sof-src-asset",
-                &s.asset,
                 &t("sourceFunds:sourceOrGap.asset"),
-                "",
-                |a| &mut case(a).source.asset,
-                tk.r(2.25),
+                kit::input(
+                    tk,
+                    "sof-src-asset",
+                    &s.asset,
+                    &t("sourceFunds:sourceOrGap.asset"),
+                    "",
+                    |a| &mut case(a).source.asset,
+                    tk.r(2.25),
+                ),
             ),
-        ),
-        kit::field(
-            tk,
-            &t("sourceFunds:sourceOrGap.appliesTo"),
-            kit::select(
-                app,
+            kit::field(
                 tk,
-                layer,
-                "src-to",
                 &t("sourceFunds:sourceOrGap.appliesTo"),
-                tx_options(app, Some(t("sourceFunds:case.useTarget"))),
-                &s.to_transaction,
-                &t("sourceFunds:select.transaction"),
-                h,
-                |a, v| case(a).source.to_transaction = v.to_owned(),
+                kit::select(
+                    app,
+                    tk,
+                    layer,
+                    "src-to",
+                    &t("sourceFunds:sourceOrGap.appliesTo"),
+                    tx_options(app, Some(t("sourceFunds:case.useTarget"))),
+                    &s.to_transaction,
+                    &t("sourceFunds:select.transaction"),
+                    h,
+                    |a, v| case(a).source.to_transaction = v.to_owned(),
+                ),
             ),
-        ),
-    ];
+        ]);
+    }
     let busy = sof.busy.contains("create_source") || sof.busy.contains("create_link");
-    let enabled = !busy && !s.label.text.trim().is_empty() && !s.amount.text.trim().is_empty();
+    let gap = super::report(app).and_then(|r| s.matching_gap(r));
+    let enabled = !busy
+        && !s.source_type.is_empty()
+        && !s.amount.text.trim().is_empty()
+        && if focused {
+            gap.is_some()
+                && super::current(app)
+                && model::source_types(true).any(|ty| ty == s.source_type)
+        } else {
+            !s.label.text.trim().is_empty()
+        };
     let create = button(
         tk,
         "sof-src-create",
-        Variant::Outline,
+        if focused {
+            Variant::Default
+        } else {
+            Variant::Outline
+        },
         Size::Sm,
-        Some(&I::PLUS),
-        &t("sourceFunds:sourceOrGap.create"),
+        if focused { None } else { Some(&I::PLUS) },
+        &t(if missing {
+            "sourceFunds:journey.recordGap"
+        } else if focused {
+            "sourceFunds:journey.confirmOrigin"
+        } else {
+            "sourceFunds:sourceOrGap.create"
+        }),
         enabled,
-    )
-    .w_full();
+    );
     let create = if enabled {
         create.on_press(super::create_source_link)
     } else {
         create
     };
-    let body = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(kit::grid(tk, 2, tk.r(0.75), fields))
-        .child(kit::field(
+    let mut body = col().w_full().gap(tk.r(1.0)).child(kit::grid(
+        tk,
+        if missing { 1 } else { 2 },
+        tk.r(0.75),
+        fields,
+    ));
+    if !missing {
+        body = body.child(kit::field(
             tk,
-            &t("sourceFunds:evidence.label"),
+            &evidence,
             kit::select(
                 app,
                 tk,
                 layer,
                 "src-evidence",
-                &t("sourceFunds:evidence.label"),
+                &evidence,
                 evidence_options(app),
                 &s.attachment_id,
                 "",
                 h,
                 |a, v| case(a).source.attachment_id = v.to_owned(),
             ),
-        ))
-        .child(kit::field(
-            tk,
-            &t("sourceFunds:sourceOrGap.evidenceNote"),
-            kit::textarea(
-                tk,
-                "sof-src-note",
-                &s.description,
-                &t("sourceFunds:sourceOrGap.evidenceNote"),
-                |a| &mut case(a).source.description,
-            ),
-        ))
-        .child(create);
+        ));
+    }
+    body = body.child(kit::field(
+        tk,
+        &note,
+        kit::textarea(tk, "sof-src-note", &s.description, &note, |a| {
+            &mut case(a).source.description
+        }),
+    ));
+    if focused {
+        body = body
+            .child(
+                text(t(if missing {
+                    "sourceFunds:journey.reasonScope"
+                } else {
+                    "sourceFunds:journey.noteScope"
+                }))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+            )
+            .child(row().w_full().justify_end().child(create));
+    } else {
+        body = body.child(create.w_full());
+    }
+    if focused {
+        let id = &s.to_transaction;
+        let tx = super::tx_by_id(app);
+        let mut parts = vec![];
+        if let Some(row) = tx.get(id) {
+            parts.push(model::tx_wallet(row));
+            parts.push(model::tx_date(row));
+        }
+        if parts.is_empty() {
+            parts.push(t("sourceFunds:journey.incoming"));
+        }
+        if let Some(g) = gap {
+            parts.push(super::disclose::quantity(
+                &g["amount_msat"],
+                model::s(g, "asset"),
+                app.prefs.hide_sensitive(),
+            ));
+        }
+        return col()
+            .w_full()
+            .max_w(tk.r(45.0))
+            .gap(tk.r(1.0))
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        text(parts.join(" · "))
+                            .font(kit::tnum(tk.tbase(600.0)))
+                            .color(tk.fg)
+                            .wrap(),
+                    )
+                    .child(
+                        button(
+                            tk,
+                            "sof-origin-close",
+                            Variant::Ghost,
+                            Size::Sm,
+                            Some(&I::X),
+                            &t("sourceFunds:journey.closeOrigin"),
+                            true,
+                        )
+                        .on_press(|a: &mut App| case(a).close_origin(true)),
+                    ),
+            )
+            .child(
+                text(t(if gap.is_none() {
+                    "sourceFunds:journey.originChanged"
+                } else if missing {
+                    "sourceFunds:journey.missingHint"
+                } else if s.source_type.is_empty() {
+                    "sourceFunds:journey.originHint"
+                } else {
+                    "sourceFunds:journey.knownHint"
+                }))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+            )
+            .child(body);
+    }
     kit::card(
         tk,
         "sof-source",

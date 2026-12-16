@@ -222,6 +222,9 @@ pub struct Ui {
     /// Row press location and expiry for guarding the newly opened dialog.
     dialog_press: Option<(f32, f32, f64)>,
     pub status: Option<Status>,
+    /// A source-of-funds confirmation handed back explicitly for this visit.
+    /// The payment is independent of the selected tax year.
+    funds_pdf: Option<print::Receipt>,
     pub pending_save: Option<Written>,
     pub book: Option<String>,
     pub ln_selected: Option<String>,
@@ -263,6 +266,7 @@ impl Ui {
         self.popup = None;
         self.dialog = None;
         self.status = None;
+        self.funds_pdf = None;
         self.dialog_press = None;
         self.no_cover = false;
         self.include_identifiers = false;
@@ -770,6 +774,7 @@ fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, V
 fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static str, args: Value) {
     let ui = &mut app.reports.report;
     ui.status = None;
+    ui.funds_pdf = None;
     ui.dialog_press = None;
     ui.dialog = None;
     ui.active = Some(fmt);

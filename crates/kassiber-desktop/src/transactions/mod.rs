@@ -9,6 +9,8 @@ mod export;
 mod menu;
 pub mod model;
 mod style;
+pub(crate) use style::amount_color;
+pub(crate) use table::flow_tile;
 mod table;
 mod workbench;
 
