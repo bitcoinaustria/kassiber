@@ -1057,7 +1057,7 @@ Network partition exports omit pending payments. Full backups include them.
 
 The optional `bitcoin_workspace` group adds `bitcoin_pending` for additional
 reviewed proposals and `bitcoin_workspace_events` for wallet-local locks,
-collections, spending rules and transaction notes. It is
+collections, address labels, spending rules and transaction notes. It is
 created atomically on the first additional save or explicit metadata edit.
 Reservations live in proposal progress. Entries without them retain the
 old exclusive behavior. Metadata revisions retain earlier values, including

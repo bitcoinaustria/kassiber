@@ -12,6 +12,16 @@ pub enum Script {
     Sh,
 }
 impl Script {
+    pub const MAX_COSIGNERS: usize = 16;
+
+    pub fn max_signers(self) -> usize {
+        match self {
+            // The complete legacy redeem script must fit one 520-byte stack element.
+            Self::Sh => 15,
+            Self::Wsh | Self::ShWsh => Self::MAX_COSIGNERS,
+            _ => 1,
+        }
+    }
     pub fn choices(multi: bool) -> &'static [Self] {
         use Script::*;
         if multi {

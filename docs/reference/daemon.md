@@ -1134,6 +1134,10 @@ addresses, amounts or key identities.
 `ui.wallets.inspection` accepts the following actions. Only the optional
 Electrum lookup for `transaction_hex` can contact a server.
 
+- `search` takes only `query` (up to 160 UTF-8 bytes) and returns local
+  `matches` in the active profile and workspace. It checks up to eight
+  matching address labels and up to twelve observed Bitcoin outputs by
+  address, label, outpoint or whole-satoshi amount. It derives no addresses.
 - `summary` returns the wallet ID, threshold and key count. For legacy
   and nested SegWit, `watch_script` identifies the public script type.
   These policies also return only this public summary to the Pro overview,
@@ -1219,6 +1223,14 @@ the first BDK address of each branch. Each signer's `custom_path: true`
 allows an explicit nonstandard hardened origin of up to eight levels.
 Reserved standard purposes still require their matching path and network.
 Creation rechecks the script and origin against the reviewed descriptors.
+Legacy multisig supports up to 15 keys and both SegWit variants up to 16.
+
+For explicit single-signature account discovery the desktop calls
+`ui.wallets.detect_script_types` with a bare public account key in
+`wallet_material`, one `account_script`, the book's Bitcoin network and
+a named Electrum backend for it. Each call checks indices 0–19 on both
+branches. Require `probed: true` and a boolean `has_history` for every
+account. A failed probe is inconclusive.
 
 `import_preview` takes `wallet_material` and optional `script_types`.
 It uses the active book’s Bitcoin network and returns `network` and the
@@ -1319,7 +1331,11 @@ Pro operations follow.
   `wallet`. Receive returns the network, address, external index, threshold,
   key count, USB display eligibility and, when shared, a full derivation path.
   An optional `next_index` identifies a later external address within
-  the configured gap after the last used index. Pass it as `receive_index`
+  the configured gap after the last used index. Both the initial selection
+  and the next index skip saved address labels. An exhausted window returns
+  `receive_gap`. The Pro `organize` action saves a label as kind `address`
+  for one `branch/index` subject after verifying the network, derived address
+  and workspace revision. An empty label clears it. Pass the next index as `receive_index`
   for a local preview and repeat that selector for device display.
   It cannot be combined with `inspect` or `address_page`.
   Only an explicit second call with matching `display_address`, `network`
@@ -1331,9 +1347,13 @@ Pro operations follow.
   `inspect: {network, branch, index, address}` re-derives a row and returns
   up to 500 eligible outputs, with `more_coins` if truncated. A second
   request can include the same selection and a printable ASCII `message`
-  with either the display fields above or a BIP137 `signature`. Verification
-  returns only the wallet, network, branch, index, address and `verified`.
-  Message operations support native P2WPKH only.
+  with the display fields above for BIP137 USB signing on P2WPKH.
+  P2WPKH and key-path P2TR support `bip322_request: true` to return a
+  Base64 PSBT in `challenge` when the origin is known. Its global field
+  `0x09` contains the exact message. A `signature` can
+  be a BIP322 Simple proof, its signed PSBT, or a P2WPKH BIP137 proof.
+  Verification returns the address selection and `verified`, plus `simple`
+  for a verified BIP322 proof. No message proof enters the payment queue.
   With `summary: true` and a wallet ID it returns only the wallet
   ID, threshold, number of keys and optional key-only `taproot` marker.
   The unmasked Pro overview adds `include_queue: true` for the local

@@ -100,6 +100,11 @@ impl Roster {
         }
         // The extra device formats below encode only native SegWit.
         if !receive.starts_with("wpkh(") && !receive.starts_with("wsh(") {
+            let checked = Descriptor::<DescriptorPublicKey>::from_str(
+                out["multipath"].as_str().ok_or_else(unsupported)?,
+            )
+            .map_err(|_| unsupported())?;
+            out["combined"] = json!(format!("{checked}\n"));
             return Ok(out);
         }
         let (_, keys) = policy(receive, 0)?;
@@ -486,6 +491,9 @@ pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
 /// Both desktop editions can inspect local on-chain evidence. This route
 /// cannot request setup, signing material, queue contents or a payment.
 pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "search" {
+        return kassiber_setup::networks::read_snapshot(conn, || search::lookup(conn, args));
+    }
     if args["action"] == "transaction_hex" {
         return hex::inspect(conn, args, None);
     }

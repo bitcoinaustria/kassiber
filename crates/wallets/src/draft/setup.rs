@@ -176,8 +176,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 args["include_queue"] == true,
             );
         }
-        let (mut wallet, gap) =
-            synced_with_gap(conn, &profile, id, &network_id, instance.as_deref())?;
+        let (wallet, gap) = synced_with_gap(conn, &profile, id, &network_id, instance.as_deref())?;
         let chain = KeychainKind::External;
         let start = wallet
             .spk_index()
@@ -202,6 +201,9 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             }
             return address_page(&wallet, id, &network_id, page, false);
         }
+        let workspace = organize::read(conn, &profile, id)?;
+        let fresh =
+            |from: u32| (from..limit).find(|i| workspace["address"][format!("0/{i}")].is_null());
         let (branch, next) = if let Some(which) = args.get("inspect") {
             let (branch, chain, index) = location(which)?;
             let address = wallet.peek_address(chain, index);
@@ -215,7 +217,15 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 if let Some(i) = requested {
                     wallet.peek_address(chain, i as u32)
                 } else {
-                    wallet.next_unused_address(chain)
+                    wallet.peek_address(
+                        chain,
+                        fresh(start).ok_or_else(|| {
+                            AppError::new(
+                                "receive_gap",
+                                "All receive addresses within the scan window have been assigned.",
+                            )
+                        })?,
+                    )
                 },
             )
         };
@@ -229,8 +239,29 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             result["taproot"] = json!(true);
         }
         let following = start.max(next.index + 1);
-        if args.get("inspect").is_none() && following < limit {
+        if let Some(following) = fresh(following).filter(|_| args.get("inspect").is_none()) {
             result["next_index"] = json!(following);
+        }
+        if args.get("message").is_none() && args.get("display_address").is_none() {
+            let entry = &workspace["address"][format!("{branch}/{}", next.index)];
+            if entry["address"] == result["address"] {
+                result["label"] = entry["label"].clone();
+            }
+            let mut last = None;
+            for coin in wallet
+                .list_output()
+                .filter(|c| c.keychain == next.keychain && c.derivation_index == next.index)
+            {
+                match coin.chain_position {
+                    ChainPosition::Confirmed { anchor, .. } => {
+                        last = Some(last.unwrap_or(0u64).max(anchor.confirmation_time))
+                    }
+                    ChainPosition::Unconfirmed { .. } => result["pending"] = json!(true),
+                }
+            }
+            if let Some(seconds) = last {
+                result["last_used"] = json!(crate::time::from_unix(&seconds.into()));
+            }
         }
         if args.get("inspect").is_some() {
             result["inspected"] = json!(true);
@@ -267,7 +298,10 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             }
         }
         if let Some(message) = args.get("message") {
-            if multi || taproot || args.get("inspect").is_none() {
+            if multi
+                || (taproot && args.get("display_address").is_some())
+                || args.get("inspect").is_none()
+            {
                 return Err(unsupported());
             }
             let message = message
@@ -279,11 +313,25 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 })
                 .ok_or_else(invalid)?;
             if args.get("display_address").is_none() {
+                if args["bip322_request"] == true && args.get("signature").is_none() {
+                    result["challenge"] = json!(bip322::request(
+                        &next.address,
+                        message,
+                        &keys[0],
+                        branch,
+                        next.index
+                    )?);
+                    return Ok(result);
+                }
                 let proof = args["signature"].as_str().ok_or_else(invalid)?;
-                verify_message(&next.address, network, message, proof)?;
-                return Ok(
-                    json!({"wallet":id,"verified":true,"network":network_id,"address":next.address.to_string(),"branch":branch,"index":next.index}),
-                );
+                if !taproot && verify_message(&next.address, network, message, proof).is_ok() {
+                    result["verified"] = json!(true);
+                } else {
+                    result["simple"] =
+                        json!(bip322::verify(&next.address, message, proof).ok_or_else(invalid)?);
+                    result["verified"] = json!(true);
+                }
+                return Ok(result);
             }
             if args.get("signature").is_some() {
                 return Err(invalid());
@@ -339,10 +387,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
     }
     let rows = args["signers"].as_array().ok_or_else(bad)?;
     let k = args["required"].as_u64().ok_or_else(bad)? as usize;
-    if !(1..=15).contains(&rows.len())
-        || !(1..=rows.len()).contains(&k)
-        || args["network"] != network_id
-    {
+    if rows.is_empty() || !(1..=rows.len()).contains(&k) || args["network"] != network_id {
         return Err(bad());
     }
     let multi = rows.len() > 1;
@@ -351,6 +396,9 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
         None => choices[0],
         Some(id) => *choices.iter().find(|s| id == s.id()).ok_or_else(bad)?,
     };
+    if rows.len() > script.max_signers() {
+        return Err(bad());
+    }
     let mut fingerprints = BTreeSet::new();
     let mut keys = BTreeSet::new();
     let mut origins = vec![];
@@ -484,7 +532,7 @@ pub(super) fn recover_message(
         .map_err(|_| invalid())
 }
 
-fn location(value: &Value) -> Result<(u32, KeychainKind, u32)> {
+pub(super) fn location(value: &Value) -> Result<(u32, KeychainKind, u32)> {
     let (branch, kind) = match value["branch"].as_u64() {
         Some(0) => (0, KeychainKind::External),
         Some(1) => (1, KeychainKind::Internal),

@@ -291,6 +291,33 @@ fn address_proof_is_bound_to_the_message_branch_and_key() {
         let path: DerivationPath = format!("84'/1'/0'/{branch}/42").parse().unwrap();
         let child = master.derive_priv(&secp, &path).unwrap();
         let msg = "Kassiber test challenge 1234";
+        let mut request = json!({"wallet":"w","inspect":{"branch":branch,"index":42,"address":addr,"network":"signet"},"message":msg,"bip322_request":true});
+        let challenge = setup::preview(&db, &request).unwrap();
+        let mut signed = bitcoin::Psbt::deserialize(
+            &STANDARD
+                .decode(challenge["challenge"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            signed.inputs[0].bip32_derivation.values().next().unwrap().1,
+            path
+        );
+        assert_eq!(
+            signed.unknown[&bitcoin::psbt::raw::Key {
+                type_value: 0x09,
+                key: vec![]
+            }],
+            msg.as_bytes()
+        );
+        assert!(signed.sign(&master, &secp).is_ok());
+        request.as_object_mut().unwrap().remove("bip322_request");
+        request["signature"] = json!(STANDARD.encode(signed.serialize()));
+        let proof = setup::preview(&db, &request).unwrap();
+        assert_eq!(proof["verified"], true);
+        assert!(proof["simple"].as_str().unwrap().starts_with("smp"));
+        request["message"] = json!("Changed");
+        assert!(setup::preview(&db, &request).is_err());
         let sig = secp.sign_ecdsa_recoverable(
             &bitcoin::secp256k1::Message::from_digest(
                 bitcoin::sign_message::signed_msg_hash(msg).to_byte_array(),
@@ -878,4 +905,45 @@ fn signer_test_is_fresh_bound_to_one_key_and_read_only() {
         }
         assert_eq!(db.total_changes(), before);
     }
+}
+
+#[test]
+fn labelled_receive_addresses_are_skipped_without_moving_the_scan_window() {
+    let (conn, _) = book(false);
+    let read = || setup::preview(&conn, &json!({"wallet":"w"})).unwrap();
+    let a = read();
+    let set = |revision, label: &str, address: &Value| {
+        signers::dispatch(
+            &conn,
+            &json!({"wallet":"w","action":"organize","kind":"address","revision":revision,"subjects":[format!("0/{}",a["index"])],"detail":{"branch":0,"index":a["index"],"network":"signet","address":address,"label":label}}),
+        )
+    };
+    assert!(set(0, "Invoice", &json!("bad")).is_err());
+    let saved = set(0, "Invoice", &a["address"]).unwrap();
+    let search = |query: &str| {
+        signers::inspection(&conn, &json!({"action":"search","query":query})).unwrap()["matches"]
+            .clone()
+    };
+    assert_eq!(search("invoice")[0]["address"], a["address"]);
+    let hit = search("200000 sat");
+    assert_eq!(hit[0]["amount_msat"], 200_000_000);
+    assert_eq!(search("-200000"), hit);
+    assert_eq!(search(hit[0]["outpoint"].as_str().unwrap()), hit);
+    assert!(signers::inspection(
+        &conn,
+        &json!({"action":"search","query":"invoice","extra":true})
+    )
+    .is_err());
+    assert_eq!(read()["index"], a["next_index"]);
+    assert!(set(0, "stale", &a["address"]).is_err());
+    let addr = setup::preview(&conn, &json!({"wallet":"w","inspect":a})).unwrap();
+    assert_eq!(addr["label"], "Invoice");
+    set(
+        saved["workspace"]["revision"].as_i64().unwrap(),
+        "",
+        &a["address"],
+    )
+    .unwrap();
+    assert_eq!(read()["address"], a["address"]);
+    assert_eq!(search("invoice"), json!([]));
 }

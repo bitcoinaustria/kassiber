@@ -88,7 +88,27 @@ pub(crate) fn import_preview(args: &Value, network: &str) -> Result<Value, AppEr
         let mut origins = vec![];
         let mut script = None;
         if let Ok(parsed) = descriptor.parse::<Descriptor<DescriptorPublicKey>>() {
+            use crate::draft::script::Script;
             use miniscript::descriptor::DescriptorType;
+            let multisig = match parsed.desc_type() {
+                DescriptorType::ShSortedMulti => Some(Script::Sh),
+                DescriptorType::ShWshSortedMulti => Some(Script::ShWsh),
+                DescriptorType::WshSortedMulti => Some(Script::Wsh),
+                _ => None,
+            };
+            if let Some(policy) = multisig {
+                let mut count = 0;
+                parsed.for_each_key(|_| {
+                    count += 1;
+                    true
+                });
+                if count > policy.max_signers() {
+                    return Err(AppError::new(
+                        "validation",
+                        "Too many signers for this script type",
+                    ));
+                }
+            }
             script = match parsed.desc_type() {
                 DescriptorType::Wpkh => Some("P2WPKH"),
                 DescriptorType::ShWpkh => Some("P2SH-P2WPKH"),

@@ -648,6 +648,17 @@ fn detection_args(args: &Value) -> Result<Value, AppError> {
     })?;
     catalog_detection::validate_material(&material)?;
     let mut normalized = vec![("wallet_material", s(material))];
+    if let Some(script) = optional_string(args, "account_script")? {
+        if !kassiber_wallets::descriptors::SCRIPT_TYPES.contains(&script.as_str())
+            || optional_string(args, "backend")?.is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(AppError::new(
+                "validation",
+                "Select a script and server for account discovery",
+            ));
+        }
+        normalized.push(("account_script", s(script)));
+    }
     for key in ["chain", "network", "backend"] {
         normalized.push((key, optional_string(args, key)?.map_or(Value::Null, s)));
     }

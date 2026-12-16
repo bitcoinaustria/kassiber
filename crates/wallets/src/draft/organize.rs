@@ -15,7 +15,8 @@ pub(super) fn load(
     id: &str,
 ) -> Result<(Value, BTreeSet<String>)> {
     let mut allowed = BTreeSet::new();
-    let mut state = json!({"revision":0,"coin":{},"collection":{},"note":{},"policy":{}});
+    let mut state =
+        json!({"revision":0,"address":{},"coin":{},"collection":{},"note":{},"policy":{}});
     if !optional::present(conn, BITCOIN_WORKSPACE).map_err(|e| AppError::new(e.code, e.message))? {
         return Ok((state, allowed));
     }
@@ -108,7 +109,7 @@ pub(super) fn update(
         })
         .ok_or_else(invalid)?;
     let detail = &args["detail"];
-    let wallet = (kind == "coin")
+    let wallet = matches!(kind, "coin" | "address")
         .then(|| setup::synced(conn, profile, id, network, instance))
         .transpose()?;
     let held = queue::held(conn, profile, id)?;
@@ -120,6 +121,32 @@ pub(super) fn update(
             return Err(invalid());
         }
         let value = match kind {
+            "address" => {
+                let (branch, chain, index) = setup::location(detail)?;
+                let wallet = wallet.as_ref().ok_or_else(stale)?;
+                if subject != format!("{branch}/{index}")
+                    || wallet.peek_address(chain, index).address.to_string() != detail["address"]
+                    || detail["network"] != network
+                {
+                    return Err(stale());
+                }
+                let label = detail["label"]
+                    .as_str()
+                    .filter(|v| {
+                        v.chars().count() <= 120
+                            && !v.chars().any(|c| {
+                                c.is_control()
+                                    || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                            })
+                    })
+                    .ok_or_else(invalid)?
+                    .trim();
+                if label.is_empty() {
+                    Value::Null
+                } else {
+                    json!({"address":detail["address"],"label":label})
+                }
+            }
             "coin" => {
                 let p = subject.parse::<OutPoint>().map_err(|_| invalid())?;
                 if p.to_string() != subject

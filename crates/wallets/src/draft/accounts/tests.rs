@@ -931,3 +931,32 @@ fn explicit_custom_origin_never_reinterprets_another_standard_path() {
         assert!(b.call(setup.clone()).is_err());
     }
 }
+
+#[test]
+fn signer_limits_follow_the_redeem_script_and_survive_export() {
+    let b = Book::seed();
+    for (script, path, max) in [
+        ("p2sh", "m/45'", 15),
+        ("p2sh-p2wsh", "m/48'/1'/0'/1'", 16),
+        ("p2wsh", "m/48'/1'/0'/2'", 16),
+    ] {
+        let keys: Vec<_> = (1..=max + 1).map(|i| signer(i, path)).collect();
+        let mut setup = json!({"action":"preview","script_type":script,"network":"signet","required":max,"signers":keys});
+        assert!(b.call(setup.clone()).is_err());
+        setup["signers"].as_array_mut().unwrap().pop();
+        let checked = b.call(setup.clone()).unwrap();
+        let created=b.call(json!({"action":"create","label":script,"setup":setup,"material":checked["material"]})).unwrap();
+        let id = &created["wallet"];
+        let page = signers::inspection(&b.conn, &json!({"action":"list","wallet":id})).unwrap();
+        assert_eq!(page["names"].as_object().unwrap().len(), usize::from(max));
+        assert_eq!(page["required"], max);
+        let export = b
+            .call(json!({"action":"export","wallet":id,"policy":page["policy"]}))
+            .unwrap();
+        let recovered = b
+            .call(json!({"action":"import_preview","wallet_material":export["combined"]}))
+            .unwrap();
+        assert_eq!(recovered["addresses"][0]["address"], checked["receive"]);
+        assert_eq!(recovered["addresses"][1]["address"], checked["change"]);
+    }
+}

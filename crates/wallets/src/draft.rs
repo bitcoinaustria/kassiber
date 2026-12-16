@@ -21,6 +21,8 @@ use std::str::FromStr;
 
 pub mod accounts;
 #[cfg(feature = "pro")]
+mod bip322;
+#[cfg(feature = "pro")]
 mod bump;
 #[cfg(feature = "pro")]
 mod external;
@@ -34,7 +36,8 @@ pub mod peer;
 mod price;
 #[cfg(feature = "pro")]
 mod queue;
-mod script;
+pub(crate) mod script;
+mod search;
 pub mod setup;
 pub mod signatures;
 pub mod signers;
@@ -66,7 +69,11 @@ pub(crate) fn policy(descriptor: &str, branch: u32) -> Result<(usize, Vec<Descri
         Descriptor::Tr(t) if t.tap_tree().is_none() => (1, vec![t.internal_key().clone()]),
         Descriptor::Wpkh(w) => (1, vec![w.as_inner().clone()]),
         Descriptor::Wsh(w) => match w.as_inner() {
-            WshInner::SortedMulti(m) if m.n() >= 2 => (m.k(), m.pks().to_vec()),
+            WshInner::SortedMulti(m)
+                if (2..=script::Script::Wsh.max_signers()).contains(&m.n()) =>
+            {
+                (m.k(), m.pks().to_vec())
+            }
             _ => return Err(unsupported()),
         },
         _ => return Err(unsupported()),

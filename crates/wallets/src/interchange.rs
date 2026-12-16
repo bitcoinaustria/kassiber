@@ -203,7 +203,7 @@ struct Inputs<'a> {
 impl Inputs<'_> {
     fn policy(&self) -> Result<Value> {
         if self.keys.len() != self.count
-            || !(1..=15).contains(&self.count)
+            || !(1..=crate::draft::script::Script::MAX_COSIGNERS).contains(&self.count)
             || !(1..=self.count).contains(&self.needed)
         {
             return Err(bad());
@@ -344,7 +344,7 @@ pub(crate) fn json_wallet(v: &Value) -> Result<Value> {
         }
     };
     if v["use_encryption"] == true
-        || count > 15
+        || count > crate::draft::script::Script::MAX_COSIGNERS
         || v.as_object()
             .ok_or_else(bad)?
             .keys()

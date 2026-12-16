@@ -22,11 +22,15 @@ pub(crate) fn branch(source: &str, index: u32) -> Result<Policy> {
         Descriptor::Pkh(k) => ("pkh", k.as_inner().clone()),
         Descriptor::Sh(s) => match s.as_inner() {
             ShInner::Wpkh(k) => ("sh-wpkh", k.as_inner().clone()),
-            ShInner::SortedMulti(m) if m.n() >= 2 => {
+            ShInner::SortedMulti(m)
+                if (2..=crate::draft::script::Script::Sh.max_signers()).contains(&m.n()) =>
+            {
                 return Ok(("sh", m.k(), branch_keys(m.pks().to_vec(), index)?))
             }
             ShInner::Wsh(w) => match w.as_inner() {
-                WshInner::SortedMulti(m) if m.n() >= 2 => {
+                WshInner::SortedMulti(m)
+                    if (2..=crate::draft::script::Script::ShWsh.max_signers()).contains(&m.n()) =>
+                {
                     return Ok(("sh-wsh", m.k(), branch_keys(m.pks().to_vec(), index)?))
                 }
                 _ => return Err(unsupported()),
