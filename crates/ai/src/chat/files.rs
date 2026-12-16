@@ -449,7 +449,10 @@ fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFil
         .chars()
         .filter(|c| !kassiber_pytext::is_space(u32::from(*c)))
         .count() as u64;
-    if let Some(text) = text.filter(|_| readable >= MIN_TEXT_CHARS_PER_PAGE * last) {
+    if let Some(text) = text
+        .as_deref()
+        .filter(|_| readable >= MIN_TEXT_CHARS_PER_PAGE * last)
+    {
         let cut = text.chars().count() > MAX_PDF_TEXT_CHARS;
         let head: String = text.chars().take(MAX_PDF_TEXT_CHARS).collect();
         let replaced = head.replace('\u{c}', "\n\n");
@@ -470,20 +473,30 @@ fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFil
             ),
         };
     }
-    // No text layer: a scan or a photo saved as PDF.
+    // A failed reader says nothing about whether the document contains text.
     let last = total.min(MAX_PDF_IMAGE_PAGES);
-    scanned_pdf_view(pdf_page_images(&input, last, cancelled), total)
+    scanned_pdf_view(
+        pdf_page_images(&input, last, cancelled),
+        total,
+        text.is_none(),
+    )
 }
 
-fn scanned_pdf_view(images: Vec<Value>, total: u64) -> ChatFileView {
+fn scanned_pdf_view(images: Vec<Value>, total: u64, extraction_failed: bool) -> ChatFileView {
     if images.is_empty() {
-        return ChatFileView::not_shown(
-            "not shown: the PDF has no text and its pages could not be rendered",
-        );
+        return ChatFileView::not_shown(if extraction_failed {
+            "not shown: PDF text extraction and page rendering both failed"
+        } else {
+            "not shown: the PDF has too little readable text and its pages could not be rendered"
+        });
     }
     let rendered = images.len() as u64;
     let span = page_span(rendered, total);
-    let mut shown = format!("shown below as images of {span}");
+    let mut shown = if extraction_failed {
+        format!("PDF text extraction failed. Showing images of {span} instead")
+    } else {
+        format!("shown below as images of {span}")
+    };
     if rendered < total.min(MAX_PDF_IMAGE_PAGES) {
         shown.push_str(&format!(
             ". Rendering stopped because page {} could not be rendered",
@@ -1000,21 +1013,39 @@ mod tests {
     }
 
     #[test]
+    fn failed_text_extraction_remains_visible_with_or_without_images() {
+        for count in [0, 1, 3] {
+            let pages = vec![image_part(b"page", "image/png"); count];
+            let view = scanned_pdf_view(pages.clone(), 5, true);
+            assert_eq!(view.parts, pages);
+            assert!(view.shown.contains("text extraction"));
+            assert!(view.shown.contains("failed"));
+            assert_eq!(view.shown.contains("preview limit"), count == 3);
+            assert_eq!(
+                view.shown.contains("page 2 could not be rendered"),
+                count == 1
+            );
+        }
+    }
+
+    #[test]
     fn scanned_pdf_distinguishes_failed_pages_from_the_preview_limit() {
         let pages = |n| vec![image_part(b"page", "image/png"); n];
-        let partial = scanned_pdf_view(pages(1), 5);
+        let partial = scanned_pdf_view(pages(1), 5, false);
         assert_eq!(partial.parts, pages(1));
         assert!(partial.shown.contains("page 1 of 5"));
         assert!(partial.shown.contains("page 2 could not be rendered"));
         assert_eq!(
-            scanned_pdf_view(pages(3), 5).shown,
+            scanned_pdf_view(pages(3), 5, false).shown,
             "shown below as images of pages 1-3 of 5 (preview limit)"
         );
         assert_eq!(
-            scanned_pdf_view(pages(2), 2).shown,
+            scanned_pdf_view(pages(2), 2, false).shown,
             "shown below as images of pages 1-2"
         );
-        assert!(scanned_pdf_view(vec![], 2).shown.starts_with("not shown"));
+        assert!(scanned_pdf_view(vec![], 2, false)
+            .shown
+            .starts_with("not shown"));
     }
 
     #[test]

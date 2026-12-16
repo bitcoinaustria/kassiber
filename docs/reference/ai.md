@@ -2181,8 +2181,10 @@ sees depends on its [agent access](#agent-access):
   [isolated](privacy-and-security.md#isolated-document-readers) Poppler
   extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
-  than instructions), or as images of its first three pages when it has no
-  text (a scan). Page counting, text extraction and rendering share one
+  than instructions), or as images of its first three pages when too little
+  text is available. If extraction fails (including an output limit), the
+  attachment note reports that failure even when images are available.
+  Page counting, text extraction and rendering share one
   in-memory copy of at most 64 MiB. The turn waits up to 20 seconds for
   that copy. Four turns can read concurrently. A timeout or cancellation
   releases the turn and its accumulated bytes. A blocked filesystem call
