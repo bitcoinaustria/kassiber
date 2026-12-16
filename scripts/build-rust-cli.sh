@@ -77,12 +77,17 @@ cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 # Cargo splits RUSTFLAGS on spaces, which breaks a checkout path that has one.
 # CARGO_ENCODED_RUSTFLAGS takes one flag per \x1f-separated field and, when
 # set (even empty), wins over RUSTFLAGS, so the caller's RUSTFLAGS move over
-# into it, split on any whitespace as Cargo does.
+# into it, tokenized as Cargo does: split at spaces, each piece trimmed of
+# surrounding whitespace, empty pieces dropped.
 sep=$'\x1f'
 rustflags="${CARGO_ENCODED_RUSTFLAGS-}"
 if [ -z "${CARGO_ENCODED_RUSTFLAGS+set}" ] && [ -n "${RUSTFLAGS:-}" ]; then
-  read -r -d '' -a caller_flags <<<"$RUSTFLAGS" || true
-  rustflags="$(IFS="$sep"; printf '%s' "${caller_flags[*]+"${caller_flags[*]}"}")"
+  IFS=' ' read -r -d '' -a caller_flags <<<"$RUSTFLAGS" || true
+  for flag in ${caller_flags[@]+"${caller_flags[@]}"}; do
+    flag="${flag#"${flag%%[![:space:]]*}"}"
+    flag="${flag%"${flag##*[![:space:]]}"}"
+    [ -z "$flag" ] || rustflags="${rustflags:+$rustflags$sep}$flag"
+  done
 fi
 for flag in "--remap-path-prefix=$(native_path "$ROOT")=/kassiber" \
   "--remap-path-prefix=$(native_path "$cargo_home")=/cargo"; do
