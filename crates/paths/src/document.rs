@@ -94,6 +94,7 @@ fn isolated(program: &Path) -> io::Result<Command> {
         "/usr/share/fontconfig",
         "/usr/share/poppler",
         "/usr/share/tessdata",
+        "/usr/share/tesseract/tessdata",
         "/usr/share/tesseract-ocr",
     ] {
         command.args(["--ro-bind-try", dir, dir]);
@@ -172,6 +173,21 @@ mod tests {
         let path = root.path().join("pick.pdf");
         nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRUSR).unwrap();
         assert!(open_regular(&path).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fedora_ocr_language_data_is_optional_and_read_only() {
+        let command = reader(Path::new("/usr/bin/tesseract")).unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        let dir = "/usr/share/tesseract/tessdata";
+        assert!(args
+            .windows(3)
+            .any(|args| args == ["--ro-bind-try", dir, dir]));
+        assert!(!args.contains(&"/usr/share/tesseract"));
     }
 
     #[cfg(target_os = "linux")]
