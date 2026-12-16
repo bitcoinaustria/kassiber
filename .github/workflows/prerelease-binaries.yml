@@ -13,6 +13,8 @@ on:
       - "kassiber/data/**"
       - "scripts/build-rust-cli.sh"
       - "scripts/build-desktop-release.sh"
+      - "scripts/release-container.sh"
+      - "packaging/reproducible/**"
       - "scripts/check-linux-glibc-floor.sh"
       - "scripts/smoke-packaged-cli.sh"
       - "scripts/package-cli-archive.sh"
@@ -185,12 +187,16 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
 
       # One executable serves the downloadable CLI and the desktop sidecar, on
-      # every platform: no one-file extraction, no one-dir payload.
+      # every platform: no one-file extraction, no one-dir payload. Linux builds
+      # in the pinned container, so anyone can rebuild the same bytes with
+      # scripts/reproduce.sh.
       - name: Build the Rust kassiber binary
         shell: bash
         run: |
           set -euo pipefail
-          scripts/build-rust-cli.sh \
+          in_container=()
+          if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
+          ${in_container[@]+"${in_container[@]}"} scripts/build-rust-cli.sh \
             --target "${{ matrix.triple }}" \
             --channel "$BUILD_CHANNEL" \
             --commit "$PACKAGE_COMMIT" \
@@ -343,19 +349,13 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/setup-rust
 
-      # Rune's Linux build links fontconfig and compiles wayland-backend's C
-      # shim (as in ci.yml's desktop job); rpm and cpio repack the deb.
-      - name: Install Linux build and packaging tools
+      # The Rune binary builds in the release container, which carries its
+      # build libraries; rpm and cpio repack the deb.
+      - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cpio \
-            libfontconfig1-dev \
-            libwayland-dev \
-            libxkbcommon-dev \
-            pkg-config \
-            rpm
+          sudo apt-get install -y --no-install-recommends cpio rpm
 
       - name: Install the pinned AppImage tools
         if: runner.os == 'Linux'
@@ -426,12 +426,15 @@ jobs:
 
       # Without Rune's agent tooling: the shipped app refuses every headless
       # argument (each packaging script checks). The script keeps build paths
-      # and debug info out of the binary, as build-rust-cli.sh does for the CLI.
+      # and debug info out of the binary, as build-rust-cli.sh does for the CLI;
+      # Linux builds in the pinned container, like the CLI.
       - name: Build the desktop app
         shell: bash
         run: |
           set -euo pipefail
-          scripts/build-desktop-release.sh
+          in_container=()
+          if [ "$RUNNER_OS" = "Linux" ]; then in_container=(scripts/release-container.sh); fi
+          ${in_container[@]+"${in_container[@]}"} scripts/build-desktop-release.sh
           echo "RUNE_BIN=$PWD/crates/kassiber-desktop/target/release/kassiber-desktop${{ matrix.exe_ext }}" >> "$GITHUB_ENV"
 
       - name: Package the macOS app and DMG
