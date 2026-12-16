@@ -195,6 +195,7 @@ pub struct Ui {
     pub year: Option<i32>,
     pub route_seen: String,
     journal_entry_started: bool,
+    journal_wait: JournalWait,
     /// Capital-gains reads by year (0 = the daemon's default).
     pub reports: HashMap<i32, Load<Value>>,
     /// Years whose cached read is stale and must be fetched again (kept on screen meanwhile).
@@ -282,6 +283,7 @@ impl Ui {
         self.explain_open.clear();
         self.route_seen.clear();
         self.journal_entry_started = false;
+        self.journal_wait = JournalWait::Idle;
     }
 
     pub(crate) fn defer_journal_entry(&mut self) {
@@ -449,7 +451,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.focus(key, ring);
         changed = true;
     }
-    changed | coverage_step(app) | step(app)
+    changed |= coverage_step(app) | step(app);
+    let waiting = owns(app.route.path()) && waiting_for_journals(app);
+    let wait = &mut app.reports.report.journal_wait;
+    changed |= wait.update(waiting, app.clock);
+    if let JournalWait::Pending(until) = *wait {
+        tx.wake_after(std::time::Duration::from_secs_f64(until - app.clock));
+    }
+    changed
 }
 
 /// `reportPeriodEnd`: the year's last day, or today while the year runs.
@@ -498,6 +507,32 @@ fn coverage_step(app: &mut App) -> bool {
     true
 }
 
+const JOURNAL_WAIT_SECS: u64 = 40;
+
+// Only the presentation times out. A write may still commit, so keep its
+// ticket and the readiness barrier until the normal reply path finishes.
+#[derive(Default, PartialEq, Clone, Copy)]
+enum JournalWait {
+    #[default]
+    Idle,
+    Pending(f64),
+    TimedOut,
+}
+
+impl JournalWait {
+    fn update(&mut self, waiting: bool, now: f64) -> bool {
+        let next = match *self {
+            _ if !waiting => Self::Idle,
+            Self::Idle => Self::Pending(now + JOURNAL_WAIT_SECS as f64),
+            Self::Pending(until) if now >= until => Self::TimedOut,
+            _ => return false,
+        };
+        let changed = next != *self;
+        *self = next;
+        changed
+    }
+}
+
 fn waiting_for_journals(app: &App) -> bool {
     app.journals_updating()
         || (app.route.path() == "/reports" && !app.reports.report.journal_entry_started)
@@ -506,7 +541,7 @@ fn waiting_for_journals(app: &App) -> bool {
 pub fn prime(app: &mut App) {
     // Share the two former 20-second waits. The final maintenance reply can
     // itself start the first report reads, so always step before checking idle.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(JOURNAL_WAIT_SECS);
     loop {
         step(app);
         if (!waiting_for_journals(app) && app.pending.is_empty())
@@ -1304,6 +1339,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if waiting_for_journals(app) {
+        if app.reports.report.journal_wait == JournalWait::TimedOut {
+            return view::unavailable(tk, &t("journals:processing.reportTimeout"));
+        }
         return super::ledger::common::inline_status(tk, t("journals:processing.phase.fallback"))
             .padding(tk.page_pad());
     }
@@ -1634,6 +1672,30 @@ mod transient_tests {
         app.pump();
         step(app);
         assert!(!waiting_for_journals(app));
+    }
+
+    #[test]
+    fn slow_journals_show_a_timeout_without_releasing_stale_figures() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports".into());
+        app.busy.processing = true;
+        let mut wait = JournalWait::default();
+        assert!(wait.update(waiting_for_journals(&app), 10.0));
+        assert!(!wait.update(true, 49.9));
+        assert!(wait.update(true, 50.0));
+        assert!(wait == JournalWait::TimedOut);
+        assert!(!wait.update(true, 90.0));
+        app.reports.report.journal_wait = wait;
+        step(&mut app);
+        assert!(waiting_for_journals(&app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.processing = false;
+        finish_entry(&mut app, "p");
+        assert!(wait.update(waiting_for_journals(&app), 91.0));
+        assert!(wait == JournalWait::Idle);
+        assert!(app.reports.report.current().is_some());
+        app.reports.report.leave();
+        assert!(app.reports.report.journal_wait == JournalWait::Idle);
     }
 
     #[test]

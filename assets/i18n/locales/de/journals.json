@@ -1,5 +1,6 @@
 {
   "processing": {
+    "reportTimeout": "Die Journalprüfung dauert länger als erwartet. Sobald sie abgeschlossen ist, werden die Berichte automatisch geladen. Bis dahin bleiben Exporte auf dieser Seite gesperrt.",
     "title": "Journale werden aktualisiert",
     "alreadyTitle": "Journalverarbeitung läuft bereits",
     "alreadyBody": "Der Journalstand wird aktualisiert, sobald die Verarbeitung fertig ist.",
