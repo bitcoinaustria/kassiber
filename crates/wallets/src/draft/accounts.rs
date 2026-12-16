@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod activity;
 mod balance;
 mod identity;
+pub(crate) use identity::branch;
 #[cfg(test)]
 mod tests;
 
@@ -325,9 +326,7 @@ impl Catalog {
         free.sort_by_key(|a| a.name.to_lowercase());
         options.extend(free.into_iter().map(Account::summary));
         let next = a.info.as_ref().and_then(|policy| {
-            if policy.index.is_none() || !matches!(policy.kind, "wpkh" | "wsh") {
-                return None;
-            }
+            policy.index?;
             members
                 .iter()
                 .filter_map(|row| row.info.as_ref())

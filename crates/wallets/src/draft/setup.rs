@@ -1,5 +1,6 @@
-//! Turn independently supplied account public keys into a BIP84 or BIP48 policy.
+//! Turn independently supplied account public keys into a reviewed output policy.
 //! Never interpolate user-supplied descriptor fragments into a policy.
+use super::script::Script;
 use super::*;
 use bitcoin::bip32::{DerivationPath, Fingerprint, Xpub};
 use std::collections::BTreeSet;
@@ -11,7 +12,7 @@ fn bad() -> AppError {
     )
 }
 
-fn account_key(s: &str, main: bool, multi: bool) -> Result<Xpub> {
+fn account_key(s: &str, main: bool, script: Script) -> Result<Xpub> {
     if !(100..=120).contains(&s.len()) || !s.is_ascii() {
         return Err(bad());
     }
@@ -20,11 +21,16 @@ fn account_key(s: &str, main: bool, multi: bool) -> Result<Xpub> {
         return Err(bad());
     }
     let version = if main { 0x0488b21eu32 } else { 0x043587cf };
-    let slip = match (main, multi) {
-        (true, false) => 0x04b24746u32,
-        (false, false) => 0x045f1cf6,
-        (true, true) => 0x02aa7ed3,
-        (false, true) => 0x02575483,
+    let slip = match (main, script) {
+        (true, Script::Wpkh) => 0x04b24746u32,
+        (false, Script::Wpkh) => 0x045f1cf6,
+        (true, Script::Wsh) => 0x02aa7ed3,
+        (false, Script::Wsh) => 0x02575483,
+        (true, Script::ShWpkh) => 0x049d7cb2,
+        (false, Script::ShWpkh) => 0x044a5262,
+        (true, Script::ShWsh) => 0x0295b43f,
+        (false, Script::ShWsh) => 0x024289ef,
+        _ => version,
     };
     if raw[..4] == slip.to_be_bytes() {
         raw[..4].copy_from_slice(&version.to_be_bytes());
@@ -37,7 +43,7 @@ fn account_key(s: &str, main: bool, multi: bool) -> Result<Xpub> {
 
 // BIP129 round one. A coordinator receives only the public record. A
 // missing or invalid proof must never be treated as an ordinary xpub.
-fn bsms_key(source: &str, main: bool) -> Result<&str> {
+fn bsms_key(source: &str, main: bool, script: Script) -> Result<&str> {
     let parts: Vec<_> = source.lines().collect();
     let ["BSMS 1.0", "00", origin, label, proof] = parts.as_slice() else {
         return Err(bad());
@@ -47,7 +53,7 @@ fn bsms_key(source: &str, main: bool) -> Result<&str> {
         return Err(bad());
     }
     let (_, public) = origin.split_once(']').ok_or_else(bad)?;
-    let account = account_key(public, main, true)?;
+    let account = account_key(public, main, script)?;
     let signature =
         bitcoin::sign_message::MessageSignature::from_base64(proof).map_err(|_| bad())?;
     if signature.to_base64() != *proof {
@@ -63,18 +69,18 @@ fn bsms_key(source: &str, main: bool) -> Result<&str> {
     Ok(origin)
 }
 
-pub(super) fn key(
+fn account_origin(
     row: &Value,
     main: bool,
-    multi: bool,
+    script: Script,
 ) -> Result<(Fingerprint, DerivationPath, Xpub)> {
     let source = row["key"]
         .as_str()
         .filter(|s| s.len() <= 32768)
         .ok_or_else(bad)?
         .trim();
-    let source = if multi && source.starts_with("BSMS ") {
-        bsms_key(source, main)?
+    let source = if Script::choices(true).contains(&script) && source.starts_with("BSMS ") {
+        bsms_key(source, main, script)?
     } else {
         source
     };
@@ -89,7 +95,15 @@ pub(super) fn key(
         xpub = public;
     } else if source.starts_with('{') {
         data = serde_json::from_str(source).map_err(|_| bad())?;
-        let section = if multi { "bip48_2" } else { "bip84" };
+        let section = match script {
+            Script::Wpkh => "bip84",
+            Script::ShWpkh => "bip49",
+            Script::Pkh => "bip44",
+            Script::Tr => "bip86",
+            Script::Wsh => "bip48_2",
+            Script::ShWsh => "bip48_1",
+            Script::Sh => "bip45",
+        };
         let item = data.get(section).unwrap_or(&data);
         let field = |names: &[&str]| names.iter().find_map(|name| item[*name].as_str());
         // Coldcard generic JSON, multisig JSON and standard keystore exports.
@@ -97,9 +111,9 @@ pub(super) fn key(
             .as_str()
             .or_else(|| field(&["masterFingerprint", "master_fingerprint", "xfp"]))
             .ok_or_else(bad)?;
-        let deriv = if multi && data["p2wsh"].is_string() {
-            xpub = data["p2wsh"].as_str().ok_or_else(bad)?;
-            data["p2wsh_deriv"].as_str()
+        let deriv = if Script::choices(true).contains(&script) && data[script.id()].is_string() {
+            xpub = data[script.id()].as_str().ok_or_else(bad)?;
+            data[format!("{}_deriv", script.id())].as_str()
         } else {
             xpub = field(&["xpub", "extendedPublicKey"]).ok_or_else(bad)?;
             field(&["deriv", "derivation", "path"])
@@ -118,20 +132,27 @@ pub(super) fn key(
     }
     let fp = Fingerprint::from_str(fp).map_err(|_| bad())?;
     let path = parse_path(path)?;
-    let xpub = account_key(xpub, main, multi)?;
-    let indices = path.to_u32_vec();
-    let h = 1 << 31;
-    if indices.len() != if multi { 4 } else { 3 }
-        || indices[0] != h + if multi { 48 } else { 84 }
-        || indices[1] != h + u32::from(!main)
-        || indices[2] < h
-        || (multi && indices[3] != h + 2)
-        || xpub.depth as usize != indices.len()
+    let xpub = account_key(xpub, main, script)?;
+    let custom =
+        row["custom_path"] == true && row["path"].as_str().is_some_and(|s| !s.trim().is_empty());
+    if !script.accepts(&path, main, custom)
+        || xpub.depth as usize != path.len()
+        || (path.len() == 1 && xpub.parent_fingerprint != fp)
         || Some(&xpub.child_number) != path.as_ref().last()
     {
         return Err(bad());
     }
     Ok((fp, path, xpub))
+}
+
+// Message proofs and native device display retain their own narrow policy.
+#[cfg(feature = "pro")]
+pub(super) fn key(
+    row: &Value,
+    main: bool,
+    multi: bool,
+) -> Result<(Fingerprint, DerivationPath, Xpub)> {
+    account_origin(row, main, Script::choices(multi)[0])
 }
 
 pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
@@ -179,7 +200,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             if args.get("display_address").is_some() || args.get("inspect").is_some() {
                 return Err(invalid());
             }
-            return address_page(&wallet, id, &network_id, page);
+            return address_page(&wallet, id, &network_id, page, false);
         }
         let (branch, next) = if let Some(which) = args.get("inspect") {
             let (branch, chain, index) = location(which)?;
@@ -325,6 +346,11 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
         return Err(bad());
     }
     let multi = rows.len() > 1;
+    let choices = Script::choices(multi);
+    let script = match args.get("script_type") {
+        None => choices[0],
+        Some(id) => *choices.iter().find(|s| id == s.id()).ok_or_else(bad)?,
+    };
     let mut fingerprints = BTreeSet::new();
     let mut keys = BTreeSet::new();
     let mut origins = vec![];
@@ -342,7 +368,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
                 "Signer names must be distinct.",
             ));
         }
-        let (fp, path, xpub) = key(row, network_id == "main", multi).map_err(|e| {
+        let (fp, path, xpub) = account_origin(row, network_id == "main", script).map_err(|e| {
             e.with_details(kassiber_envelope::dict([(
                 "slot",
                 kassiber_pyjson::Value::from((i + 1) as i64),
@@ -365,10 +391,14 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
             .map(|key| format!("{key}/{branch}/*"))
             .collect::<Vec<_>>()
             .join(",");
-        let body = if multi {
-            format!("wsh(sortedmulti({k},{keys}))")
-        } else {
-            format!("wpkh({keys})")
+        let body = match script {
+            Script::Pkh => format!("pkh({keys})"),
+            Script::Wpkh => format!("wpkh({keys})"),
+            Script::ShWpkh => format!("sh(wpkh({keys}))"),
+            Script::Tr => format!("tr({keys})"),
+            Script::Sh => format!("sh(sortedmulti({k},{keys}))"),
+            Script::Wsh => format!("wsh(sortedmulti({k},{keys}))"),
+            Script::ShWsh => format!("sh(wsh(sortedmulti({k},{keys})))"),
         };
         let descriptor = Descriptor::from_str(&body).map_err(|_| bad())?;
         descriptor.sanity_check().map_err(|_| bad())?;
@@ -380,7 +410,7 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
         .network(network)
         .create_wallet_no_persist()
         .map_err(|_| bad())?;
-    let mut result = json!({"network":network_id,"signers":summary,"required":k,
+    let mut result = json!({"network":network_id,"script_type":script.id(),"signers":summary,"required":k,
         "material":format!("{receive}\n{change}"),
         "receive":wallet.peek_address(KeychainKind::External,0).address.to_string(),
         "change":wallet.peek_address(KeychainKind::Internal,0).address.to_string()});
@@ -474,12 +504,17 @@ pub(super) fn address_page(
     id: &str,
     network: &str,
     page: &Value,
+    export: bool,
 ) -> Result<Value> {
     let (branch, chain, start) = location(page)?;
+    let limit = if export { 1000 } else { 100 };
     let count = page["count"]
         .as_u64()
-        .filter(|v| (1..=100).contains(v))
+        .filter(|v| (1..=limit).contains(v))
         .ok_or_else(invalid)? as u32;
+    if export && start + count > 1 << 31 {
+        return Err(invalid());
+    }
     let end = (start + count).min(1 << 31);
     let mut rows = vec![(0u64, 0u64, 0u64); (end - start) as usize];
     for coin in wallet.list_output() {
@@ -527,6 +562,17 @@ pub(super) fn synced_with_gap(
     network_id: &str,
     instance: Option<&str>,
 ) -> Result<(Wallet, u32)> {
+    load_synced(conn, profile, id, network_id, instance, false)
+}
+
+pub(super) fn load_synced(
+    conn: &Connection,
+    profile: &str,
+    id: &str,
+    network_id: &str,
+    instance: Option<&str>,
+    address_read: bool,
+) -> Result<(Wallet, u32)> {
     let observer = observer_state::instance_id(id, id, "descriptor:default");
     let (raw,state,checkpoint):(String,String,String)=conn.query_row(
             "SELECT w.config_json,o.state_json,f.checkpoint_json FROM wallets w
@@ -540,7 +586,7 @@ pub(super) fn synced_with_gap(
             params![profile,id,observer,network_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
         ).optional().map_err(database_error)?.ok_or_else(stale)?;
     let config = checked_config(conn, profile, &raw, network_id, instance)?;
-    let wallet = restore(&state, network_id, &config)?;
+    let wallet = restore_checked(&state, network_id, &config, address_read)?;
     check_tip(&wallet, id, &checkpoint)?;
     Ok((
         wallet,

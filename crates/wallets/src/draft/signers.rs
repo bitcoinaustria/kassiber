@@ -41,6 +41,7 @@ struct Roster {
     network: String,
     instance: Option<String>,
     branches: [String; 2],
+    watch_script: Option<&'static str>,
     policy: String,
     names: Names,
     required: usize,
@@ -58,6 +59,18 @@ pub(super) fn coordinator(template: &str, first: &str) -> Result<String> {
 }
 
 impl Roster {
+    fn public_summary(&self) -> Value {
+        let mut view =
+            json!({"wallet":self.wallet,"required":self.required,"total":self.names.len()});
+        if self.branches[0].starts_with("tr(") {
+            view["taproot"] = json!(true);
+        }
+        if let Some(script) = self.watch_script {
+            view["watch_script"] = json!(script);
+        }
+        view
+    }
+
     // Only the explicit export action returns public wallet material. In
     // particular, history and activity reads stay free of descriptors.
     fn export(&self) -> Result<Value> {
@@ -82,7 +95,11 @@ impl Roster {
             .peek_address(KeychainKind::Internal, 0)
             .address
             .to_string());
-        if receive.starts_with("tr(") {
+        if receive.starts_with("sh(") && self.names.len() > 1 {
+            out["bsms"] = json!(coordinator(&template, &first)?);
+        }
+        // The extra device formats below encode only native SegWit.
+        if !receive.starts_with("wpkh(") && !receive.starts_with("wsh(") {
             return Ok(out);
         }
         let (_, keys) = policy(receive, 0)?;
@@ -117,6 +134,11 @@ impl Roster {
         Ok(out)
     }
     fn load(conn: &Connection, id: &str) -> Result<Self> {
+        let roster = Self::configuration(conn, id)?;
+        policy(&roster.branches[0], 0)?;
+        Ok(roster)
+    }
+    fn configuration(conn: &Connection, id: &str) -> Result<Self> {
         let context = kassiber_setup::context::snapshot(conn)?;
         let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
         let workspace = py_str(get(&context, "workspace_id").ok_or_else(stale)?);
@@ -138,17 +160,14 @@ impl Roster {
         let [receive, change] = plan.branches.as_slice() else {
             return Err(unsupported());
         };
-        let (required, keys) = policy(&receive.selected_descriptor(), 0)?;
-        let other = policy(&change.selected_descriptor(), 1)?;
+        let account = accounts::branch(&receive.selected_descriptor(), 0)?;
         if plan.chain != "bitcoin"
             || plan.network != network
-            || receive.selected_descriptor().starts_with("tr(")
-                != change.selected_descriptor().starts_with("tr(")
-            || other.0 != required
-            || other.1 != keys
+            || accounts::branch(&change.selected_descriptor(), 1)? != account
         {
             return Err(unsupported());
         }
+        let (kind, required, keys) = account;
         let mut names: Names = keys
             .iter()
             .map(|k| (k.master_fingerprint().to_string(), String::new()))
@@ -157,8 +176,8 @@ impl Roster {
             return Err(unsupported());
         }
         let mut material = keys.iter().map(ToString::to_string).collect::<Vec<_>>();
-        if receive.selected_descriptor().starts_with("tr(") {
-            material.insert(0, "tr".to_owned());
+        if !matches!(kind, "wpkh" | "wsh") {
+            material.insert(0, kind.to_owned());
         }
         let policy = Sha256::digest(json!([network, instance, required, material]).to_string())
             .iter()
@@ -187,6 +206,13 @@ impl Roster {
         }
         Ok(Self {
             branches: [receive.selected_descriptor(), change.selected_descriptor()],
+            watch_script: match kind {
+                "pkh" => Some("P2PKH"),
+                "sh" => Some("P2SH"),
+                "sh-wpkh" => Some("P2SH-P2WPKH"),
+                "sh-wsh" => Some("P2SH-P2WSH"),
+                _ => None,
+            },
             wallet: id.into(),
             profile,
             network,
@@ -398,7 +424,7 @@ fn create(conn: &Connection, args: &Value) -> Result<Value> {
         },
     )?;
     let id = py_str(get(&created, "id").ok_or_else(stale)?);
-    let roster = Roster::load(conn, &id)?;
+    let roster = Roster::configuration(conn, &id)?;
     let mut names = json!({});
     for row in preview["signers"].as_array().ok_or_else(stale)? {
         names[row["fingerprint"].as_str().ok_or_else(stale)?] = row["name"].clone();
@@ -419,10 +445,16 @@ pub(super) fn summary(
     include_names: bool,
     include_queue: bool,
 ) -> Result<Value> {
-    let roster = Roster::load(conn, id)?;
-    let mut result = json!({"wallet":id,"required":roster.required,"total":roster.names.len()});
-    if roster.branches[0].starts_with("tr(") {
-        result["taproot"] = json!(true);
+    let roster = Roster::configuration(conn, id)?;
+    let mut result = roster.public_summary();
+    if roster.watch_script.is_some() {
+        // Only the desktop overview may fall back to a public view. Never
+        // supply a payment policy, queue, names or peer capability here.
+        return if include_queue && !include_names {
+            Ok(result)
+        } else {
+            Err(unsupported())
+        };
     }
     if include_names {
         result["names"] = json!(roster.names);
@@ -471,7 +503,7 @@ pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
         Some("rename") => &["names", "revision", "policy"][..],
         Some("verify") => &["txid", "policy"][..],
         Some("summary") => &[][..],
-        Some("addresses") => &["address_page"][..],
+        Some("addresses" | "address_export") => &["address_page"][..],
         _ => return Err(invalid()),
     };
     if args
@@ -485,21 +517,50 @@ pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
     match args["action"].as_str() {
         Some("statuses") => transactions::statuses(conn, id, args),
         Some("summary") => kassiber_setup::networks::read_snapshot(conn, || {
-            let r = Roster::load(conn, id)?;
-            let mut view = json!({"wallet":id,"required":r.required,"total":r.names.len()});
-            if r.branches[0].starts_with("tr(") {
-                view["taproot"] = json!(true);
-            }
-            Ok(view)
+            Ok(Roster::configuration(conn, id)?.public_summary())
         }),
-        Some("addresses") => kassiber_setup::networks::read_snapshot(conn, || {
-            let r = Roster::load(conn, id)?;
-            let wallet = setup::synced(conn, &r.profile, id, &r.network, r.instance.as_deref())?;
-            setup::address_page(&wallet, id, &r.network, &args["address_page"])
-        }),
+        Some("addresses" | "address_export") => {
+            kassiber_setup::networks::read_snapshot(conn, || {
+                let r = Roster::configuration(conn, id)?;
+                let wallet = setup::load_synced(
+                    conn,
+                    &r.profile,
+                    id,
+                    &r.network,
+                    r.instance.as_deref(),
+                    true,
+                )?
+                .0;
+                setup::address_page(
+                    &wallet,
+                    id,
+                    &r.network,
+                    &args["address_page"],
+                    args["action"] == "address_export",
+                )
+            })
+        }
         _ => apply(conn, args),
     }
 }
+/// Public output only, independent of signer support and sync state. Do
+/// not forward parser diagnostics or the original wallet configuration.
+fn output_descriptor(conn: &Connection, id: &str) -> Result<Value> {
+    let context = kassiber_setup::context::snapshot(conn)?;
+    let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
+    let workspace = py_str(get(&context, "workspace_id").ok_or_else(stale)?);
+    let raw: String = conn.query_row(
+        "SELECT config_json FROM wallets WHERE id=? AND profile_id=? AND workspace_id=? AND kind='descriptor'",
+        params![id, profile, workspace], |row| row.get(0),
+    ).optional().map_err(database_error)?.ok_or_else(stale)?;
+    let config: Value = serde_json::from_str(&raw).map_err(|_| stale())?;
+    network::guard(conn, &profile, &config, None)?;
+    match crate::interchange::output_descriptor(&config) {
+        Ok(descriptor) => Ok(json!({"wallet":id,"descriptor":descriptor})),
+        Err(_) => Ok(json!({"wallet":id,"supported":false})),
+    }
+}
+
 /// Scope is checked by the daemon. This separate allowlist never delegates
 /// address display, messages, the payment queue or signing to the Pro handlers.
 pub fn configuration(
@@ -515,10 +576,12 @@ pub fn configuration(
     }
     let keys = args.as_object().ok_or_else(invalid)?;
     let fields: &[&str] = match args["action"].as_str() {
+        Some("import_preview") => &["wallet_material", "script_types"],
         Some("accounts") => &["descriptors"],
+        Some("output_descriptor") => &["wallet"],
         Some("export") => &["wallet", "policy"],
         Some("create") => &["setup", "label", "backend", "material", "account_group"],
-        Some("preview") => &["network", "required", "signers"],
+        Some("preview") => &["network", "required", "signers", "script_type"],
         Some("network") => &[],
         _ => return Err(invalid()),
     };
@@ -529,6 +592,9 @@ pub fn configuration(
         return Err(invalid());
     }
     match args["action"].as_str() {
+        Some("output_descriptor") => kassiber_setup::networks::read_snapshot(conn, || {
+            output_descriptor(conn, args["wallet"].as_str().ok_or_else(invalid)?)
+        }),
         Some("accounts") => {
             let list = args["descriptors"].as_array().ok_or_else(invalid)?;
             if args.to_string().len() > 1024 * 1024 {
@@ -536,6 +602,10 @@ pub fn configuration(
             }
             let accounts = crate::interchange::core(list).map_err(|_| unsupported())?;
             Ok(json!({"accounts":accounts}))
+        }
+        Some("import_preview") => {
+            let binding = setup::preview(conn, &json!({}))?;
+            crate::preview::import_preview(args, binding["network"].as_str().ok_or_else(invalid)?)
         }
         Some("network") => setup::preview(conn, &json!({})),
         Some("preview") => setup::preview(conn, args),
@@ -547,7 +617,7 @@ fn apply(conn: &Connection, args: &Value) -> Result<Value> {
     if matches!(action, "list" | "transactions" | "export") {
         return kassiber_setup::networks::read_snapshot(conn, || {
             let id = args["wallet"].as_str().ok_or_else(invalid)?;
-            let roster = Roster::load(conn, id)?;
+            let roster = Roster::configuration(conn, id)?;
             let through = match args.get("through") {
                 None => i64::MAX,
                 Some(v) => v.as_i64().filter(|n| *n > 0).ok_or_else(invalid)?,
@@ -579,7 +649,11 @@ fn apply(conn: &Connection, args: &Value) -> Result<Value> {
         create(&tx, args)?
     } else {
         let id = args["wallet"].as_str().ok_or_else(invalid)?;
-        let roster = Roster::load(&tx, id)?;
+        let roster = if action == "rename" {
+            Roster::configuration(&tx, id)?
+        } else {
+            Roster::load(&tx, id)?
+        };
         match action {
             #[cfg(feature = "pro")]
             "organize" => organize::update(
@@ -596,7 +670,7 @@ fn apply(conn: &Connection, args: &Value) -> Result<Value> {
             }
             "rename" if args["policy"] == roster.policy && args["revision"] == roster.revision => {
                 roster.save(&tx, &args["names"])?;
-                Roster::load(&tx, id)?.page(&tx, i64::MAX, None, None)?
+                Roster::configuration(&tx, id)?.page(&tx, i64::MAX, None, None)?
             }
             "verify" if args["policy"] == roster.policy => {
                 let txid = args["txid"]

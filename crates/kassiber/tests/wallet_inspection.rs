@@ -5,6 +5,50 @@ use serde_json::{json, Value};
 use support::Desk;
 
 #[test]
+fn existing_wallet_import_reviews_and_saves_offline_in_the_selected_book() {
+    let desk = Desk::with_seed("public-import", None);
+    kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));
+    desk.change("");
+    let ask = |kind: &str, args: Value| -> Value {
+        let reply = desk.ask(kind, &args.to_string());
+        serde_json::from_str(&kassiber_pyjson::dumps(&reply, &Default::default()).unwrap()).unwrap()
+    };
+    let scope = json!({"workspace_id":"ws","profile_id":"p"});
+    let material = "wpkh([3442193e/84'/1'/0']tpubDDNRbZGvdA33cgpY5uy2mmphT7sK4uciRjcQScSd64S5KRyZDxHcPuzs24or84Hywugb2JbEEt2jWH8fduiN9cmZzkSj8sSSx6txXkhXyZs/<0;1>/*)#hvc6s07u";
+    let args = json!({"action":"import_preview","wallet_material":material,"expected_scope":scope});
+    let before = desk.tables();
+    let preview = ask("ui.wallets.configuration", args);
+    assert_eq!(preview["data"]["network"], "signet", "{preview}");
+    assert_eq!(
+        preview["data"]["addresses"][0]["origins"][0]["fingerprint"],
+        "3442193e"
+    );
+    assert_eq!(desk.tables(), before);
+    let created = ask(
+        "ui.wallets.create",
+        json!({
+            "kind":"descriptor","label":"Public import","chain":"bitcoin","network":preview["data"]["network"],
+            "gap_limit":40,"wallet_material":material,"expected_scope":scope
+        }),
+    );
+    assert!(created["data"].is_object(), "{created}");
+    assert!(!created.to_string().contains("tpubDDNR"));
+    let config: String = desk
+        .connection()
+        .query_row(
+            "SELECT config_json FROM wallets WHERE label='Public import'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&config).unwrap();
+    assert_eq!(saved["network"], "signet");
+    assert!(saved
+        .get("backend")
+        .is_none_or(|b| b.as_str().unwrap_or_default().is_empty()));
+}
+
+#[test]
 fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     let desk = Desk::with_seed("inspection", None);
     let seed = kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));
@@ -154,6 +198,7 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         "resume",
         "discard",
         "export",
+        "output_descriptor",
         "sign",
         "broadcast",
     ] {
@@ -167,6 +212,16 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         &json!({"wallet":"w","action":"export","policy":roster["data"]["policy"],"expected_scope":scope}),
     );
     assert!(cfg["data"]["combined"].is_string());
+    let mut public = json!({"action":"output_descriptor","wallet":"w"});
+    assert_eq!(ask(setup, &public)["error"]["code"], "validation");
+    public["expected_scope"] = scope.clone();
+    let result = ask(setup, &public);
+    assert_eq!(
+        result["data"],
+        json!({"wallet":"w","descriptor":cfg["data"]["combined"].as_str().unwrap().trim()})
+    );
+    public["material"] = json!("unexpected");
+    assert!(ask(setup, &public)["error"].is_object());
     assert!(cfg["data"]["bsms"].is_string());
     let rows: Value = serde_json::from_str(cfg["data"]["core"].as_str().unwrap()).unwrap();
     let accounts = ask(
@@ -198,6 +253,16 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         let answer = inspect(&page);
         assert_eq!(answer["data"]["branch"], branch, "{answer}");
         assert_eq!(answer["data"]["rows"][2]["index"], 12);
+        page["address_page"]["count"] = json!(250);
+        assert!(inspect(&page)["error"].is_object());
+        page["action"] = json!("address_export");
+        let export = inspect(&page);
+        assert_eq!(export["data"]["rows"][249]["index"], 259, "{export}");
+        assert_eq!(export["data"]["rows"][2], answer["data"]["rows"][2]);
+        page["address_page"]["count"] = json!(1001);
+        assert!(inspect(&page)["error"].is_object());
+        page["address_page"] = json!({"branch":branch,"index":2147483647,"count":2});
+        assert!(inspect(&page)["error"].is_object());
     }
     assert_eq!(before, desk.tables());
     let data = &roster["data"];

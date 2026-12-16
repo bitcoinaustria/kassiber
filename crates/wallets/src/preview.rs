@@ -4,7 +4,7 @@ use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value as Wire;
 use serde_json::{json, Value};
 
-pub fn preview(args: &Value) -> Result<Wire, AppError> {
+fn plan(args: &Value) -> Result<d::Plan, AppError> {
     let mut config = json!({});
     let mut descriptor = d::field(args, "descriptor");
     let mut change = d::field(args, "change_descriptor");
@@ -56,7 +56,7 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
     if !network.is_empty() {
         config["network"] = json!(network);
     }
-    let plan = d::load(&config)
+    d::load(&config)
         .map_err(|error| match error {
             d::Error::App(e) if e.code == "wallet_spending_private_material" => e,
             d::Error::App(e) => AppError::new(
@@ -73,7 +73,63 @@ pub fn preview(args: &Value) -> Result<Wire, AppError> {
                 "validation",
                 "Descriptor preview requires a parseable descriptor",
             )
-        })?;
+        })
+}
+
+/// Project only the first address of each branch and public origin metadata.
+/// Never infer a master fingerprint from a key without an origin.
+pub(crate) fn import_preview(args: &Value, network: &str) -> Result<Value, AppError> {
+    use miniscript::{Descriptor, DescriptorPublicKey, ForEachKey};
+    let plan = plan(&json!({"wallet_material":args["wallet_material"],
+        "script_types":args["script_types"], "network":network, "chain":"bitcoin"}))?;
+    let mut addresses = Vec::new();
+    for branch in &plan.branches {
+        let descriptor = branch.selected_descriptor();
+        let mut origins = vec![];
+        let mut script = None;
+        if let Ok(parsed) = descriptor.parse::<Descriptor<DescriptorPublicKey>>() {
+            use miniscript::descriptor::DescriptorType;
+            script = match parsed.desc_type() {
+                DescriptorType::Wpkh => Some("P2WPKH"),
+                DescriptorType::ShWpkh => Some("P2SH-P2WPKH"),
+                DescriptorType::Pkh => Some("P2PKH"),
+                DescriptorType::ShSortedMulti => Some("P2SH"),
+                DescriptorType::Wsh | DescriptorType::WshSortedMulti => Some("P2WSH"),
+                DescriptorType::ShWsh | DescriptorType::ShWshSortedMulti => Some("P2SH-P2WSH"),
+                DescriptorType::Tr => Some("P2TR"),
+                _ => None,
+            };
+            parsed.for_each_key(|key| {
+                if let DescriptorPublicKey::XPub(x) = key {
+                    if let Some((fp, path)) = &x.origin {
+                        origins
+                            .push(json!({"fingerprint":fp.to_string(),"path":format!("m/{path}")}));
+                    }
+                }
+                true
+            });
+        }
+        let required = crate::draft::accounts::branch(
+            &descriptor,
+            u32::from(branch.label.ends_with("change")),
+        )
+        .ok()
+        .map(|(_, k, keys)| json!({"required":k,"total":keys.len()}));
+        for target in plan
+            .derive(Some(branch.index), 0, 1)
+            .map_err(d::Error::into_app)?
+        {
+            addresses.push(
+                json!({"branch":branch.label,"index":target["address_index"],
+                "address":target["address"],"script":script,"policy":required,"origins":origins}),
+            );
+        }
+    }
+    Ok(json!({"network":plan.network,"addresses":addresses}))
+}
+
+pub fn preview(args: &Value) -> Result<Wire, AppError> {
+    let plan = plan(args)?;
     let raw_count = if args["count"] == Value::Bool(true) {
         Some(1)
     } else {

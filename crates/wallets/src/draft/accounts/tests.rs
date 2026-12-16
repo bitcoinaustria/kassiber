@@ -95,6 +95,46 @@ impl Book {
 }
 
 #[test]
+fn import_preview_is_bound_to_book_and_returns_only_public_checks() {
+    let b = Book::seed();
+    let before = b.count("wallets");
+    let single = signer(21, "m/84'/1'/0'");
+    let key = single["key"].as_str().unwrap();
+    let fp = single["fingerprint"].as_str().unwrap();
+    let descriptor = format!("wpkh([{fp}/84'/1'/0']{key}/<0;1>/*)");
+    let args = json!({"action":"import_preview","wallet_material":descriptor});
+    let view = b.call(args.clone()).unwrap();
+    assert_eq!(view["network"], "signet");
+    assert!(!view.to_string().contains(key));
+    let rows = view["addresses"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["address"], rows[1]["address"]);
+    for row in rows {
+        assert_eq!(row["script"], "P2WPKH");
+        assert_eq!(
+            row["origins"],
+            json!([{"fingerprint":fp,"path":"m/84'/1'/0'"}])
+        );
+        assert_eq!(row["policy"], json!({"required":1,"total":1}));
+    }
+    assert!(Book::bound(Some("main")).call(args).is_err());
+    assert!(b
+        .call(json!({"action":"import_preview","wallet_material":key}))
+        .is_err());
+    let bare = b
+        .call(json!({"action":"import_preview","wallet_material":key,"script_types":["p2wpkh"]}))
+        .unwrap();
+    assert_eq!(bare["addresses"][0]["origins"], json!([]));
+    assert_eq!(bare["addresses"][0]["address"], rows[0]["address"]);
+    assert!(b
+        .call(
+            json!({"action":"import_preview","wallet_material":descriptor,"backend":"testserver"})
+        )
+        .is_err());
+    assert_eq!(b.count("wallets"), before);
+}
+
+#[test]
 fn explicit_edit_is_reversible_scoped_and_free_of_accounting_side_effects() {
     let b = Book::seed();
     let version = || {
@@ -736,7 +776,7 @@ fn mixed_origins_never_imply_a_common_index_and_regtest_never_crosses_instances(
 }
 
 #[test]
-fn scoped_roster_only_exposes_key_path_taproot_for_inspection_among_these_accounts() {
+fn public_account_inspection_and_index_suggestions_cover_legacy_nested_and_taproot() {
     let b = Book::seed();
     for (purpose, pattern) in [(86, "tr(KEY)"), (49, "sh(wpkh(KEY))"), (44, "pkh(KEY)")] {
         let id = format!("type{purpose}");
@@ -756,7 +796,7 @@ fn scoped_roster_only_exposes_key_path_taproot_for_inspection_among_these_accoun
         let o = b.options(&id);
         assert_eq!(o["accounts"][0]["index"], 4);
         assert_eq!(o["accounts"][0]["path"], format!("m/{purpose}'/1'/4'"));
-        assert!(o["next_index"].is_null());
+        assert_eq!(o["next_index"], 5);
         let info = signers::inspection(&b.conn, &json!({"action":"summary","wallet":id}));
         if purpose == 86 {
             assert_eq!(
@@ -764,7 +804,21 @@ fn scoped_roster_only_exposes_key_path_taproot_for_inspection_among_these_accoun
                 json!({"wallet":id,"required":1,"total":1,"taproot":true})
             );
         } else {
-            assert!(info.is_err());
+            let info = info.unwrap();
+            assert_eq!(
+                info,
+                json!({"wallet":id,"required":1,"total":1,"watch_script":if purpose==49 {"P2SH-P2WPKH"} else {"P2PKH"}})
+            );
+            #[cfg(feature = "pro")]
+            {
+                assert_eq!(signers::summary(&b.conn, &id, false, true).unwrap(), info);
+                assert!(signers::summary(&b.conn, &id, false, false).is_err());
+            }
+            assert!(policy(
+                &pattern.replace("KEY", &origin.replace("/<0;1>/*", "/0/*")),
+                0
+            )
+            .is_err());
         }
     }
     b.call(b.save("w", json!(["w", "type86", "type49", "type44"])))
@@ -806,4 +860,74 @@ fn groups_are_mutually_exclusive_even_under_concurrent_edits() {
         .unwrap();
     assert_eq!(b.count("bitcoin_account_memberships"), 3);
     assert_eq!(b.options("c")["label"], "Family");
+}
+
+#[test]
+fn setup_checks_and_persists_each_script_and_both_address_branches() {
+    let b = Book::seed();
+    for (script, path, prefix, wrapper, multi) in [
+        ("p2pkh", "m/44'/1'/0'", "m", "pkh(", false),
+        ("p2sh-p2wpkh", "m/49'/1'/0'", "2", "sh(wpkh(", false),
+        ("p2wpkh", "m/84'/1'/0'", "tb1q", "wpkh(", false),
+        ("p2tr", "m/86'/1'/0'", "tb1p", "tr(", false),
+        ("p2sh", "m/45'", "2", "sh(sortedmulti(", true),
+        (
+            "p2sh-p2wsh",
+            "m/48'/1'/0'/1'",
+            "2",
+            "sh(wsh(sortedmulti(",
+            true,
+        ),
+        ("p2wsh", "m/48'/1'/0'/2'", "tb1q", "wsh(sortedmulti(", true),
+    ] {
+        let mut signers = vec![signer(7, path)];
+        if multi {
+            signers.push(signer(8, path));
+        }
+        let mut setup = json!({"action":"preview","script_type":script,"network":"signet","required":signers.len(),"signers":signers});
+        let preview = b
+            .call(setup.clone())
+            .unwrap_or_else(|e| panic!("{script}: {e:?}"));
+        assert_eq!(preview["script_type"], script);
+        assert!(preview["material"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .all(|l| l.starts_with(wrapper)));
+        assert_ne!(preview["receive"], preview["change"]);
+        for k in ["receive", "change"] {
+            let addr = preview[k].as_str().unwrap();
+            assert!(addr.starts_with(prefix) || script == "p2pkh" && addr.starts_with('n'));
+        }
+        let created=b.call(json!({"action":"create","label":script,"setup":setup,"material":preview["material"]})).unwrap();
+        let id = &created["wallet"];
+        let page = signers::inspection(&b.conn, &json!({"action":"list","wallet":id})).unwrap();
+        assert_eq!(page["names"].as_object().unwrap().len(), signers.len());
+        let export = b
+            .call(json!({"action":"export","wallet":id,"policy":page["policy"]}))
+            .unwrap();
+        assert_eq!(export["first"], preview["receive"]);
+        assert_eq!(export["change"], preview["change"]);
+        assert_eq!(export["bsms"].is_string(), multi);
+        setup["script_type"] = json!(if multi { "p2wpkh" } else { "p2wsh" });
+        assert!(b.call(setup.clone()).is_err());
+        setup["script_type"] = json!("invalid");
+        assert!(b.call(setup).is_err());
+    }
+}
+
+#[test]
+fn explicit_custom_origin_never_reinterprets_another_standard_path() {
+    let b = Book::seed();
+    let mut setup = json!({"action":"preview","network":"signet","required":1,"script_type":"p2tr","signers":[signer(9,"m/101'/1'/7'")]});
+    assert!(b.call(setup.clone()).is_err());
+    setup["signers"][0]["custom_path"] = json!(true);
+    let review = b.call(setup.clone()).unwrap();
+    setup["script_type"] = json!("p2wpkh");
+    assert!(b.call(json!({"action":"create","label":"Wrong script","setup":setup,"material":review["material"]})).is_err());
+    for path in ["m/84'/0'/7'", "m/49'/1'/7'", "m/101'/1'/7"] {
+        setup["signers"][0] = signer(9, path);
+        setup["signers"][0]["custom_path"] = json!(true);
+        assert!(b.call(setup.clone()).is_err());
+    }
 }

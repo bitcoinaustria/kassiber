@@ -1134,9 +1134,16 @@ addresses, amounts or key identities.
 `ui.wallets.inspection` accepts the following actions. Only the optional
 Electrum lookup for `transaction_hex` can contact a server.
 
-- `summary` returns the wallet ID, threshold and key count. The overview
+- `summary` returns the wallet ID, threshold and key count. For legacy
+  and nested SegWit, `watch_script` identifies the public script type.
+  These policies also return only this public summary to the Pro overview,
+  without a queue or payment policy. The overview
   receives no signer names or fingerprints. Use `list` for the named roster.
-  `addresses` reads one bounded `address_page` from its BDK state.
+  `addresses` reads up to 100 local addresses in one `address_page`.
+  `address_export` takes the same `{branch, index, count}` page for an
+  explicit desktop export. It reads 1 to 1,000 consecutive addresses
+  from one BDK snapshot and rejects ranges crossing the unhardened limit.
+  Both return data to the requesting desktop. Neither writes files or signs.
 - `transactions` returns up to ten distinct payments for `wallet`, ordered
   by most recent local check. Each has a `checks` count and one representative
   receipt. A verified witness takes precedence, followed by the most complete
@@ -1193,9 +1200,35 @@ Electrum lookup for `transaction_hex` can contact a server.
   actions and `verify_transaction` can write local evidence.
 
 `ui.wallets.configuration` accepts `network`, `accounts` (up to 512 Core
-descriptor rows), `preview` (public accounts, network and threshold),
-`create` (rechecks material before saving both branches and local names)
-and `export` (wallet and matching policy). It also handles explicit
+descriptor rows), `import_preview` (public Bitcoin wallet material),
+`preview` (public accounts, network, threshold and optional `script_type`),
+`create` (rechecks material before saving both branches and local names),
+`export` (wallet and matching policy) and `output_descriptor` (wallet ID).
+The last action reads only the named descriptor wallet in the active book.
+It serializes a checksummed public Bitcoin descriptor from typed keys.
+For a pair, the multipath descriptor must expand back to both branches.
+The response contains `wallet` and either `descriptor` or `supported: false`.
+It needs no sync, hardware connection or second authentication. The desktop
+requests it only on an explicit view, QR or copy action and keeps it out
+of the shared read cache.
+
+`preview` accepts `p2wpkh`, `p2tr`, `p2sh-p2wpkh` or `p2pkh` for one
+signer and `p2wsh`, `p2sh-p2wsh` or `p2sh` for multiple signers. Omitting
+the type selects native SegWit. It returns the checked `script_type` and
+the first BDK address of each branch. Each signer's `custom_path: true`
+allows an explicit nonstandard hardened origin of up to eight levels.
+Reserved standard purposes still require their matching path and network.
+Creation rechecks the script and origin against the reviewed descriptors.
+
+`import_preview` takes `wallet_material` and optional `script_types`.
+It uses the active book’s Bitcoin network and returns `network` and the
+first address for each branch. Each row includes the branch and index,
+script type and policy where recognized, and only the origin fingerprints
+and paths present in the export. It never echoes account keys, accepts a
+backend or performs discovery. The desktop discards the preview on edit.
+Saving uses `ui.wallets.create` with the reviewed network and the same inputs.
+
+The configuration kind also handles explicit
 [Bitcoin account grouping](kassiber-pro.md#group-accounts-under-a-wallet).
 
 - `group_list` returns groups in the current book, their member accounts,
@@ -2172,7 +2205,9 @@ process cannot silently siphon secrets without surfacing a re-prompt.
 Plaintext databases have no database passphrase to re-check, so reveal clients
 must send `args.auth_response = {"plaintext_reveal_ack": "COPY LOCAL SECRET"}`
 after the user types that exact acknowledgement.
-The desktop wallet detail screen allowlists only `wallets.reveal_descriptor`
+The public Bitcoin output descriptor described above uses a separate
+configuration action. For other stored material, the desktop wallet
+detail screen allowlists only `wallets.reveal_descriptor`
 from this owner-reveal surface. It uses the passphrase round-trip for encrypted
 books or the plaintext acknowledgement for unencrypted books, then copies the
 stored descriptor material as one clipboard payload. When the wallet stores

@@ -47,6 +47,43 @@ pub(crate) fn check_pair(receive: &str, change: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Serialize only typed public Bitcoin keys. A combined export must expand
+/// back to the wallet's actual branches, including origins and key order.
+pub(crate) fn output_descriptor(config: &Value) -> Result<String> {
+    if config.get("sp_descriptor").is_some_and(|v| !v.is_null())
+        || config.get("blinding_key").is_some_and(|v| !v.is_null())
+        || !config["descriptor"].is_string()
+    {
+        return Err(bad());
+    }
+    let plan = crate::descriptors::load(config)?.ok_or_else(bad)?;
+    if plan.chain != "bitcoin" {
+        return Err(bad());
+    }
+    let [receive, change] = plan.branches.as_slice() else {
+        return match plan.branches.as_slice() {
+            [only] => Ok(parse(&only.selected_descriptor())?.to_string()),
+            _ => Err(bad()),
+        };
+    };
+    let r = parse(&receive.selected_descriptor())?;
+    let c = parse(&change.selected_descriptor())?;
+    let combined = if receive.selector.is_some() {
+        parse(receive.descriptor_text())?
+    } else {
+        parse(&format!("{r:#}").replace("/0/*", "/<0;1>/*"))?
+    };
+    if combined
+        .clone()
+        .into_single_descriptors()
+        .map_err(|_| bad())?
+        != [r, c]
+    {
+        return Err(bad());
+    }
+    Ok(combined.to_string())
+}
 /// Core emits one row per branch, often interleaved by script type. Match
 /// the entire canonical policy, including all key origins and leaf paths.
 pub(crate) fn core(rows: &[Value]) -> Result<Vec<Value>> {
@@ -404,6 +441,35 @@ mod tests {
     use crate::{descriptors, material};
     const SINGLE:&str="wpkh([3442193e/84'/1'/0']tpubDDNRbZGvdA33cgpY5uy2mmphT7sK4uciRjcQScSd64S5KRyZDxHcPuzs24or84Hywugb2JbEEt2jWH8fduiN9cmZzkSj8sSSx6txXkhXyZs/<0;1>/*)#hvc6s07u";
     const MULTI:&str="wsh(sortedmulti(2,[3442193e/48'/1'/0'/2']tpubDEC8p4skY4i7mNjxt9yF3u7my5T6KtGLcvEDcH5rKA6XVtJN4JV3SsHWoePTqsHNh47WBkQ79r77KsUYc2PAmaqqasBJMvidbxiupZpJexg/<0;1>/*,[f915f65b/48'/1'/0'/2']tpubDEQbasQqQjW5rdgdTeyX1fQSvHXKkT6rHATySU2Nu4txRzduM5ggAPjQ9i96Wu17p7QwS9ogHCBAELynpvJ577WHGfK1fPCRcdMRUbAMpnC/<0;1>/*,[0c327bcc/48'/1'/0'/2']tpubDFiDVXxqdYZYmtCKEqkMxAszYFF8JUKM6jBNnoAiguM9TxaSPKzzkL9SjFJ8WtqCqcs8r7dRPhJKWQV4oGjxHJ13twSFuxL5LprgEFSQB6f/<0;1>/*))#yppjxqpc";
+    #[test]
+    fn public_output_is_checksummed_and_preserves_only_the_actual_branches() {
+        for descriptor in [SINGLE, MULTI] {
+            let d = parse(descriptor).ok().unwrap();
+            let branches = d.clone().into_single_descriptors().unwrap();
+            let r = branches[0].to_string();
+            let c = branches[1].to_string();
+            for cfg in [
+                json!({"descriptor":descriptor}),
+                json!({"descriptor":r,"change_descriptor":c}),
+            ] {
+                assert_eq!(output_descriptor(&cfg).ok(), Some(d.to_string()));
+            }
+            assert_eq!(
+                output_descriptor(&json!({"descriptor":r,"synthesize_change":false})).ok(),
+                Some(r.clone())
+            );
+            for cfg in [
+                json!({"descriptor":r,"change_descriptor":r}),
+                json!({"descriptor":r,"chain":"liquid"}),
+                json!({"descriptor":r,"sp_descriptor":"sensitive"}),
+                json!({"descriptor":r,"blinding_key":"sensitive"}),
+                json!({"descriptor":"wpkh(invalid)"}),
+            ] {
+                assert!(output_descriptor(&cfg).is_err());
+            }
+        }
+    }
+
     fn addresses(input: &str) -> Vec<String> {
         let mut cfg = material::normalize(input, &Value::Null)
             .ok()

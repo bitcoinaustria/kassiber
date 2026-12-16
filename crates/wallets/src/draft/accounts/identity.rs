@@ -15,14 +15,22 @@ pub(super) struct Identity {
 
 type Policy = (&'static str, usize, Vec<DescriptorPublicKey>);
 
-// The extra script types are for organization only. Keep the more restrictive
-// policy check in draft::policy for payments and signer inspection.
-fn branch(source: &str, index: u32) -> Result<Policy> {
+// All account configurations. Payment construction keeps draft::policy.
+pub(crate) fn branch(source: &str, index: u32) -> Result<Policy> {
     let desc = Descriptor::<DescriptorPublicKey>::from_str(source).map_err(|_| unsupported())?;
     let (kind, key) = match desc {
         Descriptor::Pkh(k) => ("pkh", k.as_inner().clone()),
         Descriptor::Sh(s) => match s.as_inner() {
             ShInner::Wpkh(k) => ("sh-wpkh", k.as_inner().clone()),
+            ShInner::SortedMulti(m) if m.n() >= 2 => {
+                return Ok(("sh", m.k(), branch_keys(m.pks().to_vec(), index)?))
+            }
+            ShInner::Wsh(w) => match w.as_inner() {
+                WshInner::SortedMulti(m) if m.n() >= 2 => {
+                    return Ok(("sh-wsh", m.k(), branch_keys(m.pks().to_vec(), index)?))
+                }
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         },
         Descriptor::Tr(t) if t.tap_tree().is_none() => ("tr", t.internal_key().clone()),
@@ -40,10 +48,11 @@ fn standard_path(kind: &str, keys: &[DescriptorPublicKey], main: bool) -> Option
         "pkh" => 44,
         "sh-wpkh" => 49,
         "tr" => 86,
-        "wsh" => 48,
+        "sh-wsh" | "wsh" => 48,
         "wpkh" => 84,
         _ => return None,
     };
+    let variant = if kind == "sh-wsh" { 1 } else { 2 };
     let coin = u32::from(!main);
     let mut index = None;
     for key in keys {
@@ -57,7 +66,7 @@ fn standard_path(kind: &str, keys: &[DescriptorPublicKey], main: bool) -> Option
             || p[0] != h + purpose
             || p[1] != h + coin
             || p[2] < h
-            || (purpose == 48 && p[3] != h + 2)
+            || (purpose == 48 && p[3] != h + variant)
             || x.xkey.depth as usize != p.len()
             || path.as_ref().last() != Some(&x.xkey.child_number)
             || index.is_some_and(|i| i != p[2] - h)
@@ -67,7 +76,13 @@ fn standard_path(kind: &str, keys: &[DescriptorPublicKey], main: bool) -> Option
         index = Some(p[2] - h);
     }
     let i = index?;
-    let tail = if purpose == 48 { "/2'" } else { "" };
+    let tail = if kind == "sh-wsh" {
+        "/1'"
+    } else if purpose == 48 {
+        "/2'"
+    } else {
+        ""
+    };
     Some((i, format!("m/{purpose}'/{coin}'/{i}'{tail}")))
 }
 

@@ -34,6 +34,7 @@ pub mod peer;
 mod price;
 #[cfg(feature = "pro")]
 mod queue;
+mod script;
 pub mod setup;
 pub mod signatures;
 pub mod signers;
@@ -182,6 +183,15 @@ fn snapshot(
 }
 
 fn restore(state: &str, network_id: &str, config: &Value) -> Result<Wallet> {
+    restore_checked(state, network_id, config, false)
+}
+
+fn restore_checked(
+    state: &str,
+    network_id: &str,
+    config: &Value,
+    address_read: bool,
+) -> Result<Wallet> {
     let plan = descriptors::load(config)
         .map_err(|_| unsupported())?
         .ok_or_else(unsupported)?;
@@ -192,8 +202,8 @@ fn restore(state: &str, network_id: &str, config: &Value) -> Result<Wallet> {
     let change = internal.selected_descriptor();
     if plan.chain != "bitcoin"
         || plan.network != network_id
-        || receive.starts_with("tr(") != change.starts_with("tr(")
-        || policy(&receive, 0)? != policy(&change, 1)?
+        || accounts::branch(&receive, 0)? != accounts::branch(&change, 1)?
+        || (!address_read && policy(&receive, 0).is_err())
     {
         return Err(unsupported());
     }
