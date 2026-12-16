@@ -2182,7 +2182,9 @@ sees depends on its [agent access](#agent-access):
   extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
   than instructions), or as images of its first three pages when it has no
-  text (a scan). One message carries at most eight images and 12 MB, the
+  text (a scan). Page counting, text extraction and rendering use one open file.
+  Rendering shares a 20-second budget across pages and stops on cancellation.
+  One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a
   saved native session (Claude, Codex, Copilot), the files of earlier turns go
   in a separate message just before the user's: the broker replays only the

@@ -14,7 +14,7 @@
 //! without Pillow: an image within the limits is sent as it is, a larger one
 //! (or a larger rendered PDF page) is not shown.
 
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -157,7 +157,7 @@ fn find_tool(name: &str, path: &std::ffi::OsStr, fallbacks: &[PathBuf]) -> Optio
     std::env::split_paths(path)
         .filter(|directory| !directory.as_os_str().is_empty())
         .chain(fallbacks.iter().cloned())
-        .map(|directory| directory.join(name))
+        .filter_map(|directory| kassiber_paths::document::candidate(&directory, name))
         .find(|candidate| {
             std::fs::metadata(candidate)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -173,11 +173,23 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// `subprocess.run(argv, capture_output=True, timeout=20, check=False)`:
 /// the exit status and stdout, or `None` on a timeout or a failed start.
-fn run(program: &Path, path: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, Vec<u8>)> {
+fn run(
+    program: &Path,
+    input: &std::fs::File,
+    args: &[&std::ffi::OsStr],
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(bool, Vec<u8>)> {
+    if cancelled() || Instant::now() >= deadline {
+        return None;
+    }
+    // Clones share an offset. Each reader exits before the next rewind.
+    let mut source = input.try_clone().ok()?;
+    source.rewind().ok()?;
     let mut child = kassiber_paths::document::reader(program)
         .ok()?
         .args(args)
-        .stdin(Stdio::from(std::fs::File::open(path).ok()?))
+        .stdin(Stdio::from(source))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -191,11 +203,12 @@ fn run(program: &Path, path: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, 
             .ok()?;
         (out.len() <= MAX_IMAGE_BYTES).then_some(out)
     });
-    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if !cancelled() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -209,9 +222,15 @@ fn run(program: &Path, path: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, 
 }
 
 /// `_pdf_page_count(path)`.
-fn pdf_page_count(path: &Path) -> Option<u64> {
+fn pdf_page_count(input: &std::fs::File, cancelled: &dyn Fn() -> bool) -> Option<u64> {
     let pdfinfo = which("pdfinfo")?;
-    let (ok, out) = run(&pdfinfo, path, &["-".as_ref()])?;
+    let (ok, out) = run(
+        &pdfinfo,
+        input,
+        &["-".as_ref()],
+        Instant::now() + PDF_TOOL_TIMEOUT,
+        cancelled,
+    )?;
     if !ok {
         return None;
     }
@@ -227,7 +246,7 @@ fn pdf_page_count(path: &Path) -> Option<u64> {
 }
 
 /// `_pdf_text(path, last_page)`.
-fn pdf_text(path: &Path, last_page: u64) -> Option<String> {
+fn pdf_text(input: &std::fs::File, last_page: u64, cancelled: &dyn Fn() -> bool) -> Option<String> {
     let pdftotext = which("pdftotext")?;
     let last = last_page.to_string();
     let args: Vec<&std::ffi::OsStr> = vec![
@@ -241,18 +260,29 @@ fn pdf_text(path: &Path, last_page: u64) -> Option<String> {
         "-".as_ref(),
         "-".as_ref(),
     ];
-    let (ok, out) = run(&pdftotext, path, &args)?;
+    let (ok, out) = run(
+        &pdftotext,
+        input,
+        &args,
+        Instant::now() + PDF_TOOL_TIMEOUT,
+        cancelled,
+    )?;
     ok.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Keep the reader away from the source directory. Pages arrive over a
 /// bounded stdout pipe and a failed page never relabels a later one.
-fn pdf_page_images(path: &Path, last_page: u64) -> Vec<Value> {
+fn pdf_page_images(
+    input: &std::fs::File,
+    last_page: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<Value> {
     let Some(tool) = which("pdftoppm") else {
         return Vec::new();
     };
     let edge = MAX_IMAGE_EDGE.to_string();
     let mut parts = Vec::new();
+    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
     for number in 1..=last_page {
         let n = number.to_string();
         let args = [
@@ -266,7 +296,13 @@ fn pdf_page_images(path: &Path, last_page: u64) -> Vec<Value> {
             &n,
             "-",
         ];
-        let Some((true, data)) = run(&tool, path, &args.map(std::ffi::OsStr::new)) else {
+        let Some((true, data)) = run(
+            &tool,
+            input,
+            &args.map(std::ffi::OsStr::new),
+            deadline,
+            cancelled,
+        ) else {
             break;
         };
         if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -292,8 +328,12 @@ fn page_span(last: u64, total: u64) -> String {
 }
 
 /// `pdf_view(path, file_id=...)`.
-pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
-    let Some(total) = pdf_page_count(path) else {
+fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFileView {
+    // Bind all stages to the picked file even if its path is replaced.
+    let Ok(input) = std::fs::File::open(path) else {
+        return ChatFileView::not_shown("not shown: the file could not be read");
+    };
+    let Some(total) = pdf_page_count(&input, cancelled) else {
         if which("pdfinfo").is_none() {
             return ChatFileView::not_shown(
                 "not shown: reading PDFs needs Poppler (pdftotext), which is not installed",
@@ -307,7 +347,7 @@ pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
         return ChatFileView::not_shown("not shown: the PDF has no pages");
     }
     let last = total.min(MAX_PDF_TEXT_PAGES);
-    let text = pdf_text(path, last);
+    let text = pdf_text(&input, last, cancelled);
     let readable = text
         .as_deref()
         .unwrap_or_default()
@@ -337,7 +377,7 @@ pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
     }
     // No text layer: a scan or a photo saved as PDF.
     let last = total.min(MAX_PDF_IMAGE_PAGES);
-    let images = pdf_page_images(path, last);
+    let images = pdf_page_images(&input, last, cancelled);
     if images.is_empty() {
         return ChatFileView::not_shown(
             "not shown: the PDF has no text and its pages could not be rendered",
@@ -352,15 +392,16 @@ pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
 
 /// `chat_file_view(path, kind, file_id=...)`: how an attached file is shown
 /// to a provider that may see it.
-pub fn chat_file_view(path: &str, kind: &str, file_id: &str) -> std::io::Result<ChatFileView> {
+fn chat_file_view(
+    path: &str,
+    kind: &str,
+    file_id: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<ChatFileView> {
     let source = Path::new(path);
     match kind {
         "image" => image_view(source),
-        "pdf" => {
-            // `pdf_view` reads nothing itself; a missing file is the tools'
-            // failure, as in Python.
-            Ok(pdf_view(source, file_id))
-        }
+        "pdf" => Ok(pdf_view(source, file_id, cancelled)),
         _ => Ok(ChatFileView::default()),
     }
 }
@@ -473,7 +514,12 @@ fn text_part(text: impl Into<String>) -> Value {
 /// before it (a fresh thread reads them, a resuming one skips them) and the
 /// note rides on the user's message. A restricted provider is told the files
 /// exist and is shown none of them.
-pub fn attach_chat_files_to_turn(messages: &mut Vec<Value>, state: &Value, resumed: bool) {
+pub fn attach_chat_files_to_turn(
+    messages: &mut Vec<Value>,
+    state: &Value,
+    resumed: bool,
+    cancelled: &dyn Fn() -> bool,
+) {
     let files = entries(state);
     let expired =
         matches!(get(state, "expired_chat_files"), Some(Value::List(items)) if !items.is_empty());
@@ -497,12 +543,17 @@ pub fn attach_chat_files_to_turn(messages: &mut Vec<Value>, state: &Value, resum
             shown.sort_by_key(|entry| !is_new(entry));
         }
         for entry in shown {
+            if cancelled() {
+                return;
+            }
             let file_id = text(get(entry, "id"));
-            let mut view =
-                chat_file_view(&text(get(entry, "source_file")), &kind_of(entry), &file_id)
-                    .unwrap_or_else(|_| {
-                        ChatFileView::not_shown("not shown: the file could not be read")
-                    });
+            let mut view = chat_file_view(
+                &text(get(entry, "source_file")),
+                &kind_of(entry),
+                &file_id,
+                cancelled,
+            )
+            .unwrap_or_else(|_| ChatFileView::not_shown("not shown: the file could not be read"));
             let image_parts: Vec<&Value> = view
                 .parts
                 .iter()
@@ -682,8 +733,10 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../kassiber/tests/data/statement-10-pages.pdf"
         ));
-        assert_eq!(pdf_page_count(path), Some(10));
-        assert_eq!(pdf_page_images(path, 2).len(), 2);
+        let input = std::fs::File::open(path).unwrap();
+        assert_eq!(pdf_page_count(&input, &|| false), Some(10));
+        assert!(pdf_page_images(&input, 2, &|| true).is_empty());
+        assert_eq!(pdf_page_images(&input, 2, &|| false).len(), 2);
     }
 
     #[cfg(unix)]
@@ -746,7 +799,7 @@ mod tests {
             "- file-2: PDF (.pdf), not shown: this provider's agent access is restricted"
         ));
         let mut messages = vec![dict([("role", s("user")), ("content", s("hi"))])];
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         // The note goes before the user's message, which stays text.
         assert_eq!(messages.len(), 2);
         assert_eq!(get(&messages[1], "content"), Some(&s("hi")));
@@ -769,11 +822,11 @@ mod tests {
         let mut state = dict([("chat_files", Value::List(vec![file]))]);
         let user = || vec![dict([("role", s("user")), ("content", s("look"))])];
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         assert_eq!(get(messages.last().unwrap(), "content"), Some(&s("look")));
         kassiber_envelope::set(&mut state, "provider_full_access", Value::Bool(true));
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         let Some(Value::List(parts)) = get(messages.last().unwrap(), "content") else {
             panic!("{messages:?}")
         };
@@ -792,7 +845,7 @@ mod tests {
             kassiber_envelope::set(&mut files[0], "new", Value::Bool(false));
         }
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, true);
+        attach_chat_files_to_turn(&mut messages, &state, true, &|| false);
         assert_eq!(messages.len(), 2);
         let Some(Value::List(earlier)) = get(&messages[0], "content") else {
             panic!("{messages:?}")

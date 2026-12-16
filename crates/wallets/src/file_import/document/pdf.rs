@@ -34,7 +34,9 @@ fn find(tool: &str) -> Result<PathBuf, AppError> {
         .filter(|directory| !directory.as_os_str().is_empty())
         .chain(kassiber_paths::tool_fallback_dirs());
     for directory in directories {
-        let candidate = directory.join(tool);
+        let Some(candidate) = kassiber_paths::document::candidate(&directory, tool) else {
+            continue;
+        };
         if candidate.is_file() {
             #[cfg(unix)]
             {
@@ -59,7 +61,11 @@ fn find(tool: &str) -> Result<PathBuf, AppError> {
             if [".bat", ".cmd"].contains(&suffix.to_ascii_lowercase().as_str()) {
                 continue;
             }
-            let candidate = directory.join(format!("{tool}{suffix}"));
+            let Some(candidate) =
+                kassiber_paths::document::candidate(&directory, &format!("{tool}{suffix}"))
+            else {
+                continue;
+            };
             if candidate.is_file() {
                 return Ok(candidate);
             }

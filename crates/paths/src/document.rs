@@ -7,6 +7,14 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Resolve a PATH entry before the reader changes its working directory.
+pub fn candidate(directory: &Path, name: &str) -> Option<std::path::PathBuf> {
+    if directory.as_os_str().is_empty() {
+        return None;
+    }
+    std::path::absolute(directory.join(name)).ok()
+}
+
 pub fn reader(program: &Path) -> io::Result<Command> {
     if !program.is_absolute()
         || !matches!(
@@ -97,6 +105,15 @@ fn isolated(_: &Path) -> io::Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relative_reader_directories_use_the_callers_working_directory() {
+        assert_eq!(
+            candidate(Path::new("tools"), "pdfinfo").unwrap(),
+            std::env::current_dir().unwrap().join("tools/pdfinfo")
+        );
+        assert_eq!(candidate(Path::new(""), "pdfinfo"), None);
+    }
+
     #[test]
     fn only_known_document_readers() {
         for name in ["pdftotext", "/usr/bin/something", "/bin/sh"] {
