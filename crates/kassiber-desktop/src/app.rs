@@ -2510,7 +2510,10 @@ pub(crate) mod tests {
     fn a_book_switch_starts_a_new_session() {
         let mut app = quiet_app();
         in_app(&mut app);
-        app.shell.journals_failed = Some("journal run failed".into());
+        app.shell.journals_failed = Some((
+            "journal run failed".into(),
+            crate::shell::maint::JournalRetry::Automatic,
+        ));
         crate::txdetail::open(&mut app, "tx-a", "details");
         app.pump();
         assert!(app.detail.open.is_some());

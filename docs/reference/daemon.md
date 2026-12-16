@@ -1461,7 +1461,8 @@ sets `automatic: true`, which requires pairing off. The worker checks that
 journals are enabled, unpaused and free of competing jobs at admission and
 again inside the write transaction. In automatic mode, any writes from
 input repair or cached pricing roll back the transaction with
-`journal_input_changes_required`. Explicit rebuilds remain available.
+`journal_input_changes_required`. Retry from a failure notification preserves
+the original automatic mode and pairing choice. Explicit rebuilds remain available.
 The Review screen passes `auto_pair: false` after the owner's own decisions, so a recalculation never pairs
 what the owner did not choose. A run without automatic pairing, and a run
 whose automatic pairing paired something, recount the open transfer

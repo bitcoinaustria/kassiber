@@ -43,6 +43,19 @@ fn allowed(status: &Value, scope: &Value) -> bool {
 }
 
 impl App {
+    pub(crate) fn retry_journals(&mut self) {
+        use crate::shell::maint::JournalRetry;
+        match self.shell.journals_failed.as_ref().map(|(_, retry)| *retry) {
+            Some(JournalRetry::Automatic) => {
+                if self.journal_slot_free() && self.start_journal_processing(false, true) {
+                    self.journals.running = true;
+                }
+            }
+            Some(JournalRetry::Manual { auto_pair }) => self.process_journals_with(auto_pair),
+            None => {}
+        }
+    }
+
     pub(crate) fn automatic_journals(&self) -> bool {
         self.journals.owns_request
     }
@@ -252,6 +265,28 @@ mod tests {
         respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
         assert!(!a.toasts.is_empty());
         assert!(a.journals_updating());
+    }
+
+    #[test]
+    fn notification_retry_keeps_the_failed_requests_authority() {
+        for (automatic, pair) in [(true, false), (false, false), (false, true)] {
+            let mut a = book();
+            assert!(a.start_journal_processing(pair, automatic));
+            let original = a.sent.last().unwrap().clone();
+            let id = pending(&mut a, "ui.journals.process");
+            answer_error(&mut a, &id, json!({"code":"busy","message":"Busy"}));
+            a.pump();
+            a.release_cycle();
+            // The previous run’s progress no longer describes the notification.
+            a.shell.run.journals_auto_pair = !pair;
+            a.retry_journals();
+            assert!(a.busy.processing);
+            assert_eq!(a.sent.last(), Some(&original));
+            assert_eq!(a.automatic_journals(), automatic);
+            respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
+            assert!(a.shell.journals_failed.is_none());
+            assert_eq!(a.journals_updating(), automatic);
+        }
     }
 
     #[test]
