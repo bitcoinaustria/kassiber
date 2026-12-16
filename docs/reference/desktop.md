@@ -1634,7 +1634,10 @@ background network sync. No wallet, price or exchange requests are made by
 this step. Disabled or paused journals and pending journal jobs take
 precedence.
 
-Reports wait for the calculation and its follow-up refresh. A successful
+Reports retry interrupted checks and wait for the calculation and its
+follow-up refresh. If mandatory repairs or cached pricing would change
+the inputs, the automatic run rolls back. Recalculate manually to apply
+the changes. A successful
 automatic run without warnings finishes quietly. A failed run keeps the
 manual retry available and does not automatically repeat for the same
 input version and transaction count during that book session. Existing

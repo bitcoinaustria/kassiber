@@ -10,6 +10,8 @@ pub(super) struct Automatic {
     check: Option<Check>,
     // Keep reports waiting through the post-commit refresh, including queued passes.
     running: bool,
+    // A manual request can start during the previous automatic refresh.
+    pub(super) owns_request: bool,
     attempted: Option<Inputs>,
 }
 
@@ -42,7 +44,7 @@ fn allowed(status: &Value, scope: &Value) -> bool {
 
 impl App {
     pub(crate) fn automatic_journals(&self) -> bool {
-        self.journals.running
+        self.journals.owns_request
     }
 
     pub(crate) fn journals_updating(&self) -> bool {
@@ -67,7 +69,10 @@ impl App {
             return;
         }
         self.journals.running = false;
-        self.journals.check = None;
+        self.journals.owns_request = false;
+        if self.journals.check.take().is_some() {
+            self.reports.report.defer_journal_entry();
+        }
         if self
             .badges
             .as_ref()
@@ -106,11 +111,15 @@ impl App {
         let Some(check) = self.journals.check.take() else {
             return;
         };
-        if !check.ticket.answers(self)
-            || r.error.is_some()
-            || !self.journal_slot_free()
-            || check.scope != self.expected_scope()
-        {
+        if !check.ticket.answers(self) {
+            self.journals.check = Some(check);
+            return;
+        }
+        if !self.journal_slot_free() || check.scope != self.expected_scope() {
+            self.reports.report.defer_journal_entry();
+            return;
+        }
+        if r.error.is_some() {
             return;
         }
         let data = &r.data;
@@ -228,6 +237,21 @@ mod tests {
         assert_eq!(a.cycle.phase, Phase::StartRev);
         a.release_cycle();
         assert!(!a.journals_updating());
+    }
+
+    #[test]
+    fn a_manual_request_during_follow_up_keeps_its_success_notice() {
+        let mut a = book();
+        a.check_report_journals();
+        respond(&mut a, "ui.workspace.health", health(4));
+        respond(&mut a, "ui.freshness.status", policy());
+        respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
+        assert!(a.journals_updating() && a.toasts.is_empty());
+        a.process_journals();
+        assert!(!a.automatic_journals());
+        respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
+        assert!(!a.toasts.is_empty());
+        assert!(a.journals_updating());
     }
 
     #[test]

@@ -2053,6 +2053,7 @@ impl App {
             .is_some()
         {
             self.busy.processing = true;
+            self.journals.owns_request = automatic;
             crate::shell::maint::start_journals(self, auto_pair);
             return true;
         }

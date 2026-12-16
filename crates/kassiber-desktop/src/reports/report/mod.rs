@@ -284,6 +284,10 @@ impl Ui {
         self.journal_entry_started = false;
     }
 
+    pub(crate) fn defer_journal_entry(&mut self) {
+        self.journal_entry_started = false;
+    }
+
     /// The running export belongs to this visit of the page (its outcome may show).
     fn same_visit(&self) -> bool {
         self.visit == self.export_visit
@@ -500,14 +504,19 @@ fn waiting_for_journals(app: &App) -> bool {
 }
 
 pub fn prime(app: &mut App) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    step(app);
-    while waiting_for_journals(app) && std::time::Instant::now() < deadline {
+    // Share the two former 20-second waits. The final maintenance reply can
+    // itself start the first report reads, so always step before checking idle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    loop {
+        step(app);
+        if (!waiting_for_journals(app) && app.pending.is_empty())
+            || std::time::Instant::now() >= deadline
+        {
+            return;
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
         app.pump();
-        step(app);
     }
-    super::pump_until(app, |a| a.pending.is_empty());
 }
 
 /// The shell re-reads the overview after every sync, journal run and book switch; the web
@@ -1593,6 +1602,22 @@ mod transient_tests {
         step(app);
         drop_answers(app);
         let kind = "ui.workspace.health";
+        let interrupted = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        app.busy.syncing = true;
+        answer(app, &interrupted, kind, Value::Null);
+        app.pump();
+        step(app);
+        assert!(waiting_for_journals(app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.syncing = false;
+        step(app);
+        drop_answers(app);
         let id = app
             .pending
             .iter()
@@ -1609,6 +1634,46 @@ mod transient_tests {
         app.pump();
         step(app);
         assert!(!waiting_for_journals(app));
+    }
+
+    #[test]
+    fn priming_drives_report_reads_after_the_last_health_reply() {
+        use crate::app::tests::{answer, drop_answers, inject};
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports?year=2025".into());
+        let kind = "ui.profiles.snapshot";
+        let id = inject(&mut app, kind, "app.profiles");
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"activeProfileId":"p","activeWorkspaceId":"w"}),
+        );
+        app.pump();
+        step(&mut app);
+        drop_answers(&mut app);
+        let kind = "ui.workspace.health";
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"workspace":{"id":"w"},"profile":{"id":"p"},"journals":{"needs_processing":false}}),
+        );
+        prime(&mut app);
+        assert_eq!(app.reports.report.year, Some(2025));
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, _)| k == "ui.reports.capital_gains")
+        );
+        assert!(app.pending.is_empty());
     }
 
     /// Another book opens (outside a session start) while the old book's year is being read,
