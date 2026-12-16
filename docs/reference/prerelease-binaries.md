@@ -188,8 +188,11 @@ assets.
 The desktop legs build the Rune app (`crates/kassiber-desktop`) with
 `scripts/build-desktop-release.sh`: `cargo build --release --locked
 --no-default-features`, so the shipped app refuses Rune's agent tooling, with
-remapped build paths, no debug info and, outside macOS, no symbols. They
-package it around the sidecar the CLI leg built and smoked:
+remapped build paths, no debug info and, outside macOS, no symbols. Linux
+builds it, like the CLI, in the pinned container
+(`scripts/release-container.sh`), so `scripts/reproduce.sh` can rebuild both
+binaries byte for byte ([reproducibility](rust-packaging.md#reproducibility)).
+They package it around the sidecar the CLI leg built and smoked:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`
   writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`; the DMG is a plain
