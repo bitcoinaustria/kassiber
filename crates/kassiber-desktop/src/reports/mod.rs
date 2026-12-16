@@ -13,6 +13,7 @@ pub mod books;
 pub mod diag;
 pub mod ledger;
 pub mod report;
+pub(crate) mod viewer;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -25,6 +26,9 @@ pub use crate::app::Scene;
 #[derive(Default)]
 pub struct Ui {
     pub report: report::Ui,
+    pub(crate) print: Option<report::print::Preview>,
+    pub(crate) form_scroll: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    pub(crate) return_to_export: Option<&'static str>,
     pub ledger: ledger::Ui,
     pub diag: diag::Ui,
     pub books: books::Ui,
@@ -37,6 +41,9 @@ pub fn owns(path: &str) -> bool {
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if let Some(view) = report::print::view(app, cx, tk, layer) {
+        return view;
+    }
     let path = app.route.path();
     if report::owns(path) {
         report::view(app, cx, tk, layer)
@@ -54,6 +61,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = report::poll(app, tx);
     changed |= ledger::poll(app, tx);
+    changed |= report::print::poll(app, tx);
     changed |= diag::poll(app, tx);
     changed |= books::poll(app, tx);
     changed
@@ -62,6 +70,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 /// Leaving one of this area's pages (`crate::shell::on_leave`): the state its route component
 /// keeps in `useState` starts over.
 pub fn on_leave(app: &mut App, from: &str) {
+    app.reports.print = None;
+    app.reports.form_scroll.set(None);
+    app.reports.return_to_export = None;
     if ledger::owns(from) {
         ledger::leave(app, from);
     } else if report::owns(from) {
@@ -77,7 +88,11 @@ pub fn on_leave(app: &mut App, from: &str) {
 /// Every daemon reply; act only on this area's own request tags (`"reports.…"`).
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if let Some(rest) = tag.strip_prefix("reports.") {
+        if matches!(tag, "reports.report.export" | "reports.ledger.exit.export") {
+            report::print::exported(app, tag, r);
+        }
         match rest.split('.').next() {
+            Some("print") => report::print::reply(app, r),
             Some("report") => report::on_reply(app, tag, r),
             Some("ledger") => ledger::on_reply(app, tag, r),
             Some("diag") => diag::on_reply(app, tag, r),
@@ -92,6 +107,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if app.reports.print.is_some() {
+        return report::print::on_key(app, ev);
+    }
     let path = app.route.path().to_owned();
     if report::owns(&path) {
         report::on_key(app, ev, tx)

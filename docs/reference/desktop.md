@@ -999,13 +999,137 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-The Files panel writes the
-tax report as PDF, XLSX, or CSV (the year's E 1kv for an Austrian book, the
-complete history for a generic one), the bookkeeping handoff, the summary PDF,
-and the audit package; the ledger's own exports stay on Transactions. The
-summary's wallet scope and cover page and the audit package's scope and
-contents fold under their rows. The outcome of the last export stays at the
-top of the panel.
+**Exports** lists six destinations. Select a row to
+review the options for that report. Opening a row or choosing a format does
+not write a file. Tax, wealth and summary offer **PDF preview** and a direct
+save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
+without rendering a PDF. The tax report covers the year's E 1kv for an
+Austrian book or the complete history for a generic one. The bookkeeping
+handoff exports as XLSX. The ledger's own exports stay on Transactions.
+
+The summary dialog lets you choose wallets and current balances. Below
+the divider, **Source of funds** opens the payment selector and the audit
+package opens its own scope and contents dialog. Both have separate
+disclosure controls.
+
+The wealth statement defaults to December 31 of the selected year or
+today's UTC date, whichever comes
+first. An explicit calendar selection takes precedence.
+The PDF confirmation appears below the report row. Reopen the row for
+options or another format. After a direct save or a return from a
+saved preview, the report and exit-tax PDF buttons show the result for
+three seconds before accepting another save. The confirmation calls out
+missing rates in saved wealth and exit-tax PDFs.
+Other export results appear at the top of the panel.
+
+**PDF preview** uses one viewer for the summary, wealth, tax and exit-tax reports. The toolbar keeps the report title, any warnings,
+active disclosures and the main action in view. The sliders open options
+for the current report. The book's tax country determines the PDF language.
+The preview opens at 100% when the page fits horizontally
+and at **Fit width** in narrower windows. Use **Fit page** to see a whole
+sheet, the zoom percentage to return to 100%, and the
+arrows or Page Up and Page Down to turn pages. At page width, reports
+of up to five pages scroll continuously within the 4 MiB drawing limit. Use
+the arrows for longer reports. At an explicit zoom above 180%, the desktop
+renders an additional, sharper image of the current page from the same
+in-memory drawing. When you open a PDF from an export dialog, Escape
+returns to that dialog before saving. After saving, it returns to the
+page with the confirmation.
+
+Names and IDs are off by default. In the preview, open **PDF options**
+with the sliders and check **Names and IDs for this PDF only**.
+Turning on the switch in Reports or
+Exit tax also enables them for subsequent exports from that form until
+you turn the switch off or leave the page. Changing the tax year within
+Reports keeps the setting.
+The Reports setting covers tax, accounting, wealth and summary exports.
+While it is on, the Exports header shows **With names and IDs**. Click
+this control to revoke access for subsequent exports.
+The audit package, source of funds and exit tax have separate controls.
+An active permission and its scope appear in the preview toolbar.
+Click the eye with the × or uncheck **Names and IDs** to withdraw
+permission on the form as well, even if you close without saving.
+The form shows a note until you change the setting or leave the page.
+The **PDF options** menu also controls the tables for this PDF. Escape closes the menu first.
+The wealth report can group holdings **By wallet** when names are visible
+and **By custody** when they are hidden. The report covers selected wallets with
+zero balances, including when the holdings table is turned off.
+The summary shows each position with its custody type in place of the name.
+The summary's **Current balances** option adds a table under **Holdings**,
+which can appear on a later page. A disclosure change removes the
+old pages immediately. An A4 placeholder and the zoom controls appear
+on first opening. The save action stays unavailable while the report loads.
+The header calls out a PDF language that differs from the interface.
+Page and zoom controls float over the scrollable paper. Fit page keeps
+the full sheet above the controls.
+During updates, the placeholder follows the previous
+paper dimensions without using any of the report content. Masking hides the preview.
+The toolbar flags an open period, incomplete source coverage or missing rates.
+A draft has its own save action and watermark.
+Saving checks the selection again and generates a new PDF, so timestamps
+and live data may change. The viewer accepts no files or attachments.
+
+**Save in book** writes the PDF under `exports/reports`. Direct PDF exports
+use the same destination. The timestamp in a generated filename is UTC.
+For period, wealth and exit-tax reports, `minimal` identifies the version
+without names and IDs. Only **Save a copy…** opens the native Save As
+dialog for a PDF. Each copy comes from the same book file, even when a copy
+is selected. Canceling keeps the existing files and selection. After saving,
+open **Saved** in the toolbar for the file name, disclosure status,
+file actions and **New version** or **Edit selection**. When a PDF
+contains names and IDs, the confirmation distinguishes a one-time grant
+from permission that stays active on the form. **Done** and the file menu
+wait 600 ms after success so a second click on the old save button cannot
+close the preview or open the menu. The confirmation
+counts copies by destination, so switching files or replacing a copy at
+the same path does not increase the count. After the first copy, the
+menu button shows the current selection. Choose the book file or a copy
+in the menu, then open or reveal it. Escape closes the menu.
+On the form, a dialog shows the paths without moving the page. Use
+the arrow keys and Enter to select a file or Escape to return to the
+selector without changing the selection. When a pointer click opens or
+closes a file or version dialog, the desktop ignores a repeat click at
+that spot for 600 ms. A double-click keeps the dialog open when selecting
+the field and cannot activate a link underneath when selecting a file.
+A leading `~` denotes the home folder.
+The **Open** button names the selected file's role, such as **Open copy 1**.
+It hands that file to the system's default application.
+**Done** and the back arrow return to the form. Reports and Exit tax
+bring the saved file and its actions into view, including when you leave a new
+version unsaved. If you saved nothing, they restore the previous scroll position.
+The form shows the same selection and disclosure status for the last PDF,
+including any copies made from the form itself. The saved file's details
+record whether the summary includes current balances or how the wealth
+statement shows values and holdings. For these reports the row above the
+receipt labels the settings for the next export.
+Use **Collapse file details** to hide file actions while keeping the report
+name, selected filename, disclosure status and warnings visible. **Show file
+details** restores those actions. The list of copies lives in memory with
+the confirmation.
+Leaving Reports or Exit tax or replacing the result clears the list and keeps the files.
+For Reports and Exit tax, **New version** lets you prepare a new
+version while keeping the page, zoom and table options. The saved PDF
+stays in the book. If you showed names and IDs for one PDF only, the new
+version immediately hides them again and the toolbar reports that the
+permission ended. A second click within 600 ms
+cannot turn them back on or change the tables. Hiding names and IDs
+is always available while editing. Editing an option requests a fresh preview.
+The history icon opens the list of earlier PDFs saved during this preview,
+most recent first. Each entry shows the book filename and whether the file
+contains names and IDs. For summaries it also shows whether current balances
+are included. For wealth statements it shows the valuation and breakdown
+chosen for that version. Each entry also lists its copies by number and path.
+You can open the book file or a copy in the system viewer or show it in its
+folder. Saving another version keeps the earlier files in the book.
+If you replace a copy with a later version, its path appears only under the
+latest version written there. The earlier entry marks the replaced copy
+and keeps the original numbers of the other copies.
+After you save a copy, the confirmation shows the copy count in place of
+the version number. You can open the dialog
+listing earlier versions even when the confirmation is collapsed.
+Opening an earlier file leaves the current selection and disclosure settings
+unchanged. The file selector and copy action apply only to the latest version.
+The menu lives in memory and is scoped to the current book and confirmation.
 
 Privacy Mirror is the dedicated desktop page for local privacy linkage. It
 reads `ui.reports.privacy_mirror` and shows exposure summary, adversary cards,
@@ -1048,7 +1172,10 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
-Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview` and
+Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
+The daemon can rebuild journals before answering. If the estimate has journal
+entries and the title bar still shows stale journals, the desktop re-reads
+the local overview and review badges to confirm the book status. The page
 follows Reports' layout. Its header holds the two inputs as toolbar controls: the departure day
 (a menu button over the shared month and year calendar; empty means the core's current day)
 and the destination as a segmented EU/EEA or third-country choice, then an "Estimate" tag
@@ -1065,7 +1192,7 @@ when shares are hidden; it is left out while a total is unpriced). Under it a wh
 the preview's `assumed_btc_price`: "Market", a share of the day's market price (−25 %, +25 %,
 +50 %, ×2, rounded to a whole thousand, a hundred below 10,000) or a typed price (Enter applies
 it; `150.000`, `150,000` and `150000,50` all read). While one is set, a header tag, the tiles
-and a line under the row name the price, the Basis card shows it as "Your what-if price",
+and a line under the row name the price, the Basis section shows it as "Your what-if price",
 the readiness notice still names a missing market price, and the handoff card says exports keep
 market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
 page clears it. The lots and wallet holdings follow as tables, each asset led by its rail logo
@@ -1073,10 +1200,12 @@ and each lot tagged by regime in the same orange (taxable) or emerald (tax-free)
 opens Transactions on the incoming rows of its regime's acquisition window in the departure
 zone (Altbestand up to 28 February 2021, Neubestand from 1 March 2021 through the departure
 day; a lot pools its asset, so every asset bought in the window shows). A side column carries the
-Steuerberater handoff (PDF and XLSX rows, each with one Export, then the native Save As; the
-last outcome stays at the top of the card), the Basis card (country, method, departure day
-and zone, destination, the collection rule, and each price with its source and time), and the
-core's assumptions with its review gate. The page does no tax math
+Steuerberater handoff (PDF with an optional copy and XLSX with Save As),
+and a collapsible Basis section. Expand it for country, method, departure day
+and zone, destination, collection rule, each price with its source and time,
+and the core's assumptions and review gate. The PDF hides names and IDs by default.
+Changing that option affects only PDF exports on this visit. Leaving the page
+or switching books restores the default. The page does no tax math
 ([tax](tax.md#exit-tax-departure-day-and-timezone)).
 
 Settings -> AI providers displays each provider's API-key presence plus storage

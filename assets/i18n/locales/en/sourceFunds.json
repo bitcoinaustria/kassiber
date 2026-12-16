@@ -1,4 +1,8 @@
 {
+  "pdfGerman": "PDF in German",
+  "pdfEnglish": "PDF in English",
+  "pdfSpanish": "PDF in Spanish",
+  "pdfJapanese": "PDF in Japanese",
   "proof": {
     "title": "Records and holder statements",
     "hint": "Everything starts private. Add a purchase price, the source of the money or an actual sale if needed. You can state when a record is missing.",
@@ -546,6 +550,7 @@
     "rescanNeededBody_other": "{{count}} transactions were synced before Kassiber recorded which inputs were their own. Run a full rescan of the wallet to connect their history."
   },
   "case": {
+    "savedInBook": "Saved in this book",
     "description": "Explain the origin of one amount using the evidence in this book.",
     "loading": "Loading the current case…",
     "scopeError": "The active book could not be identified. Please try again.",
