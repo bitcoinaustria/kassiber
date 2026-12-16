@@ -26,18 +26,31 @@ native_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
 }
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-remap_flags="--remap-path-prefix=$(native_path "$ROOT")=/kassiber --remap-path-prefix=$(native_path "$cargo_home")=/cargo"
-
-if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
-  SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+# Cargo splits RUSTFLAGS on spaces, which breaks a checkout path that has one.
+# CARGO_ENCODED_RUSTFLAGS takes one flag per \x1f-separated field and wins
+# over RUSTFLAGS, so the caller's flags move over into it.
+sep=$'\x1f'
+rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
+if [ -z "$rustflags" ] && [ -n "${RUSTFLAGS:-}" ]; then
+  read -ra caller_flags <<<"$RUSTFLAGS"
+  rustflags="$(IFS="$sep"; printf '%s' "${caller_flags[*]+"${caller_flags[*]}"}")"
 fi
+for flag in "--remap-path-prefix=$(native_path "$ROOT")=/kassiber" \
+  "--remap-path-prefix=$(native_path "$cargo_home")=/cargo"; do
+  rustflags="${rustflags:+$rustflags$sep}$flag"
+done
+
 # The crate's release profile keeps line tables for local runs; the shipped
 # binary carries no debug info at all.
 build_env=(
-  SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
-  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$remap_flags"
+  CARGO_ENCODED_RUSTFLAGS="$rustflags"
   CARGO_PROFILE_RELEASE_DEBUG=false
 )
+# A source tree without Git metadata builds without the commit-time default.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+  SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD 2>/dev/null || true)"
+fi
+if [ -n "$SOURCE_DATE_EPOCH" ]; then build_env+=(SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"); fi
 case "$(uname -s)" in
   # rust-objcopy from a minimal toolchain cannot strip Mach-O (see
   # build-rust-cli.sh); build-app.sh runs `strip -x` on the binary.

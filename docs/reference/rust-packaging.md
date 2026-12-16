@@ -128,12 +128,17 @@ macOS build and its `otool -L` check refuses any non-system dylib.
 
 Release binaries are reproducible for a rebuild at the same paths: the same
 commit, toolchain (`rust-toolchain.toml`), lockfile and C compiler, built at
-the same checkout path with the same `SOURCE_DATE_EPOCH`, give byte-identical
-files. `scripts/build-rust-cli.sh` (CLI) and `scripts/build-desktop-release.sh`
+the same checkout path and Cargo target directory with the same
+`SOURCE_DATE_EPOCH`, give byte-identical files. The CLI also embeds its build
+channel: pass the published binary's `--channel` to `build-rust-cli.sh`
+(`kassiber --version` shows it; CI builds tags as `prerelease` and pull
+requests as `dev`). `scripts/build-rust-cli.sh` (CLI) and `scripts/build-desktop-release.sh`
 (Rune desktop) share the inputs that make this hold: `--remap-path-prefix`
 maps the checkout to `/kassiber` and Cargo's home to `/cargo`,
 `SOURCE_DATE_EPOCH` defaults to the commit time (vendored OpenSSL embeds a
-`built on:` stamp otherwise), and the binaries carry no debug info and,
+`built on:` stamp otherwise; the desktop script leaves it unset in a tree
+without Git metadata), the remap flags travel in `CARGO_ENCODED_RUSTFLAGS` so
+paths with spaces stay intact, and the binaries carry no debug info and,
 outside macOS, no symbols. The desktop's release profile keeps line tables
 for local runs; the script turns them off. Its fallback to a checkout-built
 CLI, the only runtime use of its build path, exists in agent-tooling builds

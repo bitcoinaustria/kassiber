@@ -74,7 +74,19 @@ native_path() {
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 # Checkout and registry paths otherwise end up in panic locations, which
 # makes the bytes depend on where the build ran.
-remap_flags="--remap-path-prefix=$(native_path "$ROOT")=/kassiber --remap-path-prefix=$(native_path "$cargo_home")=/cargo"
+# Cargo splits RUSTFLAGS on spaces, which breaks a checkout path that has one.
+# CARGO_ENCODED_RUSTFLAGS takes one flag per \x1f-separated field and wins
+# over RUSTFLAGS, so the caller's flags move over into it.
+sep=$'\x1f'
+rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
+if [ -z "$rustflags" ] && [ -n "${RUSTFLAGS:-}" ]; then
+  read -ra caller_flags <<<"$RUSTFLAGS"
+  rustflags="$(IFS="$sep"; printf '%s' "${caller_flags[*]+"${caller_flags[*]}"}")"
+fi
+for flag in "--remap-path-prefix=$(native_path "$ROOT")=/kassiber" \
+  "--remap-path-prefix=$(native_path "$cargo_home")=/cargo"; do
+  rustflags="${rustflags:+$rustflags$sep}$flag"
+done
 
 # Vendored OpenSSL embeds its build time ("built on: ...") unless
 # SOURCE_DATE_EPOCH pins it; the commit time keeps rebuilds byte-identical.
@@ -85,7 +97,7 @@ build_env=(
   SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH"
   KASSIBER_BUILD_CHANNEL="$channel"
   KASSIBER_BUILD_COMMIT="$commit"
-  RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$remap_flags"
+  CARGO_ENCODED_RUSTFLAGS="$rustflags"
 )
 unset_env=()
 if [ "$platform" = macos ]; then
