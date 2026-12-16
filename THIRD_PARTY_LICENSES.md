@@ -660,6 +660,11 @@ The Cargo lockfiles remain the authoritative transitive inventory.
 
 ### Optional document tools (not bundled)
 
+On Linux, document readers run through the system's
+[Bubblewrap](https://github.com/containers/bubblewrap) (LGPL-2.0-or-later).
+Local evidence inspection can also use system
+[Tesseract](https://github.com/tesseract-ocr/tesseract) (Apache-2.0).
+
 Document OCR import can invoke an already installed `pdfinfo`/`pdftoppm` from
 [Poppler](https://poppler.freedesktop.org/) to render explicitly selected local
 PDF pages. Poppler is GPL-licensed; consult the actual distributor's COPYING

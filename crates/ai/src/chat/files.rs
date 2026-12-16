@@ -16,7 +16,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use kassiber_envelope::{dict, get, s, AppError};
@@ -173,19 +173,23 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// `subprocess.run(argv, capture_output=True, timeout=20, check=False)`:
 /// the exit status and stdout, or `None` on a timeout or a failed start.
-fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, Vec<u8>)> {
-    let mut child = Command::new(program)
+fn run(program: &Path, path: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, Vec<u8>)> {
+    let mut child = kassiber_paths::document::reader(program)
+        .ok()?
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(Stdio::from(std::fs::File::open(path).ok()?))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let mut stdout = child.stdout.take()?;
+    let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        out
+        stdout
+            .take(MAX_IMAGE_BYTES as u64 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() <= MAX_IMAGE_BYTES).then_some(out)
     });
     let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
     let status = loop {
@@ -200,14 +204,14 @@ fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, Vec<u8>)> {
             }
         }
     };
-    let out = reader.join().ok()?;
+    let out = reader.join().ok()??;
     Some((status.success(), out))
 }
 
 /// `_pdf_page_count(path)`.
 fn pdf_page_count(path: &Path) -> Option<u64> {
     let pdfinfo = which("pdfinfo")?;
-    let (ok, out) = run(&pdfinfo, &[path.as_os_str()])?;
+    let (ok, out) = run(&pdfinfo, path, &["-".as_ref()])?;
     if !ok {
         return None;
     }
@@ -234,98 +238,43 @@ fn pdf_text(path: &Path, last_page: u64) -> Option<String> {
         "1".as_ref(),
         "-l".as_ref(),
         last.as_ref(),
-        path.as_os_str(),
+        "-".as_ref(),
         "-".as_ref(),
     ];
-    let (ok, out) = run(&pdftotext, &args)?;
+    let (ok, out) = run(&pdftotext, path, &args)?;
     ok.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `_pdf_page_images(path, last_page)`: pages rendered with `pdftoppm`
-/// into a private directory removed before returning.
+/// Keep the reader away from the source directory. Pages arrive over a
+/// bounded stdout pipe and a failed page never relabels a later one.
 fn pdf_page_images(path: &Path, last_page: u64) -> Vec<Value> {
-    let Some(pdftoppm) = which("pdftoppm") else {
+    let Some(tool) = which("pdftoppm") else {
         return Vec::new();
     };
-    let Ok(directory) = private_dir() else {
-        return Vec::new();
-    };
-    let parts = (|| {
-        let prefix = directory.join("page");
-        let edge = MAX_IMAGE_EDGE.to_string();
-        let last = last_page.to_string();
-        let args: Vec<&std::ffi::OsStr> = vec![
-            "-png".as_ref(),
-            "-scale-to".as_ref(),
-            edge.as_ref(),
-            "-f".as_ref(),
-            "1".as_ref(),
-            "-l".as_ref(),
-            last.as_ref(),
-            path.as_os_str(),
-            prefix.as_os_str(),
+    let edge = MAX_IMAGE_EDGE.to_string();
+    let mut parts = Vec::new();
+    for number in 1..=last_page {
+        let n = number.to_string();
+        let args = [
+            "-png",
+            "-singlefile",
+            "-scale-to",
+            &edge,
+            "-f",
+            &n,
+            "-l",
+            &n,
+            "-",
         ];
-        let (ok, _) = run(&pdftoppm, &args)?;
-        if !ok {
-            return None;
+        let Some((true, data)) = run(&tool, path, &args.map(std::ffi::OsStr::new)) else {
+            break;
+        };
+        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            break;
         }
-        let mut pages: Vec<(u64, PathBuf)> = std::fs::read_dir(&directory)
-            .ok()?
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                let name = path.file_name()?.to_str()?.to_owned();
-                let stem = name.strip_prefix("page-")?.strip_suffix(".png")?;
-                Some((stem.parse().ok()?, path))
-            })
-            .collect();
-        pages.sort();
-        let mut parts = Vec::new();
-        for (_, page) in pages {
-            let data = std::fs::read(&page).ok()?;
-            // Python reduces a larger page with Pillow; without a codec it
-            // is left out.
-            if data.len() <= MAX_IMAGE_BYTES {
-                parts.push(image_part(&data, "image/png"));
-            }
-        }
-        Some(parts)
-    })()
-    .unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&directory);
-    parts
-}
-
-/// `tempfile.TemporaryDirectory(prefix="kassiber-chat-pdf-")`.
-#[cfg(unix)]
-fn private_dir() -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut random = [0u8; 8];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let path = std::env::temp_dir().join(format!("kassiber-chat-pdf-{name}"));
-    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
-    Ok(path)
-}
-
-/// The same on Windows, where `mkdtemp` ignores the mode (the per-user temp
-/// directory is already private) and there is no `/dev/urandom`: an
-/// OS-seeded name, retried on a collision like `mkdtemp`.
-#[cfg(not(unix))]
-fn private_dir() -> std::io::Result<PathBuf> {
-    use std::hash::BuildHasher;
-    for _ in 0..100 {
-        let random = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
-        let path = std::env::temp_dir().join(format!("kassiber-chat-pdf-{random:016x}"));
-        match std::fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
+        parts.push(image_part(&data, "image/png"));
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "no usable temporary name",
-    ))
+    parts
 }
 
 /// `_page_span(last, total)`.
@@ -351,7 +300,7 @@ pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
             );
         }
         return ChatFileView::not_shown(
-            "not shown: the PDF could not be opened (it may be password-protected)",
+            "not shown: isolated PDF reading failed or the document is password-protected",
         );
     };
     if total < 1 {
@@ -725,6 +674,17 @@ pub fn label(entry: &Value) -> Option<PyStr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires host document sandbox and Poppler"]
+    fn isolated_pdf_readers_use_only_the_supplied_input() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../kassiber/tests/data/statement-10-pages.pdf"
+        ));
+        assert_eq!(pdf_page_count(path), Some(10));
+        assert_eq!(pdf_page_images(path, 2).len(), 2);
+    }
 
     #[cfg(unix)]
     #[test]

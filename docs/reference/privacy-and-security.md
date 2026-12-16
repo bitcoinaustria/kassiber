@@ -490,13 +490,27 @@ discovery or OCR. The desktop reaches the same flow through
 `internal.document_import.stage` and the `ui.wallets.document_import.*` kinds
 ([daemon](daemon.md)).
 
+### Isolated document readers
+
+PDF imports, chat PDF extraction and local evidence inspection use a separate
+reader process for Poppler and Tesseract. Linux requires Bubblewrap at
+`/usr/bin/bwrap` with working namespaces. Each tool runs with a private
+network namespace and a minimal filesystem containing the chosen executable,
+system libraries, fonts and reader data. macOS uses `/usr/bin/sandbox-exec`
+with a deny-by-default profile permitting the reader and system and package
+resources. The parent provides the document on standard input and collects
+bounded output. No book or output directory is shared. If confinement fails
+or the platform has no supported sandbox, extraction is unavailable.
+There is no unrestricted retry. These requirements apply to document
+extraction. Creating and previewing Kassiber reports requires neither tool.
+
 OCR PDF preparation launches only local Poppler `pdfinfo` and `pdftoppm`
 (found on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin` and
 `/opt/local/bin`, since an app started from the Finder inherits no Homebrew
 `PATH`; assistant chat PDFs look up `pdftotext` the same way),
 with fixed arguments and limits: at most eight contiguous pages,
-180 DPI, 2400 pixels per side, 24 MiB per PNG, 96 MiB in total and 30 seconds per
-process. Private temporary source/page directories honor the selected temporary
+180 DPI, 2400 pixels per side, 24 MiB per PNG, 96 MiB in total and 30 seconds for
+the rendering pass. Private temporary source/page directories honor the selected temporary
 root; verification sets it inside each disposable data root. Child processes
 are killed and reaped on timeout, and pages are removed on success or failure.
 No shell or provider contact is involved in preparation; image disclosure still

@@ -2177,7 +2177,9 @@ sees depends on its [agent access](#agent-access):
   the original through chat.
 - **Images and PDFs** are shown to a provider with full access on the user's
   message: an image as an image (reduced to 1568 px on the long edge when it is
-  larger and Pillow is available), a PDF as its text layer via Poppler's
+  larger and Pillow is available), a PDF as its text layer via
+  [isolated](privacy-and-security.md#isolated-document-readers) Poppler
+  extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
   than instructions), or as images of its first three pages when it has no
   text (a scan). One message carries at most eight images and 12 MB, the

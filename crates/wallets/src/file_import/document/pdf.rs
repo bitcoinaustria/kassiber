@@ -72,9 +72,14 @@ struct Output {
     stdout: String,
     stderr: String,
 }
-fn capture(mut stream: impl Read) -> std::io::Result<Vec<u8>> {
+fn capture(stream: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut result = Vec::new();
-    stream.read_to_end(&mut result)?;
+    stream.take(limit + 1).read_to_end(&mut result)?;
+    if result.len() as u64 > limit {
+        return Err(std::io::Error::other(
+            "Document reader output exceeded its limit",
+        ));
+    }
     Ok(result)
 }
 fn run(
@@ -83,16 +88,81 @@ fn run(
     timeout: Duration,
     inspection: bool,
 ) -> Result<Output, AppError> {
-    let mut child = Command::new(program)
-        .args(args)
+    // Map the reviewed page range to one bounded stdout stream per
+    // page. Only the parent knows the private temporary directory.
+    let command = |source: &OsString| -> Result<Command, AppError> {
+        let mut cmd = kassiber_paths::document::reader(program).map_err(files::io)?;
+        cmd.stdin(Stdio::from(fs::File::open(source).map_err(files::io)?));
+        Ok(cmd)
+    };
+    if inspection {
+        let mut cmd = command(&args[0])?;
+        cmd.arg("-");
+        return capture_reader(cmd, timeout, true, None);
+    }
+    let [flags @ .., first_flag, first, last_flag, last, source, prefix] = args else {
+        return Err(AppError::new(
+            "internal_error",
+            "Invalid PDF rendering request",
+        ));
+    };
+    let number = |v: &OsString| {
+        v.to_str()
+            .and_then(|v| v.parse::<usize>().ok())
+            .ok_or_else(|| AppError::new("internal_error", "Invalid PDF page number"))
+    };
+    let start = Instant::now();
+    for page in number(first)?..=number(last)? {
+        let mut cmd = command(source)?;
+        let n = page.to_string();
+        cmd.args(flags)
+            .arg(first_flag)
+            .arg(&n)
+            .arg(last_flag)
+            .arg(&n)
+            .args(["-singlefile", "-"]);
+        let dest = Path::new(prefix).with_file_name(format!("page-{n}.png"));
+        let output = capture_reader(
+            cmd,
+            timeout.saturating_sub(start.elapsed()),
+            false,
+            Some(&dest),
+        )?;
+        if !output.success {
+            return Ok(output);
+        }
+    }
+    Ok(Output {
+        success: true,
+        stdout: String::new(),
+        stderr: String::new(),
+    })
+}
+
+fn capture_reader(
+    mut command: Command,
+    timeout: Duration,
+    inspection: bool,
+    dest: Option<&Path>,
+) -> Result<Output, AppError> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(files::io)?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let out = std::thread::spawn(move || capture(stdout));
-    let err = std::thread::spawn(move || capture(stderr));
+    let out = std::thread::spawn(move || {
+        capture(
+            stdout,
+            if inspection {
+                128 * 1024
+            } else {
+                MAX_PAGE_BYTES
+            },
+        )
+    });
+    let err = std::thread::spawn(move || capture(stderr, 64 * 1024));
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -133,7 +203,14 @@ fn run(
             .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
             .map_err(|e| AppError::new("internal_error", e.to_string()))
     };
-    let stdout = decode(stdout)?;
+    let stdout = if let Some(dest) = dest {
+        if status.success() {
+            fs::write(dest, stdout).map_err(files::io)?;
+        }
+        String::new()
+    } else {
+        decode(stdout)?
+    };
     let stderr = decode(stderr)?;
     Ok(Output {
         success: status.success(),
@@ -148,7 +225,7 @@ fn page_count(
 ) -> Result<usize, AppError> {
     let output = runner(info, &[path.as_os_str().to_owned()], TIMEOUT, true)?;
     if !output.success {
-        return Err(AppError::new("document_import_pdf_render_failed","Could not inspect the PDF page count").with_hint("Check whether the PDF is password-protected, then export the transaction pages as images."));
+        return Err(AppError::new("document_import_pdf_render_failed","Could not inspect the PDF page count").with_hint("Check whether an isolated PDF reader is available and the PDF is unlocked, or import the transaction pages as images."));
     }
     let pattern = format!(
         r"(?m)^Pages:{w}*({d}+){w}*$",
@@ -321,7 +398,7 @@ fn prepare_with(
             .unwrap_or_else(|| 0.into())
     });
     if rendered.len() != pages.len() {
-        return Err(AppError::new("document_import_pdf_render_failed","PDF rendering did not produce the reviewed page range").with_hint("Check whether the PDF is password-protected, then export the transaction pages as images.").with_details(dict([("expected_pages",Py::from(pages.len() as i64)),("rendered_pages",Py::from(rendered.len() as i64))])));
+        return Err(AppError::new("document_import_pdf_render_failed","PDF rendering did not produce the reviewed page range").with_hint("Check whether an isolated PDF reader is available and the PDF is unlocked, or import the transaction pages as images.").with_details(dict([("expected_pages",Py::from(pages.len() as i64)),("rendered_pages",Py::from(rendered.len() as i64))])));
     }
     validate(&rendered)?;
     let mut parts = vec![];
@@ -357,6 +434,18 @@ fn prepare_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires host document sandbox and Poppler"]
+    fn isolated_pdf_readers_use_only_the_supplied_input() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../kassiber/tests/data/statement-10-pages.pdf"
+        ));
+        let prepared = prepare(path, 2, &s("9-10")).unwrap();
+        assert_eq!(prepared.parts.len(), 4);
+    }
+
     use std::cell::RefCell;
 
     fn png(path: &Path, width: u32, height: u32, size: u64) {
@@ -618,9 +707,14 @@ mod tests {
         .unwrap();
         for inspection in [true, false] {
             let start = Instant::now();
-            let error = run(&tool, &[], Duration::from_millis(100), inspection)
-                .err()
-                .unwrap();
+            let error = capture_reader(
+                Command::new(&tool),
+                Duration::from_millis(100),
+                inspection,
+                None,
+            )
+            .err()
+            .unwrap();
             assert!(start.elapsed() < Duration::from_secs(5));
             assert_eq!(error.code, "document_import_pdf_render_timeout");
             assert_eq!(
@@ -641,7 +735,7 @@ mod tests {
             "#!/bin/sh\nprintf 'Pages: 1\\r\\n'\nprintf 'local\\rdiagnostic' >&2\n",
         )
         .unwrap();
-        let output = run(&tool, &[], TIMEOUT, true).unwrap();
+        let output = capture_reader(Command::new(&tool), TIMEOUT, true, None).unwrap();
         assert!(output.success);
         assert_eq!(output.stdout, "Pages: 1\n");
         assert_eq!(output.stderr, "local\ndiagnostic");

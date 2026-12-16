@@ -870,10 +870,12 @@ source regions outside that set are quarantined. Rendered page dimensions and
 encoded byte totals are capped before raster data reaches the local model.
 
 Document import (`crates/wallets/src/file_import/document/pdf.rs`) prepares
-PDFs with the system `pdfinfo` and `pdftoppm`, with the arguments, limits,
-timeouts, missing-tool refusals and temporary page cleanup the Python backend
-used. PDF report/export rendering is separate (`crates/pdf`). The backend
-deliberately redacts generic database failures and removes a managed copy
+PDFs with the system `pdfinfo` and `pdftoppm` in
+[isolated readers](privacy-and-security.md#isolated-document-readers).
+Install Poppler and, on Linux, Bubblewrap. A failed sandbox launch prevents
+PDF extraction. The calling process creates and removes temporary pages.
+Report preview and export use the separate `crates/pdf` engine. The backend
+redacts generic database failures and removes a managed copy
 after a source-digest mismatch; these
 [privacy deviations](privacy-and-security.md) from the Python backend avoid
 disclosing source values or retaining untracked sensitive evidence. The CLI

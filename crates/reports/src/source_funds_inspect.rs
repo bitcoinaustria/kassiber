@@ -8,7 +8,7 @@ use std::{
     collections::BTreeSet,
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -51,9 +51,8 @@ fn run(
         .filter(|p| p.is_absolute())
         .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
         .find(|p| p.is_file())?;
-    let mut child = Command::new(program)
-        .env_clear()
-        .env("OMP_THREAD_LIMIT", "1")
+    let mut child = kassiber_paths::document::reader(&program)
+        .ok()?
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -473,6 +472,32 @@ pub fn inspect(conn: &Connection, root: &Path, args: &Value, cli: bool) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires host document sandbox, Poppler and Tesseract with English data"]
+    fn isolated_pdf_evidence_uses_stdin_for_text_and_ocr() {
+        let pdf = include_bytes!("../../kassiber/tests/data/statement-10-pages.pdf");
+        let deadline = Instant::now() + std::time::Duration::from_secs(15);
+        let text = run(
+            "pdftotext",
+            &["-f", "1", "-l", "1", "-", "-"],
+            pdf,
+            128 * 1024,
+            deadline,
+        )
+        .unwrap();
+        assert!(!text.is_empty());
+        let page = run(
+            "pdftoppm",
+            &["-png", "-singlefile", "-scale-to", "1200", "-"],
+            pdf,
+            MAX,
+            deadline,
+        )
+        .unwrap();
+        assert!(ocr(&page, deadline).is_some());
+    }
+
     #[test]
     fn receipt_fields_do_not_borrow_adjacent_currency_labels() {
         for body in [

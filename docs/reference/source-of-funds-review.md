@@ -178,7 +178,8 @@ A link stays a private reference. For a bank statement use the separate
 
 Choose **Read and compare locally** for one managed file. Poppler
 (`pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
-data handles PNG, JPEG and scanned pages. Both are optional system tools.
+data handles PNG, JPEG and scanned pages. Both are optional system tools and require
+[isolated readers](privacy-and-security.md#isolated-document-readers).
 The MIME reader handles EML, including text from HTML without rendering the
 message. The reader also accepts UTF-8 text, CSV and TSV. A TSV amount and
 its EUR or BTC label may occupy adjacent cells in either order on the same
