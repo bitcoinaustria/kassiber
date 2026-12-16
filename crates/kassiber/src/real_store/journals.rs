@@ -169,6 +169,7 @@ impl Refresh<'_> {
 
 struct CheckedWrites<'a, W, C> {
     inner: W,
+    automatic: bool,
     check: C,
     _cancel: &'a kassiber_wallets::scan::Cancellation,
 }
@@ -177,6 +178,15 @@ impl<
         C: Fn() -> Result<(), kassiber_envelope::AppError>,
     > kassiber_journals::storage::WriteObserver for CheckedWrites<'_, W, C>
 {
+    fn inputs_changed(&mut self) -> Result<(), Refusal> {
+        if self.automatic {
+            return Err(kassiber_envelope::AppError::new(
+                "journal_input_changes_required",
+                "Journal inputs need repair or pricing. Recalculate journals manually to apply these changes.",
+            ).into());
+        }
+        self.inner.inputs_changed()
+    }
     fn phase(&mut self, phase: &'static str) {
         self.inner.phase(phase);
         #[cfg(feature = "test-harness")]
@@ -263,6 +273,7 @@ pub(super) fn explicit<'a>(
     #[cfg(not(feature = "test-harness"))]
     let inner = ();
     let mut writes = CheckedWrites {
+        automatic,
         inner,
         check,
         _cancel: cancel,

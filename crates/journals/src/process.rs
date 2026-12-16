@@ -245,10 +245,14 @@ fn build_in_transaction<'a>(
     conn.execute_batch("SAVEPOINT journals_process")?;
     progress("repairing");
     writes.check()?;
+    let before_inputs = conn.total_changes();
     let repairs = prebuild.repair(conn, &mut profile)?;
     progress("pricing");
     writes.check()?;
     let auto_priced = prebuild.price(conn, &profile)?;
+    if conn.total_changes() != before_inputs {
+        writes.inputs_changed()?;
+    }
     progress("building");
     writes.check()?;
     let clock = build_clock()?;

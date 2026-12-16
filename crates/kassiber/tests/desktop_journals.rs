@@ -67,6 +67,62 @@ fn journals_desktop_match_ordered_envelopes_events_and_all_tables() {
 }
 
 #[test]
+fn automatic_journals_can_refresh_unchanged_inputs() {
+    let desk = journal_desk("automatic_journal_projection", "auto-exact");
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let before = desk.tables();
+    let result = daemon.step(
+        "auto",
+        KIND,
+        Some(r#"{"automatic":true,"auto_pair":false}"#),
+    );
+    assert!(
+        path(&result, &["data", "processed_at"]).is_some(),
+        "{result:?}"
+    );
+    daemon.exit_cleanly();
+    let after = desk.tables();
+    for table in [
+        "transactions",
+        "wallets",
+        "wallet_utxos",
+        "freshness_source_states",
+    ] {
+        assert_eq!(before[table], after[table], "{table}");
+    }
+}
+
+#[test]
+fn automatic_journal_processing_rolls_back_cached_pricing() {
+    let desk = journal_desk("automatic_journal_pricing", "auto-exact");
+    desk.change(
+        "INSERT INTO rates_cache(pair,timestamp,rate,source,fetched_at) VALUES
+        ('BTC-USD','2026-03-14T17:30:00Z',10000,'manual','2026-03-14T17:30:00Z');",
+    );
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let before = desk.tables();
+    let auto = daemon.step(
+        "auto",
+        KIND,
+        Some(r#"{"automatic":true,"auto_pair":false}"#),
+    );
+    assert_eq!(
+        path(&auto, &["error", "code"]).and_then(text),
+        Some("journal_input_changes_required"),
+        "{auto:?}"
+    );
+    assert_eq!(before, desk.tables());
+    let manual = daemon.step("manual", KIND, Some(r#"{"auto_pair":false}"#));
+    assert!(path(&manual, &["data"]).is_some(), "{manual:?}");
+    daemon.exit_cleanly();
+    assert_ne!(before["transactions"], desk.tables()["transactions"]);
+}
+
+#[test]
 fn automatic_journal_processing_respects_disabled_policy_but_manual_processing_remains_available() {
     let desk = journal_desk("automatic_journal_policy", "auto-exact");
     let env = paused(&desk, "writer_wait");
