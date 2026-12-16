@@ -2184,7 +2184,11 @@ sees depends on its [agent access](#agent-access):
   than instructions), or as images of its first three pages when it has no
   text (a scan). Page counting, text extraction and rendering share one
   in-memory copy of at most 64 MiB. The turn waits up to 20 seconds for
-  that copy. At most four such reads can be in flight per process.
+  that copy. Four turns can read concurrently. A timeout or cancellation
+  releases the turn and its accumulated bytes. A blocked filesystem call
+  can retain a 128 KiB chunk until it returns. Up to eight workers including
+  such calls are allowed per process. When saturated, chat reports busy
+  readers and skips the PDF until a worker becomes available.
   Rendering shares a 20-second budget across pages and stops on cancellation.
   One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a

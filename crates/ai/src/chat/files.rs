@@ -332,66 +332,101 @@ fn page_span(last: u64, total: u64) -> String {
     }
 }
 
-// Use the same input limit as picked chat files. Read outside the turn
-// thread because even opening a regular file on slow storage can block.
-fn pdf_snapshot(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<Arc<Vec<u8>>> {
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    };
+#[derive(Default)]
+struct SnapshotSlots(std::sync::atomic::AtomicUsize);
+
+struct SnapshotSlot<'a> {
+    pool: &'a SnapshotSlots,
+}
+impl SnapshotSlots {
+    fn acquire(&self, limit: usize) -> Result<SnapshotSlot<'_>, &'static str> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.0
+            .try_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1))
+            .map(|_| SnapshotSlot { pool: self })
+            .map_err(|_| {
+                "not shown: PDF readers are busy. Check storage availability and try again"
+            })
+    }
+}
+impl Drop for SnapshotSlot<'_> {
+    fn drop(&mut self) {
+        self.pool
+            .0
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// A cancelled turn drops the accumulated bytes and its admission slot even
+// if the filesystem is still blocked. Allow one replacement per reader,
+// while keeping a hard bound on stranded threads and their buffers.
+fn pdf_snapshot(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Arc<Vec<u8>>, &'static str> {
+    static TURNS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+    static WORKERS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+    snapshot_with_slots(path, cancelled, &TURNS, &WORKERS)
+}
+
+fn snapshot_with_slots(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    turns: &SnapshotSlots,
+    workers: &'static SnapshotSlots,
+) -> Result<Arc<Vec<u8>>, &'static str> {
+    use std::sync::mpsc;
     const LIMIT: u64 = 64 * 1024 * 1024;
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    struct Slot;
-    impl Drop for Slot {
-        fn drop(&mut self) {
-            ACTIVE.fetch_sub(1, Ordering::Relaxed);
-        }
-    }
+    const FAILED: &str = "not shown: the file could not be read";
     if cancelled() || !cfg!(any(target_os = "linux", target_os = "macos")) {
-        return None;
+        return Err(FAILED);
     }
-    // A timed-out filesystem call retains its slot until the OS releases it.
-    ACTIVE
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            (n < 4).then_some(n + 1)
-        })
-        .ok()?;
-    let slot = Slot;
+    let _turn = turns.acquire(4)?;
+    let worker = workers.acquire(8)?;
     let path = path.to_owned();
     let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
-    let (tx, rx) = mpsc::sync_channel(1);
+    // Empty chunk commits the snapshot only after the final metadata check.
+    let (tx, rx) = mpsc::sync_channel(0);
     std::thread::Builder::new()
         .spawn(move || {
-            let _slot = slot;
+            let _slot = worker;
             let file = kassiber_paths::document::open_regular(&path).ok()?;
             let before = file.metadata().ok()?;
-            if before.len() > LIMIT || Instant::now() >= deadline {
+            let mut remaining = before.len();
+            if remaining > LIMIT {
                 return None;
             }
-            let mut bytes = vec![0; before.len() as usize];
-            (&file).read_exact(&mut bytes).ok()?;
+            while remaining > 0 {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                let mut chunk = vec![0; remaining.min(128 * 1024) as usize];
+                (&file).read_exact(&mut chunk).ok()?;
+                remaining -= chunk.len() as u64;
+                tx.send(chunk).ok()?;
+            }
             let after = file.metadata().ok()?;
             if before.len() != after.len() || before.modified().ok()? != after.modified().ok()? {
                 return None;
             }
-            tx.send(Arc::new(bytes)).ok()
+            tx.send(Vec::new()).ok()
         })
-        .ok()?;
+        .map_err(|_| FAILED)?;
+    let mut bytes = Vec::new();
     while !cancelled() && Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(10)) {
-            Ok(data) => return Some(data),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(data) if data.is_empty() => return Ok(Arc::new(bytes)),
+            Ok(data) => bytes.extend_from_slice(&data),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(FAILED),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
-    None
+    Err("not shown: PDF reading timed out or was cancelled")
 }
 
 /// `pdf_view(path, file_id=...)`.
 fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFileView {
     // Bind all stages to the picked file even if its path is replaced.
-    let Some(input) = pdf_snapshot(path, cancelled) else {
-        return ChatFileView::not_shown("not shown: the file could not be read");
+    let input = match pdf_snapshot(path, cancelled) {
+        Ok(input) => input,
+        Err(reason) => return ChatFileView::not_shown(reason),
     };
     let Some(total) = pdf_page_count(&input, cancelled) else {
         if which("pdfinfo").is_none() {
@@ -815,7 +850,18 @@ mod tests {
         let snapshot = pdf_snapshot(&path, &|| false).unwrap();
         std::fs::write(&path, b"other").unwrap();
         assert_eq!(snapshot.as_slice(), b"first");
-        assert!(pdf_snapshot(&path, &|| true).is_none());
+        assert!(pdf_snapshot(&path, &|| true).is_err());
+        static WORKERS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+        let turns = SnapshotSlots::default();
+        let stalled: Vec<_> = (0..4).map(|_| WORKERS.acquire(8).unwrap()).collect();
+        let read = || snapshot_with_slots(&path, &|| false, &turns, &WORKERS);
+        assert_eq!(read().unwrap().as_slice(), b"other");
+        let active: Vec<_> = (0..4).map(|_| turns.acquire(4).unwrap()).collect();
+        assert!(read().unwrap_err().contains("busy"));
+        drop((active, stalled));
+        let large = vec![42; 300_000];
+        std::fs::write(&path, &large).unwrap();
+        assert_eq!(read().unwrap().as_slice(), large);
         std::fs::remove_file(path).unwrap();
     }
 
