@@ -24,6 +24,7 @@ pub mod accounts;
 mod bip322;
 #[cfg(feature = "pro")]
 mod bump;
+pub mod checks;
 #[cfg(feature = "pro")]
 mod external;
 #[cfg(feature = "pro")]

@@ -282,6 +282,30 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
     assert_eq!(renamed["data"]["names"][fp], "Finance", "{renamed}");
     assert!(inspect(&args)["error"].is_object());
 
+    // Only the scoped private roster should receive book history. Keep a
+    // real record present while exercising the CLI and Assistant below.
+    let mut checks = json!({"wallet":"w","action":"checks","account":account["account"],
+         "policy":account["policy"],"revision":null,"edit":{"Exports":true}});
+    assert_eq!(inspect(&checks)["error"]["code"], "validation");
+    checks["expected_scope"] = json!({"workspace_id":"ws","profile_id":"other"});
+    assert_eq!(inspect(&checks)["error"]["code"], "stale_context");
+    checks["expected_scope"] = scope.clone();
+    let recorded = inspect(&checks);
+    assert_eq!(
+        recorded["data"]["checks_history"]["exports"], true,
+        "{recorded}"
+    );
+    let history = inspect(&json!({"wallet":"w","action":"transactions","expected_scope":scope}));
+    assert_eq!(
+        history["data"]["checks_history"],
+        recorded["data"]["checks_history"]
+    );
+    let descriptor = ask(
+        setup,
+        &json!({"wallet":"w","action":"output_descriptor","expected_scope":scope}),
+    );
+    assert_eq!(descriptor["data"]["record_exports"], true);
+    assert!(descriptor["data"].get("checks_history").is_none());
     let mut preview = json!({"action":"preview","signers":[{"key":"tpubDCdXCCt6F9BvmsPk8R6rmZLiFz6jYKcgSNEGvmV7U44XTBe46A6kHMCrRg45ZoiQ3aPCFWczELYvhq66vp2GXRLZEXaTTJ4XcZiT21Uvy92","path":"m/84'/1'/0'","fingerprint":"aa00bb11","name":"Board Chair"}],"network":"signet","required":1,"expected_scope":scope});
     let reviewed = ask(setup, &preview);
     assert!(reviewed["data"]["material"].is_string(), "{reviewed}");
@@ -372,6 +396,10 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
             "aa00bb11",
             "Board Chair",
             "bitcoin_proposals",
+            "checks_history",
+            "checks_revision",
+            "record_exports",
+            account["account"].as_str().unwrap(),
             "raw_json",
         ] {
             assert!(!text.contains(secret));
@@ -381,6 +409,12 @@ fn inspection_is_scoped_and_excludes_payment_and_setup_operations() {
         setup,
         &json!({"action":"group_options","wallet":id,"expected_scope":scope}),
     );
+    checks["edit"] = json!("Clear");
+    assert!(inspect(&checks)["error"].is_object());
+    checks["revision"] = recorded["data"]["checks_revision"].clone();
+    assert_eq!(inspect(&checks)["data"]["wallet"], "w");
+    let cleared = inspect(&json!({"wallet":"w","action":"transactions","expected_scope":scope}));
+    assert!(cleared["data"].get("checks_history").is_none());
     let dissolve = ask(
         setup,
         &json!({"action":"group_dissolve","wallet":id,"expected_scope":scope,"revision":opts["data"]["revision"]}),

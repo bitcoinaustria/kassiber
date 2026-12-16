@@ -1,5 +1,5 @@
-//! Signer names and transaction receipts live in the book. Optional metadata
-//! and checks stay on this device. Never attribute signatures from cached replies.
+//! Signer names, transaction receipts and optional checks live in the book.
+//! Never attribute signatures from cached replies.
 #[cfg(not(feature = "pro"))]
 use super::INSPECTION as POLICY;
 #[cfg(not(feature = "pro"))]
@@ -341,6 +341,9 @@ fn verify(a: &mut App) {
 }
 
 pub(super) fn on_reply(a: &mut App, r: &Reply) {
+    if local::reply(a, r) {
+        return;
+    }
     if !a
         .wallets
         .detail
@@ -457,7 +460,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
             r.data["policy"].as_str(),
         )
     {
-        d.local.load(account, policy);
+        d.local.load(account, policy, &r.data);
     }
     let reload = h.editing.is_some();
     h.data = r.data.clone();
@@ -465,6 +468,8 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
     h.name = TextEdit::default();
     if reload {
         page(a, Some(0));
+    } else if h.inline && h.data["identity"].is_object() {
+        local::observe(a);
     }
     if verified {
         crate::txdetail::refresh_signatures(a, &r.data);
@@ -1488,8 +1493,8 @@ mod tests {
     fn only_a_successful_current_file_export_records_a_local_event() {
         for case in ["success", "exists", "stale", "masked"] {
             let mut a = history();
-            let dir = local::fixture(&mut a);
-            let log = dir.join("c".repeat(64));
+            local::fixture(&mut a);
+            let dir = crate::persist::file::temp_dir("check-export");
             local::enable_exports(&mut a);
             let output = dir.join("private-filename.txt");
             if case == "exists" {
@@ -1512,18 +1517,14 @@ mod tests {
                 json!({"wallet":"w","policy":policy,"descriptor":"public material"}),
             );
             a.pump();
-            let raw = std::fs::read_to_string(log).unwrap();
+            let edits = local::sent(&a);
+            let raw = json!(edits).to_string();
             assert!(!raw.contains("private-filename") && !raw.contains("public material"));
-            let data: Value = serde_json::from_str(&raw).unwrap();
-            assert_eq!(
-                data["events"].as_array().unwrap().len(),
-                usize::from(case == "success"),
-                "{case}"
-            );
+            assert_eq!(edits.len(), usize::from(case == "success"), "{case}");
             match case {
                 "success" => {
                     assert_eq!(std::fs::read_to_string(output).unwrap(), "public material");
-                    assert_eq!(data["events"][0]["check"]["Export"]["format"], "Branches");
+                    assert_eq!(edits[0]["edit"]["Export"]["format"], "Branches");
                 }
                 "exists" => assert_eq!(std::fs::read_to_string(output).unwrap(), "original"),
                 _ => assert!(!output.exists()),

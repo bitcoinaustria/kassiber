@@ -1048,6 +1048,15 @@ Reset book data keeps the history. Wiping the book or deleting its wallet
 removes the records. Network partition exports bind the selected wallets'
 records into the plan digest and include only those records.
 
+The optional `bitcoin_checks` group creates `bitcoin_wallet_checks` on
+the first explicit save or import. One revisioned record per wallet holds
+up to 512 KiB of [checks, export history and predefined signer attributes](privacy-and-security.md#local-wallet-checks).
+Both editions admit it. Older builds unaware of the group refuse the book
+even after the last row is cleared. This data has no accounting effect.
+Normal reset keeps it. Wallet deletion and book wipe remove the relevant
+rows. Full copies include it. Network partitions bind only selected
+wallets' records into the plan digest and copy them.
+
 The optional `bitcoin_proposals` table is created on the first explicit
 **Hold for later**. Both modes accept it. Older builds may refuse
 the book. It holds a single reviewed proposal, revision, progress summary

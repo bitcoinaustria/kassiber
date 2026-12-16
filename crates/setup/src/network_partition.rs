@@ -351,20 +351,32 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
     }
     // Signer events belong only to their wallet. Never interpret a signer's
     // display name or a local integer event ID as a cross-wallet reference.
-    if kassiber_store::optional::present(conn, kassiber_store::optional::BITCOIN_SIGNERS)
-        .map_err(storage_error)?
-    {
+    for (group, table, order) in [
+        (
+            kassiber_store::optional::BITCOIN_SIGNERS,
+            "bitcoin_signer_events",
+            "id",
+        ),
+        (
+            kassiber_store::optional::BITCOIN_CHECKS,
+            "bitcoin_wallet_checks",
+            "wallet_id",
+        ),
+    ] {
+        if !kassiber_store::optional::present(conn, group).map_err(storage_error)? {
+            continue;
+        }
         let events: Vec<_> = rows(
             conn,
-            "SELECT * FROM bitcoin_signer_events WHERE profile_id=? ORDER BY id",
+            &format!("SELECT * FROM {table} WHERE profile_id=? ORDER BY {order}"),
             [profile],
         )?
         .into_iter()
         .filter(|r| selected.contains(&text(r, "wallet_id")))
         .collect();
         if !events.is_empty() {
-            tables.push(("bitcoin_signer_events", events.clone()));
-            kept.push(("bitcoin_signer_events", events));
+            tables.push((table, events.clone()));
+            kept.push((table, events));
         }
     }
     let kept_ids: BTreeMap<_, BTreeSet<_>> = kept
@@ -637,6 +649,10 @@ pub fn export(
                 kassiber_store::optional::BITCOIN_ACCOUNTS,
             )
             .map_err(storage_error)?;
+        }
+        if *table == "bitcoin_wallet_checks" {
+            kassiber_store::optional::ensure(target_conn, kassiber_store::optional::BITCOIN_CHECKS)
+                .map_err(storage_error)?;
         }
         if *table == "bitcoin_signer_events" {
             kassiber_store::optional::ensure(

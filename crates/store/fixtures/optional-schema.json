@@ -84,6 +84,14 @@
       "CREATE INDEX idx_bitcoin_signer_txid ON bitcoin_signer_events(wallet_id, policy, profile_id, txid, id, kind)"
     ]
   ],
+  "bitcoin_checks": [
+    [
+      "table",
+      "bitcoin_wallet_checks",
+      "bitcoin_wallet_checks",
+      "CREATE TABLE bitcoin_wallet_checks (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, revision TEXT NOT NULL, history TEXT NOT NULL)"
+    ]
+  ],
   "bitcoin_signers": [
     [
       "index",

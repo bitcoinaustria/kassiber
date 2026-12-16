@@ -370,11 +370,8 @@ fn remember(a: &mut App, device: bool) {
     let Some(review) = f.review.clone() else {
         return;
     };
-    if super::super::local::address(a, &review, device)
-        && let Some(f) = &mut a.wallets.detail.draft
-    {
-        f.receive.recorded = true;
-    }
+    let serial = f.serial;
+    super::super::local::address(a, &review, device, serial);
 }
 
 fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El {
@@ -455,7 +452,7 @@ fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El 
     }
     if let Some(device) = comparison_method(f) {
         view = view
-            .child(ui::helper(tk, &t("connections:localChecks.storage")))
+            .child(ui::helper(tk, &super::super::local::storage(a)))
             .child(
                 button(
                     tk,
@@ -962,7 +959,8 @@ mod tests {
     fn recording_requires_a_separate_confirmation_and_exact_current_address() {
         let mut a = page::tests::payment();
         scene_receive(&mut a, true, false);
-        let dir = super::super::super::local::fixture(&mut a);
+        use super::super::super::local;
+        local::fixture(&mut a);
         let f = a.wallets.detail.draft.as_mut().unwrap();
         let v = f.review.as_mut().unwrap();
         v["account_id"] = json!("c".repeat(64));
@@ -976,18 +974,19 @@ mod tests {
         assert_eq!(comparison_method(f), None);
         f.receive.comparison = TextEdit::new(&addr);
         assert_eq!(comparison_method(f), Some(false));
-        let path = dir.join("c".repeat(64));
         remember(&mut a, true);
-        assert!(!path.exists());
+        assert!(local::sent(&a).is_empty());
         remember(&mut a, false);
         remember(&mut a, false);
-        let raw = std::fs::read_to_string(path).unwrap();
-        let log: Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(log["events"].as_array().unwrap().len(), 1);
-        assert_eq!(log["events"][0]["check"]["Address"]["branch"], 1);
-        assert_eq!(log["events"][0]["check"]["Address"]["index"], 12);
-        assert!(!raw.contains(&addr));
-        std::fs::remove_dir_all(dir).unwrap();
+        let edits = local::sent(&a);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["edit"]["Address"]["branch"], 1);
+        assert_eq!(edits[0]["edit"]["Address"]["index"], 12);
+        assert!(!json!(edits).to_string().contains(&addr));
+        assert!(!a.wallets.detail.draft.as_ref().unwrap().receive.recorded);
+        let check = edits[0]["edit"].clone();
+        local::answer_check(&mut a, check, 123);
+        assert!(a.wallets.detail.draft.as_ref().unwrap().receive.recorded);
     }
     #[test]
     fn zoom_only_changes_the_presentation_of_the_current_address() {

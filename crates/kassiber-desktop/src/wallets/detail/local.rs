@@ -1,294 +1,129 @@
-//! Optional, account-scoped observations kept beside desktop preferences.
-//! Only typed observations cross the persistence boundary. No raw replies,
-//! file paths, signatures, addresses, fingerprints or free-form notes.
+//! Private, book-backed wallet checks. The desktop holds only the current
+//! view and tickets for the active account. The daemon owns every write.
 use super::{signers, ui};
 use crate::{
-    app::{App, ToastTone},
+    app::{App, Reply, Ticket, ToastTone},
     i18n::t,
-    persist::file,
     theme::Tk,
     ui::button::{Size, Variant, button},
 };
 use rune::{El, col, row, text};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use serde_json::{Value, json};
+
+#[path = "../../../../wallets/src/draft/checks.rs"]
+#[rustfmt::skip]
+mod checks;
+pub(super) use checks::{Channel, Format, Metadata};
+use checks::{Check, DEVICES, Edit, Event, LABELS, Log, ROLES, id};
+mod legacy;
 
 #[path = "../../../../wallets/src/draft/policy_snapshot.rs"]
 #[rustfmt::skip]
 mod policy_snapshot;
 use policy_snapshot::WalletPolicySnapshot;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(super) enum Format {
-    Descriptor,
-    Combined,
-    Branches,
-    Core,
-    Specter,
-    Electrum,
-    Caravan,
-    Multisig,
-    Diy,
-    Bsms,
-    Account,
-}
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(super) enum Channel {
-    File,
-    ClipboardRequested,
-    Qr,
-    Bbqr,
-    Ur,
-    CryptoOutput,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-enum Check {
-    #[serde(rename = "Bip137Signer")]
+enum Purpose {
+    Update,
+    Clear,
+    Import(Box<Log>),
+    #[cfg(feature = "pro")]
     Signer {
+        nonce: String,
         key: String,
         usb: bool,
+        utc: u64,
     },
+    #[cfg(feature = "pro")]
     Address {
+        serial: u64,
         branch: u8,
         index: u32,
         device: bool,
     },
-    Export {
-        format: Format,
-        channel: Channel,
-    },
-    Changed {
-        previous: String,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Event {
-    utc: u64,
-    policy: String,
-    version: u32,
-    check: Check,
-}
-
-#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Metadata {
-    device: u8,
-    role: u8,
-    label: u8,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Log {
-    schema: u8,
-    account: String,
-    policy: String,
-    version: u32,
-    exports: bool,
-    metadata: BTreeMap<String, Metadata>,
-    events: Vec<Event>,
-}
-
-fn id(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
-
-pub(super) fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-impl Log {
-    fn new(account: &str, policy: &str) -> Self {
-        Self {
-            schema: 1,
-            account: account.into(),
-            policy: policy.into(),
-            version: 1,
-            exports: false,
-            metadata: BTreeMap::new(),
-            events: vec![],
-        }
-    }
-    fn valid(&self, account: &str) -> bool {
-        self.schema == 1
-            && self.account == account
-            && id(account)
-            && id(&self.policy)
-            && self.metadata.iter().all(|(key, m)| id(key) && m.valid())
-            && self.version > 0
-            && self.events.iter().all(|e| {
-                id(&e.policy)
-                    && e.utc < 253402300800
-                    && (1..=self.version).contains(&e.version)
-                    && match &e.check {
-                        Check::Signer { key, .. } => id(key),
-                        Check::Address { branch, index, .. } => *branch <= 1 && *index < 1 << 31,
-                        Check::Changed { previous } => id(previous),
-                        Check::Export { .. } => true,
-                    }
-            })
-    }
-    fn observe(&mut self, policy: &str, utc: u64) -> Result<(), ()> {
-        if self.policy != policy {
-            self.version = self.version.checked_add(1).ok_or(())?;
-            let previous = std::mem::replace(&mut self.policy, policy.to_owned());
-            self.push(Check::Changed { previous }, utc);
-        }
-        Ok(())
-    }
-    fn push(&mut self, check: Check, utc: u64) {
-        self.events.push(Event {
-            utc,
-            policy: self.policy.clone(),
-            version: self.version,
-            check,
-        });
-    }
-    fn read(path: &Path, account: &str) -> Result<Option<Self>, ()> {
-        match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Ok(m) if m.is_file() => {
-                let v: Self =
-                    serde_json::from_value(file::read(path).ok_or(())?).map_err(|_| ())?;
-                if !v.valid(account) {
-                    return Err(());
-                }
-                Ok(Some(v))
-            }
-            _ => Err(()),
-        }
-    }
 }
 
 #[derive(Default)]
 pub(super) struct State {
     account: String,
     policy: String,
+    revision: Option<String>,
     log: Option<Log>,
+    pending: Vec<(Ticket, Purpose)>,
     failed: bool,
+    policy_changed: bool,
+    partial: bool,
     expanded: bool,
     confirm: bool,
     page: usize,
+    legacy: Option<Log>,
     #[cfg(test)]
-    fixture: Option<PathBuf>,
+    fixture: Option<std::path::PathBuf>,
 }
 
 impl State {
-    fn path(&self, account: &str) -> Option<PathBuf> {
-        #[cfg(test)]
-        if let Some(dir) = &self.fixture {
-            return Some(dir.join(account));
-        }
-        if !id(account) {
-            return None;
-        }
-        crate::persist::wallet_history_path(account)
-    }
-
-    pub(super) fn load(&mut self, account: &str, policy: &str) {
-        if !id(policy) || !id(account) {
+    pub(super) fn load(&mut self, account: &str, policy: &str, v: &Value) {
+        if !id(account) || !id(policy) {
             *self = Self::default();
             return;
         }
         let same = self.account == account && self.policy == policy;
-        let result = self
-            .path(account)
-            .ok_or(())
-            .and_then(|p| Log::read(&p, account));
+        let revision = v["checks_revision"].as_str().map(String::from);
+        let partial = v["address"].is_string();
+        // Keep a complete roster when the same revision is previewed in Receive.
+        if partial
+            && same
+            && !self.partial
+            && revision.is_some()
+            && self.revision == revision
+            && self.log.is_some()
+        {
+            return;
+        }
+        let log = v
+            .get("checks_history")
+            .and_then(|v| serde_json::from_value::<Log>(v.clone()).ok())
+            .filter(|l| l.valid(account));
+        let failed = log.is_some() != revision.is_some()
+            || (v.get("checks_history").is_some() && log.is_none());
+        let roster = v["identity"].is_object();
+        let legacy = if roster && log.is_none() && !failed {
+            legacy::read(self, account)
+        } else {
+            None
+        };
         *self = Self {
             account: account.into(),
             policy: policy.into(),
-            failed: result.is_err(),
-            log: result.ok().flatten(),
-            expanded: same && self.expanded,
+            revision,
+            log,
+            failed,
+            partial,
+            policy_changed: v["checks_policy_changed"] == true,
+            expanded: legacy.is_some() || same && self.expanded,
+            legacy,
+            pending: if same {
+                std::mem::take(&mut self.pending)
+            } else {
+                vec![]
+            },
             #[cfg(test)]
             fixture: self.fixture.clone(),
-            ..Self::default()
+            ..Default::default()
         };
-        // Once the user has saved a check, retain observed policy transitions
-        // even across A → B → A. Merely viewing an untracked account never writes.
-        if self.log.as_ref().is_some_and(|l| {
-            l.policy != policy
-                && (l.exports
-                    || l.events
-                        .iter()
-                        .any(|e| matches!(e.check, Check::Signer { .. } | Check::Address { .. })))
-        }) && self.change(|_| {}).is_err()
-        {
-            self.failed = true;
+    }
+
+    pub(super) fn bind_descriptor(&mut self, v: &Value) {
+        if v["account_id"] != self.account || v["policy_id"] != self.policy {
+            self.bind(v);
         }
     }
 
     pub(super) fn bind(&mut self, v: &Value) {
         if let (Some(a), Some(p)) = (v["account_id"].as_str(), v["policy_id"].as_str()) {
-            self.load(a, p);
+            self.load(a, p, v);
         } else {
             *self = Self::default();
         }
-    }
-
-    fn change(&mut self, edit: impl FnOnce(&mut Log)) -> Result<(), ()> {
-        let p = self.path(&self.account).ok_or(())?;
-        self.commit(&p, edit)
-    }
-
-    // Serialize compare-and-replace across desktop windows. The lock has
-    // no account identifier or contents and is only opened for opted-in history.
-    fn lock(p: &Path) -> Result<std::fs::File, ()> {
-        let dir = p.parent().ok_or(())?;
-        std::fs::create_dir_all(dir).map_err(|_| ())?;
-        let mut opts = std::fs::OpenOptions::new();
-        opts.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let lock = opts.open(dir.join(".wallet-checks.lock")).map_err(|_| ())?;
-        lock.try_lock().map_err(|_| ())?;
-        Ok(lock)
-    }
-
-    fn commit(&mut self, p: &Path, edit: impl FnOnce(&mut Log)) -> Result<(), ()> {
-        if self.failed || !id(&self.policy) || !id(&self.account) {
-            return Err(());
-        }
-        let _lock = Self::lock(p)?;
-        // Never replace an unreadable history or a different window's update.
-        if Log::read(p, &self.account)? != self.log {
-            return Err(());
-        }
-        let mut next = self
-            .log
-            .clone()
-            .unwrap_or_else(|| Log::new(&self.account, &self.policy));
-        next.observe(&self.policy, now())?;
-        edit(&mut next);
-        if !next.valid(&self.account) {
-            return Err(());
-        }
-        let doc = serde_json::to_value(&next).map_err(|_| ())?;
-        if serde_json::to_vec_pretty(&doc).map_err(|_| ())?.len() >= file::MAX_BYTES as usize {
-            return Err(());
-        }
-        file::write(p, &doc).map_err(|_| ())?;
-        self.log = Some(next);
-        self.page = 0;
-        self.confirm = false;
-        Ok(())
     }
 
     fn current(&self, e: &Event, snapshot: &WalletPolicySnapshot) -> bool {
@@ -319,28 +154,134 @@ fn failed(a: &mut App) {
     );
 }
 
-pub(super) fn export(a: &mut App, format: Format, channel: Channel) {
+fn send(a: &mut App, edit: Edit, purpose: Purpose) -> bool {
+    let s = &a.wallets.detail.local;
+    if !signers::visible(a) || s.failed || s.account.is_empty() {
+        return false;
+    }
+    if !s.pending.is_empty() && !matches!(edit, Edit::Export { .. }) {
+        return false;
+    }
+    let kind = match &edit {
+        #[cfg(feature = "pro")]
+        Edit::Signer { .. } | Edit::Address { .. } => crate::wallets::pro::SIGNERS,
+        _ => super::INSPECTION,
+    };
+    let args = json!({"action":"checks","wallet":a.wallets.detail.wallet,"account":s.account,
+        "policy":s.policy,"revision":s.revision,"edit":edit});
+    let ticket = a.send_ticket(kind, args, signers::TAG);
+    a.wallets.detail.local.pending.push((ticket, purpose));
+    true
+}
+
+pub(super) fn observe(a: &mut App) {
+    let s = &a.wallets.detail.local;
+    if s.log
+        .as_ref()
+        .is_some_and(|l| l.policy != s.policy && (l.tracking() || s.policy_changed))
+    {
+        send(a, Edit::Observe, Purpose::Update);
+    }
+}
+
+pub(super) fn reply(a: &mut App, r: &Reply) -> bool {
+    let Some(i) = a
+        .wallets
+        .detail
+        .local
+        .pending
+        .iter()
+        .position(|(t, _)| t.answers(a))
+    else {
+        return false;
+    };
+    let (_, purpose) = a.wallets.detail.local.pending.remove(i);
     if !signers::visible(a) {
-        return;
+        return true;
     }
-    let d = &a.wallets.detail;
-    if format == Format::Descriptor {
-        if !d.output.as_ref().is_some_and(|o| {
-            o.binding.as_ref().is_some_and(|(account, policy)| {
-                account == &d.local.account && policy == &d.local.policy
-            })
-        }) {
-            return;
-        }
-    } else if bound(a).is_none() {
-        return;
-    }
-    let s = &mut a.wallets.detail.local;
-    if s.log.as_ref().is_some_and(|l| l.exports)
-        && s.change(|l| l.push(Check::Export { format, channel }, now()))
-            .is_err()
+    let d = &mut a.wallets.detail;
+    let s = &mut d.local;
+    let kind = match &purpose {
+        #[cfg(feature = "pro")]
+        Purpose::Signer { .. } | Purpose::Address { .. } => crate::wallets::pro::SIGNERS,
+        _ => super::INSPECTION,
+    };
+    if r.kind != kind
+        || r.error.is_some()
+        || r.data["wallet"] != d.wallet
+        || r.data["account_id"] != s.account
+        || r.data["policy_id"] != s.policy
+        || matches!(purpose, Purpose::Clear) != r.data.get("checks_history").is_none()
     {
         failed(a);
+        return true;
+    }
+    s.bind(&r.data);
+    if s.failed || s.log.as_ref().is_some_and(|l| l.policy != s.policy) {
+        failed(a);
+        return true;
+    }
+    match purpose {
+        Purpose::Import(source) => legacy::finish(a, *source),
+        #[cfg(feature = "pro")]
+        Purpose::Signer {
+            nonce,
+            key,
+            usb,
+            utc,
+        } => {
+            if s.log
+                .as_ref()
+                .and_then(|l| l.events.last())
+                .is_some_and(|e| e.utc == utc && e.check == Check::Signer { key, usb })
+            {
+                signers::health::recorded(a, &nonce);
+            } else {
+                failed(a);
+            }
+        }
+        #[cfg(feature = "pro")]
+        Purpose::Address {
+            serial,
+            branch,
+            index,
+            device,
+        } => {
+            if s.log
+                .as_ref()
+                .and_then(|l| l.events.last())
+                .is_some_and(|e| {
+                    e.check
+                        == Check::Address {
+                            branch,
+                            index,
+                            device,
+                        }
+                })
+            {
+                super::draft::recorded(a, serial, branch, index);
+            } else {
+                failed(a);
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+pub(super) fn export(a: &mut App, format: Format, channel: Channel) {
+    let d = &a.wallets.detail;
+    let enabled = if format == Format::Descriptor {
+        d.output.as_ref().is_some_and(|o| {
+            o.binding.as_ref().is_some_and(|(account, policy)| {
+                account == &d.local.account && policy == &d.local.policy && o.record_exports
+            })
+        })
+    } else {
+        bound(a).is_some() && d.local.log.as_ref().is_some_and(|l| l.exports)
+    };
+    if enabled {
+        send(a, Edit::Export { format, channel }, Purpose::Update);
     }
 }
 
@@ -400,54 +341,60 @@ fn key(data: &Value, fp: &str) -> Option<String> {
 }
 
 #[cfg(feature = "pro")]
-pub(super) fn signer(a: &mut App, fp: &str, usb: bool, utc: u64) -> bool {
-    let Some(key) = bound(a).and_then(|v| key(v, fp)) else {
-        return false;
-    };
-    if a.wallets
-        .detail
-        .local
-        .change(|log| log.push(Check::Signer { key, usb }, utc))
-        .is_err()
-    {
-        failed(a);
-        return false;
+pub(super) fn signer(a: &mut App, fp: &str, usb: bool, utc: u64, nonce: String, signature: String) {
+    if let Some(key) = bound(a).and_then(|v| key(v, fp)) {
+        send(
+            a,
+            Edit::Signer {
+                fingerprint: fp.to_owned(),
+                usb,
+                utc,
+                nonce: nonce.clone(),
+                signature,
+            },
+            Purpose::Signer {
+                nonce,
+                key,
+                usb,
+                utc,
+            },
+        );
     }
-    true
 }
 
 #[cfg(feature = "pro")]
-pub(super) fn address(a: &mut App, v: &Value, device: bool) -> bool {
-    if !signers::visible(a)
-        || !a.wallets.detail.local.matches_address(v)
-        || v["wallet"] != a.wallets.detail.wallet
-    {
-        return false;
+pub(super) fn address(a: &mut App, v: &Value, device: bool, serial: u64) {
+    if !a.wallets.detail.local.matches_address(v) || v["wallet"] != a.wallets.detail.wallet {
+        return;
     }
     let (Some(branch @ 0..=1), Some(index @ 0..=2147483647)) =
         (v["branch"].as_u64(), v["index"].as_u64())
     else {
-        return false;
+        return;
     };
-    if a.wallets
-        .detail
-        .local
-        .change(|log| {
-            log.push(
-                Check::Address {
-                    branch: branch as u8,
-                    index: index as u32,
-                    device,
-                },
-                now(),
-            )
-        })
-        .is_err()
-    {
-        failed(a);
-        return false;
-    }
-    true
+    let (branch, index) = (branch as u8, index as u32);
+    send(
+        a,
+        Edit::Address {
+            branch,
+            index,
+            device,
+        },
+        Purpose::Address {
+            serial,
+            branch,
+            index,
+            device,
+        },
+    );
+}
+
+pub(super) fn storage(a: &App) -> String {
+    label(if super::encrypted(a) {
+        "encrypted"
+    } else {
+        "unencrypted"
+    })
 }
 
 fn label(key: &str) -> String {
@@ -523,13 +470,17 @@ pub(super) fn status(a: &App, tk: &Tk, fp: &str) -> Option<El> {
         .map(Metadata::summary)
         .unwrap_or_default();
     let mut stale = false;
-    if let Some(e) = log
+    if let Some((i, e)) = log
         .events
         .iter()
+        .enumerate()
         .rev()
-        .find(|e| matches!(&e.check,Check::Signer{key,..} if key==&id))
+        .find(|(_, e)| matches!(&e.check,Check::Signer{key,..} if key==&id))
     {
         stale = !state.current(e, &snap);
+        if i < log.imported {
+            parts.push(label("imported"));
+        }
         parts.push(format!(
             "{} · {}",
             label(if stale { "outdated" } else { "verified" }),
@@ -553,7 +504,7 @@ pub(super) fn address_status(a: &App, tk: &Tk, v: &Value) -> Option<El> {
         return None;
     }
     let log = state.log.as_ref()?;
-    let event = log.events.iter().rev().find(|e| {
+    let (i, event) = log.events.iter().enumerate().rev().find(|(_, e)| {
         matches!(e.check, Check::Address { branch, index, .. }
             if v["branch"] == branch && v["index"] == index)
     })?;
@@ -568,7 +519,11 @@ pub(super) fn address_status(a: &App, tk: &Tk, v: &Value) -> Option<El> {
         &format!(
             "{} · {}",
             label(if device { "deviceMatch" } else { "manualMatch" }),
-            stamp(event.utc)
+            if i < log.imported {
+                format!("{} · {}", label("imported"), stamp(event.utc))
+            } else {
+                stamp(event.utc)
+            }
         ),
     ))
 }
@@ -582,17 +537,8 @@ fn clear(a: &mut App) {
         s.confirm = true;
         return;
     }
-    let Some(p) = s.path(&s.account) else { return };
-    if let Ok(_lock) = State::lock(&p)
-        && Log::read(&p, &s.account).is_ok_and(|log| log == s.log)
-        && std::fs::remove_file(p).is_ok()
-    {
-        s.log = None;
-        s.confirm = false;
-        s.page = 0;
-    } else {
-        failed(a)
-    }
+
+    send(a, Edit::Clear, Purpose::Clear);
 }
 
 pub(super) fn section(a: &App, tk: &Tk) -> Option<El> {
@@ -646,30 +592,43 @@ pub(super) fn section(a: &App, tk: &Tk) -> Option<El> {
         return Some(body);
     }
     body = body
-        .child(ui::helper(tk, &label("storage")))
+        .child(ui::helper(tk, &storage(a)))
         .child(ui::helper(tk, &label("privacy")))
         .child(ui::checkbox_row(
             tk,
             "local-exports",
             log.is_some_and(|l| l.exports),
-            true,
+            s.pending.is_empty(),
             &label("exports"),
             ui::helper(tk, &label("exports")).grow(1.).w(0.),
             |a| {
-                if bound(a).is_some()
-                    && a.wallets
+                if bound(a).is_some() {
+                    let enabled = a
+                        .wallets
                         .detail
                         .local
-                        .change(|l| l.exports = !l.exports)
-                        .is_err()
-                {
-                    failed(a)
+                        .log
+                        .as_ref()
+                        .is_some_and(|l| l.exports);
+                    send(a, Edit::Exports(!enabled), Purpose::Update);
                 }
             },
         ));
+    if s.legacy.is_some() {
+        body = body
+            .child(ui::helper(tk, &label("legacy")))
+            .child(local_button(tk, "migrate").on_press(legacy::migrate));
+    }
     let Some(log) = log else { return Some(body) };
     const PAGE: usize = 6;
-    for e in log.events.iter().rev().skip(s.page * PAGE).take(PAGE) {
+    for (i, e) in log
+        .events
+        .iter()
+        .enumerate()
+        .rev()
+        .skip(s.page * PAGE)
+        .take(PAGE)
+    {
         let current = s.current(e, &snap);
         let desc = match &e.check {
             Check::Signer { key, usb } => {
@@ -709,7 +668,10 @@ pub(super) fn section(a: &App, tk: &Tk) -> Option<El> {
                 &e.policy[..8]
             ),
         };
-        let details = format!("{} · v{} · {}", stamp(e.utc), e.version, &e.policy[..8]);
+        let mut details = format!("{} · v{} · {}", stamp(e.utc), e.version, &e.policy[..8]);
+        if i < log.imported {
+            details = format!("{} · {details}", label("imported"));
+        }
         body = body.child(
             col()
                 .w_full()
@@ -812,27 +774,47 @@ pub(super) fn scene(a: &mut App, editing: bool) {
 }
 
 #[cfg(test)]
-pub(super) fn fixture(a: &mut App) -> PathBuf {
-    let dir = file::temp_dir("local-checks");
+pub(super) fn fixture(a: &mut App) {
     let d = &mut a.wallets.detail;
-    d.local.fixture = Some(dir.clone());
-    d.local.load(&"c".repeat(64), &"a".repeat(64));
+    d.local.load(&"c".repeat(64), &"a".repeat(64), &Value::Null);
     if let Some(h) = &mut d.signers {
-        h.data["names"] = serde_json::json!({"aa0000bb":"Finance"});
-        h.data["policy"] = serde_json::json!(d.local.policy);
-        h.data["identity"] = serde_json::json!({"account":d.local.account,"policy":d.local.policy,
-            "network":"signet","script":"wpkh","required":1,"keys":{"aa0000bb":"d".repeat(64)}});
+        h.data["names"] = json!({"aa0000bb":"Finance"});
+        h.data["policy"] = json!(d.local.policy);
+        h.data["identity"] = json!({"account":d.local.account,"policy":d.local.policy,"network":"signet","script":"wpkh","required":1,"keys":{"aa0000bb":"d".repeat(64)}});
     }
-    dir
 }
-
 #[cfg(test)]
 pub(super) fn enable_exports(a: &mut App) {
-    a.wallets
-        .detail
-        .local
-        .change(|log| log.exports = true)
-        .unwrap();
+    let s = &mut a.wallets.detail.local;
+    let mut l = Log::new(&s.account, &s.policy);
+    l.exports = true;
+    s.log = Some(l);
+    s.revision = Some("test".into());
+}
+#[cfg(test)]
+pub(super) fn sent(a: &App) -> Vec<&Value> {
+    a.sent_args
+        .values()
+        .filter(|v| v["action"] == "checks")
+        .collect()
+}
+
+#[cfg(all(test, feature = "pro"))]
+pub(super) fn answer_check(a: &mut App, check: Value, utc: u64) {
+    let s = &a.wallets.detail.local;
+    let mut l = Log::new(&s.account, &s.policy);
+    l.push(serde_json::from_value(check).unwrap(), utc);
+    let response = json!({"wallet":a.wallets.detail.wallet,"account_id":s.account,"policy_id":s.policy,"checks_history":l,"checks_revision":"rev"});
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, _, _))| *tag == signers::TAG)
+        .unwrap()
+        .0
+        .clone();
+    crate::app::tests::drop_answers(a);
+    crate::app::tests::answer(a, &id, crate::wallets::pro::SIGNERS, response);
+    a.pump();
 }
 
 #[cfg(test)]

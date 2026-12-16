@@ -229,6 +229,21 @@ pub fn execute(
                 Value::Int((n as i64).into()),
             );
         }
+        if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_CHECKS)
+            .map_err(|e| AppError::new(e.code, e.message))?
+        {
+            let n = tx
+                .execute(
+                    "DELETE FROM bitcoin_wallet_checks WHERE profile_id=?",
+                    [&pid],
+                )
+                .map_err(sql_error)?;
+            replace(
+                &mut removed,
+                "bitcoin_wallet_checks",
+                Value::Int((n as i64).into()),
+            );
+        }
         if kassiber_store::optional::present(&tx, kassiber_store::optional::BITCOIN_SIGNERS)
             .map_err(|e| AppError::new(e.code, e.message))?
         {

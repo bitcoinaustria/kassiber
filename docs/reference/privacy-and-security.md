@@ -2168,24 +2168,28 @@ against a compromised host or prove which device produced a file signature.
 
 ### Local wallet checks
 
-The desktop stores [optional checks and exports](kassiber-pro.md#local-checks-and-exports)
-in a separate, unencrypted file beside its preferences, named
-`desktop-ui.json.checks-<account digest>` by default. On Unix the file
-is owner-only. Book encryption does not protect it. Protect your OS
-account and backups. Someone with access to the file can correlate
-observations and infer activity, device models, roles and address indices.
-The file is editable and supplies no independent proof of control or recovery.
+The book stores [optional checks and exports](kassiber-pro.md#checks-and-exports)
+with the same encryption as the rest of the database. A book without a
+passphrase stores them in clear text. Full backups and book copies include
+them. Network partitions carry only the selected wallets' records. Anyone
+with access to the open book can correlate activity, device models, roles
+and address indices. These observations cannot prove control or recovery.
 
 The history stores opaque account, policy and key identifiers, policy
 versions, UTC times, methods, branch and index, export format and channel,
 and optional predefined signer attributes. Once a check is saved or
 export tracking is on, observing a changed policy records a new version.
-The file contains no addresses, signer names, key fingerprints, public
+History contains no addresses, signer names, key fingerprints, public
 keys, descriptors, challenges, signatures, export contents or paths.
-Kassiber excludes it from book backups, sync, AI tools and diagnostics.
-Clearing it in **Signers** also turns off export tracking for that account.
-Removing a book does not delete these desktop files. A separate reminder
-preference can be cleared from the signer test.
+It stays out of AI tools, MCP and diagnostics. Clearing it in **Signers**
+also turns off export tracking. Personal reminders stay in device preferences.
+
+Earlier builds used an unencrypted file beside desktop preferences,
+`desktop-ui.json.checks-<account digest>` by default. Opening **Signers**
+checks for that file when the account has no history in the book. Moving
+it requires a click. A failed transfer, a changed source or a missing
+confirmation leaves the file in place. Deleting a book cannot remove
+unmigrated device files or previous backups.
 
 ## Native reduced PSBT privacy reads
 

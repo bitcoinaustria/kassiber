@@ -31,6 +31,7 @@ pub(super) struct Output {
     pending: Option<Ticket>,
     value: Option<Zeroizing<String>>,
     pub(super) binding: Option<(String, String)>,
+    pub(super) record_exports: bool,
     qr: Option<Frames>,
 }
 
@@ -77,6 +78,7 @@ pub(super) fn open(a: &mut App, mode: Mode) {
         pending: Some(pending),
         value: None,
         binding: None,
+        record_exports: false,
         qr: None,
     }));
 }
@@ -121,9 +123,10 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         );
         return;
     };
-    a.wallets.detail.local.bind(&r.data);
+    a.wallets.detail.local.bind_descriptor(&r.data);
     let o = a.wallets.detail.output.as_mut().unwrap();
     o.pending = None;
+    o.record_exports = r.data["record_exports"] == true;
     o.binding = r.data["account_id"]
         .as_str()
         .zip(r.data["policy_id"].as_str())
@@ -478,29 +481,24 @@ mod tests {
     #[test]
     fn only_a_handoff_of_the_bound_descriptor_creates_a_history_entry() {
         let mut a = test_wallet();
-        let dir = local::fixture(&mut a);
-        local::enable_exports(&mut a);
-        let path = dir.join("c".repeat(64));
+        local::fixture(&mut a);
         open(&mut a, Mode::Text);
         deliver(
             &mut a,
-            json!({"wallet":"w","descriptor":"public material","account_id":"c".repeat(64),"policy_id":"a".repeat(64)}),
+            json!({"wallet":"w","descriptor":"public material","account_id":"c".repeat(64),"policy_id":"a".repeat(64),"record_exports":true}),
         );
-        let read = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
-        assert_eq!(read()["events"], json!([]));
+        assert!(local::sent(&a).is_empty());
         switch(&mut a);
-        assert_eq!(read()["events"][0]["check"]["Export"]["channel"], "Qr");
+        assert_eq!(local::sent(&a)[0]["edit"]["Export"]["channel"], "Qr");
         switch(&mut a);
         a.wallets
             .detail
             .local
-            .load(&"c".repeat(64), &"b".repeat(64));
+            .load(&"c".repeat(64), &"b".repeat(64), &Value::Null);
         switch(&mut a);
-        let log = read();
-        assert_eq!(log["events"].as_array().unwrap().len(), 2);
-        assert!(log["events"][1]["check"]["Changed"].is_object());
-        assert!(!log.to_string().contains("public material"));
-        std::fs::remove_dir_all(dir).unwrap();
+        let edits = local::sent(&a);
+        assert_eq!(edits.len(), 1);
+        assert!(!json!(edits).to_string().contains("public material"));
     }
 
     #[test]

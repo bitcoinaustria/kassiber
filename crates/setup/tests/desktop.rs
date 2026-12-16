@@ -475,6 +475,7 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
     let tx = kassiber_store::write_transaction(conn).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_ACCOUNTS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
+    kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_CHECKS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_PROPOSALS).unwrap();
     kassiber_store::optional::ensure(&tx, kassiber_store::optional::BITCOIN_WORKSPACE).unwrap();
     tx.execute_batch(
@@ -482,6 +483,8 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
         SELECT 'vault',workspace_id,id,'Vault','descriptor','{}','2026' FROM profiles LIMIT 1;
         INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
         SELECT id,profile_id,'g','Test','binding','v' FROM wallets WHERE id='vault';
+        INSERT INTO bitcoin_wallet_checks(profile_id,wallet_id,revision,history)
+        SELECT profile_id,id,'v','{}' FROM wallets WHERE id='vault';
         INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
         SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE id='vault';
         INSERT INTO bitcoin_pending(wallet_id,profile_id,review_id,revision,proposal,progress)
@@ -510,7 +513,11 @@ fn signer_history_survives_reset_but_is_removed_by_wipe() {
             .unwrap(),
             i64::from(!wipe)
         );
-        for table in ["bitcoin_pending", "bitcoin_workspace_events"] {
+        for table in [
+            "bitcoin_pending",
+            "bitcoin_workspace_events",
+            "bitcoin_wallet_checks",
+        ] {
             assert_eq!(
                 conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
                     .get::<_, i64>(0))

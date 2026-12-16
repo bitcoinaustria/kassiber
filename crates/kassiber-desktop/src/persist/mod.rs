@@ -68,7 +68,7 @@ pub fn pro_path() -> Option<PathBuf> {
         .map(|p| p.with_added_extension("experimental-pro"))
 }
 
-pub(crate) fn wallet_history_path(account: &str) -> Option<PathBuf> {
+pub(crate) fn legacy_wallet_history_path(account: &str) -> Option<PathBuf> {
     if account.len() != 64 || !account.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }

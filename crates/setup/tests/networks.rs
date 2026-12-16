@@ -445,7 +445,10 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
         conn.execute_batch("INSERT INTO bitcoin_account_memberships(wallet_id,profile_id,group_id,label,binding,revision)
         SELECT id,profile_id,'g','Display group','binding','rev' FROM wallets WHERE profile_id='profile-1'").unwrap();
         kassiber_store::optional::ensure(conn, kassiber_store::optional::BITCOIN_SIGNERS).unwrap();
-        conn.execute_batch("INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
+        kassiber_store::optional::ensure(conn, kassiber_store::optional::BITCOIN_CHECKS).unwrap();
+        conn.execute_batch("INSERT INTO bitcoin_wallet_checks(profile_id,wallet_id,revision,history)
+        SELECT profile_id,id,'v','{}' FROM wallets WHERE profile_id='profile-1';
+        INSERT INTO bitcoin_signer_events(profile_id,wallet_id,policy,kind,names_json,recorded_at)
         SELECT profile_id,id,'policy','names','{}','2026' FROM wallets WHERE profile_id='profile-1'").unwrap();
         let attachments = f._root.path().join("attachments");
         fs::create_dir(&attachments).unwrap();
@@ -570,6 +573,15 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
                 .unwrap(),
             "wallet-a"
         );
+        let selected: String = target
+            .connection()
+            .query_row(
+                "SELECT group_concat(wallet_id) FROM bitcoin_wallet_checks",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(selected, "wallet-a");
         let age: String = target
             .connection()
             .query_row(

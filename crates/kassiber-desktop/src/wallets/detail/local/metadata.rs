@@ -1,36 +1,6 @@
 use super::*;
-// Stable persisted codes. Append new choices, never reorder or reuse a code.
-const DEVICES: &[&str] = &[
-    "",
-    "BitBox02",
-    "Trezor One",
-    "Trezor Model T",
-    "Trezor Safe 3",
-    "Trezor Safe 5",
-    "Ledger Nano S Plus",
-    "Ledger Nano X",
-    "COLDCARD Mk4",
-    "COLDCARD Q",
-    "Jade",
-    "Passport",
-    "Specter DIY",
-];
-const ROLES: &[&str] = &[
-    "none",
-    "personal",
-    "management",
-    "finance",
-    "operations",
-    "external",
-];
-const LABELS: &[&str] = &["none", "primary", "secondary", "reserve", "temporary"];
 
 impl Metadata {
-    pub(super) fn valid(&self) -> bool {
-        (self.device as usize) < DEVICES.len()
-            && (self.role as usize) < ROLES.len()
-            && (self.label as usize) < LABELS.len()
-    }
     pub(super) fn summary(&self) -> Vec<String> {
         let mut v = vec![];
         if self.device > 0 {
@@ -73,7 +43,8 @@ pub(in crate::wallets::detail) fn editor(
     let mut panel = col()
         .w_full()
         .gap(tk.r(0.45))
-        .child(ui::label(tk, &label("metadata")));
+        .child(ui::label(tk, &label("metadata")))
+        .child(ui::helper(tk, &storage(a)));
     for (field, choices, selected) in [
         ("device", DEVICES, draft.device),
         ("role", ROLES, draft.role),
@@ -155,20 +126,5 @@ pub(in crate::wallets::detail) fn save_metadata(a: &mut App, fp: &str, m: Metada
     let Some(k) = bound(a).and_then(|v| key(v, fp)) else {
         return false;
     };
-    if a.wallets
-        .detail
-        .local
-        .change(|log| {
-            if m == Metadata::default() {
-                log.metadata.remove(&k);
-            } else {
-                log.metadata.insert(k, m);
-            }
-        })
-        .is_err()
-    {
-        failed(a);
-        return false;
-    }
-    true
+    send(a, Edit::Metadata { key: k, value: m }, Purpose::Update)
 }

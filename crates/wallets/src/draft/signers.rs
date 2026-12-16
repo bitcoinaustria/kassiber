@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "pro")]
 mod health;
 mod hex;
+pub(super) mod history;
 pub use hex::inspect as transaction_hex;
 mod transactions;
 
@@ -520,6 +521,9 @@ pub(super) fn summary(
 
 #[cfg(feature = "pro")]
 pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "checks" {
+        return history::update(conn, args, true);
+    }
     if args["action"] == "health" {
         return kassiber_setup::networks::read_snapshot(conn, || health::check(conn, args));
     }
@@ -532,6 +536,9 @@ pub fn dispatch(conn: &Connection, args: &Value) -> Result<Value> {
 /// Both desktop editions can inspect local on-chain evidence. This route
 /// cannot request setup, signing material, queue contents or a payment.
 pub fn inspection(conn: &Connection, args: &Value) -> Result<Value> {
+    if args["action"] == "checks" {
+        return history::update(conn, args, false);
+    }
     if args["action"] == "search" {
         return kassiber_setup::networks::read_snapshot(conn, || search::lookup(conn, args));
     }
@@ -610,6 +617,9 @@ fn output_descriptor(conn: &Connection, id: &str) -> Result<Value> {
             if let Ok(roster) = Roster::configuration(conn, id) {
                 out["account_id"] = json!(roster.snapshot.account_id);
                 out["policy_id"] = json!(roster.policy);
+                if history::exports(conn, &roster)? {
+                    out["record_exports"] = json!(true);
+                }
             }
             Ok(out)
         }

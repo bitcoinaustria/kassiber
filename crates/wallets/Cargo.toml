@@ -138,6 +138,8 @@ elements-miniscript = "0.5"
 bdk_wallet = { version = "=4.0.0-alpha.0", default-features = false, features = ["std"] }
 bdk_chain = { version = "=0.23.4", default-features = false, features = ["std"] }
 bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
+# The desktop and daemon share a closed, typed wallet-check record format.
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
 # Single-use Bitstamp request nonces; the standard library has no portable

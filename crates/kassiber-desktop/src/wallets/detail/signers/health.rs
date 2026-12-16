@@ -16,12 +16,14 @@ pub(super) struct State {
     saved: bool,
 }
 
-fn day() -> u64 {
+fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-        / 86400
+}
+fn day() -> u64 {
+    now() / 86400
 }
 
 // Separate wallet-policy and key hashes let the overview find due checks
@@ -188,8 +190,8 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         if s.challenge["nonce"] == v["nonce"] {
             if checking && v["verified"] == true {
                 s.verified = true;
-                s.checked_at = local::now();
-                s.proof = TextEdit::default();
+                s.checked_at = now();
+                // Keep the proof in this panel only until explicit save or close.
                 reminder(a, true);
                 return;
             }
@@ -257,16 +259,31 @@ fn remember(a: &mut App) {
     if !s.verified || s.saved || s.checked_at == 0 {
         return;
     }
-    let fp = s.fp.clone();
-    if local::signer(a, &fp, s.from_usb, s.checked_at)
-        && let Some(s) = a
-            .wallets
-            .detail
-            .signers
-            .as_mut()
-            .and_then(|h| h.health.as_mut())
+    let Some(nonce) = s.challenge["nonce"].as_str() else {
+        return;
+    };
+    let (fp, usb, time, nonce, proof) = (
+        s.fp.clone(),
+        s.from_usb,
+        s.checked_at,
+        nonce.to_owned(),
+        s.proof.text.trim().to_owned(),
+    );
+    local::signer(a, &fp, usb, time, nonce, proof);
+}
+
+pub(in crate::wallets::detail) fn recorded(a: &mut App, nonce: &str) {
+    if let Some(s) = a
+        .wallets
+        .detail
+        .signers
+        .as_mut()
+        .and_then(|h| h.health.as_mut())
+        && s.verified
+        && s.challenge["nonce"] == nonce
     {
         s.saved = true;
+        s.proof = TextEdit::default();
     }
 }
 
@@ -338,12 +355,10 @@ pub(super) fn panel(a: &App, tk: &Tk, h: &History, s: &State) -> El {
         if s.saved {
             card = card.child(ui::helper(tk, &t("connections:localChecks.saved")));
         } else if s.checked_at > 0 && h.data["identity"]["account"].is_string() {
-            card = card
-                .child(ui::helper(tk, &t("connections:localChecks.storage")))
-                .child(
-                    action(tk, "remember-signer", "connections:localChecks.saveSigner")
-                        .on_press(remember),
-                );
+            card = card.child(ui::helper(tk, &local::storage(a))).child(
+                action(tk, "remember-signer", "connections:localChecks.saveSigner")
+                    .on_press(remember),
+            );
         }
     } else if h.pending.is_some() || s.usb.is_some() {
         card = card.child(ui::helper(tk, &t("connections:pro.checking")));
@@ -478,7 +493,7 @@ mod checks {
     #[test]
     fn only_a_verified_challenge_can_save_one_receipt() {
         let mut a = history();
-        let dir = local::fixture(&mut a);
+        local::fixture(&mut a);
         let fp = "aa0000bb";
         open(&mut a, fp);
         let id = pending(&mut a);
@@ -493,27 +508,44 @@ mod checks {
         v["verified"] = json!(true);
         answer(&mut a, &id, SIGNERS, v);
         a.pump();
-        let path = dir.join("c".repeat(64));
-        assert!(!path.exists());
+        assert!(local::sent(&a).is_empty());
         a.prefs.privacy = crate::app::Privacy::HideAll;
         remember(&mut a);
-        assert!(!path.exists());
+        assert!(local::sent(&a).is_empty());
         a.prefs.privacy = crate::app::Privacy::Normal;
         remember(&mut a);
         remember(&mut a);
-        let raw = std::fs::read_to_string(path).unwrap();
-        assert_eq!(raw.matches("Bip137Signer").count(), 1);
-        for private in [
-            "aa0000bb",
-            "private challenge",
-            "nonce",
-            "Finance",
-            "m/84",
-            "xxxxx",
-        ] {
-            assert!(!raw.contains(private));
-        }
-        std::fs::remove_dir_all(dir).unwrap();
+        let edits = local::sent(&a);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["edit"]["Signer"]["nonce"], "b".repeat(32));
+        assert!(
+            !a.wallets
+                .detail
+                .signers
+                .as_ref()
+                .unwrap()
+                .health
+                .as_ref()
+                .unwrap()
+                .saved
+        );
+        let utc = edits[0]["edit"]["Signer"]["utc"].as_u64().unwrap();
+        local::answer_check(
+            &mut a,
+            json!({"Bip137Signer":{"key":"d".repeat(64),"usb":false}}),
+            utc,
+        );
+        let s = a
+            .wallets
+            .detail
+            .signers
+            .as_ref()
+            .unwrap()
+            .health
+            .as_ref()
+            .unwrap();
+        assert!(s.saved);
+        assert!(s.proof.text.is_empty());
     }
     #[test]
     fn local_reminder_is_scoped_and_only_a_current_proof_renews_it() {

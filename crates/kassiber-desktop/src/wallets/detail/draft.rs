@@ -1030,6 +1030,19 @@ fn save(a: &mut App, tx: &mut Tx, format: Format) {
     );
 }
 
+pub(super) fn recorded(a: &mut App, serial: u64, branch: u8, index: u32) {
+    if let Some(f) = &mut a.wallets.detail.draft
+        && f.serial == serial
+        && f.receiving
+        && f.receive.checking
+        && f.review
+            .as_ref()
+            .is_some_and(|v| v["branch"] == branch && v["index"] == index)
+    {
+        f.receive.recorded = true;
+    }
+}
+
 pub(super) fn on_reply(a: &mut App, r: &Reply) {
     if safety::reply(a, r)
         || peer::reply(a, r)
@@ -1067,6 +1080,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         receive::reply(f, r, &a.wallets.detail.wallet);
         if f.error.is_none()
             && f.message.is_none()
+            && f.usb.is_none()
             && let Some(review) = &f.review
         {
             a.wallets.detail.local.bind(review);
@@ -1085,6 +1099,9 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
                 f.review = None;
                 f.error = Some(t("connections:explorer.failed"));
             }
+        }
+        if f.error.is_none() && f.message.is_none() {
+            super::local::observe(a);
         }
         return;
     }

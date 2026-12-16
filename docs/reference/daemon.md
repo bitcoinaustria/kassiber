@@ -1168,6 +1168,17 @@ Electrum lookup for `transaction_hex` can contact a server.
   signatures or prove witness inclusion in a block.
   Both accept the positive `next` event ID as
   the inclusive upper bound `through`. A null cursor ends the list.
+- The private `transactions` roster also returns `checks_revision` and
+  `checks_history` if this account has saved checks, signer attributes or an
+  export preference. The `checks` action requires `wallet`, `account`, `policy`,
+  `revision` (null when absent) and one typed `edit`. The daemon checks the
+  account and policy under the book writer lock. `Exports`, `Metadata`,
+  `Clear` and the one-time `Import` require the current revision. Import
+  requires an empty history and marks transferred events. `Export` requires
+  active tracking. `Observe` records a policy change for a tracked account.
+  Successful edits return the updated history and revision, except deletion.
+  Only Pro `ui.wallets.signers` accepts new `Address` and `Signer` checks.
+  The latter rechecks the signed challenge and discards the proof.
 - `statuses` accepts `wallet` and 1 to 100 distinct transaction row IDs
   in `rows`. Only matching Bitcoin outflows with a receipt return a txid,
   source, verified count and threshold. The response omits wtxids, key
@@ -1219,6 +1230,10 @@ For accounts with a validated signer roster, a successful response and
 the ordinary Pro receive or address inspection preview also include
 `account_id` and `policy_id`. These bind local observations to the
 displayed account without exposing the roster in those responses.
+Descriptor reads include `record_exports: true` only when enabled. Receive
+previews restrict history to the last comparison at the displayed branch
+and index, omit signer metadata and flag observed changes to tracked
+policies with `checks_policy_changed`.
 Reading the descriptor needs no sync, hardware connection or second authentication. The desktop
 requests it only on an explicit view, QR or copy action and keeps it out
 of the shared read cache.
@@ -1404,7 +1419,8 @@ Pro operations follow.
   display material or with a compact Base64 `signature` to verify the
   reconstructed message against the selected account's child at `0/0`.
   The desktop binds replies to the live request and nonce. The daemon
-  keeps no challenge state and writes no receipt. The Pro summary with
+  keeps no challenge state. Only the separate explicit `checks` action
+  saves a result. The Pro summary with
   `include_queue` includes the policy digest as `policy_id` for reminders.
 - The same `ui.wallets.signers` method accepts `queue`, `resume` and
   `discard` with a wallet ID and the saved proposal's `revision` (null

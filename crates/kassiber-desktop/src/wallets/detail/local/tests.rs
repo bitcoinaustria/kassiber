@@ -1,111 +1,86 @@
 use super::*;
-#[test]
-fn versioned_observations_do_not_revalidate_after_reverting_a_policy() {
-    let dir = file::temp_dir("local-version");
-    let account = "1".repeat(64);
-    let policy = "2".repeat(64);
-    let other = "3".repeat(64);
-    let k = "4".repeat(64);
-    let mut s = State {
-        fixture: Some(dir.clone()),
-        ..State::default()
-    };
-    s.load(&account, &policy);
-    let mut snapshot = WalletPolicySnapshot {
-        account_id: account.clone(),
-        policy_id: policy.clone(),
-        network: "signet".into(),
-        script_type: "wpkh".into(),
-        required: 1,
-        key_ids: vec![k.clone()],
-    };
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-    s.change(|l| {
-        l.push(
-            Check::Signer {
-                key: k.clone(),
-                usb: true,
-            },
-            1,
-        )
-    })
-    .unwrap();
-    let event = s.log.as_ref().unwrap().events[0].clone();
-    assert!(s.current(&event, &snapshot));
-    snapshot.key_ids.clear();
-    assert!(!s.current(&event, &snapshot));
-    snapshot.key_ids.push(k.clone());
-    s.load(&account, &other);
-    assert_eq!(s.log.as_ref().unwrap().version, 2);
-    snapshot.policy_id.clone_from(&other);
-    assert!(!s.current(&event, &snapshot));
-    s.change(|l| {
-        l.push(
-            Check::Address {
-                branch: 1,
-                index: 10,
-                device: true,
-            },
-            2,
-        )
-    })
-    .unwrap();
-    s.load(&account, &policy);
-    assert_eq!(s.log.as_ref().unwrap().version, 3);
-    snapshot.policy_id = policy.clone();
-    assert!(!s.current(&event, &snapshot));
-    s.change(|l| l.push(Check::Signer { key: k, usb: false }, 3))
-        .unwrap();
-    let log = s.log.as_ref().unwrap();
-    assert_eq!(log.version, 3);
-    assert_eq!(log.events.len(), 5);
-    assert_eq!(log.events[1].check, Check::Changed { previous: policy });
-    assert!(s.current(&log.events[4], &snapshot));
-    assert!(!s.current(&event, &snapshot));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-#[test]
-fn exports_are_opt_in_metadata_is_local_and_clear_requires_confirmation() {
-    let mut a = crate::app::tests::quiet_app();
+use crate::{
+    app::tests::{answer, answer_error, drop_answers, quiet_app},
+    persist::file,
+};
+
+fn managed() -> App {
+    let mut a = quiet_app();
     a.route = crate::app::Route("/connections/w".into());
     a.wallets.detail.wallet = "w".into();
     a.wallets.detail.generation = a.book_generation;
     a.locked = false;
     a.prefs.privacy = crate::app::Privacy::Normal;
     signers::scene_manage(&mut a, false);
-    let dir = fixture(&mut a);
-    let path = dir.join("c".repeat(64));
+    fixture(&mut a);
+    a
+}
+
+fn receipt(a: &mut App, data: Option<Value>) {
+    let id = a
+        .pending
+        .iter()
+        .find(|(_, (tag, _, _))| *tag == signers::TAG)
+        .unwrap()
+        .0
+        .clone();
+    drop_answers(a);
+    if let Some(data) = data {
+        answer(a, &id, super::super::INSPECTION, data);
+    } else {
+        answer_error(a, &id, json!({"code":"stale"}));
+    }
+    a.pump();
+}
+
+fn response(l: &Log) -> Value {
+    json!({"wallet":"w","account_id":l.account,"policy_id":l.policy,"checks_history":l,"checks_revision":"rev"})
+}
+
+#[test]
+fn versioned_observations_do_not_revalidate_after_reverting_a_policy() {
+    let mut a = managed();
+    let mut snap = snapshot(bound(&a).unwrap()).unwrap();
+    let s = &mut a.wallets.detail.local;
+    let mut l = Log::new(&s.account, &s.policy);
+    l.push(
+        Check::Signer {
+            key: snap.key_ids[0].clone(),
+            usb: true,
+        },
+        1,
+    );
+    let event = l.events[0].clone();
+    s.bind(&response(&l));
+    assert!(s.current(&event, &snap));
+    let keys = std::mem::take(&mut snap.key_ids);
+    assert!(!s.current(&event, &snap));
+    snap.key_ids = keys;
+    l.observe(&"b".repeat(64), 2).unwrap();
+    l.observe(&snap.policy_id, 3).unwrap();
+    s.bind(&response(&l));
+    assert!(!s.current(&event, &snap));
+}
+
+#[test]
+fn metadata_is_typed_and_clear_requires_confirmation() {
+    let mut a = managed();
+    let dir = file::temp_dir("book-only");
+    a.wallets.detail.local.fixture = Some(dir.clone());
     export(&mut a, Format::Bsms, Channel::File);
-    assert!(!path.exists());
+    assert!(sent(&a).is_empty());
     let meta = Metadata {
         device: 2,
         role: 1,
         label: 3,
     };
-    let before = a.sent.len();
     assert!(save_metadata(&mut a, "aa0000bb", meta));
-    assert_eq!(metadata(&a, "aa0000bb"), Some(meta));
-    assert_eq!(a.sent.len(), before);
-    a.wallets
-        .detail
-        .local
-        .change(|log| log.exports = true)
-        .unwrap();
-    export(&mut a, Format::Bsms, Channel::File);
-    export(&mut a, Format::Core, Channel::ClipboardRequested);
-    a.locked = true;
-    export(&mut a, Format::Diy, Channel::Qr);
-    a.locked = false;
-    let stored = Log::read(&path, &"c".repeat(64)).unwrap().unwrap();
-    assert_eq!(stored.events.len(), 2);
+    assert_eq!(metadata(&a, "aa0000bb"), Some(Metadata::default()));
+    let edit = sent(&a)[0];
     assert_eq!(
-        stored.events[0].check,
-        Check::Export {
-            format: Format::Bsms,
-            channel: Channel::File
-        }
+        edit["edit"],
+        json!({"Metadata":{"key":"d".repeat(64),"value":meta}})
     );
-    let raw = std::fs::read_to_string(&path).unwrap();
     for field in [
         "path",
         "file_name",
@@ -116,33 +91,80 @@ fn exports_are_opt_in_metadata_is_local_and_clear_requires_confirmation() {
         "signature",
         "xpub",
     ] {
-        assert!(!raw.contains(field));
+        assert!(!edit.to_string().contains(field));
     }
+    let mut l = Log::new(&"c".repeat(64), &"a".repeat(64));
+    l.metadata.insert("d".repeat(64), meta);
+    receipt(&mut a, Some(response(&l)));
+    assert_eq!(metadata(&a, "aa0000bb"), Some(meta));
     clear(&mut a);
-    assert!(path.exists());
+    assert!(a.wallets.detail.local.pending.is_empty());
     clear(&mut a);
-    assert!(!path.exists());
-    export(&mut a, Format::Core, Channel::Qr);
-    assert!(!path.exists());
+    assert!(
+        sent(&a)
+            .iter()
+            .any(|v| v["edit"] == "Clear" && v["revision"] == "rev")
+    );
+    receipt(
+        &mut a,
+        Some(json!({"wallet":"w","account_id":l.account,"policy_id":l.policy})),
+    );
+    assert!(a.wallets.detail.local.log.is_none());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
 #[test]
-fn invalid_or_concurrently_modified_history_is_never_overwritten() {
-    let dir = file::temp_dir("local-conflict");
-    let account = "5".repeat(64);
-    let p = dir.join(&account);
-    let mut state = State {
-        fixture: Some(dir.clone()),
-        ..State::default()
-    };
-    state.load(&account, &"6".repeat(64));
-    let other = Log::new(&account, &"7".repeat(64));
-    file::write(&p, &serde_json::to_value(&other).unwrap()).unwrap();
-    assert!(state.change(|l| l.exports = true).is_err());
-    assert_eq!(Log::read(&p, &account), Ok(Some(other)));
-    std::fs::write(&p, "broken").unwrap();
-    state.load(&account, &"6".repeat(64));
-    assert!(state.change(|l| l.exports = true).is_err());
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), "broken");
-    std::fs::remove_dir_all(dir).unwrap();
+fn legacy_move_requires_consent_full_receipt_and_unchanged_source() {
+    for case in [
+        "success",
+        "changed",
+        "error",
+        "wrong-wallet",
+        "new-book",
+        "incomplete",
+        "locked",
+    ] {
+        let mut a = managed();
+        let dir = file::temp_dir("legacy-move");
+        let s = &mut a.wallets.detail.local;
+        s.fixture = Some(dir.clone());
+        let mut l = Log::new(&s.account, &s.policy);
+        l.push(
+            Check::Address {
+                branch: 1,
+                index: 7,
+                device: false,
+            },
+            123,
+        );
+        let path = dir.join(&l.account);
+        std::fs::write(dir.join(".wallet-checks.lock"), "").unwrap();
+        let mut old = json!(l);
+        old.as_object_mut().unwrap().remove("imported");
+        file::write(&path, &old).unwrap();
+        s.load(&l.account, &l.policy, &json!({"identity":{}}));
+        assert_eq!(s.legacy, Some(l.clone()));
+        assert!(s.log.is_none());
+        assert!(sent(&a).is_empty());
+        legacy::migrate(&mut a);
+        assert!(path.exists());
+        assert_eq!(sent(&a)[0]["edit"]["Import"], json!(l));
+        l.imported = 1;
+        let mut reply = response(&l);
+        match case {
+            "changed" => std::fs::write(&path, "changed").unwrap(),
+            "wrong-wallet" => reply["wallet"] = json!("another"),
+            "locked" => a.locked = true,
+            "new-book" => a.book_generation += 1,
+            "incomplete" => reply["checks_history"]["exports"] = json!(true),
+            _ => {}
+        }
+        receipt(&mut a, (case != "error").then_some(reply));
+        assert_eq!(path.exists(), case != "success", "{case}");
+        if case == "success" {
+            assert_eq!(a.wallets.detail.local.log, Some(l));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

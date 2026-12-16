@@ -82,6 +82,14 @@ impl Roster {
             "required":self.required,"names":self.names,"events":[],"more":false,"next":null});
         if payment.is_none() {
             result["identity"] = self.identity();
+            history::attach(
+                conn,
+                &self.wallet,
+                &self.profile,
+                &self.snapshot,
+                &mut result,
+                None,
+            )?;
         }
         if !schema(conn)? {
             return Ok(result);

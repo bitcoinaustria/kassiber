@@ -250,6 +250,14 @@ fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
             // Bind an independent comparison to the exact account displayed.
             // A receive preview can also support policies without a unique roster.
             if let Ok(snapshot) = signers::policy_snapshot(conn, id) {
+                signers::history::attach(
+                    conn,
+                    id,
+                    &profile,
+                    &snapshot,
+                    &mut result,
+                    Some((branch as u8, next.index)),
+                )?;
                 result["account_id"] = json!(snapshot.account_id);
                 result["policy_id"] = json!(snapshot.policy_id);
             }

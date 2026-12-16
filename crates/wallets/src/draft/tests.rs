@@ -964,7 +964,132 @@ fn signer_test_is_fresh_bound_to_one_key_and_read_only() {
             assert!(check(&bad).is_err());
         }
         assert_eq!(db.total_changes(), before);
+        let snap = signers::policy_snapshot(&db, "w").unwrap();
+        let mut save = json!({"action":"checks","wallet":"w","account":snap.account_id,"policy":snap.policy_id,"revision":null,
+            "edit":{"Signer":{"fingerprint":key["fingerprint"],"nonce":again["nonce"],"signature":req["signature"],"usb":false,"utc":1}}});
+        assert!(check(&save).is_err());
+        save["edit"]["Signer"]["nonce"] = challenge["nonce"].clone();
+        assert!(signers::inspection(&db, &save).is_err());
+        let saved = check(&save).unwrap();
+        let key_id = saved["checks_history"]["events"][0]["check"]["Bip137Signer"]["key"]
+            .as_str()
+            .unwrap();
+        assert!(snap.key_ids.iter().any(|id| id == key_id));
+        let raw: String = db
+            .query_row("SELECT history FROM bitcoin_wallet_checks", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        for field in [
+            &req["nonce"],
+            &req["signature"],
+            &key["fingerprint"],
+            &key["key"],
+        ] {
+            assert!(!raw.contains(field.as_str().unwrap()));
+        }
     }
+}
+
+#[test]
+fn checks_are_optional_bound_and_do_not_leak_into_other_views() {
+    let (db, _) = book(false);
+    let snap = signers::policy_snapshot(&db, "w").unwrap();
+    let mut args = json!({"action":"checks","wallet":"w","account":snap.account_id,"policy":snap.policy_id,"revision":null,"edit":{"Export":{"format":"Bsms","channel":"File"}}});
+    let edit = |v: &Value| signers::inspection(&db, v);
+    let read =
+        |action: &str| signers::inspection(&db, &json!({"wallet":"w","action":action})).unwrap();
+    assert!(edit(&args).is_err());
+    assert!(read("transactions").get("checks_history").is_none());
+    assert!(
+        !kassiber_store::optional::present(&db, kassiber_store::optional::BITCOIN_CHECKS).unwrap()
+    );
+    args["edit"] = json!({"Exports":true});
+    let start = edit(&args).unwrap();
+    args["edit"] = json!({"Export":{"format":"Bsms","channel":"File","path":"no"}});
+    assert!(edit(&args).is_err());
+    args["edit"]
+        .get_mut("Export")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("path");
+    let file = edit(&args).unwrap();
+    assert_eq!(file["checks_history"]["events"][0]["check"], args["edit"]);
+    args["revision"] = file["checks_revision"].clone();
+    args["edit"] =
+        json!({"Metadata":{"key":snap.key_ids[0],"value":{"device":1,"role":1,"label":2}}});
+    let meta = edit(&args).unwrap();
+    assert_eq!(
+        meta["checks_history"]["metadata"][&snap.key_ids[0]]["device"],
+        1
+    );
+    args["edit"] = json!({"Address":{"branch":0,"index":2,"device":true}});
+    assert!(edit(&args).is_err());
+    let saved = signers::dispatch(&db, &args).unwrap();
+    assert_eq!(
+        read("transactions")["checks_history"],
+        saved["checks_history"]
+    );
+    let view = setup::preview(&db, &json!({"wallet":"w"})).unwrap();
+    assert_eq!(
+        view["checks_history"]["events"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(view["checks_history"]["metadata"], json!({}));
+    for action in ["list", "summary"] {
+        assert!(read(action).get("checks_history").is_none());
+    }
+    args["edit"] = json!("Clear");
+    args["revision"] = start["checks_revision"].clone();
+    assert!(edit(&args).is_err());
+    args["revision"] = saved["checks_revision"].clone();
+    for field in ["account", "policy", "wallet"] {
+        let mut stale = args.clone();
+        stale[field] = json!("changed");
+        assert!(edit(&stale).is_err());
+    }
+    edit(&args).unwrap();
+    assert!(read("transactions").get("checks_history").is_none());
+    args["revision"] = Value::Null;
+    args["edit"] = json!({"Import":saved["checks_history"]});
+    let mut bad = args.clone();
+    bad["edit"]["Import"]["secret"] = json!("refused");
+    assert!(edit(&bad).is_err());
+    assert_eq!(edit(&args).unwrap()["checks_history"]["imported"], 2);
+    assert!(edit(&args).is_err());
+}
+
+#[test]
+fn observing_a_different_policy_stales_checks_even_after_reverting() {
+    let (db, _) = book(false);
+    let (other, _) = book(true);
+    let config = |conn: &Connection| {
+        conn.query_row("SELECT config_json FROM wallets WHERE id='w'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+    let original = config(&db);
+    let snapshot = signers::policy_snapshot(&db, "w").unwrap();
+    let mut args = json!({"action":"checks","wallet":"w","account":snapshot.account_id,
+        "policy":snapshot.policy_id,"revision":null,"edit":{"Address":{"branch":1,"index":42,"device":false}}});
+    signers::dispatch(&db, &args).unwrap();
+    args["edit"] = json!("Observe");
+    for (source, version) in [(config(&other), 2), (original, 3)] {
+        db.execute("UPDATE wallets SET config_json=? WHERE id='w'", [source])
+            .unwrap();
+        assert!(signers::inspection(&db, &args).is_err());
+        let current = signers::policy_snapshot(&db, "w").unwrap();
+        args["policy"] = json!(current.policy_id);
+        let saved = signers::inspection(&db, &args).unwrap();
+        let log = &saved["checks_history"];
+        assert_eq!(log["version"], version);
+        assert_eq!(log["events"][0]["version"], 1);
+        assert_eq!(log["events"][0]["policy"], snapshot.policy_id);
+        assert!(signers::inspection(&db, &args).is_err());
+    }
+    assert_eq!(args["policy"], snapshot.policy_id);
 }
 
 #[test]
