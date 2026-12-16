@@ -33,6 +33,7 @@ use crate::i18n::t;
 use crate::kinds;
 use crate::model::{Badges, Snapshot};
 
+mod journals;
 mod snapshot_work;
 use snapshot_work::Prepared;
 
@@ -336,6 +337,7 @@ pub struct App {
     pub back: Vec<Route>,
     pub forward: Vec<Route>,
     pub busy: Busy,
+    journals: journals::Automatic,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// App clock (seconds) as of the last poll.
@@ -633,6 +635,7 @@ impl App {
             back: vec![],
             forward: vec![],
             busy: Busy::default(),
+            journals: Default::default(),
             toasts: vec![],
             next_toast: 0,
             clock: 0.0,
@@ -896,6 +899,8 @@ impl App {
         }
         if queued {
             self.refresh_reads();
+        } else {
+            self.after_journal_inputs();
         }
     }
 
@@ -1586,6 +1591,7 @@ impl App {
         let old_overview = std::mem::replace(&mut self.overview, Load::Idle);
         self.badges = None;
         self.busy = Busy::default();
+        self.journals = Default::default();
 
         let sort = self.txs.filters.sort;
         let old_txs = retire_async.then(|| self.txs.take_heavy());
@@ -1792,6 +1798,7 @@ impl App {
                 self.badges = serde_json::from_value(r.data.clone()).ok();
             }
             "app.revision" => self.on_revision(r),
+            "app.journal_health" | "app.journal_policy" => self.journal_check_reply(tag, r),
             "app.unlock" => self.on_unlock_reply(r),
             #[cfg(test)]
             "test.panic" => panic!("synthetic reply handler panic"),

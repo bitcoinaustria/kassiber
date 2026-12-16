@@ -343,6 +343,9 @@ fn step(app: &mut App) -> bool {
         app.reports.report.book = book;
     }
     if app.route.0 != app.reports.report.route_seen {
+        if app.reports.report.route_seen.is_empty() {
+            app.check_report_journals();
+        }
         let route = app.route.0.clone();
         let ui = &mut app.reports.report;
         ui.route_seen = route.clone();
@@ -356,6 +359,9 @@ fn step(app: &mut App) -> bool {
             None => ui.explain = None,
         }
         changed = true;
+    }
+    if app.journals_updating() {
+        return changed;
     }
     // A book refresh since the explanation was read: read it again (the core re-checks its
     // reference against the current inputs) instead of showing the old figures.
@@ -482,6 +488,10 @@ fn coverage_step(app: &mut App) -> bool {
 
 pub fn prime(app: &mut App) {
     step(app);
+    if app.journals_updating() {
+        super::pump_until(app, |a| !a.journals_updating());
+        step(app);
+    }
     super::pump_until(app, |a| a.pending.is_empty());
 }
 
@@ -734,7 +744,7 @@ pub fn export_draft(app: &mut App, fmt: Fmt) {
 }
 
 fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
-    if app.reports.report.active.is_some() {
+    if app.journals_updating() || app.reports.report.active.is_some() {
         return;
     }
     let Some(year) = effective_year(app) else {
@@ -1269,6 +1279,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if app.journals_updating() {
+        return super::ledger::common::inline_status(tk, t("journals:processing.phase.fallback"))
+            .padding(tk.page_pad());
+    }
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }

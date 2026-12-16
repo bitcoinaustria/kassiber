@@ -1624,6 +1624,20 @@ reads `ui_sources_coverage` with the report's period end instead
 
 ## Loading and freshness
 
+After a book refresh reports stale journals and when opening Reports,
+the desktop checks the active book's local journal
+status. If processing is needed, it checks the journal policy and runs
+`ui.journals.process` with `auto_pair: false`. This is independent of
+background network sync. No wallet, price or exchange requests are made by
+this step. Disabled or paused journals and pending journal jobs take
+precedence.
+
+Reports wait for the calculation and its follow-up refresh. A successful
+automatic run without warnings finishes quietly. A failed run keeps the
+manual retry available and does not automatically repeat for the same
+input version and transaction count during that book session. Existing
+report readiness checks still apply.
+
 Screens show skeletons only before their first data arrives. Once a screen has
 shown data, it keeps showing it until the new data replaces it; a refresh
 never blanks it. The one exception is a different dataset: picking another

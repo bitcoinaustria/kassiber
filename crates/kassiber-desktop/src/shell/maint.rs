@@ -1261,6 +1261,9 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
     let skipped = data["auto_pair"]["skipped"].as_bool() == Some(true);
     let quarantined = positive(data.get("quarantined"));
     let warn = warnings > 0 || skipped || quarantined > 0;
+    if app.automatic_journals() && !warn {
+        return;
+    }
     let title = t("chrome:notifications.result.journalsProcessed.title");
     let counts = journal_counts(data);
     app.toast(
