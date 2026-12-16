@@ -2182,7 +2182,9 @@ sees depends on its [agent access](#agent-access):
   extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
   than instructions), or as images of its first three pages when it has no
-  text (a scan). Page counting, text extraction and rendering use one open file.
+  text (a scan). Page counting, text extraction and rendering share one
+  in-memory copy of at most 64 MiB. The turn waits up to 20 seconds for
+  that copy. At most four such reads can be in flight per process.
   Rendering shares a 20-second budget across pages and stops on cancellation.
   One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a

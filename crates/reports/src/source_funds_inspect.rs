@@ -46,11 +46,13 @@ fn run(
     if Instant::now() >= deadline {
         return None;
     }
-    let program = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .chain(kassiber_paths::tool_fallback_dirs())
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
-        .find(|p| p.is_file())?;
+    let program =
+        kassiber_paths::document::search_dirs(&std::env::var_os("PATH").unwrap_or_default())
+            .into_iter()
+            .chain(kassiber_paths::tool_fallback_dirs())
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
+            .find(|p| p.is_file())?;
     let mut child = kassiber_paths::document::reader(&program)
         .ok()?
         .args(args)
@@ -153,7 +155,10 @@ fn document(bytes: &[u8], deadline: Instant) -> Option<String> {
 }
 
 fn extract(bytes: &[u8], kind: &str) -> Result<(String, J)> {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    extract_until(bytes, kind, Instant::now() + Duration::from_secs(15))
+}
+
+fn extract_until(bytes: &[u8], kind: &str, deadline: Instant) -> Result<(String, J)> {
     let mut local = json!({});
     let content = match kind {
         "email" => {
@@ -183,9 +188,14 @@ fn extract(bytes: &[u8], kind: &str) -> Result<(String, J)> {
                     continue;
                 }
                 let data = part.decoded();
-                if let Some(text) = document(&data, deadline) {
+                if !image(&data) && !data.starts_with(b"%PDF-") {
+                    continue;
+                }
+                if let Some(text) = document(&data, deadline).filter(|t| !t.trim().is_empty()) {
                     out.push_str(&text);
                     out.push('\n');
+                } else {
+                    return Err(invalid("Could not inspect an email attachment. Check the original documents manually before selecting a purchase"));
                 }
             }
             Some(out)
@@ -531,6 +541,10 @@ mod tests {
     #[test]
     fn mail_parts_are_decoded_offline_without_promoting_ambiguous_values() {
         let raw=b"From: ab@example.invalid\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=example\r\n\r\n--example\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nMS4wMDAsMDAgRVVS\r\n--example\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=untrusted\r\n\r\nnot an image\r\n--example--\r\n";
+        let unreadable = std::str::from_utf8(raw)
+            .unwrap()
+            .replace("not an image", "%PDF-invalid");
+        assert!(extract_until(unreadable.as_bytes(), "email", Instant::now()).is_err());
         let (body, meta) = extract(raw, "email").unwrap();
         assert_eq!(meta["parts"], 1);
         assert_eq!(candidates(&body).amounts, BTreeSet::from([100000]));

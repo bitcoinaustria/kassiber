@@ -501,6 +501,8 @@ with a deny-by-default profile permitting the reader and system and package
 resources. The parent provides the document on standard input and collects
 bounded output. No book or output directory is shared. If confinement fails
 or the platform has no supported sandbox, extraction is unavailable.
+On Linux, readers in `/usr/bin` and `/bin` take priority when those directories
+are on `PATH`, so the executable can use the system libraries in the sandbox.
 There is no unrestricted retry. These requirements apply to document
 extraction. Creating and previewing Kassiber reports requires neither tool.
 

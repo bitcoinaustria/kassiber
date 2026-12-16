@@ -187,7 +187,10 @@ row. An ambiguous currency sequence prevents a purchase suggestion even
 when another row matches. **Hide amounts** masks EUR and BTC amounts in
 the local inspection results. The reader examines up to
 three PDF pages and three mail attachments with a 16 MiB file limit, a
-15-second subprocess budget and a bounded text sample. Results may miss
+15-second subprocess budget and a bounded text sample. If a recognized
+PDF, PNG or JPEG among the inspected email attachments yields no readable
+text, inspection stops and asks for manual review. No purchase suggestion
+is made from the email body alone in that case. Results may miss
 handwriting, mixed scans, embedded files or unfamiliar number formats.
 Check the document manually if needed. The comparison shows date, amount,
 provider and reference matches or conflicts where available. **Select this

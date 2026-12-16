@@ -7,6 +7,37 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Prefer the distribution package when it is on PATH. The Linux reader
+/// namespace contains system libraries, not arbitrary package prefixes.
+pub fn search_dirs(path: &std::ffi::OsStr) -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<_> = std::env::split_paths(path)
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    if cfg!(target_os = "linux") {
+        dirs.sort_by_key(|dir| !matches!(dir.to_str(), Some("/usr/bin" | "/bin")));
+    }
+    dirs
+}
+
+/// Reject pipes even if a staged path changed between selection and use.
+pub fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits());
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Expected a regular document",
+        ));
+    }
+    Ok(file)
+}
+
 /// Resolve a PATH entry before the reader changes its working directory.
 pub fn candidate(directory: &Path, name: &str) -> Option<std::path::PathBuf> {
     if directory.as_os_str().is_empty() {
@@ -119,6 +150,28 @@ mod tests {
         for name in ["pdftotext", "/usr/bin/something", "/bin/sh"] {
             assert!(reader(Path::new(name)).is_err());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_prefers_system_readers_only_when_on_path() {
+        assert_eq!(
+            search_dirs("/usr/local/bin:tools:/usr/bin".as_ref()),
+            ["/usr/bin", "/usr/local/bin", "tools"].map(std::path::PathBuf::from)
+        );
+        assert_eq!(
+            search_dirs("tools".as_ref()),
+            [std::path::PathBuf::from("tools")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_replaced_pick_does_not_wait_for_a_pipe_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("pick.pdf");
+        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRUSR).unwrap();
+        assert!(open_regular(&path).is_err());
     }
 
     #[cfg(target_os = "linux")]

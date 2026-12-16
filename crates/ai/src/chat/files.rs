@@ -14,9 +14,10 @@
 //! without Pillow: an image within the limits is sent as it is, a larger one
 //! (or a larger rendered PDF page) is not shown.
 
-use std::io::{Read, Seek};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kassiber_envelope::{dict, get, s, AppError};
@@ -154,8 +155,8 @@ fn which(name: &str) -> Option<PathBuf> {
 #[cfg(unix)]
 fn find_tool(name: &str, path: &std::ffi::OsStr, fallbacks: &[PathBuf]) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path)
-        .filter(|directory| !directory.as_os_str().is_empty())
+    kassiber_paths::document::search_dirs(path)
+        .into_iter()
         .chain(fallbacks.iter().cloned())
         .filter_map(|directory| kassiber_paths::document::candidate(&directory, name))
         .find(|candidate| {
@@ -175,7 +176,7 @@ fn which(name: &str) -> Option<PathBuf> {
 /// the exit status and stdout, or `None` on a timeout or a failed start.
 fn run(
     program: &Path,
-    input: &std::fs::File,
+    input: &Arc<Vec<u8>>,
     args: &[&std::ffi::OsStr],
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
@@ -183,17 +184,19 @@ fn run(
     if cancelled() || Instant::now() >= deadline {
         return None;
     }
-    // Clones share an offset. Each reader exits before the next rewind.
-    let mut source = input.try_clone().ok()?;
-    source.rewind().ok()?;
     let mut child = kassiber_paths::document::reader(program)
         .ok()?
         .args(args)
-        .stdin(Stdio::from(source))
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let input = Arc::clone(input);
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
     let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
@@ -212,17 +215,19 @@ fn run(
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = writer.join();
                 let _ = reader.join();
                 return None;
             }
         }
     };
+    writer.join().ok()?;
     let out = reader.join().ok()??;
     Some((status.success(), out))
 }
 
 /// `_pdf_page_count(path)`.
-fn pdf_page_count(input: &std::fs::File, cancelled: &dyn Fn() -> bool) -> Option<u64> {
+fn pdf_page_count(input: &Arc<Vec<u8>>, cancelled: &dyn Fn() -> bool) -> Option<u64> {
     let pdfinfo = which("pdfinfo")?;
     let (ok, out) = run(
         &pdfinfo,
@@ -246,7 +251,7 @@ fn pdf_page_count(input: &std::fs::File, cancelled: &dyn Fn() -> bool) -> Option
 }
 
 /// `_pdf_text(path, last_page)`.
-fn pdf_text(input: &std::fs::File, last_page: u64, cancelled: &dyn Fn() -> bool) -> Option<String> {
+fn pdf_text(input: &Arc<Vec<u8>>, last_page: u64, cancelled: &dyn Fn() -> bool) -> Option<String> {
     let pdftotext = which("pdftotext")?;
     let last = last_page.to_string();
     let args: Vec<&std::ffi::OsStr> = vec![
@@ -273,7 +278,7 @@ fn pdf_text(input: &std::fs::File, last_page: u64, cancelled: &dyn Fn() -> bool)
 /// Keep the reader away from the source directory. Pages arrive over a
 /// bounded stdout pipe and a failed page never relabels a later one.
 fn pdf_page_images(
-    input: &std::fs::File,
+    input: &Arc<Vec<u8>>,
     last_page: u64,
     cancelled: &dyn Fn() -> bool,
 ) -> Vec<Value> {
@@ -327,10 +332,65 @@ fn page_span(last: u64, total: u64) -> String {
     }
 }
 
+// Use the same input limit as picked chat files. Read outside the turn
+// thread because even opening a regular file on slow storage can block.
+fn pdf_snapshot(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<Arc<Vec<u8>>> {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    if cancelled() || !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return None;
+    }
+    // A timed-out filesystem call retains its slot until the OS releases it.
+    ACTIVE
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < 4).then_some(n + 1)
+        })
+        .ok()?;
+    let slot = Slot;
+    let path = path.to_owned();
+    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _slot = slot;
+            let file = kassiber_paths::document::open_regular(&path).ok()?;
+            let before = file.metadata().ok()?;
+            if before.len() > LIMIT || Instant::now() >= deadline {
+                return None;
+            }
+            let mut bytes = vec![0; before.len() as usize];
+            (&file).read_exact(&mut bytes).ok()?;
+            let after = file.metadata().ok()?;
+            if before.len() != after.len() || before.modified().ok()? != after.modified().ok()? {
+                return None;
+            }
+            tx.send(Arc::new(bytes)).ok()
+        })
+        .ok()?;
+    while !cancelled() && Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(data) => return Some(data),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    None
+}
+
 /// `pdf_view(path, file_id=...)`.
 fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFileView {
     // Bind all stages to the picked file even if its path is replaced.
-    let Ok(input) = std::fs::File::open(path) else {
+    let Some(input) = pdf_snapshot(path, cancelled) else {
         return ChatFileView::not_shown("not shown: the file could not be read");
     };
     let Some(total) = pdf_page_count(&input, cancelled) else {
@@ -733,10 +793,30 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../kassiber/tests/data/statement-10-pages.pdf"
         ));
-        let input = std::fs::File::open(path).unwrap();
+        let input = pdf_snapshot(path, &|| false).unwrap();
         assert_eq!(pdf_page_count(&input, &|| false), Some(10));
         assert!(pdf_page_images(&input, 2, &|| true).is_empty());
         assert_eq!(pdf_page_images(&input, 2, &|| false).len(), 2);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_rewritten_pick_does_not_change_the_bytes_for_later_pages() {
+        let path = std::env::temp_dir().join(format!(
+            "chat-snapshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        file.write_all(b"first").unwrap();
+        let snapshot = pdf_snapshot(&path, &|| false).unwrap();
+        std::fs::write(&path, b"other").unwrap();
+        assert_eq!(snapshot.as_slice(), b"first");
+        assert!(pdf_snapshot(&path, &|| true).is_none());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(unix)]

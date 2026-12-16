@@ -30,8 +30,8 @@ fn missing(tool: &str) -> AppError {
 /// app's `PATH` has no Homebrew directory.
 fn find(tool: &str) -> Result<PathBuf, AppError> {
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    let directories = std::env::split_paths(&paths)
-        .filter(|directory| !directory.as_os_str().is_empty())
+    let directories = kassiber_paths::document::search_dirs(&paths)
+        .into_iter()
         .chain(kassiber_paths::tool_fallback_dirs());
     for directory in directories {
         let Some(candidate) = kassiber_paths::document::candidate(&directory, tool) else {
