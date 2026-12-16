@@ -164,7 +164,9 @@ describes. It pins every input that reaches the bytes:
 `scripts/build-rust-cli.sh` and `scripts/build-desktop-release.sh` add what
 holds on every platform: `--remap-path-prefix` maps the checkout to
 `/kassiber` and Cargo's home to `/cargo` (in `CARGO_ENCODED_RUSTFLAGS`, so
-paths with spaces stay intact), and the binaries carry no debug info and,
+paths with spaces stay intact; a caller's own `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS` join them and become a rebuild input, and the
+container passes none), and the binaries carry no debug info and,
 outside macOS, no symbols. The desktop's release profile keeps line tables
 for local runs; the script turns them off. Its fallback to a checkout-built
 CLI, the only runtime use of its build path, exists in agent-tooling builds
