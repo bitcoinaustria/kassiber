@@ -1,4 +1,4 @@
-//! Private, short-lived key checks. Only the opt-in due day survives the view.
+//! Only a verified, current challenge can offer a local receipt. Never persist proof bytes.
 use super::*;
 use crate::wallets::{marks, usb};
 
@@ -11,6 +11,9 @@ pub(super) struct State {
     device: Option<usb::Device>,
     verifying: bool,
     verified: bool,
+    checked_at: u64,
+    from_usb: bool,
+    saved: bool,
 }
 
 fn day() -> u64 {
@@ -185,6 +188,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         if s.challenge["nonce"] == v["nonce"] {
             if checking && v["verified"] == true {
                 s.verified = true;
+                s.checked_at = local::now();
                 s.proof = TextEdit::default();
                 reminder(a, true);
                 return;
@@ -203,6 +207,7 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
             }
         }
     }
+    s.from_usb = false;
     h.error = Some(t(if s.challenge.is_null() {
         "connections:safety.unsupported"
     } else {
@@ -226,6 +231,7 @@ pub(super) fn poll(a: &mut App, tx: &mut rune::Tx) -> bool {
         match output {
             usb::Output::Proof(proof) if proof.len() == 88 => {
                 s.proof = TextEdit::new(&proof);
+                s.from_usb = true;
                 submit(a, None);
             }
             _ => h.error = Some(t("connections:pro.usbError")),
@@ -233,6 +239,35 @@ pub(super) fn poll(a: &mut App, tx: &mut rune::Tx) -> bool {
         return true;
     }
     changed
+}
+
+fn remember(a: &mut App) {
+    if !a.prefs.experimental_pro || !visible(a) {
+        return;
+    }
+    let Some(s) = a
+        .wallets
+        .detail
+        .signers
+        .as_ref()
+        .and_then(|h| h.health.as_ref())
+    else {
+        return;
+    };
+    if !s.verified || s.saved || s.checked_at == 0 {
+        return;
+    }
+    let fp = s.fp.clone();
+    if local::signer(a, &fp, s.from_usb, s.checked_at)
+        && let Some(s) = a
+            .wallets
+            .detail
+            .signers
+            .as_mut()
+            .and_then(|h| h.health.as_mut())
+    {
+        s.saved = true;
+    }
 }
 
 pub(super) fn entry(a: &App, tk: &Tk, h: &History, fp: &str) -> El {
@@ -300,6 +335,16 @@ pub(super) fn panel(a: &App, tk: &Tk, h: &History, s: &State) -> El {
                 .w_full()
                 .wrap(),
         );
+        if s.saved {
+            card = card.child(ui::helper(tk, &t("connections:localChecks.saved")));
+        } else if s.checked_at > 0 && h.data["identity"]["account"].is_string() {
+            card = card
+                .child(ui::helper(tk, &t("connections:localChecks.storage")))
+                .child(
+                    action(tk, "remember-signer", "connections:localChecks.saveSigner")
+                        .on_press(remember),
+                );
+        }
     } else if h.pending.is_some() || s.usb.is_some() {
         card = card.child(ui::helper(tk, &t("connections:pro.checking")));
     } else if let Some(msg) = s.challenge["message"].as_str() {
@@ -430,6 +475,46 @@ mod checks {
     use super::super::tests::{history, pending};
     use super::*;
     use crate::app::tests::answer;
+    #[test]
+    fn only_a_verified_challenge_can_save_one_receipt() {
+        let mut a = history();
+        let dir = local::fixture(&mut a);
+        let fp = "aa0000bb";
+        open(&mut a, fp);
+        let id = pending(&mut a);
+        let mut v = json!({"wallet":"w","policy":"a".repeat(64),"fingerprint":fp,"nonce":"b".repeat(32),"path":"m/84'/1'/0'/0/0","message":"private challenge"});
+        answer(&mut a, &id, SIGNERS, v.clone());
+        a.pump();
+        remember(&mut a);
+        let h = a.wallets.detail.signers.as_mut().unwrap();
+        h.health.as_mut().unwrap().proof = TextEdit::new("x".repeat(88));
+        submit(&mut a, None);
+        let id = pending(&mut a);
+        v["verified"] = json!(true);
+        answer(&mut a, &id, SIGNERS, v);
+        a.pump();
+        let path = dir.join("c".repeat(64));
+        assert!(!path.exists());
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        remember(&mut a);
+        assert!(!path.exists());
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        remember(&mut a);
+        remember(&mut a);
+        let raw = std::fs::read_to_string(path).unwrap();
+        assert_eq!(raw.matches("Bip137Signer").count(), 1);
+        for private in [
+            "aa0000bb",
+            "private challenge",
+            "nonce",
+            "Finance",
+            "m/84",
+            "xxxxx",
+        ] {
+            assert!(!raw.contains(private));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn local_reminder_is_scoped_and_only_a_current_proof_renews_it() {
         for case in ["match", "nonce", "back", "lock", "disabled"] {

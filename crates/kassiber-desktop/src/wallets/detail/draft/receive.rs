@@ -12,6 +12,7 @@ pub(super) struct State {
     pub(super) copied: bool,
     pub(super) zoomed: bool,
     pub(super) displayed: bool,
+    pub(super) recorded: bool,
     pub(super) comparison: TextEdit,
 }
 
@@ -335,6 +336,47 @@ pub(super) fn address_block(tk: &Tk, review: &Value, address: &str, check: Compa
         )
 }
 
+fn comparison_method(f: &Form) -> Option<bool> {
+    let r = f.review.as_ref()?;
+    if !f.receiving
+        || !f.receive.checking
+        || f.receive.recorded
+        || f.error.is_some()
+        || f.usb.is_some()
+        || f.pending.is_some()
+        || f.message.is_some()
+        || !valid(r)
+        || !r["account_id"].is_string()
+    {
+        return None;
+    }
+    match compare(&f.receive.comparison.text, r["address"].as_str()?) {
+        Comparison::Equal => Some(false),
+        Comparison::Empty if f.receive.displayed => Some(true),
+        _ => None,
+    }
+}
+
+fn remember(a: &mut App, device: bool) {
+    if !a.prefs.experimental_pro || !signers::visible(a) {
+        return;
+    }
+    let Some(f) = &a.wallets.detail.draft else {
+        return;
+    };
+    if comparison_method(f) != Some(device) {
+        return;
+    }
+    let Some(review) = f.review.clone() else {
+        return;
+    };
+    if super::super::local::address(a, &review, device)
+        && let Some(f) = &mut a.wallets.detail.draft
+    {
+        f.receive.recorded = true;
+    }
+}
+
 fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El {
     let mut view = col().w_full().gap(tk.r(0.7));
     if let Some(job) = &f.usb {
@@ -410,6 +452,26 @@ fn check_panel(a: &App, tk: &Tk, f: &Form, review: &Value, address: &str) -> El 
             return view.child(ui::helper(tk, &format!("{count} / {}", address.len())));
         }
         Comparison::Empty => {}
+    }
+    if let Some(device) = comparison_method(f) {
+        view = view
+            .child(ui::helper(tk, &t("connections:localChecks.storage")))
+            .child(
+                button(
+                    tk,
+                    "remember-address",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::SHIELD_CHECK),
+                    &t(if device {
+                        "connections:localChecks.saveDevice"
+                    } else {
+                        "connections:localChecks.saveManual"
+                    }),
+                    true,
+                )
+                .on_press(move |a: &mut App| remember(a, device)),
+            );
     }
     view.child(ui::dialog_footer(
         tk,
@@ -592,7 +654,9 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                             .color(tk.fg),
                     ),
             );
-        content = content.child(head);
+        content = content
+            .child(head)
+            .children(super::super::local::address_status(a, tk, r));
         let block = address_block(tk, r, address, compare(&f.receive.comparison.text, address));
         if f.receive.checking {
             content = content.child(block);
@@ -827,6 +891,9 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                                 {
                                     f.receive.zoomed = false;
                                     f.receive.checking = true;
+                                    f.receive.recorded = false;
+                                    f.receive.displayed = false;
+                                    f.receive.comparison = TextEdit::default();
                                 }
                             }),
                             button(
@@ -891,6 +958,37 @@ mod tests {
            "total":3,"required":2,"device_display":true})
     }
 
+    #[test]
+    fn recording_requires_a_separate_confirmation_and_exact_current_address() {
+        let mut a = page::tests::payment();
+        scene_receive(&mut a, true, false);
+        let dir = super::super::super::local::fixture(&mut a);
+        let f = a.wallets.detail.draft.as_mut().unwrap();
+        let v = f.review.as_mut().unwrap();
+        v["account_id"] = json!("c".repeat(64));
+        v["policy_id"] = json!("a".repeat(64));
+        v["branch"] = json!(1);
+        let addr = v["address"].as_str().unwrap().to_string();
+        assert_eq!(comparison_method(f), None);
+        f.receive.displayed = true;
+        assert_eq!(comparison_method(f), Some(true));
+        f.receive.comparison = TextEdit::new(&addr[..8]);
+        assert_eq!(comparison_method(f), None);
+        f.receive.comparison = TextEdit::new(&addr);
+        assert_eq!(comparison_method(f), Some(false));
+        let path = dir.join("c".repeat(64));
+        remember(&mut a, true);
+        assert!(!path.exists());
+        remember(&mut a, false);
+        remember(&mut a, false);
+        let raw = std::fs::read_to_string(path).unwrap();
+        let log: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(log["events"].as_array().unwrap().len(), 1);
+        assert_eq!(log["events"][0]["check"]["Address"]["branch"], 1);
+        assert_eq!(log["events"][0]["check"]["Address"]["index"], 12);
+        assert!(!raw.contains(&addr));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn zoom_only_changes_the_presentation_of_the_current_address() {
         let mut a = quiet_app();

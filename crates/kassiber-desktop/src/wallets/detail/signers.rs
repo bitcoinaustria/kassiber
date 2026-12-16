@@ -1,10 +1,10 @@
-//! Signer labels and receipts live in the active book. Never use a cached
-//! wallet reply to attribute signatures, including after a rename.
+//! Signer names and transaction receipts live in the book. Optional metadata
+//! and checks stay on this device. Never attribute signatures from cached replies.
 #[cfg(not(feature = "pro"))]
 use super::INSPECTION as POLICY;
 #[cfg(not(feature = "pro"))]
 use super::INSPECTION as SIGNERS;
-use super::{Conn, ui};
+use super::{Conn, local, ui};
 #[cfg(feature = "pro")]
 use crate::wallets::pro::{POLICY, SIGNERS};
 use crate::{
@@ -68,6 +68,7 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
         return;
     }
     if !visible(a) {
+        a.wallets.detail.local = Default::default();
         a.wallets.detail.policy = Policy::Idle;
         a.wallets.detail.proofs = Default::default();
         super::addresses::clear(a);
@@ -102,14 +103,17 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
 pub(super) struct History {
     #[cfg(feature = "pro")]
     health: Option<health::State>,
-    data: Value,
-    pending: Option<Ticket>,
+    pub(super) data: Value,
+    pub(super) pending: Option<Ticket>,
     editing: Option<String>,
+    pub(super) metadata: local::Metadata,
+    pub(super) field: Option<&'static str>,
+    saving_name: bool,
     name: TextEdit,
     txid: TextEdit,
     verified: bool,
-    managing: bool,
-    inline: bool,
+    pub(super) managing: bool,
+    pub(super) inline: bool,
     export: bool,
     config: Value,
     serial: u64,
@@ -149,6 +153,7 @@ pub(super) fn poll(a: &mut App, _tx: &mut rune::Tx) -> bool {
             || a.wallets.detail.tab == super::Tab::Addresses
             || !matches!(a.wallets.detail.policy, Policy::Idle))
     {
+        a.wallets.detail.local = Default::default();
         a.wallets.detail.policy = Policy::Idle;
         a.wallets.detail.proofs = Default::default();
         super::addresses::clear(a);
@@ -281,8 +286,11 @@ pub(super) fn open(a: &mut App, txid: &str) {
     });
     page(a, Some(0));
 }
-fn edit(a: &mut App, fp: &str) {
+pub(super) fn edit(a: &mut App, fp: &str) {
+    let metadata = local::metadata(a, fp).unwrap_or_default();
     if let Some(h) = &mut a.wallets.detail.signers {
+        h.metadata = metadata;
+        h.field = None;
         h.name = TextEdit::new(h.data["names"][fp].as_str().unwrap_or_default());
         h.editing = Some(fp.into());
         h.error = None;
@@ -293,12 +301,24 @@ fn save(a: &mut App) {
         return;
     };
     let Some(fp) = &h.editing else { return };
+    if h.pending.is_some() || !visible(a) {
+        return;
+    }
+    if h.data["names"][fp] == h.name.text.trim() {
+        let fp = fp.clone();
+        if local::save_metadata(a, &fp, h.metadata)
+            && let Some(h) = &mut a.wallets.detail.signers
+        {
+            h.editing = None;
+            h.error = None;
+        }
+        return;
+    }
     let mut names = h.data["names"].clone();
     names[fp] = json!(h.name.text.trim());
-    request(
-        a,
-        json!({"action":"rename","names":names,"revision":h.data["revision"],"policy":h.data["policy"]}),
-    );
+    let args = json!({"action":"rename","names":names,"revision":h.data["revision"],"policy":h.data["policy"]});
+    a.wallets.detail.signers.as_mut().unwrap().saving_name = true;
+    request(a, args);
 }
 pub(super) fn txid(raw: &str) -> Option<String> {
     (raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -372,6 +392,9 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
                     None,
                     None,
                 );
+                if let Some(format) = key.format() {
+                    local::export(a, format, local::Channel::File);
+                }
             } else {
                 h.error = Some(t("connections:pro.exportError"))
             }
@@ -380,6 +403,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
     }
     // The verify response contains precisely the witness just checked. A
     // paged read here could replace it with a different version of this txid.
+    let saving_name = std::mem::take(&mut h.saving_name);
     let expected = txid(h.txid.text.trim());
     let valid_check = !h.verified
         || expected.as_ref().is_some_and(|id| {
@@ -417,6 +441,23 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         d.proofs = Default::default();
         h.transaction = expected;
         h.cursors.clear();
+    }
+    if saving_name && let Some(fp) = h.editing.clone() {
+        let meta = h.metadata;
+        if !local::save_metadata(a, &fp, meta) {
+            page(a, Some(0));
+            return;
+        }
+    }
+    let d = &mut a.wallets.detail;
+    let Some(h) = &mut d.signers else { return };
+    if h.inline
+        && let (Some(account), Some(policy)) = (
+            r.data["identity"]["account"].as_str(),
+            r.data["policy"].as_str(),
+        )
+    {
+        d.local.load(account, policy);
     }
     let reload = h.editing.is_some();
     h.data = r.data.clone();
@@ -822,6 +863,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
             false,
         ));
         items.push(ui::helper(tk, &t("connections:pro.renameHelp")));
+        items.extend(local::editor(a, tk, fp, h.metadata));
         actions.push(
             action(tk, "signer-cancel", "common:actions.cancel")
                 .on_press(|a: &mut App| page(a, Some(0))),
@@ -905,7 +947,9 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                     entry
                 };
                 items.push(entry);
+                items.extend(local::status(a, tk, fp));
             }
+            items.extend(local::section(a, tk));
             actions.push(
                 button(
                     tk,
@@ -1437,6 +1481,54 @@ mod tests {
                 !matches!(a.wallets.detail.policy, Policy::Ready { .. }),
                 "{condition}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_successful_current_file_export_records_a_local_event() {
+        for case in ["success", "exists", "stale", "masked"] {
+            let mut a = history();
+            let dir = local::fixture(&mut a);
+            let log = dir.join("c".repeat(64));
+            local::enable_exports(&mut a);
+            let output = dir.join("private-filename.txt");
+            if case == "exists" {
+                std::fs::write(&output, "original").unwrap();
+            }
+            let kind = crate::wallets::pro::CONFIG;
+            let (id, ticket) = inject_ticket(&mut a, kind, TAG);
+            let h = a.wallets.detail.signers.as_mut().unwrap();
+            h.pending = Some(ticket);
+            h.export = true;
+            h.save = Some((output.clone(), provision::Payload::Field("descriptor")));
+            let policy = if case == "stale" { "b" } else { "a" }.repeat(64);
+            if case == "masked" {
+                a.prefs.privacy = Privacy::HideAll;
+            }
+            answer(
+                &mut a,
+                &id,
+                kind,
+                json!({"wallet":"w","policy":policy,"descriptor":"public material"}),
+            );
+            a.pump();
+            let raw = std::fs::read_to_string(log).unwrap();
+            assert!(!raw.contains("private-filename") && !raw.contains("public material"));
+            let data: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                data["events"].as_array().unwrap().len(),
+                usize::from(case == "success"),
+                "{case}"
+            );
+            match case {
+                "success" => {
+                    assert_eq!(std::fs::read_to_string(output).unwrap(), "public material");
+                    assert_eq!(data["events"][0]["check"]["Export"]["format"], "Branches");
+                }
+                "exists" => assert_eq!(std::fs::read_to_string(output).unwrap(), "original"),
+                _ => assert!(!output.exists()),
+            }
+            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 

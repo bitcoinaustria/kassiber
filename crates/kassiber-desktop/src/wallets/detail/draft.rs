@@ -1065,6 +1065,12 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
     f.pending = None;
     if f.receiving {
         receive::reply(f, r, &a.wallets.detail.wallet);
+        if f.error.is_none()
+            && f.message.is_none()
+            && let Some(review) = &f.review
+        {
+            a.wallets.detail.local.bind(review);
+        }
         if let Some(file) = &f.address_export
             && f.message.is_none()
             && let Some(review) = &f.review
@@ -1352,7 +1358,7 @@ pub(super) fn scene_receive(a: &mut App, checking: bool, compared: bool) {
             ..Default::default()
         },
         review: Some(
-            json!({"network":"signet","wallet":a.wallets.detail.wallet,"branch":0,"index":12,"next_index":13,"address":address.to_string(),"total":3,"required":2,"device_display":true,"path":"m/48'/1'/0'/2'/0/12"}),
+            json!({"account_id":"c".repeat(64),"policy_id":"a".repeat(64),"network":"signet","wallet":a.wallets.detail.wallet,"branch":0,"index":12,"next_index":13,"address":address.to_string(),"total":3,"required":2,"device_display":true,"path":"m/48'/1'/0'/2'/0/12"}),
         ),
         ..Default::default()
     });

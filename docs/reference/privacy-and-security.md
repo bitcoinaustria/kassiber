@@ -2132,7 +2132,7 @@ and origins. Treat a signed proposal as potentially spendable. The desktop
 keeps Pro replies out of the global read cache. No payment action is exposed
 to AI or MCP.
 
-Signer names and verification history are private book data. Both wallet
+Signer names and transaction signature history are private book data. Both wallet
 overviews request key counts without signer identities. Saved progress exposes a signature count
 without signer names or fingerprints, including when reading older entries.
 The named roster, transaction detail, signing screens and history remain
@@ -2165,6 +2165,27 @@ even if the reply is lost. Submission can be irreversible. The daemon checks
 the reviewed signed bytes and backend again and never automatically retries.
 Access to the unlocked admin daemon is privileged. These checks do not protect
 against a compromised host or prove which device produced a file signature.
+
+### Local wallet checks
+
+The desktop stores [optional checks and exports](kassiber-pro.md#local-checks-and-exports)
+in a separate, unencrypted file beside its preferences, named
+`desktop-ui.json.checks-<account digest>` by default. On Unix the file
+is owner-only. Book encryption does not protect it. Protect your OS
+account and backups. Someone with access to the file can correlate
+observations and infer activity, device models, roles and address indices.
+The file is editable and supplies no independent proof of control or recovery.
+
+The history stores opaque account, policy and key identifiers, policy
+versions, UTC times, methods, branch and index, export format and channel,
+and optional predefined signer attributes. Once a check is saved or
+export tracking is on, observing a changed policy records a new version.
+The file contains no addresses, signer names, key fingerprints, public
+keys, descriptors, challenges, signatures, export contents or paths.
+Kassiber excludes it from book backups, sync, AI tools and diagnostics.
+Clearing it in **Signers** also turns off export tracking for that account.
+Removing a book does not delete these desktop files. A separate reminder
+preference can be cleared from the signer test.
 
 ## Native reduced PSBT privacy reads
 

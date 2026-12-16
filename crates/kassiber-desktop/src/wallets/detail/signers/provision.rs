@@ -23,6 +23,22 @@ pub(super) enum Payload {
     Account(usize),
 }
 impl Payload {
+    pub(super) fn format(self) -> Option<local::Format> {
+        use local::Format::*;
+        Some(match self {
+            Self::Account(_) => Account,
+            Self::Field("combined") => Combined,
+            Self::Field("descriptor") => Branches,
+            Self::Field("core") => Core,
+            Self::Field("specter") => Specter,
+            Self::Field("electrum") => Electrum,
+            Self::Field("caravan") => Caravan,
+            Self::Field("coldcard") => Multisig,
+            Self::Field("diy") => Diy,
+            Self::Field("bsms") => Bsms,
+            _ => return None,
+        })
+    }
     pub(super) fn get(self, v: &Value) -> Option<&str> {
         match self {
             Self::Field(name) => v[name].as_str(),
@@ -231,6 +247,9 @@ fn send(a: &mut App, tx: &mut rune::Tx, method: &str) {
         "copy" => {
             let data = value.to_string();
             crate::osleaks::clipboard::copy(a, tx, data);
+            if let Some(format) = entry.key.format() {
+                local::export(a, format, local::Channel::ClipboardRequested);
+            }
         }
         _ => {
             h.qr = if method == "crypto-output" {
@@ -243,6 +262,15 @@ fn send(a: &mut App, tx: &mut rune::Tx, method: &str) {
             };
             if h.qr.is_none() {
                 h.error = Some(tr_key("qrTooLarge"))
+            } else if let Some(format) = entry.key.format() {
+                let channel = match method {
+                    "QR" => local::Channel::Qr,
+                    "BBQr" => local::Channel::Bbqr,
+                    "BC-UR" => local::Channel::Ur,
+                    "crypto-output" => local::Channel::CryptoOutput,
+                    _ => return,
+                };
+                local::export(a, format, channel);
             }
         }
     }

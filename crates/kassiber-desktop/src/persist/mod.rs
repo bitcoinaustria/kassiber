@@ -68,6 +68,18 @@ pub fn pro_path() -> Option<PathBuf> {
         .map(|p| p.with_added_extension("experimental-pro"))
 }
 
+pub(crate) fn wallet_history_path(account: &str) -> Option<PathBuf> {
+    if account.len() != 64 || !account.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(
+        loaded()
+            .path
+            .as_ref()?
+            .with_added_extension(format!("checks-{account}")),
+    )
+}
+
 fn opted_in(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 5)
         && std::fs::read(path).is_ok_and(|b| b == b"true\n")

@@ -326,6 +326,10 @@ The optional reminder appears in the wallet after 90 days. A successful
 test starts the interval again. A clock marks the due signer in **Signers**.
 Clear the checkbox on the same device to stop reminders.
 
+After a successful check, **Save check on this device** records the UTC
+time, BIP137 method (USB or external), account, key and policy version.
+Closing the result skips this step. Reminders work independently.
+
 ## Receive and verify an address
 
 Both modes display Bitcoin addresses in groups of four characters from
@@ -363,7 +367,33 @@ and BIP48 native SegWit multisig. USB display
 requires known account origins and is unavailable on regtest. Firmware and
 network support vary. Multisig can prompt for policy registration. Compare
 all characters yourself, even after a successful USB request. Other devices
-can use the manual comparison. No verification status persists.
+can use the manual comparison. After a full match, you can save the
+comparison locally. After USB display, save only if you personally checked
+the whole address. A display request alone records nothing. The saved
+result identifies the receive or change branch, index, method and UTC time.
+
+## Local checks and exports
+
+Open **Signers → Local checks and exports** for a supported Bitcoin account.
+The history starts empty. Saving a check or enabling export history also
+tracks policy changes that this desktop observes. When the rule or keys
+change, previous checks show **Outdated**, even if the previous policy
+later returns. Changes between visits that the desktop never sees cannot
+be detected. Renaming a signer leaves checks intact.
+
+Turn on export history here to record the format, method, time and policy
+version of subsequent configuration exports. The history distinguishes
+a saved file, a generated QR code and a clipboard request. It cannot
+confirm that another application received a copy. Setup previews and
+exports before account creation have no account history. An export alone
+cannot establish that you have a usable backup.
+
+Edit a signer to optionally select a device model, role and label. These
+choices stay on this device. The signer name still belongs to the book.
+Use **Delete local history and details** and confirm to clear this account's
+checks, metadata and export preference. Do this before removing the wallet
+if you want the history removed too. The [local file](privacy-and-security.md#local-wallet-checks)
+is separate from book encryption and backups.
 
 ## Explore wallet addresses
 

@@ -1,6 +1,6 @@
 //! Explicit public output descriptor handoff. No descriptor on page load,
 //! and no raw configuration or authentication response on this path.
-use super::{actions, signers, ui};
+use super::{actions, local, signers, ui};
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tr},
@@ -30,6 +30,7 @@ pub(super) struct Output {
     mode: Mode,
     pending: Option<Ticket>,
     value: Option<Zeroizing<String>>,
+    pub(super) binding: Option<(String, String)>,
     qr: Option<Frames>,
 }
 
@@ -75,6 +76,7 @@ pub(super) fn open(a: &mut App, mode: Mode) {
         mode,
         pending: Some(pending),
         value: None,
+        binding: None,
         qr: None,
     }));
 }
@@ -119,8 +121,13 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         );
         return;
     };
+    a.wallets.detail.local.bind(&r.data);
     let o = a.wallets.detail.output.as_mut().unwrap();
     o.pending = None;
+    o.binding = r.data["account_id"]
+        .as_str()
+        .zip(r.data["policy_id"].as_str())
+        .map(|(account, policy)| (account.to_owned(), policy.to_owned()));
     o.value = Some(Zeroizing::new(value.to_owned()));
     if o.mode == Mode::Qr {
         switch(a);
@@ -134,8 +141,16 @@ fn switch(a: &mut App) {
     if o.qr.take().is_none()
         && let Some(v) = &o.value
     {
-        o.qr = Frames::plain(v).or_else(|| Frames::wallet(v, false));
-        if o.qr.is_none() {
+        o.qr = Frames::plain(v);
+        let channel = if o.qr.is_some() {
+            local::Channel::Qr
+        } else {
+            o.qr = Frames::wallet(v, false);
+            local::Channel::Bbqr
+        };
+        if o.qr.is_some() {
+            local::export(a, local::Format::Descriptor, channel);
+        } else {
             a.toast(
                 ToastTone::Error,
                 &t("connections:pro.qrTooLarge"),
@@ -151,6 +166,11 @@ fn copy_ready(a: &mut App, tx: &mut Tx) {
         return;
     };
     crate::osleaks::clipboard::copy_descriptor(tx, value);
+    local::export(
+        a,
+        local::Format::Descriptor,
+        local::Channel::ClipboardRequested,
+    );
     tx.wake_after(std::time::Duration::from_millis(1500));
     a.wallets.detail.copied = Some((COPY.into(), a.clock + 1.5));
     let first = !std::mem::replace(&mut a.wallets.descriptor_notice_shown, true);
@@ -201,6 +221,7 @@ fn save(a: &mut App, tx: &mut Tx) {
                 Ok(None) => return,
                 Ok(Some(path)) => {
                     if super::write_new(&path, value.as_bytes()).is_ok() {
+                        local::export(a, local::Format::Descriptor, local::Channel::File);
                         let path = path.to_string_lossy();
                         crate::toastopen::saved_toast(
                             a,
@@ -452,6 +473,34 @@ mod tests {
         poll(&mut a, &mut tx);
         assert!(a.wallets.detail.output.is_none());
         assert_eq!(clipboard::recorded().len(), before);
+    }
+
+    #[test]
+    fn only_a_handoff_of_the_bound_descriptor_creates_a_history_entry() {
+        let mut a = test_wallet();
+        let dir = local::fixture(&mut a);
+        local::enable_exports(&mut a);
+        let path = dir.join("c".repeat(64));
+        open(&mut a, Mode::Text);
+        deliver(
+            &mut a,
+            json!({"wallet":"w","descriptor":"public material","account_id":"c".repeat(64),"policy_id":"a".repeat(64)}),
+        );
+        let read = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+        assert_eq!(read()["events"], json!([]));
+        switch(&mut a);
+        assert_eq!(read()["events"][0]["check"]["Export"]["channel"], "Qr");
+        switch(&mut a);
+        a.wallets
+            .detail
+            .local
+            .load(&"c".repeat(64), &"b".repeat(64));
+        switch(&mut a);
+        let log = read();
+        assert_eq!(log["events"].as_array().unwrap().len(), 2);
+        assert!(log["events"][1]["check"]["Changed"].is_object());
+        assert!(!log.to_string().contains("public material"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod descriptor;
 mod dialogs;
 #[cfg(feature = "pro")]
 mod draft;
+mod local;
 #[cfg(feature = "pro")]
 pub(crate) use draft::{accelerate_transaction, reveal_input, reveal_output};
 #[cfg(feature = "pro")]
@@ -301,6 +302,7 @@ pub struct State {
     #[cfg(feature = "pro")]
     draft: Option<draft::Form>,
     signers: Option<signers::History>,
+    local: local::State,
     policy: signers::Policy,
     #[cfg(feature = "pro")]
     reminder_policy: Option<String>,
@@ -1365,6 +1367,7 @@ fn open_by_label(a: &mut App, label: &str) {
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     (scene.starts_with("wallets-detail-long")
+        || matches!(scene, "wallets-local-checks" | "wallets-local-metadata")
         || matches!(
             scene,
             "wallets-pro-rbf" | "wallets-pro-rbf-sign" | "wallets-pro-cpfp" | "wallets-pro-spend"
@@ -1773,6 +1776,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-workspace-verified", |a| {
         scene_policy(a);
         signers::scene_result(a);
+    }),
+    ("wallets-local-checks", |a| {
+        scene_policy(a);
+        local::scene(a, false);
+    }),
+    ("wallets-local-metadata", |a| {
+        scene_policy(a);
+        local::scene(a, true);
     }),
     ("wallets-workspace-signers", |a| {
         scene_policy(a);

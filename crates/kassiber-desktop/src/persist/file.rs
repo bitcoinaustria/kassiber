@@ -27,7 +27,7 @@ pub const ENV: &str = "KASSIBER_DESKTOP_PREFS_FILE";
 pub const FILE_NAME: &str = "desktop-ui.json";
 const APP_ID: &str = "at.bitcoinaustria.kassiber";
 /// A preferences file is a few KB; anything far larger is not ours.
-const MAX_BYTES: u64 = 512 * 1024;
+pub(crate) const MAX_BYTES: u64 = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
