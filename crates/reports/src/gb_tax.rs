@@ -18,6 +18,14 @@ pub const TAX_YEAR_START: (u8, u8) = (4, 6);
 /// The first tax year with the SA108 cryptoasset boxes (13.1 to 13.8).
 pub const FIRST_CRYPTO_BOXES_YEAR: i32 = 2024;
 
+/// A purchase within 30 days after the latest disposal can change the matching.
+pub(crate) fn provisional(year: &Value, generated: &str) -> bool {
+    let date = |raw: &str| raw.get(..10).and_then(Date::parse);
+    date(generated)
+        .zip(date(&text(year, "last_disposal")))
+        .is_some_and(|(today, last)| today.to_days() - last.to_days() <= 30)
+}
+
 /// The part of a disposal one acquisition date (or the pool) covered, as
 /// the engine's fragment says it.
 #[derive(Clone, Debug)]

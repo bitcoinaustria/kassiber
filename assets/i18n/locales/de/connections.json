@@ -1954,13 +1954,13 @@
       "other": "Abdeckungswarnung: {{code}}"
     },
     "report": {
-      "title": "Quellen im Rückstand für diesen Zeitraum",
-      "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig.",
-      "action": "Wallets & Quellen öffnen",
-      "more_one": "+ {{count}} weitere Quelle",
-      "more_other": "+ {{count}} weitere Quellen",
-      "unknownTitle": "Abdeckung der Quellen unbekannt",
-      "unknownBody": "Kassiber konnte nicht lesen, wie weit die Quellen für diesen Zeitraum reichen; dieser Bericht ist daher möglicherweise vorläufig."
+      "through_one": "Bei einer Quelle enden die Daten am {{through}}. Bis zum {{end}} können Buchungen fehlen.",
+      "through_other": "Bei {{count}} Quellen enden die Daten am {{through}}. Bis zum {{end}} können Buchungen fehlen.",
+      "incomplete_one": "Bei einer Quelle können bis zum {{end}} Buchungen fehlen.",
+      "incomplete_other": "Bei {{count}} Quellen können bis zum {{end}} Buchungen fehlen.",
+      "action": "Quellen prüfen",
+      "loading": "Datenstand wird geprüft…",
+      "unavailable": "Der Datenstand ist unbekannt. Die Zahlen sind vorläufig."
     },
     "choice": {
       "title": "Wie soll Kassiber {{provider}} lesen?",

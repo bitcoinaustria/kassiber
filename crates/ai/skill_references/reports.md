@@ -4,6 +4,11 @@ Use this reference for balances, portfolio views, capital gains, journal exports
 
 ## Output strategy
 
+For country forms, read `countryFigures` from `ui.reports.capital_gains`
+for the requested tax year without an asset filter. Only quote figures
+with status `ok`. Check report readiness, keep missing amounts unknown
+and distinguish journal totals from amounts on the form.
+
 Preferred defaults:
 
 - `--format plain` for display reports

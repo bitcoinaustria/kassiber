@@ -6034,7 +6034,7 @@
   {
     "id": "gain-desktop-freshness",
     "file": "crates/reports/src/gains_desktop.rs",
-    "find": "Value::Bool(gain_explanation::fresh(conn, &profile)?.1)",
+    "find": "Value::Bool(needs_journals)",
     "replace": "Value::Bool(false)",
     "expect_failing": [
       "gain_reads_pin_retained_calculations_custody_versions_and_desktop"
@@ -12339,9 +12339,9 @@
   },
   {
     "id": "gb-provisional-window",
-    "file": "crates/reports/src/report_design/gb.rs",
-    "find": "                .is_some_and(|last| today.to_days() - last.to_days() <= 30)",
-    "replace": "                .is_some_and(|last| today.to_days() - last.to_days() < 30)",
+    "file": "crates/reports/src/gb_tax.rs",
+    "find": "        .is_some_and(|(today, last)| today.to_days() - last.to_days() <= 30)",
+    "replace": "        .is_some_and(|(today, last)| today.to_days() - last.to_days() < 30)",
     "expect_failing": [
       "a_year_is_provisional_until_30_days_after_its_last_disposal"
     ],

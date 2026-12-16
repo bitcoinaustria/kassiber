@@ -14,6 +14,7 @@
 //! where to keep a copy with the native Save dialog (`save_exported_file_as`).
 //! `ui.reports.lightning_profitability` contacts the node, so it runs only from "Run report".
 
+mod country;
 pub mod extra;
 mod files;
 pub mod model;
@@ -196,6 +197,8 @@ pub struct Ui {
     pub route_seen: String,
     /// Capital-gains reads by year (0 = the daemon's default).
     pub reports: HashMap<i32, Load<Value>>,
+    pub show_journal_breakdown: bool,
+    pub show_rules: bool,
     /// Years whose cached read is stale and must be fetched again (kept on screen meanwhile).
     pub stale: Vec<i32>,
     /// The years of the reads in flight, in send order. None: asked before a book switch,
@@ -260,6 +263,8 @@ impl Ui {
     /// state keeps a second export from starting meanwhile (the web loses `activeExport` here).
     pub fn leave(&mut self) {
         self.visit += 1;
+        self.show_journal_breakdown = false;
+        self.show_rules = false;
         self.popup = None;
         self.fold = None;
         self.status = None;
@@ -1527,6 +1532,16 @@ pub const SCENES: &[super::Scene] = &[
 #[cfg(test)]
 mod transient_tests {
     use super::*;
+
+    #[test]
+    fn report_details_are_collapsed_on_a_new_visit() {
+        let mut ui = Ui::default();
+        assert!(!ui.show_rules && !ui.show_journal_breakdown);
+        ui.show_rules = true;
+        ui.show_journal_breakdown = true;
+        ui.leave();
+        assert!(!ui.show_rules && !ui.show_journal_breakdown);
+    }
 
     /// A refresh that fails after a good read shows the failure, not the old figures as current.
     #[test]

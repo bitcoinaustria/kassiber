@@ -1767,9 +1767,14 @@ Tax figures come from the core, never from the model's recall of tax law:
   field (with tax-free Altbestand and tax-neutral swaps beside them) or, for a
   generic book, by holding period and income; the desktop's transaction id
   lists for those groups are dropped. With `asset`, the totals, breakdown and
-  rows cover that asset while the Kennzahl rows stay book-wide. Journal event
-  reads likewise drop the explanation references that open the desktop's
-  calculation view.
+  rows cover that asset while the Kennzahl rows stay book-wide. Book-wide
+  reads also include the selected year's `countryFigures` for DE, US, CH,
+  IE, GB, ES and JP. This is a fixed selection of annual amounts and form
+  metadata without holdings, wallet names or transaction IDs. Asset filters
+  omit it. Only use amounts with status `ok` and check report readiness.
+  The UK figures carry `provisional: true` while a purchase could still
+  change the matches. Journal event reads likewise drop the explanation
+  references that open the desktop's calculation view.
 - For an Austrian EUR book, `ui.reports.tax_summary` adds `indicative_tax` for
   the requested year, or the latest year. It is 27.5% of KZ 172 + KZ 174 −
   KZ 176 as reported, from `crates/reports/src/tax_estimate.rs`, and is zero when
