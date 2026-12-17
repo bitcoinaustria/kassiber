@@ -93,6 +93,38 @@ charts, the largest disposals and movements, 8, 9; the tax report is 1, 2, 4,
 Source-of-funds is a disclosure, not an accounting report: it keeps its own
 sections (flow, sources, gates, disclosure preview) in the same style.
 
+When a summary's selected period has yet to end, page one flags provisional
+figures and explains the end date used for holdings and holding periods.
+The month column identifies UTC buckets. Empty UTC months falling outside
+the displayed local year are omitted. A month with a balance, fee, disposal
+or flow stays visible. Incomplete exit-tax estimates carry a draft watermark
+if quotes are missing or rows are quarantined. The managed PDF filename
+also marks these estimates as drafts.
+
+The summary's monthly totals include both sides of transfers between the
+selected wallets. Net inflow subtracts the outgoing total from the incoming
+total. Summary fees come from each transaction’s fee field. The payment
+history of a source-of-funds statement can also include fees recorded as
+separate journal entries. The summary and full report plot month-end balances only when there
+are at least two months. Single observations stay in the table. The summary
+omits the flow chart if all values are zero. With names hidden, the
+summary replaces wallet names with custody types. Separate positions
+can share a custody type. Each keeps its quantity and cost basis.
+Identical empty wallet rows and identical coverage rows on paper show
+a count. The underlying tables keep each row.
+The wealth statement groups holdings by custody in privacy mode.
+Its scope covers the selected wallets, including those without a
+balance at the cutoff. The optional breakdown only lists holdings.
+Where the Austrian split is known, a quantity-only statement gives
+Altbestand and Neubestand their own figures. A statement with valuation
+shows the split under the total quantity.
+In the exit-tax, full and Austrian reports, the holdings table title
+also changes to reflect the custody column when names are hidden.
+The scope and footer use the same label for the journal input version.
+Wealth and exit-tax PDFs print rate pairs as searchable text. The
+exit-tax notes describe which rates the estimate uses, what remains
+incomplete and which evidence requirements need individual review.
+
 ### Country layer
 
 A country adds sections at fixed slots and extra columns at the end of shared
@@ -148,8 +180,11 @@ data to the report model (`country_layer`) when the model is built, its
 `sections` come right after Income and its `method` facts join Method, so a
 country never touches another's builder; a test requires a layer for every
 country generator the registry lists (Austria's layer predates the hook and
-stays inline). A preview country's every rendering carries its notice
-([tax countries](tax-countries.md#preview-countries)).
+stays inline). XLSX and CSV exports carry the
+[country preview notice](tax-countries.md#preview-countries) where applicable.
+Regular PDF reports carry a short disclaimer about the recorded data and
+tax advice once in the first page footer. Source-of-funds statements have
+their own scope note.
 
 ### Austrian sections
 
@@ -192,12 +227,13 @@ reference value at receipt is distinct from purchase cost. Missing records
 remain visible in text when the holder includes that information.
 
 The [payment path](source-of-funds-review.md#payment-path) keeps that opening
-and starts the grouped transfers on a new sheet. A linked heading leads to
-the additional page. Selected TXIDs each have a caption and a copyable line.
+and fits short paths on the same page. A linked heading leads to a separate
+page for longer statements and ID lists. Selected TXIDs each have a caption and a copyable line.
 Each PDF contains at most one payment path. The compact path reads only
-the frozen route classification and disclosed totals. A pair of equal
-bands conceals the split. With explicit release, the final spend's input
-amounts set the proportions and the caption reports the final fee.
+the frozen route classification and disclosed totals. Thin lines connect
+the points by default. With explicit release, the final spend's input
+amounts set the band proportions. The caption reports earlier deductions
+and the final fee separately.
 An unresolved or unavailable path uses a text description. Both
 compact layouts total only the purchases selected for the recipient and
 group identical unknown funding notices.
@@ -274,20 +310,30 @@ reads either book the same way.
 - **Identity and navigation.** Every PDF opens with the bundled Kassiber
   wordmark and report title. The desktop starts regular exports in privacy
   mode. It replaces the book caption with a generic label and removes the
-  book fact, including in the shared model used for XLSX and CSV. The audit
-  package has separate controls. Longer PDFs link to key sections from the
-  cover. PDF bookmarks cover the whole report. From page 2 the running
-  title returns to the cover. Links work across page rotations.
+  book fact, including in the shared model used for XLSX and CSV.
+  Holdings by wallet omit the account column in this mode. Holdings by
+  account hide the name and retain the amounts. A wallet's custody class
+  cannot be inferred from its account name. The audit package has separate
+  controls. The wordmark and dawn motif sit above the left-aligned title.
+  Regular reports link to all titled sections in a two-column
+  index. The detailed source-of-funds statement uses the same layout for
+  its selected sections. Each entry links the section number, title and
+  actual page number to the heading. PDF bookmarks cover the whole report.
+  From page 2 the underlined running title returns to the cover.
+  Links work across page rotations.
 - **Colour.** PDF headings use near-black ink and Bitcoin orange
   (`#F7931A`) marks sections. The shared palette in `kassiber_pdf::palette`
-  includes blue for navigation, amber for caveats and red for blockers.
-  Source-of-funds reports use underlined links, grey bands for transfers
+  includes blue for charts, amber for caveats and red for blockers.
+  Index entries use dark text, muted numbers and fine horizontal rules.
+  Source-of-funds reports use underlined references, grey bands for transfers
   and orange for shared transactions. Labels, numbers, line weights and dashes
   keep the information available in black and white.
 - **Tables and figures.** Pale grey PDF headers and fine horizontal rules
   guide the eye across amount columns. Detailed tables use a warm tint
-  behind totals. Headline
-  figures sit together above the detailed tables.
+  behind totals. Headline figures use the same column widths on every row.
+  Six figures form two rows of three. Labels align at the top and values
+  share a baseline even when a label wraps. The heading carries a shared
+  three-letter unit once. Mixed units stay beside the corresponding figures.
 - **Numbers:** right-aligned; fiat with two decimals and thousands
   separators, the currency named once in the column header; BTC with eight
   decimals, `sat` where the report option asks for it; true minus sign
@@ -297,7 +343,8 @@ reads either book the same way.
   out; XLSX and CSV keep the zero.
 - **Dates:** per [language](#language).
 - **Page:** A4 portrait, 18 mm side margins. Tables wider than the page
-  switch the section to landscape pages. A table whose header words do not
+  switch the section to landscape pages. Adjacent landscape sections share
+  a page unless the report requests a page break. A table whose header words do not
   fit side by side (a long unbroken wallet name) hyphenates its headers
   instead, so its last columns stay on the page. The PDF tests check every
   rendered page for text past its edge (`Rendered::off_page`); only text
@@ -324,7 +371,8 @@ table id as its name (`holdings_by_wallet`, `disposals`, …), the same in
 every language. Headers are frozen and autofiltered and read in the book's
 language; amounts are numbers with formats (`#,##0.00` fiat, `0.00000000`
 BTC, `0` msat), dates are dates with the language's date format, never text.
-Column widths come from the column type.
+Widths account for the column type, translated heading and text values.
+The summary spans titles and notes across both columns. Long labels wrap.
 
 Checks a reviewer recomputes stay live formulas: the year handoff's
 roll-forward and reconciliation columns are formula cells over the row's own
@@ -332,8 +380,10 @@ columns with their computed values cached, and the full report's
 verification appendix (Verify, Acquisitions, Disposals, Control, Evidence,
 Quarantined) keeps its formulas. Headers and totals use the PDF palette.
 Verification inputs remain neutral, passes are teal, coarse checks amber
-and failures red. Report sheets have blue tabs, a printed Kassiber header
-with the sheet name and a page counter. Import templates stay separate.
+and failures red. Report sheets have orange tabs, a printed Kassiber header
+with the sheet name and a page counter. They print one A4 page wide with
+frozen rows repeated at the top. Wide tables use landscape orientation.
+Import templates stay separate.
 
 | Workbook | Sheets |
 | --- | --- |
@@ -420,6 +470,14 @@ take the data Python's reports produce and decide nothing a tax, journal or
 custody decision depends on. The PDF template is
 `crates/pdf/templates/report.typ`; the engine is sealed (`crates/pdf/src/engine.rs`).
 
+Desktop preview and PDF export share the report builders and the same
+Typst layout. Preview converts those pages to SVG in memory with
+`typst-svg`. The desktop rasterizes them for display. It provides no
+file picker, link navigation or embedded attachment viewer. Saving runs
+the normal export again with the selected options and current data.
+Only the export creates files or saved markers. See the
+[desktop contract](daemon.md#desktop-invoke-contract) for request limits.
+
 Evidence for every rolled-out report:
 
 - a data-parity test: the model handed to the renderers equals Python's for
@@ -459,6 +517,7 @@ One report per commit, each with data parity against Python's model.
 | 3 | Austrian E 1kv | `reports export-austrian-e1kv-pdf`, its alias `reports export-austrian`, `ui.reports.export_austrian_e1kv_pdf` | native, shared design |
 | 3 | Exit tax | `reports export-exit-tax-pdf`, `ui.reports.export_exit_tax_pdf` | native, shared design |
 | 4 | Source of funds | `reports export-source-funds-pdf`, `ui.source_funds.export_pdf` | native, shared design |
+| 4 | Wealth statement | `reports export-wealth-pdf`, `ui.reports.export_wealth_pdf` | native, shared design |
 | 5 | XLSX | full, Austrian, exit tax, cross-check, verification, year handoff | native, shared design |
 | 6 | CSV | full, capital gains, Austrian bundle, transactions | native, shared design |
 | 7 | Bundles | `reports export-source-funds-bundle`, `ui.source_funds.export_bundle`; `reports export-austrian` is the Austrian PDF (row 3) | native, shared design |

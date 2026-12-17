@@ -1,5 +1,5 @@
 //! The Reports page (`ReportOverview` / `ReportsView`): the readiness header with the tax-year
-//! select, the preview-country notice, the metric strip, then the breakdown and rules cards
+//! select, the metric strip, then the breakdown with expandable rules
 //! beside the Files panel, and the Lightning panel under them.
 
 use rune::{Color, Cx, El, col, row, text};
@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::model::{self, Completeness, CoreReadiness, Glyph, Region, Report, Tone};
 use super::widgets::{arrow_link, card, info_note, select_menu, tnum, toggle};
-use super::{Popup, files};
+use super::{Popup, country, files};
 use crate::app::{App, Load};
 use crate::format;
 use crate::i18n::{t, tc, tr};
@@ -17,6 +17,7 @@ use crate::theme::Tk;
 use crate::ui::button::{self as w, Size, Variant};
 use crate::ui::table::{EDGE, PX};
 use crate::ui::{ic, sensitive, surface};
+use crate::wallets::coverage;
 
 pub(super) fn hexc(s: &str) -> Color {
     rune::color::hex(s).unwrap_or(Color::WHITE)
@@ -123,8 +124,10 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut page = lc::shell(tk)
         .key("rep-page")
         .child(header(app, cx, tk, layer, &report, year).key("rep-heading"));
-    if let Some(n) = preview_notice(tk, &report.jurisdiction) {
-        page = page.child(n);
+    // Coverage and readiness can still change the height of the page.
+    // Keep the returned payment confirmation above those moving rows.
+    if let Some(pdf) = &ui.funds_pdf {
+        page = page.child(super::print::saved_card(app, tk, pdf, layer, "rep", &[]));
     }
     page = page.child(metrics(
         app,
@@ -138,25 +141,26 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(n) = coverage_notice(app, tk) {
         page = page.child(n);
     }
-    let left = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.card_gap())
-        .child(breakdown(app, cx, tk, layer, &report, year, hidden, width))
-        .child(rules(tk, &report, year));
-    let right = files::panel(app, cx, tk, layer, &report, year);
-    // `@5xl/reports:grid-cols-[minmax(0,1fr)_22rem]`, `items-start`.
-    page = if width >= tk.r(64.0) {
+    let figures = breakdown(app, cx, tk, layer, &report, year, hidden, width).child(rules(
+        tk,
+        &report,
+        ui.show_rules,
+    ));
+    let exports = files::panel(app, cx, tk, layer, &report, year);
+    // Keep the export choices near the figures even in a single column.
+    // Leave room for saved-file actions in the two-column layout.
+    let export_width = tk.r(28.);
+    page = if width >= tk.r(69.) {
         page.child(
             row()
                 .w_full()
                 .gap(tk.card_gap())
                 .items_start()
-                .child(left.grow(1.0).w(0.0))
-                .child(col().w(tk.r(22.0)).min_w(tk.r(22.0)).child(right)),
+                .child(figures.grow(1.).w(0.))
+                .child(col().w(export_width).min_w(export_width).child(exports)),
         )
     } else {
-        page.child(left).child(right)
+        page.child(figures).child(exports)
     };
     if let Some(ln) = super::extra::lightning_panel(app, cx, tk, layer) {
         page = page.child(ln);
@@ -164,7 +168,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page
 }
 
-fn unavailable(tk: &Tk, message: &str) -> El {
+pub(super) fn unavailable(tk: &Tk, message: &str) -> El {
     // `screenPanelClassName` + `kb-surface p-(--kb-card-padding)`.
     col()
         .key("rep-page")
@@ -303,40 +307,6 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
     }
 }
 
-/// `TaxCountryPreviewNotice`: `rounded-md border px-3 py-2 text-xs leading-5`.
-fn preview_notice(tk: &Tk, country: &str) -> Option<El> {
-    if !crate::reports::books::model::is_preview(country) {
-        return None;
-    }
-    let body = format!(
-        "{}: {}",
-        t("common:taxCountry.previewBadge"),
-        t("common:taxCountry.previewNotice")
-    );
-    Some(
-        col()
-            .w_full()
-            .px(tk.r(0.75))
-            .py(tk.r(0.5))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
-            .border_layout()
-            .role("note")
-            .label(body)
-            .child({
-                let badge = format!("{}: ", t("common:taxCountry.previewBadge"));
-                let n = badge.len();
-                rune::rich(
-                    format!("{badge}{}", t("common:taxCountry.previewNotice")),
-                    vec![rune::Span::new(0, n).weight(500.0)],
-                )
-                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                .color(tk.fg)
-                .w_full()
-            }),
-    )
-}
-
 // ---- Stat tiles -----------------------------------------------------------------------------
 
 /// The headline figures as the home screen's stat tiles (an owner request, as on Wallets,
@@ -399,7 +369,7 @@ fn metrics(
         .sensitive(true)
         .line(tr(
             "reports:metrics.disposalsIn",
-            &[("year", &r.year.to_string())],
+            &[("year", &r.year_label(r.year))],
         )),
     );
     stats.push(basis_line(
@@ -439,10 +409,11 @@ fn metrics(
     } else {
         tr("reports:metrics.includes", &[("parts", &parts.join(" · "))])
     };
+    let result_label = t("reports:country.overall");
     let mut gain = Stat::new(
         "rep-metric-2",
         &I::TRENDING_UP,
-        t("transactions:tax.gainLoss"),
+        result_label.clone(),
         model::signed_fiat(r.gain, cur),
     )
     .sensitive(true);
@@ -464,10 +435,10 @@ fn metrics(
             .line_keep_whole(amounts)
     };
     stats.push(gain.button(
-        format!("{} · {action}", t("transactions:tax.gainLoss")),
+        format!("{result_label} · {action}"),
         crate::reports::books::settings::sale::open_report,
     ));
-    if let Some((amount, progressive, notes)) = &r.tax {
+    if let Some((amount, progressive, _)) = &r.tax {
         let value = amount
             .map(|c| money(c / 100.0))
             .unwrap_or_else(|| "—".into());
@@ -477,30 +448,34 @@ fn metrics(
             "reports:metrics.taxSub"
         });
         let rate = model::tax_rate(r.tax_rate.as_deref());
+        // Keep the rate and provisional state legible on a four-tile row.
+        // A partial formula could suggest a different tax base.
+        let compact = !rate.is_empty() && avail(cx, "rep-metric-3", tk.r(16.)) < tk.r(14.);
         let mut s = Stat::new(
             "rep-metric-3",
             &I::LANDMARK,
-            if rate.is_empty() {
+            if compact {
+                t("reports:metrics.taxEstimate")
+            } else if rate.is_empty() {
                 t("assistant:review.tax.indicative")
             } else {
                 tr("reports:metrics.indicativeTaxRate", &[("rate", &rate)])
             },
             value,
         )
-        // A narrow tile cuts "Indicative tax", never the rate.
-        .keep_whole(rate)
+        .keep_whole(rate.clone())
         .sensitive(amount.is_some());
+        let detail = if compact { rate } else { sub };
         s = if provisional {
-            s.line_with(provisional_label.clone(), Some(amber), false)
+            s.line_with(
+                format!("{provisional_label} · {detail}"),
+                Some(amber),
+                false,
+            )
         } else {
-            s.line(sub.clone())
+            s.line(detail)
         };
-        let mut help = vec![sub];
-        if provisional {
-            help.push(provisional_help.clone());
-        }
-        help.extend(notes.iter().cloned());
-        stats.push(s.help(help.join("\n")));
+        stats.push(s);
     }
     row_of(
         app,
@@ -565,11 +540,7 @@ fn breakdown(
     let austrian = r.region() == Region::At;
     let groups = model::breakdown(r);
     let cur = &r.fiat;
-    let title = t(if austrian {
-        "reports:breakdown.titleAt"
-    } else {
-        "reports:breakdown.titleGeneric"
-    });
+    let title = country::title(r);
     let head = lc::card_head(
         tk,
         title.clone(),
@@ -584,36 +555,37 @@ fn breakdown(
             r.transactions_href(year, &[]),
         )),
     );
-    let card = card(tk, "rep-breakdown")
+    let mut card = card(tk, "rep-breakdown")
         .role("region")
         .label(title.clone())
-        .child(head);
+        .child(head)
+        .child(country::summary(tk, r, &groups, hidden));
     if groups.is_empty() {
-        return card.child(
-            row()
-                .w_full()
-                .px(tk.r(EDGE))
-                .py(tk.r(2.0))
-                .justify_center()
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .child(
-                    text(tr(
-                        "reports:breakdown.empty",
-                        &[("year", &year.to_string())],
-                    ))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg),
-                ),
-        );
+        return card;
+    }
+    let open = app.reports.report.show_journal_breakdown;
+    let label = t(if austrian {
+        "reports:country.atDetails"
+    } else {
+        "reports:country.details"
+    });
+    card = card.child(
+        country::disclosure(tk, "rep-journal-details", open, label).on_press(|a: &mut App| {
+            let ui = &mut a.reports.report;
+            ui.show_journal_breakdown = !ui.show_journal_breakdown;
+        }),
+    );
+    if !open {
+        return card;
     }
     let sm = |s: &str| tw(s, tnum(tk.tsm(400.0)));
     let smm = |s: &str| tw(s, tnum(tk.tsm(500.0)));
-    let wide_cols = width >= tk.r(42.0);
+    let available = avail(cx, "rep-breakdown", width) - 2.0;
+    let wide_cols = available >= tk.r(32.0);
     // Columns and the widest cell per column (padding added below).
     let h_transactions = t("reports:breakdown.column.transactions");
     let h_kind = t("reports:breakdown.column.kind");
-    let h_gain = t("transactions:tax.gainLoss");
+    let h_gain = t("common:field.amount");
     let (cols, heads): (Vec<Col>, Vec<String>) = if austrian {
         (
             vec![
@@ -668,8 +640,8 @@ fn breakdown(
             vec![
                 h_kind,
                 h_transactions,
-                t("transactions:tax.proceeds"),
-                t("transactions:tax.costBasis"),
+                t("reports:country.proceeds"),
+                t("reports:country.cost"),
                 h_gain,
             ],
         )
@@ -701,11 +673,8 @@ fn breakdown(
         }
     };
     let mut content: Vec<f32> = heads.iter().map(|h| tw(h, tk.tsm(500.0))).collect();
-    let amount_s = |row_: &model::BreakdownRow| {
-        row_.amount
-            .map(|a| format::fiat(a, cur))
-            .unwrap_or_else(|| "—".into())
-    };
+    let amount_s =
+        |row_: &model::BreakdownRow| row_.display_amount(cur).unwrap_or_else(|| "—".into());
     for g in &groups {
         for row_ in &g.rows {
             let link_w = sm(&format::count(row_.transaction_count))
@@ -768,7 +737,7 @@ fn breakdown(
         } else {
             0.0
         };
-    let (table_w, overflow) = crate::ui::table::fit(avail(cx, "rep-breakdown", width) - 2.0, least);
+    let (table_w, overflow) = crate::ui::table::fit(available, least);
     let widths = if austrian {
         // Preserve the financial columns and give the remaining space to the description.
         let mut widths = padded;
@@ -781,7 +750,7 @@ fn breakdown(
         let mut b = row()
             .w(widths[i])
             .min_w(widths[i])
-            .h(h)
+            .min_h(h)
             .center_y()
             .pl(if i == 0 { tk.r(EDGE) } else { tk.r(PX) })
             .pr(if i == n - 1 { tk.r(EDGE) } else { tk.r(PX) });
@@ -837,23 +806,20 @@ fn breakdown(
                 } else {
                     tk.fg
                 };
-                // The description fills its column (`w-full max-w-0`) and its label truncates
-                // there: a long German label must not run into the Transactions column.
+                // Long field names must stay inside their column even when
+                // the export controls share this row of cards.
                 let mut desc = row()
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
+                    .w_full()
+                    .py(tk.r(0.5))
                     .gap(tk.r(0.375))
                     .center_y()
                     .child(
                         text(row_.label.clone())
                             .font(tk.tsm(400.0))
                             .color(ink)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0)
-                            .max_w(f32::INFINITY)
-                            .help_when_truncated(row_.label.clone()),
+                            .w(0.0)
+                            .grow(1.)
+                            .wrap(),
                     );
                 if let Some(note) = &row_.note
                     && let Some(n) = info_note(
@@ -867,7 +833,7 @@ fn breakdown(
                 {
                     desc = desc.child(n);
                 }
-                let amount = amount_s(row_);
+                let amount = row_.display_amount(cur);
                 let amount_font = tnum(tk.tsm(if g.reported { 500.0 } else { 400.0 }));
                 r = r
                     .child(cell(
@@ -886,10 +852,10 @@ fn breakdown(
                     .child(cell(
                         3,
                         row_h,
-                        if row_.amount.is_none() {
-                            text(amount).font(amount_font).color(ink)
-                        } else {
+                        if let Some(amount) = amount {
                             sensitive(amount, amount_font, ink, hidden)
+                        } else {
+                            text("—").font(amount_font).color(ink)
                         },
                     ));
             } else {
@@ -954,12 +920,31 @@ fn breakdown(
 
 // ---- Rules ----------------------------------------------------------------------------------
 
-fn rules(tk: &Tk, r: &Report, year: i32) -> El {
-    let _ = year;
+fn rules(tk: &Tk, r: &Report, open: bool) -> El {
+    let title = t("reports:rules.title");
+    let summary = r.rules_summary();
+    let trigger = country::disclosure(tk, "rep-rules", open, title.clone())
+        .label(format!("{title} · {summary}"))
+        .child(
+            row().grow(1.).min_w(0.).w(0.).justify_end().child(
+                text(summary)
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .shrink()
+                    .wrap(),
+            ),
+        )
+        .on_press(|a: &mut App| {
+            let ui = &mut a.reports.report;
+            ui.show_rules = !ui.show_rules;
+        });
+    let section = col().w_full().child(trigger);
+    if !open {
+        return section;
+    }
     let rate = model::tax_rate(r.tax_rate.as_deref());
     let facts: Vec<(String, String)> = if r.region() == Region::At {
         vec![
-            (t("reports:rules.region"), t("reports:rules.austria")),
             (t("reports:rules.method"), model::method_label(&r.method)),
             (
                 t("reports:rules.tax"),
@@ -981,32 +966,17 @@ fn rules(tk: &Tk, r: &Report, year: i32) -> El {
             (t("reports:rules.taxYear"), t("reports:rules.taxYearAt")),
         ]
     } else {
-        let mut v = vec![
-            (t("reports:rules.region"), r.region_name()),
-            (t("reports:rules.method"), model::method_label(&r.method)),
-        ];
+        let mut v = vec![(t("reports:rules.method"), model::method_label(&r.method))];
         v.extend(r.holding_rule());
         v.push((t("reports:rules.tax"), t("reports:rules.noRate")));
         v.push((t("reports:rules.taxYear"), r.tax_year_rule()));
         v
     };
-    // The indicative tax's notes (its stat tile shows them on hover; here they stay readable).
-    let notes: Vec<String> = r
-        .tax
-        .as_ref()
-        .map(|(_, _, n)| n.clone())
-        .unwrap_or_default();
-    let note = t("reports:rules.note");
-    let facts: Vec<(String, String)> = facts
-        .into_iter()
-        .chain(notes.into_iter().map(|n| (note.clone(), n)))
-        .collect();
-    // `grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 px-3 py-3 sm:px-4 text-xs`.
     let mut dl = col()
         .w_full()
         .px(tk.r(EDGE))
         .pt(tk.r(0.25))
-        .pb(tk.r(1.0))
+        .pb(tk.r(0.75))
         .gap(tk.r(0.5));
     for (label, value) in facts {
         dl = dl.child(
@@ -1033,24 +1003,32 @@ fn rules(tk: &Tk, r: &Report, year: i32) -> El {
                 ),
         );
     }
-    let title = t("reports:rules.title");
-    card(tk, "rep-rules")
-        .role("region")
-        .label(title.clone())
-        .child(lc::card_head(
-            tk,
-            title,
-            None,
-            Some(arrow_link(
-                tk,
-                "rep-books-link",
-                &t("reports:rules.changeInSettings"),
-                // Settings › Book over this page, not the Books list: the rules are the open
-                // book's own settings.
-                "/settings/book".into(),
-            )),
-        ))
-        .child(dl)
+    if let Some((_, _, notes)) = &r.tax
+        && !notes.is_empty()
+    {
+        dl = dl.child(
+            text(t("reports:rules.notes"))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .mt(tk.r(0.375)),
+        );
+        for note in notes {
+            dl = dl.child(
+                text(note.clone())
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+    }
+    dl = dl.child(row().w_full().justify_end().child(arrow_link(
+        tk,
+        "rep-books-link",
+        &t("reports:rules.changeInSettings"),
+        "/settings/book".into(),
+    )));
+    section.child(dl)
 }
 
 /// The `ui.overview.snapshot` connections the Lightning panel lists.
@@ -1089,167 +1067,94 @@ fn blocking_source_count(app: &App) -> usize {
     seen.len()
 }
 
-/// The sources behind for the period, from the coverage read (None while it is unknown).
+/// The same set as the period filter on Wallets & sources. A missing
+/// result must not be interpreted as an empty list.
 fn sources_behind(load: Option<&Load<Value>>) -> Option<Vec<&Value>> {
     let Some(Load::Ready(report)) = load else {
         return None;
     };
     Some(
         report["sources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|s| s["needs_action"] == true)
+            .as_array()?
+            .iter()
+            .filter(|s| coverage::needs_action(Some(s)))
             .collect(),
     )
 }
 
-/// A pending or failed coverage read is not "every source is current".
 fn coverage_provisional(load: Option<&Load<Value>>) -> bool {
     sources_behind(load).is_none_or(|b| !b.is_empty())
 }
 
-/// How many behind sources the notice names before "+ N more" (the action opens them all).
-const COVERAGE_ROWS: usize = 3;
+/// Only show a shared cutoff when it really explains every affected source.
+/// A failed sync or a missing initial import can also require attention.
+fn shared_cutoff(sources: &[&Value]) -> Option<String> {
+    let day = coverage::day(sources.first()?["covered_through"].as_str())?;
+    if sources.iter().all(|s| {
+        coverage::state(s) == "behind"
+            && s["covered_through"].as_str().and_then(|v| v.get(..10)) == Some(day.as_str())
+    }) {
+        coverage::format_day(Some(&day))
+    } else {
+        None
+    }
+}
 
-/// `SourceCoverageNotice`: the sources that do not reach the period end, each opening its
-/// connection, and Open connections filtered to them. A readiness warning, not a blocker: a
-/// card like its siblings, the warning carried by the glyph alone. In the demo, coverage is read
-/// as of the sample's end (`coverage::freeze`), so it says nothing there.
+/// Keep the reason beside the provisional figures. The filtered list
+/// provides the individual dates and links to the affected wallets.
 fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
     let (period, load, _) = app.reports.report.coverage.as_ref()?;
-    let edge = tk.r(crate::ui::table::EDGE);
-    // The card head: the amber glyph, then the title over its muted explanation, and the action.
-    let head = |title: String, body: String, action: Option<El>| {
-        let mut r = row()
-            .w_full()
-            .min_w(0.0)
-            .px(edge)
-            .py(tk.r(0.875))
-            .gap(tk.r(0.75))
-            .items_start()
-            .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), tk.warn.solid).mt(tk.r(0.125)))
-            .child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        text(title)
-                            .font(tk.tbase(500.0))
-                            .color(tk.fg)
-                            .role("heading")
-                            .level(2)
-                            .wrap()
-                            .w_full(),
-                    )
-                    .child(
-                        text(body)
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .w_full(),
-                    ),
-            );
-        if let Some(a) = action {
-            r = r.child(a);
-        }
-        r
-    };
-    let Some(behind) = sources_behind(Some(load)) else {
-        return Some(card(tk, "rep-coverage-unknown").role("status").child(head(
-            t("connections:coverage.report.unknownTitle"),
-            t("connections:coverage.report.unknownBody"),
-            None,
-        )));
-    };
-    if behind.is_empty() {
-        return None;
+    if matches!(load, Load::Idle | Load::Loading) {
+        return Some(lc::inline_status(
+            tk,
+            t("connections:coverage.report.loading"),
+        ));
     }
-    let now = format::now_secs();
-    let to = crate::wallets::coverage::search_route(true, Some(period));
-    let action = t("connections:coverage.report.action");
-    let aria = format!(
-        "{action} ({})",
-        crate::wallets::coverage::period_label(period)
-    );
-    let open = {
-        let to = to.clone();
-        crate::txdetail::widgets::button(
+    let affected = sources_behind(Some(load));
+    let message = match &affected {
+        Some(sources) if sources.is_empty() => return None,
+        Some(sources) => {
+            let end = coverage::format_day(Some(period)).unwrap_or_else(|| period.clone());
+            if let Some(through) = shared_cutoff(sources) {
+                tc(
+                    "connections:coverage.report.through",
+                    sources.len(),
+                    &[("through", &through), ("end", &end)],
+                )
+            } else {
+                tc(
+                    "connections:coverage.report.incomplete",
+                    sources.len(),
+                    &[("end", &end)],
+                )
+            }
+        }
+        None => t("connections:coverage.report.unavailable"),
+    };
+    let mut line = row()
+        .key("rep-coverage-notice")
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.625))
+        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), tk.warn.solid).a11y_hidden())
+        .child(
+            text(message)
+                .role("status")
+                .live_region(rune::LiveRegion::Polite)
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .shrink()
+                .wrap(),
+        );
+    if affected.is_some() {
+        line = line.child(arrow_link(
             tk,
             "rep-coverage-open",
-            crate::txdetail::widgets::Variant::Outline,
-            crate::txdetail::widgets::Size::Xs,
-            None,
-            &action,
-            true,
-        )
-        .label(aria)
-        .on_press(move |a: &mut App| a.navigate(&to))
-    };
-    // One line of names, not a row per source: the rows all said the same "Behind for …".
-    // Each name opens its connection; the rest are one link to Wallets & sources.
-    let mut names = row()
-        .w_full()
-        .min_w(0.0)
-        .px(edge)
-        .mt(-tk.r(0.5))
-        .pb(tk.r(0.875))
-        .pl(edge + tk.r(1.75))
-        .gaps(tk.r(0.25), tk.r(0.5))
-        .flex_wrap()
-        .center_y()
-        .role("list");
-    for (i, s) in behind.iter().take(COVERAGE_ROWS).enumerate() {
-        let id = s["wallet_id"].as_str().unwrap_or("").to_owned();
-        let name = s["wallet"].as_str().unwrap_or("").to_owned();
-        let summary = crate::wallets::coverage::summary(s, Some(period), now);
-        let label = if i + 1 < behind.len().min(COVERAGE_ROWS) {
-            format!("{name},")
-        } else {
-            name.clone()
-        };
-        names = names.child(
-            text(label)
-                .font(tk.tsm(500.0))
-                .color(tk.fg)
-                .max_w(tk.r(17.))
-                .truncate_middle()
-                .key(format!("rep-coverage-{id}"))
-                .role("link")
-                .label(name)
-                .help(summary)
-                .focusable(true)
-                .on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}"))),
-        );
+            &t("connections:coverage.report.action"),
+            coverage::search_route(true, Some(period)),
+        ));
     }
-    let rest = behind.len().saturating_sub(COVERAGE_ROWS);
-    if rest > 0 {
-        names = names.child(
-            w::button(
-                tk,
-                "rep-coverage-more-link",
-                Variant::Link,
-                Size::Sm,
-                None,
-                &tc("connections:coverage.report.more", rest, &[]),
-                true,
-            )
-            .role("link")
-            .on_press(move |a: &mut App| a.navigate(&to)),
-        );
-    }
-    Some(
-        card(tk, "rep-coverage-notice")
-            .role("status")
-            .child(head(
-                tc("connections:coverage.report.titleCount", behind.len(), &[]),
-                t("connections:coverage.report.body"),
-                Some(open),
-            ))
-            .child(names),
-    )
+    Some(line)
 }
 
 #[cfg(test)]
@@ -1258,10 +1163,27 @@ mod coverage_tests {
     use serde_json::json;
 
     #[test]
+    fn only_a_common_coverage_gap_gets_a_date() {
+        let live = json!({"freshness_state":"behind", "covered_through":"2026-12-07T16:30:00Z"});
+        let file = json!({"freshness_state":"behind", "covered_through":"2026-12-07"});
+        let expected = coverage::format_day(Some("2026-12-07")).unwrap();
+        assert_eq!(shared_cutoff(&[&live, &file]), Some(expected));
+        for other in [
+            json!({"freshness_state":"behind", "covered_through":"2026-12-06"}),
+            json!({"freshness_state":"behind"}),
+            json!({"freshness_state":"sync_failed", "covered_through":"2026-12-07"}),
+            json!({"freshness_state":"never_imported"}),
+        ] {
+            assert_eq!(shared_cutoff(&[&live, &other]), None);
+        }
+    }
+
+    #[test]
     fn unknown_or_behind_coverage_makes_reports_provisional() {
         assert!(coverage_provisional(None));
         assert!(coverage_provisional(Some(&Load::Loading)));
         assert!(coverage_provisional(Some(&Load::Failed("x".into()))));
+        assert!(coverage_provisional(Some(&Load::Ready(json!({})))));
         let ok = Load::Ready(json!({"sources": [{"needs_action": false}]}));
         assert!(!coverage_provisional(Some(&ok)));
         let behind = Load::Ready(json!({"sources": [{"needs_action": true}]}));

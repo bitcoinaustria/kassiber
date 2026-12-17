@@ -464,7 +464,7 @@
   "exitTaxReadiness": {
     "title": "Diese Schätzung ist unvollständig.",
     "journals": "Die Journale wurden noch nicht verarbeitet.",
-    "exportDraft": "Unvollständiger Entwurf — Exporte bleiben zur Prüfung verfügbar.",
+    "exportDraft": "Unvollständige Schätzung · Entwurf zur Prüfung",
     "body": "Bis dahin können sich die Beträge noch ändern.",
     "quarantined_one": "{{count}} Transaktion in Quarantäne ist nicht enthalten.",
     "quarantined_other": "{{count}} Transaktionen in Quarantäne sind nicht enthalten.",
@@ -540,13 +540,27 @@
       "exportXlsx": "XLSX exportieren",
       "saved": "{{format}}-Übergabe gespeichert — {{file}}",
       "pdfTitle": "Übergabe-PDF",
+      "pdfPrivacy": "Namen und IDs ins PDF aufnehmen",
       "pdfDetail": "Schätzung, Bestände und Annahmen",
-      "xlsxTitle": "Arbeitsmappe",
+      "xlsxTitle": "Arbeitsmappe · XLSX",
       "xlsxDetail": "Übersicht und Bestände als XLSX"
     },
     "exportFailed": "Export fehlgeschlagen.",
     "assumptions": {
-      "title": "Annahmen & Prüfung"
+      "title": "Annahmen & Prüfung",
+      "EXIT_TAX_REVIEW_GATE": "Nur eine Schätzung — keine Steuerberatung. Die Wegzugsbesteuerung über alle Vermögenswerte bestimmt die Steuerberatung. Diesen Entwurf vor jeder Verwendung oder Einreichung mit einer Steuerberaterin oder einem Steuerberater prüfen.",
+      "_ASSUMPTION_ALT_EXCLUDED": "Altvermögen (angeschafft vor dem 1. März 2021, Europe/Vienna) gilt als steuerfrei und bleibt außerhalb der Bemessungsgrundlage der fiktiven Veräußerung; besteuert werden nur nicht realisierte Wertsteigerungen des Neuvermögens.",
+      "_ASSUMPTION_RATE": "Wertsteigerungen des Neuvermögens werden mit dem besonderen Steuersatz von 27,5 % (§ 27a EStG) geschätzt. Verluste werden innerhalb der fiktiven Veräußerung ausgeglichen; ist der gesamte Gewinn des Neuvermögens negativ, ist die geschätzte Steuer null (kein Verlustvortrag; ein Verlustausgleich über dieselbe Einkunftsart hinaus ist nicht berücksichtigt).",
+      "_ASSUMPTION_DERIVED_TOKENS": "Dieses Buch enthält Zuflüsse aus Einkünften (Staking, Mining, Airdrop). Der Bestand verwendet die zugehörigen Anschaffungen (die Einkünftezeilen werden nicht erneut gezählt); die steuerliche Behandlung dieser Erträge mit der Steuerberatung abklären.",
+      "_ASSUMPTION_UNTAGGED_DISPOSAL": "Eine als nicht meldepflichtig markierte Veräußerung trägt keine Alt-/Neu-Kennzeichnung; ihre Bestandsklasse wurde aus dem Veräußerungsdatum abgeleitet und kann nach dem 1. März 2021 veräußerten Altbestand falsch zuordnen. Diese Zeilen prüfen.",
+      "_ASSUMPTION_DEFERRAL_EU": "Bei Wegzug in die EU oder den EWR kann die Festsetzung der Steuer auf Antrag bis zur tatsächlichen Veräußerung aufgeschoben werden (Nichtfestsetzung, § 27 Abs 6 Z 1 lit a). Für Betriebsvermögen gilt eine eigene Ratenregelung.",
+      "_ASSUMPTION_DEFERRAL_THIRD": "Wegzug in einen Drittstaat (außerhalb von EU und EWR) — die Steuer ist sofort mit dem Wegzug fällig.",
+      "_ASSUMPTION_FMV": "Der gemeine Wert verwendet den nächstgelegenen gespeicherten Kurs oder Transaktionspreis strikt vor dem Wegzugszeitpunkt, höchstens 24 Stunden alt. Ältere, spätere oder undatierte Kurse lassen das Asset unbewertet. Eine untertägige Abdeckung ist damit nicht verbunden.",
+      "_ASSUMPTION_FUTURE_TIGHTENING": "Die Schätzung berücksichtigt keine möglichen jährlichen Nachweispflichten bei aufgeschobenen Gewinnen über 100.000 EUR. Lass prüfen, welche Regeln für deinen Wegzugstag gelten.",
+      "_ASSUMPTION_GENERIC": "Kein österreichisches Profil — weder die Altbestand-Regel noch ein besonderer Steuersatz wird angewendet; gezeigt wird nur der gesamte nicht realisierte Gewinn. Die anwendbare Wegzugsbesteuerung mit einer lokalen Steuerberatung klären.",
+      "_ASSUMPTION_OLD_RULES": "Der Steuersatz von 27,5 % und die KZ 174 gelten für Veräußerungen ab 1. März 2022. Bei früherem Wegzug entfällt die Schätzung. Lass die Steuer nach der damaligen Rechtslage berechnen.",
+      "_ASSUMPTION_ASSUMED_PRICE": "Der angenommene Kurs gilt für alle Bestände in BTC und Liquid BTC und dient nur der Planung. Exporte verwenden Marktpreise.",
+      "missing": "Für einzelne Assets fehlt ein geeigneter gespeicherter Kurs oder Transaktionspreis. Ergänze die fehlenden Kurse, damit Marktwert, Gewinn und geschätzte Steuer vollständig sind."
     },
     "historicalNote": "Historischer Hinweis. Die Wegzugsbesteuerung hat eine dunkle Vorgeschichte: Die „Reichsfluchtsteuer“ entstand 1931 in der Weimarer Republik als Abgabe gegen Kapitalflucht, ab 1933 machte das NS-Regime sie zu einem Instrument, um Jüdinnen und Juden und andere Verfolgte bei ihrer Flucht ihres Vermögens zu berauben.",
     "estimate": "Schätzung",

@@ -152,6 +152,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.export_exit_tax_xlsx",
     // Point-in-time wealth statement (docs/reference/daemon.md).
     "ui.reports.wealth_preview",
+    "ui.reports.preview_layout",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",
@@ -512,6 +513,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.activity.stale"
             | "ui.reports.balance_history"
             | "ui.reports.key_exposure"
+            | "ui.reports.preview_layout"
             | "ui.reports.lightning_profitability"
             | "ui.source_funds.preview"
             | "ui.transactions.commercial_context"

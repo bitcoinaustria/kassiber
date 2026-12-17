@@ -2,7 +2,7 @@
 
 **Status:** implemented in the Rust backend as a **preview** country
 (2026-11-07). Not reviewed by a US tax professional (CPA or enrolled agent).
-Every US report and screen carries the preview notice until one does.
+XLSX and CSV exports carry the preview notice.
 Nothing here is tax advice.
 
 Scope: an individual US taxpayer holding bitcoin (and Liquid bitcoin) as a

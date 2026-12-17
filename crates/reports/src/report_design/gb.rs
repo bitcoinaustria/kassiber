@@ -7,7 +7,6 @@
 
 use super::*;
 use kassiber_store::rusqlite::Connection;
-use kassiber_tax_countries::calendar::Date;
 
 pub(crate) fn collect(
     conn: &Connection,
@@ -82,17 +81,9 @@ fn answer(lang: Lang, v: &Value) -> Cell {
 /// was generated: a purchase in the 30 days after it would change them.
 fn provisional(data: &Value) -> Vec<String> {
     let generated = text(data, "generated_at");
-    let Some(today) = generated.get(..10).and_then(Date::parse) else {
-        return Vec::new();
-    };
     list(data, "years")
         .iter()
-        .filter(|y| {
-            text(y, "last_disposal")
-                .get(..10)
-                .and_then(Date::parse)
-                .is_some_and(|last| today.to_days() - last.to_days() <= 30)
-        })
+        .filter(|y| crate::gb_tax::provisional(y, &generated))
         .map(|y| text(y, "label"))
         .collect()
 }

@@ -169,19 +169,21 @@ and their frozen goldens still do.
 
 ## Preview countries
 
-A preview country's book shows a **Preview** badge wherever the country is
-named or chosen (onboarding, the Books screen, the book list), and the
+A preview country's book shows a **Preview** badge in onboarding, on
+the Books screen and in the book list. The desktop displays the
 notice "Not yet reviewed by a tax professional for this country — check
 results before filing." (German: "Noch nicht von einer Steuerberaterin oder
 einem Steuerberater für dieses Land geprüft — Ergebnisse vor der Einreichung
-kontrollieren.") next to the picker, in onboarding's review and on the
-Reports screen. Every report rendered in the shared design carries the same
-notice (`Document::preview_notice`): the PDF under the title and above the
-footer of every page, the XLSX summary sheet's third row, the CSV bundle's
-`summary.csv` (section `preview`, key `notice`) and its manifest
-(`preview_notice`). A report of a reviewed country is byte for byte what it
-was. The desktop bundles' strings equal the registry's (the same desktop
-unit test checks).
+kontrollieren.") next to the picker and in onboarding's review. The Reports
+page reserves warnings for issues with the book's data and readiness.
+The same notice appears in the XLSX summary sheet's third row, the CSV
+bundle's `summary.csv` (section `preview`, key `notice`) and its manifest
+(`preview_notice`). The desktop tests check the strings against the registry.
+
+Across all countries, regular report PDFs carry a general disclaimer once
+in the first page footer. Source-of-funds statements explain the scope of
+the holder's declaration separately. The country review status and checks
+for incomplete data are independent of this presentation.
 
 A country leaves preview when a tax professional for it has reviewed its
 specification, its vectors and a sample book's reports; the review is

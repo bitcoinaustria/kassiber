@@ -1,5 +1,6 @@
 {
   "processing": {
+    "reportTimeout": "The journal check is taking longer than expected. Reports will load automatically when it finishes. Exports on this page are unavailable until then.",
     "title": "Refreshing journals",
     "alreadyTitle": "Journal processing already running",
     "alreadyBody": "Kassiber is already refreshing the journal state.",

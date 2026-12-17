@@ -2169,6 +2169,16 @@ mod tests {
     }
 
     #[test]
+    fn country_figures_survive_the_gains_projection_without_drill_down_ids() {
+        let payload = kassiber_pytext::loads(r#"{"countryFigures":{"status":"ok","short_gain":"21.55"},"breakdown":[{"transactionIds":["private-id"]}],"indicativeTax":123}"#).unwrap();
+        let projected = capital_gains_for_ai(payload, &Value::Null).unwrap();
+        let data = dumped(&projected);
+        assert!(data.contains("21.55"));
+        assert!(!data.contains("private-id"));
+        assert!(!data.contains("indicativeTax"));
+    }
+
+    #[test]
     fn tax_scenario_errors_do_not_quote_entries_or_wallets() {
         let error = AppError::new("validation", "private wallet").with_details(s("private row"));
         let ToolError::App(safe) = tax_read_error(error.into()) else {

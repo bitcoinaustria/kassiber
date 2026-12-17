@@ -2813,15 +2813,13 @@
       "other": "Coverage warning: {{code}}"
     },
     "report": {
-      "title": "Sources behind for this period",
-      "titleCount_one": "1 source behind for this period",
-      "titleCount_other": "{{count}} sources behind for this period",
-      "body": "These sources do not reach the period end, so this report is provisional.",
-      "action": "Open Wallets & sources",
-      "more_one": "+ {{count}} more source",
-      "more_other": "+ {{count}} more sources",
-      "unknownTitle": "Source coverage unknown",
-      "unknownBody": "Kassiber could not read how far the sources reach for this period, so this report may be provisional."
+      "through_one": "Data for one source ends on {{through}}. Transactions through {{end}} may be missing.",
+      "through_other": "Data for {{count}} sources ends on {{through}}. Transactions through {{end}} may be missing.",
+      "incomplete_one": "One source may be missing transactions through {{end}}.",
+      "incomplete_other": "{{count}} sources may be missing transactions through {{end}}.",
+      "action": "Check sources",
+      "loading": "Checking source coverage…",
+      "unavailable": "Source coverage is unknown. The figures are provisional."
     },
     "choice": {
       "title": "How should Kassiber read {{provider}}?",

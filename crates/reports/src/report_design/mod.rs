@@ -37,7 +37,7 @@ pub use full::full;
 pub use locale::Lang;
 pub use source_funds::journey::Sankey;
 pub use source_funds::source_funds;
-pub(crate) use summary::prepare as prepare_summary;
+pub(crate) use summary::{pdf_document as summary_document, prepare as prepare_summary};
 pub use summary::{summary, summary_model};
 pub use transaction::transaction;
 pub use wealth::wealth;
@@ -304,6 +304,7 @@ impl Document {
         &mut self,
         custody_by_label: &std::collections::BTreeMap<String, &'static str>,
     ) {
+        let explain_custody = self.kind == "summary" && !self.privacy_mode;
         self.privacy_mode = true;
         let lang = self.lang;
         // Workspace and profile labels are private too. The book caption
@@ -336,6 +337,7 @@ impl Document {
         let has_self = custody_by_label.values().any(|k| *k != "platform");
         let has_platform = custody_by_label.values().any(|k| *k == "platform");
         let scope_custody: String = match (has_self, has_platform) {
+            (false, false) if self.kind == "wealth" => lang.t("scope.all_wallets").into(),
             (false, true) => platform.into(),
             (true, true) => format!("{self_custody}, {platform}"),
             _ => self_custody.into(),
@@ -371,16 +373,29 @@ impl Document {
         ];
 
         for section in &mut self.sections {
+            // Summary rows keep their individual amounts and basis method.
+            // Only the wallet label changes, even for matching custody types.
+            if explain_custody && section.id == "holdings" {
+                section.lead = format!("{} {}", lang.t("holdings.custody"), section.lead);
+            }
             section.blocks.retain_mut(|block| match block {
                 Block::Table(table) => {
                     if table.id == "wallets" {
                         return false;
                     }
+                    if matches!(table.id, "wallet_holdings" | "holdings_by_wallet")
+                        && !table.title.is_empty()
+                    {
+                        table.title = lang.t("wealth.custody.title").into();
+                    }
                     let keep: Vec<usize> = table
                         .columns
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| !STRIP_COLS.contains(&c.key))
+                        .filter(|(_, c)| {
+                            !STRIP_COLS.contains(&c.key)
+                                && !(table.id == "holdings_by_wallet" && c.key == "account")
+                        })
                         .map(|(i, _)| i)
                         .collect();
                     let new_cols: Vec<Column> = keep
@@ -394,7 +409,12 @@ impl Document {
                         })
                         .collect();
                     let redact_cell = |key: &str, cell: &Cell, is_total: bool| -> Cell {
-                        if matches!(key, "wallet" | "other_wallet" | "account") {
+                        // An account can span different custody types. Its name
+                        // cannot identify the custodian, even if a wallet has
+                        // the same name.
+                        if key == "account" && !is_total {
+                            Cell::Text(lang.t("privacy.hidden").into())
+                        } else if matches!(key, "wallet" | "other_wallet") {
                             match cell {
                                 Cell::Text(s) if !s.is_empty() => {
                                     if (is_total && s == total_label)
@@ -483,9 +503,7 @@ impl Document {
         }
         self.sections.retain(|s| !s.blocks.is_empty());
     }
-    /// The notice of a preview country (`kassiber_tax_countries`), which
-    /// every rendering carries: the PDF's first page and footers, the XLSX
-    /// summary sheet, the CSV summary and manifest.
+    /// The country preview notice for the XLSX summary and CSV summary and manifest.
     pub fn preview_notice(&self) -> Option<&'static str> {
         self.lang.preview_notice(&self.country)
     }
@@ -966,7 +984,48 @@ fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
     Value::Dict(pairs.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
-fn pdf_block(block: &Block, lang: Lang) -> Value {
+// Count identical coverage rows and empty wallets only after redaction.
+// Do not merge nonzero holdings or alter the machine-readable tables.
+fn paper_rows(table: &Table, lang: Lang, private: bool) -> Vec<Value> {
+    let count_sources = private && table.id == "source_coverage";
+    let count_empty = private && matches!(table.id, "holdings_period_end" | "holdings_now");
+    if !count_sources && !count_empty {
+        return table
+            .rows
+            .iter()
+            .map(|row| Value::List(table.display_row(row, lang).into_iter().map(s).collect()))
+            .collect();
+    }
+    let mut groups = std::collections::BTreeMap::new();
+    let mut rows: Vec<(Vec<String>, usize)> = Vec::new();
+    for row in &table.rows {
+        let displayed = table.display_row(row, lang);
+        if count_sources
+            || (count_empty
+                && row
+                    .iter()
+                    .skip(1)
+                    .all(|c| c.is_zero() || matches!(c, Cell::Text(text) if text.is_empty())))
+        {
+            let index = *groups.entry(displayed.clone()).or_insert(rows.len());
+            if let Some((_, count)) = rows.get_mut(index) {
+                *count += 1;
+                continue;
+            }
+        }
+        rows.push((displayed, 1));
+    }
+    rows.into_iter()
+        .map(|(mut cells, count)| {
+            if count > 1 {
+                cells[0].push_str(&format!(" × {count}"));
+            }
+            Value::List(cells.into_iter().map(s).collect())
+        })
+        .collect()
+}
+
+fn pdf_block(block: &Block, lang: Lang, private: bool) -> Value {
     match block {
         // One typeface per key/value block: values are DM Sans throughout.
         Block::Facts(rows) => obj([
@@ -1044,7 +1103,7 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
                             .collect(),
                     ),
                 ),
-                ("rows", Value::List(t.rows.iter().map(row).collect())),
+                ("rows", Value::List(paper_rows(t, lang, private))),
                 ("total", t.total.as_ref().map(row).unwrap_or(Value::Null)),
                 ("note", s(t.note.as_str())),
             ])
@@ -1137,6 +1196,11 @@ fn pdf_block(block: &Block, lang: Lang) -> Value {
 
 fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
     let lang = doc.lang;
+    // The tax profile selects the language, but is not part of a holder's disclosure.
+    let mut keywords = vec![s("kassiber"), s(doc.kind)];
+    if doc.kind != "source_funds" {
+        keywords.push(s(doc.country.as_str()));
+    }
     let mut meta = obj([
         ("title", s(doc.title.as_str())),
         ("kicker", s(doc.kicker.as_str())),
@@ -1169,10 +1233,7 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
         ),
         ("page_format", s(lang.t("doc.page"))),
         ("lang", s(lang.code())),
-        (
-            "keywords",
-            Value::List(vec![s("kassiber"), s(doc.kind), s(doc.country.as_str())]),
-        ),
+        ("keywords", Value::List(keywords)),
         (
             "date",
             Value::List(
@@ -1199,11 +1260,9 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
         if doc.privacy_mode {
             kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
         }
-    }
-    // Only a preview country's report has the key, so every other PDF keeps
-    // its bytes.
-    if let Some(notice) = doc.preview_notice() {
-        kassiber_envelope::set(&mut meta, "notice", s(notice));
+    } else {
+        // Source-of-funds statements already explain the holder's declaration.
+        kassiber_envelope::set(&mut meta, "disclaimer", s(lang.t("doc.disclaimer")));
     }
     if let Some(watermark) = &doc.watermark {
         kassiber_envelope::set(&mut meta, "watermark", s(watermark.as_str()));
@@ -1225,7 +1284,11 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
                             (
                                 "blocks",
                                 Value::List(
-                                    section.blocks.iter().map(|b| pdf_block(b, lang)).collect(),
+                                    section
+                                        .blocks
+                                        .iter()
+                                        .map(|b| pdf_block(b, lang, doc.privacy_mode))
+                                        .collect(),
                                 ),
                             ),
                         ])
@@ -1244,9 +1307,14 @@ pub fn pdf(doc: &Document) -> Result<(Vec<u8>, usize)> {
 
 /// The rendered PDF with its page geometry and any text past a page edge.
 pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
+    kassiber_pdf::engine::render(print_document(doc)?)
+        .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))
+}
+
+fn print_document(doc: &Document) -> Result<kassiber_pdf::engine::Document<'static>> {
     let stamp = kassiber_pdf::engine::Stamp::parse(&doc.generated_at)
         .ok_or_else(|| AppError::new("internal_error", "invalid report timestamp"))?;
-    kassiber_pdf::engine::render(kassiber_pdf::engine::Document {
+    Ok(kassiber_pdf::engine::Document {
         template: kassiber_pdf::engine::REPORT,
         data: pdf_data(doc, stamp),
         files: if doc.kind == "source_funds" {
@@ -1256,7 +1324,48 @@ pub fn rendered_pdf(doc: &Document) -> Result<kassiber_pdf::engine::Rendered> {
         },
         created: stamp,
     })
-    .map_err(|e| AppError::new("internal_error", format!("PDF rendering failed: {e}")))
+}
+
+/// The estimate can be incomplete even after strict export admission.
+pub(super) fn exit_pdf_draft(report: &Value) -> bool {
+    missing_rates(report) || int(value(report, "status"), "quarantines") > 0
+}
+
+pub(super) fn missing_rates(report: &Value) -> bool {
+    truthy(value(report, "missingFmvAssets"))
+        || truthy(value(value(report, "status"), "missingFmvAssets"))
+}
+
+pub(super) fn preview(doc: &Document, page: usize, model: &Value) -> Result<Value> {
+    let missing_rates = missing_rates(value(model, "report"));
+    // A provisional report can still be exported without a draft watermark.
+    let period_open = doc.kind == "summary" && summary::period_still_open(value(model, "summary"));
+    let incomplete = doc.coverage_notice().is_some();
+    let (count, sheets) =
+        kassiber_pdf::engine::preview(print_document(doc)?, page).map_err(|_| {
+            AppError::new(
+                "report_preview_failed",
+                "Could not render the selected report",
+            )
+        })?;
+    Ok(dict([
+        ("pages", Value::Int(count.into())),
+        ("language", s(doc.lang.code())),
+        ("draft", Value::Bool(doc.watermark.is_some())),
+        ("provisional", Value::Bool(incomplete || period_open)),
+        ("period_open", Value::Bool(period_open)),
+        ("incomplete_coverage", Value::Bool(incomplete)),
+        ("missing_rates", Value::Bool(missing_rates)),
+        (
+            "sheets",
+            Value::List(
+                sheets
+                    .into_iter()
+                    .map(|(n, svg)| dict([("page", Value::Int(n.into())), ("svg", s(svg))]))
+                    .collect(),
+            ),
+        ),
+    ]))
 }
 
 // ------------------------------------------------------------------ XLSX
@@ -1265,7 +1374,7 @@ use kassiber_pdf::palette;
 use kassiber_xlsx::{Cell as XCell, Operation, Sheet, Style};
 
 pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> {
-    kassiber_xlsx::render_report(doc, palette::BLUE)
+    kassiber_xlsx::render_report(doc, palette::ORANGE)
         .map_err(|e| AppError::new("internal_error", e.to_string()))
 }
 
@@ -1281,32 +1390,39 @@ fn styles(lang: Lang, with_fractions: bool) -> Vec<Style> {
         font_color: color.map(str::to_owned),
         num_format: format.map(str::to_owned),
         bottom: u8::from(bottom),
-        valign: Some("top".into()),
+        valign: Some("vcenter".into()),
+        font_size: Some(10.),
+        text_wrap: format.is_none(),
         ..Default::default()
     };
     let mut formats = vec![
         make(None, false, false, None),
-        make(None, true, true, Some(palette::NAVY)),
-        make(None, true, false, Some(palette::NAVY)),
+        make(None, true, false, Some(palette::PRINT_INK)),
+        make(None, true, false, Some(palette::PRINT_INK)),
         make(Some("#,##0.00"), false, false, None),
         make(Some("#,##0.00000000"), false, false, None),
         make(Some("#,##0"), false, false, None),
         make(Some("0.0\"%\""), false, false, None),
         make(Some(date), false, false, None),
-        make(None, false, false, Some(palette::MUTED)),
-        make(Some("#,##0.00"), true, false, Some(palette::TEAL)),
-        make(Some("#,##0.00000000"), true, false, Some(palette::TEAL)),
+        make(None, false, false, Some(palette::PRINT_MUTED)),
+        make(Some("#,##0.00"), true, false, Some(palette::PRINT_INK)),
+        make(
+            Some("#,##0.00000000"),
+            true,
+            false,
+            Some(palette::PRINT_INK),
+        ),
         make(Some(month), false, false, None),
-        make(None, true, false, Some(palette::TEAL)),
+        make(None, true, false, Some(palette::PRINT_INK)),
     ];
     if with_fractions {
         formats.push(make(Some("#,##0.00000000###"), false, false, None));
         formats.push(make(Some("#,##0.###"), false, false, None));
     }
-    formats[TITLE].font_size = Some(15.);
-    formats[HEADER].bg_color = Some(palette::HEADER.into());
+    formats[TITLE].font_size = Some(17.);
+    formats[HEADER].bg_color = Some(palette::PRINT_HEADER.into());
     for i in [FIAT_TOTAL, BTC_TOTAL, TEXT_TOTAL] {
-        formats[i].bg_color = Some(palette::TOTAL.into());
+        formats[i].bg_color = Some(palette::PRINT_TOTAL.into());
     }
     formats
 }
@@ -1355,7 +1471,7 @@ fn address(col: usize, row: usize) -> String {
 
 fn xlsx_cell(cell: &Cell, total: bool) -> (XCell, usize) {
     match cell {
-        Cell::Empty => (XCell::Blank, TEXT),
+        Cell::Empty => (XCell::Blank, if total { TEXT_TOTAL } else { TEXT }),
         Cell::Text(t) => (
             XCell::String(t.clone()),
             if total { TEXT_TOTAL } else { TEXT },
@@ -1398,7 +1514,7 @@ fn width(kind: Kind) -> f64 {
         Kind::Date => 12.0,
         Kind::Fiat => 15.0,
         Kind::Btc => 15.0,
-        Kind::Msat => 18.0,
+        Kind::Msat => 23.0,
         Kind::Count => 10.0,
         Kind::Percent => 9.0,
     }
@@ -1406,6 +1522,58 @@ fn width(kind: Kind) -> f64 {
 
 fn sheet_name(id: &str) -> String {
     id.chars().take(31).collect()
+}
+
+const LABEL_WIDTH: f64 = 44.;
+const VALUE_WIDTH: f64 = 56.;
+
+// Excel sizes columns in digits of the default font. Allow two for a
+// full-width glyph and reserve space for word boundaries when wrapping.
+fn text_width(text: &str) -> usize {
+    text.chars()
+        .map(|c| match c {
+            '、'..='ヿ' | '一'..='鿿' | '！'..='～' => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+fn text_height(text: &str, width: f64) -> f64 {
+    let capacity = (width * 0.85) as usize;
+    let lines: usize = text
+        .split('\n')
+        .map(|line| text_width(line).div_ceil(capacity.max(1)).max(1))
+        .sum();
+    (5. + 14. * lines as f64).min(409.)
+}
+
+fn cell_height(value: &XCell, width: f64) -> f64 {
+    match value {
+        XCell::String(text) => text_height(text, width),
+        _ => 19.,
+    }
+}
+
+fn summary_band(ops: &mut Vec<Operation>, row: u32, text: String, style: usize) {
+    // Merged ranges cannot rely on AutoFit in Excel.
+    let width = LABEL_WIDTH + VALUE_WIDTH;
+    let height = if style == TITLE {
+        text_height(&text, width / 2.) * 1.8
+    } else {
+        text_height(&text, width).max(24.)
+    };
+    ops.push(Operation::Row {
+        row,
+        height: height.min(409.),
+    });
+    ops.push(Operation::Merge {
+        first_row: row,
+        last_row: row,
+        first_col: 0,
+        last_col: 1,
+        text,
+        style,
+    });
 }
 
 /// The workbook: a Summary sheet of facts, then one sheet per table.
@@ -1417,56 +1585,46 @@ pub fn xlsx(doc: &Document) -> Result<Vec<u8>> {
 /// own (the full report's verification appendix).
 pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
     let mut summary = vec![
-        Operation::Row {
-            row: 0,
-            height: 25.,
-        },
         Operation::Column {
             first: 0,
             last: 0,
-            width: 34.0,
+            width: LABEL_WIDTH,
         },
         Operation::Column {
             first: 1,
             last: 1,
-            width: 40.0,
-        },
-        Operation::Cell {
-            row: 0,
-            col: 0,
-            value: XCell::String(doc.title.clone()),
-            style: TITLE,
-        },
-        Operation::Cell {
-            row: 1,
-            col: 0,
-            value: XCell::String(format!("{}  ·  {}", doc.book, doc.period)),
-            style: MUTED,
+            width: VALUE_WIDTH,
         },
     ];
+    summary_band(&mut summary, 0, doc.title.clone(), TITLE);
+    summary_band(
+        &mut summary,
+        1,
+        format!("{}  ·  {}", doc.book, doc.period),
+        MUTED,
+    );
     let mut row = 2u32;
     if let Some(notice) = doc.preview_notice() {
-        summary.push(Operation::Cell {
-            row,
-            col: 0,
-            value: XCell::String(notice.into()),
-            style: HEADER,
-        });
+        summary_band(&mut summary, row, notice.into(), MUTED);
         row += 1;
     }
     if let Some(watermark) = &doc.watermark {
-        summary.push(Operation::Cell {
+        summary_band(
+            &mut summary,
             row,
-            col: 0,
-            value: XCell::String(format!("{watermark} — {}", doc.lang.t("draft.notice"))),
-            style: HEADER,
-        });
+            format!("{watermark} — {}", doc.lang.t("draft.notice")),
+            TEXT_TOTAL,
+        );
         row += 1;
     }
     if row == 2 {
         row = 3;
     } else {
         row += 1;
+    }
+    enum SummaryRow<'a> {
+        Pair(&'a str, &'a Cell, Option<&'a str>),
+        Note(&'a str),
     }
     let mut sheets = Vec::new();
     for section in &doc.sections {
@@ -1475,47 +1633,45 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
             match block {
                 Block::Facts(rows) => facts.extend(
                     rows.iter()
-                        .map(|f| (f.label.clone(), f.value.clone(), f.display.clone())),
+                        .map(|f| SummaryRow::Pair(&f.label, &f.value, f.display.as_deref())),
                 ),
                 Block::Kpis(items) => facts.extend(
                     items
                         .iter()
-                        .map(|k| (k.label.clone(), k.value.clone(), None)),
+                        .map(|k| SummaryRow::Pair(&k.label, &k.value, None)),
                 ),
                 Block::Table(table) => sheets.push(table_sheet(table)),
-                Block::Note { text, .. } => {
-                    facts.push((String::new(), Cell::Text(text.clone()), None))
-                }
+                Block::Note { text, .. } => facts.push(SummaryRow::Note(text)),
                 Block::Chart(_) | Block::Sankey(_) => (),
             }
         }
         if facts.is_empty() {
             continue;
         }
-        summary.push(Operation::Cell {
-            row,
-            col: 0,
-            value: XCell::String(section.title.clone()),
-            style: HEADER,
-        });
-        summary.push(Operation::Cell {
-            row,
-            col: 1,
-            value: XCell::Blank,
-            style: HEADER,
-        });
+        summary_band(&mut summary, row, section.title.clone(), HEADER);
         row += 1;
-        for (label, value, display) in facts {
+        for fact in facts {
+            let (label, value, display) = match fact {
+                SummaryRow::Note(text) => {
+                    summary_band(&mut summary, row, text.into(), TEXT);
+                    row += 1;
+                    continue;
+                }
+                SummaryRow::Pair(label, value, display) => (label, value, display),
+            };
+            let label_height = text_height(label, LABEL_WIDTH + 6.);
             summary.push(Operation::Cell {
                 row,
                 col: 0,
-                value: XCell::String(label),
+                value: XCell::String(label.into()),
                 style: MUTED,
             });
             let (cell, style) = match display {
-                Some(text) => (XCell::String(text), TEXT),
-                None => xlsx_cell(&value, false),
+                Some(text) => (XCell::String(text.into()), TEXT),
+                None => xlsx_cell(value, false),
             };
+            let height = label_height.max(cell_height(&cell, VALUE_WIDTH));
+            summary.push(Operation::Row { row, height });
             summary.push(Operation::Cell {
                 row,
                 col: 1,
@@ -1546,16 +1702,30 @@ pub fn xlsx_document(doc: &Document) -> kassiber_xlsx::Document {
 }
 
 fn table_sheet(table: &Table) -> Sheet {
-    let mut ops = vec![Operation::Row {
-        row: 0,
-        height: 21.,
-    }];
+    let mut ops = Vec::new();
+    let mut widths = Vec::new();
+    let mut header_height = 26_f64;
     for (col, column) in table.columns.iter().enumerate() {
+        let heading = (text_width(&column.label) as f64 + 5.).min(26.);
+        let content = table
+            .rows
+            .iter()
+            .chain(&table.total)
+            .filter_map(|row| match row.get(col)? {
+                Cell::Text(text) => Some(text_width(text) + 2),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            .min(42);
+        let width = width(column.kind).max(heading).max(content as f64);
+        widths.push(width);
+        header_height = header_height.max(text_height(&column.label, width - 4.));
         let col = col as u16;
         ops.push(Operation::Column {
             first: col,
             last: col,
-            width: width(column.kind).max(column.label.chars().count() as f64 + 2.0),
+            width,
         });
         ops.push(Operation::Cell {
             row: 0,
@@ -1564,7 +1734,15 @@ fn table_sheet(table: &Table) -> Sheet {
             style: HEADER,
         });
     }
+    ops.push(Operation::Row {
+        row: 0,
+        height: header_height,
+    });
+    if widths.iter().sum::<f64>() > 96. {
+        ops.push(Operation::Landscape);
+    }
     for (r, cells) in table.rows.iter().enumerate() {
+        let mut height = 19_f64;
         for (col, cell) in cells.iter().enumerate() {
             let (value, style) = match cell {
                 Cell::Formula { expression, cached } => {
@@ -1590,6 +1768,7 @@ fn table_sheet(table: &Table) -> Sheet {
                 }
                 _ => xlsx_cell(cell, false),
             };
+            height = height.max(cell_height(&value, widths.get(col).copied().unwrap_or(22.)));
             ops.push(Operation::Cell {
                 row: r as u32 + 1,
                 col: col as u16,
@@ -1597,9 +1776,17 @@ fn table_sheet(table: &Table) -> Sheet {
                 style,
             });
         }
+        ops.push(Operation::Row {
+            row: r as u32 + 1,
+            height,
+        });
     }
     if let Some(total) = &table.total {
         let r = table.rows.len() as u32 + 1;
+        ops.push(Operation::Row {
+            row: r,
+            height: 25.,
+        });
         for (col, cell) in total.iter().enumerate() {
             let (value, style) = xlsx_cell(cell, true);
             ops.push(Operation::Cell {

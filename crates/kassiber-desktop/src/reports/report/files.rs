@@ -1,13 +1,11 @@
-//! The Files panel (ReportFilesPanel.tsx): one row per file with a button per format, the
-//! summary's and audit package's folded options, and the last export's outcome on top
-//! (ExportStatus, QuarantineExportBlockNotice).
+//! Report exports, their disclosure controls and the last export result.
 
 use rune::{Cx, El, col, el, row, text};
 
 use super::model::{Region, Report};
 use super::view::hexc;
 use super::widgets::{card, checkbox, select_menu, select_trigger, toggle};
-use super::{AUDIT_PARTS, Fmt, Fold, Popup, Status, StatusTone};
+use super::{AUDIT_PARTS, Fmt, Popup, Status, StatusTone};
 use crate::app::App;
 use crate::format;
 use crate::i18n::{t, tc, tr};
@@ -20,225 +18,183 @@ use crate::ui::oneline::{Cut, revealed, revealed_sensitive};
 use crate::ui::table::EDGE;
 use rune_kit::Placement;
 
-/// A file row's one action (owner rule: one visible action per row): a secondary `Sm` Export
-/// button, its glyph the spinner while one of `fmts` runs and a check for 5 s after it
-/// finished. `menu` makes it the trigger of the formats menu (a chevron after the label).
-#[allow(clippy::too_many_arguments)]
-fn export_button(
-    app: &App,
-    tk: &Tk,
-    key: &str,
-    fmts: &[Fmt],
-    name: String,
-    disabled: bool,
-    year: i32,
-    menu: Option<(bool, Popup)>,
-) -> El {
-    let ui = &app.reports.report;
-    let loading = ui.active.is_some_and(|f| fmts.contains(&f));
-    let success = ui
-        .done
-        .is_some_and(|(d, y, _)| fmts.contains(&d) && y == year);
-    let enabled = ui.active.is_none() && !disabled;
-    let mut b = crate::ui::button::button_busy(
-        tk,
-        key,
-        Variant::Outline,
-        Size::Sm,
-        loading,
-        Some(if success { &I::CHECK } else { &I::DOWNLOAD }),
-        &t("reports:files.export"),
-        enabled,
-    )
-    .label(name);
-    if menu.is_some() {
-        // `button_trailing` has no busy state, so the menu chevron is added here, in the ink
-        // and size the shared trailing glyph has.
-        b = b.child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.fg));
+/// The default format identifies the report. Choosing another format only
+/// changes the open dialog, never the default for the next visit.
+impl Fmt {
+    fn report(self) -> Self {
+        match self {
+            Self::Xlsx | Self::Csv => Self::Pdf,
+            Self::WealthXlsx | Self::WealthCsv => Self::WealthPdf,
+            other => other,
+        }
     }
-    match (menu, fmts) {
-        (Some((open, popup)), _) if enabled => {
-            crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, move |a: &mut App| {
-                toggle(a, popup.clone())
-            })
+
+    fn pdf_preview(self) -> Option<&'static str> {
+        match self {
+            Self::Pdf => Some("rep-fmt-tax-preview"),
+            Self::WealthPdf => Some("rep-fmt-wealth-preview"),
+            Self::SummaryPdf => Some("rep-fmt-summary_pdf"),
+            _ => None,
         }
-        (None, [f]) if enabled => {
-            let f = *f;
-            b.on_press(move |a: &mut App| super::export(a, f))
-        }
-        _ => b,
     }
 }
 
-/// The tax report's formats menu under its Export button.
-fn tax_formats_menu(tk: &Tk, layer: &mut Vec<El>) {
-    use crate::ui::kit_menu::{Entry, Item};
-    let item = |label: &str, desc: &str, glyph: &'static rune::Icon, f: Fmt| {
-        Entry::Item(Item::new(label).description(t(desc)).icon(glyph).on_select(
-            move |a: &mut App| {
-                a.reports.report.popup = None;
-                super::export(a, f);
-            },
-        ))
-    };
-    let entries = vec![
-        item("PDF", "reports:files.formats.pdf", &I::FILE_TEXT, Fmt::Pdf),
-        item(
-            "XLSX",
-            "reports:files.formats.xlsx",
-            &I::FILE_SPREADSHEET,
-            Fmt::Xlsx,
-        ),
-        item("CSV", "reports:files.formats.csv", &I::TABLE_2, Fmt::Csv),
-    ];
-    crate::ui::kit_menu::mount(
-        tk,
-        layer,
-        "rep-fmt-tax-menu",
-        "rep-fmt-tax",
-        Placement::BottomEnd,
-        4.0,
-        tk.r(15.0),
-        entries,
-        std::rc::Rc::new(|a: &mut App| a.reports.report.popup = None),
-    );
-}
-
-/// The wealth statement's formats menu under its Export button.
-fn wealth_formats_menu(tk: &Tk, layer: &mut Vec<El>) {
-    use crate::ui::kit_menu::{Entry, Item};
-    let item = |label: &str, desc: &str, glyph: &'static rune::Icon, f: Fmt| {
-        Entry::Item(Item::new(label).description(t(desc)).icon(glyph).on_select(
-            move |a: &mut App| {
-                a.reports.report.popup = None;
-                super::export(a, f);
-            },
-        ))
-    };
-    let entries = vec![
-        item(
-            "PDF",
-            "reports:files.formats.pdf",
-            &I::FILE_TEXT,
-            Fmt::WealthPdf,
-        ),
-        item(
-            "XLSX",
-            "reports:files.formats.xlsx",
-            &I::FILE_SPREADSHEET,
-            Fmt::WealthXlsx,
-        ),
-        item(
-            "CSV",
-            "reports:files.formats.csv",
-            &I::TABLE_2,
-            Fmt::WealthCsv,
-        ),
-    ];
-    crate::ui::kit_menu::mount(
-        tk,
-        layer,
-        "rep-fmt-wealth-menu",
-        "rep-fmt-wealth",
-        Placement::BottomEnd,
-        4.0,
-        tk.r(15.0),
-        entries,
-        std::rc::Rc::new(|a: &mut App| a.reports.report.popup = None),
-    );
-}
-
-/// `FileRow` on the table kit's inset: the title and its detail on the left, the row's one
-/// action on the right, and the options as a disclosure line under them.
 fn file_row(
     tk: &Tk,
-    key: &str,
+    key: &'static str,
+    glyph: &'static rune::Icon,
     title: &str,
-    detail: String,
-    action: El,
-    options: Option<(String, bool, Fold, El)>,
-    last: bool,
+    active: Option<Fmt>,
+    report: Option<Fmt>,
 ) -> El {
-    let head = row()
+    let enabled = active.is_none() || report.is_none();
+    let loading = active.is_some_and(|f| Some(f.report()) == report);
+    let mut line = row()
+        .key(key)
+        .role("button")
+        .label(t(title))
+        .focusable(enabled)
+        .disabled(!enabled)
         .w_full()
+        .min_h(tk.r(3.))
+        .px(tk.r(EDGE))
+        .py(tk.r(0.625))
         .gap(tk.r(0.75))
         .center_y()
+        .hover_group()
         .child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(
-                    text(title.to_owned())
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                )
-                .child(
-                    text(detail)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .w_full(),
-                ),
+            ic(glyph, tk.r(1.125), tk.muted_fg)
+                .group_color(tk.fg)
+                .a11y_hidden(),
         )
-        .child(action);
-    let mut li = col()
-        .key(key.to_owned())
-        .w_full()
-        .px(tk.r(EDGE))
-        .py(tk.r(0.75))
-        .role("listitem")
-        .child(head);
-    if let Some((summary, open, fold, body)) = options {
-        // A disclosure: a text action with the fold's chevron in front.
-        li = li.child(
-            row().mt(tk.r(0.375)).min_w(0.0).max_w(tk.r(20.0)).child(
-                w::button(
-                    tk,
-                    format!("{key}-options"),
-                    Variant::Link,
-                    Size::Xs,
-                    Some(if open {
-                        &I::CHEVRON_DOWN
-                    } else {
-                        &I::CHEVRON_RIGHT
-                    }),
-                    &summary,
-                    true,
-                )
-                .expanded(open)
-                .on_press(move |a: &mut App| {
-                    let ui = &mut a.reports.report;
-                    ui.fold = if ui.fold == Some(fold) {
-                        None
-                    } else {
-                        Some(fold)
-                    };
-                }),
-            ),
+        .child(
+            text(t(title))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .min_w(0.)
+                .grow(1.)
+                .wrap(),
+        )
+        .child(
+            ic(
+                if loading {
+                    &I::HOURGLASS
+                } else {
+                    &I::CHEVRON_RIGHT
+                },
+                tk.r(1.),
+                tk.muted_fg,
+            )
+            .group_color(tk.fg)
+            .a11y_hidden(),
         );
-        if open {
-            li = li.child(
-                col()
-                    .w_full()
-                    .mt(tk.r(0.5))
-                    .padding(tk.r(0.75))
-                    .radius(tk.r(0.5))
-                    .fill(tk.muted.alpha(0.4))
-                    .child(body),
-            );
+    if enabled {
+        line = line
+            .hover(tk.accent)
+            .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                if let Some(fmt) = report {
+                    a.reports.report.popup = None;
+                    a.reports.report.dialog = Some(fmt);
+                    a.reports.report.dialog_press = tx
+                        .press_point()
+                        .map(|p| (p.window_x, p.window_y, a.clock.max(tx.clock()) + 0.6));
+                } else {
+                    a.navigate("/source-of-funds");
+                }
+            });
+    } else if !loading {
+        line = line.opacity(0.5);
+    }
+    line
+}
+
+fn dismiss(a: &mut App) {
+    a.reports.report.popup = None;
+    a.reports.report.dialog = None;
+    a.reports.report.dialog_press = None;
+}
+
+fn format_picker(tk: &Tk, fmt: Fmt) -> Option<El> {
+    let formats = match fmt.report() {
+        Fmt::Pdf => [Fmt::Pdf, Fmt::Xlsx, Fmt::Csv],
+        Fmt::WealthPdf => [Fmt::WealthPdf, Fmt::WealthXlsx, Fmt::WealthCsv],
+        _ => return None,
+    };
+    let label = t("reports:files.format");
+    let items = formats
+        .into_iter()
+        .zip(["PDF", "XLSX", "CSV"])
+        .map(|(choice, name)| {
+            crate::ui::segment(
+                tk,
+                &format!("rep-format-{name}"),
+                name.into(),
+                fmt == choice,
+            )
+            .on_press(move |a: &mut App| a.reports.report.dialog = Some(choice))
+        })
+        .collect();
+    Some(field_row(
+        tk,
+        label.clone(),
+        crate::ui::segmented(tk, items).label(label),
+    ))
+}
+
+fn export_actions(app: &App, tk: &Tk, fmt: Fmt, title: &str, enabled: bool) -> El {
+    let saved = fmt.pdf_preview().is_some() && super::print::just_saved(app, title);
+    let mut actions = row()
+        .w_full()
+        .justify_end()
+        .center_y()
+        .gap(tk.r(0.5))
+        .flex_wrap();
+    if let Some(key) = fmt.pdf_preview()
+        && !app.prefs.hide_sensitive()
+    {
+        let mut preview = w::button(
+            tk,
+            key,
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::EYE),
+            &t("reports:print.open"),
+            enabled,
+        )
+        .label(tr("reports:files.previewFile", &[("file", &t(title))]));
+        if enabled {
+            preview = preview.on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                tx.instant();
+                super::print::open(a, fmt, false);
+            });
         }
+        actions = actions.child(preview);
     }
-    if !last {
-        li = li
-            .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-            .border_layout();
+    let label = if saved {
+        "reports:print.done"
+    } else if fmt.pdf_preview().is_some() {
+        "reports:print.save"
+    } else {
+        "reports:files.export"
+    };
+    let mut export = w::button(
+        tk,
+        "rep-export-confirm",
+        Variant::Default,
+        Size::Sm,
+        Some(if saved { &I::CHECK } else { &I::DOWNLOAD }),
+        &t(label),
+        enabled && !saved,
+    );
+    if enabled && !saved {
+        export = export.on_press(move |a: &mut App| {
+            if a.reports.report.dialog == Some(fmt) {
+                dismiss(a);
+                super::export(a, fmt);
+            }
+        });
     }
-    li
+    actions.child(export)
 }
 
 /// A checkbox row: `flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-xs
@@ -1017,7 +973,7 @@ fn wealth_options(
             tk,
             "rep-wealth-breakdown",
             t("reports:files.wealth.includeWallets"),
-            t(if !ui.include_identifiers && ui.wealth.include_wallets {
+            t(if !ui.include_identifiers {
                 "reports:files.wealth.includeWalletsPrivate"
             } else {
                 "reports:files.wealth.includeWalletsDetail"
@@ -1375,23 +1331,48 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
         ),
     );
     if let Some(fmt) = draft_fmt {
-        actions = actions.child(
-            row().child(
-                w::button(
-                    tk,
-                    "rep-export-draft-quarantine",
-                    Variant::Outline,
-                    Size::Sm,
-                    Some(&I::DOWNLOAD),
-                    &t("reports:files.exportDraft"),
-                    true,
-                )
-                .help(t("reports:files.draftHint"))
-                .on_press(move |a: &mut App| super::export_draft(a, fmt)),
-            ),
-        );
+        actions = actions.child(draft_actions(
+            tk,
+            fmt,
+            hidden,
+            "rep-export-draft-quarantine",
+        ));
     }
     c.child(actions)
+}
+
+fn draft_actions(tk: &Tk, fmt: Fmt, hidden: bool, key: &'static str) -> El {
+    let mut actions = row().center_y().gap(tk.r(0.25));
+    if !hidden && matches!(fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
+        actions = actions.child(
+            crate::ui::button::icon_button(
+                tk,
+                format!("{key}-preview"),
+                Variant::Ghost,
+                tk.r(2.),
+                &I::EYE,
+                tk.r(1.),
+                t("reports:print.open"),
+            )
+            .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                tx.instant();
+                super::print::open(a, fmt, true);
+            }),
+        );
+    }
+    actions.child(
+        w::button(
+            tk,
+            key,
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::DOWNLOAD),
+            &t("reports:files.exportDraft"),
+            true,
+        )
+        .help(t("reports:files.draftHint"))
+        .on_press(move |a: &mut App| super::export_draft(a, fmt)),
+    )
 }
 
 /// `ExportStatus`: the outcome strip under the header.
@@ -1444,19 +1425,7 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
     }
     if let Some(fmt) = s.can_export_draft {
         body = body.child(
-            row().mt(tk.r(0.5)).child(
-                w::button(
-                    tk,
-                    "rep-export-draft",
-                    Variant::Outline,
-                    Size::Sm,
-                    Some(&I::DOWNLOAD),
-                    &t("reports:files.exportDraft"),
-                    true,
-                )
-                .help(t("reports:files.draftHint"))
-                .on_press(move |a: &mut App| super::export_draft(a, fmt)),
-            ),
+            draft_actions(tk, fmt, app.prefs.hide_sensitive(), "rep-export-draft").mt(tk.r(0.5)),
         );
     }
     // `toastopen`: Show in Finder (and Open for a saved copy) as quiet text actions under the
@@ -1513,67 +1482,44 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
     ))
 }
 
-pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, year: i32) -> El {
+fn privacy_bar(app: &App, tk: &Tk) -> El {
     let ui = &app.reports.report;
-    let region = r.region();
-    // While another year loads, the report still describes the previous one.
-    let e1kv = if r.year == year {
-        r.e1kv_applies()
-    } else {
-        year >= super::model::E1KV_FIRST_TAX_YEAR
-    };
-    let refused = region == Region::At && !e1kv;
-    let wallets = ui.wallets.as_deref().unwrap_or(&[]);
-    let picker = wallets.len() > 1;
-    let selected = if picker {
-        ui.summary_wallets.len()
-    } else {
-        wallets.len()
-    };
-    let included = ui.audit.include.iter().filter(|x| **x).count();
-    let case_missing = ui.audit.case_scope && ui.audit.case_id.is_empty();
-
-    // What no file holds: the card's one muted line (its hover lists every exclusion).
-    let title = t("reports:files.title");
-    let head = lc::card_head(tk, title.clone(), Some(t("reports:files.noSecrets")), None)
-        .help(t("reports:files.exclusions"));
+    let hidden = !ui.include_identifiers;
     let privacy_label = t("reports:files.privacyMode");
-    let on = !ui.include_identifiers;
-    let privacy_detail = t(if on {
-        "reports:files.privacyModeDetail"
+    let privacy_detail = t(if hidden {
+        "reports:files.privacyDisabled"
     } else {
-        "reports:files.identifiersIncluded"
+        "reports:files.privacyEnabled"
     });
-    let privacy_bar = row()
+    let hint = t("reports:files.privacyModeHint");
+    row()
         .key("rep-privacy-bar")
         .w_full()
         .px(tk.r(EDGE))
         .py(tk.r(0.625))
         .gap(tk.r(0.75))
         .center_y()
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .fill(if on {
-            tk.accent.alpha(0.5)
+        .radius(tk.r(0.625))
+        .fill(if hidden {
+            tk.accent.alpha(0.7)
         } else {
-            tk.muted.alpha(0.25)
+            tk.warn.bg
         })
-        .help(t("reports:files.privacyModeHint"))
         .child(
             row()
                 .size(tk.r(1.75), tk.r(1.75))
                 .center()
                 .radius(tk.r(0.375))
-                .fill(if on {
+                .fill(if hidden {
                     tk.primary.alpha(0.12)
                 } else {
-                    tk.muted.alpha(0.6)
+                    tk.warn.solid.alpha(0.12)
                 })
                 .a11y_hidden()
                 .child(ic(
-                    &I::SHIELD_CHECK,
+                    if hidden { &I::SHIELD_CHECK } else { &I::EYE },
                     tk.r(0.875),
-                    if on { tk.fg } else { tk.muted_fg },
+                    if hidden { tk.fg } else { tk.warn.text },
                 )),
         )
         .child(
@@ -1585,36 +1531,248 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                 .child(
                     text(privacy_label.clone())
                         .font(tk.txs(500.0))
-                        .color(if on { tk.fg } else { tk.muted_fg })
-                        .single_line()
-                        .truncate()
+                        .color(tk.fg)
+                        .wrap()
                         .min_w(0.0),
                 )
+                .children((hidden && ui.hidden_by_preview).then(|| {
+                    text(t("reports:print.hiddenByPreview"))
+                        .font(tk.t2xs(500.))
+                        .color(tk.fg)
+                        .wrap()
+                }))
                 .child(
                     text(privacy_detail.clone())
-                        .font(tk.t2xs(400.0))
+                        .font(tk.t2xs(400.))
                         .color(tk.muted_fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                ),
+                        .help(hint.clone())
+                        .wrap()
+                        .w_full(),
+                )
+                .children((!hidden).then(|| {
+                    text(t("reports:print.privacyDirect"))
+                        .font(tk.t2xs(600.))
+                        .color(tk.warn.text)
+                        .wrap()
+                })),
         )
         .child(
-            crate::ui::switch(tk, "rep-privacy-mode", on, &privacy_label)
-                .description(privacy_detail)
-                .on_press(|a: &mut App| {
-                    a.reports.report.include_identifiers = !a.reports.report.include_identifiers
-                }),
+            super::print::report_switch(
+                tk,
+                "rep-privacy-mode",
+                ui.include_identifiers,
+                &privacy_label,
+            )
+            .description(if hidden {
+                format!("{privacy_detail} {hint}")
+            } else {
+                format!("{privacy_detail} {}", t("reports:print.privacyDirect"))
+            })
+            .on_press(|a: &mut App| {
+                a.reports.report.hidden_by_preview = false;
+                a.reports.report.include_identifiers = !a.reports.report.include_identifiers
+            }),
+        )
+}
+
+fn mount_export(
+    app: &App,
+    cx: &Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    r: &Report,
+    year: i32,
+    fmt: Fmt,
+) {
+    use crate::reports::books::kit;
+    let ui = &app.reports.report;
+    let picker = ui.wallets.as_ref().is_some_and(|w| w.len() > 1);
+    let y = year.to_string();
+    let mut menus = Vec::new();
+    let (title, detail, blocked, options) = match fmt {
+        Fmt::Pdf | Fmt::Xlsx | Fmt::Csv => {
+            let at = r.region() == Region::At;
+            let refused = at && !r.e1kv_applies();
+            let detail = if !at {
+                t("reports:files.tax.everyYear")
+            } else if refused {
+                tr(
+                    "reports:files.tax.noKennzahlen",
+                    &[("year", &super::model::E1KV_FIRST_TAX_YEAR.to_string())],
+                )
+            } else {
+                tr("reports:files.tax.e1kv", &[("year", &y)])
+            };
+            ("reports:files.tax.title", detail, refused, None)
+        }
+        Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
+            "reports:files.wealth.title",
+            String::new(),
+            picker && ui.wealth.wallets.is_empty(),
+            Some(wealth_options(
+                app,
+                tk,
+                &mut menus,
+                r.region(),
+                year,
+                picker,
+            )),
+        ),
+        Fmt::SummaryPdf => (
+            "reports:files.summary.title",
+            tr("reports:files.summary.detail", &[("year", &y)]),
+            picker && ui.summary_wallets.is_empty(),
+            Some(summary_options(app, tk, &mut menus, picker)),
+        ),
+        Fmt::YearHandoff => (
+            "reports:files.handoff.title",
+            tr("reports:files.handoff.detail", &[("year", &y)]),
+            false,
+            None,
+        ),
+        Fmt::AuditPackage => (
+            "reports:files.audit.title",
+            t("reports:files.audit.detail"),
+            ui.audit.case_scope && ui.audit.case_id.is_empty(),
+            Some(audit_options(app, cx, tk, &mut menus)),
+        ),
+    };
+    let mut content = col()
+        .w_full()
+        .gap(tk.r(1.))
+        .child(if detail.is_empty() {
+            text(t(title))
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .pr(tk.r(1.5))
+                .wrap()
+        } else {
+            kit::dialog_header(tk, &t(title), &detail)
+        })
+        .children(format_picker(tk, fmt))
+        .children(options);
+    if fmt != Fmt::AuditPackage {
+        content = content.child(privacy_bar(app, tk));
+    }
+    if app.prefs.hide_sensitive() && fmt.pdf_preview().is_some() {
+        content = content.child(crate::ui::icon_note(
+            tk,
+            &I::INFO,
+            tk.muted_fg,
+            tk.muted_fg,
+            t("reports:files.previewHidden"),
+        ));
+    }
+    content = content.child(export_actions(
+        app,
+        tk,
+        fmt,
+        title,
+        !blocked && ui.active.is_none(),
+    ));
+    // Keep the backdrop inside the modal so a second click on the row
+    // cannot dismiss the dialog or activate the control now at that point.
+    use crate::shell;
+    const KEY: &str = "rep-export-dialog";
+    let [w, h] = rune::memo::layout_size("sh-root").unwrap_or([850., 800.]);
+    let width = tk.r(30.).min(w - tk.r(2.));
+    let top = shell::dialog_top_centered(tk, h, KEY);
+    let close = crate::ui::button::icon_button(
+        tk,
+        "rep-export-dialog-close",
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(0.875),
+        t("common:actions.close"),
+    )
+    .on_press(dismiss)
+    .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
+    // Absorb presses on empty space without creating a focusable button.
+    let body = col().key(KEY).w(width).on_hover(|_: &mut App| {}).child(
+        col()
+            .key("rep-export-scroll")
+            .w_full()
+            .max_h((shell::dialog_max_h(tk, h) - 2.).max(tk.r(8.)))
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .padding(tk.r(1.25))
+                    .child(content)
+                    .child(close),
+            ),
+    );
+    let mut dialog = col()
+        .key("rep-export-modal")
+        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+        .role("dialog")
+        .label(t(title))
+        .description(detail)
+        .modal(false, dismiss)
+        .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+        .child(
+            shell::sheet_backdrop(tk, "rep-export-scrim")
+                .on_press(dismiss)
+                .role("none")
+                .focusable(false)
+                .label(t("common:actions.close"))
+                .a11y_hidden(),
+        )
+        .child(shell::centered(
+            shell::glass_dialog(tk, body),
+            w,
+            width,
+            top,
+        ));
+    if let Some((x, y, _)) = ui.dialog_press {
+        dialog = dialog.child(
+            el().key("rep-export-repeat")
+                .absolute(x - 6., y - 6.)
+                .size(12., 12.)
+                .a11y_hidden()
+                .on_hover(|_: &mut App| {}),
         );
-    let mut card = card(tk, "rep-files")
+    }
+    layer.push(dialog);
+    layer.extend(menus);
+}
+
+pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, year: i32) -> El {
+    let ui = &app.reports.report;
+    let title = t("reports:files.title");
+    // A grant can span multiple dialogs. Make it visible and revocable
+    // even after closing the dialog that enabled it.
+    let grant = ui.include_identifiers.then(|| {
+        w::button(
+            tk,
+            "rep-revoke",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::EYE),
+            &super::print::names_status(true),
+            true,
+        )
+        .fill(tk.warn.bg)
+        .child(ic(&I::X, tk.r(0.75), tk.warn.text).a11y_hidden())
+        .label(t("reports:files.revoke"))
+        .help(t("reports:files.revoke"))
+        .on_press(|a: &mut App| {
+            a.reports.report.include_identifiers = false;
+            a.reports.report.hidden_by_preview = false;
+        })
+    });
+    let head = lc::card_head(tk, title.clone(), None, grant);
+    let mut reports = card(tk, "rep-files")
         .role("region")
         .label(title)
-        .child(head)
-        .child(privacy_bar);
+        .child(head);
     match &ui.status {
         Some(s) if s.year == year => {
-            card = match &s.quarantine {
-                Some(q) => card.child(
+            reports = match &s.quarantine {
+                Some(q) => reports.child(
                     col()
                         .w_full()
                         .padding(tk.r(0.75))
@@ -1627,233 +1785,68 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                             app.prefs.hide_sensitive(),
                         )),
                 ),
-                None => card.child(export_status(app, tk, s)),
+                None if s.pdf.is_some() => reports,
+                None => reports.child(export_status(app, tk, s)),
             };
         }
         _ => {}
     }
-    let y = year.to_string();
-    let tax_detail = if region != Region::At {
-        t("reports:files.tax.everyYear")
-    } else if !e1kv {
-        tr(
-            "reports:files.tax.noKennzahlen",
-            &[("year", &super::model::E1KV_FIRST_TAX_YEAR.to_string())],
-        )
-    } else {
-        tr("reports:files.tax.e1kv", &[("year", &y)])
-    };
-    let fold = ui.fold;
-    let summary_label = format!(
-        "{} · {}",
-        if picker && selected < wallets.len() {
-            tr(
-                "reports:files.summary.someWallets",
-                &[
-                    ("selected", &format::count(selected)),
-                    ("total", &format::count(wallets.len())),
-                ],
-            )
-        } else if wallets.len() == 1 {
-            t("reports:files.summary.oneWallet")
-        } else {
-            t("reports:files.summary.allWallets")
-        },
-        t(if ui.no_cover {
-            "reports:files.summary.noCover"
-        } else {
-            "reports:files.summary.cover"
-        })
-    );
-    let audit_label = format!(
-        "{} · {}",
-        t(if ui.audit.case_scope {
-            "reports:files.audit.oneCase"
-        } else {
-            "reports:files.audit.wholeBook"
-        }),
-        tr(
-            "reports:files.audit.parts",
-            &[
-                ("included", &format::count(included)),
-                ("total", &format::count(AUDIT_PARTS.len())),
-            ],
-        )
-    );
-    let wealth_date_iso = super::resolved_wealth_date(ui, year);
-    let wealth_date_disp =
-        crate::reports::ledger::exit_tax::format_display(&wealth_date_iso, crate::i18n::lang());
-    let mut wealth_parts = vec![wealth_date_disp.clone()];
-    if region == Region::At {
-        wealth_parts.push(t(if ui.wealth.include_regime {
-            "reports:files.wealth.regimeOn"
-        } else {
-            "reports:files.wealth.regimeOff"
-        }));
-    }
-    wealth_parts.push(t(if ui.wealth.include_valuation {
-        "reports:files.wealth.valuationOn"
-    } else {
-        "reports:files.wealth.valuationOff"
-    }));
-    wealth_parts.push(t(if ui.wealth.include_wallets {
-        "reports:files.wealth.walletsOn"
-    } else {
-        "reports:files.wealth.walletsOff"
-    }));
-    let wealth_label = wealth_parts.join(" · ");
-    let wealth_body = if fold == Some(Fold::Wealth) {
-        wealth_options(app, tk, layer, region, year, picker)
-    } else {
-        el()
-    };
-    let summary_body = if fold == Some(Fold::Summary) {
-        summary_options(app, tk, layer, picker)
-    } else {
-        el()
-    };
-    let audit_body = if fold == Some(Fold::Audit) {
-        audit_options(app, cx, tk, layer)
-    } else {
-        el()
-    };
-    if ui.popup == Some(Popup::TaxFormats) && ui.active.is_none() && !refused {
-        tax_formats_menu(tk, layer);
-    }
-    if ui.popup == Some(Popup::WealthFormats) && ui.active.is_none() {
-        wealth_formats_menu(tk, layer);
-    }
-    let tax_open = ui.popup == Some(Popup::TaxFormats);
-    let wealth_open = ui.popup == Some(Popup::WealthFormats);
-    let export_as = |file: &str, format: &str| {
-        tr(
-            "reports:files.exportFileAs",
-            &[("file", &t(file)), ("format", format)],
-        )
+    let rule = || el().w_full().h(1.).fill(tk.border).a11y_hidden();
+    let mut entry = |key, title, icon, fmt| {
+        let line = file_row(tk, key, icon, title, ui.active, Some(fmt));
+        if let Some(s) = ui.status.as_ref().filter(|s| s.year == year)
+            && let Some(pdf) = super::print::current_receipt(app)
+            && pdf.title == title
+        {
+            return super::print::file_entry(app, tk, pdf, layer, "rep", &s.notes, line);
+        }
+        line
     };
     let list = col()
         .w_full()
-        .role("list")
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(file_row(
-            tk,
+        .child(entry(
             "rep-file-tax",
-            &t("reports:files.tax.title"),
-            tax_detail,
-            export_button(
-                app,
-                tk,
-                "rep-fmt-tax",
-                &[Fmt::Pdf, Fmt::Xlsx, Fmt::Csv],
-                tr(
-                    "reports:files.exportFile",
-                    &[("file", &t("reports:files.tax.title"))],
-                ),
-                refused,
-                year,
-                Some((tax_open, Popup::TaxFormats)),
-            ),
-            None,
-            false,
+            "reports:files.tax.title",
+            &I::RECEIPT_TEXT,
+            Fmt::Pdf,
         ))
-        .child(file_row(
-            tk,
-            "rep-file-handoff",
-            &t("reports:files.handoff.title"),
-            tr("reports:files.handoff.detail", &[("year", &y)]),
-            export_button(
-                app,
-                tk,
-                "rep-fmt-year_handoff",
-                &[Fmt::YearHandoff],
-                export_as("reports:files.handoff.title", "XLSX"),
-                false,
-                year,
-                None,
-            ),
-            None,
-            false,
-        ))
-        .child(file_row(
-            tk,
+        .child(entry(
             "rep-file-wealth",
-            &t("reports:files.wealth.title"),
-            tr(
-                "reports:files.wealth.detail",
-                &[("date", &wealth_date_disp)],
-            ),
-            export_button(
-                app,
-                tk,
-                "rep-fmt-wealth",
-                &[Fmt::WealthPdf, Fmt::WealthXlsx, Fmt::WealthCsv],
-                tr(
-                    "reports:files.exportFile",
-                    &[("file", &t("reports:files.wealth.title"))],
-                ),
-                picker && ui.wealth.wallets.is_empty(),
-                year,
-                Some((wealth_open, Popup::WealthFormats)),
-            ),
-            Some((
-                wealth_label,
-                fold == Some(Fold::Wealth),
-                Fold::Wealth,
-                wealth_body,
-            )),
-            false,
+            "reports:files.wealth.title",
+            &I::CHART_PIE,
+            Fmt::WealthPdf,
         ))
-        .child(file_row(
-            tk,
+        .child(entry(
             "rep-file-summary",
-            &t("reports:files.summary.title"),
-            tr("reports:files.summary.detail", &[("year", &y)]),
-            export_button(
-                app,
-                tk,
-                "rep-fmt-summary_pdf",
-                &[Fmt::SummaryPdf],
-                export_as("reports:files.summary.title", "PDF"),
-                picker && ui.summary_wallets.is_empty(),
-                year,
-                None,
-            ),
-            Some((
-                summary_label,
-                fold == Some(Fold::Summary),
-                Fold::Summary,
-                summary_body,
-            )),
-            false,
+            "reports:files.summary.title",
+            &I::FILE_TEXT,
+            Fmt::SummaryPdf,
         ))
+        .child(entry(
+            "rep-file-handoff",
+            "reports:files.handoff.title",
+            &I::FILE_SPREADSHEET,
+            Fmt::YearHandoff,
+        ))
+        .child(rule())
         .child(file_row(
             tk,
+            "rep-open-sof",
+            &I::FILE_SEARCH,
+            "nav:book.sourceFunds",
+            ui.active,
+            None,
+        ))
+        .child(entry(
             "rep-file-audit",
-            &t("reports:files.audit.title"),
-            t("reports:files.audit.detail"),
-            export_button(
-                app,
-                tk,
-                "rep-fmt-audit_package",
-                &[Fmt::AuditPackage],
-                tr(
-                    "reports:files.exportFile",
-                    &[("file", &t("reports:files.audit.title"))],
-                ),
-                case_missing,
-                year,
-                None,
-            ),
-            Some((
-                audit_label,
-                fold == Some(Fold::Audit),
-                Fold::Audit,
-                audit_body,
-            )),
-            true,
+            "reports:files.audit.title",
+            &I::FILE_ARCHIVE,
+            Fmt::AuditPackage,
         ));
-    card.child(list)
+    if let Some(fmt) = ui.dialog {
+        mount_export(app, cx, tk, layer, r, year, fmt);
+    }
+    reports.child(rule()).child(list)
 }
 
 #[cfg(test)]

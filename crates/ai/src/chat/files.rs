@@ -14,9 +14,10 @@
 //! without Pillow: an image within the limits is sent as it is, a larger one
 //! (or a larger rendered PDF page) is not shown.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kassiber_envelope::{dict, get, s, AppError};
@@ -154,10 +155,10 @@ fn which(name: &str) -> Option<PathBuf> {
 #[cfg(unix)]
 fn find_tool(name: &str, path: &std::ffi::OsStr, fallbacks: &[PathBuf]) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    std::env::split_paths(path)
-        .filter(|directory| !directory.as_os_str().is_empty())
+    kassiber_paths::document::search_dirs(path)
+        .into_iter()
         .chain(fallbacks.iter().cloned())
-        .map(|directory| directory.join(name))
+        .filter_map(|directory| kassiber_paths::document::candidate(&directory, name))
         .find(|candidate| {
             std::fs::metadata(candidate)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
@@ -173,41 +174,68 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// `subprocess.run(argv, capture_output=True, timeout=20, check=False)`:
 /// the exit status and stdout, or `None` on a timeout or a failed start.
-fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Option<(bool, Vec<u8>)> {
-    let mut child = Command::new(program)
+fn run(
+    program: &Path,
+    input: &Arc<Vec<u8>>,
+    args: &[&std::ffi::OsStr],
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(bool, Vec<u8>)> {
+    if cancelled() || Instant::now() >= deadline {
+        return None;
+    }
+    let mut child = kassiber_paths::document::reader(program)
+        .ok()?
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let mut stdout = child.stdout.take()?;
+    let mut stdin = child.stdin.take()?;
+    let input = Arc::clone(input);
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        out
+        stdout
+            .take(MAX_IMAGE_BYTES as u64 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() <= MAX_IMAGE_BYTES).then_some(out)
     });
-    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if !cancelled() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = writer.join();
                 let _ = reader.join();
                 return None;
             }
         }
     };
-    let out = reader.join().ok()?;
+    writer.join().ok()?;
+    let out = reader.join().ok()??;
     Some((status.success(), out))
 }
 
 /// `_pdf_page_count(path)`.
-fn pdf_page_count(path: &Path) -> Option<u64> {
+fn pdf_page_count(input: &Arc<Vec<u8>>, cancelled: &dyn Fn() -> bool) -> Option<u64> {
     let pdfinfo = which("pdfinfo")?;
-    let (ok, out) = run(&pdfinfo, &[path.as_os_str()])?;
+    let (ok, out) = run(
+        &pdfinfo,
+        input,
+        &["-".as_ref()],
+        Instant::now() + PDF_TOOL_TIMEOUT,
+        cancelled,
+    )?;
     if !ok {
         return None;
     }
@@ -223,7 +251,7 @@ fn pdf_page_count(path: &Path) -> Option<u64> {
 }
 
 /// `_pdf_text(path, last_page)`.
-fn pdf_text(path: &Path, last_page: u64) -> Option<String> {
+fn pdf_text(input: &Arc<Vec<u8>>, last_page: u64, cancelled: &dyn Fn() -> bool) -> Option<String> {
     let pdftotext = which("pdftotext")?;
     let last = last_page.to_string();
     let args: Vec<&std::ffi::OsStr> = vec![
@@ -234,98 +262,60 @@ fn pdf_text(path: &Path, last_page: u64) -> Option<String> {
         "1".as_ref(),
         "-l".as_ref(),
         last.as_ref(),
-        path.as_os_str(),
+        "-".as_ref(),
         "-".as_ref(),
     ];
-    let (ok, out) = run(&pdftotext, &args)?;
+    let (ok, out) = run(
+        &pdftotext,
+        input,
+        &args,
+        Instant::now() + PDF_TOOL_TIMEOUT,
+        cancelled,
+    )?;
     ok.then(|| String::from_utf8_lossy(&out).into_owned())
 }
 
-/// `_pdf_page_images(path, last_page)`: pages rendered with `pdftoppm`
-/// into a private directory removed before returning.
-fn pdf_page_images(path: &Path, last_page: u64) -> Vec<Value> {
-    let Some(pdftoppm) = which("pdftoppm") else {
+/// Keep the reader away from the source directory. Pages arrive over a
+/// bounded stdout pipe and a failed page never relabels a later one.
+fn pdf_page_images(
+    input: &Arc<Vec<u8>>,
+    last_page: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<Value> {
+    let Some(tool) = which("pdftoppm") else {
         return Vec::new();
     };
-    let Ok(directory) = private_dir() else {
-        return Vec::new();
-    };
-    let parts = (|| {
-        let prefix = directory.join("page");
-        let edge = MAX_IMAGE_EDGE.to_string();
-        let last = last_page.to_string();
-        let args: Vec<&std::ffi::OsStr> = vec![
-            "-png".as_ref(),
-            "-scale-to".as_ref(),
-            edge.as_ref(),
-            "-f".as_ref(),
-            "1".as_ref(),
-            "-l".as_ref(),
-            last.as_ref(),
-            path.as_os_str(),
-            prefix.as_os_str(),
+    let edge = MAX_IMAGE_EDGE.to_string();
+    let mut parts = Vec::new();
+    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
+    for number in 1..=last_page {
+        let n = number.to_string();
+        let args = [
+            "-png",
+            "-singlefile",
+            "-scale-to",
+            &edge,
+            "-f",
+            &n,
+            "-l",
+            &n,
+            "-",
         ];
-        let (ok, _) = run(&pdftoppm, &args)?;
-        if !ok {
-            return None;
+        let Some((true, data)) = run(
+            &tool,
+            input,
+            &args.map(std::ffi::OsStr::new),
+            deadline,
+            cancelled,
+        ) else {
+            break;
+        };
+        if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            break;
         }
-        let mut pages: Vec<(u64, PathBuf)> = std::fs::read_dir(&directory)
-            .ok()?
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                let name = path.file_name()?.to_str()?.to_owned();
-                let stem = name.strip_prefix("page-")?.strip_suffix(".png")?;
-                Some((stem.parse().ok()?, path))
-            })
-            .collect();
-        pages.sort();
-        let mut parts = Vec::new();
-        for (_, page) in pages {
-            let data = std::fs::read(&page).ok()?;
-            // Python reduces a larger page with Pillow; without a codec it
-            // is left out.
-            if data.len() <= MAX_IMAGE_BYTES {
-                parts.push(image_part(&data, "image/png"));
-            }
-        }
-        Some(parts)
-    })()
-    .unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&directory);
-    parts
-}
-
-/// `tempfile.TemporaryDirectory(prefix="kassiber-chat-pdf-")`.
-#[cfg(unix)]
-fn private_dir() -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut random = [0u8; 8];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let name: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let path = std::env::temp_dir().join(format!("kassiber-chat-pdf-{name}"));
-    std::fs::DirBuilder::new().mode(0o700).create(&path)?;
-    Ok(path)
-}
-
-/// The same on Windows, where `mkdtemp` ignores the mode (the per-user temp
-/// directory is already private) and there is no `/dev/urandom`: an
-/// OS-seeded name, retried on a collision like `mkdtemp`.
-#[cfg(not(unix))]
-fn private_dir() -> std::io::Result<PathBuf> {
-    use std::hash::BuildHasher;
-    for _ in 0..100 {
-        let random = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
-        let path = std::env::temp_dir().join(format!("kassiber-chat-pdf-{random:016x}"));
-        match std::fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
+        parts.push(image_part(&data, "image/png"));
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "no usable temporary name",
-    ))
+    parts
 }
 
 /// `_page_span(last, total)`.
@@ -342,30 +332,127 @@ fn page_span(last: u64, total: u64) -> String {
     }
 }
 
+#[derive(Default)]
+struct SnapshotSlots(std::sync::atomic::AtomicUsize);
+
+struct SnapshotSlot<'a> {
+    pool: &'a SnapshotSlots,
+}
+impl SnapshotSlots {
+    fn acquire(&self, limit: usize) -> Result<SnapshotSlot<'_>, &'static str> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.0
+            .try_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1))
+            .map(|_| SnapshotSlot { pool: self })
+            .map_err(|_| {
+                "not shown: PDF readers are busy. Check storage availability and try again"
+            })
+    }
+}
+impl Drop for SnapshotSlot<'_> {
+    fn drop(&mut self) {
+        self.pool
+            .0
+            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// A cancelled turn drops the accumulated bytes and its admission slot even
+// if the filesystem is still blocked. Allow one replacement per reader,
+// while keeping a hard bound on stranded threads and their buffers.
+fn pdf_snapshot(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Arc<Vec<u8>>, &'static str> {
+    static TURNS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+    static WORKERS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+    snapshot_with_slots(path, cancelled, &TURNS, &WORKERS)
+}
+
+fn snapshot_with_slots(
+    path: &Path,
+    cancelled: &dyn Fn() -> bool,
+    turns: &SnapshotSlots,
+    workers: &'static SnapshotSlots,
+) -> Result<Arc<Vec<u8>>, &'static str> {
+    use std::sync::mpsc;
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    const FAILED: &str = "not shown: the file could not be read";
+    if cancelled() || !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return Err(FAILED);
+    }
+    let _turn = turns.acquire(4)?;
+    let worker = workers.acquire(8)?;
+    let path = path.to_owned();
+    let deadline = Instant::now() + PDF_TOOL_TIMEOUT;
+    // Empty chunk commits the snapshot only after the final metadata check.
+    let (tx, rx) = mpsc::sync_channel(0);
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _slot = worker;
+            let file = kassiber_paths::document::open_regular(&path).ok()?;
+            let before = file.metadata().ok()?;
+            let mut remaining = before.len();
+            if remaining > LIMIT {
+                return None;
+            }
+            while remaining > 0 {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                let mut chunk = vec![0; remaining.min(128 * 1024) as usize];
+                (&file).read_exact(&mut chunk).ok()?;
+                remaining -= chunk.len() as u64;
+                tx.send(chunk).ok()?;
+            }
+            let after = file.metadata().ok()?;
+            if before.len() != after.len() || before.modified().ok()? != after.modified().ok()? {
+                return None;
+            }
+            tx.send(Vec::new()).ok()
+        })
+        .map_err(|_| FAILED)?;
+    let mut bytes = Vec::new();
+    while !cancelled() && Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Ok(data) if data.is_empty() => return Ok(Arc::new(bytes)),
+            Ok(data) => bytes.extend_from_slice(&data),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(FAILED),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    Err("not shown: PDF reading timed out or was cancelled")
+}
+
 /// `pdf_view(path, file_id=...)`.
-pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
-    let Some(total) = pdf_page_count(path) else {
+fn pdf_view(path: &Path, file_id: &str, cancelled: &dyn Fn() -> bool) -> ChatFileView {
+    // Bind all stages to the picked file even if its path is replaced.
+    let input = match pdf_snapshot(path, cancelled) {
+        Ok(input) => input,
+        Err(reason) => return ChatFileView::not_shown(reason),
+    };
+    let Some(total) = pdf_page_count(&input, cancelled) else {
         if which("pdfinfo").is_none() {
             return ChatFileView::not_shown(
                 "not shown: reading PDFs needs Poppler (pdftotext), which is not installed",
             );
         }
         return ChatFileView::not_shown(
-            "not shown: the PDF could not be opened (it may be password-protected)",
+            "not shown: isolated PDF reading failed or the document is password-protected",
         );
     };
     if total < 1 {
         return ChatFileView::not_shown("not shown: the PDF has no pages");
     }
     let last = total.min(MAX_PDF_TEXT_PAGES);
-    let text = pdf_text(path, last);
+    let text = pdf_text(&input, last, cancelled);
     let readable = text
         .as_deref()
         .unwrap_or_default()
         .chars()
         .filter(|c| !kassiber_pytext::is_space(u32::from(*c)))
         .count() as u64;
-    if let Some(text) = text.filter(|_| readable >= MIN_TEXT_CHARS_PER_PAGE * last) {
+    if let Some(text) = text
+        .as_deref()
+        .filter(|_| readable >= MIN_TEXT_CHARS_PER_PAGE * last)
+    {
         let cut = text.chars().count() > MAX_PDF_TEXT_CHARS;
         let head: String = text.chars().take(MAX_PDF_TEXT_CHARS).collect();
         let replaced = head.replace('\u{c}', "\n\n");
@@ -386,32 +473,56 @@ pub fn pdf_view(path: &Path, file_id: &str) -> ChatFileView {
             ),
         };
     }
-    // No text layer: a scan or a photo saved as PDF.
+    // A failed reader says nothing about whether the document contains text.
     let last = total.min(MAX_PDF_IMAGE_PAGES);
-    let images = pdf_page_images(path, last);
+    scanned_pdf_view(
+        pdf_page_images(&input, last, cancelled),
+        total,
+        text.is_none(),
+    )
+}
+
+fn scanned_pdf_view(images: Vec<Value>, total: u64, extraction_failed: bool) -> ChatFileView {
     if images.is_empty() {
-        return ChatFileView::not_shown(
-            "not shown: the PDF has no text and its pages could not be rendered",
-        );
+        return ChatFileView::not_shown(if extraction_failed {
+            "not shown: PDF text extraction and page rendering both failed"
+        } else {
+            "not shown: the PDF has too little readable text and its pages could not be rendered"
+        });
     }
-    let span = page_span(images.len() as u64, total);
+    let rendered = images.len() as u64;
+    let span = page_span(rendered, total);
+    let mut shown = if extraction_failed {
+        format!("PDF text extraction failed. Showing images of {span} instead")
+    } else {
+        format!("shown below as images of {span}")
+    };
+    if rendered < total.min(MAX_PDF_IMAGE_PAGES) {
+        shown.push_str(&format!(
+            ". Rendering stopped because page {} could not be rendered",
+            rendered + 1
+        ));
+    } else if rendered < total {
+        shown.push_str(" (preview limit)");
+    }
     ChatFileView {
         parts: images,
-        shown: format!("shown below as images of {span}"),
+        shown,
     }
 }
 
 /// `chat_file_view(path, kind, file_id=...)`: how an attached file is shown
 /// to a provider that may see it.
-pub fn chat_file_view(path: &str, kind: &str, file_id: &str) -> std::io::Result<ChatFileView> {
+fn chat_file_view(
+    path: &str,
+    kind: &str,
+    file_id: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<ChatFileView> {
     let source = Path::new(path);
     match kind {
         "image" => image_view(source),
-        "pdf" => {
-            // `pdf_view` reads nothing itself; a missing file is the tools'
-            // failure, as in Python.
-            Ok(pdf_view(source, file_id))
-        }
+        "pdf" => Ok(pdf_view(source, file_id, cancelled)),
         _ => Ok(ChatFileView::default()),
     }
 }
@@ -524,7 +635,12 @@ fn text_part(text: impl Into<String>) -> Value {
 /// before it (a fresh thread reads them, a resuming one skips them) and the
 /// note rides on the user's message. A restricted provider is told the files
 /// exist and is shown none of them.
-pub fn attach_chat_files_to_turn(messages: &mut Vec<Value>, state: &Value, resumed: bool) {
+pub fn attach_chat_files_to_turn(
+    messages: &mut Vec<Value>,
+    state: &Value,
+    resumed: bool,
+    cancelled: &dyn Fn() -> bool,
+) {
     let files = entries(state);
     let expired =
         matches!(get(state, "expired_chat_files"), Some(Value::List(items)) if !items.is_empty());
@@ -548,12 +664,17 @@ pub fn attach_chat_files_to_turn(messages: &mut Vec<Value>, state: &Value, resum
             shown.sort_by_key(|entry| !is_new(entry));
         }
         for entry in shown {
+            if cancelled() {
+                return;
+            }
             let file_id = text(get(entry, "id"));
-            let mut view =
-                chat_file_view(&text(get(entry, "source_file")), &kind_of(entry), &file_id)
-                    .unwrap_or_else(|_| {
-                        ChatFileView::not_shown("not shown: the file could not be read")
-                    });
+            let mut view = chat_file_view(
+                &text(get(entry, "source_file")),
+                &kind_of(entry),
+                &file_id,
+                cancelled,
+            )
+            .unwrap_or_else(|_| ChatFileView::not_shown("not shown: the file could not be read"));
             let image_parts: Vec<&Value> = view
                 .parts
                 .iter()
@@ -725,6 +846,50 @@ pub fn label(entry: &Value) -> Option<PyStr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    #[ignore = "requires host document sandbox and Poppler"]
+    fn isolated_pdf_readers_use_only_the_supplied_input() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../kassiber/tests/data/statement-10-pages.pdf"
+        ));
+        let input = pdf_snapshot(path, &|| false).unwrap();
+        assert_eq!(pdf_page_count(&input, &|| false), Some(10));
+        assert!(pdf_page_images(&input, 2, &|| true).is_empty());
+        assert_eq!(pdf_page_images(&input, 2, &|| false).len(), 2);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_rewritten_pick_does_not_change_the_bytes_for_later_pages() {
+        let path = std::env::temp_dir().join(format!(
+            "chat-snapshot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        file.write_all(b"first").unwrap();
+        let snapshot = pdf_snapshot(&path, &|| false).unwrap();
+        std::fs::write(&path, b"other").unwrap();
+        assert_eq!(snapshot.as_slice(), b"first");
+        assert!(pdf_snapshot(&path, &|| true).is_err());
+        static WORKERS: SnapshotSlots = SnapshotSlots(std::sync::atomic::AtomicUsize::new(0));
+        let turns = SnapshotSlots::default();
+        let stalled: Vec<_> = (0..4).map(|_| WORKERS.acquire(8).unwrap()).collect();
+        let read = || snapshot_with_slots(&path, &|| false, &turns, &WORKERS);
+        assert_eq!(read().unwrap().as_slice(), b"other");
+        let active: Vec<_> = (0..4).map(|_| turns.acquire(4).unwrap()).collect();
+        assert!(read().unwrap_err().contains("busy"));
+        drop((active, stalled));
+        let large = vec![42; 300_000];
+        std::fs::write(&path, &large).unwrap();
+        assert_eq!(read().unwrap().as_slice(), large);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[cfg(unix)]
     #[test]
@@ -786,7 +951,7 @@ mod tests {
             "- file-2: PDF (.pdf), not shown: this provider's agent access is restricted"
         ));
         let mut messages = vec![dict([("role", s("user")), ("content", s("hi"))])];
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         // The note goes before the user's message, which stays text.
         assert_eq!(messages.len(), 2);
         assert_eq!(get(&messages[1], "content"), Some(&s("hi")));
@@ -809,11 +974,11 @@ mod tests {
         let mut state = dict([("chat_files", Value::List(vec![file]))]);
         let user = || vec![dict([("role", s("user")), ("content", s("look"))])];
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         assert_eq!(get(messages.last().unwrap(), "content"), Some(&s("look")));
         kassiber_envelope::set(&mut state, "provider_full_access", Value::Bool(true));
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, false);
+        attach_chat_files_to_turn(&mut messages, &state, false, &|| false);
         let Some(Value::List(parts)) = get(messages.last().unwrap(), "content") else {
             panic!("{messages:?}")
         };
@@ -832,7 +997,7 @@ mod tests {
             kassiber_envelope::set(&mut files[0], "new", Value::Bool(false));
         }
         let mut messages = user();
-        attach_chat_files_to_turn(&mut messages, &state, true);
+        attach_chat_files_to_turn(&mut messages, &state, true, &|| false);
         assert_eq!(messages.len(), 2);
         let Some(Value::List(earlier)) = get(&messages[0], "content") else {
             panic!("{messages:?}")
@@ -845,6 +1010,42 @@ mod tests {
             .starts_with("Kassiber note for this turn"));
         assert_eq!(parts.len(), 2);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn failed_text_extraction_remains_visible_with_or_without_images() {
+        for count in [0, 1, 3] {
+            let pages = vec![image_part(b"page", "image/png"); count];
+            let view = scanned_pdf_view(pages.clone(), 5, true);
+            assert_eq!(view.parts, pages);
+            assert!(view.shown.contains("text extraction"));
+            assert!(view.shown.contains("failed"));
+            assert_eq!(view.shown.contains("preview limit"), count == 3);
+            assert_eq!(
+                view.shown.contains("page 2 could not be rendered"),
+                count == 1
+            );
+        }
+    }
+
+    #[test]
+    fn scanned_pdf_distinguishes_failed_pages_from_the_preview_limit() {
+        let pages = |n| vec![image_part(b"page", "image/png"); n];
+        let partial = scanned_pdf_view(pages(1), 5, false);
+        assert_eq!(partial.parts, pages(1));
+        assert!(partial.shown.contains("page 1 of 5"));
+        assert!(partial.shown.contains("page 2 could not be rendered"));
+        assert_eq!(
+            scanned_pdf_view(pages(3), 5, false).shown,
+            "shown below as images of pages 1-3 of 5 (preview limit)"
+        );
+        assert_eq!(
+            scanned_pdf_view(pages(2), 2, false).shown,
+            "shown below as images of pages 1-2"
+        );
+        assert!(scanned_pdf_view(vec![], 2, false)
+            .shown
+            .starts_with("not shown"));
     }
 
     #[test]

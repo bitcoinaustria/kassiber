@@ -299,6 +299,11 @@ fn supports(case: &Value, op: &str) -> bool {
 
 /// Headless scene. Preview the actual book's batch, never confirm it.
 pub(super) fn scene_batch(app: &mut App, preview: bool) {
+    if let Some(case) = app.provenance.sof.case.as_mut() {
+        case.open.insert("trace-tools".into());
+        case.open.insert("book-questions".into());
+    }
+    super::prime(app);
     let Some(p) = panel(app) else {
         return;
     };
@@ -817,6 +822,27 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
     if count == 0 && done == 0 && !failed && !more {
         return None;
     }
+    let title = tc("sourceFunds:origin.questions", count, &[]);
+    let open = app.provenance.sof.case.as_ref()?.is_open("book-questions");
+    let section = |body| {
+        super::target::optional_section(
+            tk,
+            "sof-book-review",
+            open,
+            &I::GIT_BRANCH,
+            &title,
+            Some(t(if failed {
+                "sourceFunds:origin.readFailed"
+            } else {
+                "sourceFunds:origin.scope"
+            })),
+            |a| super::target::toggle_open(a, "book-questions"),
+            body,
+        )
+    };
+    if !open {
+        return Some(section(col()));
+    }
     let mut out = col().w_full().gap(tk.r(0.5));
     let hidden = app.prefs.hide_sensitive();
     if hidden {
@@ -968,14 +994,7 @@ pub(super) fn view(app: &App, tk: &Tk) -> Option<El> {
             ),
         );
     }
-    Some(kit::card(
-        tk,
-        "sof-book-review",
-        Some(&I::BADGE_CHECK),
-        &tc("sourceFunds:origin.questions", count, &[]),
-        Some(t("sourceFunds:origin.scope")),
-        out,
-    ))
+    Some(section(out))
 }
 
 #[cfg(test)]

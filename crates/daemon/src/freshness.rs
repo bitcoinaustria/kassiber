@@ -461,6 +461,7 @@ impl Daemon {
         // The desktop action pairs automatically unless the Review screen
         // recalculates after the owner's own decisions.
         let journal_auto_pair = request.auto_pair;
+        let automatic = get(args, "automatic") == Some(&Value::Bool(true));
         let plan = if journals {
             None
         } else {
@@ -538,6 +539,7 @@ impl Daemon {
                         let result = book.refresh_journals(
                             journal_context.as_ref().expect("captured journal context"),
                             journal_auto_pair,
+                            automatic,
                             &worker_cancel,
                             &mut emit,
                         )?;

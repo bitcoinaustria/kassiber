@@ -100,6 +100,58 @@ fn reports_render_deterministically_with_bundled_fonts() {
 }
 
 #[test]
+fn contents_and_running_title_link_across_page_rotations() {
+    let mut report = data("Main");
+    let Value::Dict(fields) = &mut report else {
+        unreachable!()
+    };
+    let Value::List(sections) = &mut fields
+        .iter_mut()
+        .find(|(k, _)| k == &"sections".into())
+        .unwrap()
+        .1
+    else {
+        unreachable!()
+    };
+    // Include a destination beyond the former cover limit.
+    for i in 1..10 {
+        sections.push(obj(vec![
+            ("id", s(&format!("part-{i}"))),
+            ("title", s(&format!("Part {i}"))),
+            ("lead", s("")),
+            ("blocks", Value::List(vec![])),
+        ]));
+    }
+    sections.push(obj(vec![
+        ("id", s("appendix")),
+        (
+            "title",
+            s("An appendix with a longer heading that wraps in the contents"),
+        ),
+        ("lead", s("")),
+        ("landscape", Value::Bool(true)),
+        ("blocks", Value::List(vec![])),
+    ]));
+    let pdf = render(Document {
+        template: REPORT,
+        data: report,
+        files: vec![],
+        created: stamp(),
+    })
+    .unwrap();
+    assert!(pdf.off_page.is_empty());
+    assert_eq!(pdf.pages.len(), 2);
+    assert!(pdf.pages[1].0 > pdf.pages[1].1);
+    // The pinned PDF writer emits named destinations in link annotations.
+    let bytes = String::from_utf8_lossy(&pdf.bytes);
+    for i in 0..11 {
+        assert!(bytes.contains(&format!("/Dest(section-{i})")));
+    }
+    // The running title and external project credit are separate links.
+    assert!(bytes.matches("/Subtype/Link").count() >= 13);
+}
+
+#[test]
 fn labels_in_other_scripts_never_render_as_missing_glyphs() {
     // Greek and Cyrillic come from Liberation Sans, kana and kanji from
     // Noto Sans JP; a script no bundled font draws (Hangul, Ethiopic,

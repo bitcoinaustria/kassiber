@@ -1576,6 +1576,28 @@ pub(super) mod tests {
 
 #[cfg(test)]
 #[test]
+fn payment_review_defers_manual_and_automatic_journal_work() {
+    let mut a = tests::payment();
+    let kind = "ui.profiles.snapshot";
+    let id = crate::app::tests::inject(&mut a, kind, "app.profiles");
+    crate::app::tests::answer(
+        &mut a,
+        &id,
+        kind,
+        json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+    );
+    a.pump();
+    a.sent.clear();
+    a.process_journals();
+    assert!(!a.check_report_journals());
+    assert!(a.sent.is_empty());
+    super::close(&mut a);
+    assert!(a.check_report_journals());
+    assert_eq!(a.sent[0].0, "ui.workspace.health");
+}
+
+#[cfg(test)]
+#[test]
 fn refresh_keeps_unfinished_review_and_runs_when_editor_closes() {
     let mut a = tests::payment();
     let before = a.book_generation;

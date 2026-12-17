@@ -18,6 +18,15 @@ pub const SOURCE_TYPES: &[&str] = &[
     "missing_history",
     "unknown",
 ];
+
+/// A root with an unspecified category belongs to the manual editor.
+/// Only missing_history records a gap in the guided flow.
+pub fn source_types(focused: bool) -> impl Iterator<Item = &'static str> {
+    SOURCE_TYPES
+        .iter()
+        .copied()
+        .filter(move |ty| !focused || *ty != "unknown")
+}
 pub const LINK_TYPES: &[&str] = &[
     "self_transfer",
     "exchange_transfer",
@@ -156,6 +165,21 @@ pub fn amount_input(v: &Value) -> String {
 
 // ---- Transaction rows (TransactionRow) -------------------------------------------------------
 
+pub fn origin_gap(finding: &Value) -> bool {
+    !s(finding, "ref").is_empty()
+        && !s(finding, "asset").is_empty()
+        && msat(&finding["amount_msat"]).is_some_and(|m| m > 0)
+        && finding_keys(finding).1.as_deref()
+            == Some(
+                "sourceFunds:findings.missing_history.messages.thePathStopsAtATransactionWithout",
+            )
+}
+
+pub fn only_history_gaps(report: &Value) -> bool {
+    let blockers = arr(&report["explain_gates"], "blockers");
+    !blockers.is_empty() && blockers.iter().all(|b| b["code"] == "missing_history")
+}
+
 pub fn tx_ref(r: &Value) -> String {
     first(r, &["id", "transaction_id", "external_id"]).to_owned()
 }
@@ -230,6 +254,19 @@ pub fn tx_flow(r: &Value) -> &'static str {
     }
 }
 
+fn moved_amount(r: &Value) -> Option<f64> {
+    // A transfer's net row amount can be just its fee, including zero.
+    crate::transactions::model::Paired::parse(r.get("pair"), None)
+        .map(|pair| pair.moved_btc)
+        .or_else(|| f(r, "amount"))
+        .or_else(|| f(r, "amountSat").map(|x| x / 1e8))
+        .or_else(|| f(r, "amount_msat").map(|x| x / 1e11))
+}
+
+pub fn has_movement(r: &Value) -> bool {
+    moved_amount(r) != Some(0.0)
+}
+
 /// `txSignedAmount`: `+0.01000000 BTC` for incoming, `-…` outgoing, unsigned otherwise.
 pub fn tx_signed_amount(r: &Value) -> String {
     let asset = {
@@ -241,30 +278,26 @@ pub fn tx_signed_amount(r: &Value) -> String {
         "outgoing" => "-",
         _ => "",
     };
-    // The collapsed row amount is only the fee. Match Transactions and
-    // show what moved when selecting a transfer as a report target.
-    let v = crate::transactions::model::Paired::parse(r.get("pair"), None)
-        .map(|pair| pair.moved_btc)
-        .or_else(|| f(r, "amount"))
-        .or_else(|| f(r, "amountSat").map(|x| x / 1e8))
-        .or_else(|| f(r, "amount_msat").map(|x| x / 1e11));
-    match v {
-        Some(x) => format!("{sign}{:.8} {asset}", x.abs()),
+    match moved_amount(r) {
+        Some(x) => {
+            let digits = format!("{:.11}", x.abs());
+            let value = digits.strip_suffix("000").unwrap_or(&digits);
+            format!("{sign}{value} {asset}")
+        }
         None => asset.to_owned(),
     }
 }
 
-/// `txDate`: the day, or "Unknown date".
+/// Display the recorded calendar day without applying a time zone conversion.
 pub fn tx_date(r: &Value) -> String {
-    let d: String = first(r, &["occurred_at", "date"])
-        .chars()
-        .take(10)
-        .collect();
-    if d.is_empty() {
-        "Unknown date".into()
-    } else {
-        d
+    let raw = first(r, &["occurred_at", "date"]);
+    if crate::format::is_unknown_time(raw) {
+        return crate::i18n::t("sourceFunds:fallback.unknownDate");
     }
+    let day = raw.chars().take(10).collect::<String>();
+    crate::format::Day::parse(&day)
+        .map(|d| d.numeric_ui())
+        .unwrap_or_else(|| crate::i18n::t("sourceFunds:fallback.unknownDate"))
 }
 
 /// `transactionRows`: `{txs}` / `{transactions}` / a bare array.
@@ -307,7 +340,7 @@ impl Default for Filters {
         let all = || "all".to_owned();
         Filters {
             query: String::new(),
-            flow: all(),
+            flow: "receipts".into(),
             date: all(),
             status: all(),
             network: all(),
@@ -320,7 +353,6 @@ impl Default for Filters {
 impl Filters {
     pub fn selection_count(&self) -> usize {
         [
-            &self.flow,
             &self.date,
             &self.status,
             &self.network,
@@ -330,6 +362,7 @@ impl Filters {
         .iter()
         .filter(|value| value.as_str() != "all")
         .count()
+            + usize::from(self.flow != "receipts")
     }
 
     pub fn active(&self) -> bool {
@@ -359,8 +392,14 @@ pub fn target_query_args(fl: &Filters, now_ms: i64, offset_s: i64) -> Value {
     if !q.is_empty() {
         a["query"] = json!(q);
     }
+    // Direction includes the receiving leg of a paired transfer. The
+    // transaction list's "incoming" flow excludes paired transfers.
+    match fl.flow.as_str() {
+        "receipts" => a["direction"] = json!("inbound"),
+        "all" => {}
+        flow => a["flow"] = json!(flow),
+    }
     for (k, v) in [
-        ("flow", &fl.flow),
         ("status", &fl.status),
         ("network", &fl.network),
         ("asset", &fl.asset),
@@ -603,6 +642,51 @@ pub fn should_auto_assemble(
 
 // ---- Findings (findingCopy.ts) ----------------------------------------------------------------
 
+/// A stale link and a shortfall at its destination can describe one incoming
+/// payment. Group only that exact pair. Other findings keep their own actions.
+pub(super) fn input_issues<'a>(
+    blockers: &[Value],
+    links: &[Value],
+    nodes: &'a [Value],
+) -> Vec<(&'a Value, usize, usize)> {
+    let by_link: HashMap<_, _> = links
+        .iter()
+        .filter(|l| !s(l, "id").is_empty())
+        .map(|l| (s(l, "id"), s(l, "to_transaction_id")))
+        .collect();
+    let mut stale = HashMap::new();
+    let mut shortfall = HashMap::new();
+    for (i, f) in blockers.iter().enumerate() {
+        let id = s(f, "ref");
+        if id.is_empty() || f["next_step"]["action"] != "open_link_review" {
+            continue;
+        }
+        let (map, tx) = match s(f, "code") {
+            "stale_custody_component_lineage" => {
+                let Some(&tx) = by_link.get(id) else { continue };
+                (&mut stale, tx)
+            }
+            "ambiguous_allocation"
+                if s(f, "message")
+                    == "Reviewed allocations do not exactly cover the required amount." =>
+            {
+                (&mut shortfall, id)
+            }
+            _ => continue,
+        };
+        // Multiple possible links must stay independently reviewable.
+        map.entry(tx).and_modify(|v| *v = None).or_insert(Some(i));
+    }
+    nodes
+        .iter()
+        .filter(|n| n["direction"] == "inbound" && n["node_type"] == "transaction")
+        .filter_map(|node| {
+            let tx = s(node, "transaction_id");
+            Some((node, stale.remove(tx)??, shortfall.remove(tx)??))
+        })
+        .collect()
+}
+
 /// A finding's English (title, next step, messages by key).
 type FindingCopy = (String, String, BTreeMap<String, String>);
 
@@ -666,7 +750,7 @@ pub struct GNode {
     pub label: String,
     pub detail: String,
     pub title: String,
-    /// `positive` (an origin) / `muted` (a deferred privacy hop) / default.
+    /// Origin, privacy boundary, gap or ordinary station.
     pub tone: &'static str,
     pub role: String,
     pub node_type: String,
@@ -726,6 +810,8 @@ pub fn provenance_graph(
                     .filter(|x| !x.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ")
+            } else if s(n, "node_type") == "source" && kind == "missing_history" {
+                crate::i18n::t("sourceFunds:journey.roles.owner_declared_gap")
             } else if !s(n, "label").is_empty() {
                 s(n, "label").to_owned()
             } else {
@@ -735,12 +821,20 @@ pub fn provenance_graph(
                 let a = s(n, "asset");
                 if a.is_empty() { "BTC" } else { a }
             };
-            let amount = format_btc(f(n, "amount"), asset);
+            let amount = if msat(&n["amount_msat"]).is_some() {
+                super::disclose::quantity(&n["amount_msat"], asset, false)
+            } else {
+                super::statement::number(&format_btc(f(n, "amount"), asset), false)
+            };
             let mut parts: Vec<String> = Vec::new();
             for p in [
                 role_label(role),
                 label.clone(),
-                s(n, "label").to_owned(),
+                if kind == "missing_history" {
+                    String::new()
+                } else {
+                    s(n, "label").to_owned()
+                },
                 amount.clone(),
             ] {
                 if !p.is_empty() && !parts.contains(&p) {
@@ -749,6 +843,8 @@ pub fn provenance_graph(
             }
             let tone = if n["deferred_privacy_hop"].as_bool() == Some(true) {
                 "muted"
+            } else if s(n, "node_type") == "source" && kind == "missing_history" {
+                "gap"
             } else if s(n, "node_type") == "source" {
                 "positive"
             } else {
@@ -799,7 +895,7 @@ pub fn provenance_graph(
         };
         let title = [
             label.clone(),
-            format_btc(f(e, "amount"), asset),
+            super::statement::number(&format_btc(f(e, "amount"), asset), false),
             if warning {
                 role_label("privacy_boundary")
             } else {
@@ -829,7 +925,9 @@ pub fn provenance_graph(
     g
 }
 
-/// Stable topological levels (graph units), 265 apart, rows 90 apart.
+pub const LEVEL_STEP: f32 = 265.0;
+
+/// Stable topological levels in graph units, rows 90 apart.
 pub struct Layout {
     pub pos: HashMap<String, (f32, f32)>,
     pub width: f32,
@@ -896,7 +994,7 @@ pub fn layout(g: &Graph) -> Layout {
             pos.insert(
                 (*id).to_owned(),
                 (
-                    145.0 + *l as f32 * 265.0,
+                    145.0 + *l as f32 * LEVEL_STEP,
                     (height - entries.len() as f32 * 90.0) / 2.0 + 45.0 + i as f32 * 90.0,
                 ),
             );
@@ -905,7 +1003,7 @@ pub fn layout(g: &Graph) -> Layout {
     let last = columns.keys().max().copied().unwrap_or(0);
     Layout {
         pos,
-        width: ((last + 1) as f32 * 265.0 + 40.0).max(700.0),
+        width: ((last + 1) as f32 * LEVEL_STEP + 40.0).max(700.0),
         height,
     }
 }
@@ -1096,6 +1194,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_matching_stale_link_and_shortfall_share_one_incoming_row() {
+        let nodes =
+            [json!({"node_type":"transaction","transaction_id":"in","direction":"inbound"})];
+        let links = [json!({"id":"link","to_transaction_id":"in"})];
+        let stale = json!({"code":"stale_custody_component_lineage","ref":"link","next_step":{"action":"open_link_review"}});
+        let short = json!({"code":"ambiguous_allocation","ref":"in","next_step":{"action":"open_link_review"},
+            "message":"Reviewed allocations do not exactly cover the required amount."});
+        let unrelated = json!({"code":"missing_history","ref":"in"});
+        let issues = [short.clone(), unrelated, stale.clone()];
+        assert_eq!(
+            input_issues(&issues, &links, &nodes),
+            vec![(&nodes[0], 2, 0)]
+        );
+        assert!(input_issues(&issues, &[], &nodes).is_empty());
+        assert!(input_issues(&issues, &links, &[]).is_empty());
+        let mut other = short.clone();
+        other["ref"] = "elsewhere".into();
+        assert!(input_issues(&[stale.clone(), other], &links, &nodes).is_empty());
+        assert!(input_issues(&[stale.clone(), short, stale], &links, &nodes).is_empty());
+    }
+
+    #[test]
     fn graph_adapter_never_invents_edges() {
         let flow = json!({"levels": [
             {"role": "source", "nodes": [{"id": "source:a", "label": "Purchase receipt", "node_type": "source", "amount": 0.006, "asset": "BTC"}]},
@@ -1139,6 +1259,25 @@ mod tests {
                 .title
                 .contains("shared_transaction · owner_confirmed")
         );
+    }
+
+    #[test]
+    fn picker_starts_on_receipts_and_keeps_fee_free_transfers() {
+        let mut fl = Filters::default();
+        let args = target_query_args(&fl, 0, 0);
+        assert_eq!(args["direction"], "inbound");
+        assert!(args.get("flow").is_none() && !fl.active());
+        fl.flow = "all".into();
+        assert!(target_query_args(&fl, 0, 0).get("direction").is_none());
+        fl.flow = "outgoing".into();
+        assert_eq!(target_query_args(&fl, 0, 0)["flow"], "outgoing");
+        assert!(!has_movement(&json!({"amountSat":0})));
+        assert!(has_movement(
+            &json!({"amountSat":0,"pair":{"type":"transfer","inAmountSat":100}})
+        ));
+        let tiny = json!({"amountSat":0.001});
+        assert!(has_movement(&tiny));
+        assert_eq!(tx_signed_amount(&tiny), "+0.00000000001 BTC");
     }
 
     #[test]

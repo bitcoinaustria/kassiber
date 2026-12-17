@@ -156,7 +156,7 @@ pub(crate) fn freshness_state(app: &App) -> Freshness {
         || app.snapshot().is_some_and(|s| s.needs_journals());
     if app.busy.syncing {
         Freshness::Syncing
-    } else if app.busy.processing {
+    } else if app.busy.processing || app.automatic_journals() {
         Freshness::Processing
     } else if app.shell.sync_failed || sources_failed {
         Freshness::Failed

@@ -5,10 +5,10 @@
 //! (the estimated tax, the gain it is levied on, what stays out, when it is collected), a notice
 //! naming what keeps it incomplete, a bar of where the market value sits (tax-free, basis, gain,
 //! tax; one orange/emerald scheme shared with the regime tags and tile glyphs), the
-//! deemed-disposal lots and wallet holdings, and a side column with the Steuerberater handoff (PDF / XLSX export, then the native Save As), the
+//! deemed-disposal lots and wallet holdings, and a side column with the Steuerberater handoff (PDF with an optional copy, XLSX with Save As), the
 //! basis it rests on (country, method, departure zone, collection rule, prices) and the core's
-//! assumptions. The screen does no tax math. Its copy lives under `overview:exitTax`; the
-//! assumptions and review gate are the daemon's own (English) text.
+//! assumptions. The screen does no tax math. Its copy lives under `overview:exitTax`,
+//! including translations of known assumptions and the review gate.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -20,6 +20,7 @@ use super::common::{self as c, Col, sens, tnum};
 use crate::app::{App, Load, Reply, ToastTone};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
+use crate::reports::report::print;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::date_picker;
@@ -49,6 +50,7 @@ pub enum Tone {
 /// `ExitTaxExportStatus`.
 #[derive(Clone, Debug)]
 pub struct ExportStatus {
+    pub(crate) pdf: Option<print::Receipt>,
     pub tone: Tone,
     pub message: String,
     pub path: Option<String>,
@@ -78,6 +80,10 @@ pub struct ExitUi {
     pub price_invalid: bool,
     /// `ui.rates.latest`, asked from the missing-price notice, in flight.
     fetching: bool,
+    basis_open: bool,
+    include_pdf_identifiers: bool,
+    hidden_by_preview: bool,
+    export_privacy: bool,
     pub active_export: Option<&'static str>,
     pub status: Option<ExportStatus>,
     /// A written export waiting for its Save As dialog: (format, managed path).
@@ -97,6 +103,10 @@ impl Default for ExitUi {
             price: rune::TextEdit::new(""),
             price_invalid: false,
             fetching: false,
+            basis_open: false,
+            include_pdf_identifiers: false,
+            hidden_by_preview: false,
+            export_privacy: true,
             active_export: None,
             status: None,
             pending_save: None,
@@ -114,6 +124,7 @@ impl ExitUi {
             stale: k.stale,
             queue: k.queue,
             active_export: k.active_export,
+            export_privacy: k.export_privacy,
             pending_save: k.pending_save,
             fetching: k.fetching,
             ..ExitUi::default()
@@ -248,6 +259,21 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             // A failed re-read replaces the shown estimate: a liability the book no longer
             // produces must not stay up as current.
             ui.cache.insert(key, load);
+            // The daemon may rebuild journals before this estimate. Refresh
+            // stale shell reads without changing the report's book generation
+            // or assuming that a successful estimate makes the book current.
+            if r.error.is_none()
+                && r.data["status"]["needsJournals"] == false
+                && ui.queue.is_empty()
+                && (app
+                    .badges
+                    .as_ref()
+                    .is_some_and(|b| b.journals_needs_processing)
+                    || app.snapshot().is_some_and(|s| s.needs_journals()))
+            {
+                app.send("ui.overview.snapshot", Value::Null, "app.overview");
+                app.send("ui.review.badges", Value::Null, "app.badges");
+            }
         }
         "reports.ledger.exit.rates" => {
             app.reports.ledger.exit.fetching = false;
@@ -273,6 +299,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 Some(e) => {
                     ui.active_export = None;
                     ui.status = Some(ExportStatus {
+                        pdf: None,
                         tone: Tone::Error,
                         message: if e.is_empty() {
                             t("overview:exitTax.exportFailed")
@@ -285,11 +312,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 None => {
                     let path = r.data["file"].as_str().unwrap_or("").to_owned();
-                    if path.is_empty() {
-                        saved(app, fmt, path, Ok(None));
+                    if path.is_empty() || fmt == "pdf" {
+                        let warning =
+                            (r.data["missing_rates"] == true).then_some("reports:print.exitRate");
+                        saved(app, fmt, path, Ok(None), warning);
                     } else {
                         // `saveExportedFileAs`: the desktop asks where to keep a copy.
-                        ui.pending_save = Some((fmt, path));
+                        app.reports.ledger.exit.pending_save = Some((fmt, path));
                     }
                 }
             }
@@ -298,29 +327,37 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-/// `handleExport`: writes the handoff into the book's exports folder.
+pub(crate) fn hide_pdf_identifiers(app: &mut App) {
+    app.reports.ledger.exit.include_pdf_identifiers = false;
+    app.reports.ledger.exit.hidden_by_preview = true;
+}
+
+pub(crate) fn options(app: &App, fmt: &str) -> Value {
+    let ui = &app.reports.ledger.exit;
+    let mut args = json!({"departure_date":resolved_date(ui),"destination":ui.destination});
+    if fmt == "pdf" {
+        args["privacy_mode"] = json!(!ui.include_pdf_identifiers);
+    }
+    args
+}
 fn export(app: &mut App, fmt: &'static str) {
+    send_export(app, fmt, options(app, fmt));
+}
+
+pub(crate) fn send_export(app: &mut App, fmt: &'static str, args: Value) {
     if app.reports.ledger.exit.active_export.is_some() {
         return;
     }
-    let resolved = resolved_date(&app.reports.ledger.exit);
     let ui = &mut app.reports.ledger.exit;
     ui.status = None;
     ui.active_export = Some(fmt);
+    ui.export_privacy = args["privacy_mode"] == true;
     let kind = if fmt == "pdf" {
         "ui.reports.export_exit_tax_pdf"
     } else {
         "ui.reports.export_exit_tax_xlsx"
     };
-    let dest = ui.destination.clone();
-    if app
-        .send(
-            kind,
-            json!({"departure_date": resolved, "destination": dest}),
-            "reports.ledger.exit.export",
-        )
-        .is_none()
-    {
+    if app.send(kind, args, "reports.ledger.exit.export").is_none() {
         app.reports.ledger.exit.active_export = None;
     }
 }
@@ -331,7 +368,7 @@ fn export(app: &mut App, fmt: &'static str) {
 fn ask_save(app: &mut App, fmt: &'static str, path: String, tx: &mut Tx) {
     let source = match crate::reports::report::managed(app, Path::new(&path)) {
         Ok(p) => p,
-        Err(e) => return saved(app, fmt, path, Err(e)),
+        Err(e) => return saved(app, fmt, path, Err(e), None),
     };
     let name = source
         .file_name()
@@ -363,7 +400,7 @@ fn ask_save(app: &mut App, fmt: &'static str, path: String, tx: &mut Tx) {
             Ok(None) => Ok(None),
             Err(e) => Err(e.to_string()),
         };
-        saved(a, fmt, path, answer);
+        saved(a, fmt, path, answer, None);
     });
 }
 
@@ -374,7 +411,25 @@ fn open_export(app: &mut App, path: &str) {
 }
 
 /// The export's outcome once the Save As answered (`None` = cancelled: the managed file stays).
-fn saved(app: &mut App, fmt: &str, export_path: String, answer: Result<Option<String>, String>) {
+fn saved(
+    app: &mut App,
+    fmt: &str,
+    export_path: String,
+    answer: Result<Option<String>, String>,
+    warning: Option<&'static str>,
+) {
+    let pdf = if fmt == "pdf" && matches!(&answer, Ok(None)) {
+        print::Receipt::report(
+            app,
+            &export_path,
+            "reports:print.exit",
+            app.reports.ledger.exit.export_privacy,
+            print::Contents::Other,
+            warning,
+        )
+    } else {
+        None
+    };
     let ui = &mut app.reports.ledger.exit;
     ui.active_export = None;
     ui.status = Some(match answer {
@@ -386,6 +441,7 @@ fn saved(app: &mut App, fmt: &str, export_path: String, answer: Result<Option<St
                 .filter(|a| a.id == "reveal")
                 .collect();
             ExportStatus {
+                pdf,
                 tone: Tone::Success,
                 message: tr(
                     "overview:exitTax.handoff.saved",
@@ -396,6 +452,7 @@ fn saved(app: &mut App, fmt: &str, export_path: String, answer: Result<Option<St
             }
         }
         Err(message) => ExportStatus {
+            pdf: None,
             tone: Tone::Error,
             message,
             path: Some(export_path),
@@ -785,7 +842,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ))
         .expanded(open)
         .on_press(move |a: &mut App| date_picker::toggle_open(a, PICKER, "et-date", &current));
-    date = date.help(timezone.unwrap_or_else(|| date_label.clone()));
+    date = date.description(timezone.unwrap_or_else(|| date_label.clone()));
     date_picker::mount(
         app,
         tk,
@@ -862,7 +919,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.reports.ledger.exit;
     let page = c::shell(tk).key("et-page").child(header(app, tk, layer));
     match ui.cache.get(&ui.preview_key()) {
-        Some(Load::Ready(r)) => page.child(body(app, cx, tk, r)),
+        Some(Load::Ready(r)) => page.child(body(app, cx, tk, r, layer)),
         Some(Load::Failed(e)) => page.child(c::centered(
             tk,
             "et-failed",
@@ -943,7 +1000,7 @@ fn skeleton(tk: &Tk) -> El {
         .child(card(2))
 }
 
-fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value) -> El {
+fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, layer: &mut Vec<El>) -> El {
     let f = Facts::of_page(&app.reports.ledger.exit, r);
     let mut out = col().w_full().gap(tk.card_gap());
     out = out.child(metrics(app, cx, tk, r, &f));
@@ -963,12 +1020,17 @@ fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value) -> El {
     {
         main = main.child(holdings(app, cx, tk, r, &f));
     }
-    let side = col()
-        .min_w(0.0)
-        .gap(tk.card_gap())
-        .child(handoff(app, tk, f.incomplete()))
-        .child(basis(app, tk, r, &f))
-        .child(assumptions(tk, r));
+    let open = app.reports.ledger.exit.basis_open;
+    let toggle =
+        crate::reports::report::disclosure(tk, "et-basis", open, t("overview:exitTax.basis.title"))
+            .on_press(|a: &mut App| {
+                let ui = &mut a.reports.ledger.exit;
+                ui.basis_open = !ui.basis_open;
+            });
+    let mut side = handoff(app, tk, &f, layer).child(toggle);
+    if open {
+        side = side.child(basis(app, tk, r, &f)).child(assumptions(tk, r));
+    }
     out = if c::page_w(app, cx, tk) >= tk.r(64.0) {
         out.child(
             row()
@@ -981,7 +1043,7 @@ fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value) -> El {
     } else {
         out.child(main.w_full()).child(side.w_full())
     };
-    if f.is_at {
+    if open && f.is_at {
         out = out.child(
             text(t("overview:exitTax.historicalNote"))
                 .key("et-history")
@@ -1284,16 +1346,14 @@ fn split(app: &App, tk: &Tk, r: &Value, f: &Facts) -> Option<El> {
     if !held {
         return None;
     }
-    let mut c = card(
-        tk,
-        "et-split",
-        t("overview:exitTax.split.title"),
-        Some(t("overview:exitTax.split.description")),
-    );
-    if let Some(chart) = split_chart(app, tk, r, f) {
-        c = c.child(chart);
-    }
-    Some(c.child(what_if(app, tk, f)))
+    let Some(chart) = split_chart(app, tk, r, f) else {
+        return Some(what_if(app, tk, f).border(0., tk.border));
+    };
+    Some(
+        card(tk, "et-split", t("overview:exitTax.split.title"), None)
+            .child(chart)
+            .child(what_if(app, tk, f)),
+    )
 }
 
 /// The what-if price: "Market" or a share of the market price as a segmented choice, or a typed
@@ -1440,42 +1500,6 @@ fn what_if(app: &App, tk: &Tk, f: &Facts) -> El {
 /// What keeps the estimate from being complete, as Reports' coverage notice: the amber glyph,
 /// the title over what it means, then one line per cause with its one action.
 fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
-    let edge = tk.r(EDGE);
-    let head = row()
-        .w_full()
-        .min_w(0.0)
-        .px(edge)
-        .py(tk.r(0.875))
-        .gap(tk.r(0.75))
-        .items_start()
-        .child(
-            ic(&I::TRIANGLE_ALERT, tk.r(1.0), tk.warn.solid)
-                .mt(tk.r(0.125))
-                .a11y_hidden(),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(
-                    text(t("overview:exitTaxReadiness.title"))
-                        .font(tk.tbase(500.0))
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(2)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    text(t("overview:exitTaxReadiness.body"))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .w_full(),
-                ),
-        );
     let link = |key: &str, label: String, to: &'static str| {
         w::button(tk, key, Variant::Outline, Size::Xs, None, &label, true)
             .role("link")
@@ -1485,14 +1509,11 @@ fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
         let mut r = row()
             .key(key.to_owned())
             .w_full()
-            .min_w(0.0)
-            .px(edge)
-            .py(tk.r(0.5))
-            .gap(tk.r(1.0))
+            .min_w(0.)
+            .gap(tk.r(0.625))
             .center_y()
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
             .role("listitem")
+            .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), tk.warn.solid).a11y_hidden())
             .child(
                 text(body)
                     .font(tk.tsm(400.0))
@@ -1507,7 +1528,7 @@ fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
         }
         r
     };
-    let mut list = col().w_full().role("list");
+    let mut list = col().w_full().gap(tk.r(0.5)).role("list");
     if f.needs_journals {
         list = list.child(line(
             "et-ready-journals",
@@ -1565,13 +1586,11 @@ fn readiness(app: &App, tk: &Tk, f: &Facts) -> El {
             Some(action),
         ));
     }
-    surface(tk)
+    col()
         .key("et-readiness")
         .w_full()
-        .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
         .role("status")
-        .child(head)
+        .label(t("overview:exitTaxReadiness.title"))
         .child(list)
 }
 
@@ -1909,19 +1928,16 @@ fn holdings(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, f: &Facts) -> El {
     .child(table(app, cx, tk, "et-holdings", title, &heads, body))
 }
 
-/// The Steuerberater handoff as Reports' Files card: the outcome of the last export on top, then
-/// one row per file with its one Export action.
-fn handoff(app: &App, tk: &Tk, incomplete: bool) -> El {
+/// Keep the receipt below its own export controls.
+fn handoff(app: &App, tk: &Tk, facts: &Facts, layer: &mut Vec<El>) -> El {
+    let incomplete = facts.incomplete();
     let what_if = app.reports.ledger.exit.assumed.is_some();
     let ui = &app.reports.ledger.exit;
     let busy = ui.active_export;
-    let mut card = card(
-        tk,
-        "et-handoff",
-        t("overview:exitTax.handoff.title"),
-        Some(t("overview:exitTax.handoff.body")),
-    );
-    if let Some(st) = &ui.status {
+    let mut card = card(tk, "et-handoff", t("overview:exitTax.handoff.title"), None);
+    if let Some(st) = &ui.status
+        && st.pdf.is_none()
+    {
         card = card.child(export_status(tk, st));
     }
     let note = |key: &str, glyph: &'static rune::Icon, ink: Color, body: String| {
@@ -1952,76 +1968,126 @@ fn handoff(app: &App, tk: &Tk, incomplete: bool) -> El {
         ));
     }
     if incomplete {
-        card = card.child(
-            row()
-                .key("et-draft")
-                .w_full()
-                .px(tk.r(EDGE))
-                .pb(tk.r(0.75))
-                .gap(tk.r(0.375))
-                .items_start()
-                .child(
-                    ic(&I::TRIANGLE_ALERT, tk.r(0.875), tk.warn.solid)
-                        .mt(tk.r(0.0625))
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(t("overview:exitTaxReadiness.exportDraft"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .grow(1.0)
-                        .w(0.0)
-                        .min_w(0.0),
-                ),
-        );
+        card = card.child(note(
+            "et-draft",
+            &I::TRIANGLE_ALERT,
+            tk.warn.solid,
+            t("overview:exitTaxReadiness.exportDraft"),
+        ));
     }
-    let file = |fmt: &'static str, title: String, detail: String, name: String| {
-        let b = crate::ui::button::button_busy(
+    let privacy = t("overview:exitTax.handoff.pdfPrivacy");
+    let background = if ui.include_pdf_identifiers {
+        tk.warn.bg
+    } else {
+        Color::TRANSPARENT
+    };
+    card = card.child(
+        row()
+            .w_full()
+            .px(tk.r(EDGE))
+            .py(tk.r(0.625))
+            .fill(background)
+            .gap(tk.r(0.75))
+            .center_y()
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .child(text(privacy.clone()).font(tk.txs(500.)).color(tk.fg).wrap())
+                    .children(
+                        (ui.hidden_by_preview && !ui.include_pdf_identifiers).then(|| {
+                            text(t("reports:print.hiddenByPreview"))
+                                .font(tk.txs(500.))
+                                .color(tk.fg)
+                                .wrap()
+                        }),
+                    )
+                    .children(ui.include_pdf_identifiers.then(|| {
+                        text(t("reports:print.privacyExit"))
+                            .font(tk.txs(500.))
+                            .color(tk.warn.text)
+                            .wrap()
+                    })),
+            )
+            .child(
+                print::report_switch(tk, "et-pdf-private", ui.include_pdf_identifiers, &privacy)
+                    .description(if ui.include_pdf_identifiers {
+                        t("reports:print.privacyExit")
+                    } else {
+                        t("reports:print.hidden")
+                    })
+                    .disabled(busy.is_some())
+                    .on_press(|a: &mut App| {
+                        let ui = &mut a.reports.ledger.exit;
+                        ui.hidden_by_preview = false;
+                        ui.include_pdf_identifiers = !ui.include_pdf_identifiers;
+                    }),
+            ),
+    );
+    let mut file = |fmt: &'static str, title: String, detail: String, name: String| {
+        let b = crate::ui::button::icon_button(
             tk,
             format!("et-export-{fmt}"),
-            Variant::Outline,
-            Size::Sm,
-            busy == Some(fmt),
-            Some(&I::DOWNLOAD),
-            &t("reports:files.export"),
-            busy.is_none(),
+            Variant::Ghost,
+            tk.r(2.),
+            if busy == Some(fmt) {
+                &I::HOURGLASS
+            } else {
+                &I::DOWNLOAD
+            },
+            tk.r(1.),
+            name,
         )
-        .label(name)
+        .disabled(busy.is_some())
         .on_press(move |a: &mut App| export(a, fmt));
-        row()
+        let b = if fmt == "pdf" && !app.prefs.hide_sensitive() {
+            crate::reports::report::print::actions(
+                tk,
+                "et-export-pdf",
+                print::DirectSave {
+                    enabled: busy.is_none(),
+                    loading: busy == Some(fmt),
+                    just_saved: print::just_saved(app, "reports:print.exit"),
+                    draft: facts.quarantines > 0 || !facts.missing_fmv.is_empty(),
+                },
+                crate::reports::report::print::open_exit,
+                |a| export(a, "pdf"),
+            )
+        } else {
+            b
+        };
+        let glyph = if fmt == "pdf" {
+            &I::FILE_TEXT
+        } else {
+            &I::FILE_SPREADSHEET
+        };
+        let entry = row()
             .key(format!("et-file-{fmt}"))
             .w_full()
             .px(tk.r(EDGE))
-            .py(tk.r(0.75))
+            .py(tk.r(0.5))
             .gap(tk.r(0.75))
             .center_y()
             .role("listitem")
             .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
             .border_layout()
+            .child(ic(glyph, tk.r(1.125), tk.muted_fg).a11y_hidden())
             .child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        text(title)
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0),
-                    )
-                    .child(
-                        text(detail)
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .w_full(),
-                    ),
+                text(title)
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .grow(1.)
+                    .min_w(0.)
+                    .wrap()
+                    .help(detail),
             )
-            .child(b)
+            .child(b);
+        if fmt == "pdf"
+            && let Some(pdf) = print::current_receipt(app)
+        {
+            return print::file_entry(app, tk, pdf, layer, "et", &[], entry);
+        }
+        entry
     };
     card.child(
         col()
@@ -2248,10 +2314,30 @@ fn basis(app: &App, tk: &Tk, r: &Value, f: &Facts) -> El {
             with_sub(main, sub, tk.muted_fg),
         ));
     }
-    card(tk, "et-basis", t("overview:exitTax.basis.title"), None).child(dl)
+    dl
 }
 
-/// The core's assumptions as a list and its review gate under a rule (its own English text).
+// The daemon keeps its English contract. Only translate exact, known
+// messages so a new or revised warning stays visible in full.
+static EXIT_NOTES: std::sync::LazyLock<serde_json::Map<String, Value>> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../reports/src/exit_tax_metadata.json"
+        )))
+        .expect("exit tax notes")
+    });
+
+fn exit_note(raw: &str) -> String {
+    EXIT_NOTES
+        .iter()
+        .find(|(_, value)| value.as_str() == Some(raw))
+        .map(|(key, _)| format!("overview:exitTax.assumptions.{key}"))
+        .filter(|key| crate::i18n::has(key))
+        .map(|key| t(&key))
+        .unwrap_or_else(|| raw.to_owned())
+}
+
 fn assumptions(tk: &Tk, r: &Value) -> El {
     let mut list = col()
         .w_full()
@@ -2275,7 +2361,7 @@ fn assumptions(tk: &Tk, r: &Value) -> El {
                         .child(el().size(4.0, 4.0).radius(2.0).fill(tk.muted_fg.alpha(0.7))),
                 )
                 .child(
-                    text(n)
+                    text(exit_note(&n))
                         .font(tk.txs(400.0).lh(tk.r(1.0)))
                         .color(tk.muted_fg)
                         .wrap()
@@ -2284,13 +2370,17 @@ fn assumptions(tk: &Tk, r: &Value) -> El {
                 ),
         );
     }
-    let mut card = card(
-        tk,
-        "et-assumptions",
-        t("overview:exitTax.assumptions.title"),
-        None,
-    )
-    .child(list);
+    let mut card = col()
+        .w_full()
+        .key("et-assumptions")
+        .child(
+            text(t("overview:exitTax.assumptions.title"))
+                .px(tk.r(EDGE))
+                .pb(tk.r(0.5))
+                .font(tk.tsm(500.))
+                .color(tk.fg),
+        )
+        .child(list);
     if let Some(gate) = r["reviewGate"].as_str().filter(|s| !s.is_empty()) {
         card = card.child(
             row()
@@ -2309,7 +2399,7 @@ fn assumptions(tk: &Tk, r: &Value) -> El {
                         .a11y_hidden(),
                 )
                 .child(
-                    text(gate.to_owned())
+                    text(exit_note(gate))
                         .font(tk.txs(400.0).lh(tk.r(1.0)))
                         .color(tk.muted_fg)
                         .wrap()
@@ -2409,13 +2499,25 @@ pub fn scene_exported(app: &mut App) {
             || a.reports.ledger.exit.active_export.is_none()
     });
     if let Some((fmt, path)) = app.reports.ledger.exit.pending_save.take() {
-        saved(app, fmt, path, Ok(None));
+        saved(app, fmt, path, Ok(None), None);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assumptions_translate_known_messages_and_preserve_unrecognized_ones() {
+        for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_lang(lang);
+            for raw in EXIT_NOTES.values() {
+                let shown = exit_note(raw.as_str().unwrap());
+                assert!(!shown.starts_with("EXIT") && !shown.contains("kassiber rates"));
+            }
+            assert_eq!(exit_note("new caution"), "new caution");
+        }
+    }
 
     #[test]
     fn typed_prices_read_in_either_notation() {
@@ -2454,8 +2556,30 @@ mod tests {
         assert_eq!(what_if["departure_date"], json!("2025-11-10"));
         assert_eq!(ui.market_key(), market);
         // Leaving the page drops the what-if price with the other inputs.
+        ui.basis_open = true;
         ui.leave();
+        assert!(!ui.basis_open);
         assert!(ui.assumed.is_none());
+    }
+
+    #[test]
+    fn exit_pdf_masks_identifiers_by_default_on_each_visit() {
+        let mut app = crate::app::tests::quiet_app();
+        export(&mut app, "pdf");
+        assert_eq!(app.sent.last().unwrap().1["privacy_mode"], true);
+        app.reports.ledger.exit.active_export = None;
+        app.reports.ledger.exit.include_pdf_identifiers = true;
+        export(&mut app, "pdf");
+        assert_eq!(app.sent.last().unwrap().1["privacy_mode"], false);
+        assert!(app.reports.ledger.exit.include_pdf_identifiers);
+        hide_pdf_identifiers(&mut app);
+        assert_eq!(options(&app, "pdf")["privacy_mode"], true);
+        app.reports.ledger.exit.include_pdf_identifiers = true;
+        app.reports.ledger.exit.leave();
+        assert!(!app.reports.ledger.exit.include_pdf_identifiers);
+        app.reports.ledger.exit.active_export = None;
+        export(&mut app, "xlsx");
+        assert!(app.sent.last().unwrap().1.get("privacy_mode").is_none());
     }
 
     /// Mounting the page and setting a what-if price read the local preview only; the rate
@@ -2498,6 +2622,42 @@ mod tests {
         fetch_price(&mut app);
         assert_eq!(rates(&app), 1);
         assert!(app.busy.rate_refresh);
+    }
+
+    #[test]
+    fn maintained_preview_rechecks_stale_shell_status_locally() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/exit-tax".into());
+        app.badges = Some(crate::model::Badges {
+            journals_needs_processing: true,
+            ..Default::default()
+        });
+        let generation = app.book_generation;
+        for needs in [true, false] {
+            let ui = &mut app.reports.ledger.exit;
+            ui.queue.push_back(Some(ui.today_key()));
+            on_reply(
+                &mut app,
+                "reports.ledger.exit.preview",
+                &Reply {
+                    kind: "ui.reports.exit_tax_preview".into(),
+                    data: json!({"status":{"needsJournals":needs}}),
+                    error: None,
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+            assert_eq!(app.sent.is_empty(), needs);
+        }
+        assert_eq!(
+            app.sent,
+            [
+                ("ui.overview.snapshot".into(), Value::Null),
+                ("ui.review.badges".into(), Value::Null),
+            ]
+        );
+        assert_eq!(app.book_generation, generation);
+        assert!(app.badges.as_ref().unwrap().journals_needs_processing);
     }
 
     /// A what-if answer has no missing BTC quote, but readiness speaks for the export, which

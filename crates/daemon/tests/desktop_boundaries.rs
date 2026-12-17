@@ -75,6 +75,21 @@ fn supported() -> BTreeSet<String> {
 }
 
 #[test]
+fn only_the_desktop_can_request_report_layouts() {
+    let layout = "ui.reports.preview_layout";
+    assert!(desktop_allowlist().contains(layout));
+    assert!(supported().contains(layout));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(layout));
+    assert!(!read("crates/ai/src/data/catalog.json").contains(layout));
+    let catalog = read("crates/ai/src/data/catalog.json");
+    for kind in ["ui.reports.print_page", "ui.source_funds.print_page"] {
+        assert!(!supported().contains(kind));
+        assert!(!desktop_allowlist().contains(kind));
+        assert!(!catalog.contains(kind));
+    }
+}
+
+#[test]
 fn document_import_stage_kind_is_privileged() {
     let kind = "internal.document_import.stage";
     assert!(supported().contains(kind));

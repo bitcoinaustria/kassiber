@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub struct Sankey {
+    /// Connections without a disclosed weight use lines and point markers.
+    pub schematic: bool,
     // All coordinates are in column / row units. One scale for all amounts.
     pub columns: usize,
     pub rows: usize,
@@ -35,6 +37,7 @@ impl Sankey {
     pub(in crate::report_design) fn data(&self) -> Value {
         obj([
             ("t", s("sankey")),
+            ("schematic", Value::Bool(self.schematic)),
             ("columns", n(self.columns as f64)),
             ("rows", n(self.rows as f64)),
             (
@@ -405,6 +408,7 @@ pub(super) fn overview(
         }
     }
     let mut blocks = vec![Block::Sankey(Sankey {
+        schematic: false,
         columns,
         rows,
         nodes: stops,
@@ -456,7 +460,7 @@ pub(super) fn overview(
 /// this diagram. No names, graph IDs, topology, or hidden weights are read.
 pub(super) fn compact(
     route: &Value,
-    origin: (&str, String),
+    origin: (&str, String, &Value),
     destination: (&str, String),
     lang: Lang,
     sats: bool,
@@ -473,6 +477,7 @@ pub(super) fn compact(
     let weighted = parallel && detailed && truthy(amounts);
     let mut width = if parallel { 0.5 } else { 1.0 };
     let mut annotation = String::new();
+    let unit = if sats { "sats" } else { "BTC" };
     if weighted {
         let amount = |key| {
             py_str(value(amounts, key))
@@ -482,20 +487,29 @@ pub(super) fn compact(
         };
         let shared = amount("shared_msat")?;
         let ordinary = amount("ordinary_msat")?;
-        width = shared as f64 / shared.checked_add(ordinary)? as f64;
+        let total = shared.checked_add(ordinary)?;
+        width = shared as f64 / total as f64;
+        if let Value::Int(gross) = origin.2 {
+            let prior = u64::try_from(gross.clone()).ok()?.checked_sub(total)?;
+            if prior > 0 {
+                let amount = exact_quantity(&Value::Int(prior.into()), sats).display(lang);
+                annotation = lang.tf("sof.path.prior", &[("amount", &format!("{amount} {unit}"))]);
+                annotation.push(' ');
+            }
+        }
     } else if parallel {
         annotation = t("sof.path.schematic").into();
     }
     let display = |key| {
         if weighted {
             let amount = exact_quantity(value(amounts, key), sats).display(lang);
-            format!("{amount} {}", if sats { "sats" } else { "BTC" })
+            format!("{amount} {unit}")
         } else {
             String::new()
         }
     };
     if weighted {
-        annotation = lang.tf("sof.path.before_fee", &[("fee", &display("fee_msat"))]);
+        annotation.push_str(&lang.tf("sof.path.before_fee", &[("fee", &display("fee_msat"))]));
     }
     let center = if parallel { 0.5 } else { 0.0 };
     let mut nodes = vec![
@@ -532,7 +546,11 @@ pub(super) fn compact(
             ("shared", t("sof.shared"), width, display("shared_msat"))
         };
         let y = row as f64;
-        let edge = center + (offset + portion / 2.) * 0.42;
+        let edge = if weighted {
+            center + (offset + portion / 2.) * 0.42
+        } else {
+            center
+        };
         nodes.push(Stop {
             x: 1,
             y,
@@ -553,6 +571,7 @@ pub(super) fn compact(
         offset += portion;
     }
     let mut blocks = vec![Block::Sankey(Sankey {
+        schematic: !weighted,
         columns: 3,
         rows: if parallel { 2 } else { 1 },
         nodes,

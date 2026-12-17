@@ -1,4 +1,8 @@
 {
+  "exactTransaction": {
+    "title": "Gefundene Transaktion öffnen",
+    "detail": "txid stimmt genau überein"
+  },
   "page": {
     "overview": {
       "subtitle": "Portfolio, Guthaben, Aktivität"

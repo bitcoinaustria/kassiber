@@ -3775,6 +3775,7 @@ dependencies = [
  "typst",
  "typst-layout",
  "typst-pdf",
+ "typst-svg",
 ]
 
 [[package]]

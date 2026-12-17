@@ -1,8 +1,9 @@
 # United Kingdom (`gb`): tax country specification
 
 **Status:** implemented in the Rust backend as a **preview** country
-(2026-11-07). Not reviewed by a UK tax adviser: every UK report and screen
-carries the preview notice until one does. Nothing here is tax advice.
+(2026-11-07). Not reviewed by a UK tax adviser.
+XLSX and CSV exports carry the preview notice.
+Nothing here is tax advice.
 
 **Registry value:** the United Kingdom uses the ISO 3166-1 code `gb`
 (`tax_country = "gb"`), never `uk`. User-facing text says "United Kingdom".
@@ -251,7 +252,7 @@ One English document in the [shared report design](report-design.md), per
 tax year:
 
 1. **Scope** adds the tax year (6 April – 5 April), the matching rules, the
-   residence assumption and the preview notice.
+   residence assumption.
 2. **SA108** section (after Income): the box table for the year's section with
    the exact totals and the whole-pound box value; the AEA, net gains, gains
    above the AEA, the loss available; the three reporting tests; for 2024-25

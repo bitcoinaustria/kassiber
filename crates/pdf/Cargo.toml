@@ -16,6 +16,7 @@ kassiber-pytext = { path = "../pytext" }
 # embedded templates, bundled fonts and in-memory images only, with no
 # package resolver, system font scan, file access or network.
 typst = { version = "=0.15.1", default-features = false }
+typst-svg = { version = "=0.15.1", default-features = false }
 typst-layout = { version = "=0.15.1", default-features = false }
 typst-pdf = { version = "=0.15.1", default-features = false }
 

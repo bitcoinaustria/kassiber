@@ -231,6 +231,9 @@ pub fn execute_with_sources(
         ) {
             return source_funds_coverage::execute(conn, command, args);
         }
+        if command == "ui.reports.preview_layout" {
+            return export_request::preview_layout(conn, args, sources);
+        }
         if source_funds_review::handles(command) {
             return source_funds_review::execute(conn, command, args);
         }

@@ -307,6 +307,9 @@ pub fn body(category: Category, de: bool) -> &'static str {
 /// The results the shell files in its center (book refresh, journal processing), offered to the
 /// OS as `candidateForOccurrence` maps them: a failure needs attention, a finish is a job done.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    if tag == "app.journals_process" && app.automatic_journals() && r.error.is_none() {
+        return;
+    }
     let (code, failed) = match tag {
         "app.freshness_run" => ("book-refresh", r.error.is_some()),
         "app.journals_process" => ("journals", r.error.is_some()),

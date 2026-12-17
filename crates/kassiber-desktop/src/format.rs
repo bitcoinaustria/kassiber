@@ -112,14 +112,31 @@ fn split(value: f64, frac: usize) -> (String, String) {
 }
 
 fn currency_with(value: f64, cur: &str, frac: usize, min_group: usize) -> String {
-    let l = loc(cur);
     let (int, f) = split(value, frac);
-    let mut num = group(&int, l.group, min_group);
+    currency_parts(value < 0.0, &int, &f, cur, min_group)
+}
+
+/// Country forms already round in decimal, sometimes to whole units.
+pub fn form_amount(raw: &str, cur: &str) -> Option<String> {
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+    let (int, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if int.is_empty()
+        || !int.bytes().all(|b| b.is_ascii_digit())
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(currency_parts(raw.starts_with('-'), int, fraction, cur, 0))
+}
+
+fn currency_parts(negative: bool, int: &str, f: &str, cur: &str, min_group: usize) -> String {
+    let l = loc(cur);
+    let mut num = group(int, l.group, min_group);
     if !f.is_empty() {
         num.push(l.decimal);
-        num.push_str(&f);
+        num.push_str(f);
     }
-    let sign = if value < 0.0 && num.chars().any(|c| c.is_ascii_digit() && c != '0') {
+    let sign = if negative && num.chars().any(|c| c.is_ascii_digit() && c != '0') {
         "-"
     } else {
         ""

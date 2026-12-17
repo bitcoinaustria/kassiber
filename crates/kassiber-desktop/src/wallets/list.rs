@@ -2412,8 +2412,10 @@ fn build_display_row(
                 ))
                 .child(ic(&I::FILE_ARCHIVE, tk.r(1.0), tk.muted_fg))
                 .child(text(label).font(tk.tsm(500.0)).color(tk.muted_fg))
-                .on_press(|a: &mut App| {
+                .on_press(|a: &mut App, tx: &mut Tx| {
                     a.wallets.list.archive_open = !a.wallets.list.archive_open;
+                    // Expanding a narrow table can move the toggle into a new scroll viewport.
+                    tx.scroll_into_view("wallets-archive");
                 });
             if set_key {
                 r = r.key("wallets-archive");
@@ -4021,11 +4023,13 @@ mod tests {
             (0..=VIRTUAL_THRESHOLD)
                 .map(|i| {
                     serde_json::json!({
-                        "id":format!("w-{i}"), "deprecated":i > 0, "status":"synced"
+                        "id":format!("w-{i}"), "deprecated":i >= VIRTUAL_THRESHOLD - 1, "status":"synced"
                     })
                 })
                 .collect(),
         );
+        rt.set_viewport((680., 760.), 1.);
+        rt.frame(0.);
         rt.frame(0.);
         rt.update(|_, tx| tx.focus("wallets-archive", true));
         rt.frame(0.);
@@ -4034,9 +4038,14 @@ mod tests {
                 key: Key::Enter,
                 mods: Default::default(),
             });
-            rt.frame(0.);
-            rt.frame(0.);
+            for _ in 0..4 {
+                rt.frame(1. / 120.);
+            }
             assert_eq!(rt.state.wallets.list.archive_open, open);
+            assert!(rt.find("wallets-archive").is_some());
+            if open {
+                assert!(rt.scroll_offset_f64("wallets-table-scroll").unwrap().1 > 0.);
+            }
             assert_eq!(
                 prepare_list(&rt.state).display_rows.len() > VIRTUAL_THRESHOLD,
                 open

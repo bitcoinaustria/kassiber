@@ -2,8 +2,9 @@
 
 **Status:** in the registry as a **preview** country with generic rules on
 its legal tax year (2026-11-16). Not reviewed by an Indian tax
-professional; every report and screen carries the preview notice. Nothing
-here is tax advice, and no Schedule VDA figures are produced.
+professional.
+XLSX and CSV exports carry the preview notice.
+Nothing here is tax advice, and no Schedule VDA figures are produced.
 
 Scope: an individual holding bitcoin, a virtual digital asset (VDA).
 

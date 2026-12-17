@@ -1,8 +1,8 @@
 # Spain (`es`): crypto tax rules and report specification
 
 **Status:** implemented in the Rust backend as a **preview** country
-(2026-11-07). No Spanish tax professional (asesor fiscal) has reviewed it;
-every Spanish report and screen carries the preview notice until one does.
+(2026-11-07). No Spanish tax professional (asesor fiscal) has reviewed it.
+XLSX and CSV exports carry the preview notice.
 Sources were read on 2026-11-07. Nothing here is tax advice.
 
 Test vectors: [tax-country-es-vectors.json](tax-country-es-vectors.json)
@@ -293,7 +293,7 @@ The report follows the [shared report design](report-design.md). Spanish
 country layer:
 
 - **Cover/method:** method "FIFO (art. 37.2 LIRPF por analogía; DGT
-  V1149-18)"; currency EUR; timezone Europe/Madrid; the preview notice;
+  V1149-18)"; currency EUR; timezone Europe/Madrid;
   "Kassiber no presenta la declaración".
 - **Disposals** (shared columns, plus at the end): `contraprestacion`
   (moneda de curso legal / otra moneda virtual / otro bien o servicio / sin

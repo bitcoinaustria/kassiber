@@ -88,6 +88,13 @@ fn compact_title(title: &str) -> String {
     }
 }
 
+/// Keep the failed request’s authority independent of later maintenance runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalRetry {
+    Automatic,
+    Manual { auto_pair: bool },
+}
+
 /// The book refresh in flight: its option and the progress it has reported.
 #[derive(Clone, Debug, Default)]
 pub struct Run {
@@ -993,8 +1000,8 @@ pub fn record_journal_step(app: &mut App, journals: &Value) {
         Some("failed" | "cancelled") => {
             app.shell.journals_failed = Some(error_text(journals))
                 .filter(|m| !m.is_empty())
-                .or_else(|| describe_journal_step(journals));
-            app.shell.run.journals_auto_pair = true;
+                .or_else(|| describe_journal_step(journals))
+                .map(|message| (message, JournalRetry::Manual { auto_pair: true }));
         }
         // The badges' next read raises "Journals need processing" (`journals.stale`).
         Some("deferred" | "disabled") => {}
@@ -1243,7 +1250,14 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
             );
             return;
         }
-        app.shell.journals_failed = Some(e.clone());
+        let retry = if app.automatic_journals() {
+            JournalRetry::Automatic
+        } else {
+            JournalRetry::Manual {
+                auto_pair: app.shell.run.journals_auto_pair,
+            }
+        };
+        app.shell.journals_failed = Some((e.clone(), retry));
         let title = t("chrome:notifications.condition.journalsFailed.title");
         app.toast(
             ToastTone::Error,
@@ -1261,6 +1275,9 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
     let skipped = data["auto_pair"]["skipped"].as_bool() == Some(true);
     let quarantined = positive(data.get("quarantined"));
     let warn = warnings > 0 || skipped || quarantined > 0;
+    if app.automatic_journals() && !warn {
+        return;
+    }
     let title = t("chrome:notifications.result.journalsProcessed.title");
     let counts = journal_counts(data);
     app.toast(

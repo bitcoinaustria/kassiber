@@ -331,6 +331,11 @@ pub fn source_funds(model: &Value) -> Document {
         .collect();
     roots.sort_by_key(|n| text(n, "acquired_at"));
     let preview = value(report, "disclosure_preview");
+    let statement = if limited && get(report, "holder_review").is_some() {
+        value(preview, "statement")
+    } else {
+        &Value::Null
+    };
     let attachments = list(preview, "attachments");
     let share = |row| {
         Cell::Text(crate::source_funds_grades::display_share(
@@ -403,13 +408,22 @@ pub fn source_funds(model: &Value) -> Document {
             } else {
                 "col.date"
             }),
-            Cell::Text(lang.date(&text(overview, "target_date"))),
+            Cell::Text(if present(value(overview, "target_date")) {
+                lang.date(&text(overview, "target_date"))
+            } else {
+                t("sof.not_specified").into()
+            }),
             String::new(),
         ),
     ];
     // The saved valuation covers the whole transaction, even if the holder
     // selected only a portion for this declaration.
-    if partial || !present(value(overview, "target_fiat_value")) {
+    // A reference value alongside the target quantity gives a rate that
+    // can expose a quantity the holder chose to omit from a purchase.
+    let price_only = list(statement, "purchases")
+        .iter()
+        .any(|p| !present(value(p, "btc_msat")));
+    if partial || price_only || !present(value(overview, "target_fiat_value")) {
         headline_figures.retain(|k| k.key != "fiat_value");
     }
     let mut blocks = vec![Block::Kpis(headline_figures)];
@@ -426,7 +440,9 @@ pub fn source_funds(model: &Value) -> Document {
             .iter()
             .any(|row| text(row, "grade") == name && truthy(value(row, "amount_msat")))
     };
-    let incomplete = has_grade("owner_declared_gap") || has_grade("untraced");
+    let untraced = has_grade("untraced");
+    let declared_gap = has_grade("owner_declared_gap") && !untraced;
+    let incomplete = declared_gap || untraced;
     let gross = list(allocations, "gross_source_requirement");
     // Quote the full purchase cost only for complete purchases in one
     // currency. A partial allocation has a different scope from its receipt.
@@ -539,7 +555,17 @@ pub fn source_funds(model: &Value) -> Document {
     if incomplete {
         blocks.push(Block::Note {
             text: t(
-                if limited && has_grade("owner_declared_gap") && !has_grade("untraced") {
+                if limited
+                    && declared_gap
+                    && !mixed
+                    && breakdown.iter().any(|row| {
+                        text(row, "grade") == "owner_declared_gap"
+                            && matches!(value(row, "amount_msat"), Value::Int(n) if n > &0.into())
+                            && value(row, "amount_msat") == value(target, "required_amount_msat")
+                    })
+                {
+                    "sof.summary_all_open"
+                } else if limited && declared_gap {
                     "sof.summary_declared_gap"
                 } else if limited {
                     "sof.summary_gap"
@@ -551,11 +577,18 @@ pub fn source_funds(model: &Value) -> Document {
             accent: true,
         });
     }
-    let has_findings = !gaps.is_empty()
-        || !list(gates, "warnings").is_empty()
-        || !list(gates, "blockers").is_empty()
-        || !list(report, "findings").is_empty();
-    if has_findings {
+    // A documented gap appears in all three lists. Its dedicated notice
+    // covers only that warning, never a blocker or an additional finding.
+    let findings = [gaps, list(gates, "warnings"), list(report, "findings")];
+    let blocked = !list(gates, "blockers").is_empty();
+    let has_findings = blocked || findings.iter().any(|items| !items.is_empty());
+    let gap_notice_suffices = limited
+        && declared_gap
+        && !blocked
+        && findings.into_iter().flatten().all(|finding| {
+            text(finding, "code") == "missing_history" && text(finding, "severity") == "warning"
+        });
+    if has_findings && !gap_notice_suffices {
         blocks.push(Block::Note {
             text: t(if limited {
                 "sof.summary_warning"
@@ -862,7 +895,16 @@ pub fn source_funds(model: &Value) -> Document {
                 Cell::Text(t(target_key).into()),
                 quantity(target, "required_amount"),
             ]);
-            if !explained {
+            if limited
+                && explained
+                && exact(value(explanation, "disposal")).is_some_and(|d| !d.is_zero())
+            {
+                let amount = quantity(explanation, "disposal").display(lang);
+                reconciliation.note = lang.tf(
+                    "sof.compact_outflow_note",
+                    &[("amount", &amount), ("unit", unit)],
+                );
+            } else if !explained {
                 reconciliation.note = lang.tf(
                     "sof.route_difference",
                     &[
@@ -944,11 +986,6 @@ pub fn source_funds(model: &Value) -> Document {
                 section("source_mix", t("sof.reported_sources"), vec![origins]),
             );
         }
-        let statement = if get(report, "holder_review").is_some() {
-            value(preview, "statement")
-        } else {
-            &Value::Null
-        };
         let term = |v: &Value, k: &str| {
             lang.get(&format!("sof.claim.{}", text(v, k)))
                 .unwrap_or("—")
@@ -990,15 +1027,35 @@ pub fn source_funds(model: &Value) -> Document {
                     && matches!(text(p, "availability").as_str(), "unknown" | "unavailable")
             });
         for p in purchases {
-            let mut title = claim_label(t("sof.claim.purchase"), p);
+            let mut title = if purchases.len() == 1 && references.len() <= 1 {
+                t("sof.claim.single_purchase").to_owned()
+            } else {
+                claim_label(t("sof.claim.purchase"), p)
+            };
             if present(value(p, "date")) {
                 title.push_str(&format!(" · {}", lang.date(&text(p, "date"))));
+            }
+            let btc = value(p, "btc_msat");
+            if present(btc) {
+                let amount = exact_quantity(btc, sats).display(lang);
+                title.push_str(&format!(
+                    " · {amount} {}",
+                    if sats { "sats" } else { "BTC" }
+                ));
             }
             blocks.push(Block::Facts(vec![fact(
                 "purchase",
                 &title,
                 Cell::Text(money(p, "eur")),
             )]));
+            // Explain the scope identically regardless of any private purchases.
+            if purchases.len() == 1 {
+                blocks.push(note(t(if present(btc) {
+                    "sof.claim.quantity_scope"
+                } else {
+                    "sof.claim.purchase_scope"
+                })));
+            }
             for origin in list(p, "origins") {
                 let mut name = term(origin, "kind").to_owned();
                 if present(value(origin, "from")) {
@@ -1105,7 +1162,7 @@ pub fn source_funds(model: &Value) -> Document {
                     quantity(target, "required_amount").display(lang)
                 );
                 step(
-                    t("sof.claim.receipt"),
+                    t(target_key),
                     lang.tf("sof.path.received", &[("amount", &amount)]),
                 )
             });
@@ -1120,13 +1177,10 @@ pub fn source_funds(model: &Value) -> Document {
                     (
                         origin,
                         format!("{} {unit}", quantity(&gross[0], "amount").display(lang)),
+                        value(&gross[0], "amount_msat"),
                     ),
                     (
-                        t(if inbound && !planned && !partial {
-                            "sof.claim.receipt"
-                        } else {
-                            target_key
-                        }),
+                        t(target_key),
                         format!(
                             "{} {unit}",
                             quantity(target, "required_amount").display(lang)
@@ -1144,8 +1198,13 @@ pub fn source_funds(model: &Value) -> Document {
                     steps = map;
                 }
             }
+            // A short diagram and its explanation can share the amount page.
+            // Keep a dedicated page for longer statements and ID lists.
+            let standalone = !citations.is_empty()
+                || sections.iter().any(|s| s.id == "statement")
+                || !matches!(steps.first(), Some(Block::Sankey(_)));
             sections.push(Section {
-                page_break: true,
+                page_break: standalone,
                 ..section("payment_path", t("sof.path.title"), steps)
             });
             if !citations.is_empty() {
@@ -1159,26 +1218,26 @@ pub fn source_funds(model: &Value) -> Document {
         } else {
             "sof.compact_origin"
         })];
+        scope.push(t(if path {
+            "sof.compact_route_scope"
+        } else {
+            "sof.compact_summary_scope"
+        }));
         if truthy(statement) && truthy(value(preview, "attachments")) {
             scope.push(t("sof.claim.enclosed"));
         }
         scope.push(t("sof.summary_scope"));
-        sections.push(section(
-            "scope",
-            t("sof.compact_scope"),
-            vec![note(scope.join(" "))],
-        ));
+        let scope = section("scope", t("sof.compact_scope"), vec![note(scope.join(" "))]);
+        // Keep the qualification with the headline amount, even when the
+        // first page circulates separately from a path or statement.
+        sections.insert(1, scope);
         return Document {
             kind: "source_funds",
             title: title.into(),
             kicker: String::new(),
             book: String::new(),
-            period: t(if planned {
-                "sof.purpose.planned_exchange_sale"
-            } else {
-                "sof.purpose.existing_transaction"
-            })
-            .into(),
+            // Repeat the same recipient-safe subject on continuation pages.
+            period: headline,
             period_start: String::new(),
             period_end: String::new(),
             generated_at: text(model, "generated_at"),

@@ -10,13 +10,16 @@
 //! Reads on mount (all local): `ui.reports.capital_gains {year?}`, `ui.report.blockers` (the
 //! core's report-readiness barrier, read the same maintained way), `ui.wallets.list`,
 //! `ui.source_funds.cases.list`; completeness comes from the shell's `ui.overview.snapshot`.
-//! Exports run only from a press and write into the book's `exports/reports` folder, then ask
-//! where to keep a copy with the native Save dialog (`save_exported_file_as`).
+//! Exports run only from a press and write into the book's `exports/reports` folder. PDF exports
+//! offer a separate copy action. Other formats prompt for a copy immediately.
 //! `ui.reports.lightning_profitability` contacts the node, so it runs only from "Run report".
 
+mod country;
+pub(crate) use country::disclosure;
 pub mod extra;
 mod files;
 pub mod model;
+pub(crate) mod print;
 mod view;
 mod widgets;
 
@@ -37,10 +40,6 @@ pub enum Popup {
     AuditScope,
     AuditCase,
     LnConnection,
-    /// The tax report's formats menu (PDF, XLSX, CSV) under its Export button.
-    TaxFormats,
-    /// The wealth statement's formats menu (PDF, XLSX, CSV) under its Export button.
-    WealthFormats,
     /// The wealth statement's cutoff-date calendar popover.
     WealthDate,
     /// The wealth statement's wallet checklist menu.
@@ -49,14 +48,6 @@ pub enum Popup {
     SummaryWallets,
     /// An `InfoNote`, by its key.
     Note(String),
-}
-
-/// The folded options under a file row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fold {
-    Wealth,
-    Summary,
-    Audit,
 }
 
 /// `ReportExportFormatId`.
@@ -84,7 +75,7 @@ pub enum CalView {
 
 #[derive(Clone, Debug)]
 pub struct WealthOpts {
-    /// Selected cutoff day (`yyyy-mm-dd`); empty defaults to `31 Dec <selected year>`.
+    /// Selected cutoff day (`yyyy-mm-dd`). An empty field uses year end capped at today.
     pub as_of: String,
     /// Calendar month currently shown in the cutoff-date popover: (year, month 0–11).
     pub month: (i32, u32),
@@ -158,6 +149,7 @@ pub struct Quarantine {
 /// `ReportExportStatus`: the last export's outcome, kept beside the files.
 #[derive(Clone, Debug)]
 pub struct Status {
+    pub(crate) pdf: Option<print::Receipt>,
     pub year: i32,
     pub tone: StatusTone,
     pub message: String,
@@ -194,8 +186,12 @@ pub struct Ui {
     /// `?year=`; None follows the daemon's default year.
     pub year: Option<i32>,
     pub route_seen: String,
+    journal_entry_started: bool,
+    journal_wait: JournalWait,
     /// Capital-gains reads by year (0 = the daemon's default).
     pub reports: HashMap<i32, Load<Value>>,
+    pub show_journal_breakdown: bool,
+    pub show_rules: bool,
     /// Years whose cached read is stale and must be fetched again (kept on screen meanwhile).
     pub stale: Vec<i32>,
     /// The years of the reads in flight, in send order. None: asked before a book switch,
@@ -210,20 +206,27 @@ pub struct Ui {
     pub cases: Vec<(String, String)>,
     pub cases_requested: bool,
     pub popup: Option<Popup>,
-    pub fold: Option<Fold>,
+    /// Selected format while the export dialog is open.
+    pub dialog: Option<Fmt>,
     pub no_cover: bool,
     /// Opt in per visit to sharing book and wallet labels and transaction IDs.
     pub include_identifiers: bool,
+    pub hidden_by_preview: bool,
     pub summary_wallets: Vec<String>,
     pub wealth: WealthOpts,
     pub audit: Audit,
     pub active: Option<Fmt>,
     pub export_is_draft: bool,
+    export_privacy: bool,
+    export_contents: print::Contents,
     /// The year the running export belongs to (fixed at its start).
     pub export_year: i32,
-    /// The format that just finished, its year and the clock time its check goes away.
-    pub done: Option<(Fmt, i32, f64)>,
+    /// Row press location and expiry for guarding the newly opened dialog.
+    dialog_press: Option<(f32, f32, f64)>,
     pub status: Option<Status>,
+    /// A source-of-funds confirmation handed back explicitly for this visit.
+    /// The payment is independent of the selected tax year.
+    funds_pdf: Option<print::Receipt>,
     pub pending_save: Option<Written>,
     pub book: Option<String>,
     pub ln_selected: Option<String>,
@@ -254,18 +257,22 @@ pub struct Ui {
 
 impl Ui {
     /// Leaving `/reports` unmounts `ReportOverview`: what it keeps in `useState` (the export's
-    /// status strip, the 5 s check, folded options, summary and audit choices, the Lightning
+    /// status strip, the export dialog, summary and audit choices, the Lightning
     /// selection, open menus) starts over on the next visit. The reads (React Query's cache) and
     /// a running export stay: its Save As and notification follow the promise, and its busy
     /// state keeps a second export from starting meanwhile (the web loses `activeExport` here).
     pub fn leave(&mut self) {
         self.visit += 1;
+        self.show_journal_breakdown = false;
+        self.show_rules = false;
         self.popup = None;
-        self.fold = None;
+        self.dialog = None;
         self.status = None;
-        self.done = None;
+        self.funds_pdf = None;
+        self.dialog_press = None;
         self.no_cover = false;
         self.include_identifiers = false;
+        self.hidden_by_preview = false;
         self.audit = Audit::default();
         // `summaryWalletIds` starts empty and its effect selects every wallet.
         self.summary_wallets = self
@@ -280,6 +287,12 @@ impl Ui {
         self.ln_selected = None;
         self.explain_open.clear();
         self.route_seen.clear();
+        self.journal_entry_started = false;
+        self.journal_wait = JournalWait::Idle;
+    }
+
+    pub(crate) fn defer_journal_entry(&mut self) {
+        self.journal_entry_started = false;
     }
 
     /// The running export belongs to this visit of the page (its outcome may show).
@@ -341,6 +354,18 @@ fn step(app: &mut App) -> bool {
     }
     if book.is_some() {
         app.reports.report.book = book;
+    }
+    // A route change can precede both the profile snapshot and an idle writer.
+    // Retry on later polls before starting any report or explanation reads.
+    if !app.reports.report.journal_entry_started {
+        if !app.check_report_journals() {
+            return changed;
+        }
+        app.reports.report.journal_entry_started = true;
+        changed = true;
+    }
+    if app.journals_updating() {
+        return changed;
     }
     if app.route.0 != app.reports.report.route_seen {
         let route = app.route.0.clone();
@@ -410,9 +435,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         ask_save(w, tx);
         changed = true;
     }
-    if let Some((_, _, until)) = app.reports.report.done {
+    if let Some((_, _, until)) = app.reports.report.dialog_press {
         if app.clock >= until {
-            app.reports.report.done = None;
+            app.reports.report.dialog_press = None;
             changed = true;
         } else {
             tx.wake_after(std::time::Duration::from_secs_f64(
@@ -431,7 +456,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.focus(key, ring);
         changed = true;
     }
-    changed | coverage_step(app) | step(app)
+    changed |= coverage_step(app) | step(app);
+    let waiting = owns(app.route.path()) && waiting_for_journals(app);
+    let wait = &mut app.reports.report.journal_wait;
+    changed |= wait.update(waiting, app.clock);
+    if let JournalWait::Pending(until) = *wait {
+        tx.wake_after(std::time::Duration::from_secs_f64(until - app.clock));
+    }
+    changed
 }
 
 /// `reportPeriodEnd`: the year's last day, or today while the year runs.
@@ -480,9 +512,51 @@ fn coverage_step(app: &mut App) -> bool {
     true
 }
 
+const JOURNAL_WAIT_SECS: u64 = 40;
+
+// Only the presentation times out. A write may still commit, so keep its
+// ticket and the readiness barrier until the normal reply path finishes.
+#[derive(Default, PartialEq, Clone, Copy)]
+enum JournalWait {
+    #[default]
+    Idle,
+    Pending(f64),
+    TimedOut,
+}
+
+impl JournalWait {
+    fn update(&mut self, waiting: bool, now: f64) -> bool {
+        let next = match *self {
+            _ if !waiting => Self::Idle,
+            Self::Idle => Self::Pending(now + JOURNAL_WAIT_SECS as f64),
+            Self::Pending(until) if now >= until => Self::TimedOut,
+            _ => return false,
+        };
+        let changed = next != *self;
+        *self = next;
+        changed
+    }
+}
+
+fn waiting_for_journals(app: &App) -> bool {
+    app.journals_updating()
+        || (app.route.path() == "/reports" && !app.reports.report.journal_entry_started)
+}
+
 pub fn prime(app: &mut App) {
-    step(app);
-    super::pump_until(app, |a| a.pending.is_empty());
+    // Share the two former 20-second waits. The final maintenance reply can
+    // itself start the first report reads, so always step before checking idle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(JOURNAL_WAIT_SECS);
+    loop {
+        step(app);
+        if (!waiting_for_journals(app) && app.pending.is_empty())
+            || std::time::Instant::now() >= deadline
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.pump();
+    }
 }
 
 /// The shell re-reads the overview after every sync, journal run and book switch; the web
@@ -702,16 +776,16 @@ pub fn effective_year(app: &App) -> Option<i32> {
     })
 }
 
-/// Navigate to `/reports` with the point-in-time wealth statement options expanded.
+/// Navigate to `/reports` with the wealth statement dialog open.
 pub fn open_wealth(app: &mut App) {
     app.navigate("/reports");
-    app.reports.report.fold = Some(Fold::Wealth);
+    app.reports.report.dialog = Some(Fmt::WealthPdf);
 }
 
-/// The wealth statement's cutoff date (`yyyy-mm-dd`): the user's pick, else Dec 31 of `year`.
+/// The wealth statement's cutoff date (`yyyy-mm-dd`): the user's pick, else year end, capped at today.
 pub fn resolved_wealth_date(ui: &Ui, year: i32) -> String {
     if ui.wealth.as_of.is_empty() {
-        format!("{year:04}-12-31")
+        format!("{year:04}-12-31").min(today_iso())
     } else {
         ui.wealth.as_of.clone()
     }
@@ -734,12 +808,17 @@ pub fn export_draft(app: &mut App, fmt: Fmt) {
 }
 
 fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
-    if app.reports.report.active.is_some() {
+    if waiting_for_journals(app) || app.reports.report.active.is_some() {
         return;
     }
     let Some(year) = effective_year(app) else {
         return;
     };
+    let (kind, args) = form_request(app, fmt, year, draft);
+    send_export(app, fmt, year, draft, kind, args);
+}
+
+fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, Value) {
     let austrian = app
         .reports
         .report
@@ -748,12 +827,19 @@ fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
         .is_some_and(|d| {
             model::region(d["jurisdictionCode"].as_str().unwrap_or("")) == model::Region::At
         });
-    let (kind, args) = request(&app.reports.report, fmt, year, austrian, draft);
+    request(&app.reports.report, fmt, year, austrian, draft)
+}
+
+fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static str, args: Value) {
     let ui = &mut app.reports.report;
     ui.status = None;
-    ui.done = None;
+    ui.funds_pdf = None;
+    ui.dialog_press = None;
+    ui.dialog = None;
     ui.active = Some(fmt);
     ui.export_is_draft = draft;
+    ui.export_privacy = args["privacy_mode"] == true;
+    ui.export_contents = print::Contents::sent(&args);
     ui.export_year = year;
     ui.export_visit = ui.visit;
     if app.send(kind, args, "reports.report.export").is_none() {
@@ -915,6 +1001,7 @@ fn on_export(app: &mut App, r: &Reply) {
         ui.export_is_draft = false;
         if ui.same_visit() {
             ui.status = Some(Status {
+                pdf: None,
                 year,
                 tone: StatusTone::Error,
                 message: message.clone(),
@@ -945,7 +1032,7 @@ fn on_export(app: &mut App, r: &Reply) {
         path: path.clone(),
         payload: r.data.clone(),
     };
-    if path.is_empty() {
+    if path.is_empty() || matches!(fmt, Fmt::Pdf | Fmt::WealthPdf | Fmt::SummaryPdf) {
         finish(app, w, Ok(None));
     } else {
         // `saveExportedFileAs`: the desktop asks where to keep a copy (the next poll has a `Tx`).
@@ -1121,6 +1208,7 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
             ui.export_is_draft = false;
             if ui.same_visit() {
                 ui.status = Some(Status {
+                    pdf: None,
                     year: w.year,
                     tone: StatusTone::Error,
                     message: message.clone(),
@@ -1161,12 +1249,36 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
     let is_draft = p["is_draft"].as_bool() == Some(true) || p["draft"].as_bool() == Some(true);
     let flagged = p["reconciled"].as_bool() == Some(false) || is_draft || !warnings.is_empty();
     let kept = saved == w.path;
+    let pdf = if kept && matches!(w.fmt, Fmt::Pdf | Fmt::SummaryPdf | Fmt::WealthPdf) {
+        let title = match w.fmt {
+            Fmt::SummaryPdf => "reports:files.summary.title",
+            Fmt::WealthPdf => "reports:files.wealth.title",
+            _ => "reports:files.tax.title",
+        };
+        print::Receipt::report(
+            app,
+            &saved,
+            title,
+            app.reports.report.export_privacy,
+            app.reports.report.export_contents,
+            if w.fmt == Fmt::WealthPdf && p["missing_rates"] == true {
+                Some("reports:print.savedMissingRates")
+            } else if is_draft {
+                Some("reports:print.savedDraft")
+            } else {
+                flagged.then_some("chrome:notifications.result.reportExported.notesTitle")
+            },
+        )
+    } else {
+        None
+    };
     let ui = &mut app.reports.report;
     ui.active = None;
     ui.export_is_draft = false;
     let shown = ui.same_visit();
     if shown && (kept || flagged) {
         ui.status = Some(Status {
+            pdf,
             year: w.year,
             tone: if flagged {
                 StatusTone::Warning
@@ -1196,9 +1308,6 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
             },
         });
     }
-    if shown {
-        ui.done = Some((w.fmt, w.year, app.clock + 5.0));
-    }
     // `recordReportExported`: a Recent entry that opens Reports, and the toast.
     let file = {
         let b = basename(&saved);
@@ -1227,6 +1336,9 @@ pub fn finish(app: &mut App, w: Written, answer: Result<Option<String>, String>)
     } else {
         ToastTone::Success
     };
+    if shown && ui.status.as_ref().is_some_and(|s| s.pdf.is_some()) {
+        return;
+    }
     crate::toastopen::saved_toast(
         app,
         tone,
@@ -1269,6 +1381,13 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if waiting_for_journals(app) {
+        if app.reports.report.journal_wait == JournalWait::TimedOut {
+            return view::unavailable(tk, &t("journals:processing.reportTimeout"));
+        }
+        return super::ledger::common::inline_status(tk, t("journals:processing.phase.fallback"))
+            .padding(tk.page_pad());
+    }
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }
@@ -1292,7 +1411,15 @@ fn open(a: &mut App, route: &str) {
 /// Runs an export headless and answers the Save As with "cancel" (the managed file stays).
 fn scene_export(a: &mut App, fmt: Fmt) {
     open(a, "/reports");
+    if waiting_for_journals(a) {
+        eprintln!("report export scene timed out waiting for journal readiness");
+        return;
+    }
     export(a, fmt);
+    if a.reports.report.active.is_none() {
+        eprintln!("report export scene could not dispatch an export");
+        return;
+    }
     super::pump_until(a, |a| {
         a.reports.report.active.is_none() || a.reports.report.pending_save.is_some()
     });
@@ -1327,7 +1454,7 @@ fn scene_austrian(a: &mut App) {
             "rate": "0.275",
             "estimatedTaxEurCents": (gain * 27.5).round(),
             "progressiveRateAmountsEurCents": {},
-            "notes": ["Indicative only: the special rate of 27.5 % on KZ 172 + 174 − 176."],
+            "notes": [crate::i18n::t_in("reports:rules.estimate", crate::i18n::Lang::En)],
         });
     });
 }
@@ -1337,6 +1464,7 @@ fn scene_blocked(a: &mut App) {
     open(a, "/reports");
     let year = effective_year(a).unwrap_or(2025);
     a.reports.report.status = Some(Status {
+        pdf: None,
         year,
         tone: StatusTone::Error,
         message: "Year handoff blocked: 2 transactions are quarantined.".into(),
@@ -1371,9 +1499,21 @@ pub const SCENES: &[super::Scene] = &[
     }),
     ("reports-reports-formats", |a| {
         open(a, "/reports");
-        a.reports.report.popup = Some(Popup::TaxFormats);
+        a.reports.report.dialog = Some(Fmt::Pdf);
     }),
     ("reports-reports", |a| open(a, "/reports")),
+    ("reports-pdf-tax", |a| {
+        open(a, "/reports");
+        print::prime(a, Fmt::Pdf);
+    }),
+    ("reports-pdf-summary", |a| {
+        open(a, "/reports");
+        print::prime(a, Fmt::SummaryPdf);
+    }),
+    ("reports-pdf-wealth", |a| {
+        open(a, "/reports");
+        print::prime(a, Fmt::WealthPdf);
+    }),
     ("reports-reports-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;
         open(a, "/reports");
@@ -1393,11 +1533,11 @@ pub const SCENES: &[super::Scene] = &[
     }),
     ("reports-reports-summary", |a| {
         open(a, "/reports");
-        a.reports.report.fold = Some(Fold::Summary);
+        a.reports.report.dialog = Some(Fmt::SummaryPdf);
     }),
     ("reports-wealth-options", |a| {
         open(a, "/reports");
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.wealth.as_of = "2025-12-31".into();
     }),
     // SYNTHETIC: Austrian book in German with the point-in-time wealth statement open
@@ -1406,7 +1546,7 @@ pub const SCENES: &[super::Scene] = &[
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
         a.reports.report.include_identifiers = false;
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.wealth.as_of = "2025-12-31".into();
     }),
     // SYNTHETIC: the same with the cutoff-date calendar dropdown open on December 2025.
@@ -1414,7 +1554,7 @@ pub const SCENES: &[super::Scene] = &[
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
         a.reports.report.include_identifiers = false;
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
         a.reports.report.popup = Some(Popup::WealthDate);
@@ -1423,7 +1563,7 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-cal-months-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
         a.reports.report.wealth.cal_view = CalView::Months;
@@ -1434,7 +1574,7 @@ pub const SCENES: &[super::Scene] = &[
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
         a.reports.report.include_identifiers = false;
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.wealth.as_of = "2025-12-31".into();
         a.reports.report.wealth.month = (2025, 11);
         a.reports.report.wealth.cal_view = CalView::Years;
@@ -1444,16 +1584,16 @@ pub const SCENES: &[super::Scene] = &[
     ("reports-wealth-wallets-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         scene_austrian(a);
-        a.reports.report.fold = Some(Fold::Wealth);
+        a.reports.report.dialog = Some(Fmt::WealthPdf);
         a.reports.report.popup = Some(Popup::WealthWallets);
     }),
     ("reports-reports-audit", |a| {
         open(a, "/reports");
-        a.reports.report.fold = Some(Fold::Audit);
+        a.reports.report.dialog = Some(Fmt::AuditPackage);
     }),
     ("reports-reports-audit-scope", |a| {
         open(a, "/reports");
-        a.reports.report.fold = Some(Fold::Audit);
+        a.reports.report.dialog = Some(Fmt::AuditPackage);
         a.reports.report.popup = Some(Popup::AuditScope);
     }),
     ("reports-reports-narrow", |a| open(a, "/reports")),
@@ -1474,6 +1614,7 @@ pub const SCENES: &[super::Scene] = &[
         scene_austrian(a);
         let year = effective_year(a).unwrap_or(2025);
         a.reports.report.status = Some(Status {
+            pdf: None,
             year,
             tone: StatusTone::Error,
             message: "Year handoff blocked: 2 transactions are quarantined.".into(),
@@ -1514,6 +1655,16 @@ pub const SCENES: &[super::Scene] = &[
 mod transient_tests {
     use super::*;
 
+    #[test]
+    fn report_details_are_collapsed_on_a_new_visit() {
+        let mut ui = Ui::default();
+        assert!(!ui.show_rules && !ui.show_journal_breakdown);
+        ui.show_rules = true;
+        ui.show_journal_breakdown = true;
+        ui.leave();
+        assert!(!ui.show_rules && !ui.show_journal_breakdown);
+    }
+
     /// A refresh that fails after a good read shows the failure, not the old figures as current.
     #[test]
     fn a_failed_refresh_replaces_the_shown_report() {
@@ -1537,6 +1688,123 @@ mod transient_tests {
         ));
     }
 
+    fn finish_entry(app: &mut App, profile: &str) {
+        use crate::app::tests::{answer, drop_answers, inject};
+        let kind = "ui.profiles.snapshot";
+        let id = inject(app, kind, "app.profiles");
+        answer(
+            app,
+            &id,
+            kind,
+            json!({"activeProfileId":profile,"activeWorkspaceId":"w"}),
+        );
+        app.pump();
+        app.busy.syncing = true;
+        step(app);
+        assert!(waiting_for_journals(app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.syncing = false;
+        step(app);
+        drop_answers(app);
+        let kind = "ui.workspace.health";
+        let interrupted = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        app.busy.syncing = true;
+        answer(app, &interrupted, kind, Value::Null);
+        app.pump();
+        step(app);
+        assert!(waiting_for_journals(app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.syncing = false;
+        step(app);
+        drop_answers(app);
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            app,
+            &id,
+            kind,
+            json!({"workspace":{"id":"w"},"profile":{"id":profile},"journals":{"needs_processing":false}}),
+        );
+        app.pump();
+        step(app);
+        assert!(!waiting_for_journals(app));
+    }
+
+    #[test]
+    fn slow_journals_show_a_timeout_without_releasing_stale_figures() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports".into());
+        app.busy.processing = true;
+        let mut wait = JournalWait::default();
+        assert!(wait.update(waiting_for_journals(&app), 10.0));
+        assert!(!wait.update(true, 49.9));
+        assert!(wait.update(true, 50.0));
+        assert!(wait == JournalWait::TimedOut);
+        assert!(!wait.update(true, 90.0));
+        app.reports.report.journal_wait = wait;
+        step(&mut app);
+        assert!(waiting_for_journals(&app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.processing = false;
+        finish_entry(&mut app, "p");
+        assert!(wait.update(waiting_for_journals(&app), 91.0));
+        assert!(wait == JournalWait::Idle);
+        assert!(app.reports.report.current().is_some());
+        app.reports.report.leave();
+        assert!(app.reports.report.journal_wait == JournalWait::Idle);
+    }
+
+    #[test]
+    fn priming_drives_report_reads_after_the_last_health_reply() {
+        use crate::app::tests::{answer, drop_answers, inject};
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports?year=2025".into());
+        let kind = "ui.profiles.snapshot";
+        let id = inject(&mut app, kind, "app.profiles");
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"activeProfileId":"p","activeWorkspaceId":"w"}),
+        );
+        app.pump();
+        step(&mut app);
+        drop_answers(&mut app);
+        let kind = "ui.workspace.health";
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"workspace":{"id":"w"},"profile":{"id":"p"},"journals":{"needs_processing":false}}),
+        );
+        prime(&mut app);
+        assert_eq!(app.reports.report.year, Some(2025));
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, _)| k == "ui.reports.capital_gains")
+        );
+        assert!(app.pending.is_empty());
+    }
+
     /// Another book opens (outside a session start) while the old book's year is being read,
     /// and the page reads the same year of the new one: the old figures never show as the new
     /// book's, and the new read lands.
@@ -1558,6 +1826,8 @@ mod transient_tests {
         app.reports.report.book = Some("a".into());
         app.reports.report.queue.push_back(Some(0));
         step(&mut app);
+        assert!(waiting_for_journals(&app));
+        finish_entry(&mut app, "b");
         on_reply(
             &mut app,
             "reports.report.cg",
@@ -1586,6 +1856,8 @@ mod transient_tests {
         app.route = crate::app::Route("/reports".into());
         app.reports.report.book = Some("a".into());
         step(&mut app);
+        assert!(waiting_for_journals(&app));
+        finish_entry(&mut app, "a");
         assert!(matches!(app.reports.report.blockers, Load::Loading));
         assert_eq!(app.reports.report.asked.blockers.len(), 1);
         let reply = |data: Value| Reply {
@@ -1651,6 +1923,15 @@ mod transient_tests {
             _ => panic!("B's own reply lands"),
         }
         assert!(app.reports.report.asked.ln.is_empty());
+    }
+
+    #[test]
+    fn wealth_defaults_to_elapsed_dates_and_respects_the_calendar_pick() {
+        let mut ui = Ui::default();
+        assert_eq!(resolved_wealth_date(&ui, 2001), "2001-12-31");
+        assert_eq!(resolved_wealth_date(&ui, 9999), today_iso());
+        ui.wealth.as_of = "2100-05-01".into();
+        assert_eq!(resolved_wealth_date(&ui, 2001), "2100-05-01");
     }
 
     #[test]

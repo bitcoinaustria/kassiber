@@ -21,12 +21,12 @@
   },
   {
     "id": "pdf-preview-launch-changed",
-    "file": "crates/ai/src/chat/files.rs",
-    "find": "    let mut child = Command::new(program)\n",
-    "replace": "    let mut child = Command::new(&program)\n",
+    "file": "crates/paths/src/document.rs",
+    "find": "    let mut command = Command::new(\"/usr/bin/bwrap\");\n",
+    "replace": "    let mut command = Command::new(&\"/usr/bin/bwrap\");\n",
     "expect_failing": [
       "other_crates_cannot_open_connections_or_depend_on_network_clients"
     ],
-    "rule": "The AI chat PDF preview launch is reviewed by its exact line; a changed launch there fails the scan."
+    "rule": "The isolated document reader launch is reviewed by its exact line; a changed launch there fails the scan."
   }
 ]

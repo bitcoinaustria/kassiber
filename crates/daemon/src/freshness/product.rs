@@ -79,11 +79,21 @@ pub(crate) fn parse(kind: &str, args: &Value, id: &RequestId) -> Result<Invocati
             let mut unknown = pairs
                 .iter()
                 .filter_map(|(key, _)| match key {
-                    Key::Str(value) if !value.is("auto_pair") => Some(value.clone()),
+                    Key::Str(value) if !value.is("auto_pair") && !value.is("automatic") => {
+                        Some(value.clone())
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             let flag = get(args, "auto_pair");
+            if let Some(automatic) = get(args, "automatic") {
+                if automatic != &Value::Bool(true) || flag != Some(&Value::Bool(false)) {
+                    return Err(AppError::new(
+                        "validation",
+                        "Automatic journal processing requires automatic=true and auto_pair=false",
+                    ));
+                }
+            }
             if !unknown.is_empty() || flag.is_some_and(|flag| !matches!(flag, Value::Bool(_))) {
                 unknown.sort();
                 return Err(AppError::new(
@@ -433,7 +443,11 @@ pub(crate) fn handle(
         id,
         &invocation.request,
         invocation.options,
-        scoped.as_ref().unwrap_or(&empty),
+        if kind == "ui.journals.process" {
+            args
+        } else {
+            scoped.as_ref().unwrap_or(&empty)
+        },
     )?;
     Ok((None, false))
 }

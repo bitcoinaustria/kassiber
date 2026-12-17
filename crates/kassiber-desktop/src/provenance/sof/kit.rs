@@ -9,7 +9,6 @@ use super::Popup;
 use crate::app::App;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets as w;
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
@@ -409,11 +408,6 @@ pub fn card(
         .gap(tk.r(1.0))
         .child(header)
         .child(content.w_full().padding(tk.r(1.0)))
-}
-
-/// `kb-surface-inset`.
-pub fn inset(tk: &Tk) -> El {
-    w::surface_inset(tk)
 }
 
 // ---- Select -----------------------------------------------------------------------------------
