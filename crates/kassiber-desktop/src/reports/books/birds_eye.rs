@@ -354,6 +354,27 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+// The book-set price is weighted by observed balances. Each booked quantity
+// instead uses the closing price carried forward from its own book.
+fn booked_close(books: &[Value]) -> Option<(&str, f64)> {
+    let mut latest = None;
+    let mut value = 0.;
+    for book in books {
+        let msat = book["fiat"]["completeness"]["basisCoveredMsat"].as_f64()?;
+        let points = book["portfolioSeries"].as_array()?;
+        if points.is_empty() && msat == 0. {
+            continue;
+        }
+        let point = points.iter().max_by_key(|p| p["date"].as_str())?;
+        latest = latest.max(Some(point["date"].as_str()?));
+        if msat != 0. {
+            let price = point["priceEur"].as_f64().filter(|v| *v > 0.)?;
+            value += msat / 1e11 * price;
+        }
+    }
+    value.is_finite().then_some((latest?, value))
+}
+
 /// `workspaceChartSnapshot`: the rollup in the shape of `ui.overview.snapshot`.
 pub fn chart_snapshot(d: &Value) -> Value {
     let books = d["books"].as_array().cloned().unwrap_or_default();
@@ -391,6 +412,16 @@ pub fn chart_snapshot(d: &Value) -> Value {
         })
         .collect();
     let mixed = fiat["mixed"].as_bool().unwrap_or(false);
+    let mut completeness = fiat["completeness"].clone();
+    let mut close = None;
+    if completeness["bookedBasisOnly"] == true {
+        if !mixed {
+            close = booked_close(&books);
+        }
+        if close.is_none() {
+            completeness["bookedBasisOnly"] = json!(false);
+        }
+    }
     let market = if mixed {
         Value::Null
     } else {
@@ -417,7 +448,8 @@ pub fn chart_snapshot(d: &Value) -> Value {
             "eurCostBasis": fiat["eurCostBasis"].as_f64().unwrap_or(0.0),
             "eurUnrealized": fiat["eurUnrealized"].as_f64().unwrap_or(0.0),
             "eurRealizedYTD": fiat["eurRealizedYTD"].as_f64().unwrap_or(0.0),
-            "completeness": fiat["completeness"],
+            "completeness": completeness,
+            "bookedClose": close,
         },
         "status": {
             "workspace": d["workspace"]["label"],

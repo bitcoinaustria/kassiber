@@ -637,8 +637,11 @@ and the booked history is current and priced, Overview labels cost basis and
 gains as **Booked holdings**. It values the booked quantity for that comparison.
 The displayed wallet balance can already include the pending payment. The
 latest chart close values the booked quantity at that day's closing rate.
-The tooltip and expanded chart identify the booked figures. Earlier points
-keep their own coverage limits. Review labels these payments as awaiting confirmation.
+For book sets the chart values each book's booked quantity at its own closing
+price before adding the values. A missing required quote leaves the close
+incomplete. The tooltip and expanded chart identify the booked figures.
+Earlier gaps stay marked and the basis line stops at the gap.
+Review labels these payments as awaiting confirmation.
 A wallet sync after confirmation can clear the hold. Report checks still apply.
 
 For other incomplete histories the fiat portfolio card turns amber

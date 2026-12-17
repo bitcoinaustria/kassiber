@@ -196,6 +196,8 @@ pub struct PortfolioPoint {
 #[serde(rename_all = "camelCase", default)]
 pub struct Fiat {
     pub fiat_currency: Option<String>,
+    /// Only the desktop book-set chart supplies this pair of date and booked value.
+    pub booked_close: Option<(String, f64)>,
     #[serde(deserialize_with = "num")]
     pub eur_balance: f64,
     #[serde(deserialize_with = "num")]

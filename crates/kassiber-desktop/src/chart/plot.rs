@@ -10,7 +10,7 @@ use std::rc::Rc;
 use rune::{Color, El, LineCap, Shape, Tx, canvas, col, el, row, text};
 
 use super::axes::{XAxis, pct_label};
-use super::data::Pt;
+use super::data::{BasisCoverage, Pt};
 use super::interact::GestureKind;
 use super::{Geo, SeriesKey, View, Visible, flow_color, strings};
 use crate::app::App;
@@ -298,7 +298,13 @@ pub fn plot(
     let mut overlays: Vec<El> = Vec::new();
     if let Some(start_x) = geo.region.map(|r| region_x(c, r)) {
         let hatch = tk.muted_fg.alpha(0.14);
-        let (x0, x1, y0, y1) = (start_x, f.right, f.top, f.bottom);
+        let end_x = geo
+            .plot
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.coverage == BasisCoverage::BookedOnly)
+            .map_or(f.right, |(i, p)| c.x(i, p).min(f.right));
+        let (x0, x1, y0, y1) = (start_x, end_x, f.top, f.bottom);
         let step = 6.0 * std::f32::consts::SQRT_2;
         // Lines x - y = k at 45°, clipped to the box.
         let mut k = x0 - y1;
@@ -454,15 +460,25 @@ pub fn plot(
         );
     }
     if c.vis.basis {
-        let xy = collect(&|p| p.l_avg, &|v| c.y_price(v));
         let col = tk.chart_basis.alpha(c.dim(SeriesKey::Basis, 1.0, 0.32));
-        shape = stroke_dashed(
-            shape,
-            &step_after(&xy),
-            Some((5.0, 5.0)),
-            c.width(SeriesKey::Basis, 2.0, 3.0),
-            over_card(col, c.backing),
-        );
+        // Never bridge an unknown interval, even if sampling skipped its points.
+        for run in pts.chunk_by(|a, b| a.coverage == b.coverage) {
+            if run[0].coverage == BasisCoverage::Incomplete {
+                continue;
+            }
+            let xy: Vec<_> = run
+                .iter()
+                .filter_map(|p| Some((c.x(0, p), c.y_price(p.l_avg?))))
+                .filter(|(_, y)| y.is_finite())
+                .collect();
+            shape = stroke_dashed(
+                shape,
+                &step_after(&xy),
+                Some((5.0, 5.0)),
+                c.width(SeriesKey::Basis, 2.0, 3.0),
+                over_card(col, c.backing),
+            );
+        }
     }
     if c.vis.primary {
         let xy = collect(&|p| p.l_bal, &|v| c.y_btc(v));
