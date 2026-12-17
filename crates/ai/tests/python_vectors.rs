@@ -356,6 +356,29 @@ fn summary_report_export_forwards_the_tax_year() {
 }
 
 #[test]
+fn report_export_keeps_wallet_scope_and_current_holdings_explicit() {
+    use kassiber_ai::mutate::report_export_target;
+    for (report, options) in [
+        ("summary", r#""wallets":["a","b"],"include_snapshot":true"#),
+        ("austrian_e1kv", r#""include_snapshot":true"#),
+    ] {
+        let args = kassiber_pytext::loads(&format!(
+            r#"{{"report":"{report}","format":"pdf","year":2025,{options}}}"#
+        ))
+        .unwrap();
+        let want = kassiber_pytext::loads(&format!(r#"{{"year":2025,{options}}}"#)).unwrap();
+        assert_eq!(report_export_target(&args).unwrap().1, want);
+    }
+    for raw in [
+        r#"{"report":"summary","format":"pdf","wallet":"a","wallets":["b"]}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallet":"a","include_snapshot":true}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallets":["a"]}"#,
+    ] {
+        assert!(report_export_target(&kassiber_pytext::loads(raw).unwrap()).is_err());
+    }
+}
+
+#[test]
 fn file_analysis_egress_matches_python() {
     use kassiber_ai::file_analysis::redact_for_egress;
     for case in section("file_egress") {

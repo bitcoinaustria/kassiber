@@ -5766,9 +5766,12 @@
       "maximum": 2100
      },
      "wallet": {
+      "description": "One wallet instead of wallets. Austrian tax exports always cover the entire book.",
       "type": "string"
      },
      "wallets": {
+      "description": "Wallets for a portfolio summary or wealth statement. Omit for Austrian tax exports.",
+      "minItems": 1,
       "type": "array",
       "items": {
        "type": "string"
@@ -5780,6 +5783,10 @@
      },
      "include_regime": {
       "type": "boolean"
+     },
+     "include_snapshot": {
+      "type": "boolean",
+      "description": "Include current holdings in a summary or Austrian tax PDF only when explicitly requested. Defaults to false."
      },
      "include_valuation": {
       "type": "boolean"
