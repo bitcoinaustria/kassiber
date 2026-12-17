@@ -1595,13 +1595,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         (win_h * 0.8).floor()
     };
-    let mut card = surface(tk)
-        .key("transactions-table")
-        .w_full()
-        .h(card_h)
-        .padding(1.0)
-        .clip_rounded(tk.r(0.75))
-        .busy(ui.refreshing);
+    let inset = if ui.expanded { 0.0 } else { tk.card_pad() };
+    let mut card = if ui.expanded {
+        col()
+    } else {
+        surface(tk).padding(1.0).clip_rounded(tk.r(0.75))
+    }
+    .key("transactions-table")
+    .w_full()
+    .h(card_h)
+    .busy(ui.refreshing);
     if !ui.expanded {
         // `flex gap-2`: the `text-base font-medium` title and the chips; then the actions.
         let mut left = row()
@@ -1643,7 +1646,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
     let tk2 = tk.clone();
     let mut c = cols(app, cx, tk);
-    let pad = 2.0 * tk.card_pad();
+    let pad = 2.0 * inset;
     let overflow = crate::ui::table::overflows("txs-scroll", sc(tk, W_TABLE) + pad);
     // The viewport's inner width (before its first layout: the window less the rail, the page
     // padding and the card's), never less than the table's minimum.
@@ -1706,21 +1709,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         rows
     };
-    // `min-h-0 flex-1 overflow-auto bg-card px-6 pb-4` (expanded adds `pt-4`) around a
-    // `w-full min-w-[1080px] table-fixed` table: below 1080 pt the table keeps its columns and
-    // scrolls sideways. The header (`sticky top-0 z-10 bg-card`) scrolls sideways with the rows
-    // and sticks at the top.
+    // The sticky header scrolls horizontally with the rows on either surface.
     let head = row()
         .w_full()
-        .fill(tk.card)
+        .fill(if ui.expanded { tk.background } else { tk.card })
         .sticky_top(0.0)
         .child(header(app, tk, layer, c));
     let mut scroll = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(tk.card_pad())
-        .pb(tk.r(1.0))
+        .px(inset)
+        .pb(if ui.expanded { 0.0 } else { tk.r(1.0) })
         // `tabIndex={0}`: the region is a Tab stop on the web.
         .focusable(true)
         .scroll(ScrollSpec {
@@ -1745,11 +1745,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         overflow,
         true,
     );
-    // Expanded, the card's `pt-4` sits above the scroll region: the sticky header then stops
-    // below the card's top edge instead of covering its border while the rows scroll.
-    if ui.expanded {
-        card = card.child(rune::el().w_full().h(tk.r(1.0)).a11y_hidden());
-    }
     card = card.child(scroll);
     // Footer.
     let n = ui.filtered.len();
@@ -1766,7 +1761,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let footer = row()
         .w_full()
-        .px(tk.card_pad())
+        .px(inset)
         .py(tk.r(0.5))
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
