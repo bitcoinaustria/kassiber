@@ -1,24 +1,10 @@
-//! The summary report in the shared design, from the summary model
-//! (`build_summary_pdf_report_data`), the book's tax settings and, for
-//! Austria, the E 1kv Kennzahl totals of each tax year in the period.
+//! Wallet-scoped portfolio activity. Tax filing totals belong to the book-wide tax report.
 use super::*;
 use crate::report_design::{
     balance_chart, btc, col, count, day, fact, fiat, float, from_float, list, method_name,
     month_labels, msat, status_name, txt, Axis, Block, Cell, Chart, Document, Fact, Kind, Kpi,
     Lang, Legend, Section, Series, Table,
 };
-
-/// The E 1kv form wording of each Kennzahl the report fills, as Kassiber's
-/// Austrian PDF prints it for FinanzOnline.
-const KENNZAHLEN: [(&str, &str); 4] = [
-    ("172", "Ausländische laufende Einkünfte"),
-    (
-        "174",
-        "Ausländische Überschüsse aus realisierten Wertsteigerungen",
-    ),
-    ("176", "Ausländische Verluste"),
-    ("801", "Einkünfte aus Spekulationsgeschäften (§ 31)"),
-];
 
 /// The accounting model preserves the source and chain codes. Give known
 /// labels their display spelling without guessing an unknown provider.
@@ -118,9 +104,7 @@ pub(super) fn period_still_open(report: &Value) -> bool {
     end.zip(issued).is_some_and(|(end, issued)| end > issued)
 }
 
-/// The summary report document. `model` holds `summary` (Python's summary
-/// model), `profile` (tax settings) and `kennzahlen` (Austria only). The
-/// book's tax country picks the language.
+/// Portfolio and tax settings. The book’s tax country picks the language.
 pub fn summary(model: &Value) -> Document {
     let report = value(model, "summary");
     let profile = value(model, "profile");
@@ -639,72 +623,6 @@ pub fn summary(model: &Value) -> Document {
         blocks: largest,
     });
 
-    // 6. Country layer: Austria's E 1kv Kennzahlen per tax year.
-    if austria {
-        let mut rows = Vec::new();
-        if let Value::Dict(years) = value(model, "kennzahlen") {
-            for (year, totals) in years {
-                let year = match year {
-                    kassiber_pyjson::Key::Str(y) => y.as_str().unwrap_or_default().to_owned(),
-                    other => format!("{other:?}"),
-                };
-                for (code, wording) in KENNZAHLEN {
-                    let row = value(totals, code);
-                    let cents = match value(row, "amount_eur_cents") {
-                        Value::Int(n) => n.clone(),
-                        _ => 0.into(),
-                    };
-                    let amount = cents
-                        .to_string()
-                        .parse::<Decimal>()
-                        .ok()
-                        .and_then(|d| d.div(&Decimal::from(100), &DECIMAL).ok())
-                        .unwrap_or_else(Decimal::zero);
-                    rows.push(vec![
-                        Cell::Text(year.clone()),
-                        Cell::Text(code.into()),
-                        Cell::Text(wording.into()),
-                        Cell::Text(if code == "801" {
-                            "E 1".into()
-                        } else {
-                            "E 1kv".into()
-                        }),
-                        Cell::Fiat(amount),
-                        count(row, "row_count"),
-                    ]);
-                }
-            }
-        }
-        sections.push(Section {
-            id: "country_at",
-            title: t("at.kennzahlen.title").into(),
-            lead: t("at.kennzahlen.lead").into(),
-            page_break: false,
-            landscape: false,
-            blocks: vec![
-                Block::Table(Table {
-                    id: "e1kv_kennzahlen",
-                    title: String::new(),
-                    columns: vec![
-                        col("tax_year", t("col.tax_year"), Kind::Text, 0.6),
-                        col("kennzahl", t("col.kennzahl"), Kind::Text, 0.4),
-                        col("field", t("col.field"), Kind::Text, 3.2),
-                        col("form", t("col.form"), Kind::Text, 0.6),
-                        col("amount_eur", t("col.amount_eur"), Kind::Fiat, 1.0),
-                        col("rows", t("col.rows"), Kind::Count, 0.5),
-                    ],
-                    rows,
-                    total: None,
-                    note: String::new(),
-                }),
-                Block::Note {
-                    text: t("at.domestic_note").into(),
-                    accent: false,
-                },
-            ],
-        });
-    }
-
     // 7. Open issues. Red marks blockers only: stale journals and
     // quarantined transactions.
     let total_tx = int(integrity, "total_transactions");
@@ -897,9 +815,7 @@ pub fn summary(model: &Value) -> Document {
     }
 }
 
-/// The data the summary document is built from, read like Python's
-/// reports: the summary model, the profile's tax settings and, for
-/// Austria, the E 1kv Kennzahl totals of each tax year the period covers.
+/// Portfolio figures and the settings used to interpret them.
 pub fn summary_model(
     conn: &Connection,
     args: &Value,
@@ -929,38 +845,7 @@ pub fn summary_model(
     if super::per_wallet_scope(&scope) {
         replace(&mut settings, "cost_basis_pool_scope", s(scope));
     }
-    let mut kennzahlen = Vec::new();
-    if super::austrian_rules(&text(&profile, "tax_country")) {
-        let timeframe = value(&report, "timeframe");
-        // A tax-year summary is that year's; a range covers the years its
-        // bounds name.
-        let (first, last) = match value(timeframe, "tax_year") {
-            Value::Int(year) => {
-                let year = i64::try_from(year.clone()).unwrap_or(0);
-                (year, year)
-            }
-            _ => (
-                text(timeframe, "start")[..4].parse().unwrap_or(0),
-                text(timeframe, "end")[..4].parse().unwrap_or(0),
-            ),
-        };
-        // The crypto Kennzahlen begin with 2022; a range reaching back further lists the years
-        // that have them rather than refusing the whole summary.
-        for year in (first..=last).filter(|y| crate::austrian::e1kv_applies(*y)) {
-            let annual = crate::austrian::report(
-                conn,
-                &workspace,
-                &profile,
-                &dict([("year", Value::Int(year.into()))]),
-            )?;
-            kennzahlen.push((year.to_string(), value(&annual, "kennzahl_totals").clone()));
-        }
-    }
-    let mut out = dict([
-        ("summary", report),
-        ("profile", settings),
-        ("kennzahlen", dict(kennzahlen)),
-    ]);
+    let mut out = dict([("summary", report), ("profile", settings)]);
     if draft {
         replace(
             &mut out,
