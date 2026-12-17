@@ -160,11 +160,14 @@ pub(super) fn deliver(a: &mut App, destination: Destination, review: &Value) {
                 .is_some_and(|data| write_new(&path, &data).is_ok())
             {
                 f.exporting = false;
-                a.toast(
-                    ToastTone::Success,
-                    &t("connections:draft.saved"),
-                    None,
-                    None,
+                files::saved(
+                    a,
+                    &path,
+                    if format == Format::Pdf {
+                        files::Kind::ReceiptPdf
+                    } else {
+                        files::Kind::Payment
+                    },
                 );
             } else {
                 f.error = Some(t("connections:draft.writeError"));

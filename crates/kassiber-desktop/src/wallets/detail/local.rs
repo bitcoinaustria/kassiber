@@ -458,7 +458,26 @@ fn stale_line(tk: &Tk, title: &str) -> El {
         .wrap_anywhere()
 }
 
-pub(super) fn status(a: &App, tk: &Tk, fp: &str) -> Option<El> {
+/// A shortened book identifier, never the public key or an origin path.
+pub(super) fn key_label(a: &App, fp: &str) -> Option<String> {
+    let id = key(bound(a)?, fp)?;
+    Some(format!("{} · {}…{}", label("keyId"), &id[..8], &id[56..]))
+}
+
+fn checked_line(tk: &Tk, title: &str) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.4))
+        .child(crate::ui::ic(
+            &crate::icons::CIRCLE_CHECK,
+            tk.r(0.9),
+            tk.good.text,
+        ))
+        .child(ui::helper(tk, title).w(0.).grow(1.))
+}
+
+pub(super) fn status(a: &App, tk: &Tk, fp: &str, expanded: bool) -> Option<El> {
     let data = bound(a)?;
     let id = key(data, fp)?;
     let snap = snapshot(data)?;
@@ -467,9 +486,11 @@ pub(super) fn status(a: &App, tk: &Tk, fp: &str) -> Option<El> {
     let mut parts = log
         .metadata
         .get(&id)
+        .filter(|_| expanded)
         .map(Metadata::summary)
         .unwrap_or_default();
     let mut stale = false;
+    let mut checked = false;
     if let Some((i, e)) = log
         .events
         .iter()
@@ -478,6 +499,14 @@ pub(super) fn status(a: &App, tk: &Tk, fp: &str) -> Option<El> {
         .find(|(_, e)| matches!(&e.check,Check::Signer{key,..} if key==&id))
     {
         stale = !state.current(e, &snap);
+        checked = !stale;
+        if expanded && let Check::Signer { usb, .. } = e.check {
+            parts.push(format!(
+                "BIP137 · {} · v{}",
+                if usb { "USB".into() } else { label("external") },
+                e.version
+            ));
+        }
         if i < log.imported {
             parts.push(label("imported"));
         }
@@ -491,6 +520,8 @@ pub(super) fn status(a: &App, tk: &Tk, fp: &str) -> Option<El> {
     (!title.is_empty()).then(|| {
         if stale {
             stale_line(tk, &title)
+        } else if checked {
+            checked_line(tk, &title)
         } else {
             ui::helper(tk, &title)
         }
@@ -514,7 +545,7 @@ pub(super) fn address_status(a: &App, tk: &Tk, v: &Value) -> Option<El> {
     if event.policy != state.policy || event.version != log.version {
         return Some(stale_line(tk, &label("outdated")));
     }
-    Some(ui::helper(
+    Some(checked_line(
         tk,
         &format!(
             "{} · {}",
@@ -553,35 +584,40 @@ pub(super) fn section(a: &App, tk: &Tk) -> Option<El> {
         })
     });
     let title = format!("{} · {count}", label("title"));
-    let mut body = col().w_full().gap(tk.r(0.55)).child(
-        row()
-            .key("local-checks")
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
-            .py(tk.r(0.3))
-            .role("button")
-            .label(title.clone())
-            .expanded(s.expanded)
-            .focusable(true)
-            .hover(tk.accent)
-            .child(crate::ui::ic(
-                if s.expanded {
-                    &crate::icons::CHEVRON_DOWN
-                } else {
-                    &crate::icons::CHEVRON_RIGHT
-                },
-                tk.r(1.),
-                tk.muted_fg,
-            ))
-            .child(ui::label(tk, &title).grow(1.).w(0.).wrap())
-            .on_press(|a: &mut App| {
-                let s = &mut a.wallets.detail.local;
-                s.expanded = !s.expanded;
-                s.confirm = false;
-                s.page = 0;
-            }),
-    );
+    let mut body = col()
+        .w_full()
+        .border_sides([1., 0., 0., 0.], tk.border)
+        .pt(tk.r(0.5))
+        .gap(tk.r(0.55))
+        .child(
+            row()
+                .key("local-checks")
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .py(tk.r(0.3))
+                .role("button")
+                .label(title.clone())
+                .expanded(s.expanded)
+                .focusable(true)
+                .hover(tk.accent)
+                .child(crate::ui::ic(
+                    if s.expanded {
+                        &crate::icons::CHEVRON_DOWN
+                    } else {
+                        &crate::icons::CHEVRON_RIGHT
+                    },
+                    tk.r(1.),
+                    tk.muted_fg,
+                ))
+                .child(ui::label(tk, &title).grow(1.).w(0.).wrap())
+                .on_press(|a: &mut App| {
+                    let s = &mut a.wallets.detail.local;
+                    s.expanded = !s.expanded;
+                    s.confirm = false;
+                    s.page = 0;
+                }),
+        );
     if outdated {
         body = body.child(stale_line(tk, &label("hasOutdated")))
     }

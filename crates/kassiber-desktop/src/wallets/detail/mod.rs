@@ -20,11 +20,14 @@ mod descriptor;
 mod dialogs;
 #[cfg(feature = "pro")]
 mod draft;
+mod files;
 mod local;
 #[cfg(feature = "pro")]
 pub(crate) use draft::{accelerate_transaction, reveal_input, reveal_output};
 #[cfg(feature = "pro")]
-pub(super) use draft::{payment_active, payment_page, previous as payment_back};
+pub(super) use draft::{
+    payment_active, payment_page, previous as payment_back, receive_active, receive_page,
+};
 mod hero;
 mod history;
 mod info;
@@ -298,6 +301,11 @@ pub static CERT_HOST: crate::settings::certtrust::Host = crate::settings::certtr
 
 #[derive(Default)]
 pub struct State {
+    saved: Option<files::Receipt>,
+    // View state only. Never carry spend selections or unmasked address data
+    // into another view to restore its reading position.
+    offsets: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<&'static str, f32>>>,
+    address_index: Option<u32>,
     addresses: addresses::State,
     #[cfg(feature = "pro")]
     draft: Option<draft::Form>,
@@ -593,6 +601,9 @@ fn send_reads(app: &mut App, id: &str) {
         draft::close(app);
         app.wallets.detail.queue = Default::default();
     }
+    app.wallets.detail.saved = None;
+    app.wallets.detail.address_index = None;
+    app.wallets.detail.offsets = Default::default();
     app.wallets.detail.recent.clear();
     addresses::clear(app);
     app.wallets.detail.selected.clear();
@@ -823,11 +834,11 @@ pub fn shows_wallet(app: &App) -> bool {
     current(app).is_some()
 }
 
-/// Keep wallet navigation accessible only while editing an unsigned draft.
-pub(crate) fn composing(a: &App) -> bool {
+/// Receive and unsigned edits share the ordinary wallet navigation.
+pub(crate) fn navigable(a: &App) -> bool {
     #[cfg(feature = "pro")]
     {
-        draft::editing(a)
+        draft::editing(a) || draft::receive_active(a)
     }
     #[cfg(not(feature = "pro"))]
     {
@@ -869,6 +880,10 @@ pub(crate) fn refresh_proofs(a: &mut App, wallet: &Value) {
     }
 }
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    if !signers::visible(app) {
+        app.wallets.detail.saved = None;
+        app.wallets.detail.address_index = None;
+    }
     #[cfg(feature = "pro")]
     if app.wallets.detail.draft.is_some()
         && super::route_id(app).as_deref() != Some(&app.wallets.detail.wallet)
@@ -1097,6 +1112,39 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn position_key(a: &App) -> &'static str {
+    if signers::inline(a) {
+        "signers"
+    } else {
+        a.wallets.detail.tab.key()
+    }
+}
+
+pub(crate) fn track_position(a: &App, main: El) -> El {
+    if !signers::visible(a) || a.wallets.detail.wallet.is_empty() || signers::editing(a) {
+        return main;
+    }
+    let offsets = a.wallets.detail.offsets.clone();
+    let key = position_key(a);
+    main.on_scroll_offset(move |pos| {
+        offsets.borrow_mut().insert(key, pos.offset[1]);
+    })
+}
+
+fn restore_position(a: &App, tx: &mut Tx) {
+    if !navigable(a) {
+        let y = a
+            .wallets
+            .detail
+            .offsets
+            .borrow()
+            .get(position_key(a))
+            .copied()
+            .unwrap_or_default();
+        tx.scroll_to_instant("app-main", 0., y);
+    }
+}
+
 /// Headless: block until the page's reads answered.
 pub fn prime(app: &mut App, c: &Conn) {
     load(app, c);
@@ -1120,6 +1168,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     let workspace = overview::active(c);
     let home = workspace && app.wallets.detail.tab == Tab::Overview && !signers::inline(app);
     page = page.child(hero::header(app, cx, tk, layer, c, width));
+    if app.wallets.detail.tab == Tab::Addresses && !signers::inline(app) {
+        page = page.children(files::card(
+            app,
+            tk,
+            &[files::Kind::Addresses, files::Kind::SignedAddresses],
+        ));
+    }
     if !workspace {
         page = page.child(hero::hero(app, tk, c, width));
     }
@@ -1178,21 +1233,26 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     if c.is_backend() {
         page = page.child(txs::tabs(app, tk, c));
     }
-    page = if let Some(keys) = signers::mount(app, tk, layer, width) {
-        page.child(keys)
+    let view = position_key(app);
+    let section = col()
+        .key(format!("wd-section-{view}"))
+        .w_full()
+        .gap(tk.section_gap());
+    let section = if let Some(keys) = signers::mount(app, tk, layer, width) {
+        section.child(keys)
     } else {
         match app.wallets.detail.tab {
-            Tab::Overview if home => {
-                page.child(overview::activity(app, tk, c, width, notes.pending).key("wd-activity"))
-            }
+            Tab::Overview if home => section
+                .child(overview::activity(app, tk, c, width, notes.pending).key("wd-activity")),
             Tab::Overview | Tab::Transactions => {
-                page.child(txs::panel(app, tk, c, width).key("wd-transactions"))
+                section.child(txs::panel(app, tk, c, width).key("wd-transactions"))
             }
-            Tab::Coins => page.children(coins::panel(app, tk, width)),
-            Tab::Addresses => page.child(addresses::panel(app, tk, width).key("wd-addresses")),
-            Tab::Details => page.children(info::panel(app, tk, c, width)),
+            Tab::Coins => section.children(coins::panel(app, tk, width)),
+            Tab::Addresses => section.child(addresses::panel(app, tk, width).key("wd-addresses")),
+            Tab::Details => section.children(info::panel(app, tk, c, width)),
         }
     };
+    page = page.child(section);
     dialogs::mount(app, tk, layer, c);
     addresses::export::mount(app, tk, layer);
     #[cfg(feature = "pro")]
@@ -1957,7 +2017,6 @@ pub const SCENES: &[crate::app::Scene] = &[
         draft::close(a);
         super::tree::scene(a);
         super::tree::expand_demo(a);
-        a.shell.popup = Some(crate::shell::Popup::Wallets);
     }),
     #[cfg(feature = "pro")]
     ("wallets-pro-tree-send", |a| {

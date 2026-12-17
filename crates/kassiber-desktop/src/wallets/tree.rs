@@ -27,6 +27,7 @@ pub(super) struct State {
     preferred: BTreeMap<String, String>,
     search: TextEdit,
     extra: usize,
+    popup_search: bool,
 }
 
 pub(crate) fn area(a: &App) -> bool {
@@ -37,37 +38,20 @@ pub(crate) fn allowed(a: &App) -> bool {
     area(a) && !a.prefs.hide_sensitive() && a.onboarding.import_root_error.is_none()
 }
 
-pub(super) fn title(a: &App, tk: &Tk, name: String, font: rune::TextStyle) -> El {
-    let open = a.shell.popup == Some(crate::shell::Popup::Wallets);
-    if !allowed(a) {
-        return crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
-            .font(font)
-            .color(tk.fg)
-            .role("heading")
-            .level(1)
-            .shrink();
-    }
-    let hint = t(if open {
-        "connections:workspace.hideList"
-    } else {
-        "connections:workspace.showList"
-    });
-    crate::shell::context_title(tk, "wt-toggle", &name, font, open)
-        .label(format!("{name} · {hint}"))
-        .help(hint)
-        .on_press(|a: &mut App, tx: &mut rune::Tx| {
-            toggle(a);
-            if a.shell.popup == Some(crate::shell::Popup::Wallets) {
-                tx.focus("wt-query-field", false);
-                tx.scroll_to_instant("wt-scroll", 0., 0.);
-            }
-        })
+pub(super) fn title(tk: &Tk, name: String, font: rune::TextStyle) -> El {
+    crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+        .font(font)
+        .color(tk.fg)
+        .role("heading")
+        .level(1)
+        .shrink()
 }
 
 pub(crate) fn toggle(a: &mut App) {
     if allowed(a) {
         a.wallets.tree.search = TextEdit::default();
         a.wallets.tree.search.focused = true;
+        a.wallets.tree.popup_search = true;
         a.wallets.tree.extra = 0;
         a.shell.toggle(crate::shell::Popup::Wallets);
     }
@@ -76,39 +60,28 @@ pub(crate) fn toggle(a: &mut App) {
 pub(super) fn dismiss(a: &mut App) {
     if a.shell.popup == Some(crate::shell::Popup::Wallets) {
         a.shell.popup = None;
-        a.wallets.tree.search = TextEdit::default();
     }
-}
-
-pub(crate) fn mount(a: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
-    if allowed(a) && a.shell.popup == Some(crate::shell::Popup::Wallets) {
-        crate::shell::mount_popup_as(
-            tk,
-            layer,
-            "wt-list",
-            "wt-toggle",
-            rune_kit::Placement::BottomStart,
-            col().min_h(0.).child(view(a, cx, tk)),
-            true,
-        );
-    }
+    a.wallets.tree.search = TextEdit::default();
+    a.wallets.tree.extra = 0;
+    a.wallets.tree.popup_search = false;
 }
 
 pub(super) fn poll(a: &mut App) {
     if !allowed(a) {
         dismiss(a);
         a.wallets.tree = State::default();
-    } else if a.shell.popup != Some(crate::shell::Popup::Wallets)
-        && (a.wallets.tree.search.focused || !a.wallets.tree.search.text.is_empty())
+    } else if a.wallets.tree.popup_search
+        && (a.shell.popup != Some(crate::shell::Popup::Wallets)
+            || !crate::shell::folded_for(a, crate::shell::narrow_now(a)))
     {
-        a.wallets.tree.search = TextEdit::default();
+        // A resize can replace the popup trigger with the inline wallet list.
+        dismiss(a);
     }
 }
 
 pub(super) fn open(a: &mut App, id: &str, parent: Option<&str>) {
     dismiss(a);
     let state = &mut a.wallets.tree;
-    state.search = TextEdit::default();
     state.collapsed.clear();
     if let Some(key) = parent {
         state.preferred.insert(id.to_owned(), key.to_owned());
@@ -229,6 +202,7 @@ fn line(tk: &Tk, key: String, name: &str, active: bool) -> El {
             Color::TRANSPARENT
         })
         .hover(tk.row_hover)
+        .focus_highlight(tk.row_hover)
         .role("link")
         .label(name.to_owned())
         .focusable(true)
@@ -253,39 +227,44 @@ pub(super) fn link(
     glyph: &'static rune::Icon,
     name: String,
     active: bool,
+    compact: bool,
 ) -> El {
     let ink = if active {
         tk.chart_btc
     } else {
         tk.sidebar_muted_fg
     };
-    line(tk, key, &name, false)
+    let mut item = line(tk, key, &name, false)
         .h(tk.r(2.))
-        .child(ic(glyph, tk.r(0.88), ink))
-        .child(
+        .child(ic(glyph, tk.r(1.), ink));
+    if active {
+        item = item.fill(ink.alpha(0.11));
+    }
+    if compact {
+        item.justify_center()
+            .help(name)
+            .help_side(rune::Side::Right)
+    } else {
+        item.child(
             text(name)
                 .font(tk.tsm(if active { 600. } else { 450. }))
                 .color(ink)
                 .grow(1.)
                 .truncate(),
         )
-        .children(active.then(|| ic(&I::CHECK, tk.r(0.9), ink)))
+    }
 }
 
 type Jump = Box<dyn Fn(&mut App, &mut rune::Tx)>;
 
 /// Bind Enter in the search field to the same action as the first matching row.
 #[derive(Default)]
-pub(super) struct FirstMatch {
+struct FirstMatch {
     jump: Option<Jump>,
 }
 
 impl FirstMatch {
-    pub(super) fn bind(
-        &mut self,
-        row: El,
-        run: impl Fn(&mut App, &mut rune::Tx) + Clone + 'static,
-    ) -> El {
+    fn bind(&mut self, row: El, run: impl Fn(&mut App, &mut rune::Tx) + Clone + 'static) -> El {
         if self.jump.is_none() {
             self.jump = Some(Box::new(run.clone()));
         }
@@ -293,14 +272,11 @@ impl FirstMatch {
     }
 }
 
-fn node_menu(a: &App, tk: &Tk, q: &str, first: &mut FirstMatch) -> Vec<El> {
+fn node_menu(a: &App, tk: &Tk, compact: bool) -> Vec<El> {
     node::Tab::ALL
         .into_iter()
-        .filter_map(|tab| {
+        .map(|tab| {
             let name = t(&format!("connections:node.tabs.{}", tab.key()));
-            if !name.to_lowercase().contains(q) {
-                return None;
-            }
             use node::Tab::*;
             let icon = match tab {
                 Overview => &I::LAYOUT_DASHBOARD,
@@ -309,21 +285,20 @@ fn node_menu(a: &App, tk: &Tk, q: &str, first: &mut FirstMatch) -> Vec<El> {
                 Profitability => &I::CHART_LINE,
                 Accounting => &I::BOOK_OPEN,
             };
-            Some(first.bind(
-                link(
-                    tk,
-                    format!("node-tab-{}", tab.key()),
-                    icon,
-                    name,
-                    tab == a.wallets.node.tab,
-                ),
-                move |a: &mut App, tx: &mut rune::Tx| {
-                    dismiss(a);
-                    a.wallets.node.tab = tab;
-                    a.wallets.node.open_channel = None;
-                    tx.scroll_to_instant("app-main", 0., 0.);
-                },
-            ))
+            link(
+                tk,
+                format!("node-tab-{}", tab.key()),
+                icon,
+                name,
+                tab == a.wallets.node.tab,
+                compact,
+            )
+            .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                dismiss(a);
+                a.wallets.node.tab = tab;
+                a.wallets.node.open_channel = None;
+                tx.scroll_to_instant("app-main", 0., 0.);
+            })
         })
         .collect()
 }
@@ -367,12 +342,7 @@ fn leaf(
             },
         )
         .child(badge)
-        .child(label(tk, &c.label, active))
-        .children(detail::picker_balance(a, c).map(|amount| {
-            text(amount)
-                .font(tk.txs(500.).features("'tnum' 1"))
-                .color(tk.sidebar_muted_fg)
-        }));
+        .child(label(tk, &c.label, active));
     let watch = detail::watch_only(a, c);
     let help = if watch {
         format!(
@@ -383,6 +353,10 @@ fn leaf(
         )
     } else {
         format!("{} · {}", c.label, c.type_label())
+    };
+    let help = match detail::picker_balance(a, c) {
+        Some(amount) => format!("{help} · {amount}"),
+        None => help,
     };
     let block = col().w_full().child(
         item.label(help.clone())
@@ -473,7 +447,6 @@ fn heading(
                 .grow(1.)
                 .label(format!("{} · {}", g.name, t("connections:accounts.all")))
                 .on_press(move |a: &mut App| {
-                    a.wallets.tree.search = TextEdit::default();
                     dismiss(a);
                     a.wallets.tree.collapsed.remove(&id);
                     accounts::open(a, &id)
@@ -481,14 +454,133 @@ fn heading(
         )
 }
 
-fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
+fn views(a: &App, tk: &Tk, c: &Conn, compact: bool) -> Vec<El> {
+    if !c.is_node() {
+        detail::tree_menu(a, tk, c, compact)
+    } else if node::node_value(a, c).is_some() {
+        node_menu(a, tk, compact)
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) fn expanded(a: &App, cx: &Cx<App>) -> bool {
+    allowed(a) && !crate::shell::nav_folded(a, cx)
+}
+
+pub(crate) fn sidebar(a: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
+    if !allowed(a) {
+        return None;
+    }
+    let id = super::route_id(a);
+    if id.is_none() && accounts::route(a).is_none() {
+        return None;
+    }
+    let id = id.unwrap_or_default();
+    let rows = conn::cached_all(a);
+    let wallet = rows.iter().find(|c| c.id == id && !c.is_backend());
+    let (name, mark) = if let Some(c) = wallet {
+        (&c.label, logo(a, cx, tk, c))
+    } else {
+        (
+            &accounts::current(a)?.label,
+            ic(&I::WALLET, tk.r(1.1), tk.sidebar_fg),
+        )
+    };
+    let compact = !expanded(a, cx);
+    let open = a.shell.popup == Some(crate::shell::Popup::Wallets);
+    let can_switch = rows.iter().filter(|c| !c.is_backend()).nth(1).is_some()
+        || accounts::route(a).is_some()
+        || accounts::parent(a, &id).is_some();
+    let back = crate::shell::sidebar::nav_button(
+        tk,
+        "wt-back".into(),
+        &I::CHEVRON_LEFT,
+        &t("connections:workspace.all"),
+        false,
+        compact,
+        false,
+    )
+    .on_press(|a: &mut App, tx: &mut rune::Tx| {
+        dismiss(a);
+        a.navigate("/connections");
+        tx.scroll_to_instant("app-main", 0., 0.);
+    });
+    // The rail is stationary across views. Never fade account names across scopes.
+    let mut pane = col()
+        .key("wt-nav")
+        .instant_changes()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .px(tk.r(0.5))
+        .pt(tk.r(0.25))
+        .gap(tk.r(0.15))
+        .child(back.mb(tk.r(0.45)));
+    // At short window heights keep the last view and wallet search reachable.
+    pane = pane.scroll(ScrollSpec {
+        stick_bottom: false,
+    });
+    let header = row().key("wt-heading").w_full().h(tk.r(2.)).center_y();
+    let links = wallet.map(|c| views(a, tk, c, compact)).unwrap_or_default();
+    if compact {
+        let hint = format!("{name} · {}", t("connections:workspace.switchWallet"));
+        let mut switch = header.justify_center().child(mark);
+        if can_switch {
+            switch = switch
+                .key("wt-toggle")
+                .radius(tk.r(0.4))
+                .hover(tk.row_hover)
+                .role("button")
+                .focusable(true)
+                .expanded(open)
+                .label(hint.clone())
+                .help(hint)
+                .help_side(rune::Side::Right)
+                .on_press(|a: &mut App, tx: &mut rune::Tx| {
+                    toggle(a);
+                    tx.focus("wt-query-field", false);
+                    tx.scroll_to_instant("wt-scroll", 0., 0.);
+                });
+        }
+        pane = pane.child(switch).children(links);
+        if open {
+            crate::shell::mount_popup_as(
+                tk,
+                layer,
+                "wt-list",
+                "wt-toggle",
+                rune_kit::Placement::RightStart,
+                col().min_h(0.).child(wallet_list(a, cx, tk, true)),
+                true,
+            );
+        }
+    } else {
+        pane = pane
+            .child(
+                header
+                    .pl(tk.r(0.45))
+                    .gap(tk.r(0.5))
+                    .child(mark)
+                    .child(label(tk, name, true).help(name.clone())),
+            )
+            .children(links);
+        if can_switch {
+            pane = pane
+                .child(crate::shell::menu_sep(tk))
+                .child(wallet_list(a, cx, tk, false));
+        }
+    }
+    Some(pane)
+}
+
+fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
     let state = &a.wallets.tree;
-    let search = t("connections:workspace.search");
+    let search = t("connections:workspace.searchWallets");
     let title = t("connections:workspace.tree");
     let mut first = FirstMatch::default();
     let account = accounts::route(a);
     let id = super::route_id(a).unwrap_or_default();
-    let all = t("connections:workspace.all");
     let rows = conn::cached_all(a);
     let list = &a.wallets.list;
     let data = list.groups().filter(|_| {
@@ -506,14 +598,6 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
     );
     let current = parent(&branches, &id, state);
     let q = state.search.text.trim().to_lowercase();
-    let current_wallet = rows.iter().find(|c| c.id == id && !c.is_backend());
-    let views = match current_wallet {
-        Some(c) if c.is_node() && node::node_value(a, c).is_some() => {
-            node_menu(a, tk, &q, &mut first)
-        }
-        Some(c) if !c.is_node() => detail::tree_menu(a, tk, c, &q, &mut first),
-        _ => vec![],
-    };
     let section = |name: String| {
         text(name)
             .font(tk.txs(600.))
@@ -522,7 +606,6 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
             .py(tk.r(0.35))
             .truncate_middle()
     };
-    let has_views = !views.is_empty();
     let mut body = col()
         .key("wt-scroll")
         .w_full()
@@ -533,9 +616,6 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
         })
         .pt(tk.r(0.4))
         .gap(tk.r(0.12));
-    if has_views {
-        body = body.children(views);
-    }
     let mut wallets = col().w_full().gap(tk.r(0.12));
     let limit = PAGE + state.extra;
     let mut count = 0;
@@ -608,12 +688,8 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
             ));
         }
     }
-    let show_all = all.to_lowercase().contains(&q);
     if count > 0 {
-        if has_views {
-            body = body.child(crate::shell::menu_sep(tk));
-        }
-        body = body.child(section(title.clone())).child(wallets);
+        body = body.child(wallets);
     }
     if count > limit {
         body = body.child(
@@ -623,10 +699,11 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 &I::CHEVRON_DOWN,
                 t("connections:workspace.more"),
                 false,
+                false,
             )
             .on_press(|a: &mut App| a.wallets.tree.extra += PAGE),
         );
-    } else if count == 0 && !has_views && !show_all && !q.is_empty() {
+    } else if count == 0 && !q.is_empty() {
         body = body.child(
             text(t("connections:workspace.noMatches"))
                 .font(tk.tsm(450.))
@@ -635,18 +712,6 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .padding(tk.r(0.45)),
         );
     }
-    let all_link = show_all.then(|| {
-        first.bind(
-            line(tk, "wt-all".into(), &all, false)
-                .child(ic(&I::WALLET_CARDS, tk.r(1.06), tk.sidebar_fg))
-                .child(label(tk, &all, false)),
-            |a, tx| {
-                dismiss(a);
-                a.navigate("/connections");
-                tx.scroll_to_instant("app-main", 0., 0.);
-            },
-        )
-    });
     let input = rune_kit::TextInput::new(&state.search)
         .placeholder(search.clone())
         .label(search)
@@ -674,6 +739,18 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
         .key("wt-query-field")
         .min_w(0.)
         .grow(1.);
+    if !popup {
+        let mut list = col()
+            .w_full()
+            .h(0.)
+            .grow(1.)
+            .min_h(tk.r(6.))
+            .child(section(t("connections:workspace.otherWallets")));
+        if rows.iter().filter(|c| !c.is_backend()).count() > 3 || !q.is_empty() {
+            list = list.child(row().w_full().center_y().child(input));
+        }
+        return list.child(body.grow(1.));
+    }
     let header = row().w_full().center_y().child(input).child(
         icon_button(
             tk,
@@ -687,7 +764,7 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
         .on_press(dismiss),
     );
     let pane = col()
-        .key("wt-nav")
+        .key("wt-picker")
         .role("navigation")
         .label(title)
         .w(tk.r(20.))
@@ -698,8 +775,6 @@ fn view(a: &App, cx: &Cx<App>, tk: &Tk) -> El {
         .child(header)
         .child(rune::el().w_full().h(1.).fill(tk.border));
     pane.child(body)
-        .children(show_all.then(|| crate::shell::menu_sep(tk)))
-        .children(all_link)
 }
 
 #[cfg(feature = "pro")]
@@ -781,7 +856,7 @@ mod tests {
     }
 
     fn shell(a: &App, cx: &mut Cx<App>) -> El {
-        let mut root = row()
+        let root = row()
             .key("sh-root")
             .w_full()
             .h_full()
@@ -792,9 +867,6 @@ mod tests {
                 false,
                 &mut Vec::new(),
             ));
-        if allowed(a) {
-            root = root.child(view(a, cx, &a.tk()));
-        }
         rune_kit::root(root, Vec::new())
     }
     fn runtime() -> rune::Runtime<App> {
@@ -844,43 +916,67 @@ mod tests {
     }
 
     #[test]
-    fn wallet_navigation_floats_over_the_same_page_at_every_width() {
+    fn wallet_views_replace_main_links_and_back_keeps_the_same_sidebar_width() {
         for size in [(1440., 900.), (960., 780.)] {
             let mut rt = navigation(size);
-            assert!(
-                rt.find("wt-nav").is_none()
-                    && rt.find("wd-view").is_none()
-                    && rt.find("wt-toggle").is_some()
-            );
-            let before = rect(&rt, "app-main");
+            assert!(rt.find("wd-view").is_none() && rt.find("sh-nav/transactions").is_none());
+            assert!(rt.find("wt-fold").is_none());
             let book = rect(&rt, "sh-book-crumb");
-            assert!((book[0] + book[2] / 2. - size.0 / 2.).abs() < 1.);
-            press(&mut rt, "wt-toggle");
-            assert_eq!(rect(&rt, "app-main"), before);
-            assert!(rect(&rt, "wt-nav")[3] > 100.);
+            assert!(
+                book[0] + book[2] <= rect(&rt, "sh-sidebar")[2] + 1. && book[1] > size.1 * 0.75
+            );
+            let initial = rect(&rt, "sh-sidebar")[2];
+            let compact = initial < 60.;
+            assert_eq!(compact, size.0 < 1100.);
+            assert_eq!(rt.find("wt-toggle").is_some(), compact);
             press(&mut rt, "wd-tab-transactions");
-            assert!(rt.find("wt-nav").is_none());
             assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
-            press(&mut rt, "wt-toggle");
             press(&mut rt, "wd-tab-details");
             assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
             press(&mut rt, "sh-toggle-nav");
-            assert_eq!(rect(&rt, "sh-book-crumb"), book);
-            assert!(rt.find("sh-nav/transactions").is_some() && rt.find("wt-nav").is_none());
-            assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
-            press(&mut rt, "wt-toggle");
-            press(&mut rt, "wt-all");
-            assert!(rt.find("wt-nav").is_none());
+            assert_eq!(rect(&rt, "sh-sidebar")[2] > 200., compact);
+            assert_eq!(rt.find("wt-query-field").is_some(), compact);
+            press(&mut rt, "sh-toggle-nav");
+            assert_eq!(rect(&rt, "sh-sidebar")[2], initial);
+            let left = rect(&rt, "app-main")[0];
+            press(&mut rt, "wt-back");
+            assert_eq!(rect(&rt, "app-main")[0], left);
             assert_eq!(rt.state.route.path(), "/connections");
-            assert!(rt.find("wt-toggle").is_none());
-            assert!(rt.find("wallets-search").is_some());
+            assert!(rt.find("wt-nav").is_none() && rt.find("wallets-search").is_some());
             press(&mut rt, "sh-nav/transactions");
-            assert!(rt.find("wt-toggle").is_none());
+            assert!(rt.find("wt-nav").is_none());
         }
     }
 
     #[test]
-    fn title_search_accepts_views_and_wallets_and_preserves_privacy() {
+    fn book_switcher_stays_in_the_sidebar_and_includes_other_sets() {
+        let mut rt = navigation((1440., 900.));
+        rt.update(|a, _| {
+            let projects = Reply {
+                kind: "ui.projects.list".into(),
+                data: json!({"projects":[
+                    {"id":"one","name":"First","selected":true},
+                    {"id":"two","name":"Second","selected":false}
+                ]}),
+                error: None,
+                error_detail: Default::default(),
+                elapsed: Default::default(),
+            };
+            a.reads.insert(projects.kind.clone(), projects);
+        });
+        for _ in 0..2 {
+            press(&mut rt, "sh-book-crumb");
+            assert!(rt.find("sh-books-manage").is_some() && rt.find("sh-project-two").is_some());
+            let [x, y, w, h] = rect(&rt, "sh-books-surface");
+            assert!(x >= 0. && y >= 0. && x + w <= 1440. && y + h <= 900.);
+            press(&mut rt, "sh-book-crumb");
+            assert!(rt.find("sh-books-surface").is_none());
+            press(&mut rt, "sh-toggle-nav");
+        }
+    }
+
+    #[test]
+    fn search_filters_wallets_without_hiding_views_and_preserves_privacy() {
         let mut rt = navigation((1120., 800.));
         let type_key = |rt: &mut rune::Runtime<App>, key| {
             rt.key(rune::KeyEvent {
@@ -891,17 +987,9 @@ mod tests {
             rt.settle_all();
             rt.frame(1. / 60.);
         };
-        press(&mut rt, "wt-toggle");
-        type_key(
-            &mut rt,
-            rune::Key::Text(t("connections:detail.tabs.details")),
-        );
-        assert!(rt.find("wd-tab-details").is_some() && rt.find("wd-tab-overview").is_none());
-        type_key(&mut rt, rune::Key::Enter);
-        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
-        press(&mut rt, "wt-toggle");
+        press(&mut rt, "wt-query-field");
         type_key(&mut rt, rune::Key::Text("spenden".into()));
-        assert!(rt.find("wt-single-0").is_some() && rt.find("wd-tab-details").is_none());
+        assert!(rt.find("wt-single-0").is_some() && rt.find("wd-tab-details").is_some());
         type_key(&mut rt, rune::Key::Enter);
         assert_eq!(rt.state.route.path(), "/connections/single");
         rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
@@ -914,8 +1002,7 @@ mod tests {
     #[test]
     fn list_search_keeps_network_and_keyboard_navigation_without_a_second_picker() {
         let mut rt = navigation((1120., 800.));
-        press(&mut rt, "wt-toggle");
-        press(&mut rt, "wt-all");
+        press(&mut rt, "wt-back");
         press(&mut rt, "wallets-search");
         for key in [rune::Key::Text("treas signet".into()), rune::Key::Enter] {
             assert_eq!(rt.state.route.path(), "/connections");
@@ -935,6 +1022,18 @@ mod tests {
     }
 
     #[test]
+    fn expanding_the_sidebar_dismisses_the_compact_wallet_picker() {
+        let mut a = book();
+        a.prefs.nav_collapsed = true;
+        toggle(&mut a);
+        poll(&mut a);
+        assert_eq!(a.shell.popup, Some(crate::shell::Popup::Wallets));
+        crate::shell::toggle_nav(&mut a, false);
+        poll(&mut a);
+        assert!(a.shell.popup.is_none() && !a.wallets.tree.popup_search);
+    }
+
+    #[test]
     fn docked_chat_and_wallet_keep_their_space_while_switching() {
         let mut rt = navigation((1120., 780.));
         rt.update(|a, _| {
@@ -951,23 +1050,21 @@ mod tests {
         assert!(rt.find("wd-switch").is_none());
         assert!(rt.find("wd-view").is_none());
         let book = rect(&rt, "sh-book-crumb");
-        for choice in ["wd-tab-transactions", "wt-close"] {
-            press(&mut rt, "wt-toggle");
-            assert_eq!(rect(&rt, "app-main"), page);
-            assert_eq!(rect(&rt, "asst-panel"), chat);
-            let [x, y, w, h] = rect(&rt, "wt-nav");
-            assert!(
-                x + w <= chat[0] + 1. && y + h <= 780.,
-                "wallet menu at {x} {y} {w} {h} beside {chat:?}"
-            );
-            press(&mut rt, choice);
-            assert!(rt.find("wt-nav").is_none());
-            assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
-            assert_eq!(rect(&rt, "sh-book-crumb"), book);
-        }
+        assert!(rect(&rt, "wt-nav")[2] < 60.);
+        assert!(rt.find("wt-fold").is_none() && rt.find("wt-back").is_some());
+        press(&mut rt, "wd-tab-transactions");
+        assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Transactions);
+        press(&mut rt, "wt-toggle");
+        assert_eq!(rect(&rt, "app-main"), page);
+        assert_eq!(rect(&rt, "asst-panel"), chat);
+        let [x, y, w, h] = rect(&rt, "wt-picker");
+        assert!(x + w <= chat[0] + 1. && y + h <= 780.);
+        press(&mut rt, "wt-close");
+        assert!(rt.find("wt-picker").is_none());
+        assert_eq!(rect(&rt, "sh-book-crumb"), book);
         press(&mut rt, "wt-toggle");
         press(&mut rt, "wt-single-0");
-        assert!(rt.find("wt-nav").is_none());
+        assert!(rt.find("wt-picker").is_none());
         assert_eq!(rt.state.route.path(), "/connections/single");
         assert!(crate::assistant::assistant_in_view(&rt.state));
     }
@@ -1153,7 +1250,7 @@ mod tests {
     #[test]
     fn shared_leaf_has_one_local_menu_and_the_clicked_parent() {
         let mut rt = runtime();
-        assert!(rt.find("sh-nav/transactions").is_some());
+        assert!(rt.find("sh-nav/transactions").is_none());
         assert!(rt.find("wt-group-2").is_none());
         assert!(rt.find("wt-single-0").is_some() && rt.find("wt-single-1").is_none());
         assert!(rt.find("wd-tab-addresses").is_none() && rt.find("wd-tab-send").is_none());
@@ -1178,7 +1275,7 @@ mod tests {
         assert!(rt.find("wd-tab-overview").is_none());
         press(&mut rt, "node-tab-channels");
         assert_eq!(rt.state.wallets.node.tab, node::Tab::Channels);
-        press(&mut rt, "wt-all");
+        press(&mut rt, "wt-back");
         assert_eq!(rt.state.route.path(), "/connections");
         assert!(rt.find("wt-active").is_none());
     }
@@ -1238,6 +1335,8 @@ mod tests {
         let has = |key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
         assert!(has("wt-more") && !has("wt-single-999"));
         assert!(!has("wt-single-900") && has("wd-tab-overview"));
+        let [_, y, _, h] = rect(&rt, "wt-scroll");
+        assert!(h > 0. && y + h <= rect(&rt, "sh-book-crumb")[1]);
         rt.update(|a, _| a.wallets.tree.search = TextEdit::new("account 900"));
         rt.frame(1. / 60.);
         assert!(rt.find("wt-single-900").is_some() && rt.find("wt-more").is_none());

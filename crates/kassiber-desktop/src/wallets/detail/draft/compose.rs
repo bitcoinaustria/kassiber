@@ -683,7 +683,12 @@ fn options(a: &App, tk: &Tk, f: &Form, mut fields: El) -> El {
 fn preview(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form, actions: Option<Vec<El>>) -> El {
     let quote = quote::current(f, &a.wallets.detail.wallet);
     let view = quote.and_then(|q| q.view.as_ref());
-    let mut totals = ui::card(tk).padding(tk.r(1.2)).gap(tk.r(0.85));
+    let mut totals = col()
+        .w_full()
+        .padding(tk.card_pad())
+        .gap(tk.r(0.85))
+        .radius(tk.r(0.7))
+        .fill(tk.muted.alpha(0.4));
     // Keep the scope of a preselection explicit, including a partial inventory.
     // A previous automatic suggestion stops being relevant as soon as the quote changes.
     if view.is_none() && actions.is_some() {

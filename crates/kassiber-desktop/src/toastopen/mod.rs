@@ -98,8 +98,12 @@ const OPENABLE: &[&str] = &[
 impl Saved {
     /// The just-written `path`, or `None` when it is unknown, relative or gone.
     pub fn new(path: &str, managed: bool) -> Option<Saved> {
-        let p = Path::new(path.trim());
-        if path.trim().is_empty() || !p.is_absolute() {
+        Self::from_path(Path::new(path.trim()), managed)
+    }
+
+    /// Keep a native picker's exact path, including any trailing spaces.
+    pub fn from_path(p: &Path, managed: bool) -> Option<Saved> {
+        if !p.is_absolute() {
             return None;
         }
         let path = std::fs::canonicalize(p).ok()?;

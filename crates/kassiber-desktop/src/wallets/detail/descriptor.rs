@@ -70,6 +70,7 @@ pub(super) fn open(a: &mut App, mode: Mode) {
     );
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
+    d.saved = None;
     d.output = Some(Box::new(Output {
         wallet: c.id,
         tab: d.tab,
@@ -225,16 +226,7 @@ fn save(a: &mut App, tx: &mut Tx) {
                 Ok(Some(path)) => {
                     if super::write_new(&path, value.as_bytes()).is_ok() {
                         local::export(a, local::Format::Descriptor, local::Channel::File);
-                        let path = path.to_string_lossy();
-                        crate::toastopen::saved_toast(
-                            a,
-                            ToastTone::Success,
-                            &t("connections:draft.saved"),
-                            Some(path.to_string()),
-                            Some("wallet-descriptor"),
-                            &path,
-                            false,
-                        );
+                        super::files::saved(a, &path, super::files::Kind::Descriptor);
                         return;
                     }
                 }
@@ -318,6 +310,9 @@ pub(super) fn dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         &title,
         &t("connections:detail.reveal.privacy"),
     ));
+    if o.qr.is_none() {
+        body = body.children(super::files::card(a, tk, &[super::files::Kind::Descriptor]));
+    }
     if let Some(value) = &o.value {
         body = body.child(if let Some(qr) = &o.qr {
             qr.display(tk)

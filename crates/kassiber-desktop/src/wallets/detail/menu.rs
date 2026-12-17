@@ -92,10 +92,7 @@ impl Availability {
             && descriptor::bitcoin(a, &c)
             && super::wallet_detail(a, &c).is_some_and(|w| w["descriptor"] == true);
         #[cfg(feature = "pro")]
-        if overview::eligible(a, &c)
-            && !super::sync_running(a)
-            && let Some(inv) = d.utxos.ready().filter(|v| super::draft::available(v))
-        {
+        if let Some(inv) = overview::payment_inventory(a, &c) {
             state.receive = true;
             state.send = !d.selected.is_empty() || d.queue.can_send(inv);
         }
@@ -153,11 +150,11 @@ pub(crate) fn run(a: &mut App, tx: &mut Tx, action: Action) {
             } else {
                 overview::select(a, tab);
             }
-            tx.scroll_to_instant("app-main", 0., 0.);
+            super::restore_position(a, tx);
         }
         Signers => {
             signers::manage(a);
-            tx.scroll_to_instant("app-main", 0., 0.);
+            super::restore_position(a, tx);
         }
     }
 }

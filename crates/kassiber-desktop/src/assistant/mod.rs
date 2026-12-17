@@ -552,7 +552,9 @@ pub fn hide_panel(app: &mut App) {
 /// except on the full assistant page while the panel has nothing but the assistant to offer
 /// (the web hides the toggle there; it returns once a transaction or a surface is a tab).
 pub fn toggle_available(app: &App) -> bool {
-    hosts_panel(app) && (!on_assistant_page(app) || !tabs(app).is_empty())
+    hosts_panel(app)
+        && !crate::wallets::focused(app)
+        && (!on_assistant_page(app) || !tabs(app).is_empty())
 }
 
 /// ⌘I / Ctrl+I and the title-bar side-panel button (owner's request, replacing the web's
@@ -560,7 +562,7 @@ pub fn toggle_available(app: &App) -> bool {
 /// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
 /// assistant page the panel holds only other tabs, so there it shows them or does nothing.
 pub fn toggle_side_panel(app: &mut App) {
-    if !hosts_panel(app) {
+    if !toggle_available(app) {
         return;
     }
     // While a page holds the column the panel is out of view, so the toggle shows it (the

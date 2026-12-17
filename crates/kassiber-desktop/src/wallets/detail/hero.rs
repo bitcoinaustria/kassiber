@@ -16,6 +16,29 @@ use crate::ui::popup::TriggerExt;
 use crate::ui::sensitive;
 use crate::wallets::conn::Conn;
 
+pub(super) fn script(app: &App, c: &Conn) -> Option<String> {
+    if super::signers::available(app, c)
+        && let super::signers::Policy::Ready { total, .. } = app.wallets.detail.policy
+    {
+        Some(
+            app.wallets
+                .detail
+                .watch_script
+                .as_deref()
+                .unwrap_or(if app.wallets.detail.taproot {
+                    "P2TR"
+                } else if total == 1 {
+                    "P2WPKH"
+                } else {
+                    "P2WSH"
+                })
+                .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
 pub fn header(
     app: &App,
     cx: &mut Cx<App>,
@@ -31,22 +54,7 @@ pub fn header(
             .and_then(|w| s(w, "network"))
             .or(c.network.as_deref()),
     );
-    let kind = if super::signers::available(app, c)
-        && let super::signers::Policy::Ready { total, .. } = app.wallets.detail.policy
-    {
-        if let Some(script) = app.wallets.detail.watch_script.as_deref() {
-            script
-        } else if app.wallets.detail.taproot {
-            "P2TR"
-        } else if total == 1 {
-            "P2WPKH"
-        } else {
-            "P2WSH"
-        }
-        .to_owned()
-    } else {
-        super::overview::kind(&c.kind)
-    };
+    let kind = script(app, c).unwrap_or_else(|| super::overview::kind(&c.kind));
     let sub = [
         Some(kind.as_str()),
         Some(network.as_str()).filter(|x| !x.is_empty()),
@@ -149,6 +157,7 @@ pub fn header(
     )
     .role("link")
     .on_press(|a: &mut App| a.navigate("/connections"));
+    let in_sidebar = !c.is_backend() && crate::wallets::tree::expanded(app, cx);
     let left = row()
         .key("wd-identity")
         .min_w(0.0)
@@ -156,9 +165,9 @@ pub fn header(
         .gap(tk.r(0.75))
         .center_y()
         .children((c.is_backend() || !crate::wallets::tree::allowed(app)).then_some(back))
-        .child(crate::wallets::common::asset_badge(
-            app, cx, tk, c, None, true,
-        ))
+        .children(
+            (!in_sidebar).then(|| crate::wallets::common::asset_badge(app, cx, tk, c, None, true)),
+        )
         .child(
             col()
                 .items_start()
@@ -177,9 +186,9 @@ pub fn header(
                             .level(1)
                             .shrink()
                     } else {
-                        let name = super::overview::title(app, c, title);
+                        let name = super::overview::title(app, c, title, in_sidebar);
                         if crate::wallets::tree::allowed(app) {
-                            crate::wallets::tree::title(app, tk, name, font)
+                            crate::wallets::tree::title(tk, name, font)
                         } else {
                             super::overview::view_picker(app, tk, c, layer, &name, font)
                         }

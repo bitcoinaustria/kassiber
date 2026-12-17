@@ -2,8 +2,7 @@
 //! card, `NodeOperatorHero`, the five tabs (Overview, Channels, Activity, Profitability,
 //! Accounting) with their cards, and `ChannelDetailSheet`.
 //!
-//! Breakpoints follow the web's viewport media queries (`sm` 640, `md` 768, `xl` 1280, `2xl`
-//! 1536 px of window width).
+//! Measure the node pane after the navigation and any docked panel take their space.
 
 use rune::{Color, Cx, El, Icon, Shadow, TextStyle, Tx, col, el, row, text};
 
@@ -16,18 +15,6 @@ use crate::theme::{MASK, Tk};
 use crate::ui::button::{Size, Variant, button, button_busy};
 use crate::ui::{ic, surface};
 use crate::wallets::conn::{Conn, kind_label};
-
-/// Window width (viewport) for the web's media queries.
-fn vw(app: &App, cx: &Cx<App>) -> f32 {
-    cx.layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        })
-}
 
 fn hidden(app: &App) -> bool {
     app.prefs.hide_sensitive()
@@ -329,7 +316,11 @@ pub fn page(
     let st = &app.wallets.node;
     let snapshot_loading = node.is_none() && st.fetching;
     let busy = st.fetching || snapshot_loading;
-    let w = vw(app, cx);
+    let w = cx
+        .layout_size("wallets-node")
+        .map(|[width, _]| width)
+        .filter(|width| *width > 0.)
+        .unwrap_or(960.);
     let sm = w >= 640.0;
     let shell = col()
         .key("wallets-node")
@@ -522,16 +513,18 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
         .gap(tk.r(0.75))
         .center_y()
         .children((!crate::wallets::tree::allowed(app)).then_some(back));
-    if sm {
+    let in_sidebar = node.is_some() && crate::wallets::tree::expanded(app, cx);
+    if sm && !in_sidebar {
         left = left.child(node_badge(app, cx, tk, c));
     }
     left.child(
         col()
             .min_w(0.0)
             .child(crate::wallets::tree::title(
-                app,
                 tk,
-                if node.is_some()
+                if in_sidebar {
+                    tab_label(app.wallets.node.tab)
+                } else if node.is_some()
                     && app.wallets.node.tab != Tab::Overview
                     && crate::wallets::tree::allowed(app)
                 {

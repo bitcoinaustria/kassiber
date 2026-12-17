@@ -747,9 +747,7 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
                 .truncate(),
         );
     #[cfg(feature = "pro")]
-    let head = if let Some(inv) = inv.filter(|inv| can_select(app, inv))
-        && !d.selected.is_empty()
-    {
+    let head = if inv.is_some_and(|inv| can_select(app, inv)) && !d.selected.is_empty() {
         use crate::ui::button::Variant;
         ui::strip(tk)
             .flex_wrap()
@@ -782,7 +780,7 @@ fn inventory(app: &App, tk: &Tk, width: f32) -> El {
                 )
                 .on_press(|a: &mut App| a.wallets.detail.selected.clear()),
             )
-            .child(super::draft::send(tk, inv, "wd-send-selected", true))
+            .child(super::draft::send_selected(tk))
     } else {
         head
     };

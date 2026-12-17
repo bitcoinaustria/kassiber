@@ -38,6 +38,7 @@ pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> 
         return None;
     }
     let (_, ink, _) = status_style(tk, status);
+    let ink = if status == "synced" { tk.muted_fg } else { ink };
     let label = t(&format!("chrome:connectionStatus.{status}"));
     Some(crate::ui::tag(tk, ink, None, label))
 }

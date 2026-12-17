@@ -75,6 +75,17 @@ pub(in crate::wallets) fn payment_page(
     let mut actions = vec![];
     let pending = f.pending.is_some() || f.usb.is_some() || d.queue.pending.is_some();
     let mut content = col().w_full().gap(tk.r(0.9));
+    if f.peer.is_none() && f.qr.is_none() && f.scan.is_none() && !f.exporting {
+        content = content.children(files::card(
+            a,
+            tk,
+            &[
+                files::Kind::Payment,
+                files::Kind::ReceiptPdf,
+                files::Kind::Recipients,
+            ],
+        ));
+    }
     if let Some(error) = &f.error {
         content = content.child(crate::ui::error_line(tk, error));
     }
@@ -227,16 +238,15 @@ pub(in crate::wallets) fn payment_page(
             } else {
                 t(TITLES[step])
             },
-            wallet: Some(if super::editing(a) {
-                crate::wallets::tree::title(a, tk, wallet.label.clone(), tk.tsm(600.))
-            } else {
+            wallet: Some(
                 text(wallet.label.clone())
                     .font(tk.tsm(600.))
                     .color(tk.fg)
                     .wrap_anywhere()
-                    .w_full()
-            }),
+                    .w_full(),
+            ),
             network,
+            script: super::super::hero::script(a, &wallet),
             steps: &STEPS,
             step,
             content,
@@ -943,6 +953,14 @@ pub(super) mod tests {
         rune_kit::root(col().w_full().h_full().key("sh-root").child(page), layer)
     }
 
+    pub(in crate::wallets::detail::draft) fn shell_view(a: &App, cx: &mut rune::Cx<App>) -> El {
+        let tk = a.tk();
+        let mut layer = vec![];
+        let page = crate::wallets::view(a, cx, &tk, &mut layer);
+        let root = crate::shell::view(a, cx, &tk, page, &mut layer);
+        rune_kit::root(root, layer)
+    }
+
     #[test]
     fn two_of_two_keeps_the_receipt_and_offers_both_signing_routes_before_quorum() {
         for size in [(800., 740.), (945., 810.), (1130., 840.), (1440., 962.)] {
@@ -1050,10 +1068,16 @@ pub(super) mod tests {
     #[test]
     fn scrolling_a_batch_keeps_the_fee_confirmation_next_to_the_total() {
         let size = (1340., 720.);
-        let mut rt = rune::App::new(rune::AppSpec::new("wallet-batch", size, payment, view))
-            .headless_runtime(size, rune::Env::new(true, 1.));
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "wallet-batch",
+            size,
+            payment,
+            shell_view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
         rt.update(|a, _| {
             a.shell.window_w = size.0;
+            a.prefs.nav_collapsed = true;
             scene(a, 1);
             scene_fees(a, "batch");
             a.wallets.detail.draft.as_mut().unwrap().fee_open = true;
@@ -1095,9 +1119,16 @@ pub(super) mod tests {
 
     #[test]
     fn amount_frame_stays_put_across_units_and_automatic_modes_hide_coin_rows() {
-        for size in [(800., 740.), (1440., 1000.)] {
-            let mut rt = rune::App::new(rune::AppSpec::new("wallet-unit", size, payment, view))
-                .headless_runtime(size, rune::Env::new(true, 1.));
+        // One sidebar leaves room for the side summary at 1440 pt.
+        for (size, side_summary) in [
+            ((800., 740.), false),
+            ((1200., 900.), false),
+            ((1440., 1000.), true),
+            ((1600., 1000.), true),
+        ] {
+            let mut rt =
+                rune::App::new(rune::AppSpec::new("wallet-unit", size, payment, shell_view))
+                    .headless_runtime(size, rune::Env::new(true, 1.));
             let mut frames = Vec::new();
             for step in [0, 1, 2] {
                 rt.update(|a, _| {
@@ -1139,7 +1170,7 @@ pub(super) mod tests {
                 for key in ["wd-unit-0", "wd-draft-review", "wd-scan-address-0"] {
                     assert!(rect(key).is_some(), "{key}");
                 }
-                assert_eq!(rect("wd-draft-cancel").is_some(), size.0 == 800.);
+                assert_eq!(rect("wd-draft-cancel").is_some(), !side_summary);
                 for key in [
                     "wd-options",
                     "wd-add-payee",
@@ -1250,8 +1281,13 @@ pub(super) mod tests {
     #[test]
     fn disclosures_and_fiat_clicks_do_not_submit_the_payment() {
         let size = (1340., 1020.);
-        let mut rt = rune::App::new(rune::AppSpec::new("wallet-options", size, payment, view))
-            .headless_runtime(size, rune::Env::new(true, 1.));
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "wallet-options",
+            size,
+            payment,
+            shell_view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
         let settle = |rt: &mut rune::Runtime<App>| {
             for _ in 0..6 {
                 rt.frame(1. / 60.);
@@ -1274,6 +1310,7 @@ pub(super) mod tests {
         };
         rt.update(|a, _| {
             a.shell.window_w = size.0;
+            a.prefs.nav_collapsed = true;
             offline(a);
             scene(a, 0);
         });
@@ -1480,8 +1517,13 @@ pub(super) mod tests {
     #[test]
     fn payment_pages_replace_the_detail_and_keep_actions_on_screen() {
         for size in [(800., 740.), (1040., 820.), (1130., 840.), (1440., 960.)] {
-            let mut rt = rune::App::new(rune::AppSpec::new("wallet-payment", size, payment, view))
-                .headless_runtime(size, rune::Env::new(true, 1.));
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "wallet-payment",
+                size,
+                payment,
+                shell_view,
+            ))
+            .headless_runtime(size, rune::Env::new(true, 1.));
             for (step, button) in [
                 (0, "wd-draft-review"),
                 (1, "wd-draft-finalize"),
@@ -1533,16 +1575,16 @@ pub(super) mod tests {
                 }
                 assert!(!has("wd-confirm"));
                 let tk = rt.state.tk();
-                let nav = if step != 0 {
-                    0.
-                } else if size.0 < 1100. {
-                    tk.r(3.)
-                } else {
-                    tk.r(16.)
-                };
+                assert_eq!(has("wt-nav"), step == 0);
+                assert_eq!(has("sh-sidebar"), step == 0);
+                let width = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("wallet-workspace"))
+                    .unwrap()
+                    .rect[2];
                 assert_eq!(
                     has("wallet-task-progress"),
-                    size.0 - nav >= tk.r(if step == 0 { 42. } else { 57. }),
+                    width >= tk.r(if step == 0 { 42. } else { 57. }),
                     "{size:?} step {step}"
                 );
                 if step == 7 {

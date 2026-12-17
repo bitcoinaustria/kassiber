@@ -2,7 +2,7 @@
 //! (ui-tauri/src/components/kb/AppShell.tsx and friends.)
 //!
 //! Layout follows the web shell: a 40 pt title bar over a body row of the sidebar (16 rem, or a
-//! 3 rem icon rail) and the page panel, a rounded card inset 0.375 rem from the right and
+//! 3 rem icon rail), and the page panel, inset 0.375 rem from the right and
 //! bottom. Popups (menus, popovers, the search palette) are one at a time (`ShellUi::popup`)
 //! and mount into the overlay layer above everything.
 
@@ -56,7 +56,6 @@ pub enum Popup {
     Wallets,
     Search,
     Books,
-    UserMenu,
     Tools,
     RefreshMenu,
     RailSupport,
@@ -497,7 +496,11 @@ pub fn go(app: &mut App, href: &str) {
 /// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
 /// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
-    if narrow(app, cx) {
+    folded_for(app, narrow(app, cx))
+}
+
+pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
+    if narrow {
         !app.shell.nav_peek
     } else {
         app.prefs.nav_collapsed
@@ -518,7 +521,11 @@ pub fn narrow_now(app: &App) -> bool {
 }
 
 fn narrow_at(app: &App, w: f32) -> bool {
-    let panel = crate::assistant::docked_width(app) + crate::txdetail::docked_width(app);
+    let panel = if crate::wallets::focused(app) {
+        0.
+    } else {
+        crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
+    };
     w > 0.0 && w < 1100.0 + panel
 }
 
@@ -929,7 +936,7 @@ pub(crate) fn mount_menu_at(
 }
 
 /// A dropdown menu row (`rounded-sm px-2 py-1.5 text-sm`, accent on hover).
-/// A DropdownMenuItem whose icon carries `mr-2` (the user menu's items).
+/// The book switcher uses extra space between each project icon and its label.
 pub(crate) fn menu_row_spaced(
     tk: &Tk,
     key: impl Into<String>,
@@ -1120,24 +1127,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     let is_narrow = narrow(app, cx);
     let folded = nav_folded(app, cx);
     let task = crate::wallets::focused(app);
-    let (body, bar) = if task && crate::wallets::detail::composing(app) {
-        (
-            row()
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .child(sidebar::view(app, cx, tk, folded, layer))
-                .child(page.w(0.).min_w(0.).grow(1.)),
-            titlebar::view(app, tk, cx.chrome_insets(), is_narrow, layer),
-        )
-    } else if task {
+    let (body, bar) = if task && !crate::wallets::detail::navigable(app) {
         (
             page,
             titlebar::wallet_task(app, tk, cx.chrome_insets(), layer),
         )
     } else {
         (
-            page_body(app, cx, tk, page, layer, folded),
+            page_body(app, cx, tk, page, layer, folded, task),
             titlebar::view(app, tk, cx.chrome_insets(), is_narrow, layer),
         )
     };
@@ -1151,7 +1148,22 @@ fn page_body(
     page: El,
     layer: &mut Vec<El>,
     folded: bool,
+    task: bool,
 ) -> El {
+    // Wallet navigation replaces the main links inside the same sidebar.
+    let mut body = row().w_full().grow(1.0).min_h(0.0);
+    if !app.locked {
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
+    } else {
+        body = body.pl(tk.r(0.375));
+    }
+    let column = crate::wallets::page_column(app, task)
+        .grow(1.)
+        .min_w(0.)
+        .h_full();
+    if task {
+        return body.child(column.w(0.).child(page));
+    }
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk)
     } else if app.locked {
@@ -1214,6 +1226,7 @@ fn page_body(
             } else {
                 main
             };
+            let main = crate::wallets::detail::track_position(app, main);
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
             let main = crate::nav::swipe_area(main);
             // The assistant's approval notice and closed bar sit under the page's scroll.
@@ -1268,22 +1281,7 @@ fn page_body(
     }
     // The books just opened: the sunrise over where the lock stood, then the page fades in.
     layer.extend(crate::art::sunrise_overlay(app, tk));
-    let mut body = row().w_full().grow(1.0).min_h(0.0);
-    if !app.locked {
-        body = body.child(sidebar::view(app, cx, tk, folded, layer));
-    } else {
-        body = body.pl(tk.r(0.375));
-    }
-    body = body.child(
-        col()
-            .key("sh-page-column")
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .pr(tk.r(0.375))
-            .pb(tk.r(0.375))
-            .child(panel),
-    );
+    body = body.child(column.pr(tk.r(0.375)).pb(tk.r(0.375)).child(panel));
     if app.prefs.right_panel_open
         && app.prefs.ai_features
         && !app.locked

@@ -33,7 +33,11 @@ pub(super) struct BranchPage {
 }
 
 pub(super) fn clear(a: &mut App) {
+    let remember = active(a);
     let d = &mut a.wallets.detail;
+    if remember {
+        d.address_index = parse_index(&d.addresses.input.text);
+    }
     d.addresses = State::default();
     if d.tab == Tab::Addresses {
         d.tab = Tab::Transactions;
@@ -45,7 +49,7 @@ fn active(a: &App) -> bool {
 }
 
 pub(super) fn open(a: &mut App) {
-    open_at(a, None);
+    open_at(a, a.wallets.detail.address_index);
 }
 pub(super) fn open_at(a: &mut App, index: Option<u32>) {
     if !signers::visible(a) {

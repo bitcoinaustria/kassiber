@@ -730,7 +730,10 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.search.focused = true;
     }),
     ("books", |a| a.shell.toggle(shell::Popup::Books)),
-    ("user-menu", |a| a.shell.toggle(shell::Popup::UserMenu)),
+    ("user-menu", |a| {
+        a.prefs.nav_collapsed = true;
+        a.shell.toggle(shell::Popup::Books)
+    }),
     ("refresh-menu", |a| {
         a.shell.toggle(shell::Popup::RefreshMenu)
     }),

@@ -35,7 +35,7 @@ bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
 to see its verified witness and transaction graph. Select the speedometer
 to check RBF options. To spend unconfirmed change, open **UTXOs**. Use
-**All wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
+**Other wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
 a draft in the first. You can review or export the unsigned PSBT. The example
 uses public test keys, fictitious coins and local EUR and USD prices. You
@@ -235,7 +235,7 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- In the wallet menu, the arrow expands or collapses the account list.
+- In the wallet sidebar, the arrow expands or collapses the account list.
   Select a group name to see its shared transaction history and each
   account's share of a known positive total. **All wallets** covers the entire
   book. Scrolling loads older entries while the group and its journal version
@@ -255,11 +255,14 @@ receive, spend or inspect its signatures.
 
 ## Wallet details
 
-Select a wallet name to choose a view or switch wallets in one menu.
-The current wallet's views come first. Type to filter the results and
-press Enter to open the first matching view or wallet. The main sidebar
-and docked assistant keep their widths. Privacy modes hide the list of
-wallets and keep the current wallet's views available.
+Opening a wallet replaces the main links in the sidebar with that wallet’s
+views. **All wallets** above the wallet name returns to the list and the main
+navigation. To switch directly, choose another wallet below the views. In
+larger lists, type to filter and press Enter to open the first matching
+wallet. When the sidebar is folded, select the wallet icon above the view
+icons to switch wallets. Switching views in the same wallet keeps the reading position and the
+last valid address search index. Leaving **UTXOs** clears the coin selection.
+Privacy modes hide the list and keep the view selector available.
 Expand a BTCPay store or an account group to choose a wallet. A wallet that
 receives payments from several stores appears under each one. All entries for that wallet share the same history.
 The count beside a store or an account group shows how many wallets or
@@ -286,8 +289,11 @@ On supported Bitcoin descriptors, both modes show **Addresses** and
 **Signers**. The overview shows the threshold and key count. The saved
 draft and transaction rows show counts without names or fingerprints.
 Open an individual transaction to see the key labels recorded at each
-local check. Open **Signers** to manage the current names and see recent
-evidence. Masking sensitive data hides these details.
+local check. **Signers** shows the current rule and key list alongside
+the payment signature history. Expand a key to see its short book ID,
+saved details and verification method, or choose **Edit** to change its
+name and optional details. A green check marks a current saved check.
+An amber warning marks an outdated one. Masking sensitive data hides these details.
 Both modes can export the public configuration. Pro adds payment actions
 on eligible accounts.
 Liquid stays watch-only. Lightning and exchange connections keep their
@@ -340,7 +346,7 @@ the original bytes. You can paste a continuous address or its grouped form
 into the payment and comparison fields. For grouped addresses in an address
 list, paste one per line.
 
-Choose **Receive** to see the wallet name, QR code, full address grouped
+Choose **Receive** in the wallet sidebar to open a page with the wallet name, QR code, address grouped
 in fours, network and receive index. A common BIP84 or BIP48 origin also
 shows the full path. Select the QR code to enlarge it in place. Select it
 again to restore its size. Select the address or **Copy address** to copy
@@ -349,7 +355,10 @@ pasted address with the one displayed by your signer. The prompt stays
 in the receive view. USB access requires a separate device selection.
 BDK uses the last local sync. **Next address** previews another unused
 address within the configured gap after the last observed deposit. To
-mark an address as assigned, enter a label and press Enter or **Save**.
+mark an address as assigned, enter an optional **Address note** (up to 120
+characters) and press Enter or **Save**. This saves the address label in the
+book. The QR code and clipboard contain only the address. Close the page
+to return to the same wallet.
 Receive skips labelled addresses, including after reopening. Clearing
 the label makes an unused address eligible again. Previewing and copying
 alone do not mark it as assigned. If all addresses in the gap have labels,
@@ -374,6 +383,13 @@ the whole address. A display request alone records nothing. The saved
 result identifies the receive or change branch, index, method and UTC time.
 
 ## Checks and exports
+
+After you save a file, expand or collapse its confirmation to see the file
+name and folder. Choose **Show in Finder** on macOS or the corresponding
+file manager action on Linux or Windows. CSV lists and PDF receipts also
+offer **Open**. Signing material and public wallet configurations only
+offer the folder action. The path stays in the current wallet session and
+is never included in the book's export history.
 
 Open **Signers → Checks and exports** for a supported Bitcoin account.
 The history starts empty. Saving a check or enabling export history also
@@ -420,8 +436,8 @@ In either mode, **Export CSV** offers 250 addresses starting at the search
 index, capped at the last unhardened index. Choose receive or change and set inclusive
 endpoints for 1 to 1,000 addresses. The new unencrypted file
 contains network, branch, index, address, observed and unspent output counts
-and balance in sats from one local snapshot. The save notification shows
-the path and offers to open the CSV or reveal it in the file manager.
+and balance in sats from one local snapshot. The confirmation on **Addresses**
+lets you open the CSV or reveal it in the file manager.
 
 In Pro, **Sign CSV** uses the first P2WPKH address in the selected range.
 The message binds the network, branch, inclusive indices and SHA-256 digest
@@ -459,21 +475,26 @@ as BBQr or BC-UR. The PSBT contains the full message. Verify the
 message and address on the signer. Scan, open or paste the signed
 PSBT or the Simple proof to verify it locally.
 Kassiber rebuilds the virtual transaction, verifies the signature and
-offers the Simple proof for copying. There is no broadcast step. Direct
+offers the Simple proof for copying. For either proof type, **Save signed
+message** writes the reviewed text, address and verified Base64 proof in
+a Bitcoin signed message envelope (`.sig`). To verify it here, enter the
+message and paste the Base64 proof separately. There is no broadcast step. Direct
 USB message signing and CSV signing still use BIP137. Multisig message
 proofs and BIP322 Full are unsupported.
 Physical device and firmware compatibility still needs testing.
 
 ## Send
 
-Select **Send** on the wallet or choose BTC outputs in **UTXOs** first.
+Choose **Send** in the wallet sidebar or select BTC outputs in **UTXOs** first.
 Automatic selection uses confirmed coins only. To spend an unconfirmed
 output, [select it on its own](#speed-up-an-unconfirmed-transaction).
 The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
-The wallet name opens the same menu while editing. Leaving the editor
-discards unsaved edits. Review and signing use the focused view.
+Both sidebars remain available on **Receive** and while editing an unsigned payment.
+The assistant panel stays hidden until you leave the page. Switching views or
+wallets discards unsaved edits. Review, signing and submission
+hide the sidebars and keep the account and network in view.
 On wide windows the editor scrolls independently of the preview on the
 right. The preview shows the recipient total, fee, total debit and review
 action. Narrow windows put the preview below the form and keep the total

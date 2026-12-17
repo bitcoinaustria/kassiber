@@ -1708,6 +1708,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         title,
         wallet: None,
         network: &s.network,
+        script: None,
         steps: &[
             ("connections:pro.keys", &I::KEY_ROUND),
             ("connections:walletTask.review", &I::SHIELD_CHECK),

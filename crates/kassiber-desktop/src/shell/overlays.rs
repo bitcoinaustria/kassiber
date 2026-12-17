@@ -96,7 +96,7 @@ pub fn on_lock_key(app: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> boo
 }
 
 /// Lock Kassiber (`lockApp`): `daemon.lock` closes the database handle, every cached read and
-/// screen goes, and the lock screen covers the shell. The user menu, ⌘L, the search palette,
+/// screen goes, and the lock screen covers the shell. The title bar, ⌘L, the search palette,
 /// the idle timer and "lock when the window closes" all land here.
 pub fn lock(app: &mut App) {
     if app.locked {

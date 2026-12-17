@@ -160,9 +160,13 @@ struct Selection {
     serial: u64,
     location: Value,
     message: String,
+    proof: Option<String>,
 }
 impl Selection {
     fn current(a: &App) -> Option<Self> {
+        Self::review(a).filter(|s| s.proof.is_none())
+    }
+    fn review(a: &App) -> Option<Self> {
         if !payment_scope(a) {
             return None;
         }
@@ -174,7 +178,6 @@ impl Selection {
             || f.pending.is_some()
             || f.usb.is_some()
             || f.device.is_some()
-            || m.verified.is_some()
             || m.qr.is_some()
             || m.scan.is_some()
         {
@@ -186,9 +189,43 @@ impl Selection {
             serial: f.serial,
             location: f.receive.location.clone()?,
             message: m.reviewed.clone()?,
+            proof: m.verified.clone(),
         })
     }
 }
+fn save_proof(a: &mut App, tx: &mut Tx) {
+    let Some(token) = Selection::review(a).filter(|s| s.proof.is_some()) else {
+        return;
+    };
+    tx.save_file(
+        rune::FileDialogOptions {
+            file_name: Some("message.sig".into()),
+            ..Default::default()
+        },
+        move |a: &mut App, result, _: &mut Tx| {
+            if Selection::review(a).as_ref() != Some(&token) || matches!(result, Ok(None)) {
+                return;
+            }
+            let (Some(proof), Some(address)) =
+                (token.proof.as_deref(), token.location["address"].as_str())
+            else {
+                return;
+            };
+            let signed = signed_message(&token.message, address, proof);
+            if let Ok(Some(path)) = result
+                && write_new(&path, signed.as_bytes()).is_ok()
+            {
+                files::saved(a, &path, files::Kind::Message);
+                if let Some(f) = &mut a.wallets.detail.draft {
+                    f.error = None;
+                }
+            } else if let Some(f) = &mut a.wallets.detail.draft {
+                f.error = Some(t("connections:pro.exportError"));
+            }
+        },
+    );
+}
+
 fn save_challenge(a: &mut App, tx: &mut Tx) {
     let Some(token) = Selection::current(a) else {
         return;
@@ -214,16 +251,7 @@ fn save_challenge(a: &mut App, tx: &mut Tx) {
             if let (Ok(Some(path)), Some(bytes)) = (result, raw)
                 && write_new(&path, &bytes).is_ok()
             {
-                let name = path.to_string_lossy();
-                crate::toastopen::saved_toast(
-                    a,
-                    ToastTone::Success,
-                    &t("connections:draft.saved"),
-                    Some(name.to_string()),
-                    Some("wallet-message"),
-                    &name,
-                    false,
-                );
+                files::saved(a, &path, files::Kind::Message);
             } else {
                 f.error = Some(t("connections:draft.writeError"));
             }
@@ -339,6 +367,11 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                     .color(tk.muted_fg),
                 ),
         )
+        .children(if m.qr.is_none() && m.scan.is_none() {
+            files::card(a, tk, &[files::Kind::Message])
+        } else {
+            None
+        })
         .child(receive::address_block(
             tk,
             r,
@@ -416,6 +449,19 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                         true,
                     )
                     .on_press(crate::wallets::detail::addresses::export::save_signed),
+                );
+            } else {
+                footer.push(
+                    button(
+                        tk,
+                        "wd-save-message",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::FILE_DOWN),
+                        &t("connections:explorer.saveMessage"),
+                        true,
+                    )
+                    .on_press(save_proof),
                 );
             }
             let key = "wd-proof-copy";
@@ -639,6 +685,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, m: &State) 
                     if m.qr.take().is_some() || m.scan.take().is_some() {
                         return;
                     }
+                    f.saved = None;
                     m.reviewed = None;
                     m.challenge = None;
                     m.signature = TextEdit::default();
@@ -709,6 +756,21 @@ mod tests {
         assert!(state(&mut a).verified.is_none());
         assert!(Selection::current(&a).is_none());
     }
+    #[test]
+    fn verified_message_file_selection_expires_on_change_or_masking() {
+        let mut a = crate::wallets::detail::menu::test_wallet();
+        a.prefs.experimental_pro = true;
+        scene_address(&mut a, 1);
+        state(&mut a).verified = Some("test-proof".into());
+        let token = Selection::review(&a).unwrap();
+        assert!(Selection::current(&a).is_none());
+        state(&mut a).verified = None;
+        assert!(Selection::review(&a).as_ref() != Some(&token));
+        state(&mut a).verified = Some("test-proof".into());
+        a.prefs.privacy = Privacy::HideAll;
+        assert!(Selection::review(&a).is_none());
+    }
+
     #[test]
     fn signed_export_requires_verified_proof_of_the_frozen_message() {
         use crate::wallets::detail::{addresses::export, menu};

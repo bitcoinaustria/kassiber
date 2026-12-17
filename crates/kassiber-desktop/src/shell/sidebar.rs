@@ -5,7 +5,7 @@
 use rune::{Color, El, Icon, ScrollSpec, col, el, row, text};
 use rune_kit::Placement;
 
-use super::{DEV_HIDDEN, DEV_LOCKED, MAIN_NAV, Popup, go, menu_sep, wordmark};
+use super::{DEV_HIDDEN, DEV_LOCKED, MAIN_NAV, Popup, go, wordmark};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -403,14 +403,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .unwrap_or_else(|| t("chrome:shell.user.fallbackProfile"));
     // A book named like its set ("Regtest Demo" in "Regtest Demo") shows the name once.
     let show_detail = detail != name;
-    let menu_label = if show_detail {
-        tr(
-            "chrome:shell.user.menuLabel",
-            &[("name", &name), ("detail", &detail)],
-        )
-    } else {
-        tr("chrome:shell.user.menuLabelName", &[("name", &name)])
-    };
+    let menu_label = super::books::switch_label(app);
     let detail_line = |color| {
         show_detail.then(|| {
             text(detail.clone())
@@ -432,9 +425,9 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                     .color(tk.sidebar_fg),
             )
     };
-    let open = app.shell.popup == Some(Popup::UserMenu);
+    let open = app.shell.popup == Some(Popup::Books);
     let mut trigger = row()
-        .key("sh-user")
+        .key("sh-book-crumb")
         .center_y()
         .radius(tk.r(0.375))
         .fill(if open {
@@ -447,7 +440,8 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .label(menu_label.clone())
         .help(menu_label)
         .focusable(true)
-        .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::UserMenu));
+        .expanded(open)
+        .on_press(super::books::toggle);
     trigger = if folded {
         trigger
             .size(tk.r(2.25), tk.r(2.25))
@@ -477,119 +471,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.0), tk.sidebar_fg))
     };
     if open {
-        // `w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg`; the header label is
-        // `p-0 font-normal` around `flex items-center gap-2 px-1 py-1.5 text-sm`, the avatar the
-        // default (`bg-muted`) fallback in `rounded-lg`.
-        let trigger_w = if folded {
-            tk.r(14.0)
-        } else {
-            (tk.r(16.0) - 2.0 * tk.r(0.5)).max(tk.r(14.0))
-        };
-        let mut pp = crate::ui::popup::Popup::menu("sh-user", |s: &mut App| s.shell.popup = None)
-            .list_key("sh-user-menu-surface");
-        let mut menu = col()
-            .w(trigger_w)
-            .padding(super::menu_pad(tk))
-            .child(
-                row()
-                    .w_full()
-                    .px(tk.r(0.25))
-                    .py(tk.r(0.375))
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(
-                        row()
-                            .size(tk.r(2.0), tk.r(2.0))
-                            .center()
-                            .radius(tk.r(0.5))
-                            .fill(tk.muted)
-                            .child(text(initials(&name)).font(tk.tsm(400.0)).color(tk.fg)),
-                    )
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(name.clone())
-                                    .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.25))
-                                    .color(tk.fg)
-                                    .truncate_middle(),
-                            )
-                            .children(detail_line(tk.muted_fg)),
-                    ),
-            )
-            .child(menu_sep(tk));
-        let projects = app
-            .read("ui.projects.list")
-            .and_then(|p| p["projects"].as_array())
-            .cloned()
-            .unwrap_or_default();
-        if !projects.is_empty() {
-            // `px-2 py-1.5 text-xs font-medium text-muted-foreground`
-            menu = menu.child(
-                row().w_full().px(tk.r(0.5)).py(tk.r(0.375)).child(
-                    text(t("chrome:projects.menuLabel"))
-                        .font(tk.txs(500.0))
-                        .color(tk.muted_fg),
-                ),
-            );
-            for p in projects {
-                let id = p["id"].as_str().unwrap_or_default().to_owned();
-                let pname = p["name"].as_str().unwrap_or(&id).to_owned();
-                let current = p["selected"].as_bool().unwrap_or(false);
-                let key = format!("sh-project-{id}");
-                let mut r = super::menu_row_spaced(tk, key.clone(), &I::DATABASE, &pname, None);
-                if current {
-                    r = r
-                        .child(ic(&I::BADGE_CHECK, tk.r(1.0), tk.primary).ml(tk.r(0.5)))
-                        .opacity(0.5);
-                } else {
-                    r = r.on_press(move |s: &mut App| super::books::select_project(s, &id));
-                }
-                menu = menu.child(pp.prepare(r, key, pname, !current, false));
-            }
-            menu = menu.child(menu_sep(tk));
-        }
-        let (books_l, lock_l) = (t("chrome:shell.user.books"), t("chrome:shell.lockKassiber"));
-        let books = pp.prepare(
-            super::menu_row_spaced(tk, "sh-user-books", &I::USER, &books_l, None)
-                .on_press(|s: &mut App| go(s, "/books")),
-            "sh-user-books",
-            books_l,
-            true,
-            false,
-        );
-        let lock = pp.prepare(
-            super::menu_row_spaced(
-                tk,
-                "sh-user-lock",
-                &I::LOG_OUT,
-                &lock_l,
-                Some(&super::sidebar::shortcut("L", false)),
-            )
-            .on_press(|s: &mut App| super::overlays::lock(s)),
-            "sh-user-lock",
-            lock_l,
-            true,
-            false,
-        );
-        menu = menu.child(books).child(menu_sep(tk)).child(lock);
-        let (menu, keys) = pp.finish_custom(menu);
-        super::mount_menu_at(
-            tk,
-            layer,
-            "sh-user-menu",
-            "sh-user",
-            if folded {
-                Placement::RightStart
-            } else {
-                Placement::TopEnd
-            },
-            menu,
-            keys,
-            true,
-            4.0,
-        );
+        super::books::mount(app, tk, layer, folded);
     }
     trigger
 }
@@ -652,13 +534,12 @@ fn version_line(app: &App, tk: &Tk) -> El {
         )
 }
 
-pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
-    crate::wallets::tree::mount(app, cx, tk, layer);
-    primary(app, tk, folded, layer)
+pub(crate) fn width(tk: &Tk, folded: bool) -> f32 {
+    tk.r(if folded { 3. } else { 16. })
 }
 
-fn primary(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
-    let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
+pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
+    let width = width(tk, folded);
     let pad = tk.r(0.5);
 
     // The folded K shares the rail's square hit target and icon centre.
@@ -737,6 +618,70 @@ fn primary(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .child(brand)
         .child(search);
 
+    let wallet = crate::wallets::tree::sidebar(app, cx, tk, layer);
+    let label = if wallet.is_some() {
+        "connections:workspace.view"
+    } else {
+        "nav:section.main"
+    };
+    let (content, actions) = match wallet {
+        Some(views) => (views, None),
+        None => {
+            let (links, actions) = main_links(app, tk, folded, layer);
+            (links, Some(actions))
+        }
+    };
+    // SidebarFooter, overridden to `gap-1 p-2` in AppShell.
+    let mut footer = col()
+        .w_full()
+        .padding(pad)
+        .gap(tk.r(0.25))
+        .children(actions);
+    // SidebarUpdatePill (`group-data-[collapsible=icon]:hidden`).
+    if let Some(pill) = crate::native::update::pill(app, tk).filter(|_| !folded) {
+        footer = footer.child(pill);
+    }
+    footer = footer.child(nav_user(app, tk, folded, layer));
+    if folded {
+        footer = footer.items_center();
+    } else {
+        footer = footer.child(version_line(app, tk));
+    }
+
+    // SidebarRail (`after:hidden`): an invisible 1 rem strip centred on the sidebar's right
+    // edge that toggles the nav, never a Tab stop, resize cursors per state.
+    let rail = el()
+        .key("sh-rail")
+        .w(tk.r(1.0))
+        .h_full()
+        .absolute(width - tk.r(0.5), 0.)
+        .paint_order(20)
+        .role("button")
+        .label(crate::i18n::t("chrome:shell.toggleSidebar"))
+        .help(crate::i18n::t("chrome:shell.toggleSidebar"))
+        .focusable(false)
+        .cursor(rune::Cursor::ResizeColumn)
+        .on_press(|s: &mut App| {
+            let narrow = super::narrow_now(s);
+            super::toggle_nav(s, narrow);
+        });
+
+    col()
+        .key("sh-sidebar")
+        .w(width)
+        .h_full()
+        .fill(tk.chrome)
+        .role("navigation")
+        .label(t(label))
+        .child(header)
+        .child(content)
+        .child(footer)
+        .child(rail)
+}
+
+fn main_links(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> (El, El) {
+    let width = width(tk, folded);
+    let pad = tk.r(0.5);
     // The Main group.
     let mut nav = col().key("sh-main-links").w_full().gap(tk.r(0.25));
     if folded {
@@ -890,48 +835,7 @@ fn primary(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .child(if folded { settings } else { settings.w_full() }),
     );
 
-    // SidebarFooter, overridden to `gap-1 p-2` in AppShell.
-    let mut footer = col().w_full().padding(pad).gap(tk.r(0.25)).child(actions);
-    // SidebarUpdatePill (`group-data-[collapsible=icon]:hidden`).
-    if let Some(pill) = crate::native::update::pill(app, tk).filter(|_| !folded) {
-        footer = footer.child(pill);
-    }
-    footer = footer.child(nav_user(app, tk, folded, layer));
-    if folded {
-        footer = footer.items_center();
-    } else {
-        footer = footer.child(version_line(app, tk));
-    }
-
-    // SidebarRail (`after:hidden`): an invisible 1 rem strip centred on the sidebar's right
-    // edge that toggles the nav, never a Tab stop, resize cursors per state.
-    let rail = el()
-        .key("sh-rail")
-        .w(tk.r(1.0))
-        .h_full()
-        .absolute(width - tk.r(0.5), 0.)
-        .paint_order(20)
-        .role("button")
-        .label(crate::i18n::t("chrome:shell.toggleSidebar"))
-        .help(crate::i18n::t("chrome:shell.toggleSidebar"))
-        .focusable(false)
-        .cursor(rune::Cursor::ResizeColumn)
-        .on_press(|s: &mut App| {
-            let narrow = super::narrow_now(s);
-            super::toggle_nav(s, narrow);
-        });
-
-    col()
-        .key("sh-sidebar")
-        .w(width)
-        .h_full()
-        .fill(tk.chrome)
-        .role("navigation")
-        .label(t("nav:section.main"))
-        .child(header)
-        .child(content)
-        .child(footer)
-        .child(rail)
+    (content, actions)
 }
 
 /// Hands `url` to the system browser, with a toast when there is none to take it.

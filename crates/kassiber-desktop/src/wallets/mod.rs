@@ -176,7 +176,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         return pro::page(app, cx, tk, layer);
     }
     #[cfg(feature = "pro")]
-    if let Some(page) = detail::payment_page(app, cx, tk, layer) {
+    if let Some(page) =
+        detail::receive_page(app, cx, tk).or_else(|| detail::payment_page(app, cx, tk, layer))
+    {
         return page;
     }
     let path = app.route.path();
@@ -206,6 +208,27 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page
 }
 
+/// Replace just the content column so that the previous page, including any
+/// address QR, disappears immediately when moving between payment tools.
+pub(crate) fn page_column(app: &App, task: bool) -> El {
+    let column = rune::col().key("sh-page-column");
+    if !tree::area(app) {
+        return column;
+    }
+
+    #[cfg(feature = "pro")]
+    if task {
+        return column.key(if detail::receive_active(app) {
+            "sh-receive-column"
+        } else {
+            "sh-send-column"
+        });
+    }
+    #[cfg(not(feature = "pro"))]
+    let _ = task;
+    column
+}
+
 pub(crate) fn holds_draft(a: &App) -> bool {
     #[cfg(feature = "pro")]
     if a.prefs.experimental_pro
@@ -220,13 +243,13 @@ pub(crate) fn holds_draft(a: &App) -> bool {
     false
 }
 
-/// The shell gives these two flows the full window below its title bar.
+/// Tasks own their page and scrolling. Only Receive and unsigned edits keep navigation.
 pub(crate) fn focused(app: &App) -> bool {
     if !owns(app.route.path()) || app.locked || app.onboarding.import_root_error.is_some() {
         return false;
     }
     #[cfg(feature = "pro")]
-    if detail::payment_active(app) {
+    if detail::payment_active(app) || detail::receive_active(app) {
         return true;
     }
     pro::visible(app)

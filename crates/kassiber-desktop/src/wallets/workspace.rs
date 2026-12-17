@@ -13,11 +13,13 @@ const RAIL: f32 = 14.75;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
+    embedded: bool,
+    named_in_sidebar: bool,
     rail: bool,
     transaction: bool,
     focused: bool,
     simulation: bool,
-    width: f32,
+    pub width: f32,
     pub split: bool,
     pad: f32,
 }
@@ -26,6 +28,8 @@ impl Layout {
     pub fn setup(a: &App, cx: &Cx<App>, tk: &Tk, simulation: bool) -> Self {
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
         Self {
+            embedded: false,
+            named_in_sidebar: false,
             rail: false,
             transaction: false,
             focused: true,
@@ -38,25 +42,28 @@ impl Layout {
 
     #[cfg(feature = "pro")]
     pub fn transaction(a: &App, cx: &Cx<App>, tk: &Tk) -> Self {
+        let embedded = super::detail::navigable(a);
+        let named_in_sidebar = embedded && super::tree::expanded(a, cx);
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0])
-            - if super::detail::composing(a) {
-                let nav = if crate::shell::nav_folded(a, cx) {
-                    3.
-                } else {
-                    16.
-                };
-                tk.r(nav)
+            - if embedded {
+                crate::shell::sidebar::width(tk, crate::shell::nav_folded(a, cx))
             } else {
                 0.
             };
         Self {
+            embedded,
+            named_in_sidebar,
             rail: false,
             transaction: true,
             focused: false,
             simulation: false,
             width,
             split: width >= tk.r(57.),
-            pad: (width * 0.027).clamp(tk.r(1.), tk.r(2.4)),
+            pad: if embedded {
+                tk.page_pad()
+            } else {
+                (width * 0.027).clamp(tk.r(1.), tk.r(2.4))
+            },
         }
     }
 
@@ -108,6 +115,7 @@ pub(super) struct Page<'a> {
     pub title: String,
     pub wallet: Option<El>,
     pub network: &'a str,
+    pub script: Option<String>,
     pub steps: &'a [(&'static str, &'static rune::Icon)],
     pub step: usize,
     pub content: El,
@@ -218,6 +226,42 @@ impl Page<'_> {
     }
 
     fn header(&mut self, tk: &Tk, layout: Layout) -> El {
+        if layout.embedded {
+            let network = super::common::network_name(Some("bitcoin"), Some(self.network));
+            let subtitle = self
+                .script
+                .take()
+                .map_or_else(|| network.clone(), |kind| format!("{kind} · {network}"));
+            let mut labels = col().w(0.).grow(1.).items_start();
+            if !layout.named_in_sidebar
+                && let Some(wallet) = self.wallet.take()
+            {
+                labels = labels.child(wallet);
+            }
+            return row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.75))
+                .child(
+                    labels
+                        .child(
+                            text(self.title.clone())
+                                .role("heading")
+                                .level(1)
+                                .font(tk.tlg(600.).lh(tk.r(1.4)))
+                                .color(tk.fg)
+                                .wrap(),
+                        )
+                        .child(text(subtitle).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
+                )
+                .children(
+                    (!self.steps.is_empty()).then(|| self.progress(tk, layout.width >= tk.r(42.))),
+                )
+                .child(
+                    icon_button(tk, "wallet-task-close", &I::X, &t("common:actions.close"))
+                        .on_press(self.close),
+                );
+        }
         let inline =
             (layout.transaction || layout.focused) && (layout.split || layout.compact_row(tk));
         let mut group = col()
@@ -242,7 +286,7 @@ impl Page<'_> {
                     .center_y()
                     .child(self.identity(tk))
                     .child(el().grow(1.))
-                    .child(self.progress(tk, false)),
+                    .children((!self.steps.is_empty()).then(|| self.progress(tk, false))),
             );
         }
         let size = if layout.transaction && (layout.split || layout.focused) {
@@ -260,7 +304,7 @@ impl Page<'_> {
                 .grow(1.)
                 .w(0.),
         );
-        if inline {
+        if inline && !self.steps.is_empty() {
             head = head.child(self.progress(
                 tk,
                 layout.split || (layout.focused && layout.width >= tk.r(42.)),
@@ -389,14 +433,19 @@ impl Page<'_> {
             .pb(tk.r(0.375));
         if layout.rail {
             body = body.child(self.rail(tk));
-        } else {
+        } else if !layout.embedded {
             body = body.pl(tk.r(0.375));
         }
         let header = self.header(tk, layout);
         let section = || {
+            if layout.embedded {
+                return col().w_full().px(layout.pad);
+            }
             col()
                 .w_full()
-                .max_w(tk.r(if layout.focused && !layout.split {
+                .max_w(tk.r(if self.steps.is_empty() {
+                    64.
+                } else if layout.focused && !layout.split {
                     48.
                 } else if layout.transaction {
                     83.
@@ -431,7 +480,11 @@ impl Page<'_> {
                         .w_full()
                         .min_h(0.)
                         .grow(1.)
-                        .mt(tk.r(1.4))
+                        .mt(if layout.embedded {
+                            tk.section_gap()
+                        } else {
+                            tk.r(1.4)
+                        })
                         .gap(tk.r(2.))
                         .child(pane(format!("{}-body", self.key), self.content).grow(1.18))
                         .child(pane("wallet-task-viewport".into(), preview).grow(1.)),
@@ -449,15 +502,20 @@ impl Page<'_> {
                 .child(
                     section()
                         .py(layout.pad)
-                        .gap(
-                            tk.r(if layout.transaction && (layout.split || layout.focused) {
-                                1.55
-                            } else {
-                                1.05
-                            }),
-                        )
+                        .gap(if layout.embedded {
+                            tk.section_gap()
+                        } else if layout.transaction && (layout.split || layout.focused) {
+                            tk.r(1.55)
+                        } else {
+                            tk.r(1.05)
+                        })
                         .child(header)
-                        .child(self.content),
+                        .child(if layout.embedded {
+                            self.content
+                                .max_w(tk.r(if self.steps.is_empty() { 64. } else { 83. }))
+                        } else {
+                            self.content
+                        }),
                 )
         };
         let mut page = col()

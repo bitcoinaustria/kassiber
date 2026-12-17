@@ -32,6 +32,15 @@ pub(super) fn eligible(app: &App, c: &Conn) -> bool {
         && !actions::is_deprecated(app, c)
 }
 
+#[cfg(feature = "pro")]
+pub(super) fn payment_inventory<'a>(a: &'a App, c: &Conn) -> Option<&'a serde_json::Value> {
+    let d = &a.wallets.detail;
+    if !eligible(a, c) || super::sync_running(a) || d.queue.busy() {
+        return None;
+    }
+    d.utxos.ready().filter(|v| draft::available(v))
+}
+
 pub(super) fn select(a: &mut App, tab: Tab) {
     super::addresses::clear(a);
     let d = &mut a.wallets.detail;
@@ -50,13 +59,13 @@ pub(super) fn select(a: &mut App, tab: Tab) {
 fn go(next: impl Fn(&mut App) + Clone) -> impl Fn(&mut App, &mut rune::Tx) + Clone {
     move |a, tx| {
         #[cfg(feature = "pro")]
-        if super::composing(a) {
+        if super::navigable(a) {
             draft::close(a);
         }
         a.wallets.detail.view_menu = false;
         crate::wallets::tree::dismiss(a);
         next(a);
-        tx.scroll_to_instant("app-main", 0., 0.);
+        super::restore_position(a, tx);
     }
 }
 
@@ -81,9 +90,10 @@ fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
     let workspace = active(c);
     let d = &a.wallets.detail;
     let available = workspace && signers::available(a, c);
-    let managing = signers::inline(a);
+    let task = super::navigable(a);
+    let managing = !task && signers::inline(a);
     let selected = |tab| {
-        !super::composing(a)
+        !task
             && !managing
             && (d.tab == tab || (!workspace && d.tab == Tab::Overview && tab == Tab::Transactions))
     };
@@ -104,14 +114,30 @@ fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
         selected: selected(Tab::Transactions),
         open: |a| select(a, Tab::Transactions),
     });
-    if super::composing(a) {
-        views.push(Destination {
-            id: "send",
-            icon: &I::ARROW_UP_RIGHT,
-            label: t("connections:draft.createNav"),
-            selected: true,
-            open: |_| {},
-        });
+    #[cfg(feature = "pro")]
+    {
+        let inventory = payment_inventory(a, c);
+        let receiving = draft::receive_active(a);
+        let composing = draft::editing(a);
+        if receiving || inventory.is_some() {
+            views.push(Destination {
+                id: "receive",
+                icon: &I::ARROW_DOWN_LEFT,
+                label: t("connections:draft.receiveButton"),
+                selected: receiving,
+                open: draft::start_receive,
+            });
+        }
+        if composing || inventory.is_some_and(|inv| d.selected.is_empty() && d.queue.can_send(inv))
+        {
+            views.push(Destination {
+                id: "send",
+                icon: &I::ARROW_UP_RIGHT,
+                label: t("connections:draft.action"),
+                selected: composing,
+                open: draft::start_payment,
+            });
+        }
     }
     if available {
         views.push(Destination {
@@ -157,23 +183,17 @@ fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
     views
 }
 
-pub(super) fn title(a: &App, c: &Conn, name: String) -> String {
+pub(super) fn title(a: &App, c: &Conn, name: String, in_sidebar: bool) -> String {
     match destinations(a, c).into_iter().find(|v| v.selected) {
+        Some(v) if in_sidebar => v.label,
         Some(v) if v.id != "overview" => format!("{name} · {}", v.label),
         _ => name,
     }
 }
 
-pub(in crate::wallets) fn tree_menu(
-    a: &App,
-    tk: &Tk,
-    c: &Conn,
-    q: &str,
-    first: &mut crate::wallets::tree::FirstMatch,
-) -> Vec<El> {
+pub(in crate::wallets) fn tree_menu(a: &App, tk: &Tk, c: &Conn, compact: bool) -> Vec<El> {
     destinations(a, c)
         .into_iter()
-        .filter(|v| v.label.to_lowercase().contains(q))
         .map(|view| {
             let link = crate::wallets::tree::link(
                 tk,
@@ -181,11 +201,12 @@ pub(in crate::wallets) fn tree_menu(
                 view.icon,
                 view.label,
                 view.selected,
+                compact,
             );
-            if view.id == "send" {
+            if view.selected {
                 link
             } else {
-                first.bind(link, go(view.open))
+                link.on_press(go(view.open))
             }
         })
         .collect()
@@ -243,30 +264,6 @@ pub(super) fn view_picker(
     trigger
 }
 
-#[cfg(feature = "pro")]
-pub(super) fn payments(app: &App, tk: &Tk, c: &Conn, actions: El) -> El {
-    let d = &app.wallets.detail;
-    if d.tab != Tab::Overview
-        || signers::inline(app)
-        || !eligible(app, c)
-        || super::sync_running(app)
-    {
-        return actions;
-    }
-    let Some(inv) = d.utxos.ready().filter(|v| draft::available(v)) else {
-        return actions;
-    };
-    let mut group = row()
-        .center_y()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .child(draft::receive(tk));
-    if d.queue.can_send(inv) {
-        group = group.child(draft::send(tk, inv, "wd-send-bitcoin", false));
-    }
-    actions.child(group)
-}
-
 // The complete roster and the local receipts live together in Signers.
 // The overview carries a single entry, without repeating a second key list.
 fn keys(app: &App, tk: &Tk, width: f32) -> El {
@@ -320,8 +317,6 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
         .flex_wrap()
         .gap(tk.r(0.8))
         .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Hero).0);
-    #[cfg(feature = "pro")]
-    let top = payments(app, tk, c, top);
     let mut balance = ui::card(tk)
         .key("wd-wallet-balance")
         .w_full()

@@ -1,10 +1,10 @@
-//! Keep the book centered as the sidebar changes. Local navigation lives in the page.
+//! Window controls and global actions. Book navigation lives in the sidebar.
 
 use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
-use super::{Popup, books, check_row, menu_row, menu_sep, network, notifications};
+use super::{Popup, check_row, menu_row, menu_sep, network, notifications};
 use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
@@ -814,7 +814,6 @@ pub fn view(
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
-    // Equal flexible sides keep the book still when a badge appears or the sidebar folds.
     let right = row()
         .key("sh-right")
         .w(0.)
@@ -840,7 +839,7 @@ pub fn view(
         .fill(tk.chrome)
         .window_drag()
         .child(leading)
-        .child(books::crumb(app, tk, layer))
+        .children(crate::demo::tag(app, tk))
         .child(right)
         .child(el().size(0.0, 0.0))
 }

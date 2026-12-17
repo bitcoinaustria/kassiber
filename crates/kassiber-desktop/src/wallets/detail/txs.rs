@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::transactions::{amount_color, flow_chip, flow_glyph, flow_tile, model::Flow};
+use crate::transactions::{amount_color, flow_tile, model::Flow};
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::Conn;
@@ -442,7 +442,6 @@ fn recent(app: &App, tk: &Tk, _c: &Conn, rows: &[Value], width: f32) -> El {
             el
         });
         let selected = !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
-        let chip = flow_chip(tk, r.flow);
         let mut item = tb::interactive(tb::tr(tk, index + 1 == rows.len()), tk, selected)
             .key(format!("wd-tx-{id}"))
             .role("button")
@@ -452,15 +451,7 @@ fn recent(app: &App, tk: &Tk, _c: &Conn, rows: &[Value], width: f32) -> El {
             .gap(tk.r(if narrow { 0.6 } else { 0.85 }))
             .py(tk.r(0.7))
             .px(tk.r(0.65))
-            .child(
-                row()
-                    .size(tk.r(2.2), tk.r(2.2))
-                    .center()
-                    .radius(tk.r(1.1))
-                    .fill(chip.bg)
-                    .a11y_hidden()
-                    .child(ic(flow_glyph(r.flow), tk.r(1.2), chip.fg)),
-            );
+            .child(flow_tile(tk, r.flow));
         let title = if hide {
             sensitive(r.counterparty.clone(), tk.tsm(540.), tk.fg, true).truncate()
         } else {

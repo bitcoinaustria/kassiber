@@ -940,7 +940,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.section_gap())
         .fill(tk.background);
     let Some(_) = snapshot(app) else {
-        return page.child(skeleton(tk));
+        return page.child(skeleton(tk).key("wallets-loading"));
     };
     let prepared = prepare_list(app);
     // The summary always describes today. Only the table and filters follow the period.
@@ -960,11 +960,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_link::mount_dialog(app, cx, tk, layer);
     super::store_methods::mount(app, tk, layer);
     page.child(header(app, tk))
-        .child(summary)
+        .child(summary.key("wallets-summary"))
         .children(period_failure(app, tk))
         .children(super::accounts::list_failure(app, tk))
         .child(
             surface(tk)
+                .key("wallets-table-surface")
                 .w_full()
                 .clip_rounded(tk.r(0.75))
                 .child(filter_header)

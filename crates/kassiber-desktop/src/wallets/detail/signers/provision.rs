@@ -56,6 +56,7 @@ pub(super) fn export(a: &mut App) {
     if h.pending.is_some() || !h.data["policy"].is_string() {
         return;
     }
+    a.wallets.detail.saved = None;
     h.export = true;
     let policy = h.data["policy"].clone();
     request(a, json!({"action":"export","policy":policy}));
@@ -205,6 +206,7 @@ fn end_export(a: &mut App) {
     if !h.export {
         return;
     }
+    a.wallets.detail.saved = None;
     a.wallets.detail.dialogs += 1;
     h.serial = a.wallets.detail.dialogs;
     h.pending = None;
@@ -314,6 +316,7 @@ fn pick(a: &mut App, pick: Pick) {
             a.wallets.add.form.bip329_wallet = wallet;
         }
     }
+    a.wallets.detail.saved = None;
 }
 fn dismiss(a: &mut App) {
     if let Some(h) = selected(a) {
@@ -411,7 +414,7 @@ impl Form<'_> {
                 4.,
             );
         }
-        ui::group(tk, vec![ui::label(tk, &label), control])
+        ui::group(tk, vec![ui::label(tk, &label), control]).key(format!("provide-field-{name}"))
     }
 }
 fn methods(row: &OptionRow, data: &Value) -> Vec<(&'static str, String)> {
@@ -453,13 +456,18 @@ pub(super) fn export_dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, h: &History) 
         .gap(tk.r(0.92))
         .child(view::heading(tk, &title));
     if h.pending.is_some() {
-        body = body.child(ui::helper(tk, &tr_key("checking")));
+        body = body.child(ui::helper(tk, &tr_key("checking")).key("provide-pending"));
     } else if let Some(qr) = &h.qr {
         body = body.child(qr.display(tk)).child(ui::dialog_footer(
             tk,
             vec![action(tk, "export-return", "connections:pro.back").on_press(leave)],
         ));
     } else {
+        body = body.children(super::super::files::card(
+            a,
+            tk,
+            &[super::super::files::Kind::Configuration],
+        ));
         let mut targets = vec![];
         let mut target = 0;
         for (dest, label, show) in [
@@ -594,7 +602,7 @@ pub(super) fn export_dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, h: &History) 
                     .on_press(move |a: &mut App, tx: &mut rune::Tx| send(a, tx, method)),
                 );
             }
-            body = body.child(foot);
+            body = body.child(foot.key("provide-actions"));
         }
     }
     if let Some(error) = &h.error {
@@ -611,4 +619,22 @@ pub(super) fn export_dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, h: &History) 
         end_export,
     );
     layer.extend(form.popups);
+}
+
+#[test]
+fn changing_the_handoff_method_discards_the_local_filename() {
+    let mut a = super::super::menu::test_wallet();
+    a.wallets.detail.signers = Some(History {
+        export: true,
+        ..Default::default()
+    });
+    let dir = crate::persist::file::temp_dir("configuration-receipt");
+    let path = dir.join("wallet.txt");
+    std::fs::write(&path, "demo").unwrap();
+    use super::super::files;
+    files::saved(&mut a, &path, files::Kind::Configuration);
+    assert!(a.wallets.detail.saved.is_some());
+    pick(&mut a, Pick::Method(1));
+    assert!(a.wallets.detail.saved.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }

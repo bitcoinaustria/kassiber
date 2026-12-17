@@ -207,10 +207,7 @@ pub(in crate::wallets::detail) fn save_signed(a: &mut App, tx: &mut Tx) {
         return;
     };
     let address = file.location["address"].as_str().unwrap_or_default();
-    let signature = format!(
-        "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{}\n-----BEGIN BITCOIN SIGNATURE-----\n{address}\n{proof}\n-----END BITCOIN SIGNATURE-----\n",
-        file.message
-    );
+    let signature = detail::draft::signed_message(&file.message, address, proof);
     choose(a, tx, file.serial, file.name.clone(), Some(signature));
 }
 
@@ -221,7 +218,7 @@ fn choose(a: &App, tx: &mut Tx, serial: u64, name: String, signature: Option<Str
             file_name: Some(name),
             ..Default::default()
         },
-        move |a: &mut App, result, _tx: &mut Tx| {
+        move |a: &mut App, result, tx: &mut Tx| {
             let d = &a.wallets.detail;
             if !active(a) || token.0 != a.book_generation || token.1 != d.wallet {
                 return;
@@ -260,21 +257,17 @@ fn choose(a: &App, tx: &mut Tx, serial: u64, name: String, signature: Option<Str
                     if signature.is_some() {
                         detail::draft::close(a);
                     }
-                    let title = if signature.is_some() {
-                        "connections:explorer.signedSaved"
-                    } else {
-                        "connections:draft.saved"
-                    };
-                    let path = path.to_string_lossy();
-                    crate::toastopen::saved_toast(
+                    use detail::files::{self, Kind};
+                    files::saved(
                         a,
-                        ToastTone::Success,
-                        &t(title),
-                        Some(path.to_string()),
-                        Some("wallet-addresses"),
                         &path,
-                        false,
+                        if signature.is_some() {
+                            Kind::SignedAddresses
+                        } else {
+                            Kind::Addresses
+                        },
                     );
+                    tx.scroll_into_view_in("app-main", "wd-saved");
                 }
                 Some(Err(key)) => a.toast(ToastTone::Error, &t(key), None, None),
                 None => {}
@@ -317,7 +310,8 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         .on_press(close),
     ];
     if busy {
-        body = body.child(ui::helper(tk, &t("connections:draft.loadingAddress")));
+        body = body
+            .child(ui::helper(tk, &t("connections:draft.loadingAddress")).key("wa-export-loading"));
     } else {
         let tabs = [
             "connections:explorer.deposit",
@@ -427,8 +421,25 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         }
         buttons.push(b);
     }
-    body = body.child(ui::dialog_footer(tk, buttons).flex_wrap());
-    ui::dialog(a, tk, layer, "wa-export", tk.r(29.), &title, body, close);
+    body = body.child(
+        ui::dialog_footer(tk, buttons)
+            .key("wa-export-actions")
+            .flex_wrap(),
+    );
+    ui::dialog(
+        a,
+        tk,
+        layer,
+        "wa-export",
+        tk.r(29.),
+        &title,
+        body.key(if busy {
+            "wa-export-progress"
+        } else {
+            "wa-export-options"
+        }),
+        close,
+    );
 }
 
 #[cfg(all(test, feature = "pro"))]
@@ -550,6 +561,9 @@ mod tests {
             json!({"branch":0,"index":42,"count":50})
         );
         assert_eq!(a.wallets.detail.addresses.input.text, "#42");
+        detail::overview::select(&mut a, Tab::Overview);
+        super::super::open(&mut a);
+        assert_eq!(a.sent.last().unwrap().1["address_page"]["index"], 42);
         a.wallets.detail.addresses.input = TextEdit::default();
         a.wallets.detail.addresses.due = Some(Instant::now());
         assert!(super::super::poll(&mut a, &mut tx));

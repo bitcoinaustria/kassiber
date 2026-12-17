@@ -105,6 +105,7 @@ pub(super) struct History {
     health: Option<health::State>,
     pub(super) data: Value,
     pub(super) pending: Option<Ticket>,
+    expanded_key: Option<String>,
     editing: Option<String>,
     pub(super) metadata: local::Metadata,
     pub(super) field: Option<&'static str>,
@@ -389,12 +390,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
                     .get(&r.data)
                     .is_some_and(|s| !s.is_empty() && super::write_new(&path, s.as_bytes()).is_ok())
             {
-                a.toast(
-                    crate::app::ToastTone::Success,
-                    &t("connections:draft.saved"),
-                    None,
-                    None,
-                );
+                super::files::saved(a, &path, super::files::Kind::Configuration);
                 if let Some(format) = key.format() {
                     local::export(a, format, local::Channel::File);
                 }
@@ -519,35 +515,23 @@ fn action(tk: &Tk, key: &str, label: &str) -> El {
 }
 // A neutral policy heading. Only a verified receipt can show signature progress.
 fn policy_heading(tk: &Tk, required: usize, total: usize) -> El {
-    let rule = view::signing_rule(required, total);
     row()
         .w_full()
         .center_y()
-        .gap(tk.r(0.7))
+        .gap(tk.r(0.5))
+        .flex_wrap()
+        .child(ic(&I::SHIELD, tk.r(1.05), tk.muted_fg))
         .child(
-            row()
-                .center()
-                .size(tk.r(2.15), tk.r(2.15))
-                .fill(tk.warn.bg)
-                .radius(tk.r(0.55))
-                .child(ic(&I::SHIELD, tk.r(1.2), tk.warn.text)),
+            text(t("connections:workspace.policy"))
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg),
         )
         .child(
-            col()
-                .grow(1.)
-                .w(0.)
-                .child(
-                    text(t("connections:workspace.policy"))
-                        .font(tk.txs(500.))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    text(rule)
-                        .role("heading")
-                        .wrap()
-                        .font(tk.tbase(600.))
-                        .color(tk.fg),
-                ),
+            text(view::signing_rule(required, total))
+                .role("heading")
+                .wrap()
+                .font(tk.tsm(600.))
+                .color(tk.fg),
         )
 }
 
@@ -625,9 +609,8 @@ fn event(a: &App, tk: &Tk, index: usize, h: &History, e: &Value) -> El {
         .key(format!("signer-receipt-{index}"))
         .w_full()
         .gap(tk.r(0.55))
-        .radius(tk.r(0.65))
-        .padding(tk.r(0.85))
-        .fill(tk.muted.alpha(0.5));
+        .py(tk.r(0.75))
+        .border_sides([1., 0., 0., 0.], tk.border);
     // A group with multiple signing sets has no single set to credit.
     // The individual receipts remain available through the count below.
     if e["other_signers"] != "witness" {
@@ -753,9 +736,9 @@ fn workspace(a: &App, tk: &Tk, h: &History, width: f32, roster: El) -> El {
         return roster;
     }
     let actions = pagination(tk, h);
-    let history = ui::card(tk)
+    let history = col()
+        .w_full()
         .key("wd-signer-history")
-        .padding(tk.card_pad())
         .gap(tk.r(0.75))
         .child(
             row()
@@ -775,9 +758,9 @@ fn workspace(a: &App, tk: &Tk, h: &History, width: f32, roster: El) -> El {
         row()
             .w_full()
             .items_start()
-            .gap(tk.card_gap())
+            .gap(tk.section_gap())
+            .child(roster.w((width * 0.44).clamp(tk.r(21.), tk.r(33.))))
             .child(history.w(0.).grow(1.))
-            .child(roster.w((width * 0.36).clamp(tk.r(19.), tk.r(29.))))
     } else {
         col()
             .w_full()
@@ -920,12 +903,13 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                     .filter(|n| !n.is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| t("connections:pro.unnamed"));
+                let expanded = h.expanded_key.as_ref() == Some(fp);
                 let entry = row()
                     .key(format!("signer-{fp}"))
                     .role("button")
                     .focusable(true)
-                    .label(format!("{} {label} {fp}", t("connections:draft.edit")))
-                    .help(t("connections:draft.edit"))
+                    .label(format!("{label} · {fp}"))
+                    .expanded(expanded)
                     .w_full()
                     .center_y()
                     .gap(tk.r(0.7))
@@ -935,8 +919,21 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                     .hover(tk.accent)
                     .focus_highlight(tk.accent)
                     .child(view::signer(tk, fp, &label, false))
-                    .child(ic(&I::PENCIL, tk.r(0.95), tk.muted_fg))
-                    .on_press(move |a: &mut App| edit(a, &id));
+                    .child(ic(
+                        if expanded {
+                            &I::CHEVRON_DOWN
+                        } else {
+                            &I::CHEVRON_RIGHT
+                        },
+                        tk.r(0.95),
+                        tk.muted_fg,
+                    ))
+                    .on_press(move |a: &mut App| {
+                        if let Some(h) = &mut a.wallets.detail.signers {
+                            h.expanded_key = (!expanded).then(|| id.clone());
+                        }
+                    });
+
                 #[cfg(feature = "pro")]
                 let entry = if a.prefs.experimental_pro
                     && h.inline
@@ -951,10 +948,50 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
                 } else {
                     entry
                 };
-                items.push(entry);
-                items.extend(local::status(a, tk, fp));
+                let mut signer = col()
+                    .key(format!("signer-row-{fp}"))
+                    .w_full()
+                    .gap(tk.r(0.35))
+                    .border_sides([1., 0., 0., 0.], tk.border)
+                    .pt(tk.r(0.5))
+                    .child(entry)
+                    .children(local::status(a, tk, fp, expanded));
+                if expanded {
+                    let id = fp.clone();
+                    signer = signer.child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(tk.r(0.5))
+                            .flex_wrap()
+                            .child(
+                                text(
+                                    local::key_label(a, fp)
+                                        .unwrap_or_else(|| t("connections:pro.signerName")),
+                                )
+                                .wrap_anywhere()
+                                .shrink()
+                                .font(tk.txs(450.))
+                                .color(tk.muted_fg),
+                            )
+                            .child(rune::el().grow(1.))
+                            .child(
+                                button(
+                                    tk,
+                                    format!("signer-edit-{fp}"),
+                                    Variant::Outline,
+                                    Size::Sm,
+                                    Some(&I::PENCIL),
+                                    &t("connections:draft.edit"),
+                                    true,
+                                )
+                                .on_press(move |a: &mut App| edit(a, &id)),
+                            ),
+                    );
+                }
+                items.push(signer);
             }
-            items.extend(local::section(a, tk));
+            items.extend(local::section(a, tk).map(|view| view.key("signer-local-records")));
             actions.push(
                 button(
                     tk,
@@ -1054,13 +1091,14 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, width: f32) -> Option
         actions.push(action(tk, "signers-all", "connections:pro.history").on_press(return_to_list));
     }
     if !actions.is_empty() {
-        items.push(ui::dialog_footer(tk, actions).flex_wrap());
+        items.push(
+            ui::dialog_footer(tk, actions)
+                .key("signer-actions")
+                .flex_wrap(),
+        );
     }
     if h.inline {
-        let roster = ui::card(tk)
-            .padding(tk.card_pad())
-            .gap(tk.r(0.85))
-            .children(items);
+        let roster = col().w_full().gap(tk.r(0.65)).children(items);
         if h.managing
             && (h.pending.is_none() || h.export)
             && h.editing.is_none()

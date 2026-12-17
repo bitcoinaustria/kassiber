@@ -253,12 +253,9 @@ fn export(a: &mut App, tx: &mut Tx) {
             }
             match result {
                 Ok(None) => {}
-                Ok(Some(ref path)) if write_new(path, &bytes).is_ok() => a.toast(
-                    ToastTone::Success,
-                    &t("connections:draft.saved"),
-                    None,
-                    None,
-                ),
+                Ok(Some(ref path)) if write_new(path, &bytes).is_ok() => {
+                    files::saved(a, path, files::Kind::Recipients)
+                }
                 _ => f.error = Some(t("connections:draft.csvWriteError")),
             }
         },

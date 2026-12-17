@@ -188,8 +188,9 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-The 40pt title bar keeps the book switcher centered. The sidebar toggle and
-history buttons sit on the left. Privacy, lock and the right panel have
+Switch books or book sets from the bottom of the main sidebar. When the
+sidebar is collapsed, select the initials. The sidebar toggle and history
+buttons sit on the left of the 40pt title bar. Privacy, lock and the right panel have
 dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
 **Appearance** (theme and display currency), and network status. Offline
 mode and network issues also show a network icon in the bar.
@@ -590,7 +591,7 @@ from **Signers**. Only Pro can coordinate a payment.
 On macOS, the **Wallet** menu groups wallet import (⌘⇧A), setup, file import and sync
 for one wallet or all wallets (⌘R). Open a wallet to navigate its pages
 from the menu. **Receive Bitcoin** and **Send Bitcoin** in Pro open the
-same flows as the wallet overview. The menu cannot sign or broadcast.
+same pages as the wallet sidebar. The menu cannot sign or broadcast.
 The menu uses generic labels and reads local state. Sync starts only
 when selected. Windows and Linux retain the keyboard shortcuts.
 
@@ -600,24 +601,27 @@ descriptor. The viewer can also save a text file. Compatible receive and
 change branches share a single multipath descriptor. The copy clears
 after 60 seconds if unchanged. Sharing it exposes wallet activity.
 
-The sidebar toggle always controls the app navigation. **Wallets & sources**
-in the sidebar returns to the full list. Use the table search on **All wallets**
+Choose **Wallets & sources** in the sidebar to browse the full list.
+Use the table search on **All wallets**
 to find wallets by name, account group, type or network. Enter opens the first
-visible wallet that matches the query and active filters. On a detail page,
-select the account group, node or wallet name to open the floating menu. It keeps
-the page and the docked assistant at their current widths.
+visible wallet that matches the query and active filters. Opening a wallet,
+account group or node replaces the main links in the same sidebar. Search
+and the book switcher stay in place. Choose **All wallets** above the wallet
+name to return to the list and the main navigation. The title bar’s Back
+button follows your navigation history. The sidebar toggle works on both
+levels. When folded, select the wallet icon above the view icons to switch
+wallets without moving the docked assistant.
 
-The current wallet's views come first, followed by wallets, account groups
-and stores. Type a view, wallet name, group, type or network to filter locally.
-You can combine a wallet name and a network. Enter opens the first matching
-view or wallet. Escape closes the menu. Privacy modes hide the wallet list
-and keep the current wallet's view selector.
+Larger lists include a local search field. Combine a wallet name, group,
+type or network to narrow the results. Enter opens the first matching wallet.
+The current wallet's views stay in place as you filter or scroll. Privacy
+modes hide the list and keep the view selector in the detail heading.
 
 Bitcoin wallet views include Overview, Transactions, UTXOs and Details. Supported Bitcoin
 descriptors also have Addresses and Signers. Both editions can inspect
 [signatures on observed payments](kassiber-pro.md#signers-and-history).
-The header shows sync status. The overview pairs the balance with its history
-and any available payment actions. Other wallet views keep a compact balance
+The header shows sync status. The overview pairs the balance with its history.
+In Pro, **Receive** and **Send** appear in the sidebar when available. Other wallet views keep a compact balance
 in the header. The overview previews four rows, including up to two saved
 drafts in Pro. The most recent activity stays available after scrolling
 through older transactions. Sources without a coin inventory omit the UTXO

@@ -185,7 +185,7 @@ pub(super) fn list_failure(a: &App, tk: &Tk) -> Option<El> {
             )
     })
 }
-fn current(a: &App) -> Option<&Group> {
+pub(super) fn current(a: &App) -> Option<&Group> {
     if !a.wallets.accounts.current(a) {
         return None;
     }

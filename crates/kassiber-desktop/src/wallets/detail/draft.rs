@@ -19,12 +19,13 @@ mod peer;
 pub(super) use peer::scene_peer;
 mod quote;
 pub(in crate::wallets) use page::{payment_active, payment_page};
+pub(in crate::wallets) use receive::{receive_active, receive_page};
 pub(super) mod queue;
 mod receive;
 mod safety;
 mod slider;
 mod transaction_hex;
-use super::ui;
+use super::{files, ui};
 pub(super) use super::{sats, write_new};
 use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::t;
@@ -96,6 +97,7 @@ const KIND: &str = "ui.wallets.draft";
 #[derive(Default)]
 pub(super) struct Form {
     serial: u64,
+    pub(super) saved: Option<files::Receipt>,
     selected: std::collections::BTreeMap<String, u64>,
     source: Option<Value>,
     message: Option<message::State>,
@@ -210,6 +212,7 @@ fn edit(a: &mut App) {
         // Invalidate any outstanding native picker even if an identical review is rebuilt.
         d.dialogs += 1;
         f.serial = d.dialogs;
+        f.saved = None;
         f.slider = slider::State::default();
         f.review = None;
         f.privacy = Value::Null;
@@ -278,6 +281,12 @@ pub(super) fn sign_export(a: &mut App, file: super::addresses::export::Prepared)
     }
 }
 
+pub(super) fn signed_message(message: &str, address: &str, proof: &str) -> String {
+    format!(
+        "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{message}\n-----BEGIN BITCOIN SIGNATURE-----\n{address}\n{proof}\n-----END BITCOIN SIGNATURE-----\n"
+    )
+}
+
 pub(super) fn verified_export(a: &App) -> Option<(&super::addresses::export::Prepared, &str)> {
     let f = a.wallets.detail.draft.as_ref()?;
     let file = f.address_export.as_deref()?;
@@ -290,19 +299,6 @@ pub(super) fn verified_export(a: &App) -> Option<(&super::addresses::export::Pre
     Some((file, m.verified.as_deref()?))
 }
 
-pub(super) fn receive(tk: &Tk) -> El {
-    button(
-        tk,
-        "wd-receive",
-        Variant::Outline,
-        Size::Sm,
-        Some(&I::ARROW_DOWN_LEFT),
-        &t("connections:draft.receiveButton"),
-        true,
-    )
-    .on_press(start_receive)
-}
-
 pub(super) fn start_receive(a: &mut App) {
     if !a.prefs.experimental_pro
         || a.locked
@@ -313,9 +309,13 @@ pub(super) fn start_receive(a: &mut App) {
     {
         return;
     }
+    // Receive leaves coin control. Only Send selected may consume those inputs.
+    a.wallets.detail.selected.clear();
+    a.wallets.detail.dialogs += 1;
     let args = json!({"wallet":a.wallets.detail.wallet});
     let ticket = a.send_ticket(pro::POLICY, args, TAG);
     a.wallets.detail.draft = Some(Form {
+        serial: a.wallets.detail.dialogs,
         receiving: true,
         pending: Some(ticket),
         ..Default::default()
@@ -364,22 +364,17 @@ pub(super) fn start_payment(a: &mut App) {
     });
 }
 
-pub(super) fn send(tk: &Tk, inventory: &Value, key: &str, has_selection: bool) -> El {
-    let enabled = has_selection || spendable(inventory).next().is_some();
-    let b = button(
+pub(super) fn send_selected(tk: &Tk) -> El {
+    button(
         tk,
-        key,
+        "wd-send-selected",
         Variant::Default,
         Size::Sm,
         Some(&I::ARROW_UP_RIGHT),
         &t("connections:draft.action"),
-        enabled,
-    );
-    if enabled {
-        b.on_press(start_payment)
-    } else {
-        b
-    }
+        true,
+    )
+    .on_press(start_payment)
 }
 
 pub(super) fn has_panel(f: &Form) -> bool {
@@ -419,6 +414,7 @@ pub(super) fn back(a: &mut App) {
                 return;
             }
             f.message = None;
+            f.saved = None;
             f.receive.zoomed = false;
             let Some(r) = &f.review else {
                 return;
@@ -445,6 +441,7 @@ pub(super) fn close(a: &mut App) {
     peer::dismiss(a);
     fiat::dismiss_calendar(a);
     a.wallets.detail.draft = None;
+    a.wallets.detail.saved = None;
 }
 
 /// Never drop newly collected signatures on a single Back, Edit or Close.
@@ -490,6 +487,8 @@ pub(in crate::wallets) fn previous(a: &mut App) {
     };
     if has_panel(f) {
         back(a);
+    } else if f.receiving {
+        close(a);
     } else if f.pending.is_some() || f.usb.is_some() || f.outcome.is_some() {
         leave(a, Leave::Close);
     } else if f.step() == 2 {
@@ -1290,10 +1289,15 @@ pub(super) fn spendable(inventory: &Value) -> impl Iterator<Item = (&str, u64)> 
         })
 }
 
-/// Receiving and inspecting a previously derived address remain contextual.
+/// Inspections and message proofs stay over their source view.
 pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     if super::signers::visible(a)
-        && let Some(f) = a.wallets.detail.draft.as_ref().filter(|f| f.receiving)
+        && let Some(f) = a
+            .wallets
+            .detail
+            .draft
+            .as_ref()
+            .filter(|f| f.receiving && f.receive.location.is_some())
     {
         receive::mount(a, tk, layer, f);
     }

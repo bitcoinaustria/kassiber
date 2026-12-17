@@ -228,6 +228,8 @@ fn next(a: &mut App) {
         || f.usb.is_some()
         || r["wallet"] != d.wallet
         || !valid(r)
+        || d.queue.busy()
+        || f.receive.label.text.trim() != r["label"].as_str().unwrap_or_default()
         || i <= r["index"].as_u64().unwrap_or(i)
         || i >= 1 << 31
     {
@@ -590,70 +592,125 @@ pub(super) fn toggle_zoom(a: &mut App) {
     }
 }
 
-pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
-    if let Some(m) = &f.message {
-        message::mount(a, tk, layer, f, m);
-        return;
+// Inspecting an existing address (including change and message proofs)
+// remains a dialog over the address table. Only Receive owns the workspace.
+pub(in crate::wallets) fn receive_active(a: &App) -> bool {
+    a.wallets
+        .detail
+        .draft
+        .as_ref()
+        .is_some_and(|f| f.receiving && f.receive.location.is_none() && f.message.is_none())
+        && payment_scope(a)
+        && super::super::current(a).is_some()
+}
+
+pub(in crate::wallets) fn receive_page(a: &App, cx: &rune::Cx<App>, tk: &Tk) -> Option<El> {
+    use crate::wallets::workspace::{Layout, Page};
+    if !receive_active(a) {
+        return None;
     }
-    let title = t(if f.receive.checking {
+    let wallet = super::super::current(a)?;
+    let f = a.wallets.detail.draft.as_ref()?;
+    let network = f
+        .review
+        .as_ref()
+        .and_then(|r| r["network"].as_str())
+        .or(wallet.network.as_deref())
+        .unwrap_or_default();
+    let layout = Layout::transaction(a, cx, tk);
+    let (content, actions) = address_content(a, tk, f, layout.width);
+    Some(
+        Page {
+            key: "wd-receive",
+            script: f.review.as_ref().map(address_kind),
+            title: title(f),
+            wallet: Some(
+                text(wallet.label)
+                    .font(tk.tsm(600.))
+                    .color(tk.fg)
+                    .wrap_anywhere()
+                    .w_full(),
+            ),
+            network,
+            steps: &[],
+            step: 0,
+            content,
+            actions,
+            close,
+        }
+        .render_with_preview(tk, layout, None),
+    )
+}
+
+fn title(f: &Form) -> String {
+    t(if f.receive.checking {
         "connections:draft.checkAddress"
     } else if f.receive.location.is_some() {
         "connections:explorer.details"
     } else {
         "connections:draft.receive"
-    });
-    let mut content = col().w_full().gap(tk.r(0.95));
-    let mut head = row()
-        .w_full()
-        .center_y()
-        .pr(tk.r(1.65))
-        .gap(tk.r(0.6))
-        .flex_wrap()
-        .child(
-            text(title.clone())
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .role("heading"),
+    })
+}
+
+fn address_kind(r: &Value) -> String {
+    if r["taproot"] == true {
+        "P2TR".to_owned()
+    } else if r["total"] == 1 {
+        "P2WPKH".to_owned()
+    } else {
+        format!(
+            "P2WSH · {}",
+            tr(
+                "connections:draft.quorum",
+                &[
+                    ("k", &r["required"].to_string()),
+                    ("n", &r["total"].to_string())
+                ]
+            )
         )
-        .child(rune::el().grow(1.));
+    }
+}
+
+fn address_content(a: &App, tk: &Tk, f: &Form, width: f32) -> (El, Vec<El>) {
+    let inspecting = f.receive.location.is_some();
+    let mut footer = Vec::new();
+    let mut content = col().w_full().gap(tk.r(0.95));
+    let mut head = row().w_full().center_y().gap(tk.r(0.6)).flex_wrap();
+    if inspecting {
+        head = head
+            .pr(tk.r(1.65))
+            .child(
+                text(title(f))
+                    .font(tk.tlg(600.))
+                    .color(tk.fg)
+                    .role("heading"),
+            )
+            .child(rune::el().grow(1.));
+    }
     if let Some(r) = &f.review {
         let address = r["address"].as_str().unwrap_or_default();
-        let kind = if r["taproot"] == true {
-            "P2TR".to_owned()
-        } else if r["total"] == 1 {
-            "P2WPKH".to_owned()
-        } else {
-            format!(
-                "P2WSH · {}",
-                tr(
-                    "connections:draft.quorum",
-                    &[
-                        ("k", &r["required"].to_string()),
-                        ("n", &r["total"].to_string())
-                    ]
-                )
-            )
-        };
-        head = head
-            .child(text(kind).font(tk.txs(500.)).color(tk.muted_fg))
-            .child(
-                row()
-                    .center_y()
-                    .gap(tk.r(0.32))
-                    .px(tk.r(0.55))
-                    .py(tk.r(0.25))
-                    .radius(tk.r(0.8))
-                    .fill(tk.muted)
-                    .child(ic(&I::BITCOIN, tk.r(0.95), tk.chart_btc))
-                    .child(
-                        text(r["network"].as_str().unwrap_or_default().to_owned())
-                            .font(tk.txs(500.))
-                            .color(tk.fg),
-                    ),
-            );
-        content = content
-            .child(head)
-            .children(super::super::local::address_status(a, tk, r));
+        let kind = address_kind(r);
+        if inspecting {
+            head = head
+                .child(text(kind.clone()).font(tk.txs(500.)).color(tk.muted_fg))
+                .child(
+                    row()
+                        .center_y()
+                        .gap(tk.r(0.32))
+                        .px(tk.r(0.55))
+                        .py(tk.r(0.25))
+                        .radius(tk.r(0.8))
+                        .fill(tk.muted)
+                        .child(ic(&I::BITCOIN, tk.r(0.95), tk.chart_btc))
+                        .child(
+                            text(r["network"].as_str().unwrap_or_default().to_owned())
+                                .font(tk.txs(500.))
+                                .color(tk.fg),
+                        ),
+                );
+            content = content.child(head);
+        }
+        content = content.children(super::super::local::address_status(a, tk, r));
         let block = address_block(tk, r, address, compare(&f.receive.comparison.text, address));
         if f.receive.checking {
             content = content.child(block);
@@ -661,15 +718,18 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                 .child(ui::helper(tk, &t("connections:draft.compareHint")))
                 .child(check_panel(a, tk, f, r, address));
         } else {
+            if let Some(error) = &f.error {
+                content = content.child(crate::ui::error_line(tk, error));
+            }
             let zoomed = f.receive.zoomed;
-            let wide = a.shell.window_w >= tk.r(52.);
+            let wide = width >= tk.r(52.);
             let mut detail = col().gap(tk.r(0.65));
             detail = if wide {
                 detail.w(0.).grow(1.)
             } else {
                 detail.w_full()
             };
-            if let Some(wallet) = super::super::current(a) {
+            if inspecting && let Some(wallet) = super::super::current(a) {
                 detail = detail.child(
                     text(wallet.label.clone())
                         .font(tk.tlg(600.))
@@ -678,10 +738,18 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                         .wrap_anywhere(),
                 );
             }
+
             detail = detail.child(copy_target(tk, "wd-copy-address", block));
             let dirty = f.receive.label.text.trim() != r["label"].as_str().unwrap_or_default();
             if a.wallets.detail.queue.workspace["revision"].is_i64() {
-                let name = t("connections:explorer.addressLabel");
+                let name = t(if inspecting {
+                    "connections:explorer.addressLabel"
+                } else {
+                    "connections:draft.receiveNote"
+                });
+                if !inspecting {
+                    detail = detail.child(ui::label(tk, &name));
+                }
                 let input = rune::text_input(&f.receive.label, tk.tsm(400.))
                     .key("wd-address-label")
                     .single_line()
@@ -690,7 +758,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                     .px(tk.r(0.7))
                     .color(tk.fg)
                     .label(name.clone())
-                    .placeholder(name, tk.muted_fg)
+                    .placeholder(if inspecting { name } else { String::new() }, tk.muted_fg)
                     .on_edit_opt(|a: &mut App| {
                         Some(&mut a.wallets.detail.draft.as_mut()?.receive.label)
                     })
@@ -722,7 +790,14 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                     });
                 }
                 detail = detail.child(line);
-                if r["branch"] == 0 && (dirty || r["label"].is_string()) {
+                if f.receive.label.text.trim().chars().count() > 120 {
+                    detail = detail.child(crate::ui::error_line(
+                        tk,
+                        t("connections:draft.receiveNoteLimit"),
+                    ));
+                } else if !inspecting && r["label"].as_str().is_none_or(str::is_empty) {
+                    detail = detail.child(ui::helper(tk, &t("connections:draft.receiveNoteHelp")));
+                } else if r["branch"] == 0 && (dirty || r["label"].is_string()) {
                     detail = detail.child(ui::helper(tk, &t("connections:explorer.assigned")));
                 }
             }
@@ -763,9 +838,11 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                 col().items_center()
             };
             let size = if zoomed {
-                let w = a.shell.window_w / tk.r(1.) - if wide { 32. } else { 6. };
+                let w = width / tk.r(1.) - if wide { 32. } else { 6. };
                 let h = crate::shell::window_h(a) / tk.r(1.) - if wide { 17. } else { 33. };
                 w.min(h).clamp(21., 34.)
+            } else if wide && !inspecting {
+                19.
             } else {
                 15.
             };
@@ -789,7 +866,12 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                         .on_press(toggle_zoom),
                 );
             }
-            content = content.child(body.w_full().gap(tk.r(1.35)).child(detail));
+            content = content.child(
+                body.key("wd-address-body")
+                    .w_full()
+                    .gap(tk.r(1.35))
+                    .child(detail),
+            );
             if f.receive.location.is_some() {
                 let mut actions = row().w_full().gap(tk.r(0.5)).flex_wrap();
                 if can_pay(a, r) {
@@ -864,60 +946,69 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
                 .children(
                     (f.receive.copied && (f.receive.location.is_some() || r["branch"] == 1))
                         .then(|| ui::helper(tk, &t("connections:safety.compare"))),
-                )
-                .child(
-                    ui::dialog_footer(
-                        tk,
-                        vec![
-                            button(
-                                tk,
-                                "wd-verify-address",
-                                if f.receive.copied {
-                                    Variant::Default
-                                } else {
-                                    Variant::Outline
-                                },
-                                Size::Sm,
-                                Some(&I::SHIELD_CHECK),
-                                &t("connections:draft.checkAddress"),
-                                true,
-                            )
-                            .on_press(|a: &mut App| {
-                                if let Some(f) = &mut a.wallets.detail.draft
-                                    && f.receiving
-                                {
-                                    f.receive.zoomed = false;
-                                    f.receive.checking = true;
-                                    f.receive.recorded = false;
-                                    f.receive.displayed = false;
-                                    f.receive.comparison = TextEdit::default();
-                                }
-                            }),
-                            button(
-                                tk,
-                                "wd-copy-receive",
-                                if f.receive.copied {
-                                    Variant::Outline
-                                } else {
-                                    Variant::Default
-                                },
-                                Size::Sm,
-                                Some(&I::COPY),
-                                &t("connections:draft.copy"),
-                                true,
-                            )
-                            .on_press(copy),
-                        ],
-                    )
-                    .flex_wrap(),
                 );
+            footer = vec![
+                button(
+                    tk,
+                    "wd-verify-address",
+                    if f.receive.copied {
+                        Variant::Default
+                    } else {
+                        Variant::Outline
+                    },
+                    Size::Sm,
+                    Some(&I::SHIELD_CHECK),
+                    &t("connections:draft.checkAddress"),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    if let Some(f) = &mut a.wallets.detail.draft
+                        && f.receiving
+                    {
+                        f.receive.zoomed = false;
+                        f.receive.checking = true;
+                        f.receive.recorded = false;
+                        f.receive.displayed = false;
+                        f.receive.comparison = TextEdit::default();
+                    }
+                }),
+                button(
+                    tk,
+                    "wd-copy-receive",
+                    if f.receive.copied {
+                        Variant::Outline
+                    } else {
+                        Variant::Default
+                    },
+                    Size::Sm,
+                    Some(&I::COPY),
+                    &t("connections:draft.copy"),
+                    true,
+                )
+                .on_press(copy),
+            ];
         }
     } else {
-        content = content.child(head).child(if let Some(e) = &f.error {
+        if inspecting {
+            content = content.child(head);
+        }
+        content = content.child(if let Some(e) = &f.error {
             crate::ui::error_line(tk, e)
         } else {
             ui::helper(tk, &t("connections:draft.loadingAddress"))
         });
+    }
+    (content, footer)
+}
+
+pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
+    if let Some(m) = &f.message {
+        message::mount(a, tk, layer, f, m);
+        return;
+    }
+    let (mut content, actions) = address_content(a, tk, f, a.shell.window_w);
+    if !actions.is_empty() {
+        content = content.child(ui::dialog_footer(tk, actions).flex_wrap());
     }
     ui::dialog(
         a,
@@ -935,7 +1026,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form) {
         } else {
             tk.r(34.)
         },
-        &title,
+        &title(f),
         content,
         close,
     );
@@ -1005,22 +1096,12 @@ mod tests {
 
     #[test]
     fn qr_click_enlarges_in_place_and_preserves_the_copy_button() {
-        fn render(a: &App, _: &mut rune::Cx<App>) -> El {
-            let mut layer = vec![];
-            mount(
-                a,
-                &a.tk(),
-                &mut layer,
-                a.wallets.detail.draft.as_ref().unwrap(),
-            );
-            rune_kit::root(col().key("sh-root").w_full().h_full(), layer)
-        }
         for size in [(860., 740.), (1440., 960.)] {
             let mut rt = rune::App::new(rune::AppSpec::new(
                 "receive",
                 size,
                 page::tests::payment,
-                render,
+                page::tests::shell_view,
             ))
             .headless_runtime(size, rune::Env::new(true, 1.));
             rt.update(|a, _| {
@@ -1038,6 +1119,14 @@ mod tests {
                     .unwrap()
                     .rect
             };
+            assert!(
+                rt.find("wallet-workspace").is_some() && rt.find("wd-receive-dialog").is_none()
+            );
+            assert!(
+                rt.find("wallet-detail").is_none()
+                    && rt.find("sh-sidebar").is_some()
+                    && rt.find("wt-nav").is_some()
+            );
             let qr = rect(&rt, "wd-zoom-qr");
             rt.click("wd-zoom-qr");
             rt.settle_all();
@@ -1066,6 +1155,117 @@ mod tests {
                     .zoomed
             );
         }
+    }
+
+    #[test]
+    fn the_sidebar_switches_pages_without_restarting_the_active_task() {
+        let size = (1440., 900.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "wallet navigation",
+            size,
+            page::tests::payment,
+            page::tests::shell_view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.shell.window_w = size.0;
+            a.prefs.ai_features = true;
+            a.wallets.detail.policy = signers::Policy::Ready { required: 2, total: 3 };
+            a.wallets.detail.utxos = crate::wallets::detail::Read::Ready(json!({
+                "wallet":{"kind":"descriptor","backend":{"kind":"electrum"},"chain":"bitcoin","network":"signet"},
+                "freshness":{"status":"current"},
+                "utxos":[{"asset":"BTC","confirmation_status":"confirmed","amount_sat":10000,"outpoint":"coin:0"}]
+            }));
+            a.wallets.detail.draft = None;
+            a.wallets.detail.tab = crate::wallets::detail::Tab::Coins;
+            a.wallets.detail.selected.insert("coin:0".into(), 10000);
+        });
+        rt.settle_all();
+        assert!(rt.find("wd-tab-send").is_none());
+        rt.click("wd-tab-receive");
+        rt.settle_all();
+        assert!(receive_active(&rt.state));
+        assert!(rt.state.wallets.detail.selected.is_empty());
+        assert!(rt.find("wd-tab-send").is_some());
+        rt.update(|a, _| scene_receive(a, false, false));
+        rt.settle_all();
+        let before = rt.state.sent.len();
+        assert!(rt.find("sh-side-panel").is_none());
+        rt.click("wd-tab-receive");
+        rt.settle_all();
+        assert!(rt.find("wd-copy-receive").is_some());
+        rt.click("wd-tab-send");
+        rt.settle_all();
+        assert!(editing(&rt.state) && rt.find("wt-nav").is_some());
+        assert!(
+            rt.state
+                .wallets
+                .detail
+                .draft
+                .as_ref()
+                .unwrap()
+                .selected
+                .is_empty()
+        );
+        let serial = rt.state.wallets.detail.dialogs;
+        rt.click("wd-tab-send");
+        rt.settle_all();
+        assert_eq!(serial, rt.state.wallets.detail.dialogs);
+        rt.click("wd-tab-transactions");
+        rt.settle_all();
+        assert!(rt.state.wallets.detail.draft.is_none());
+        assert!(rt.find("sh-side-panel").is_some());
+        assert_eq!(
+            rt.state.wallets.detail.tab,
+            crate::wallets::detail::Tab::Transactions
+        );
+        assert_eq!(rt.state.route.path(), "/connections/w");
+        assert_eq!(rt.state.sent.len(), before);
+    }
+
+    #[test]
+    fn receive_keeps_the_wallet_and_history_and_never_treats_an_inspection_as_receive() {
+        let mut a = page::tests::payment();
+        scene_receive(&mut a, false, false);
+        assert!(receive_active(&a) && crate::wallets::focused(&a));
+        let before = (a.back.len(), a.forward.len());
+        toggle_zoom(&mut a);
+        a.go_back();
+        assert!(receive_active(&a));
+        a.go_back();
+        assert!(a.wallets.detail.draft.is_none());
+        assert_eq!(a.route.path(), "/connections/w");
+        assert_eq!((a.back.len(), a.forward.len()), before);
+        scene_address(&mut a, 0);
+        assert!(!receive_active(&a) && !crate::wallets::focused(&a));
+        scene_receive(&mut a, false, false);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        assert!(!receive_active(&a));
+    }
+
+    #[test]
+    fn note_is_explicit_bound_to_the_displayed_address_and_blocks_advancing_until_saved() {
+        let mut a = page::tests::payment();
+        scene_receive(&mut a, false, false);
+        a.wallets.detail.queue.workspace = json!({"revision":5});
+        let f = a.wallets.detail.draft.as_mut().unwrap();
+        let address = f.review.as_ref().unwrap()["address"].clone();
+        f.receive.label = TextEdit::new("x".repeat(121));
+        a.sent.clear();
+        save_label(&mut a);
+        assert!(a.sent.is_empty());
+        a.wallets.detail.draft.as_mut().unwrap().receive.label = TextEdit::new("  Invoice 44  ");
+        next(&mut a);
+        assert!(a.sent.is_empty());
+        save_label(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        let (kind, payload) = &a.sent[0];
+        assert_eq!(kind, pro::SIGNERS);
+        assert_eq!(payload["revision"], 5);
+        assert_eq!(payload["wallet"], "w");
+        assert_eq!(payload["subjects"], json!(["0/12"]));
+        assert_eq!(payload["detail"]["label"], "Invoice 44");
+        assert_eq!(payload["detail"]["address"], address);
     }
 
     #[test]
