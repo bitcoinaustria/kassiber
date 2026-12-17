@@ -194,7 +194,7 @@ pub fn is_open(app: &App) -> bool {
     app.wallets.add.scanner.open
 }
 
-fn close(app: &mut App) {
+pub(super) fn close(app: &mut App) {
     // Dropping the camera stops the capture.
     app.wallets.add.scanner = State::default();
 }
@@ -205,7 +205,7 @@ fn use_scanned(app: &mut App) {
         return;
     };
     close(app);
-    crate::wallets::add::on_material_scanned(app, m);
+    super::accept_export(app, m);
 }
 
 /// A mode button: the collection starts over and the status says what it looks for (a scan

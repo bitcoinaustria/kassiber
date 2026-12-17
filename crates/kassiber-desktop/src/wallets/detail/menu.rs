@@ -43,7 +43,7 @@ impl Availability {
         let mut state = Self::default();
         if a.locked
             || a.shell.settings_open
-            || a.ov.add_open
+            || crate::wallets::add::showing(a)
             || a.shell.switching_profile.is_some()
             || a.onboarding.import_root_error.is_some()
             || wallets::focused(a)

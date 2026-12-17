@@ -73,17 +73,20 @@ There is no hosted signing service, device bridge, Python or Java runtime.
 ## Add a wallet
 
 Public setup and configuration exchange work in **both modes**. Selecting a source does not open USB,
-start a camera or sync. In wide windows, pick a category on the left, search the
-source list in the middle and choose the import method on the right.
+start a camera or sync. Pick a category on the left and a method on the right,
+or search across all categories by source or format.
 In narrow windows the category menu sits next to search.
 
 1. In a book bound to a Bitcoin network, open **Wallets & sources → + Add**.
-   The **Add connection** dialog starts on **Wallet export**.
-   Choose **Import wallet** for an existing descriptor or plaintext BSMS
-   configuration. Choose **Set up wallet** for individual public keys.
-   Or select a hardware wallet in the catalog to start with a specific USB device or
-   offline method. Reading a device or scanning a code requires a separate
-   action. The Ledger entry also offers Ledger Live CSV import.
+   In **Wallets**, choose **Import wallet** for an existing descriptor or
+   plaintext BSMS configuration. Choose **Set up from public keys** for
+   individual public keys. Under **Connect hardware wallet**, filter by
+   name and select a device logo, or choose the offline QR or file option.
+   **Find USB devices** lists possible matches once, locally. If several
+   devices of one type appear, disconnect the others and search again.
+   Confirm the account path before requesting a key. Reading a device and
+   starting the camera each require a separate action. Ledger Live CSV
+   import has its own entry.
    **Address list** watches individual addresses.
 2. Choose **Single signature** or **Multisig**, then **Script type**.
    Native SegWit is the default in both cases. Single signature also
@@ -163,7 +166,7 @@ selected script and standard derivation. A public `crypto-hdkey` needs the origi
 chain code and parent fingerprint. Verify each origin independently. QR
 support depends on the device's encoding and firmware.
 
-For existing wallets choose **Wallet export → Import wallet**. Public
+For existing wallets choose **Import wallet**. Public
 descriptor text can contain a multipath policy, both branches or Sparrow's
 matching combined and separate descriptors. For Bitcoin Core
 `listdescriptors` JSON or `importdescriptors` arrays, choose the account

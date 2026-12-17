@@ -173,7 +173,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     grid::mount_menu(app, tk, layer);
     goal::mount_sheet(app, tk, layer);
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         add_connection::dialog(app, cx, tk, layer);
     }
     page

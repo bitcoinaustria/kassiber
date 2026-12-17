@@ -63,6 +63,8 @@ pub(super) struct Setup {
     shared_index: TextEdit,
     pub open: bool,
     catalog: Option<(&'static str, Method)>,
+    dialog_route: Option<String>,
+    device_filter: Option<TextEdit>,
     scan: Option<super::airgap::Scan>,
     serial: u64,
     generation: u64,
@@ -243,9 +245,12 @@ pub(super) fn from_catalog(a: &mut App, id: &'static str, method: Method) {
     if method == Method::Import || !super::add::hardware::offers(a, id, method) {
         return;
     }
+    let device_filter =
+        super::add::hardware::active(a).then(|| std::mem::take(&mut a.wallets.add.device_search));
     super::add::close(a);
-    a.navigate("/connections");
     open(a);
+    a.wallets.pro.dialog_route = Some(a.route.path().to_owned());
+    a.wallets.pro.device_filter = device_filter;
     a.wallets.pro.catalog = Some((id, method));
 }
 pub(super) fn from_parent(a: &mut App, parent: Parent) {
@@ -265,6 +270,7 @@ fn back_to_catalog(a: &mut App) {
         close(a);
         return;
     };
+    let devices = a.wallets.pro.device_filter.take();
     let category = a.ov.add_category;
     let query = std::mem::take(&mut a.ov.add_search);
     close(a);
@@ -272,9 +278,13 @@ fn back_to_catalog(a: &mut App) {
     a.ov.add_search = query;
     a.ov.add_category = category;
     a.ov.add_selected = Some(id);
+    if let Some(filter) = devices {
+        super::add::hardware::show(a);
+        a.wallets.add.device_search = filter;
+    }
 }
 pub(super) fn start(a: &mut App) {
-    if a.locked || a.prefs.hide_sensitive() || a.ov.add_open || super::focused(a) {
+    if a.locked || a.prefs.hide_sensitive() || a.ov.add_open || visible(a) || super::focused(a) {
         return;
     }
     a.navigate("/connections");
@@ -298,6 +308,7 @@ fn open(a: &mut App) {
 pub(super) fn scene_connect(a: &mut App) {
     super::scene_route(a, "/connections");
     super::add::open(a, None);
+    super::add::hardware::show(a);
     a.ov.add_selected = Some("coldcard");
     super::add::settle(a);
 }
@@ -464,16 +475,23 @@ fn device(a: &mut App, model: usb::Device) {
         usb::Action::Read(vec![path]),
     ));
 }
+pub(super) fn in_dialog(a: &App) -> bool {
+    a.wallets.pro.dialog_route.is_some() && visible(a)
+}
 pub(super) fn visible(a: &App) -> bool {
     let s = &a.wallets.pro;
     s.open
         && !a.locked
         && !a.prefs.hide_sensitive()
         && s.generation == a.book_generation
-        && (a.route.path() == "/connections"
-            || s.parent
-                .as_ref()
-                .is_some_and(|p| a.route.path().strip_prefix("/connections/") == Some(&p.wallet)))
+        && if let Some(route) = &s.dialog_route {
+            !a.ov.add_open && route == a.route.path()
+        } else {
+            a.route.path() == "/connections"
+                || s.parent.as_ref().is_some_and(|p| {
+                    a.route.path().strip_prefix("/connections/") == Some(&p.wallet)
+                })
+        }
 }
 pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     if !a.wallets.pro.open {
@@ -1565,6 +1583,9 @@ pub(super) fn escape(a: &mut App) {
         a.wallets.pro.menu = false;
     } else if s.discovery.is_some() {
         discovery::back(a);
+    } else if s.slots.is_empty() && s.catalog.is_some() {
+        // Back while the initial local network read is pending drops its ticket.
+        back_to_catalog(a);
     } else if s.busy.is_some() || s.usb.is_some() {
         close(a);
     } else if s.slots.is_empty() || !s.adding {
@@ -1991,8 +2012,13 @@ mod tests {
         a.ov.add_search = TextEdit::new("multisig");
         from_catalog(&mut a, "descriptor", Method::Keys);
         assert!(a.wallets.pro.open);
+        a.wallets.pro.busy = None;
         a.wallets.pro.resize(3);
-        back_to_catalog(&mut a);
+        a.forward.push(crate::app::Route("/transactions".into()));
+        a.go_forward();
+        assert_eq!(a.forward.len(), 1);
+        assert!(in_dialog(&a));
+        a.go_back();
         assert!(a.ov.add_open);
         assert_eq!(a.ov.add_search.text, "multisig");
         assert!(!a.wallets.pro.open);

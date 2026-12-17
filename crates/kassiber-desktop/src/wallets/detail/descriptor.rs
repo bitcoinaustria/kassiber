@@ -90,7 +90,7 @@ fn current(a: &App) -> Option<&Output> {
         o.wallet == d.wallet
             && o.tab == d.tab
             && !a.shell.settings_open
-            && !a.ov.add_open
+            && !crate::wallets::add::showing(a)
             && signers::visible(a)
     })
 }

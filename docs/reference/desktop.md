@@ -577,14 +577,13 @@ between legs is UI-only when the daemon data is already available.
 **Wallets & sources** shows the balance and trend across the book alongside
 transaction counts, the tax-free split where available and any coverage issues.
 Choose **+ Add** to open the **Add connection** catalog in either edition.
-The first entry, **Wallet export**, offers **Import wallet** for an existing
-Bitcoin wallet and **Set up wallet** to assemble one from public keys.
-Selecting a method opens its form directly. Device access and saving each
-require a separate action.
-Choose a category in the list or, in narrow windows, next to search.
-Type to search across categories.
-Select a device or **Wallet export** to see its
-[available connection methods](kassiber-pro.md#add-a-wallet). Both editions
+Choose a category on the left or, in narrow windows, next to search.
+Search across categories by name or format. Each result opens its own form.
+For example, Ledger USB setup and Ledger Live CSV import are separate results.
+Under **Wallets**, choose **Import wallet**, **Connect hardware wallet** or
+**Set up from public keys**. The [hardware picker](kassiber-pro.md#add-a-wallet)
+lets you filter devices, choose a logo or use QR or a file. Device access and
+saving each require a separate action. Both editions
 can read public accounts and share [wallet configurations](kassiber-pro.md#offline-devices-and-recovery)
 from **Signers**. Only Pro can coordinate a payment.
 
@@ -1887,12 +1886,13 @@ the gap from its date on; clearing it asks again.
 For an existing Bitcoin wallet, open or drop one public export file, paste
 the export or scan its QR code. Selecting a source such as Sparrow keeps its
 instructions in the dialog. For a bare xpub or tpub, select the address type.
-**Review wallet** derives addresses locally for the active book. Check the
+An unambiguous file or QR export opens a local address preview for the active
+book. For pasted text, choose **Review wallet**. Check the
 addresses and origins, name the wallet and optionally select a server.
 The scan window and birthday are under **Advanced settings**. Saving without
 opting into a scan makes no network request.
 
-In both editions, **Wallet export → Set up wallet** opens the signer editor.
+In both editions, **Set up from public keys** opens the signer editor in the dialog.
 Pick a signature policy
 and a compatible **Script type** at the top. The same editor accepts each
 public key. Multisig adds a scrollable signer list beside the editor or

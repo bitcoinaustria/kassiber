@@ -172,7 +172,7 @@ impl RefreshTarget {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Replace the page itself. There is no interactive wallet, add dialog or
     // transaction behind the setup and payment screens.
-    if pro::visible(app) {
+    if pro::visible(app) && !pro::in_dialog(app) {
         return pro::page(app, cx, tk, layer);
     }
     #[cfg(feature = "pro")]
@@ -201,7 +201,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         list::view(app, cx, tk, layer)
     };
     // The Add connection dialog mounts over every Wallets route (the Overview mounts its own).
-    if app.ov.add_open {
+    if add::showing(app) {
         add::dialog(app, cx, tk, layer);
     }
     accounts::mount(app, tk, layer);
@@ -252,18 +252,20 @@ pub(crate) fn focused(app: &App) -> bool {
     if detail::payment_active(app) || detail::receive_active(app) {
         return true;
     }
-    pro::visible(app)
+    pro::visible(app) && !pro::in_dialog(app)
 }
 
 /// Wallet tasks are transient pages, not routes. Keep route history intact
 /// for keyboard, mouse and trackpad navigation.
 pub(crate) fn task_back(app: &mut App) -> bool {
-    if !focused(app) {
+    if !focused(app) && !add::showing(app) {
         return false;
     }
     if app.shell.popup.is_some() || app.shell.settings_open {
         app.shell.close_popups();
         app.shell.settings_open = false;
+    } else if app.ov.add_open {
+        add::back(app);
     } else if pro::visible(app) {
         pro::escape(app);
     } else {
@@ -394,6 +396,13 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if app.shell.popup == Some(crate::shell::Popup::Wallets) {
+        return false;
+    }
+    if pro::in_dialog(app) {
+        if matches!(ev.key, rune::Key::Escape) {
+            pro::escape(app);
+            return true;
+        }
         return false;
     }
     if focused(app) {

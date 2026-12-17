@@ -274,7 +274,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     if super::focused(a)
         || super::detail::editing_or_reviewing(a)
         || a.wallets.mark.is_some()
-        || a.ov.add_open
+        || crate::wallets::add::showing(a)
         || a.shell.settings_open
         || a.detail.open.is_some()
     {

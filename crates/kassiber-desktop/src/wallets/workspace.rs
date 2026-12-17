@@ -19,6 +19,7 @@ pub(super) struct Layout {
     transaction: bool,
     focused: bool,
     simulation: bool,
+    dialog: bool,
     pub width: f32,
     pub split: bool,
     pad: f32,
@@ -27,7 +28,14 @@ pub(super) struct Layout {
 impl Layout {
     pub fn setup(a: &App, cx: &Cx<App>, tk: &Tk, simulation: bool) -> Self {
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
+        let dialog = super::pro::in_dialog(a);
+        let width = if dialog {
+            (width - tk.r(2.)).min(tk.r(55.))
+        } else {
+            width
+        };
         Self {
+            dialog,
             embedded: false,
             named_in_sidebar: false,
             rail: false,
@@ -57,6 +65,7 @@ impl Layout {
             transaction: true,
             focused: false,
             simulation: false,
+            dialog: false,
             width,
             split: width >= tk.r(57.),
             pad: if embedded {
@@ -399,6 +408,9 @@ impl Page<'_> {
                     .child(el().grow(1.))
                     .children(actions),
             );
+        }
+        if layout.dialog {
+            return frame.label(self.title);
         }
         row()
             .key("wallet-workspace")

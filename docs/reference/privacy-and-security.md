@@ -1884,7 +1884,9 @@ The desktop asks for the address type of a bare xpub or tpub before local
 preview. Import does not probe a server for the address type. Server
 selection is optional and scanning after import is off by default.
 Browsing the catalog or changing the device, script type, account index
-or derivation path starts no device scan. An explicit USB read sends the requested account path to
+or derivation path starts no device scan. **Find USB devices** enumerates
+local USB devices and possible serial ports once. The list is provisional.
+It opens no signing session and requests no key. An explicit USB read sends the requested account path to
 the selected device family. QR scanning starts only on request. Wallet
 configuration exchange works locally without a hosted service. Files,
 clipboard history and QR codes can expose every cosigner key, the signing
@@ -1919,7 +1921,8 @@ against software with access to the same user account. Turning it on grants
 no network consent and no signing rights.
 
 [Pro mode](kassiber-pro.md) keeps spending keys on external signers.
-Selecting a USB family starts one local device action. The app does not
+During setup, choosing a USB device opens the account form. Each explicit
+read or signing request starts one local device action. The app does not
 poll devices, contact simulators or perform online PIN unlock. USB signing
 can share the payment, public policy and cosigner keys with the device.
 Pairing information is transient. Reject unexpected requests on the device.

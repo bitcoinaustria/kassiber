@@ -63,7 +63,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             crate::ui::feedback::free_height(app, tk, 0.0),
         ));
         dialogs::mount(app, tk, layer);
-        if app.ov.add_open {
+        if crate::wallets::add::showing(app) {
             crate::overview::add_connection::dialog(app, cx, tk, layer);
         }
         return page;
@@ -77,7 +77,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     sections = sections.child(cards::section(app, cx, tk, layer));
     page = page.child(sections);
     dialogs::mount(app, tk, layer);
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
     }
     page

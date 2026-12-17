@@ -1,7 +1,9 @@
 //! Catalog actions open setup forms. Browsing never opens a device.
 use super::super::usb::{DEVICES, Device};
-use crate::{app::App, i18n::t, icons as I, overview::add_connection::Source, theme::Tk};
-use rune::{El, col};
+use crate::ui::button::{Size, Variant, button};
+use crate::{app::App, i18n::t, icons as I, theme::Tk};
+use rune::{El, Tx, col, row, text};
+use std::sync::mpsc;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(in crate::wallets) enum Method {
@@ -21,14 +23,14 @@ pub(super) fn available(app: &App) -> bool {
 }
 
 fn device(id: &str) -> Option<Device> {
-    DEVICES.into_iter().flatten().find(|d| d.source() == id)
+    DEVICES.iter().copied().find(|d| d.source() == id)
 }
 
-fn methods(id: &str) -> impl Iterator<Item = Method> {
+pub(super) fn methods(id: &str) -> impl Iterator<Item = Method> {
     let usb = device(id).map(Method::Usb);
     let airgap = matches!(
         id,
-        "coldcard" | "foundation-passport" | "jade" | "specter-diy"
+        "descriptor" | "coldcard" | "foundation-passport" | "jade" | "specter-diy"
     );
     let export = matches!(
         id,
@@ -71,74 +73,274 @@ pub(super) fn choose(app: &mut App, id: &'static str, method: Method) {
     }
 }
 
-pub(super) fn ordered(app: &App, mut shown: Vec<&'static Source>) -> Vec<&'static Source> {
-    if available(app) {
-        shown.sort_by_key(|src| match src.id {
-            "descriptor" | "address-list" => 0,
-            id if device(id).is_some() || id == "foundation-passport" => 1,
-            _ => 2,
-        });
+pub(super) fn matches(method: Method, id: &str, query: &str) -> bool {
+    match method {
+        Method::Usb(model) => "usb hardware".contains(query) || model.label().to_lowercase().contains(query),
+        Method::Airgap => "airgap hardware qr microsd".contains(query) || t("connections:pro.offlineKey").to_lowercase().contains(query),
+        Method::Keys => "multisig qr microsd xpub bsms keystone krux seedsigner public keys öffentliche schlüssel".contains(query)
+            || t("connections:pro.publicSetup").to_lowercase().contains(query),
+        Method::Import if id=="ledger" => "ledger live csv".contains(query),
+        Method::Import => id=="descriptor" && ("caravan bluewallet vault specter desktop bitcoin core electrum watch-only bsms xpub descriptor".contains(query)
+            || t("connections:pro.importWallet").to_lowercase().contains(query)),
     }
-    shown
 }
 
-pub(super) fn matches(app: &App, id: &str, query: &str) -> bool {
-    available(app)
-        && methods(id).any(|method| match method {
-            Method::Usb(model) => {
-                "usb hardware".contains(query) || model.label().to_lowercase().contains(query)
-            }
-            Method::Airgap => "airgap hardware qr microsd".contains(query),
-            Method::Keys => {
-                "multisig qr microsd xpub bsms keystone krux seedsigner".contains(query)
-            }
-            Method::Import => id == "descriptor"
-                && "caravan bluewallet vault specter desktop bitcoin core electrum watch-only bsms"
-                    .contains(query),
+#[derive(Default)]
+pub(super) enum Devices {
+    #[default]
+    Closed,
+    Ready,
+    Finding(mpsc::Receiver<Vec<(Device, usize)>>),
+    Found(Vec<(Device, usize)>),
+}
+
+pub(in crate::wallets) fn active(a: &App) -> bool {
+    available(a) && !matches!(super::st(a).devices, Devices::Closed)
+}
+
+pub(in crate::wallets) fn show(a: &mut App) {
+    if available(a) {
+        super::stm(a).devices = Devices::Ready;
+    }
+}
+pub(super) fn back(a: &mut App) {
+    super::stm(a).devices = Devices::Closed;
+    super::stm(a).device_search = Default::default();
+}
+fn find(a: &mut App) {
+    if !active(a) || matches!(super::st(a).devices, Devices::Finding(_)) {
+        return;
+    }
+    let (send, rx) = mpsc::channel();
+    super::stm(a).devices = Devices::Finding(rx);
+    std::thread::spawn(move || {
+        let _ = send.send(super::super::usb::candidates());
+    });
+}
+pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
+    if matches!(super::st(a).devices, Devices::Closed) {
+        return false;
+    }
+    if !active(a) {
+        back(a);
+        return false;
+    }
+    let Devices::Finding(rx) = &super::st(a).devices else {
+        return false;
+    };
+    match rx.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => {
+            tx.wake_after(std::time::Duration::from_millis(80));
+            false
+        }
+        result => {
+            super::stm(a).devices = Devices::Found(result.unwrap_or_default());
+            true
+        }
+    }
+}
+
+fn matches_device(model: Device, query: &str) -> bool {
+    model.label().to_lowercase().contains(query)
+        || model.source().contains(query)
+        || "usb".contains(query)
+        || crate::overview::catalog::DEVICES
+            .iter()
+            .any(|s| s.id == model.source() && s.title().to_lowercase().contains(query))
+}
+
+fn matches_offline(query: &str) -> bool {
+    matches(Method::Airgap, "descriptor", query)
+        || "foundation passport keystone krux seedsigner".contains(query)
+        || DEVICES.iter().any(|&model| {
+            matches_device(model, query)
+                && methods(model.source()).any(|m| m == Method::Airgap)
+                && !"usb".contains(query)
         })
 }
 
-pub(super) fn formats(app: &App, id: &str) -> Option<String> {
-    if !available(app) {
-        return None;
+fn offline(a: &mut App) {
+    if active(a) {
+        a.ov.add_selected = Some("descriptor");
+        choose(a, "descriptor", Method::Airgap);
     }
-    let label = match id {
-        "ledger" => "USB · CSV",
-        "coldcard" => "USB · QR · microSD",
-        "jade" | "specter-diy" => "USB · QR",
-        "foundation-passport" => "QR · microSD",
-        "trezor" | "bitbox" => "USB · xpub",
-        "descriptor" => "Descriptor · BSMS · xpub",
-        _ => return None,
-    };
-    Some(label.to_owned())
 }
 
-pub(super) fn panel(app: &App, tk: &Tk, id: &'static str) -> Option<El> {
-    if !has_methods(app, id) {
-        return None;
+pub(super) fn submit_search(a: &mut App) {
+    let query = super::st(a).device_search.text.trim().to_lowercase();
+    let mut hits = DEVICES
+        .iter()
+        .copied()
+        .filter(|&m| matches_device(m, &query));
+    match (hits.next(), hits.next(), matches_offline(&query)) {
+        (Some(model), None, false) => select(a, model),
+        (None, None, true) => offline(a),
+        _ => {}
     }
-    let mut panel = col().w_full().gap(tk.r(0.6));
-    for method in methods(id) {
-        let (key, icon, title, hint) = match method {
-            Method::Usb(_) => ("usb", &I::CABLE, "usb", "usbHint"),
-            Method::Airgap => ("air", &I::SCAN_LINE, "offlineKey", "offlineHint"),
-            Method::Keys => ("keys", &I::KEY_ROUND, "setup", "combineHint"),
-            Method::Import if id == "ledger" => ("csv", &I::FILE_INPUT, "csv", "csvHint"),
-            Method::Import => ("import", &I::FILE_INPUT, "importWallet", "importHint"),
+}
+
+fn select(a: &mut App, model: Device) {
+    if !active(a) || matches!(super::st(a).devices, Devices::Finding(_)) {
+        return;
+    }
+    if let Devices::Found(found) = &super::st(a).devices
+        && found.iter().any(|&(m, n)| m == model && n != 1)
+    {
+        return;
+    }
+    a.ov.add_selected = Some(model.source());
+    choose(a, model.source(), Method::Usb(model));
+}
+
+pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
+    let query = super::st(a).device_search.text.trim().to_lowercase();
+    let mut models: Vec<_> = DEVICES
+        .iter()
+        .copied()
+        .filter(|&m| matches_device(m, &query))
+        .collect();
+    models.sort_by_key(|d| d.label().to_ascii_lowercase());
+    let devices = &super::st(a).devices;
+    let searching = matches!(devices, Devices::Finding(_));
+    let scan = button(
+        tk,
+        "add-find-usb",
+        Variant::Default,
+        Size::Sm,
+        Some(&I::CABLE),
+        &t(match devices {
+            Devices::Finding(_) => "connections:pro.searchingUsb",
+            Devices::Found(_) => "connections:pro.rescanUsb",
+            _ => "connections:pro.findUsb",
+        }),
+        !searching,
+    );
+    let muted = |key| text(t(key)).font(tk.tsm(400.)).color(tk.muted_fg).wrap();
+    let mut body = col()
+        .w_full()
+        .gap(tk.r(0.9))
+        .padding(tk.r(0.65))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.75))
+                .flex_wrap()
+                .child(
+                    text(t("connections:pro.hardwareWallet"))
+                        .font(tk.tlg(600.))
+                        .color(tk.fg)
+                        .role("heading"),
+                )
+                .child(rune::el().grow(1.))
+                .child(if searching { scan } else { scan.on_press(find) }),
+        )
+        .child(muted("connections:pro.scanUsbHelp"));
+    if let Devices::Found(found) = devices {
+        if found.is_empty() {
+            body = body.child(muted("connections:pro.noUsb").role("status"));
+        }
+        models.retain(|model| !found.iter().any(|(m, _)| m == model));
+        for &(model, count) in found {
+            let hint = t(if count > 1 {
+                "connections:pro.multipleUsb"
+            } else {
+                "connections:pro.candidateUsb"
+            });
+            let item = row()
+                .w_full()
+                .gap(tk.r(0.75))
+                .center_y()
+                .child(super::super::usb::logo(a, tk, model.source()))
+                .child(text(model.label()).color(tk.fg).font(tk.tsm(600.)))
+                .child(
+                    text(hint.clone())
+                        .color(tk.muted_fg)
+                        .font(tk.txs(400.))
+                        .wrap()
+                        .grow(1.)
+                        .min_w(0.),
+                );
+            body = body.child(if count == 1 {
+                item.key(format!("detected-{}", model.source()))
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("{} · {hint}", model.label()))
+                    .hover(tk.row_hover)
+                    .padding(tk.r(0.5))
+                    .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+                    .on_press(move |a: &mut App| select(a, model))
+            } else {
+                item
+            });
+        }
+    }
+    if !searching && !models.is_empty() {
+        let columns = if width >= tk.r(33.) {
+            3
+        } else if width >= tk.r(20.) {
+            2
+        } else {
+            1
         };
-        let action = super::super::signer_view::tile(
+        body = body.child(super::super::usb::grid(a, tk, &models, columns, select));
+    }
+    if !matches_offline(&query) {
+        if !searching && !DEVICES.iter().any(|&m| matches_device(m, &query)) {
+            body = body.child(muted("connections:add.noSearchMatch"));
+        }
+        return body;
+    }
+    body.child(
+        super::super::signer_view::tile(
             tk,
-            &format!("add-method-{key}"),
-            icon,
-            &t(&format!("connections:pro.{title}")),
-            &t(&format!("connections:pro.{hint}")),
+            "add-method-air",
+            &I::SCAN_LINE,
+            &t("connections:pro.offlineKey"),
+            &t("connections:pro.offlineHint"),
             false,
         )
-        .w_full()
-        .focus_highlight(tk.accent)
-        .on_press(move |a: &mut App| choose(a, id, method));
-        panel = panel.child(action);
+        .on_press(offline),
+    )
+}
+
+#[cfg(all(test, feature = "tooling"))]
+mod tests {
+    use super::*;
+
+    fn picker() -> App {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        super::super::open(&mut a, None);
+        show(&mut a);
+        a
     }
-    Some(panel)
+
+    #[test]
+    fn ambiguous_devices_cannot_be_chosen_by_enter() {
+        let mut a = picker();
+        super::super::stm(&mut a).devices =
+            Devices::Found(vec![(Device::BitBox, 2), (Device::Trezor, 1)]);
+        a.wallets.add.device_search = rune::TextEdit::new("bitbox");
+        submit_search(&mut a);
+        assert!(active(&a));
+        a.wallets.add.device_search = rune::TextEdit::new("trezor");
+        submit_search(&mut a);
+        assert!(a.wallets.pro.open);
+    }
+
+    #[test]
+    fn device_filter_includes_offline_methods_and_back_discards_results() {
+        for query in ["passport", "qr", "microsd"] {
+            let mut a = picker();
+            a.wallets.add.device_search = rune::TextEdit::new(query);
+            submit_search(&mut a);
+            assert!(a.wallets.pro.open, "{query}");
+        }
+        let mut a = picker();
+        let (send, rx) = mpsc::channel();
+        super::super::stm(&mut a).devices = Devices::Finding(rx);
+        a.go_back();
+        assert!(send.send(vec![(Device::Ledger, 1)]).is_err());
+    }
 }

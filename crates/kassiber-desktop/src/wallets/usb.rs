@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Device {
     Ledger,
     Trezor,
@@ -70,39 +70,122 @@ fn mark(a: &App, tk: &Tk, id: &str, size: f32) -> El {
         .map(|art| crate::logos::fitted_at(a, 2.0, art, tk.r(size), tk.r(size * 1.14)))
         .unwrap_or_else(|| ic(&I::HARD_DRIVE, tk.r(1.25), tk.muted_fg))
 }
-pub const DEVICES: [[Device; 3]; 2] = [
-    [Device::Ledger, Device::Trezor, Device::Coldcard],
-    [Device::BitBox, Device::Jade, Device::Specter],
+pub const DEVICES: &[Device] = &[
+    Device::Ledger,
+    Device::Trezor,
+    Device::Coldcard,
+    Device::BitBox,
+    Device::Jade,
+    Device::Specter,
 ];
+
+/// One local enumeration, without opening a session or requesting a key.
+/// Serial ports are candidates only. Never use Trezor's UDP emulator discovery.
+pub(super) fn candidates() -> Vec<(Device, usize)> {
+    use trezor_client::transport::webusb::WebUsbTransport;
+    let hid = ledger::HidApi::new().ok();
+    DEVICES
+        .iter()
+        .copied()
+        .filter_map(|model| {
+            let count = match model {
+                Device::Ledger => ledger::Ledger::enumerate(hid.as_ref()?).count(),
+                Device::BitBox => hid
+                    .as_ref()?
+                    .device_list()
+                    .filter(|d| bitbox::is_bitbox02(d))
+                    .count(),
+                Device::Trezor => WebUsbTransport::find_devices(false).ok()?.len(),
+                Device::Coldcard => coldcard::api::Api::new().ok()?.detect().ok()?.len(),
+                Device::Jade => jade::SerialTransport::enumerate_potential_ports()
+                    .ok()?
+                    .len(),
+                Device::Specter => specter::SerialTransport::enumerate_potential_ports()
+                    .ok()?
+                    .len(),
+            };
+            (count > 0).then_some((model, count))
+        })
+        .collect()
+}
+
 pub fn choices<const COLUMNS: usize>(a: &App, tk: &Tk, select: fn(&mut App, Device)) -> El {
-    let mut grid = col().w_full().gap(tk.r(0.5));
-    for devices in DEVICES.as_flattened().chunks(COLUMNS) {
-        let mut line = row().w_full().gap(tk.r(0.5));
-        for &d in devices {
-            let id = d.source();
-            let item = col()
-                .key(format!("usb-{d:?}"))
-                .grow(1.0)
-                .w(0.)
-                .min_w(0.0)
-                .center()
-                .gap(tk.r(0.6))
-                .py(tk.r(0.95))
-                .radius(tk.r(0.5))
-                .border(1.0, tk.border)
-                .fill(tk.background)
-                .hover(tk.accent)
-                .role("button")
-                .label(d.label())
-                .focusable(true)
-                .child(mark(a, tk, id, 1.9))
-                .child(rune::text(d.label()).font(tk.tsm(500.0)).color(tk.fg))
-                .on_press(move |a: &mut App| select(a, d));
-            line = line.child(item);
-        }
-        grid = grid.child(line);
+    grid(a, tk, DEVICES, COLUMNS, select)
+}
+
+pub(super) fn grid(
+    a: &App,
+    tk: &Tk,
+    models: &[Device],
+    columns: usize,
+    select: fn(&mut App, Device),
+) -> El {
+    let grid = col().w_full().gap(tk.r(0.5));
+    if models.len() <= 24 {
+        return grid.children(
+            models
+                .chunks(columns)
+                .map(|devices| grid_row(a, tk, devices, columns, select)),
+        );
     }
-    grid
+    let version = (columns, models.to_vec());
+    let models = models.to_vec();
+    let theme = tk.clone();
+    grid.key("usb-device-grid")
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            models.len().div_ceil(columns),
+            tk.r(6.),
+            move |_: &App, i| format!("usb-row-{i}").into(),
+            move |a: &App, i| {
+                let start = i * columns;
+                grid_row(
+                    a,
+                    &theme,
+                    &models[start..(start + columns).min(models.len())],
+                    columns,
+                    select,
+                )
+            },
+        )
+        .virtual_rows_version(version)
+        .virtual_overscan(0.5, 0.25)
+}
+
+fn grid_row(
+    a: &App,
+    tk: &Tk,
+    devices: &[Device],
+    columns: usize,
+    select: fn(&mut App, Device),
+) -> El {
+    let mut line = row().w_full().gap(tk.r(0.5));
+    for &d in devices {
+        let id = d.source();
+        let item = col()
+            .key(format!("usb-{d:?}"))
+            .grow(1.0)
+            .w(0.)
+            .min_w(0.0)
+            .center()
+            .gap(tk.r(0.6))
+            .py(tk.r(0.95))
+            .radius(tk.r(0.5))
+            .border(1.0, tk.border)
+            .fill(tk.background)
+            .hover(tk.accent)
+            .role("button")
+            .label(d.label())
+            .focusable(true)
+            .child(mark(a, tk, id, 1.9))
+            .child(rune::text(d.label()).font(tk.tsm(500.0)).color(tk.fg))
+            .on_press(move |a: &mut App| select(a, d));
+        line = line.child(item);
+    }
+    for _ in devices.len()..columns {
+        line = line.child(rune::el().grow(1.).w(0.));
+    }
+    line
 }
 
 #[cfg(feature = "pro")]

@@ -1956,7 +1956,7 @@ impl App {
     }
 
     pub fn go_forward(&mut self) {
-        if crate::wallets::focused(self) {
+        if crate::wallets::focused(self) || crate::wallets::add::showing(self) {
             return;
         }
         if let Some(r) = self.forward.pop() {

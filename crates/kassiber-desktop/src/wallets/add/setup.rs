@@ -1202,7 +1202,7 @@ fn load_wallet_file(a: &mut App, path: Option<&std::path::Path>) {
         });
     if let Some(material) = material {
         stm(a).setup_error = None;
-        super::on_material_scanned(a, material);
+        super::accept_export(a, material);
     } else {
         stm(a).setup_error = Some(t("connections:pro.badWalletFile"));
     }
@@ -1293,7 +1293,7 @@ fn choose_account(a: &mut App, index: usize, generation: u64) {
         material.push('\n');
         material.push_str(change);
     }
-    super::on_material_scanned(a, material);
+    super::accept_export(a, material);
 }
 fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &st(app).form;
@@ -1444,9 +1444,7 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         }
     }
     if !app.prefs.hide_sensitive()
-        && (f.wallet_material.text.contains("\"descriptors\"")
-            || (f.wallet_material.text.trim_start().starts_with('[')
-                && f.wallet_material.text.contains("\"desc\"")))
+        && super::has_account_list(&f.wallet_material.text)
         && selected(app).id == "descriptor"
     {
         let generation = st(app).preview_gen;
@@ -4247,7 +4245,7 @@ fn import_summary_panel(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     )
 }
 
-pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, width: f32) -> El {
     let src = selected(app);
     let wide = meta(src.id).kind() == SetupKind::Btcpay;
     let rail_w = if wide { 240.0 } else { 310.0 };
@@ -4262,6 +4260,10 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(1.0))
         .role("form")
         .label(tr("connections:add.setupTitle", &[("title", &src.title())]));
+    let stacked = src.id == "descriptor" && width < tk.r(45.);
+    if stacked {
+        form = form.child(import_summary_panel(app, cx, tk));
+    }
     let reviewing = wide && super::btcpay::reviewing(app);
     if !reviewing && let Some(choice) = source_mode_choice(app, tk) {
         form = form.child(choice);
@@ -4471,6 +4473,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .child(form),
             ),
     );
+    if stacked {
+        return right;
+    }
     row()
         .w_full()
         .h_full()
