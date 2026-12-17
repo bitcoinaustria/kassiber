@@ -973,6 +973,7 @@
     "differentExample": "Die Kassiber-CLI hat ein anderes als das ausgewählte Demo-Buch zurückgegeben.",
     "leaveFailed": "Die Demo konnte nicht verlassen werden.",
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
+    "localRefresh": "Die Unternehmensdemo lädt nur lokale Beispieldaten.",
     "providersLost": "Die in der vorherigen Demo eingerichteten Assistenten-Provider konnten nicht übernommen werden. Richte sie unter Einstellungen → Assistent erneut ein.",
     "opened": "Du bist im Demo-Buch: Beispieldaten, getrennt von deinen eigenen Büchern. Zum Verlassen auf den Buchnamen klicken.",
     "private": "Demo für Privatpersonen",
