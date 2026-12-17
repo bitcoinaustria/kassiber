@@ -143,6 +143,10 @@ and downloads. The build downloads tools and dependencies. Linux x86-64 is
 the tested host. Apple Silicon needs `linux/amd64` emulation, which can be
 slow and has not been verified here. Hashing and extraction run inside the
 container. A remote Docker context would resolve bind mounts on the remote host.
+Use real directories for both Cargo targets and `target/reproduce`. Each run uses fresh
+Cargo build directories to avoid reusing OpenSSL with a previous tag's build
+timestamp. The registry cache and the rebuilt binaries in `target/reproduce`
+remain available after the check.
 
 The script rebuilds two executables, prints SHA-256 hashes and compares three
 files byte for byte. The CLI must match both the standalone copy in the tarball

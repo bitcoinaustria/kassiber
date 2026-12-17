@@ -33,11 +33,18 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$channel" in dev|prerelease|release) ;; *) echo "--channel is dev, prerelease or release" >&2; exit 2 ;; esac
+# A host symlink to an external build tree need not resolve in the container.
+for dir in target target/reproduce crates/kassiber-desktop/target; do
+  if [ -L "$ROOT/$dir" ]; then
+    echo "Use a clean checkout without a symlink at $dir" >&2
+    exit 2
+  fi
+done
 if [ -n "$compare" ]; then
   [ -d "$compare" ] || { echo "--compare needs a directory with the release downloads: $compare" >&2; exit 2; }
   compare="$(cd "$compare" && pwd -P)"
   case "$compare/" in
-    "$ROOT/target/reproduce/"*) echo "--compare must be outside target/reproduce, which this script clears" >&2; exit 2 ;;
+    "$ROOT/target/reproduce/"*) echo "--compare must be outside target/reproduce" >&2; exit 2 ;;
   esac
   for file in kassiber-cli-linux-x64.tar.gz kassiber-linux-x64.deb; do
     [ -f "$compare/$file" ] || { echo "missing $compare/$file" >&2; exit 1; }
@@ -54,18 +61,22 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 
 out="$ROOT/target/reproduce"
-rm -rf "$out"
 mkdir -p "$out"
+# Native dependencies such as openssl-sys can reuse an earlier commit's
+# SOURCE_DATE_EPOCH. Give each rebuild fresh targets at the same paths as CI.
+work="$(mktemp -d "$ROOT/target/rebuild.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/cli" "$work/desktop"
 
 echo "== CLI (commit $commit, channel $channel)"
-scripts/release-container.sh scripts/build-rust-cli.sh \
+scripts/release-container.sh --rebuild "$work" scripts/build-rust-cli.sh \
   --target x86_64-unknown-linux-gnu --channel "$channel" --commit "$commit" \
-  --output target/reproduce/cli
-cp target/reproduce/cli/kassiber "$out/kassiber"
+  --output target/dist
 
 echo "== Desktop"
-scripts/release-container.sh scripts/build-desktop-release.sh
-cp crates/kassiber-desktop/target/release/kassiber-desktop "$out/kassiber-ui"
+scripts/release-container.sh --rebuild "$work" scripts/build-desktop-release.sh
+mv -f "$work/cli/dist/kassiber" "$out/kassiber"
+mv -f "$work/desktop/release/kassiber-desktop" "$out/kassiber-ui"
 
 echo
 scripts/release-container.sh --verify "$compare"

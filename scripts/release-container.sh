@@ -67,6 +67,12 @@ elif "$engine" info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootle
 fi
 
 run=("$engine" run --rm --platform "$platform" ${user_args[@]+"${user_args[@]}"} -w /kassiber)
+if [ "$1" = --rebuild ]; then
+  # Hide host Cargo output while preserving both CI target paths.
+  mkdir -p crates/kassiber-desktop/target
+  run+=(-v "$2/cli:/kassiber/target" -v "$2/desktop:/kassiber/crates/kassiber-desktop/target")
+  shift 2
+fi
 if [ "$1" = --verify ]; then
   # Keep archive tools in the image. Only the two downloads are needed.
   run+=(--network none -v "$ROOT:/kassiber:ro")
