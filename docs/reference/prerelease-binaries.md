@@ -62,7 +62,9 @@ git show --no-patch --oneline <tag-name>
 ```
 
 Then either push a new `v*` tag, which stages a draft automatically, or manually
-run the workflow with draft staging enabled for an existing tag:
+run the workflow with draft staging enabled for an existing tag. Use the same
+tag for `--ref` and `tag_name` so older releases use their own build scripts
+and workflow, including tags that predate the Linux container.
 
 ```bash
 gh workflow run prerelease-binaries.yml \

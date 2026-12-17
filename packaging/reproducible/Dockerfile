@@ -19,19 +19,25 @@ ARG RUST_VERSION
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# apt checks every package against Ubuntu's signing key, so fetching
-# ca-certificates before TLS can be verified is safe; everything after uses
-# verified TLS. Old snapshots outlive their Release files' Valid-Until.
+# The base image lacks TLS roots. Before installing anything, bind APT's
+# signature-checked indexes to this snapshot. Refresh all three InRelease
+# hashes over verified HTTPS when moving SNAPSHOT. Reuse these lists for
+# both installs so the package hashes come from the same signed indexes.
 RUN set -eux; \
     test -n "$RUST_VERSION"; \
     for suite in jammy jammy-updates jammy-security; do \
       echo "deb https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT $suite main universe"; \
     done > /etc/apt/sources.list; \
     apt_opts=(-o Acquire::Check-Valid-Until=false); \
-    apt-get "${apt_opts[@]}" -o Acquire::https::Verify-Peer=false update; \
+    apt-get "${apt_opts[@]}" -o Acquire::https::Verify-Peer=false --error-on=any update; \
+    lists="/var/lib/apt/lists/snapshot.ubuntu.com_ubuntu_${SNAPSHOT}_dists"; \
+    printf '%s  %s\n' \
+      c14060cd8c6d625874dfcb9523a35a395bf4865c28b6b6a82569ef326fe92dc6 "${lists}_jammy_InRelease" \
+      493abdc02ec0b0deaacc650d69b5f45aea7c866c2016cc2c27e62405252ffb10 "${lists}_jammy-updates_InRelease" \
+      7e2f2a7836a0bcc1e7d62f8eeba3bf9c6224f37b53a6eabf57fa2015dcd816a0 "${lists}_jammy-security_InRelease" \
+      | sha256sum --strict -c -; \
     DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" -o Acquire::https::Verify-Peer=false \
       install -y --no-install-recommends ca-certificates; \
-    apt-get "${apt_opts[@]}" update; \
     DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" install -y --no-install-recommends \
       curl file gcc g++ libc6-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev \
       make perl pkg-config; \

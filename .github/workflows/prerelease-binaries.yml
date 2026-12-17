@@ -645,6 +645,7 @@ jobs:
           ### Verify the Linux x86-64 binaries
 
           Download \`kassiber-cli-linux-x64.tar.gz\` and \`kassiber-linux-x64.deb\` into one directory.
+          First [verify both downloads against the signed manifest](https://github.com/bitcoinaustria/kassiber/blob/$RELEASE_TAG_NAME/docs/reference/release-signing.md#user-verification).
           In a clean checkout of \`$RELEASE_TAG_NAME\` with Docker or Podman, run
           \`scripts/reproduce.sh --channel $BUILD_CHANNEL --compare DIR\` with that directory.
           This compares the standalone CLI, desktop app and bundled CLI byte for byte.

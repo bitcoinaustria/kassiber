@@ -2,6 +2,7 @@
 # Rebuild Kassiber's Linux release binaries and check them against a release.
 #
 #   git checkout v0.X.Y
+#   # First authenticate both downloads against the signed release manifest.
 #   scripts/reproduce.sh --compare ~/Downloads/kassiber-v0.X.Y
 #
 # Builds the `kassiber` CLI and the `kassiber-ui` desktop binary in the pinned
@@ -20,7 +21,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 channel=prerelease compare=""
 while [ "$#" -gt 0 ]; do
   case "$1" in

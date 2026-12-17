@@ -74,8 +74,10 @@ if [ "$1" = --rebuild ]; then
   shift 2
 fi
 if [ "$1" = --verify ]; then
-  # Keep archive tools in the image. Only the two downloads are needed.
-  run+=(--network none -v "$ROOT:/kassiber:ro")
+  # Bound extraction even for highly compressed files. The three release
+  # members currently total about 381 MiB.
+  run+=(--network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777
+        -v "$ROOT:/kassiber:ro")
   args=("$2")
   if [ -n "$3" ]; then
     for file in kassiber-cli-linux-x64.tar.gz kassiber-linux-x64.deb; do

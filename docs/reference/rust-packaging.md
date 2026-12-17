@@ -132,7 +132,10 @@ You can check the Linux x86-64 binaries for releases built with the pinned
 container. Use a clean Git checkout of the exact release tag. Tags before
 this workflow (including `v1.0.0-alpha.6`) used a different build environment.
 Download `kassiber-cli-linux-x64.tar.gz` and `kassiber-linux-x64.deb` from
-the same release into one directory. Replace `DIR` with that directory and run
+the same release into one directory. Before comparing, [authenticate both
+downloads against the signed manifest](release-signing.md#user-verification)
+using a trusted installation of Kassiber or OpenSSH. Stop if either check
+fails. Replace `DIR` with that directory and run
 
 ```sh
 scripts/reproduce.sh --compare DIR
@@ -154,8 +157,9 @@ files byte for byte. The CLI must match both the standalone copy in the tarball
 and the backend bundled in the desktop deb. The UI must match
 `/usr/bin/kassiber-ui` in the same deb. All three comparisons must report
 `identical` and the script must exit successfully. Package metadata, scripts and
-other files are outside this check. Verify the [signed manifest](release-signing.md)
-separately to authenticate the downloads.
+other files are outside this check. The comparison runs offline in a read-only
+container with a 512 MiB temporary filesystem for the three extracted files.
+If they exceed this limit, extraction fails and the comparison stops.
 
 Pass `--channel` if the release was not built as `prerelease`
 (`kassiber --version` shows the channel; CI builds tags as `prerelease` and
@@ -166,7 +170,9 @@ Release CI and `scripts/reproduce.sh` build the same way: through
 describes. The following build inputs are fixed:
 
 - the base image by digest (Ubuntu 22.04, the glibc floor), and the C
-  compiler and system libraries by an Ubuntu archive snapshot;
+  compiler and system libraries by an Ubuntu archive snapshot. Before installing
+  TLS roots, the image checks Ubuntu's signatures and the pinned SHA-256 of
+  each suite's `InRelease` file. Both package installs use these same indexes;
 - rustup by version and checksum, and the toolchain by `rust-toolchain.toml`;
 - the paths: the checkout is always `/kassiber`, Cargo's registry `/cargo`,
   and the target directories are the defaults under the checkout. A fixed
