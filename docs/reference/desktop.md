@@ -331,7 +331,9 @@ choice shows its operator, not its URLs.
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
 panel's width, so the page keeps that room beside it) without changing that choice;
-the profile stays on the rail either way. Back and forward also run from
+the profile stays on the rail either way. Chat starts at 480 pt and remembers
+its width independently of transaction details for the session. Drag the divider to
+resize it or double-click to reset the active panel. Back and forward also run from
 Cmd/Ctrl+[ and ] or Alt+Left/Right. History stays put while typing, with a
 dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
