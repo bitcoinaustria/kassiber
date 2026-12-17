@@ -509,6 +509,13 @@ pub enum Phase {
     EndRev,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum RefreshMode {
+    #[default]
+    Normal,
+    ReadOnly,
+}
+
 /// `bookRefresh.ts` state.
 #[derive(Default)]
 pub struct BookRefresh {
@@ -522,6 +529,8 @@ pub struct BookRefresh {
     held: Vec<(&'static str, String, Delivery)>,
     /// A refresh asked for while this one runs: one follow-up cycle.
     queued: bool,
+    /// Only a normal refresh can request journal maintenance for a batch.
+    mode: RefreshMode,
     before: Option<BookView>,
 }
 
@@ -771,15 +780,23 @@ impl App {
     /// background freshness event) as one book refresh cycle; a request while one runs merges
     /// into one follow-up cycle.
     pub fn refresh_reads(&mut self) {
+        self.refresh_reads_with(RefreshMode::Normal);
+    }
+
+    fn refresh_reads_with(&mut self, mode: RefreshMode) {
         if self.locked {
             return;
         }
         if self.cycle.phase != Phase::Idle {
             self.cycle.queued = true;
+            if mode == RefreshMode::Normal {
+                self.cycle.mode = mode;
+            }
             return;
         }
         self.cycle = BookRefresh {
             phase: Phase::StartRev,
+            mode,
             holding: true,
             attempt: 1,
             started: Some(Instant::now()),
@@ -885,9 +902,8 @@ impl App {
     /// Releases the hold: every screen swaps at once, then the change summary.
     fn release_cycle(&mut self) {
         let before = self.cycle.before.take();
-        let queued = self.cycle.queued;
         self.deliver_held();
-        self.cycle = BookRefresh::default();
+        let cycle = std::mem::take(&mut self.cycle);
         // The list already re-read with the cycle; its count watcher must not load it again.
         if let Some(c) = self.book_view().transaction_count {
             self.txs.seen_tx_count = Some(c);
@@ -897,10 +913,10 @@ impl App {
         {
             self.last_change = Some(change);
         }
-        if queued {
-            self.refresh_reads();
+        if cycle.queued {
+            self.refresh_reads_with(cycle.mode);
         } else {
-            self.after_journal_inputs();
+            self.after_journal_inputs(cycle.mode == RefreshMode::Normal);
         }
     }
 
@@ -2014,7 +2030,33 @@ impl App {
     }
 
     fn refresh_book_with(&mut self, force_full: bool, exchanges: bool) {
-        if self.busy.syncing || self.busy.processing {
+        // During a root switch the visible book still selects the refresh mode, but
+        // deferred commands would run on whichever daemon wins the switch.
+        if self.switching() || self.busy.syncing || self.busy.processing {
+            return;
+        }
+        // The business sample has no live sources. A full freshness run would record
+        // failed syncs and rebuild its journals with missing wallet history.
+        if self
+            .demo
+            .active
+            .as_ref()
+            .is_some_and(|session| session.example == crate::demo::Example::Business)
+        {
+            // A new read cycle invalidates an in-flight health check. Let the independent
+            // request recheck the final badges even if its own read cycle already ended.
+            let mode = if self.journals_updating() {
+                RefreshMode::Normal
+            } else {
+                RefreshMode::ReadOnly
+            };
+            self.refresh_reads_with(mode);
+            self.toast(
+                ToastTone::Info,
+                &t("chrome:demo.localRefresh"),
+                None,
+                Some("demo-local-refresh"),
+            );
             return;
         }
         let mut args = json!({"all": true, "journals": true, "auto_pair": true, "run": true, "force_full": force_full});
@@ -2450,6 +2492,66 @@ pub(crate) mod tests {
             ..Default::default()
         });
         app.route = Route("/overview".into());
+    }
+
+    pub(super) fn business_demo_session() -> crate::demo::Session {
+        crate::demo::Session {
+            example: crate::demo::Example::Business,
+            data_root: "/d/data".into(),
+            state_root: "/d".into(),
+            env: Vec::new(),
+            providers_lost: false,
+        }
+    }
+
+    #[test]
+    fn a_whole_book_refresh_never_crosses_a_demo_switch() {
+        for leaving in [false, true] {
+            let mut app = quiet_app();
+            in_app(&mut app);
+            app.demo.active = leaving.then(business_demo_session);
+            app.root_switch = Some(RootSwitch {
+                done: None,
+                deferred: Vec::new(),
+            });
+            app.refresh_book_from_title_bar(false);
+            app.refresh_book_from_title_bar(true);
+            app.refresh_book(false);
+            assert!(app.root_switch.take().unwrap().deferred.is_empty());
+            assert_eq!(app.cycle.phase, Phase::Idle);
+            assert!(!app.busy.syncing && !app.shell.run.exchanges);
+            assert!(app.toasts.is_empty());
+
+            app.demo.active = (!leaving).then(business_demo_session);
+            app.refresh_book_from_title_bar(false);
+            assert_eq!(app.busy.syncing, leaving);
+            assert_eq!(app.cycle.phase == Phase::StartRev, !leaving);
+        }
+    }
+
+    #[test]
+    fn business_demo_refresh_only_reloads_local_data() {
+        for (title_bar, full) in [(true, false), (true, true), (false, false)] {
+            let mut app = quiet_app();
+            in_app(&mut app);
+            app.demo.active = Some(business_demo_session());
+            app.sent.clear();
+            if title_bar {
+                app.refresh_book_from_title_bar(full);
+            } else {
+                app.refresh_book(full);
+            }
+            assert!(!app.busy.syncing && !app.shell.run.exchanges);
+            for _ in 0..6 {
+                app.pump();
+            }
+            assert!(app.sent.iter().any(|(k, _)| k == "ui.overview.snapshot"));
+            assert!(
+                app.sent.iter().all(|(k, _)| kinds::is_read(k)),
+                "{:?}",
+                app.sent
+            );
+        }
     }
 
     /// Exchange APIs are contacted after a title-bar refresh only (docs/reference/privacy-and-security.md):
