@@ -107,6 +107,18 @@ fn note(text: impl Into<String>) -> Block {
     }
 }
 
+/// The printed overview has a separate line for the form code. Keep the
+/// workbook's self-contained captions and the full FinanzOnline fields.
+pub(super) fn pdf_headline(kpi: &Kpi, lang: Lang) -> Option<(&'static str, String, String)> {
+    let code = kpi.key.strip_prefix("kz_")?;
+    let label = lang.get(&format!("at.headline.{code}"))?;
+    let mut amount = kpi.value.display(lang);
+    if matches!(kpi.value, Cell::Fiat(_)) {
+        amount.push_str("\u{a0}€");
+    }
+    Some((label, amount, format!("{} {code}", lang.t("col.kennzahl"))))
+}
+
 /// The Austrian report document (German: the book's tax country is `at`).
 pub fn austrian(model: &Value) -> Document {
     let report = value(model, "report");
@@ -941,5 +953,32 @@ pub fn austrian(model: &Value) -> Document {
         watermark: None,
         privacy_mode: false,
         sections,
+    }
+}
+
+#[test]
+fn printed_headlines_keep_the_code_and_exact_amount_together() {
+    for (key, code) in [
+        ("kz_172", "172"),
+        ("kz_174", "174"),
+        ("kz_176", "176"),
+        ("kz_801", "801"),
+    ] {
+        let mut item = Kpi {
+            key,
+            label: Lang::De.t(&format!("at.kpi.{code}")).into(),
+            value: cents(&Value::from(711968_i64)),
+            detail: String::new(),
+            accent: false,
+        };
+        let (label, amount, reference) = pdf_headline(&item, Lang::De).unwrap();
+        assert!(!label.contains(code));
+        assert_eq!(reference, format!("KZ {code}"));
+        assert_eq!(amount, "7.119,68\u{a0}€");
+        item.value = Cell::Empty;
+        assert_eq!(
+            pdf_headline(&item, Lang::De).unwrap().1,
+            Cell::Empty.display(Lang::De)
+        );
     }
 }

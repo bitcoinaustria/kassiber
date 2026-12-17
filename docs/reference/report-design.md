@@ -188,6 +188,10 @@ their own scope note.
 
 ### Austrian sections
 
+The Austrian PDF overview places a short label above each euro amount
+and its Kennzahl below it. The FinanzOnline table retains the full field
+names. The workbook keeps self-contained labels for the same figures.
+
 Today's Austrian report numbers its sections (1.1 Veräußerungen Altvermögen …
 4.5). The shared report keeps one Disposals and one Income table; each row
 carries a `section` column with today's Austrian section number (`1.2`), so an
