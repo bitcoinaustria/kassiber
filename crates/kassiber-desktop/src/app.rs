@@ -2093,6 +2093,23 @@ impl App {
         {
             return;
         }
+        // The business sample has no live sources. A full freshness run would record
+        // failed syncs and rebuild its journals with missing wallet history.
+        if self
+            .demo
+            .active
+            .as_ref()
+            .is_some_and(|session| session.example == crate::demo::Example::Business)
+        {
+            self.refresh_reads();
+            self.toast(
+                ToastTone::Info,
+                &t("chrome:demo.localRefresh"),
+                None,
+                Some("demo-local-refresh"),
+            );
+            return;
+        }
         let mut args = json!({"all": true, "journals": true, "auto_pair": true, "run": true, "force_full": force_full});
         args["expected_scope"] = self.expected_scope();
         if self
@@ -2530,6 +2547,37 @@ pub(crate) mod tests {
             ..Default::default()
         });
         app.route = Route("/overview".into());
+    }
+
+    #[test]
+    fn business_demo_refresh_only_reloads_local_data() {
+        for (title_bar, full) in [(true, false), (true, true), (false, false)] {
+            let mut app = quiet_app();
+            in_app(&mut app);
+            app.demo.active = Some(crate::demo::Session {
+                example: crate::demo::Example::Business,
+                data_root: "/d/data".into(),
+                state_root: "/d".into(),
+                env: Vec::new(),
+                providers_lost: false,
+            });
+            app.sent.clear();
+            if title_bar {
+                app.refresh_book_from_title_bar(full);
+            } else {
+                app.refresh_book(full);
+            }
+            assert!(!app.busy.syncing && !app.shell.run.exchanges);
+            for _ in 0..6 {
+                app.pump();
+            }
+            assert!(app.sent.iter().any(|(k, _)| k == "ui.overview.snapshot"));
+            assert!(
+                app.sent.iter().all(|(k, _)| kinds::is_read(k)),
+                "{:?}",
+                app.sent
+            );
+        }
     }
 
     /// Exchange APIs are contacted after a title-bar refresh only (docs/reference/privacy-and-security.md):

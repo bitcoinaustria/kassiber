@@ -156,7 +156,12 @@ names have no server configuration, credentials or live connection.
 `crates/kassiber/tests/demo_book.rs` proves this with product egress allowed
 and the strict test observer refusing every connection, loopback included.
 
-A failed sync is recorded like in any book: that wallet's source turns
+In the desktop business demo, refreshing or rescanning the whole book
+reloads the local views. It skips source sync, exchange follow-ups and the
+associated journal rebuild. The bundled sources have no live servers.
+
+An explicit individual wallet sync can still fail. A failed sync is recorded
+like in any book: that wallet's source turns
 blocking, and exports report it until a sync succeeds. In the demo,
 **Reset demo** starts over instead.
 
