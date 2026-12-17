@@ -13,9 +13,11 @@ A new selection starts with the full amount. Choose
 exact ID** in the transaction list lets you change the purpose or enter a
 specific reference.
 
-Use **Prepare PDF** to choose what to share. **Review payment path** opens the
-interactive graph for your own inspection. Switching views does not change
-the PDF selection or approve an export.
+**Prepare PDF** shows the interactive payment graph below the sharing
+options. Expand the stations there or use **Review payment path** to
+investigate gaps. Both views keep the same zoom and expansion state.
+The graph is private. Select **Show payment path** to include a simplified
+route in the compact PDF. Switching views does not approve an export.
 The app's Back and Forward arrows follow these views and keep edits in the
 open case. **Change transaction** returns to the list.
 
