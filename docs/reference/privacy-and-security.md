@@ -89,6 +89,12 @@ the view when the book changes, the app locks or masking is enabled.
 application on request. That application has its own permissions and network
 policy.
 
+Portfolio and wealth previews and exports use the confirmed wallet IDs.
+Changing the selection discards a one-PDF permission to include names and
+IDs. The separate visit-wide permission lasts until revoked or you leave
+Reports. Austrian filing PDFs cover the whole book. Adding current holdings
+is an independent choice and defaults to off.
+
 PDFs are portable. Their internal links stay inside the document. The
 final footer links to `https://github.com/bitcoinaustria/kassiber` with
 no book data or tracking parameters. Creating a PDF contacts no site. For

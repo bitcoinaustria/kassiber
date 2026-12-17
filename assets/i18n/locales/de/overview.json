@@ -238,7 +238,7 @@
     "transactions_one": "{{count}} Transaktion",
     "transactions_other": "{{count}} Transaktionen",
     "trendChange": "{{change}} in 12 Monaten",
-    "exportWealth": "Vermögensübersicht exportieren…"
+    "exportWealth": "Vermögensaufstellung exportieren…"
   },
   "recentTx": {
     "title": "Letzte Transaktionen",

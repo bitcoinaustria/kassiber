@@ -1085,8 +1085,9 @@ number of unresolved collateral groups when there are several.
 The breakdown card starts with a compact annual summary. An Austrian book
 shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801
 belongs to the separate E 1 and appears in the summary when populated or
-before 2022. Expanding the card shows all applicable fields, including empty
-ones. Tax-free Altbestand, tax-neutral swaps and rows without a field stay
+before 2022. The transaction count on a populated field opens its entries.
+Expanding the Austrian card replaces the short rows with the detailed
+fields, including empty ones, without repeating the amounts. Tax-free Altbestand, tax-neutral swaps and rows without a field stay
 visible in the summary when present. Rows without a field may still be
 taxable, so they show in amber, mark the figures Provisional and keep the
 year from "Ready for export".
@@ -1124,18 +1125,24 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-**Exports** lists six destinations. Select a row to
-review the options for that report. Opening a row or choosing a format does
-not write a file. Tax, wealth and summary offer **PDF preview** and a direct
-save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
-without rendering a PDF. The tax report covers the year's E 1kv for an
-Austrian book or the complete history for a generic one. The bookkeeping
-handoff exports as XLSX. The ledger's own exports stay on Transactions.
+**Exports** groups the destinations by task. Tax and accounting show
+the Austrian filing year or the generic report's full history, plus
+the annual bookkeeping handoff (XLSX). Assets shows the portfolio's
+tax year and the wealth statement's cutoff date. Under Evidence,
+**Source of funds** opens the payment selector. The audit package has
+its own scope and contents dialog. These two keep separate permissions.
 
-The summary dialog lets you choose wallets and current balances. Below
-the divider, **Source of funds** opens the payment selector and the audit
-package opens its own scope and contents dialog. Both have separate
-disclosure controls.
+Selecting a PDF opens its settings alongside the live document. At narrow
+widths the preview sits below the options. Expand it to use the full viewer.
+Opening a row, changing options and switching formats write no file.
+Tax and wealth also offer XLSX and CSV without a PDF preview.
+The ledger's own exports stay on Transactions.
+
+The portfolio and wealth dialogs have a searchable wallet checklist.
+Apply confirms the selection. If every selected wallet disappears during
+a refresh, select wallets again before previewing or saving. The portfolio
+excludes book-wide tax fields. The Austrian filing covers the entire book.
+Each PDF has its own opt-in for current holdings where available.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1163,12 +1170,11 @@ in-memory drawing. When you open a PDF from an export dialog, Escape
 returns to that dialog before saving. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. In the preview, open **PDF options**
-with the sliders and check **Names and IDs for this PDF only**.
-Turning on the switch in Reports or
-Exit tax also enables them for subsequent exports from that form until
-you turn the switch off or leave the page. Changing the tax year within
-Reports keeps the setting.
+Names and IDs are off by default. Choose **This PDF** to disclose them
+for one version or **This visit** to keep them on across Reports exports
+until revoked or you leave the page. A different wallet selection, year
+or file format discards a one-PDF permission. The expanded viewer also
+offers a one-PDF control in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click
 this control to revoke access for subsequent exports.
