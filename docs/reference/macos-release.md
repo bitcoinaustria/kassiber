@@ -76,9 +76,11 @@ Before tagging, write and review the new `## <VERSION>` section in
 Changes when necessary). Derive it from first-parent history since the previous
 release; include each merged PR once. Commit it with the version bump. The
 publish job reads the changelog from the tagged source and copies that section
-unchanged into the GitHub draft. Missing, duplicate or empty sections stop
+unchanged into the GitHub draft. For tags with `scripts/reproduce.sh` it
+appends [Linux binary verification instructions](rust-packaging.md#reproducibility)
+with the tag and channel. Missing, duplicate or empty sections stop
 publication. Keep transient CI/notarization status out of this historical text.
-Preview locally with `target/release/kassiber-release release-notes --version v<VERSION>
+Preview the changelog section locally with `target/release/kassiber-release release-notes --version v<VERSION>
 --output /private/tmp/kassiber-release-notes.md`. No personal skill is required.
 
 1. Review/test the exact commit on `main`, set the package version, and create

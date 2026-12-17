@@ -3286,17 +3286,17 @@ on the CLI, daemon and desktop.
   Windows build script and installers, and the first CI run of the Linux legs
   on Ubuntu 22.04 (glibc floor, CLI/desktop deb and rpm, AppImage). Local Linux
   evidence so far is functional only (host glibc 2.44, no dpkg/rpm/linuxdeploy).
-- [ ] Make release builds reproducible independent of the build machine. The
-  CLI and desktop binaries rebuild byte-identically at the same path but differ
-  at another ([reproducibility](docs/reference/rust-packaging.md#reproducibility)):
-  vendored OpenSSL embeds its `OUT_DIR`, and Cargo hashes the absolute path of
-  the desktop's out-of-workspace `crates/extension-sdk` dependency. Build the
-  Linux release legs in a digest-pinned Ubuntu 22.04 container at a fixed
-  checkout path and `CARGO_HOME`, which also pins the C compiler, publish the
-  rebuild instructions, and add a CI job that builds twice at different host
-  paths and fails on differing hashes. Then make the desktop deb, rpm and
-  AppImage deterministic (sorted entries, `SOURCE_DATE_EPOCH` mtimes) and
-  check them the same way; Windows needs a fixed path and `/Brepro`.
+- [ ] Extend reproducible builds beyond the Linux binaries. The Linux CLI and
+  desktop binaries build in the pinned container and `scripts/reproduce.sh`
+  compares the standalone CLI, desktop UI and bundled CLI with the downloads
+  ([reproducibility](docs/reference/rust-packaging.md#reproducibility)).
+  Record the result of a voluntary rebuild of the first published alpha using
+  this workflow. Still open: deterministic desktop deb, rpm and AppImage (sorted
+  entries, `SOURCE_DATE_EPOCH` mtimes) and a `BUILD_INFO.json` without the CI
+  run id; Windows from the same container with `x86_64-pc-windows-gnu`
+  (a test build worked once `crates/secrets` links `kernel32` in lower case;
+  needs a start test on real Windows and a non-WiX or Windows-runner MSI
+  step); macOS as an unsigned `.app` rebuilt twice and compared.
 - [ ] Complete Linux channel provisioning and first-release checks in the
   [operator backlog](docs/reference/linux-packaging-operator-todo.md). Verify
   live candidates/signatures before publishing package-manager install claims.

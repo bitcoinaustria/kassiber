@@ -15,7 +15,10 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   `.github/workflows/prerelease-binaries.yml` without publishing.
 - Pushes to `main` run `.github/workflows/ci.yml` only.
 - Pushes of tags matching `v*` run `.github/workflows/prerelease-binaries.yml`
-  and stage the resulting artifacts in a GitHub draft. Only
+  and stage the resulting artifacts in a GitHub draft. The draft includes the
+  reviewed changelog section and instructions for an optional
+  [Linux x86-64 rebuild check](rust-packaging.md#reproducibility)
+  for the standalone CLI, desktop UI and bundled CLI. Only
   `finalize-signed-release.yml` publishes after verification.
 
 Keep the packaging workflow's pull-request path filter narrow. For one-off
@@ -59,7 +62,9 @@ git show --no-patch --oneline <tag-name>
 ```
 
 Then either push a new `v*` tag, which stages a draft automatically, or manually
-run the workflow with draft staging enabled for an existing tag:
+run the workflow with draft staging enabled for an existing tag. Use the same
+tag for `--ref` and `tag_name` so older releases use their own build scripts
+and workflow, including tags that predate the Linux container.
 
 ```bash
 gh workflow run prerelease-binaries.yml \
@@ -188,8 +193,11 @@ assets.
 The desktop legs build the Rune app (`crates/kassiber-desktop`) with
 `scripts/build-desktop-release.sh`: `cargo build --release --locked
 --no-default-features`, so the shipped app refuses Rune's agent tooling, with
-remapped build paths, no debug info and, outside macOS, no symbols. They
-package it around the sidecar the CLI leg built and smoked:
+remapped build paths, no debug info and, outside macOS, no symbols. Linux
+builds it, like the CLI, in the pinned container
+(`scripts/release-container.sh`), so `scripts/reproduce.sh` can rebuild both
+binaries byte for byte ([reproducibility](rust-packaging.md#reproducibility)).
+They package it around the sidecar the CLI leg built and smoked:
 
 - macOS (`macos-latest`, arm64 only): `crates/kassiber-desktop/packaging/macos/build-app.sh`
   writes `Kassiber.app` and `kassiber-macos-arm64.app.zip`; the DMG is a plain
