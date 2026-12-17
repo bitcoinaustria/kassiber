@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Package both CLI archive formats into a relative output directory, as
-# release CI does (`--output-dir release`), and require each archive there.
+# Check release build dispatch, then package both CLI archive formats into
+# a relative output directory as release CI does (`--output-dir release`).
 # The zip branch runs 7z from inside its staging directory, so the archive
 # path must already be absolute; a stand-in 7z refuses a relative one and
 # records where it was told to write. Ported from the stack's
@@ -11,6 +11,47 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/kassiber-cli-archive-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+
+# Run the workflow's build commands with stand-ins for the container and
+# compiler. Both Linux executables must go through the wrapper exactly once.
+mkdir "$work/scripts"
+cat > "$work/scripts/release-container.sh" <<'SH'
+#!/bin/bash
+export BUILD_HOST=container
+exec "$@"
+SH
+for build in build-rust-cli.sh build-desktop-release.sh; do
+  cat > "$work/scripts/$build" <<'SH'
+#!/bin/bash
+echo "$BUILD_HOST ${0##*/}" >> "$TRACE"
+SH
+  chmod +x "$work/scripts/"*.sh
+  # Select the literal run block by its build command, independent of the
+  # step title and the shell variables used for dispatch.
+  awk -v command="scripts/$build" '
+    /^ *run: \|$/ { body = ""; indent = index($0, "run:"); next }
+    indent && NF && match($0, /[^ ]/) <= indent {
+      if (index(body, command)) print body
+      indent = 0
+    }
+    indent { body = body $0 "\n" }
+    END { if (indent && index(body, command)) print body }
+  ' "$ROOT/.github/workflows/prerelease-binaries.yml" |
+    sed 's/[$]{{ matrix\.triple }}/$TRIPLE/g; s/[$]{{ matrix\.exe_ext }}/$EXE_EXT/g' > "$work/step.sh"
+  for os in Linux macOS Windows; do
+    case "$os" in
+      Linux) expected=container; triple=x86_64-unknown-linux-gnu; ext="" ;;
+      macOS) expected=native; triple=aarch64-apple-darwin; ext="" ;;
+      Windows) expected=native; triple=x86_64-pc-windows-msvc; ext=.exe ;;
+    esac
+    : > "$work/trace"
+    (cd "$work" && RUNNER_OS="$os" BUILD_HOST=native TRACE="$work/trace" \
+      TRIPLE="$triple" EXE_EXT="$ext" GITHUB_ENV="$work/env" \
+      BUILD_CHANNEL=dev PACKAGE_COMMIT=abc1234 bash step.sh)
+    [ "$(cat "$work/trace")" = "$expected $build" ] ||
+      { echo "Expected $os to use $expected for $build" >&2; exit 1; }
+  done
+done
 
 printf '#!/bin/sh\nexit 0\n' > "$work/kassiber"
 chmod 755 "$work/kassiber"

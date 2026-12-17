@@ -116,9 +116,6 @@ class DesktopPackagingTest(unittest.TestCase):
         self.assertIn("--remap-path-prefix=", desktop_build)
         self.assertIn("CARGO_PROFILE_RELEASE_DEBUG=false", desktop_build)
         self.assertIn("SOURCE_DATE_EPOCH", desktop_build)
-        # Linux builds both binaries in the pinned container that
-        # scripts/reproduce.sh rebuilds them in.
-        self.assertEqual(workflow.count("in_container=(scripts/release-container.sh)"), 2)
         dockerfile = (ROOT / "packaging/reproducible/Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, r"(?m)^FROM ubuntu:22\.04@sha256:[0-9a-f]{64}$")
         self.assertIn("snapshot.ubuntu.com", dockerfile)
