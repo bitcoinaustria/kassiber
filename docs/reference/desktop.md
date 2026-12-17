@@ -326,13 +326,20 @@ wallets. It leaves the folder's default server unchanged.
 **Go to wallets** opens existing wallets. Starting a wallet
 sync remains a separate action.
 
-In a new folder, Offline skips the assistant and disables update checks.
-Folders with books keep their existing servers, assistant and storage settings.
-Online, **Set up later**
-leaves the assistant unconfigured and **No AI** hides it. The shared
+**Public servers** requires an explicit operator choice. Choosing **Offline**
+turns off update checks and enables the shared [offline mode](privacy-and-security.md#offline-mode)
+for all books and the CLI before creating the books. Other choices leave
+that switch alone. In a new folder, Offline skips provider setup and hides
+the assistant. It can be enabled again in Settings → Assistant.
+
+Folders with books keep their servers, providers and storage settings. The
+assistant step offers the desktop-wide **Use the assistant** switch for these
+folders. Offline skips that step and preserves the existing switch.
+For a new folder, **Set up later** leaves the desktop preference unchanged
+and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
 provider requests during onboarding. A selected provider becomes the default
-on completion. Its key goes to the daemon's keychain store.
+on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
@@ -340,8 +347,8 @@ fields. It leaves a plaintext recovery copy as described in
 [privacy and security](privacy-and-security.md). Review lists every choice in
 step order as one open list, each with a plain note on who it reaches. Update
 checks and credential migration can be changed directly in Review before
-creating books. Setup copy avoids protocol and file names: the public server
-choice shows its operator, not its URLs.
+creating books. The public server card shows hosts and protocols after
+the user selects an operator.
 
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right

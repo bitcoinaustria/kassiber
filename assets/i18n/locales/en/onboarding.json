@@ -365,7 +365,6 @@
     "name": "Give your books a name.",
     "days": "Enter a whole number of days.",
     "choose": "Choose a connection or work offline.",
-    "chooseKept": "Choose how these books sync.",
     "endpoint": "Enter a valid server address.",
     "start": "Start Core or choose another connection.",
     "optional": "You can set up the assistant later. No AI hides it.",
@@ -596,7 +595,8 @@
       "liquidLabel": "Also add Liquid servers",
       "liquidDescription": "Only needed for Liquid (L-BTC) wallets.",
       "serverLabel": "Server",
-      "pairOption": "Bitcoin Austria"
+      "choose": "Choose a public server",
+      "pairOption": "Bitcoin Austria (Electrum + Esplora)"
     },
     "custom": {
       "title": "Use my own node or server",
@@ -605,9 +605,8 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "No sync, AI or update checks. Imports and reports still work.",
-      "titleExisting": "No update checks",
-      "descriptionExisting": "Servers and AI stay as they are."
+      "description": "Turns on offline mode for all books and the CLI. Hides the assistant and turns off update checks. Imports and reports still work.",
+      "descriptionExisting": "Turns on offline mode for all books and the CLI and turns off update checks. Keeps your servers and assistant settings."
     },
     "protocolLabel": "Server protocol",
     "displayName": "Display name",
@@ -655,8 +654,8 @@
       "title": "No AI",
       "description": "Hides the Assistant and chat."
     },
-    "offlineNote": "AI is off while offline.",
-    "existingFolder": "This folder already has books. Their AI setup stays as it is; change it in Settings."
+    "offlineNote": "You can turn the assistant back on in Settings.",
+    "existingFolder": "Show the assistant and chat for all books in this app. Manage the existing providers in Settings → Assistant."
   },
   "essentials": {
     "title": "Set up your books",
@@ -764,6 +763,7 @@
       "noteLiquid": "Liquid servers are added too."
     },
     "ai": {
+      "valueEnabled": "On",
       "valueDisabled": "Off",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Gets the book details you approve.",

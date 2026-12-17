@@ -12,9 +12,7 @@ use crate::settings::aiform::{self as af, AiForm};
 
 // ---- constants.ts -------------------------------------------------------------------------------
 
-pub const DEFAULT_BACKEND_NAME: &str = "fulcrum";
-pub const DEFAULT_BACKEND_URL: &str = "ssl://index.bitcoin-austria.at:50002";
-pub const DEFAULT_ELECTRUM_HOST: &str = "index.bitcoin-austria.at";
+pub const AUSTRIA_PAIR: &str = "bitcoin-austria";
 pub const DEFAULT_ELECTRUM_SSL_PORT: &str = "50002";
 pub const DEFAULT_ELECTRUM_TCP_PORT: &str = "50001";
 pub const MIN_DATABASE_PASSPHRASE_CHARS: usize = 12;
@@ -189,8 +187,7 @@ pub struct Form {
     /// A recommendation never selects a server.
     pub backend_mode: Option<BackendMode>,
     pub include_liquid: bool,
-    /// The public Bitcoin server built-in setup uses in place of Bitcoin Austria's pair (a
-    /// `settings::backend::setup_servers` preset id); None keeps the pair.
+    /// An explicit selection of AUSTRIA_PAIR or a setup preset id.
     pub public_server: Option<&'static str>,
     pub backend_kind: BackendKind,
     pub backend_name: TextEdit,
@@ -207,6 +204,8 @@ pub struct Form {
     /// setup finishes, and its fourth choice, No AI.
     pub ai: AiForm,
     pub ai_off: bool,
+    /// An explicit change to the desktop switch while keeping existing providers.
+    pub existing_ai_features: Option<bool>,
     /// The data folder's state; not a field the user edits.
     pub folder: Folder,
     /// The books set names the folder already holds (labels are unique, compared exactly).
@@ -246,9 +245,9 @@ impl Default for Form {
             include_liquid: false,
             public_server: None,
             backend_kind: BackendKind::Electrum,
-            backend_name: TextEdit::new(DEFAULT_BACKEND_NAME),
-            backend_url: TextEdit::new(DEFAULT_BACKEND_URL),
-            backend_host: TextEdit::new(DEFAULT_ELECTRUM_HOST),
+            backend_name: TextEdit::new("home-node"),
+            backend_url: TextEdit::new(""),
+            backend_host: TextEdit::new(""),
             backend_port: TextEdit::new(DEFAULT_ELECTRUM_SSL_PORT),
             use_ssl: true,
             custom_ca: false,
@@ -262,6 +261,7 @@ impl Default for Form {
                 ..AiForm::default()
             },
             ai_off: false,
+            existing_ai_features: None,
             folder: Folder::Unknown,
             taken: Vec::new(),
             books_before: None,
@@ -849,7 +849,8 @@ impl Form {
     pub fn connections_complete(&self) -> bool {
         match self.backend_mode {
             None => false,
-            Some(BackendMode::Skip | BackendMode::Default) => true,
+            Some(BackendMode::Skip) => true,
+            Some(BackendMode::Default) => self.folder.has_books() || self.public_server_selected(),
             Some(BackendMode::Custom) => {
                 !self.backend_name.text.trim().is_empty()
                     && self.proxy_complete()
@@ -994,6 +995,10 @@ impl Form {
             .then(|| format!("{h}:{p}"))
     }
 
+    fn public_server_selected(&self) -> bool {
+        self.public_server == Some(AUSTRIA_PAIR) || self.chosen_server().is_some()
+    }
+
     /// The public server picked in place of the built-in pair, if any.
     pub fn chosen_server(&self) -> Option<&'static crate::settings::backend::Preset> {
         self.public_server
@@ -1033,6 +1038,16 @@ impl Form {
 
     /// `ui.onboarding.complete`'s args (`finish`).
     pub fn complete_args(&self, mode: BackendMode, long_term_days: u32, gains: &str) -> Value {
+        // "default" without a backend authorizes the bundled pair on an empty
+        // folder. Keeping existing servers must not grant that permission, even
+        // if the folder becomes empty between review and the transaction.
+        let mode = if mode == BackendMode::Default
+            && (self.folder.has_books() || !self.public_server_selected())
+        {
+            BackendMode::Skip
+        } else {
+            mode
+        };
         let mut args = json!({
             "workspace_label": or(self.workspace.text.trim(), DEFAULT_BOOKS_NAME),
             "profile_label": or(self.profile.trim(), "Private"),
@@ -1044,8 +1059,7 @@ impl Form {
         });
         if mode == BackendMode::Default {
             args["include_liquid_backends"] = json!(self.include_liquid);
-            // A folder that already holds books keeps its servers and default.
-            if let Some(p) = self.chosen_server().filter(|_| !self.folder.has_books()) {
+            if let Some(p) = self.chosen_server() {
                 args["backend"] = json!({
                     "name": p.id,
                     "kind": p.protocol,
@@ -1110,7 +1124,7 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
             .join(" · "),
         ),
         1 => match f.backend_mode? {
-            BackendMode::Skip | BackendMode::Default if f.folder.has_books() => {
+            BackendMode::Default if f.folder.has_books() => {
                 Some(t("onboarding:stepper.summary.keptBackends"))
             }
             BackendMode::Skip => Some(t("onboarding:stepper.summary.offline")),
@@ -1123,7 +1137,11 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
-        2 if f.keeps_assistant() => Some(t("onboarding:stepper.summary.keptAssistant")),
+        2 if f.keeps_assistant() => Some(t(match f.existing_ai_features {
+            Some(true) => "onboarding:review.ai.valueEnabled",
+            Some(false) => "onboarding:stepper.summary.aiOff",
+            None => "onboarding:stepper.summary.keptAssistant",
+        })),
         2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {
@@ -1422,6 +1440,7 @@ mod tests {
     fn custom_ca_requires_a_path_before_using_tls() {
         let mut f = form();
         f.backend_mode = Some(BackendMode::Custom);
+        set_text(&mut f.backend_host, "node.example");
         f.custom_ca = true;
         assert!(!f.connections_complete());
         set_text(&mut f.certificate, "/test/ca.pem");
@@ -1464,7 +1483,9 @@ mod tests {
         assert_eq!(a["backend"]["tor_proxy"], "127.0.0.1:9050");
         assert_eq!(a["backend"]["network"], "main");
         assert!(a.get("include_liquid_backends").is_none());
+        f.public_server = Some(AUSTRIA_PAIR);
         let d = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(d["backend_setup_mode"], "default");
         assert_eq!(d["include_liquid_backends"], false);
         assert!(d.get("backend").is_none());
     }
@@ -1495,6 +1516,9 @@ mod tests {
         };
         let mut f = form();
         f.backend_mode = Some(BackendMode::Default);
+        assert!(!f.connections_complete());
+        f.public_server = Some(AUSTRIA_PAIR);
+        assert!(f.connections_complete());
         assert_eq!(
             names(&f),
             ["mempool", "fulcrum", "home", "esplora-mempool-space"]
@@ -1514,22 +1538,19 @@ mod tests {
         );
         // A preset setup does not offer never reaches the daemon.
         f.public_server = Some("electrum-c3soft");
-        assert!(
-            f.complete_args(BackendMode::Default, 0, "FIFO")
-                .get("backend")
-                .is_none()
-        );
+        assert!(!f.connections_complete());
+        let invalid = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(invalid["backend_setup_mode"], "skip");
+        assert!(invalid.get("backend").is_none());
         // A folder that already holds books keeps its servers: no chosen server is sent.
         f.public_server = Some("esplora-mempool-space");
         f.folder = Folder::Known {
             books: true,
             encrypted: false,
         };
-        assert!(
-            f.complete_args(BackendMode::Default, 0, "FIFO")
-                .get("backend")
-                .is_none()
-        );
+        let kept = f.complete_args(BackendMode::Default, 0, "FIFO");
+        assert_eq!(kept["backend_setup_mode"], "skip");
+        assert!(kept.get("backend").is_none());
     }
 
     #[test]

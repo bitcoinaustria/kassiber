@@ -78,6 +78,7 @@ pub enum Test {
 enum Finish {
     /// Reading the data folder's state, when setup's own read had not answered.
     Inspect,
+    Offline,
     /// Unlocking the folder's encrypted books with the passphrase setup asked for.
     Unlock,
     Secrets,
@@ -218,6 +219,7 @@ const TAG_FOLDER_UNLOCK: &str = "onboarding.folder_unlock";
 const TAG_STEP_UNLOCK: &str = "onboarding.folder_step_unlock";
 const TAG_SECRETS: &str = "onboarding.secrets_init";
 const TAG_COMPLETE: &str = "onboarding.complete";
+const TAG_OFFLINE: &str = "onboarding.offline";
 const TAG_AI: &str = "onboarding.ai";
 const TAG_UNLOCK: &str = "onboarding.import_unlock";
 const TAG_PROFILES: &str = "onboarding.import_profiles";
@@ -676,8 +678,11 @@ pub fn submit(app: &mut App) {
     }
 }
 
-/// `finish`: the update-check answer, the encrypted database, the books, then the assistant.
+/// Save network choices before creating books, then finish assistant setup.
 fn finish(app: &mut App) -> Result<(), String> {
+    if app.switching() || app.demo.preview {
+        return Err(t("onboarding:shell.finishError"));
+    }
     let f = &app.onboarding.form;
     let mode = f
         .backend_mode
@@ -709,20 +714,10 @@ fn finish(app: &mut App) -> Result<(), String> {
             return Err(t("settings:privacy.updatesSaveFailedBody"));
         }
     }
-    // The books exist already (a later step failed): continue with the assistant, after
-    // unlocking the folder again if it locked meanwhile.
     if let Some(mut done) = app.onboarding.created.take() {
         done.ai_mode = ai_mode;
-        let locked = app.onboarding.form.folder == Folder::Locked;
-        if locked {
-            done.stage = Finish::Unlock;
-        }
         app.onboarding.finishing = Some(done);
-        if locked {
-            send_folder_unlock(app);
-        } else {
-            after_complete(app);
-        }
+        apply_network_choice(app);
         return Ok(());
     }
     app.onboarding.finishing = Some(Finished {
@@ -743,8 +738,44 @@ fn finish(app: &mut App) -> Result<(), String> {
         app.onboarding.folder_read = Some(app.send_ticket("status", Value::Null, TAG_FOLDER));
         return Ok(());
     }
-    store_books(app);
+    apply_network_choice(app);
     Ok(())
+}
+
+/// Only an explicit Offline choice changes this machine-wide preference. Choosing a
+/// node or provider must never turn networking back on.
+fn apply_network_choice(app: &mut App) {
+    if app.onboarding.form.backend_mode == Some(BackendMode::Skip) {
+        if app.switching() || app.demo.preview {
+            finish_failed(app, t("settings:privacy.offlineFailed"));
+            return;
+        }
+        if let Some(fin) = app.onboarding.finishing.as_mut() {
+            fin.stage = Finish::Offline;
+        }
+        finish_send(
+            app,
+            "ui.network.offline.set",
+            json!({"enabled": true}),
+            TAG_OFFLINE,
+        );
+    } else {
+        after_network_choice(app);
+    }
+}
+
+fn after_network_choice(app: &mut App) {
+    let Some(fin) = app.onboarding.finishing.as_mut() else {
+        return;
+    };
+    if fin.created.is_none() {
+        store_books(app);
+    } else if app.onboarding.form.folder == Folder::Locked {
+        fin.stage = Finish::Unlock;
+        send_folder_unlock(app);
+    } else {
+        after_complete(app);
+    }
 }
 
 /// The folder opened with its passphrase: its state, then its books set names.
@@ -825,6 +856,12 @@ fn after_complete(app: &mut App) {
 }
 
 fn send_complete(app: &mut App) {
+    // A locked folder treated as existing can turn out to be empty after unlock.
+    if !app.onboarding.form.connections_complete() {
+        finish_failed(app, t("onboarding:connections.default.choose"));
+        app.onboarding.step = 1;
+        return;
+    }
     let Some(fin) = app.onboarding.finishing.as_mut() else {
         return;
     };
@@ -938,6 +975,20 @@ fn finish_done(app: &mut App) {
         ai_setup_mode: Some(fin.ai_mode.id().into()),
         imported: None,
     };
+    // Existing providers are shared across books. Only an explicit switch change
+    // affects their visibility. "Set up later" preserves the desktop preference.
+    if f.keeps_assistant() {
+        if let Some(on) = f
+            .existing_ai_features
+            .filter(|_| f.backend_mode != Some(BackendMode::Skip))
+        {
+            app.prefs.ai_features = on;
+        }
+    } else if fin.ai_mode == AiMode::Disabled {
+        app.prefs.ai_features = false;
+    } else if fin.stage == Finish::AiDefault {
+        app.prefs.ai_features = true;
+    }
     // The passphrase leaves the UI's memory with the form.
     app.onboarding.form = Form::default();
     app.onboarding.node.setup = false;
@@ -1244,14 +1295,8 @@ pub fn run_electrum_test(app: &mut App) {
 fn choose_existing(app: &mut App) {
     let f = &mut app.onboarding.form;
     f.backend_mode = Some(BackendMode::Custom);
-    if f.backend_name.text == model::DEFAULT_BACKEND_NAME || f.backend_name.text.is_empty() {
+    if f.backend_name.text.is_empty() {
         model::set_text(&mut f.backend_name, "home-node");
-    }
-    if f.backend_url.text == model::DEFAULT_BACKEND_URL {
-        model::set_text(&mut f.backend_url, "");
-    }
-    if f.backend_host.text == model::DEFAULT_ELECTRUM_HOST {
-        model::set_text(&mut f.backend_host, "");
     }
     reset_test(app);
 }
@@ -1361,7 +1406,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .collect(),
             });
         }
-        TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {}
+        TAG_OFFLINE | TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {}
+        TAG_OFFLINE => {
+            if r.error.is_none() && r.data["offline"] == true {
+                after_network_choice(app);
+            } else {
+                finish_failed(app, t("settings:privacy.offlineFailed"));
+            }
+        }
         TAG_SECRETS => match &r.error {
             Some(e) if r.error_detail["code"] == "auth_required" => {
                 let _ = e;
@@ -1466,7 +1518,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 Some(_) => {}
             }
             if inspecting {
-                store_books(app);
+                apply_network_choice(app);
             }
         }
         TAG_NAMES | TAG_STEP_UNLOCK | TAG_FOLDER_UNLOCK
@@ -2062,7 +2114,7 @@ mod folder_tests {
         app.pending.values().filter(|(_, k, _)| k == kind).count()
     }
 
-    /// An app on setup's review step, offline (no update consent is saved by a test run).
+    /// An app on setup's review step with no update consent saved by the test run.
     fn at_review(folder: Folder, db_mode: DbMode) -> App {
         let mut app = quiet_app();
         enter_welcome_with(&mut app, false);
@@ -2070,7 +2122,9 @@ mod folder_tests {
         drop_answers(&mut app);
         app.pending.clear();
         let f = &mut app.onboarding.form;
-        f.backend_mode = Some(BackendMode::Skip);
+        f.backend_mode = Some(BackendMode::Default);
+        f.public_server = Some(model::AUSTRIA_PAIR);
+        f.update_checks = false;
         f.workspace = rune::TextEdit::new("Second");
         f.db_mode = db_mode;
         f.passphrase = rune::TextEdit::new("correct horse battery staple");
@@ -2087,6 +2141,73 @@ mod folder_tests {
     fn created(app: &mut App) {
         let data = json!({"workspace": {"name": "Second"}, "profile": {"name": "Private"}});
         deliver(app, TAG_COMPLETE, data, None);
+    }
+
+    #[test]
+    fn offline_requires_confirmation_before_creating_books_and_preserves_existing_providers() {
+        for books in [false, true] {
+            let mut app = at_review(
+                Folder::Known {
+                    books,
+                    encrypted: false,
+                },
+                DbMode::Plaintext,
+            );
+            app.prefs.ai_features = true;
+            app.onboarding.form.backend_mode = Some(BackendMode::Skip);
+            app.onboarding.form.existing_ai_features = Some(false);
+            app.onboarding.form.ai.route = Some("app");
+            app.onboarding.form.ai.agent = Some("claude");
+            submit(&mut app);
+            assert!(
+                app.sent
+                    .iter()
+                    .any(|(k, a)| k == "ui.network.offline.set" && a["enabled"] == true)
+            );
+            assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+            deliver(&mut app, TAG_OFFLINE, json!({"offline": false}), None);
+            assert!(app.onboarding.finish_error.is_some());
+            assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+            assert!(app.prefs.ai_features);
+            submit(&mut app);
+            deliver(&mut app, TAG_OFFLINE, json!({"offline": true}), None);
+            assert!(app.sent.iter().any(|(k, a)| k == "ui.onboarding.complete"
+                && a["backend_setup_mode"] == "skip"
+                && a.get("backend").is_none()));
+            created(&mut app);
+            assert!(app.onboarding.identity.is_some());
+            assert_eq!(app.prefs.ai_features, books);
+            assert_eq!(sent(&app, "ai.providers.create"), 0);
+        }
+    }
+
+    #[test]
+    fn assistant_visibility_follows_explicit_choices_only_on_success() {
+        for (books, initial, no_ai, change, expected) in [
+            (false, true, true, None, false),
+            (false, false, false, None, false),
+            (true, true, true, None, true),
+            (true, true, false, Some(false), false),
+            (true, false, false, Some(true), true),
+        ] {
+            let mut app = at_review(
+                Folder::Known {
+                    books,
+                    encrypted: false,
+                },
+                DbMode::Plaintext,
+            );
+            app.prefs.ai_features = initial;
+            app.onboarding.form.ai_off = no_ai;
+            app.onboarding.form.existing_ai_features = change;
+            submit(&mut app);
+            assert_eq!(app.prefs.ai_features, initial);
+            assert_eq!(sent(&app, "ui.network.offline.set"), 0);
+            created(&mut app);
+            assert_eq!(app.prefs.ai_features, expected);
+            assert_eq!(sent(&app, "ai.providers.create"), 0);
+            assert_eq!(sent(&app, "ui.agent_access.configure"), 0);
+        }
     }
 
     #[test]
@@ -2333,6 +2454,7 @@ mod folder_tests {
             },
             DbMode::Plaintext,
         );
+        app.prefs.ai_features = false;
         app.onboarding.form.books_before = Some(false);
         app.onboarding.form.backend_mode = Some(BackendMode::Default);
         app.onboarding.form.update_checks = false;
@@ -2359,6 +2481,25 @@ mod folder_tests {
         assert!(!app.onboarding.form.keeps_assistant());
         assert_eq!(sent(&app, "ai.providers.create"), 1);
         assert!(app.onboarding.identity.is_none());
+        deliver(&mut app, TAG_AI, json!({}), None);
+        assert_eq!(sent(&app, "ai.providers.set_default"), 1);
+        assert!(!app.prefs.ai_features);
+        deliver(&mut app, TAG_AI, json!({}), None);
+        assert!(app.prefs.ai_features);
+    }
+
+    #[test]
+    fn an_empty_folder_after_unlock_needs_an_explicit_server_choice() {
+        let mut app = at_review(Folder::Locked, DbMode::Plaintext);
+        app.onboarding.form.public_server = None;
+        submit(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 0, "database_encrypted": true}});
+        deliver(&mut app, TAG_FOLDER_UNLOCK, status, None);
+        deliver(&mut app, TAG_NAMES, json!({"workspaces":[]}), None);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        assert_eq!(app.onboarding.step, 1);
+        assert!(!app.onboarding.form.connections_complete());
     }
 
     #[test]

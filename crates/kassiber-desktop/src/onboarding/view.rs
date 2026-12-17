@@ -667,11 +667,10 @@ fn actions(app: &App, tk: &Tk) -> El {
         }
         1 if ui.node.setup && can => t("onboarding:node.finishPending"),
         1 if ui.node.setup => t("onboarding:frame.start"),
-        // A folder that already holds books keeps its servers: no "work offline" choice there.
-        1 if form.backend_mode.is_none() && form.folder.has_books() => {
-            t("onboarding:frame.chooseKept")
-        }
         1 if form.backend_mode.is_none() => t("onboarding:frame.choose"),
+        1 if !can && form.backend_mode == Some(BackendMode::Default) => {
+            t("onboarding:connections.default.choose")
+        }
         1 if !can && !form.proxy_complete() => t("onboarding:connections.proxyHint"),
         1 if !can && !form.ca_complete() => t("onboarding:connections.caHint"),
         1 if !can && form.backend_name.text.trim().is_empty() => t("onboarding:frame.serverName"),
@@ -964,7 +963,10 @@ fn server_list(rows: &[&BackendRow]) -> Vec<(String, Option<String>)> {
 /// offers in its place (`settings::backend::setup_servers`).
 fn public_servers(app: &App, tk: &Tk, layer: &mut Vec<El>, chosen: Option<&'static str>) -> El {
     // By operator name: the addresses are in Settings → Bitcoin once the books exist.
-    let mut options = vec![opt("", t("onboarding:connections.default.pairOption"))];
+    let mut options = vec![opt(
+        m::AUSTRIA_PAIR,
+        t("onboarding:connections.default.pairOption"),
+    )];
     for p in crate::settings::backend::setup_servers() {
         options.push(opt(p.id, p.name));
     }
@@ -974,12 +976,14 @@ fn public_servers(app: &App, tk: &Tk, layer: &mut Vec<El>, chosen: Option<&'stat
         layer,
         "onb-public-server",
         &t("onboarding:connections.default.serverLabel"),
-        chosen.unwrap_or(""),
+        chosen.unwrap_or(&t("onboarding:connections.default.choose")),
         options,
         None,
         |a: &mut App, v: &str| {
-            a.onboarding.form.public_server =
-                crate::settings::backend::setup_server(v).map(|p| p.id);
+            a.onboarding.form.public_server = match v {
+                m::AUSTRIA_PAIR => Some(m::AUSTRIA_PAIR),
+                _ => crate::settings::backend::setup_server(v).map(|p| p.id),
+            };
         },
     )
 }
@@ -1045,21 +1049,18 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             network: (!kept).then(|| m::Network {
                 reach: Reach::Internet,
                 label: f::reach_label(Reach::Internet, "sync"),
-                // Open, the card lists its servers itself.
-                hosts: if active { vec![] } else { server_list(&shown) },
-                pending: (!active).then(|| t("onboarding:network.loadingServers")),
+                hosts: if active && form.public_server.is_some() {
+                    server_list(&shown)
+                } else {
+                    vec![]
+                },
+                pending: (active && form.public_server.is_some() && ui.defaults.is_none())
+                    .then(|| t("onboarding:network.loadingServers")),
             }),
             warning: false,
             on_press: |a| {
                 let f = &mut a.onboarding.form;
                 f.backend_mode = Some(BackendMode::Default);
-                f.core_ref = None;
-                f.backend_kind = BackendKind::Electrum;
-                m::set_text(&mut f.backend_name, m::DEFAULT_BACKEND_NAME);
-                m::set_text(&mut f.backend_url, m::DEFAULT_BACKEND_URL);
-                m::set_text(&mut f.backend_host, m::DEFAULT_ELECTRUM_HOST);
-                m::set_text(&mut f.backend_port, m::DEFAULT_ELECTRUM_SSL_PORT);
-                f.use_ssl = true;
                 super::reset_test(a);
             },
         },
@@ -1501,27 +1502,18 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
         vec![],
     );
-    // On a folder that already holds books, offline only turns update checks off: the
-    // folder's servers and AI providers stay.
-    let (skip_title, skip_description) = if form.folder.has_books() {
-        (
-            "onboarding:connections.skip.titleExisting",
-            "onboarding:connections.skip.descriptionExisting",
-        )
-    } else {
-        (
-            "onboarding:connections.skip.title",
-            "onboarding:connections.skip.description",
-        )
-    };
     let skip_card = f::choice(
         tk,
         Choice {
             key: "onb-sync-skip",
             active: form.backend_mode == Some(BackendMode::Skip),
             glyph: Some(&I::WIFI_OFF),
-            title: t(skip_title),
-            description: t(skip_description),
+            title: t("onboarding:connections.skip.title"),
+            description: t(if kept {
+                "onboarding:connections.skip.descriptionExisting"
+            } else {
+                "onboarding:connections.skip.description"
+            }),
             detail: None,
             network: None,
             warning: false,
@@ -1549,7 +1541,23 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let content = if form.keeps_assistant() {
-        f::note(tk, &I::FOLDER_OPEN, &t("onboarding:ai.existingFolder"))
+        let label = t("settings:ai.featuresLabel");
+        let switch = crate::settings::controls::switch(
+            tk,
+            "onb-ai-features",
+            form.existing_ai_features.unwrap_or(app.prefs.ai_features),
+            &label,
+            true,
+            |a, on| a.onboarding.form.existing_ai_features = Some(on),
+        );
+        f::srow(
+            tk,
+            f::row_title(tk, &label),
+            Some(f::check_desc(tk, &t("onboarding:ai.existingFolder"))),
+            None,
+            Some(switch),
+            false,
+        )
     } else {
         crate::assistant::setup::view(app, tk, crate::assistant::setup::Host::Onboarding, layer)
     };
@@ -1776,7 +1784,7 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         }
     };
     let managed = super::node::selected(form);
-    let kept_servers = form.folder.has_books() && form.backend_mode != Some(BackendMode::Custom);
+    let kept_servers = form.folder.has_books() && form.backend_mode == Some(BackendMode::Default);
     let sync_value = match form.backend_mode {
         _ if kept_servers => t("onboarding:review.sync.valueKept"),
         _ if managed => t(if app.onboarding.node.pruned {
@@ -1785,7 +1793,9 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "onboarding:node.archive"
         }),
         Some(BackendMode::Skip) => t("onboarding:review.sync.valueManual"),
-        // The operator chosen on the Sync step (Bitcoin Austria's pair unless another server).
+        Some(BackendMode::Default) if !form.connections_complete() => {
+            t("onboarding:connections.default.choose")
+        }
         Some(BackendMode::Default) => tr(
             "onboarding:review.sync.valueDefault",
             &[(
@@ -1813,6 +1823,11 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             .then(|| custom_endpoint.clone())
     };
     let sync_note = match form.backend_mode {
+        Some(BackendMode::Skip) => Some(t(if form.folder.has_books() {
+            "onboarding:connections.skip.descriptionExisting"
+        } else {
+            "onboarding:connections.skip.description"
+        })),
         _ if managed && form.folder.has_books() => Some(format!(
             "{} {}",
             t("onboarding:node.reviewScope"),
@@ -1877,7 +1892,11 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
         .map(|c| c.base_url.clone())
         .filter(|u| !u.is_empty());
     let ai_value = match &choice {
-        _ if kept_ai => t("onboarding:review.ai.valueKept"),
+        _ if kept_ai => t(match form.existing_ai_features.filter(|_| !offline) {
+            Some(true) => "onboarding:review.ai.valueEnabled",
+            Some(false) => "onboarding:review.ai.valueDisabled",
+            None => "onboarding:review.ai.valueKept",
+        }),
         _ if offline => t("onboarding:ai.offlineNote"),
         _ if ai_off => t("onboarding:review.ai.valueDisabled"),
         None => t("onboarding:review.ai.valueLater"),

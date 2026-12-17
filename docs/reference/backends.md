@@ -51,9 +51,9 @@ Desktop setup offers four choices. The Sync step waits for an explicit choice.
   An incomplete proxy blocks testing and completion. Onion addresses require
   a proxy.
 - **Run a new node on this computer** sets up [managed Bitcoin Core](#managed-bitcoin-core).
-- **Public servers** enables `mempool` and `fulcrum`. Its
-  **Server** menu can name one public server instead of that
-  Bitcoin Austria pair: Blockstream or Emzy Electrum, or the mempool.space
+- **Public servers** requires a choice in the **Server** menu. Bitcoin Austria
+  enables `mempool` and `fulcrum`. Other options include
+  Blockstream or Emzy Electrum, or the mempool.space
   or Blockstream Explorer API (the presets below marked for setup), each
   listed by its preset name. The chosen server
   is saved under its preset id and becomes the default; `mempool` and
@@ -62,7 +62,9 @@ Desktop setup offers four choices. The Sync step waits for an explicit choice.
   as removed, like a deleted built-in backend. Either way the book stays in
   public mode, so explorer links use a chosen Explorer API, or else the
   public fallback.
-- **Offline** starts with no backends and no public explorer links.
+- **Offline** enables offline mode for all books and the CLI. A fresh folder
+  starts with no backends and no public explorer links. Existing folders
+  retain their servers.
 
 Custom and offline books stay in manual mode. Adding a backend later in
 Settings does not restore the public presets. The first compatible Bitcoin
