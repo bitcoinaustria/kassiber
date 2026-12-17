@@ -43,8 +43,8 @@ amount is null. The status is `ok`, `empty`, `stale` or `unavailable`. Only
 accepts either an integer tax `year` (2009–2100), which the core resolves to
 the book's own tax year ([tax years](tax.md#tax-years)), or optional
 `start` / `end` RFC3339 timestamps, not both; optional `wallets` as an
-array of wallet ids or labels; and `include_snapshot` to prepend an as-of-now
-cover snapshot. Both desktops send the Reports page's `year`. With a `year`,
+array of wallet ids or labels; and `include_snapshot` to add current holdings
+to the holdings section. The desktop sends the Reports page's `year`. With a `year`,
 `timeframe` adds `tax_year`, `first_day` and `last_day` (the local days the
 PDF shows); `start` and `end` stay the UTC instants it read. The export response includes `data_integrity` (now with an
 `internal_transfers` count + volume), period-end `wallet_holdings` /
@@ -57,6 +57,11 @@ the period, plus `top_movements`, `top_disposals`, and `holding_age` so
 callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
+
+`ui.reports.export_austrian_e1kv_pdf` covers the entire book for the filing
+year. It rejects wallet filters. Its optional `include_snapshot` flag defaults
+to false and adds a dated appendix of today's holdings. The year's movements
+are always separate. PDF preview accepts the same options.
 
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It

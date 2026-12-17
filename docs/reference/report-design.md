@@ -188,9 +188,12 @@ their own scope note.
 
 ### Austrian sections
 
-The Austrian PDF overview places a short label above each euro amount
-and its Kennzahl below it. The FinanzOnline table retains the full field
-names. The workbook keeps self-contained labels for the same figures.
+The Austrian filing PDF lists each Kennzahl in the FinanzOnline table
+with the full field name. The workbook keeps its own summary. The PDF
+retains movements in the filing year and omits current holdings by default.
+Use `kassiber reports export-austrian-e1kv-pdf --year 2025 --include-snapshot --file report.pdf`
+to append a separately dated inventory. Portfolio PDFs omit the book-wide
+filing table even when the selection covers the full year.
 
 Today's Austrian report numbers its sections (1.1 Veräußerungen Altvermögen …
 4.5). The shared report keeps one Disposals and one Income table; each row
