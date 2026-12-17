@@ -66,8 +66,21 @@ pub(super) fn load_with_history(
         // Never displace authored evidence, including rejections. An
         // acquisition beside a custody move fills just the received gain.
         if let Some(extra) = derived.get(&tx_id) {
-            if records.iter().all(|l|text(l,"method")=="custody_component")
-                && rows(conn,"SELECT 1 FROM source_funds_links WHERE profile_id=? AND to_transaction_id=? AND state='rejected' LIMIT 1",[profile_id,&tx_id])?.is_empty() {
+            let alongside_custody = extra
+                .iter()
+                .all(|l| text(l, "method") == "journal_acquisition")
+                && records
+                    .iter()
+                    .all(|l| text(l, "method") == "custody_component");
+            if (records.is_empty() || alongside_custody)
+                && rows(
+                    conn,
+                    "SELECT 1 FROM source_funds_links
+                     WHERE profile_id=? AND to_transaction_id=? AND state='rejected' LIMIT 1",
+                    [profile_id, &tx_id],
+                )?
+                .is_empty()
+            {
                 records.extend(extra.iter().cloned());
             }
         }

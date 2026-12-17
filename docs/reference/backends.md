@@ -654,8 +654,8 @@ wallet you already track.
 A payment ledger is a wallet whose rows come from BTCPay's records: each
 settled invoice payment is a receipt and each completed payout or refund a
 send, identified by its provenance key so reruns update rows in place and
-commercial links match exactly. BTCPay's payment is the income evidence;
-review the suggested link to apply its invoice price.
+commercial links match exactly. A settled receipt can take the explicit
+payment rate during sync. Review the suggested link to classify income.
 
 - The ledger sees only what passes through BTCPay. Withdrawals from the node
   or wallet outside BTCPay (closing channels, sweeping to cold storage) need
@@ -812,16 +812,21 @@ The plugin's behaviour above was checked against a regtest Ark server
 `tests/fixtures/btcpay_bark/`.
 A `BTC-ARK` method cannot be mapped onto another tracked wallet.
 
-A store payment method that already imports wallet history or books a payment
-ledger keeps doing so until that wallet is archived; setup does not offer a
-different action for it, and a store mapped to a tracked wallet cannot also be
-imported or booked as a ledger. This keeps one balance source per store wallet.
+Outside the Bark switches above, a store payment method that already imports
+wallet history or books a payment ledger keeps doing so until that wallet is
+archived. A store method mapped to a tracked wallet cannot also be imported or
+booked as a ledger. This keeps one balance source per store wallet.
 
 #### What is synced
 
 Wallet syncs of a BTCPay wallet source or mapped wallet also refresh that
 store's invoices, payment requests, and payouts, then create local link
-suggestions (`btcpay provenance links --state suggested`). `btcpay provenance
+suggestions (`btcpay provenance links --state suggested`). For confirmed
+BTC receipts with a unique settled payment, sync shows the store, order
+and invoice in place of the generic description. An explicit payment or
+payment-method quote in the book's currency takes priority over automatic
+market pricing. The receipt value is the amount paid times that rate.
+See [BTCPay pricing](imports.md#btcpay-receipt-pricing). `btcpay provenance
 sync --all` refreshes every configured store. Invoice origins recognise BTCPay
 Point of Sale and Crowdfund apps, payment requests (titles are loaded when an
 invoice has no description), plugin app routes, and WooCommerce/Shopify orders.
@@ -835,7 +840,10 @@ Payouts cover invoice refunds (pull payments named `Refund {invoiceId}`),
 pull-payment claims, and store payouts created by plugins such as Prism or
 payroll tools. A completed payout's proof carries the txid or Lightning payment
 hash; Kassiber suggests it only against an outbound transaction and reviews it
-as `refund` or `expense`, never income. Reviewing applies the payout's fiat
+as `refund` or `expense`, never income. For a confirmed BTCPay wallet send
+with a single completed payout matching the txid and the full amount sent
+excluding fees, the generic description shows the store and payout ID.
+Reviewing applies the payout's fiat
 value as `btcpay_payout` pricing. Lightning preimages and encoded BOLT11/LNURL
 destinations are not stored.
 

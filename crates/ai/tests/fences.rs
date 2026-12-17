@@ -1765,7 +1765,8 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
             "evidence_summary":{"breakdown":[{"grade":"owner_at_source","amount_msat":100000000}],
                 "purchases":2,"bank_linked":1}},
         "diagrams":{"flow_svg":"<svg>private:2</svg>"},
-        "graph":{"nodes":[{"label":"private","external_id":"private"},
+        "btcpay_receipts":[{"invoice_id":"private"}],
+        "graph":{"nodes":[{"label":"private","external_id":"private","btcpay_reference":{"order_id":"private"}},
                 {"shared_transaction":true,"external_id":"private-secondary","label":"private-secondary"}],
             "edges":[{"shared_transaction":true, "evidence_grade":"owner_confirmed",
             "peer_outpoints":["private:0"], "vin":[{"txid":"private"}], "own_inputs":["private:1"]}]}

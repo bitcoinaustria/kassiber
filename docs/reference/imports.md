@@ -1656,12 +1656,29 @@ are suggested only against outbound transactions and review as `refund`,
 invoice JSON remains backend provenance and is not exposed to the desktop
 detail panel. `suggest` creates deterministic review items from
 txid/payment-hash matches, payment-ledger rows, and document/invoice
-references. Only `review` applies authoritative `btcpay_invoice` /
-`btcpay_payment` pricing or a commercial kind such as `income` to the wallet
-transaction; unreviewed BTCPay file imports, wallet-history sync, and payment
-ledgers remain conservative `deposit` / `withdrawal` transport rows. Several
-payouts proven by one send are reviewed together and priced at their combined
-value.
+references. Review applies the commercial kind such as `income` and can
+apply reviewed pricing. Several payouts proven by one send are reviewed
+together and priced at their combined value.
+
+#### BTCPay receipt pricing
+
+A successful live wallet sync can import a settled BTC payment's explicit
+rate in the book currency (`btcpay_payment_rate`). The receipt must be
+confirmed and match uniquely by its payment key or observed on-chain
+transaction ID and exact quantity. This includes payments into Bark,
+payment ledgers and mapped on-chain wallets. Split payments use each
+payment's BTC amount times its quote. The full invoice total cannot price
+multiple receipts. A computed rate from a total alone, a file import or a
+suggested link does not qualify. Unpriced receipts keep the usual market
+rate fallback. User-entered prices and applied commercial reviews take
+precedence. A later wallet sync updates corrected quotes or removes an
+automatic quote that no longer qualifies. Rejecting that payment link
+also removes its automatic price.
+
+Invoice pricing leaves the receipt's classification unchanged. Review it
+to establish income. A verified [Bark sweep](backends.md#bark-wallets-btc-ark)
+carries the original basis through the transfer. Its spot rate is separate
+from the price of the original acquisition.
 
 External evidence uses the same managed attachment store as transaction
 attachments:

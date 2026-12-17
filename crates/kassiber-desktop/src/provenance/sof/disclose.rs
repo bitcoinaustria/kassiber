@@ -429,6 +429,7 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
             let mut b = col()
                 .w_full()
                 .gap(tk.r(1.0))
+                .children(merchant_references(app, tk, r))
                 .child(txid_list(tk, r, true))
                 .child(node_overrides(app, tk, r));
             let att: Vec<String> = model::arr(preview, "attachments")
@@ -1101,6 +1102,43 @@ fn reference_role<'a>(report: &'a Value, txid: &str) -> Option<&'a str> {
     (report["target"]["external_id"] == txid).then_some("target")
 }
 
+pub(super) fn receipt_reference(r: &Value) -> String {
+    let invoice = format!(
+        "{} {}",
+        t("transactions:commercial.invoice"),
+        model::s(r, "invoice_id")
+    );
+    match model::s(r, "order_id") {
+        "" => invoice,
+        order => format!(
+            "{} · {invoice}",
+            tr("transactions:commercial.orderId", &[("order", order)])
+        ),
+    }
+}
+
+fn merchant_references(app: &App, tk: &Tk, report: &Value) -> Option<El> {
+    let receipts = model::arr(&report["disclosure_preview"], "btcpay_receipts");
+    if receipts.is_empty() {
+        return None;
+    }
+    let references = receipts
+        .iter()
+        .map(|r| {
+            if app.prefs.hide_sensitive() {
+                "••••".into()
+            } else {
+                receipt_reference(r)
+            }
+        })
+        .collect::<Vec<_>>();
+    Some(disclosure_list(
+        tk,
+        &t("sourceFunds:sourceType.btcpay_payment"),
+        &references,
+    ))
+}
+
 /// Every disclosed reference. An explorer link opens only on a press.
 fn txid_list(tk: &Tk, report: &Value, warn_linkage: bool) -> El {
     let p = &report["disclosure_preview"];
@@ -1405,6 +1443,7 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
             let amount = model::f(n, "required_amount").or_else(|| model::f(n, "amount"));
             let inbound = src || model::s(n, "direction") == "inbound";
             let prov = match model::s(n, "data_provenance") {
+                "btcpay_record" => t("sourceFunds:sourceType.btcpay_payment"),
                 "platform_export" if src => t("sourceFunds:workstation.exchangeRecord"),
                 "chain_sync" => t("sourceFunds:workstation.chainRecord"),
                 "platform_export" => t("sourceFunds:workstation.platformRecord"),
@@ -1899,7 +1938,8 @@ pub fn export(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .font(tk.tbase(600.0))
                     .color(tk.fg),
             )
-            .child(summary(tk, report));
+            .child(summary(tk, report))
+            .children(merchant_references(app, tk, report));
         if !model::arr(preview, "txids").is_empty() {
             out = out.child(txid_list(tk, report, true));
         }

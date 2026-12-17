@@ -17,7 +17,10 @@ pub enum Command {
     Context { transaction: String },
     Review(Review),
 }
+mod receipts;
 mod review;
+pub(crate) use receipts::description as receipt_description;
+pub use receipts::{settled_receipts, sync_receipts};
 pub use review::Review;
 const LINK_SELECT: &str = "SELECT cl.*, p.stable_key AS btcpay_stable_key, p.invoice_id, p.payment_id, p.txid, p.payment_request_id, p.origin_kind, p.origin_label, d.label AS document_label, t.external_id AS transaction_external_id FROM commercial_links cl LEFT JOIN btcpay_provenance_records p ON p.id=cl.btcpay_record_id LEFT JOIN external_documents d ON d.id=cl.document_id LEFT JOIN transactions t ON t.id=cl.transaction_id";
 fn limit(n: i64, default: i64, max: i64) -> i64 {
@@ -472,7 +475,18 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
                 documents.push(doc);
             }
         }
-        let payment = record_context(row, "payment")?;
+        let mut payment = record_context(row, "payment")?;
+        if text(&payment, "record_type") == "payment"
+            && text(&payment, "asset") == "BTC"
+            && !text(&payment, "fiat_currency").is_empty()
+        {
+            if let Some((rate, fiat)) =
+                receipts::payment_quote(text(row, "payment_raw"), &value(&payment, "amount_msat"))?
+            {
+                kassiber_envelope::set(&mut payment, "fiat_value_exact", fiat);
+                kassiber_envelope::set(&mut payment, "fiat_rate_exact", rate);
+            }
+        }
         let invoice = record_context(row, "invoice")?;
         let source = if truthy(&invoice) { &invoice } else { &payment };
         if truthy(&payment) || truthy(&invoice) {
@@ -618,7 +632,7 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
 
 const CONTEXT_SQL: &str = r#"SELECT cl.*, p.invoice_id, p.payment_id,
                d.label AS document_label,
-               p.id AS payment_record_id, p.record_type AS payment_record_type,
+               p.id AS payment_record_id, p.record_type AS payment_record_type, p.raw_json AS payment_raw,
                p.invoice_id AS payment_invoice_id,
                p.payment_id AS payment_payment_id, p.order_id AS payment_order_id,
                p.status AS payment_status, p.occurred_at AS payment_occurred_at,

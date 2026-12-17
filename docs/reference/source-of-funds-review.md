@@ -447,6 +447,39 @@ link exposes the transaction ID to that explorer. Check
 the destination before following any external link. Exporting the PDF or
 bundle makes no explorer request.
 
+### BTCPay orders and spends
+
+After importing the store and processing journals, choose **All flows** to
+open a supplier payment. For an exchange deposit, choose the receiving
+transaction. **Review payment path** shows the BTCPay origin when the
+records account for the money. Select the receipt to inspect its invoice
+and order number locally. A receipt can pay just part of an order. Each
+payment contributes only its own bitcoin amount and valuation.
+
+Kassiber checks a settled payment against its current settled invoice,
+the store, the unique confirmed wallet receipt and a matching BTC acquisition
+in the current journal. The order number alone cannot match a payment.
+An invoice is evidence of a receipt. It does not classify the sale for
+taxes, establish a customer's identity or prove delivery of goods.
+
+For full Bark or BTCPay on-chain history, a spend can draw from a single
+remaining receipt or exhaust a known pool of receipts. The latter allocates
+fees proportionally in whole millisatoshis. A separate Bark receipt fee
+reduces that receipt's available balance. A verified wallet transfer can
+continue the path to another wallet or an exchange without another acquisition.
+Descriptor wallets use the existing wallet input checks. A payment ledger can
+document a receipt but cannot establish how funds left the underlying wallet.
+Partial spends with several possible sources, unknown fees, rejected matches,
+missing history and conflicting evidence need review. The report never writes
+a source declaration or changes a custody decision.
+
+Summary and payment-path PDFs omit order and invoice numbers. The technical
+appendix can include them in the graph details with standard or full disclosure.
+Review the references before sharing. Hiding the receipt's reference or
+omitting the graph nodes withholds those numbers. The local review fingerprint
+includes the reachable payment references even when withheld from the PDF.
+The assistant receives the evidence category without the merchant references.
+
 ### Shared transactions and exchange records
 
 Start from the transfer out of an owned wallet or the matching credit on
@@ -546,11 +579,12 @@ and link labels. Each graded graph edge and simplified-flow edge carries
 - `owner_declared_gap`: a bridge from the custody-gap review, a missing-history
   attestation or opening balance, and any evidence the report cannot place.
 - `declared_source`: a root source; its edge also names `source_backing`
-  (`bank_statement`, `document`, `exchange_record` or `owner_statement`).
+  (`bank_statement`, `document`, `exchange_record`, `btcpay_record` or `owner_statement`).
   A document backing requires a managed file attached to that source. A URL or an attachment to a transfer alone cannot supply it.
   An imported purchase is a declared economic origin backed by the exchange
   record. Its documented movement counts in the wallet or exchange records
-  bucket. A manually declared source can count at most as owner-confirmed.
+  bucket. A settled BTCPay receipt uses the same distinction between the
+  recorded movement and a declared economic origin. A manually declared source can count at most as owner-confirmed.
 - `untraced` covers an unknown economic origin or demand with no reviewed link.
 
 `evidence_grades` splits the target amount by the weakest grade on its route

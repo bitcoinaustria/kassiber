@@ -282,7 +282,13 @@ pub fn public_transaction_id(
     }
     let external = fallback(row, "external_id");
     if truthy(&external) {
-        py_str(&external)
+        // The adapter's internal key can contain a store, an invoice,
+        // a payout and a Lightning hash. It is never a public txid.
+        let id = py_str(&external);
+        if id.starts_with("btcpay:") || id.starts_with("btcpay-bark:") {
+            return String::new();
+        }
+        id
     } else {
         text(row, "id")
     }
@@ -320,6 +326,36 @@ pub fn wallet_data_provenance(kind: &Value, config: &Value) -> String {
         "manual_import"
     }
     .into()
+}
+
+// A descriptor enriched by a store still gets its transactions from the
+// chain. Label a custom wallet's API rows only when the adapter agrees.
+fn transaction_provenance(row: &Value) -> String {
+    let kind = value(row, "wallet_kind");
+    let config = value(row, "wallet_config_json");
+    if normalized(kind) == "custom" {
+        let cfg = serde_json::from_str::<serde_json::Value>(&py_str(config)).unwrap_or_default();
+        if cfg["sync_source"] == "btcpay" {
+            let raw = serde_json::from_str::<serde_json::Value>(&text(row, "raw_json"))
+                .unwrap_or_default();
+            let adapter = raw["_kassiber_provenance"]["import_source"].as_str();
+            let store_matches = cfg["store_id"].is_string() && raw["store_id"] == cfg["store_id"];
+            let api_row = match raw["source"].as_str() {
+                Some("btcpay_bark_wallet") => {
+                    store_matches
+                        && (adapter == Some("btcpay-bark") || raw["_kassiber_bark_sync"] == true)
+                }
+                Some("btcpay_payment_ledger") => {
+                    store_matches && raw["stable_key"] == text(row, "external_id")
+                }
+                _ => adapter == Some("btcpay") && raw["TransactionId"] == text(row, "external_id"),
+            };
+            if api_row {
+                return "platform_export".into();
+            }
+        }
+    }
+    wallet_data_provenance(kind, config)
 }
 
 pub fn transaction_node(
@@ -389,16 +425,14 @@ pub fn transaction_node(
                 fallback(row, "fiat_price_source")
             },
         ),
-        (
-            "data_provenance",
-            s(wallet_data_provenance(
-                value(row, "wallet_kind"),
-                value(row, "wallet_config_json"),
-            )),
-        ),
+        ("data_provenance", s(transaction_provenance(row))),
         (
             "description",
-            if free_text {
+            if free_text
+                && !text(row, "description").starts_with("BTCPay payment · ")
+                && !text(row, "description").starts_with("BTCPay refund for invoice ")
+                && !text(row, "description").starts_with("BTCPay payout ")
+            {
                 fallback(row, "description")
             } else {
                 s("")

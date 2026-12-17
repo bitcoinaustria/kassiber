@@ -10405,8 +10405,8 @@
   {
     "id": "sof-producer-freshness",
     "file": "crates/reports/src/source_funds_report.rs",
-    "find": "    if current {",
-    "replace": "    if true {",
+    "find": "    if current {\n        for row in rows(conn, \"SELECT relation.*",
+    "replace": "    if true {\n        for row in rows(conn, \"SELECT relation.*",
     "expect_failing": [
       "source_funds_report_preserves_complete_bytes_lineage_diagrams_and_all_tables"
     ],

@@ -193,6 +193,31 @@ fn wallet_history(
     fetch::wallet_records(reads, store_id, method, page_size, checkpoint)
 }
 
+pub(crate) fn receipts(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    backend: &str,
+    store: &str,
+    outcome: &mut Value,
+) -> Result<()> {
+    let book = kassiber_transactions::Scope {
+        workspace_id: scope.workspace_id,
+        profile_id: scope.profile_id,
+    };
+    let priced = kassiber_transactions::commercial::sync_receipts(
+        conn,
+        &book,
+        &scope.wallet_id(),
+        backend,
+        store,
+    )?;
+    if priced > 0 {
+        set(outcome, "btcpay_price_changes", Value::Int(priced.into()));
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    Ok(())
+}
+
 fn suggestions(conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
     let suggested = kassiber_transactions::commercial::execute(
         conn,
@@ -356,6 +381,7 @@ pub(crate) fn sync_wallet(
         }
         if get(&provenance, "status") == Some(&s("synced")) {
             set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+            receipts(conn, scope, &name, &store, &mut outcome)?;
         }
         let mut fields: Vec<(&str, Value)> = vec![
             ("backend", s(name.as_str())),
@@ -861,6 +887,7 @@ fn payment_ledger(
         )?;
         set(&mut provenance, "status", s("synced"));
         set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+        receipts(conn, scope, &name, &store, &mut outcome)?;
         let mut ledger_counts = counts;
         set(
             &mut ledger_counts,
@@ -1105,6 +1132,9 @@ pub(crate) fn enrichment(
                 provenance
             }
         };
+        if get(&provenance, "status") == Some(&s("synced")) {
+            receipts(conn, scope, &name, &store, &mut result)?;
+        }
         set(&mut result, "invoice_provenance", provenance);
         results.push(result);
         totals[0] += 1;

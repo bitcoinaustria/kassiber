@@ -831,6 +831,44 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 )
                 .child(text(inv_id).font(tk.txs(500.0).mono()).color(tk.fg)),
         );
+        if let Some(order) = payment
+            .and_then(|p| opt_s(p, "order_id"))
+            .or_else(|| opt_s(&m["invoice"], "order_id"))
+        {
+            rows = rows.child(
+                text(tr("transactions:commercial.orderId", &[("order", &order)]))
+                    .font(tk.txs(500.0))
+                    .color(tk.fg)
+                    .wrap_anywhere(),
+            );
+        }
+        if let Some(p) = payment
+            && !payout
+            && s(p, "asset") == "BTC"
+            && let Some(rate) = opt_s(p, "fiat_rate_exact")
+            && let Some(currency) = opt_s(p, "fiat_currency")
+        {
+            rows = rows.child(
+                text(tr(
+                    "transactions:commercial.paymentRate",
+                    &[("rate", &rate), ("currency", &currency)],
+                ))
+                .font(tk.txs(500.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+            );
+            if let Some(source) = o.base.pricing_source_kind.as_deref() {
+                rows = rows.child(
+                    text(tr(
+                        "transactions:commercial.priceSource",
+                        &[("source", &super::draft::source_kind_label(source))],
+                    ))
+                    .font(tk.t2xs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+                );
+            }
+        }
         if let Some(pr) = m.get("payment_request").filter(|v| v.is_object()) {
             rows = rows.child(
                 row()

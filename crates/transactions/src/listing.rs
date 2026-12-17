@@ -369,6 +369,9 @@ pub fn list(conn: &Connection, scope: &Scope<'_>, options: &Options) -> Result<V
         Value::Null
     };
     for row in &mut page {
+        if let Some(description) = crate::commercial::receipt_description(conn, row)? {
+            set(row, "description", description);
+        }
         let tags = rows(conn,"SELECT tags.code,tags.label FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=? ORDER BY tags.code ASC",[text(row,"id")])?;
         for key in ["amount", "fee"] {
             let msat = value(row, key);

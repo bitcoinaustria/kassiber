@@ -11,6 +11,36 @@ use serde_json::{Map, Value, json};
 use crate::format::{self, Day};
 use crate::i18n::{t, tr};
 
+/// `pricingProviderLabel`.
+pub fn provider_label(p: &str) -> String {
+    match p {
+        "" => t("transactions:pricing.providerUnknown"),
+        "kraken-csv" => "Kraken CSV".into(),
+        "coinbase-exchange" => "Coinbase Exchange".into(),
+        "coingecko" => "CoinGecko".into(),
+        "btcpay" => "BTCPay".into(),
+        "manual" => t("transactions:pricingProvider.manual"),
+        other => other
+            .split(['-', '_', ' '])
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+pub fn granularity_label(granularity: &str) -> String {
+    match granularity {
+        "invoice_payment" => t("transactions:pricingGranularity.invoicePayment"),
+        other => other.to_owned(),
+    }
+}
+
 // ---- Periods ------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -677,26 +707,10 @@ impl Row {
 
     /// `provider · pair · granularity`.
     pub fn pricing_detail(&self) -> String {
-        let provider = self.pricing_provider.as_deref().map(|p| match p {
-            "kraken-csv" => "Kraken CSV".to_owned(),
-            "coinbase-exchange" => "Coinbase Exchange".to_owned(),
-            "coingecko" => "CoinGecko".to_owned(),
-            "manual" => t("transactions:pricingProvider.manual"),
-            other => other
-                .split(['-', '_'])
-                .map(|w| {
-                    let mut c = w.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
-        });
         [
-            provider,
+            self.pricing_provider.as_deref().map(provider_label),
             self.pricing_pair.clone(),
-            self.pricing_granularity.clone(),
+            self.pricing_granularity.as_deref().map(granularity_label),
         ]
         .into_iter()
         .flatten()
@@ -1399,6 +1413,14 @@ pub fn sort_indices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn btcpay_price_uses_the_store_payment_label() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let row = Row::parse(&json!({"pricingProvider":"btcpay","pricingPair":"BTC-EUR",
+            "pricingGranularity":"invoice_payment"}));
+        assert_eq!(row.pricing_detail(), "BTCPay · BTC-EUR · Invoice payment");
+    }
 
     #[test]
     fn grouped_ids_match_all_identifiers_and_intersect_with_the_chart_window() {
