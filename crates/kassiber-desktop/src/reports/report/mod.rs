@@ -199,7 +199,8 @@ pub struct Ui {
     pub queue: VecDeque<Option<i32>>,
     pub wallets: Option<Vec<WalletChoice>>,
     pub wallets_requested: bool,
-    wallet_request: Option<crate::app::Ticket>,
+    /// A successful read stays cached across visits. A failure only blocks its own visit.
+    wallet_request: Option<(u64, crate::app::Ticket)>,
     wallet_error: bool,
     /// `ui.report.blockers`: the core's readiness verdict, kept on screen while it is read
     /// again after a book refresh.
@@ -445,9 +446,11 @@ fn step(app: &mut App) -> bool {
         changed = true;
     }
     if !app.reports.report.wallets_requested {
-        app.reports.report.wallets_requested = true;
-        app.reports.report.wallet_request =
-            Some(app.send_ticket("ui.wallets.list", Value::Null, "reports.report.wallets"));
+        let ticket = app.send_ticket("ui.wallets.list", Value::Null, "reports.report.wallets");
+        let ui = &mut app.reports.report;
+        ui.wallets_requested = true;
+        ui.wallet_error = false;
+        ui.wallet_request = Some((ui.visit, ticket));
     }
     if !app.reports.report.cases_requested {
         app.reports.report.cases_requested = true;
@@ -645,19 +648,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             };
         }
         "reports.report.wallets" => {
-            if !app
+            let Some(visit) = app
                 .reports
                 .report
                 .wallet_request
                 .as_ref()
-                .is_some_and(|t| t.answers(app))
-            {
+                .and_then(|(visit, ticket)| ticket.answers(app).then_some(*visit))
+            else {
                 return;
-            }
+            };
             let ui = &mut app.reports.report;
             ui.wallet_request = None;
             ui.wallet_error = r.error.is_some() || !r.data["wallets"].is_array();
             if ui.wallet_error {
+                if visit != ui.visit {
+                    ui.wallets_requested = false;
+                }
                 return;
             }
             let choices: Vec<WalletChoice> = r.data["wallets"]
@@ -1966,6 +1972,47 @@ mod transient_tests {
         assert!(!ui.wallets_requested);
         assert!(!ui.valid_selection(Fmt::SummaryPdf));
         assert!(!ui.valid_selection(Fmt::WealthPdf));
+    }
+
+    #[test]
+    fn late_wallet_failure_retries_once_on_the_next_visit() {
+        use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
+        for success in [false, true] {
+            let mut app = quiet_app();
+            app.route = crate::app::Route("/reports".into());
+            app.reports.report.journal_entry_started = true;
+            step(&mut app);
+            drop_answers(&mut app);
+            let kind = "ui.wallets.list";
+            let id = app
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == kind)
+                .unwrap()
+                .0
+                .clone();
+            app.reports.report.leave();
+            app.route = crate::app::Route("/overview".into());
+            if success {
+                answer(&mut app, &id, kind, json!({"wallets":[{"id":"a"}]}));
+            } else {
+                answer_error(&mut app, &id, json!({"code":"busy","message":"Busy"}));
+            }
+            app.pump();
+            app.route = crate::app::Route("/reports".into());
+            app.reports.report.journal_entry_started = true;
+            step(&mut app);
+            // The quiet transport fails any retry. Later polls must not keep trying.
+            app.pump();
+            step(&mut app);
+            assert_eq!(
+                app.sent.iter().filter(|(k, _)| k == kind).count(),
+                if success { 1 } else { 2 }
+            );
+            for fmt in [Fmt::SummaryPdf, Fmt::WealthPdf] {
+                assert_eq!(app.reports.report.valid_selection(fmt), success);
+            }
+        }
     }
 
     #[test]
