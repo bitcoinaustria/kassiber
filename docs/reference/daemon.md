@@ -939,6 +939,15 @@ names `store_id`, `payment_method_id`, and an `action`:
   store's existing mappings for that backend and store ID, even when the
   key exposes only some payment methods. BTCPay wallet sources cannot be
   mapping targets.
+- `convert_bark` is a standalone `BTC-ARK` route for a saved backend with
+  `sync_provenance: true`. The user confirms the discovered method's
+  `bark_conversion` (wallet names, payment count and archive effect). Send
+  its `id` as `conversion_id` and the optional display name as `store_name`.
+  The core checks the plan before requests
+  and again under the write lock. [Bark conversion](backends.md#bark-wallets-btc-ark)
+  returns the synced wallet in `wallet_sources`, the confirmed plan in
+  `bark_conversion` and the local import journal outcome in `journals`.
+  A dry run performs no journal step.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -1480,8 +1489,9 @@ projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
 
 Every user-triggered `ui.wallets.sync` (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.document_import.import`, and
-`ui.wallets.import_samourai` finishes with the local journal step: exact
+`ui.wallets.import_file`, `ui.wallets.document_import.import`,
+`ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
+with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's
 journal freshness job. Stored MOVE decisions and ownership review cards block
 conflicting automatic pairs only against a current projection, so a stale book

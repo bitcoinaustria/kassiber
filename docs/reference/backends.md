@@ -709,6 +709,42 @@ ledger, needs a reviewed conversion before setup can add a Bark history
 source. Its Bark payment ledger continues to book Ark payments until that
 review and reports `lightning_ledger_review_required` on sync.
 
+**Repairing a Lightning ledger when Bark receives the payments.** Open
+**Add connection → BTCPay Server**, select the saved instance, choose
+**Check key and stores**, then choose **Review switch to Bark** beside the store.
+Check the wallet names and payment count. **Confirm and sync Bark** fetches
+the store's invoices, payouts and full Bark history. It applies only this
+switch. As with other explicit imports, the local journal step uses available
+prices and matches verified transfers if journal processing is enabled.
+If the receiving wallet lacks the sweep, refresh that wallet too.
+If you already watch that wallet by descriptor, use
+**Advanced settings** to check or change the on-chain mapping. BTCPay's address
+preview can identify that wallet without importing its descriptor.
+
+The CLI offers the same review. Replace `STORE` and use the returned
+`bark_conversion.id` for `ID` in the second command.
+
+```sh
+kassiber btcpay setup --backend shop --label Shop --route STORE:BTC-ARK=convert_bark --dry-run
+kassiber btcpay setup --backend shop --label Shop --route STORE:BTC-ARK=convert_bark@ID
+```
+
+With a single Lightning ledger the wallet keeps its name and switches to
+Bark history. With both ledgers, the Bark wallet keeps its name, matching
+Lightning rows move there and the empty Lightning ledger is archived.
+Lightning invoices remain available for matching. See [BTCPay orders and
+spends](source-of-funds-review.md#btcpay-orders-and-spends) to trace a payment
+to a supplier or exchange. Payment IDs, notes and
+tags stay with the original transactions. The switch requires active ledgers
+under the same key without excluded rows, file imports or competing routes.
+After a book reset, resync the original wallets first so saved decisions can
+reattach. The switch checks settled payments and completed payouts, including
+those first discovered during the switch. Missing, ambiguous or mismatched
+payments and changes that would invalidate
+bound evidence stop the switch. No ledgers change on failure. A changed
+book or setup can require a new review. Recommended setup never performs
+this conversion.
+
 For Bark or Lightning balance routes without address evidence, an unbound
 book can use mainnet or regtest supplied with inline setup, or regtest from
 a saved connection. Saved mainnet values can come from older setup defaults,

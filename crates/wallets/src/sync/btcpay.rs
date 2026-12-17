@@ -568,12 +568,14 @@ fn bark_wallet(
         return Err(error);
     }
     let conn = env.conn;
-    let wallet_id = scope.wallet_id();
     bark::require_book_network(conn, scope.profile_id, &store)?;
     // Freshness progress commits on this connection: the import stays quiet
     // inside its savepoint, as Python's does.
     nested(conn, || {
         crate::progress::silenced(|| {
+            if let Some(config) = migrated {
+                check_ledger_config(conn, scope, config)?;
+            }
             if migrated.is_some()
                 && setup::bark_ledger_review_required(
                     conn,
@@ -591,57 +593,11 @@ fn bark_wallet(
                 .with_hint("The Bark ledger can continue to sync as a payment ledger until its conversion is reviewed.")
                 .with_details(dict([("reason", s(LIGHTNING_LEDGER_REVIEW_REQUIRED))])));
             }
-            let identities =
-                bark::assign_identities(conn, scope.profile_id, &wallet_id, &store, &mut records)?;
-            let mut kept = 0;
-            if let Some(config) = migrated {
-                kept = bark::migrate_payment_ledger(
-                    conn,
-                    scope.profile_id,
-                    &wallet_id,
-                    &label,
-                    &records,
-                )?;
-                conn.execute(
-                    "UPDATE wallets SET config_json = ? WHERE id = ?",
-                    [
-                        crate::config::stored_json(&bark::bark_config(config)),
-                        wallet_id.clone(),
-                    ],
-                )
-                .map_err(crate::database_error)?;
-            }
-            let moved = bark::adopt_lightning_ledger_rows(
-                conn,
-                scope.profile_id,
-                &wallet_id,
-                &name,
-                &store,
-                &records,
-            )?;
-            let import_rows =
-                file_import::record_rows(records.iter().map(|r| r.record.clone()).collect());
-            let mut outcome = file_import::import_records(
-                conn,
-                &RecordImport {
-                    profile_id: scope.profile_id,
-                    wallet_id: &wallet_id,
-                    label: &format!("btcpay-bark:{name}:{store}"),
-                    match_existing_only: false,
-                    report_updates: false,
-                    btcpay: true,
-                    settlement_ids: &[],
-                },
-                &import_rows,
-            )?;
-            if (kept > 0 || moved > 0 || identities.rekeyed > 0)
-                && !get(&outcome, "journal_invalidated").is_some_and(truthy)
-            {
-                crate::invalidate_journals(conn, scope.profile_id)?;
-                set(&mut outcome, "journal_invalidated", Value::Bool(true));
-            }
+            let (mut outcome, identities, kept, moved) =
+                import_bark(conn, scope, &name, &store, &mut records, migrated)?;
             if get(&provenance, "status") == Some(&s("synced")) {
                 set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+                receipts(conn, scope, &name, &store, &mut outcome)?;
             }
             let int = |n: i64| Value::Int(n.into());
             let fields: Vec<(&str, Value)> = vec![
@@ -716,6 +672,62 @@ fn bark_wallet(
     })
 }
 
+/// Both normal sync and a reviewed conversion use the same identity, fee,
+/// provenance and journal rules. The caller owns the write transaction.
+pub(crate) fn import_bark(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    name: &str,
+    store: &str,
+    records: &mut [bark::Record],
+    migrated: Option<&Json>,
+) -> Result<(Value, bark::Identities, i64, i64)> {
+    let wallet_id = scope.wallet_id();
+    let label = or_text(field(scope.wallet, "label"));
+    let identities = bark::assign_identities(conn, scope.profile_id, &wallet_id, store, records)?;
+    let mut kept = 0;
+    if let Some(config) = migrated {
+        kept = bark::migrate_payment_ledger(conn, scope.profile_id, &wallet_id, &label, records)?;
+        conn.execute(
+            "UPDATE wallets SET config_json = ? WHERE id = ?",
+            [
+                crate::config::stored_json(&bark::bark_config(config)),
+                wallet_id.clone(),
+            ],
+        )
+        .map_err(crate::database_error)?;
+    }
+    let moved = bark::adopt_lightning_ledger_rows(
+        conn,
+        scope.profile_id,
+        &wallet_id,
+        name,
+        store,
+        records,
+    )?;
+    let import_rows = file_import::record_rows(records.iter().map(|r| r.record.clone()).collect());
+    let mut outcome = file_import::import_records(
+        conn,
+        &RecordImport {
+            profile_id: scope.profile_id,
+            wallet_id: &wallet_id,
+            label: &format!("btcpay-bark:{name}:{store}"),
+            match_existing_only: false,
+            report_updates: false,
+            btcpay: true,
+            settlement_ids: &[],
+        },
+        &import_rows,
+    )?;
+    if (kept > 0 || moved > 0 || identities.rekeyed > 0)
+        && !get(&outcome, "journal_invalidated").is_some_and(truthy)
+    {
+        crate::invalidate_journals(conn, scope.profile_id)?;
+        set(&mut outcome, "journal_invalidated", Value::Bool(true));
+    }
+    Ok((outcome, identities, kept, moved))
+}
+
 /// A savepoint of its own: the caller's commit points stay Python's.
 fn nested<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let fail = |e: kassiber_store::rusqlite::Error| crate::database_error(e);
@@ -733,6 +745,25 @@ fn nested<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
             Err(error)
         }
     }
+}
+
+// A conversion can finish while this sync waits for Greenfield. Check
+// the source again under the write lock before booking ledger rows.
+fn check_ledger_config(conn: &Connection, scope: &Scope<'_>, config: &Json) -> Result<()> {
+    let current: String = conn
+        .query_row(
+            "SELECT config_json FROM wallets WHERE profile_id=? AND id=?",
+            [scope.profile_id, &scope.wallet_id()],
+            |row| row.get(0),
+        )
+        .map_err(crate::database_error)?;
+    if serde_json::from_str::<Json>(&current).ok().as_ref() != Some(config) {
+        return Err(AppError::new(
+            "conflict",
+            "The BTCPay ledger changed during sync. Refresh the wallet list and retry.",
+        ));
+    }
+    Ok(())
 }
 
 /// `_sync_btcpay_payment_ledger`: the store's provenance is the balance
@@ -853,6 +884,7 @@ fn payment_ledger(
     let wallet_id = scope.wallet_id();
     let conn = env.conn;
     nested(conn, || {
+        check_ledger_config(conn, scope, config)?;
         let (count, wallets) =
             ledger::existing_tracked_elsewhere(conn, scope.profile_id, &wallet_id)?;
         if count > 0 {

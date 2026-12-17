@@ -4,6 +4,7 @@
 pub mod args;
 pub mod bark;
 pub mod connect;
+mod conversion;
 pub mod create;
 pub(crate) mod ledger;
 pub mod provenance;

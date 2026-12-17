@@ -1058,10 +1058,32 @@ pub fn plan(
             && (field(method, "wallet_history_available") == &Value::Bool(true)
                 || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
+        let history_available = truthy(field(field(&actions, "wallet_source"), "available"));
         lock_configured(&mut actions, &own, &other);
         let has_lightning_ledger = bark_method
             && lightning_ledger_for_store(&existing, field(method, "store_id")).is_some();
         if has_lightning_ledger && adds_bark_wallet_source(&existing, method, &backend_key) {
+            if history_available
+                && field(&caps, "invoices") != &Value::Bool(false)
+                && field(&caps, "payouts") != &Value::Bool(false)
+            {
+                if let Some(conversion) = super::conversion::plan(
+                    conn,
+                    profile_id,
+                    &backend_key,
+                    server_url.unwrap_or_default(),
+                    &store_id,
+                    &existing,
+                )? {
+                    let mut review = conversion.public();
+                    set(
+                        &mut review,
+                        "store_name",
+                        s(store_name(field(method, "store_id"))),
+                    );
+                    set(method, "bark_conversion", review);
+                }
+            }
             set(
                 &mut actions,
                 "wallet_source",
@@ -1660,7 +1682,7 @@ fn db(e: kassiber_store::rusqlite::Error) -> AppError {
     AppError::new("internal_error", e.to_string())
 }
 
-fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Value> {
+pub(super) fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Value> {
     crate::lifecycle::execute(
         conn,
         crate::Operation::Get {
@@ -1670,7 +1692,7 @@ fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Va
     )
 }
 
-fn wallet_update(
+pub(super) fn wallet_update(
     conn: &Connection,
     profile_id: &str,
     wallet_id: &str,

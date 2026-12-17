@@ -255,7 +255,7 @@ pub fn groups(conn: &Connection, profile: &str) -> Result<Vec<Group>, AppError> 
             || text(&config, "sync_mode").as_deref() == Some("btcpay");
         if kind == "custom" && btcpay {
             if let (Some(backend), Some(store)) = (backend.clone(), store) {
-                let ledger = text(&config, "source_mode").as_deref() == Some("payments");
+                let ledger = crate::btcpay::ledger::is_ledger(&config);
                 let mut ids: Vec<String> = config
                     .get("payment_method_ids")
                     .and_then(Json::as_array)

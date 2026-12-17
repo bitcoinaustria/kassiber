@@ -141,10 +141,14 @@ fn kassiber(root: &Path, args: &[&str], stdin: Option<&str>) -> Value {
 }
 
 fn daemon_setup(root: &Path, args: Value) -> Value {
+    daemon_call(root, "ui.connections.btcpay.create", args)
+}
+
+fn daemon_call(root: &Path, kind: &str, args: Value) -> Value {
     use std::io::Write;
     let request = json!({
         "request_id": "setup",
-        "kind": "ui.connections.btcpay.create",
+        "kind": kind,
         "args": args,
     });
     let mut child = kassiber_command(root, &["daemon"]).spawn().unwrap();
@@ -535,5 +539,326 @@ fn omitted_and_legacy_main_networks_are_not_copied_into_balance_routes() {
     assert!(
         response["data"]["routes"][0]["network"].is_null(),
         "{response}"
+    );
+}
+
+#[test]
+fn reviewed_conversion_reconciles_lightning_sweep_and_preserves_receipt() {
+    reconcile_sweep(true);
+}
+
+#[test]
+fn cli_converts_a_single_lightning_ledger_in_place() {
+    reconcile_sweep(false);
+}
+
+fn reconcile_sweep(two_ledgers: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let history = Arc::new(AtomicBool::new(false));
+    let ready = history.clone();
+    let empty = Arc::new(AtomicBool::new(two_ledgers));
+    let empty_history = empty.clone();
+    let read = Arc::new(AtomicBool::new(false));
+    let read_history = read.clone();
+    let txid = "ab".repeat(32);
+    let hash = "cd".repeat(32);
+    let server = HandledProvider::start(move |request| {
+        let target = request.target.as_str();
+        if target.contains("wallet/transactions") {read_history.store(true,Ordering::Relaxed);}
+        let body = match target {
+            "/api/v1/server/info" => json!({"version":"2.4.7","supportedPaymentMethods":["BTC-ARK","BTC-CHAIN","BTC-LN"]}),
+            "/api/v1/api-keys/current" => json!({"permissions":["btcpay.store.canviewstoresettings","btcpay.store.canviewwallet","btcpay.store.canviewinvoices","btcpay.store.canviewpayouts"]}),
+            "/api/v1/stores" => json!([{"id":"shop","name":"Ticket shop"}]),
+            "/api/v1/stores/shop/payment-methods?onlyEnabled=true" => json!([
+                {"paymentMethodId":"BTC-LN","enabled":true},
+                {"paymentMethodId":"BTC-LNURL","enabled":true},
+                {"paymentMethodId":"BTC-ARK","enabled":true}
+            ]),
+            "/api/v1/stores/shop/payment-methods/BTC-ARK/wallet" => json!({"balance":"0.000098"}),
+            path if path.starts_with("/api/v1/stores/shop/invoices?") => json!([{
+                "id":"inv-123","metadata":{"orderId":"pretix-123"},"amount":"10","currency":"EUR",
+                "status":"Settled","createdTime":1737000000,
+                "paymentMethods":[{"paymentMethodId":"BTC-LN","rate":"50000","payments":[
+                    {"id":hash,"status":"Settled","value":"0.0002","receivedDate":1737000001}
+                ]}]
+            }]),
+            path if path.starts_with("/api/v1/stores/shop/payouts?") => json!([{
+                "id":"supplier","payoutMethodId":"BTC-CHAIN","payoutCurrency":"BTC","payoutAmount":"0.000099",
+                "state":"Completed","date":1737000300,"paymentProof":{"transactionId":"ef".repeat(32)}
+            }]),
+            path if path.contains("BTC-ARK/wallet/transactions") && empty_history.load(Ordering::Relaxed) => json!([]),
+            path if path.contains("BTC-ARK/wallet/transactions") => json!([
+                {"id":"sweep","kind":"send-onchain","transactionHash":txid,"amount":"-0.000101","fee":"0.000001","status":"Confirmed","timestamp":1737000100},
+                {"id":"payment","kind":"lightning-receive","paymentHash":hash,"amount":if ready.load(Ordering::Relaxed) {"0.000199"} else {"0.000099"},"fee":"0.000001","status":"Confirmed","timestamp":1737000001}
+            ]),
+            path if path.contains("BTC-CHAIN/wallet/transactions") => json!([
+                {"transactionHash":"ef".repeat(32),"amount":"-0.0001","status":"Confirmed","timestamp":1737000300},
+                {"transactionHash":txid,"amount":"0.0001","status":"Confirmed","timestamp":1737000200}
+            ]),
+            _ => return (400, json!({"code":"unexpected"}).to_string()),
+        };
+        (200, body.to_string())
+    }).unwrap();
+    init_book(root);
+    save_backend(root, server.base());
+    let mut setup = json!({
+        "mode":"account","backend":"shop","label":"Shop","sync_provenance":false,
+        "routes":[
+            {"store_id":"shop","payment_method_id":"BTC-ARK","action":"payment_ledger","label":"Ark"},
+            {"store_id":"shop","payment_method_id":"BTC-LN","action":"payment_ledger","label":"Lightning"},
+            {"store_id":"shop","payment_method_id":"BTC-LNURL","action":"payment_ledger","label":"Lightning"},
+            {"store_id":"shop","payment_method_id":"BTC-CHAIN","action":"wallet_source","network":"regtest","label":"Chain"}
+        ]
+    });
+    if !two_ledgers {
+        setup["routes"].as_array_mut().unwrap().remove(0);
+    }
+    let response = daemon_setup(root, setup);
+    assert!(response["error"].is_null(), "{response}");
+    let inspect = || kassiber(root, &["btcpay", "inspect", "--backend", "shop"], None);
+    let conversion = || method(&inspect(), "shop", "BTC-ARK")["bark_conversion"].clone();
+    let apply = |plan: &Value| {
+        daemon_setup(
+            root,
+            json!({
+                "mode":"account","backend":"shop","label":"Shop","sync_provenance":true,
+                "routes":[{"store_id":"shop","payment_method_id":"BTC-ARK","action":"convert_bark","conversion_id":plan["id"],"store_name":plan["store_name"]}]
+            }),
+        )
+    };
+    let stale = conversion();
+    // The invoice is new to both ledgers. Empty history and a mismatched
+    // principal must both leave the ledger available for its first sync.
+    assert_eq!(stale["payments"], 0);
+    let refused = apply(&stale);
+    assert_eq!(
+        refused["error"]["code"], "bark_migration_conflict",
+        "{refused}"
+    );
+    assert!(read.swap(false, Ordering::Relaxed));
+    empty.store(false, Ordering::Relaxed);
+    assert_eq!(conversion(), stale);
+    assert_eq!(kassiber(root, &["transactions", "list"], None), json!([]));
+    let sync = |label| kassiber(root, &["wallets", "sync", "--wallet", label], None);
+    let lightning = sync("Lightning");
+    assert_eq!(lightning[0]["ledger"]["payments"], 1, "{lightning}");
+    let original = kassiber(root, &["transactions", "list"], None)[0].clone();
+    assert_eq!(original["fiat_rate_exact"], "50000", "{original}");
+    let plan = conversion();
+    assert_eq!(plan["payments"], 1, "{plan}");
+    if two_ledgers {
+        let reset = daemon_call(
+            root,
+            "ui.profiles.reset_data",
+            json!({
+                "confirm":"RESET", "confirm_profile":"Book",
+                "auth_response":{"plaintext_delete_ack":"DELETE LOCAL DATA"}
+            }),
+        );
+        assert!(reset["error"].is_null(), "{reset}");
+        assert!(conversion().is_null());
+        assert_eq!(apply(&plan)["error"]["code"], "bark_migration_conflict");
+        sync("Lightning");
+        assert_eq!(
+            kassiber(root, &["transactions", "list"], None)[0]["id"],
+            original["id"]
+        );
+    }
+    let plan = conversion();
+    assert_eq!(plan["payments"], 1, "{plan}");
+    assert_eq!(apply(&stale)["error"]["code"], "bark_migration_conflict");
+    let dry_run = kassiber(
+        root,
+        &[
+            "btcpay",
+            "setup",
+            "--backend",
+            "shop",
+            "--label",
+            "Shop",
+            "--route",
+            "shop:BTC-ARK=convert_bark",
+            "--dry-run",
+        ],
+        None,
+    );
+    assert_eq!(dry_run["bark_conversion"], plan);
+    assert!(dry_run.get("journals").is_none());
+    assert!(!read.load(Ordering::Relaxed));
+    let refused = apply(&plan);
+    assert_eq!(
+        refused["error"]["code"], "bark_migration_conflict",
+        "{refused}"
+    );
+    assert_eq!(conversion(), plan);
+    history.store(true, Ordering::Relaxed);
+    // The desktop switch itself is the explicit import. It must price
+    // fees and match a receiving wallet that already has the sweep.
+    if two_ledgers {
+        sync("Chain");
+        kassiber(
+            root,
+            &["rates", "set", "BTC-EUR", "2025-01-16T00:00:00Z", "95000"],
+            None,
+        );
+    }
+    let plan = conversion();
+    let converted = if two_ledgers {
+        apply(&plan)["data"].clone()
+    } else {
+        let route = format!("shop:BTC-ARK=convert_bark@{}", plan["id"].as_str().unwrap());
+        kassiber(
+            root,
+            &[
+                "btcpay",
+                "setup",
+                "--backend",
+                "shop",
+                "--label",
+                "Shop",
+                "--route",
+                &route,
+            ],
+            None,
+        )
+    };
+    assert_eq!(
+        converted["wallet_sources"][0]["config"]["payment_method_id"], "BTC-ARK",
+        "{converted}"
+    );
+    assert_eq!(converted["journals"]["status"], "processed", "{converted}");
+    if two_ledgers {
+        assert_eq!(converted["journals"]["quarantines"], 0, "{converted}");
+        let transfers = kassiber(root, &["journals", "transfers", "list"], None);
+        assert_eq!(
+            transfers["custody_transfers"][0]["custody_state"],
+            "internal_verified"
+        );
+    }
+    let active = kassiber(root, &["wallets", "list"], None);
+    assert!(
+        active.as_array().unwrap().iter().any(|w| {
+            w["id"] == converted["wallet_sources"][0]["id"]
+                && w["scan_bounds"]["last_synced_at"].is_string()
+        }),
+        "{active}"
+    );
+    assert!(conversion().is_null());
+    let groups = daemon_call(root, "ui.sources.groups", json!({}));
+    let group = &groups["data"]["groups"][0];
+    assert_eq!(group["label"], "Ticket shop", "{groups}");
+    let wallets = group["wallets"].as_array().unwrap();
+    assert_eq!(wallets.len(), 2, "{group}");
+    assert!(wallets.iter().all(|w| w["role"] == "wallet_source"));
+    assert_eq!(group["records_only"][0]["id"], "BTC-LN");
+    assert_eq!(group["records_only"][1]["id"], "BTC-LNURL");
+    let target = if two_ledgers { "Ark" } else { "Lightning" };
+    let again = sync(target);
+    assert_eq!(again[0]["status"], "synced", "{again}");
+    let chain = sync("Chain");
+    assert_eq!(chain[0]["status"], "synced", "{chain}");
+    let txs = kassiber(root, &["transactions", "list"], None);
+    assert_eq!(txs.as_array().unwrap().len(), 5, "{txs}");
+    let receipt = txs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == original["id"])
+        .unwrap();
+    assert_eq!(receipt["wallet"], target);
+    assert_eq!(
+        receipt["description"],
+        "BTCPay · Ticket shop · Order pretix-123 · Invoice inv-123"
+    );
+    assert_eq!(receipt["fiat_value_exact"], "10.0000");
+    assert_eq!(receipt["pricing_method"], "btcpay_payment_rate");
+    assert_eq!(receipt["kind"], "deposit");
+    assert_eq!(receipt["amount_msat"], 20_000_000);
+    kassiber(
+        root,
+        &["rates", "set", "BTC-EUR", "2025-01-16T00:00:00Z", "95000"],
+        None,
+    );
+    let processed = kassiber(root, &["journals", "process"], None);
+    let transfers = kassiber(root, &["journals", "transfers", "list"], None);
+    assert_eq!(processed["quarantined"], 0, "{processed}");
+    assert_eq!(processed["custody_quantity"]["differences"], 0);
+    assert_eq!(processed["transfers_detected"], 1);
+    let custody = &transfers["custody_transfers"][0];
+    assert_eq!(custody["basis_state"], "eligible", "{transfers}");
+    assert_eq!(custody["custody_state"], "internal_verified");
+    assert_eq!(custody["from_wallet"], target);
+    assert_eq!(custody["to_wallet"], "Chain");
+    let pair = &transfers["same_asset_transfers"][0];
+    assert_eq!(pair["received_msat"], 10_000_000);
+    assert_eq!(pair["fee_msat"], 100_000);
+    let after = kassiber(root, &["transactions", "list"], None);
+    let priced = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == original["id"])
+        .unwrap();
+    assert_eq!(priced["fiat_rate_exact"], "50000");
+    assert_eq!(priced["pricing_provider"], "btcpay");
+    let sweep = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["wallet"] == target && t["direction"] == "outbound" && t["amount_msat"] == 10_000_000
+        })
+        .unwrap();
+    let proof = kassiber(
+        root,
+        &[
+            "reports",
+            "source-funds",
+            "--target-transaction",
+            sweep["id"].as_str().unwrap(),
+            "--evidence-grades",
+        ],
+        None,
+    );
+    assert!(
+        proof["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["btcpay_reference"]["order_id"] == "pretix-123"),
+        "{proof}"
+    );
+    assert_eq!(proof["explain_gates"]["exportable"], true, "{proof}");
+    let chain = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["wallet"] == "Chain" && t["direction"] == "outbound")
+        .unwrap();
+    assert_eq!(chain["fee_msat"], 100_000, "{chain}");
+    assert_eq!(
+        chain["description"],
+        "BTCPay · Ticket shop · Payout supplier"
+    );
+    let review = daemon_call(
+        root,
+        "ui.source_funds.review_context",
+        json!({
+            "target_transaction":chain["id"],"reveal_mode":"labels_only","evidence_grades":true,
+            "report_options":{"omit_sections":["identifying_details"]}
+        }),
+    );
+    assert_eq!(
+        review["data"]["btcpay_receipts"][0]["order_id"], "pretix-123",
+        "{review}"
+    );
+    let summary = &review["data"]["report"];
+    assert_eq!(summary["explain_gates"]["exportable"], true, "{summary}");
+    assert!(!summary.to_string().contains("pretix-123"));
+    assert!(!summary.to_string().contains("inv-123"));
+    assert_eq!(
+        summary["allocations"]["gross_source_requirement"][0]["amount_msat"], 10_100_000,
+        "{summary}"
     );
 }

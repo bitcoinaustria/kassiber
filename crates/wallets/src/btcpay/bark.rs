@@ -794,6 +794,50 @@ fn identity_taken(conn: &Connection, wallet_id: &str, external_id: &str) -> Resu
     .is_empty())
 }
 
+// Bark's row ID identifies a movement even when several share a chain
+// transaction. The generic importer can insert another row for a changed
+// amount or fee, so check the whole batch before rekeying any stored row.
+fn validate_movements(
+    records: &[Record],
+    stored: &BTreeMap<(String, String), Stored>,
+) -> Result<()> {
+    let mut parts = std::collections::BTreeSet::new();
+    for record in records {
+        if !parts.insert((record.row_id.as_str(), record.part)) {
+            return Err(conflict(
+                "Bark returned the same wallet movement more than once".into(),
+                "duplicate_bark_row",
+                "Retry the sync after checking the wallet history in BTCPay.",
+                vec![("bark_row_id", s(record.row_id.as_str()))],
+            ));
+        }
+    }
+    for record in records {
+        let Some(previous) = stored.get(&(record.row_id.clone(), record.part.to_owned())) else {
+            continue;
+        };
+        // A receive fee is a separate debit. A changed net receipt can
+        // leave its gross principal unchanged while adding or losing it.
+        let fee_changed = record.part == PART_PRINCIPAL
+            && parts.contains(&(record.row_id.as_str(), PART_FEE))
+                != stored.contains_key(&(record.row_id.clone(), PART_FEE.to_owned()));
+        if previous.asset != "BTC"
+            || previous.direction != record.direction
+            || previous.amount != record.amount_msat
+            || previous.fee != record.fee_msat
+            || fee_changed
+        {
+            return Err(conflict(
+                "Bark changed a previously booked wallet movement".into(),
+                "changed_bark_row",
+                "Check the amount, direction and fee against the wallet history in BTCPay.",
+                vec![("transaction_id", s(previous.id.as_str()))],
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What `assign_identities` did.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Identities {
@@ -827,6 +871,7 @@ pub fn assign_identities(
         wanted.push(key);
     }
     let stored = stored_identities(conn, profile_id, wallet_id)?;
+    validate_movements(records, &stored)?;
     let mut counts = Identities::default();
     for (record, key) in records.iter_mut().zip(wanted) {
         let mut key = key;
@@ -954,6 +999,19 @@ fn mismatch(row: &Value, record: Option<&Record>) -> Option<&'static str> {
     if or_text(field(row, "direction")) != record.direction || or_text(field(row, "asset")) != "BTC"
     {
         return Some("direction_mismatch");
+    }
+    let hash = or_text(field(row, "payment_hash"));
+    let method = raw_text(&raw(field(row, "raw_json")), "payment_method_id");
+    if hash.is_empty() && methods::ledger_group(&method).as_deref() == Some("lightning") {
+        return Some("missing_payment_hash");
+    }
+    if !hash.is_empty()
+        && !record
+            .payment_hash
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&hash))
+    {
+        return Some("payment_hash_mismatch");
     }
     (record.amount_msat != int(field(row, "amount"))).then_some("amount_mismatch")
 }
