@@ -1378,9 +1378,9 @@ pub const SCENES: &[crate::app::Scene] = &[
         backend::open_add(a, Some("liquid"));
         prime(a);
     }),
-    ("settings-theme-select", |a| {
+    ("settings-language-select", |a| {
         open_scene(a, APPEARANCE);
-        a.settings.select = Some("set-theme".into());
+        a.settings.select = Some("set-lang".into());
     }),
     ("settings-reset-book", |a| {
         open_scene(a, DATA);

@@ -76,7 +76,7 @@ ov("shell-settings-modal", [], [("tap", "sh-settings")], "set-backdrop", "root-l
 ov("shell-toast", S("reports-logs"), [("tap", "logs-copy")], "sh-toast1", "toast (headless clipboard)")
 ov("shell-sync-card", S("sync-card"), [("tap", "sh-sync-close"), ("tap", "sh-bell"), ("tap", "sh-note-running")], "sh-sync-card", "card under a wrapper (fake sync state; nothing is sent)")
 # ---- settings ----
-ov("settings-select", [], [("tap", "sh-settings"), ("tap", "set-theme")], "set-theme-menu", "select")
+ov("settings-select", [], [("tap", "sh-settings"), ("tap", "set-lang")], "set-lang-menu", "select")
 ov("settings-dialog", [], [("tap", "sh-settings"), ("tap", "set-nav-data"), ("tap", "set-reset-welcome")], "set-confirm-dialog", "glass_dialog (never confirmed)")
 # ---- overview / chart ----
 ov("overview-add-connection", [], [("tap", "add-connection")], "add-connection-dialog", "dialog")

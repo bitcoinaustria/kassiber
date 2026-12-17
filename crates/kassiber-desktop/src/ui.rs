@@ -453,6 +453,17 @@ pub fn segmented(tk: &Tk, items: Vec<El>) -> El {
 
 /// One option of `segmented` (attach its `on_press`).
 pub fn segment(tk: &Tk, key: &str, label: String, on: bool) -> El {
+    segment_with_icon(tk, key, label, on, None)
+}
+
+/// A leading glyph shares the label's selected and muted colors.
+pub fn segment_with_icon(
+    tk: &Tk,
+    key: &str,
+    label: String,
+    on: bool,
+    glyph: Option<&'static Icon>,
+) -> El {
     let h = tk.r(1.75) - 4.0;
     let mut r = row()
         .key(key.to_owned())
@@ -475,11 +486,13 @@ pub fn segment(tk: &Tk, key: &str, label: String, on: bool) -> El {
     } else {
         r.hover(tk.fg.alpha(0.05))
     };
-    r.child(
-        text(label)
-            .font(tk.txs(500.0))
-            .color(if on { tk.fg } else { tk.muted_fg }),
-    )
+    let ink = if on { tk.fg } else { tk.muted_fg };
+    if let Some(glyph) = glyph {
+        r = r
+            .gap(tk.r(0.375))
+            .child(ic(glyph, tk.r(0.875), ink).a11y_hidden());
+    }
+    r.child(text(label).font(tk.txs(500.0)).color(ink))
 }
 
 /// A count beside a heading: plain muted figures, no box.
