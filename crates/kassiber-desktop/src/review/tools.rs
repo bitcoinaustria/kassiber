@@ -889,21 +889,19 @@ fn comparison(
     let views = crate::ui::segmented(tk, items)
         .role("radiogroup")
         .label(t("review:reconcile.tools.views.label"));
-    let fk = crate::ui::fields::form_kit(tk);
-    let search = crate::ui::fields::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(
-            tk,
+        crate::ui::fields::clearable_search(
             &s.query,
             |a: &mut App| &mut a.review.tools.query,
             Some(|a: &mut App| a.review.tools.limit = PAGE),
         )
         .label(t("review:reconcile.tools.search"))
         .placeholder(t("review:reconcile.tools.search"))
-        .width(None)
-        .build(&fk)
-        .key("rc-tools-search"),
-    );
+        .width(None),
+    )
+    .key("rc-tools-search");
     top = top.child(
         row()
             .w_full()

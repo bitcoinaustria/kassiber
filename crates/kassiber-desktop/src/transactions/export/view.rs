@@ -857,20 +857,19 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
         .filter(|w| filter.is_empty() || w.label.to_lowercase().contains(&filter))
         .collect();
     if ws.len() > 6 {
-        let k = crate::ui::fields::form_kit(tk);
-        c = c.child(crate::ui::fields::field(
-            tk,
-            crate::ui::fields::search(
+        c = c.child(
+            crate::ui::fields::search_input(
                 tk,
-                &e.wallet_filter,
-                |a: &mut App| &mut a.txs.export.wallet_filter,
-                None,
+                crate::ui::fields::clearable_search(
+                    &e.wallet_filter,
+                    |a: &mut App| &mut a.txs.export.wallet_filter,
+                    None,
+                )
+                .label(t("transactions:dashboard.export.filterWallets"))
+                .placeholder(t("transactions:dashboard.export.filterWallets")),
             )
-            .label(t("transactions:dashboard.export.filterWallets"))
-            .placeholder(t("transactions:dashboard.export.filterWallets"))
-            .build(&k)
             .w_full(),
-        ));
+        );
     }
     let ids: Vec<String> = visible.iter().map(|w| w.id.clone()).collect();
     let ids2 = ids.clone();

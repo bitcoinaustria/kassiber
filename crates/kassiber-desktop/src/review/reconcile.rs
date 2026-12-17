@@ -1081,16 +1081,15 @@ fn results_column(
         })
         .collect();
     let group = lc::seg_tabs_wrap(tk, "rc-filters", t("common:actions.filter"), false, segs);
-    let fk = crate::ui::fields::form_kit(tk);
-    let search = crate::ui::fields::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(tk, &rc.query, |a: &mut App| &mut a.review.rc.query, None)
+        crate::ui::fields::clearable_search(&rc.query, |a: &mut App| &mut a.review.rc.query, None)
             .label(t("review:reconcile.filterPlaceholder"))
             .placeholder(t("review:reconcile.filterPlaceholder"))
-            .width(None)
-            .build(&fk)
-            .key("rc-filter-query"),
-    );
+            .width(None),
+    )
+    .key("rc-filter-query");
     let copied = app.clock < rc.copied_until;
     let mut copy = btn::button(
         tk,

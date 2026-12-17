@@ -276,26 +276,20 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     if ready {
         b = b.on_press(export::open);
     }
-    let mut tools =
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
-            .flex_wrap()
-            .child(crate::ui::fields::field(
-                tk,
-                crate::ui::fields::search(
-                    tk,
-                    &s.input,
-                    |a: &mut App| &mut a.wallets.detail.addresses.input,
-                    Some(search),
-                )
-                .placeholder(t("connections:explorer.search"))
-                .label(t("connections:explorer.search"))
-                .build(&crate::ui::fields::form_kit(tk))
-                .key("wa-index")
-                .w(tk.r(11.)),
-            ));
+    let mut tools = row().w_full().center_y().gap(tk.r(0.5)).flex_wrap().child(
+        crate::ui::fields::search_input(
+            tk,
+            crate::ui::fields::clearable_search(
+                &s.input,
+                |a: &mut App| &mut a.wallets.detail.addresses.input,
+                Some(search),
+            )
+            .placeholder(t("connections:explorer.search"))
+            .label(t("connections:explorer.search")),
+        )
+        .key("wa-index")
+        .w(tk.r(11.)),
+    );
     if target(s).is_none() {
         tools = tools.child(crate::ui::error_line(tk, t("connections:explorer.invalid")));
     }

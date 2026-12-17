@@ -223,7 +223,7 @@ pub fn input(
     frame(tk, key).h(hgt).px(tk.r(0.75)).center_y().child(f)
 }
 
-/// The search input (`pl-9`, a Search glyph at `left-3`).
+/// A search row with a stable key for the editor.
 pub fn search_input(
     tk: &Tk,
     key: &str,
@@ -232,10 +232,10 @@ pub fn search_input(
     placeholder: &str,
     access: EditFn,
 ) -> El {
-    let f = text_input(edit, tk.tsm(400.0))
+    let f = text_input(edit, tk.tsm(500.0))
         .key(format!("{key}-field"))
         .single_line()
-        .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .placeholder(placeholder.to_owned(), tk.sidebar_muted_fg)
         .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(l.to_owned())
@@ -246,13 +246,10 @@ pub fn search_input(
         // A placeholder wider than the field stops at its edge instead of running under the
         // buttons beside it.
         .clip_rounded(0.0);
-    frame(tk, key)
-        .h(tk.r(2.0))
-        .pl(tk.r(0.75))
-        .pr(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg).a11y_hidden())
+    crate::ui::fields::search_frame(tk)
+        .key(key.to_owned())
+        .w_full()
+        .min_w(0.)
         .child(f)
 }
 

@@ -119,15 +119,18 @@ fn list(tk: &Tk, s: &Setup, wide: bool) -> El {
     );
     if total > VISIBLE {
         let find = t("connections:walletTask.findSigner");
-        body = body.child(ui::input(
-            tk,
-            "pro-find",
+        let input = crate::ui::fields::clearable_search(
             &s.search,
-            &find,
-            &find,
-            |a| &mut a.wallets.pro.search,
-            false,
-        ));
+            |a: &mut App| &mut a.wallets.pro.search,
+            None,
+        )
+        .label(find.clone())
+        .placeholder(find);
+        body = body.child(
+            crate::ui::fields::search_input(tk, input)
+                .key("pro-find-field")
+                .w_full(),
+        );
     }
     let query = s.search.text.trim().to_lowercase();
     let mut rows = col()

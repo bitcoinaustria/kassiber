@@ -386,21 +386,17 @@ pub(super) fn picker(a: &App, tk: &Tk, f: &Form, id: u64, field: El) -> El {
     if peers.len() > 5 {
         let label = t("connections:advanced.search");
         list = list.child(
-            ui::field_frame(tk, "wd-find-wallet")
-                .h(tk.r(2.25))
-                .center_y()
-                .pl(tk.r(0.75))
-                .child(crate::ui::ic(&I::SEARCH, tk.r(0.875), tk.muted_fg).a11y_hidden())
+            crate::ui::fields::search_frame(tk)
+                .key("wd-find-wallet")
+                .w_full()
                 .child(
-                    rune::text_input(&f.own.search, tk.tsm(450.))
+                    rune::text_input(&f.own.search, tk.tsm(500.))
                         .single_line()
-                        .pl(tk.r(0.5))
-                        .pr(tk.r(0.75))
                         .grow(1.)
                         .min_w(0.)
                         .key("wd-find-wallet-field")
                         .label(label.clone())
-                        .placeholder(label, tk.muted_fg)
+                        .placeholder(label, tk.sidebar_muted_fg)
                         .color(tk.fg)
                         .on_edit_opt(|a: &mut App| {
                             Some(&mut a.wallets.detail.draft.as_mut()?.own.search)

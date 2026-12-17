@@ -495,20 +495,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     );
 
     // Card header: title and its line, the search on the right (below it when narrow).
-    let k = crate::ui::fields::form_kit(tk);
-    let search = crate::ui::fields::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(
-            tk,
+        crate::ui::fields::clearable_search(
             &ui.search,
             |a: &mut App| &mut a.reports.ledger.journals.table.search,
             Some(|a: &mut App| a.reports.ledger.journals.table.page = 0),
         )
         .placeholder(t("journals:reportable.searchPlaceholder"))
-        .label(t("journals:reportable.searchPlaceholder"))
-        .build(&k)
-        .key("lg-rep-search"),
-    );
+        .label(t("journals:reportable.searchPlaceholder")),
+    )
+    .key("lg-rep-search");
     let detail = summary["freshnessReason"].as_str().unwrap_or("");
     let desc = tr(
         "journals:review.tableDescription.detail",

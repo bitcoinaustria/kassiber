@@ -167,15 +167,11 @@ pub(in crate::wallets::detail::draft) fn controls(tk: &Tk, f: &Form, w: &Window,
         return controls;
     }
     let label = t("connections:draft.batchSearch");
-    let search = ui::field_frame(tk, "wd-batch-search")
+    let search = crate::ui::fields::search_frame(tk)
+        .key("wd-batch-search")
         .w_full()
-        .h(tk.r(2.25))
-        .center_y()
-        .px(tk.r(0.75))
-        .gap(tk.r(0.55))
-        .child(ic(&I::SEARCH, tk.r(1.), tk.muted_fg))
         .child(
-            rune::text_input(&f.batch.search, tk.tsm(450.))
+            rune::text_input(&f.batch.search, tk.tsm(500.))
                 .single_line()
                 .key("wd-batch-search-field")
                 .min_w(0.)
@@ -183,7 +179,7 @@ pub(in crate::wallets::detail::draft) fn controls(tk: &Tk, f: &Form, w: &Window,
                 .color(tk.fg)
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .label(label.clone())
-                .placeholder(label, tk.muted_fg)
+                .placeholder(label, tk.sidebar_muted_fg)
                 .on_edit_opt(|a: &mut App| Some(&mut a.wallets.detail.draft.as_mut()?.batch.search))
                 .on_input_change(|a: &mut App, _| {
                     if let Some(f) = &mut a.wallets.detail.draft {

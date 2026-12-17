@@ -491,18 +491,22 @@ pub(super) fn body(
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .border_layout()
-        .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg))
         .child(
-            text_input(&app.ov.add_search, tk.tbase(400.0))
-                .key("add-search")
-                .single_line()
-                .placeholder(t("connections:pro.searchSources"), tk.muted_fg)
-                .color(tk.fg)
-                .caret(tk.fg, tk.primary.alpha(0.3))
-                .label(t("connections:add.searchPlaceholder"))
-                .on_edit(|a: &mut App| &mut a.ov.add_search)
-                .grow(1.0)
-                .min_w(0.0),
+            crate::ui::fields::search_frame(tk)
+                .grow(1.)
+                .min_w(0.)
+                .child(
+                    text_input(&app.ov.add_search, tk.tsm(500.0))
+                        .key("add-search")
+                        .single_line()
+                        .placeholder(t("connections:pro.searchSources"), tk.sidebar_muted_fg)
+                        .color(tk.fg)
+                        .caret(tk.fg, tk.primary.alpha(0.3))
+                        .label(t("connections:add.searchPlaceholder"))
+                        .on_edit(|a: &mut App| &mut a.ov.add_search)
+                        .grow(1.0)
+                        .min_w(0.0),
+                ),
         )
         .children((!wide).then_some(filter));
     let mut list = col().w_full().padding(tk.r(0.5)).gap(tk.r(0.125));

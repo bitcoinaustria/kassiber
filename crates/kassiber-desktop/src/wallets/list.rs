@@ -1679,24 +1679,16 @@ fn filters(
     } else {
         "connections:manage.search"
     });
-    let mut field = row()
+    let mut field = crate::ui::fields::search_frame(tk)
         .min_w(tk.r(7.5))
         .grow(1.0)
         .max_w(tk.r(18.0))
-        .h(tk.r(2.0))
-        .center_y()
-        .gap(tk.r(0.5))
-        .px(tk.r(0.625))
-        .radius(tk.r(0.5))
-        .border(1.0, if st.query.focused { tk.fg } else { tk.border })
-        .border_layout()
-        .child(ic(&I::SEARCH, tk.r(0.95), tk.muted_fg))
         .child(
-            rune::text_input(&st.query, tk.tsm(400.0))
+            rune::text_input(&st.query, tk.tsm(500.0))
                 .key("wallets-search")
                 .single_line()
                 .label(query_label.clone())
-                .placeholder(query_label, tk.muted_fg)
+                .placeholder(query_label, tk.sidebar_muted_fg)
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .grow(1.0)
                 .min_w(0.0)

@@ -605,14 +605,16 @@ Choose **Wallets & sources** in the sidebar to browse the full list.
 Use the table search on **All wallets**
 to find wallets by name, account group, type or network. Enter opens the first
 visible wallet that matches the query and active filters. Opening a wallet,
-account group or node replaces the main links in the same sidebar. Search
-and the book switcher stay in place. Choose **All wallets** above the wallet
+account group or node replaces the main links in the same sidebar. The
+book switcher stays in place. Choose **All wallets** above the wallet
 name to return to the list and the main navigation. The title bar’s Back
 button follows your navigation history. The sidebar toggle works on both
 levels. When folded, select the wallet icon above the view icons to switch
 wallets without moving the docked assistant.
 
-Larger lists include a local search field. Combine a wallet name, group,
+With four or more wallets the expanded sidebar shows just one search field
+under **Other wallets**. Cmd/Ctrl+K still opens app-wide search.
+Combine a wallet name, group,
 type or network to narrow the results. Enter opens the first matching wallet.
 The current wallet's views stay in place as you filter or scroll. Privacy
 modes hide the list and keep the view selector in the detail heading.

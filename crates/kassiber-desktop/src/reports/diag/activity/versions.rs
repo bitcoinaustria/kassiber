@@ -188,9 +188,6 @@ fn filter_bar(a: &App, tk: &Tk) -> El {
         .disabled(!ready)
         .on_edit(|a: &mut App| &mut a.reports.diag.act.versions.query)
         .on_submit(|a: &mut App, _: &mut Tx| apply_filter(a));
-    if directory {
-        filter = filter.leading_icon(&I::SEARCH).leading_icon_size(tk.r(1.));
-    }
     if !st.query.text.is_empty() {
         filter = filter
             .clear_button()
@@ -200,15 +197,16 @@ fn filter_bar(a: &App, tk: &Tk) -> El {
                 apply_filter(a);
             });
     }
+    let filter = if directory {
+        crate::ui::fields::search_input(tk, filter)
+    } else {
+        crate::ui::fields::field(tk, filter.build(&crate::ui::fields::form_kit(tk)))
+    };
     bar = bar
         .child(
-            crate::ui::fields::field(
-                tk,
-                filter
-                    .build(&crate::ui::fields::form_kit(tk))
-                    .key("version-filter"),
-            )
-            .w(tk.r(if directory { 16. } else { 7. })),
+            filter
+                .key("version-filter")
+                .w(tk.r(if directory { 16. } else { 7. })),
         )
         .child(
             button(

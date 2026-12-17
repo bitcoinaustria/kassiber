@@ -1128,8 +1128,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
     use crate::ui::fields;
     let searching = !app.settings.query.text.trim().is_empty();
     let label = t("settings:nav.search");
-    let input = fields::search(
-        tk,
+    let mut input = fields::clearable_search(
         &app.settings.query,
         |a: &mut App| &mut a.settings.query,
         None,
@@ -1140,10 +1139,13 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
         if let Some(hit) = matches_query(a).first() {
             jump(a, &hit.href);
         }
-    })
-    .build(&fields::form_kit(tk))
-    .key("set-search")
-    .w_full();
+    });
+    if app.settings.query.text.is_empty() && !app.settings.query.focused {
+        input = input.trailing(crate::shell::sidebar::search_shortcut(tk));
+    }
+    let input = crate::ui::fields::search_input(tk, input)
+        .key("set-search")
+        .w_full();
     col()
         .key("set-rail")
         .w(width)
@@ -1153,12 +1155,11 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
         .child(
-            rail_link(tk, &I::ARROW_LEFT, t("settings:nav.back"), false)
-                .key("set-close")
+            crate::shell::sidebar::back_button(tk, "set-close", t("settings:nav.back"), false)
                 .mb(tk.r(1.))
                 .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
-        .child(fields::field(tk, input).mb(tk.r(1.125)))
+        .child(input.mb(tk.r(1.125)))
         .child(
             col()
                 .key(if searching { "set-hits" } else { "set-groups" })

@@ -144,6 +144,10 @@ pub(crate) fn nav_button(
     r
 }
 
+pub(crate) fn back_button(tk: &Tk, key: &str, label: String, folded: bool) -> El {
+    nav_button(tk, key.into(), &I::ARROW_LEFT, &label, false, folded, false)
+}
+
 fn main_row(app: &App, tk: &Tk, item: &super::NavItem, folded: bool) -> El {
     let active = is_active(app.route.path(), item.href);
     let href = item.href;
@@ -538,6 +542,44 @@ pub(crate) fn width(tk: &Tk, folded: bool) -> f32 {
     tk.r(if folded { 3. } else { 16. })
 }
 
+pub(crate) fn search_shortcut(tk: &Tk) -> El {
+    row()
+        .h(tk.r(1.25))
+        .min_w(tk.r(1.25))
+        .px(tk.r(0.25))
+        .center()
+        .radius(tk.r(0.25))
+        .fill(tk.sidebar_control)
+        .child(
+            text(shortcut("K", false))
+                .font(tk.tkbd())
+                .color(tk.sidebar_muted_fg),
+        )
+}
+
+fn search_row(app: &App, tk: &Tk, folded: bool) -> El {
+    // The trigger is named by the route's search label ("Search overview"), as `aria-label`.
+    let search_name = match super::search::route_meta(app.route.path()) {
+        Some(id) => t(&format!("chrome:routeMeta.{id}.label")),
+        None => t("chrome:shell.fallback.label"),
+    };
+    let search = nav_button(
+        tk,
+        "sh-search-row".into(),
+        &I::SEARCH,
+        &t("chrome:shell.searchLabel"),
+        app.shell.popup == Some(Popup::Search),
+        folded,
+        false,
+    )
+    .role("button")
+    .expanded(app.shell.popup == Some(Popup::Search))
+    .label(search_name.clone())
+    .help(search_name)
+    .on_press(|s: &mut App| s.shell.toggle(Popup::Search));
+    search.children((!folded).then(|| search_shortcut(tk)))
+}
+
 pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
     let width = width(tk, folded);
     let pad = tk.r(0.5);
@@ -576,39 +618,8 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
     } else {
         brand
     };
-    // The trigger is named by the route's search label ("Search overview"), as `aria-label`.
-    let search_name = match super::search::route_meta(app.route.path()) {
-        Some(id) => t(&format!("chrome:routeMeta.{id}.label")),
-        None => t("chrome:shell.fallback.label"),
-    };
-    let mut search = nav_button(
-        tk,
-        "sh-search-row".into(),
-        &I::SEARCH,
-        &t("chrome:shell.searchLabel"),
-        app.shell.popup == Some(Popup::Search),
-        folded,
-        false,
-    )
-    .label(search_name.clone())
-    .help(search_name)
-    .on_press(|s: &mut App| s.shell.toggle(Popup::Search));
-    if !folded {
-        search = search.child(
-            row()
-                .h(tk.r(1.25))
-                .min_w(tk.r(1.25))
-                .px(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.25))
-                .fill(tk.sidebar_control)
-                .child(
-                    text(shortcut("K", false))
-                        .font(tk.tkbd())
-                        .color(tk.sidebar_muted_fg),
-                ),
-        );
-    }
+    let wallet = crate::wallets::tree::sidebar(app, cx, tk, layer);
+    let show_search = folded || wallet.is_none() || !crate::wallets::tree::inline_filter(app);
     let header = col()
         .w_full()
         .px(pad)
@@ -616,9 +627,8 @@ pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Ve
         .pb(tk.r(0.25))
         .gap(tk.r(0.25))
         .child(brand)
-        .child(search);
+        .children(show_search.then(|| search_row(app, tk, folded)));
 
-    let wallet = crate::wallets::tree::sidebar(app, cx, tk, layer);
     let label = if wallet.is_some() {
         "connections:workspace.view"
     } else {

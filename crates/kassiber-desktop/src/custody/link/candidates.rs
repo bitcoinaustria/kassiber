@@ -303,10 +303,9 @@ pub fn view(
     });
     // The search field.
     let n_rows = rows.len();
-    let input = crate::ui::fields::field(
+    let input = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(
-            tk,
+        crate::ui::fields::clearable_search(
             &p.search,
             |a: &mut App| &mut a.custody.link.pick.search,
             None,
@@ -319,10 +318,9 @@ pub fn view(
                 return true;
             }
             false
-        })
-        .build(&crate::ui::fields::form_kit(tk))
-        .key("link-search"),
+        }),
     )
+    .key("link-search")
     .grow(1.0)
     .min_w(0.0);
     // The time (or year) choice.

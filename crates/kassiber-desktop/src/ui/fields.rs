@@ -72,20 +72,47 @@ pub fn frame(tk: &Tk, e: El) -> El {
     focused_frame(tk, field(tk, e).fill(surface(tk)).hover(hover(tk)))
 }
 
+/// Editable counterpart to the app search row. Keep the same icon, inset,
+/// typography and hover surface while retaining local keyboard handling.
+pub(crate) fn search_input(tk: &Tk, input: TextInput) -> El {
+    let mut kit = form_kit(tk);
+    kit.c.icon_muted = tk.sidebar_muted_fg;
+    kit.c.text_faint = tk.sidebar_muted_fg;
+    if let Some(metrics) = &mut kit.metrics.field {
+        metrics.padding_x = tk.r(0.5);
+    }
+    let field = input
+        .plain()
+        .height(tk.r(2.))
+        .leading_icon(&crate::icons::SEARCH)
+        .leading_icon_size(tk.r(1.))
+        .text_style(tk.tsm(500.))
+        .build(&kit)
+        .radius(tk.r(0.375))
+        .hover(tk.row_hover);
+    focused_frame(tk, field)
+}
+
+/// Match the same search row for custom editors with their own focus and event handlers.
+pub(crate) fn search_frame(tk: &Tk) -> El {
+    focused_frame(tk, row())
+        .h(tk.r(2.))
+        .center_y()
+        .gap(tk.r(0.5))
+        .px(tk.r(0.5))
+        .radius(tk.r(0.375))
+        .hover(tk.row_hover)
+        .child(crate::ui::ic(&crate::icons::SEARCH, tk.r(1.), tk.sidebar_muted_fg).a11y_hidden())
+}
+
 /// Kit draws the clear affordance but the caller owns the edit and pagination.
 /// Clearing must run the same filter update as typing a new query.
-pub fn search<S: 'static>(
-    tk: &Tk,
+pub fn clearable_search<S: 'static>(
     edit: &TextEdit,
     access: fn(&mut S) -> &mut TextEdit,
     changed: Option<fn(&mut S)>,
 ) -> TextInput {
-    let mut input = TextInput::new(edit)
-        .leading_icon(&crate::icons::SEARCH)
-        .leading_icon_size(tk.r(0.875))
-        .height(tk.r(2.))
-        .text_style(tk.tsm(400.))
-        .on_edit(access);
+    let mut input = TextInput::new(edit).on_edit(access);
     if let Some(update) = changed {
         input = input.on_change(move |s: &mut S, _| update(s));
     }
@@ -127,16 +154,13 @@ mod tests {
         }
         fn view(s: &Filter, _: &mut rune::Cx<Filter>) -> El {
             let tk = Tk::new(true, 1.);
-            let input = search(
-                &tk,
+            let input = clearable_search(
                 &s.query,
                 |f: &mut Filter| &mut f.query,
                 Some(|f: &mut Filter| f.page = 0),
             )
-            .label("Filter")
-            .build(&form_kit(&tk))
-            .key("filter");
-            field(&tk, input)
+            .label("Filter");
+            search_input(&tk, input).key("filter")
         }
         let size = (320., 60.);
         let mut rt = rune::App::new(rune::AppSpec::new(

@@ -1111,7 +1111,6 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.shell.popup != Some(Popup::Search) {
         return;
     }
-    let k = crate::ui::fields::form_kit(tk);
     let (placeholder, label) = match route_meta(app.route.path()) {
         Some(id) => (
             t(&format!("chrome:routeMeta.{id}.placeholder")),
@@ -1125,23 +1124,17 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let input = TextInput::new(&app.shell.search)
         .placeholder(placeholder)
         .label(label.clone())
-        .plain()
-        .height(tk.r(3.0))
-        .text_style(tk.tbase(400.0))
         .on_edit(|s: &mut App| &mut s.shell.search)
         .on_change(on_change)
-        .on_key(on_key)
-        .build(&k)
+        .on_key(on_key);
+    let input = crate::ui::fields::search_input(tk, input)
         .key("sh-search-input")
         .grow(1.0);
-    // `flex h-12 items-center gap-2.5 px-4`: the icon and a `text-base` input, no rule below.
     let head = row()
         .w_full()
         .h(tk.r(3.0))
-        .px(tk.r(1.0))
-        .gap(tk.r(0.625))
+        .px(tk.r(0.5))
         .center_y()
-        .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg))
         .child(input);
     let found = results(app);
     let items = &found.items;

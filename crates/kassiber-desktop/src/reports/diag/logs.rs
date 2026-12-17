@@ -662,16 +662,17 @@ fn header_controls(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.375))
         .center_y()
         .child(
-            widgets::input(
+            crate::ui::fields::search_input(
                 tk,
-                &s.query,
-                "logs-search",
-                t("review:logsControls.searchPlaceholder"),
-                t("review:logsControls.searchPlaceholder"),
-                true,
-                tk.r(2.0),
-                |a| &mut a.reports.diag.logs.query,
+                crate::ui::fields::clearable_search(
+                    &s.query,
+                    |a: &mut App| &mut a.reports.diag.logs.query,
+                    None,
+                )
+                .label(t("review:logsControls.searchPlaceholder"))
+                .placeholder(t("review:logsControls.searchPlaceholder")),
             )
+            .key("logs-search")
             .w(tk.r(13.0)),
         )
         .child(menu_button(

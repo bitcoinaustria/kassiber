@@ -1,10 +1,10 @@
-//! The shadcn pieces the three screens share: page shell and header, Badge, Input, Select,
+//! The shadcn pieces the three screens share: page shell and header, Badge, Select,
 //! DropdownMenu, the confirm dialog (the web's `window.confirm`) and the section surfaces.
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Shadow, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune::{Color, El, Icon, Shadow, Tx, col, el, row, text};
+use rune_kit::Placement;
 
 use super::Popup;
 use crate::app::App;
@@ -59,36 +59,6 @@ pub fn destructive_tone(tk: &Tk) -> Tone {
 /// A `kb-surface` card.
 pub fn surface(tk: &Tk) -> El {
     crate::ui::surface(tk)
-}
-
-/// shadcn `Input` (`h-9 rounded-md border border-input px-3 text-sm shadow-xs`, `dark:bg-input/30`)
-/// over a rune-kit field. `mono` is `font-mono text-xs`; `height` overrides `h-9`.
-#[allow(clippy::too_many_arguments)]
-pub fn input(
-    tk: &Tk,
-    edit: &TextEdit,
-    key: &str,
-    name: String,
-    placeholder: String,
-    mono: bool,
-    height: f32,
-    on_edit: fn(&mut App) -> &mut TextEdit,
-) -> El {
-    let k = crate::ui::fields::form_kit(tk);
-    let style = if mono {
-        tk.txs(400.0).mono()
-    } else {
-        tk.tsm(400.0)
-    };
-    let field = TextInput::new(edit)
-        .label(name)
-        .placeholder(placeholder)
-        .height(height)
-        .text_style(style)
-        .on_edit(move |a: &mut App| on_edit(a))
-        .build(&k)
-        .key(key.to_owned());
-    crate::ui::fields::field(tk, field)
 }
 
 /// A toolbar select (the period): the shared `button::trigger` with the select's semantics (named

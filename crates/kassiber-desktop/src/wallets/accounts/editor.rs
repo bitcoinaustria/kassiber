@@ -321,15 +321,18 @@ pub(in crate::wallets) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         }
         if e.choices.len() > 6 {
             let placeholder = key("search");
-            body = body.child(ui::input(
-                tk,
-                "accounts-search",
+            let input = crate::ui::fields::clearable_search(
                 &e.query,
-                &placeholder,
-                &placeholder,
-                |a| &mut a.wallets.accounts.editor.get_or_insert_default().query,
-                false,
-            ));
+                |a: &mut App| &mut a.wallets.accounts.editor.get_or_insert_default().query,
+                None,
+            )
+            .label(placeholder.clone())
+            .placeholder(placeholder);
+            body = body.child(
+                crate::ui::fields::search_input(tk, input)
+                    .key("accounts-search-field")
+                    .w_full(),
+            );
         }
         let query = e.query.text.trim().to_lowercase();
         let rows: Vec<_> = e

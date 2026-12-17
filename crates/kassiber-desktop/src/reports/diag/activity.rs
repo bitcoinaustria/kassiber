@@ -650,20 +650,17 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     // The toolbar's height: the `Sm` buttons beside it.
     let h8 = tk.r(2.0);
     let k = crate::ui::fields::form_kit(tk);
-    let search = crate::ui::fields::field(
+    let search = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(
-            tk,
+        crate::ui::fields::clearable_search(
             &st.transaction,
             |a: &mut App| &mut a.reports.diag.act.transaction,
             None,
         )
         .label(t("review:activity.transaction"))
-        .placeholder(t("review:activity.transactionPlaceholder"))
-        .height(h8)
-        .build(&k)
-        .key("act-transaction".to_owned()),
-    );
+        .placeholder(t("review:activity.transactionPlaceholder")),
+    )
+    .key("act-transaction".to_owned());
     let mut left = row()
         .min_w(0.0)
         .gap(tk.r(0.5))

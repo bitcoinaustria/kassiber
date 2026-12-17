@@ -737,21 +737,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let fetching = !e.in_flight.is_empty();
 
     // ---- Toolbar: the filter on the left, Refresh (the page's one action) on the right.
-    let k = crate::ui::fields::form_kit(tk);
-    let query = crate::ui::fields::field(
+    let query = crate::ui::fields::search_input(
         tk,
-        crate::ui::fields::search(
-            tk,
+        crate::ui::fields::clearable_search(
             &e.query,
             |a: &mut App| &mut a.reports.diag.egress.query,
             None,
         )
         .label(t("review:egress.queryPlaceholder"))
-        .placeholder(t("review:egress.queryPlaceholder"))
-        .height(tk.r(2.25))
-        .build(&k)
-        .key("eg-query".to_owned()),
+        .placeholder(t("review:egress.queryPlaceholder")),
     )
+    .key("eg-query".to_owned())
     .w(tk.r(20.0))
     .min_w(tk.r(9.0))
     .shrink();

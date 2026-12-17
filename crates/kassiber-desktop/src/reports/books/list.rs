@@ -13,7 +13,6 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, icon_button, spinner};
-use crate::ui::fields::form_kit;
 use crate::ui::{ic, surface};
 
 /// `openBook`: switch at once and land on its Overview (nothing for the open book, or while a
@@ -165,14 +164,17 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let b = &app.reports.books;
     let mut actions = row().gap(tk.r(0.75)).center_y();
     if p.profile_count() > model::BOOK_FILTER_THRESHOLD {
-        let input =
-            crate::ui::fields::search(tk, &b.query, |a: &mut App| &mut a.reports.books.query, None)
-                .placeholder(t("onboarding:books.filter.placeholder"))
-                .label(t("onboarding:books.filter.placeholder"))
-                .build(&form_kit(tk))
-                .key("books-filter")
-                .w(tk.r(14.0));
-        actions = actions.child(crate::ui::fields::field(tk, input));
+        let input = crate::ui::fields::clearable_search(
+            &b.query,
+            |a: &mut App| &mut a.reports.books.query,
+            None,
+        )
+        .placeholder(t("onboarding:books.filter.placeholder"))
+        .label(t("onboarding:books.filter.placeholder"));
+        let input = crate::ui::fields::search_input(tk, input)
+            .key("books-filter")
+            .w(tk.r(14.0));
+        actions = actions.child(input);
     }
     actions = actions.child(
         button(

@@ -190,21 +190,15 @@ pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) {
 }
 
 fn popover(app: &App, tk: &Tk) -> El {
-    let k = crate::ui::fields::form_kit(tk);
     let input = TextInput::new(&app.shell.books_filter)
         .placeholder(t("chrome:bookSwitcher.searchPlaceholder"))
         .label(t("chrome:bookSwitcher.title"))
-        .leading_icon(&I::SEARCH)
-        .plain()
-        .height(tk.r(2.5))
-        .text_style(tk.tsm(400.0))
         .on_edit(|s: &mut App| &mut s.shell.books_filter)
         .on_change(|s: &mut App, _| s.shell.books_sel = 0)
-        .on_key(on_list_key)
-        .build(&k)
+        .on_key(on_list_key);
+    let input = crate::ui::fields::search_input(tk, input)
         .key("sh-books-input")
-        .w_full()
-        .px(tk.r(0.5));
+        .w_full();
     let list = rows(app);
     let mut body = col()
         .key("sh-books-list")
