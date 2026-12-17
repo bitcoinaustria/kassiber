@@ -602,6 +602,8 @@
       "next": "Next"
     },
     "summary": {
+      "pending_one": "{{count}} transaction awaiting confirmation",
+      "pending_other": "{{count}} transactions awaiting confirmation",
       "needsYou_one": "{{count}} transaction needs you",
       "needsYou_other": "{{count}} transactions need you",
       "waiting_one": "{{count}} more only waits on it and clears by itself.",

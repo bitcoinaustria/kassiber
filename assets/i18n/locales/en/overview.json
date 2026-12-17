@@ -612,6 +612,8 @@
       "costBasis": "Cost basis",
       "taxFree": "Tax-free (old holdings)",
       "taxable": "Taxable (new holdings)",
+      "booked": "Booked holdings",
+      "bookedOnly": "Cost basis and gains exclude unconfirmed payments.",
       "basisIncomplete": "Cost basis is incomplete, so gains are not shown until it is resolved.",
       "taxFreeNeedsJournals": "Run journals before relying on the tax-free split.",
       "taxFreeQuarantines_one": "Review {{count}} quarantine before relying on the tax-free split.",

@@ -36,7 +36,7 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
     let hide = app.prefs.hide_sensitive();
     let cur = s.fiat_currency();
     let comp = &s.fiat.completeness;
-    let basis_known = comp.cost_basis_complete;
+    let basis_known = comp.show_basis();
     let f = &s.fiat;
     let tone = |v: f64| {
         if v >= 0.0 {
@@ -159,6 +159,13 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
     }
     if !basis_known {
         foot.push(note(tk, t("overview:widgets.tax.basisIncomplete")));
+    } else if comp.booked_basis_only {
+        foot.push(
+            text(t("overview:widgets.tax.bookedOnly"))
+                .font(tk.t2xs(400.))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
     } else if let (Some(tf), Some(false), true) = (&x.tax_free, current, slot.wide()) {
         foot.push(note(
             tk,
@@ -194,7 +201,7 @@ pub fn tax_natural(tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32
     let wide = size != super::grid::model::Size::Small;
     let mut foot = if wide {
         small_line + tk.txs(500.0).size * 1.5
-    } else if comp.cost_basis_complete && !comp.market_rate_missing {
+    } else if comp.show_basis() && !comp.market_rate_missing {
         small_line + tk.tsm(600.0).size * 1.5
     } else {
         0.0

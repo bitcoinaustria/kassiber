@@ -116,7 +116,7 @@ pub fn completeness(s: &Snapshot) -> Option<(String, String)> {
             t("overview:completeness.hint.unavailable"),
         ));
     }
-    if c.cost_basis_complete {
+    if c.show_basis() {
         return None;
     }
     let stale = c.state == "stale";
