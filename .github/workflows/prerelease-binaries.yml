@@ -12,6 +12,7 @@ on:
       - "crates/ai/skill_references/**"
       - "kassiber/data/**"
       - "scripts/build-rust-cli.sh"
+      - "scripts/build-desktop-release.sh"
       - "scripts/check-linux-glibc-floor.sh"
       - "scripts/smoke-packaged-cli.sh"
       - "scripts/package-cli-archive.sh"
@@ -424,14 +425,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # Without Rune's agent tooling: the shipped app refuses every headless
-      # argument (each packaging script checks).
+      # argument (each packaging script checks). The script keeps build paths
+      # and debug info out of the binary, as build-rust-cli.sh does for the CLI.
       - name: Build the desktop app
         shell: bash
-        working-directory: crates/kassiber-desktop
         run: |
           set -euo pipefail
-          cargo build --release --locked --no-default-features
-          echo "RUNE_BIN=$PWD/target/release/kassiber-desktop${{ matrix.exe_ext }}" >> "$GITHUB_ENV"
+          scripts/build-desktop-release.sh
+          echo "RUNE_BIN=$PWD/crates/kassiber-desktop/target/release/kassiber-desktop${{ matrix.exe_ext }}" >> "$GITHUB_ENV"
 
       - name: Package the macOS app and DMG
         if: runner.os == 'macOS'

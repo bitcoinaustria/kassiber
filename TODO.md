@@ -3286,6 +3286,17 @@ on the CLI, daemon and desktop.
   Windows build script and installers, and the first CI run of the Linux legs
   on Ubuntu 22.04 (glibc floor, CLI/desktop deb and rpm, AppImage). Local Linux
   evidence so far is functional only (host glibc 2.44, no dpkg/rpm/linuxdeploy).
+- [ ] Make release builds reproducible independent of the build machine. The
+  CLI and desktop binaries rebuild byte-identically at the same path but differ
+  at another ([reproducibility](docs/reference/rust-packaging.md#reproducibility)):
+  vendored OpenSSL embeds its `OUT_DIR`, and Cargo hashes the absolute path of
+  the desktop's out-of-workspace `crates/extension-sdk` dependency. Build the
+  Linux release legs in a digest-pinned Ubuntu 22.04 container at a fixed
+  checkout path and `CARGO_HOME`, which also pins the C compiler, publish the
+  rebuild instructions, and add a CI job that builds twice at different host
+  paths and fails on differing hashes. Then make the desktop deb, rpm and
+  AppImage deterministic (sorted entries, `SOURCE_DATE_EPOCH` mtimes) and
+  check them the same way; Windows needs a fixed path and `/Brepro`.
 - [ ] Complete Linux channel provisioning and first-release checks in the
   [operator backlog](docs/reference/linux-packaging-operator-todo.md). Verify
   live candidates/signatures before publishing package-manager install claims.
