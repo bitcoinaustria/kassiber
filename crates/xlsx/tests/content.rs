@@ -141,3 +141,25 @@ fn empty_strings_keep_their_cell_type() {
         "{sheet}"
     );
 }
+
+#[test]
+fn report_print_layout_repeats_frozen_rows_and_leaves_templates_alone() {
+    let doc = document();
+    for (bytes, report) in [
+        (kassiber_xlsx::render_report(&doc, "#F7931A").unwrap(), true),
+        (kassiber_xlsx::render(&doc).unwrap(), false),
+    ] {
+        let sheet = member(&bytes, "xl/worksheets/sheet1.xml");
+        for setting in [
+            r#"showGridLines="0""#,
+            r#"fitToPage="1""#,
+            r#"fitToHeight="0""#,
+            r#"paperSize="9""#,
+        ] {
+            assert_eq!(sheet.contains(setting), report, "{setting}");
+        }
+        let book = member(&bytes, "xl/workbook.xml");
+        assert_eq!(book.contains("_xlnm.Print_Titles"), report);
+        assert_eq!(book.contains("!$1:$2"), report);
+    }
+}

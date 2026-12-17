@@ -491,7 +491,7 @@ fn native_mutate(
             let book = daemon.book_mut()?;
             let context = book.context()?;
             let cancel = kassiber_wallets::scan::Cancellation::default();
-            let result = book.refresh_journals(&context, false, &cancel, &mut |_| Ok(()))?;
+            let result = book.refresh_journals(&context, false, false, &cancel, &mut |_| Ok(()))?;
             let payload = result.payload().clone();
             result.after_reply()?;
             return Ok(payload);

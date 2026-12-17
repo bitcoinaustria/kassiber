@@ -2,7 +2,8 @@
 
 **Status:** in the registry as a **preview** country with generic rules on
 its legal year of assessment (2026-11-16). Not reviewed by a South African
-tax professional; every report and screen carries the preview notice.
+tax professional.
+XLSX and CSV exports carry the preview notice.
 Nothing here is tax advice, and no ITR12 figures are produced.
 
 Scope: an individual South African resident holding bitcoin as a crypto

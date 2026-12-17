@@ -20,12 +20,40 @@ const KENNZAHLEN: [(&str, &str); 4] = [
     ("801", "Einkünfte aus Spekulationsgeschäften (§ 31)"),
 ];
 
+/// The accounting model preserves the source and chain codes. Give known
+/// labels their display spelling without guessing an unknown provider.
+fn wallet_scope(lang: Lang, raw: &str) -> String {
+    let Some((kind, chain)) = raw.split_once(" / ") else {
+        return raw.to_owned();
+    };
+    let kind = match kind {
+        "descriptor" => lang.t("holdings.descriptor"),
+        "strike" => "Strike",
+        "kraken" => "Kraken",
+        "coinbase" => "Coinbase",
+        "bitpanda" => "Bitpanda",
+        "binance" => "Binance",
+        "lightning" => "Lightning",
+        _ => kind,
+    };
+    let chain = match chain {
+        "bitcoin" => "Bitcoin",
+        "liquid" => "Liquid",
+        "chain" | "" => return kind.to_owned(),
+        _ => chain,
+    };
+    format!("{kind} · {chain}")
+}
+
 fn flow_chart(lang: Lang, flows: &[Value], currency: &str) -> Option<Chart> {
     if flows.is_empty() {
         return None;
     }
     let inflow: Vec<f64> = flows.iter().map(|r| float(r, "inflow_volume")).collect();
     let outflow: Vec<f64> = flows.iter().map(|r| -float(r, "outflow_volume")).collect();
+    if inflow.iter().chain(&outflow).all(|value| *value == 0.0) {
+        return None;
+    }
     let axis = Axis::new(&[inflow.clone(), outflow.clone()].concat(), 4, lang, true);
     let total = flows.len() as f64;
     let zero = axis.at(0.0);
@@ -77,6 +105,17 @@ fn flow_chart(lang: Lang, flows: &[Value], currency: &str) -> Option<Chart> {
         ],
         y_labels: axis.ticks,
     })
+}
+
+pub(super) fn period_still_open(report: &Value) -> bool {
+    let timeframe = value(report, "timeframe");
+    let end = crate::history::parse(value(timeframe, "end"), "end")
+        .ok()
+        .flatten();
+    let issued = crate::history::parse(value(report, "generated_at"), "generated_at")
+        .ok()
+        .flatten();
+    end.zip(issued).is_some_and(|(end, issued)| end > issued)
 }
 
 /// The summary report document. `model` holds `summary` (Python's summary
@@ -171,13 +210,20 @@ pub fn summary(model: &Value) -> Document {
             ..fact("journals", t("scope.journals"), Cell::Text(status.clone()))
         },
     ];
+    let mut scope_blocks = vec![Block::Facts(scope)];
+    if period_still_open(report) {
+        scope_blocks.push(Block::Note {
+            text: t("scope.future_end").into(),
+            accent: true,
+        });
+    }
     sections.push(Section {
         id: "scope",
         title: t("scope.title").into(),
         lead: String::new(),
         page_break: false,
         landscape: false,
-        blocks: vec![Block::Facts(scope)],
+        blocks: scope_blocks,
     });
 
     // 2. Summary
@@ -297,8 +343,8 @@ pub fn summary(model: &Value) -> Document {
         |id: &'static str, title: String, rows: &[Value], totals: &Value| -> Table {
             let columns = vec![
                 col("wallet", t("col.wallet"), Kind::Text, 1.4),
-                col("scope", t("col.scope"), Kind::Text, 1.2),
-                col("assets", t("col.assets"), Kind::Text, 0.8),
+                col("scope", t("col.scope"), Kind::Text, 1.55),
+                col("assets", t("col.assets"), Kind::Text, 0.55),
                 col("quantity_btc", t("col.quantity_btc"), Kind::Btc, 1.3),
                 col("quantity_msat", t("col.quantity_msat"), Kind::Msat, 1.0),
                 col("cost_basis", tf("col.cost_basis"), Kind::Fiat, 1.2),
@@ -311,7 +357,7 @@ pub fn summary(model: &Value) -> Document {
                     let quantity = btc(row, "quantity");
                     vec![
                         txt(row, "wallet"),
-                        txt(row, "scope"),
+                        Cell::Text(wallet_scope(lang, &text(row, "scope"))),
                         Cell::Text(
                             list(row, "assets")
                                 .iter()
@@ -392,8 +438,35 @@ pub fn summary(model: &Value) -> Document {
     let history = list(report, "balance_history");
     let flows = list(report, "flow_periods");
     let realized = list(report, "realized_pnl_periods");
+    // Tax years use local dates but monthly buckets use UTC. Strip only
+    // empty boundary buckets, never a fee, disposal or recorded balance.
+    let first = shown_day(timeframe, "start");
+    let last = shown_day(timeframe, "end");
+    let empty_edge = |flow: &Value| {
+        let period = text(flow, "period");
+        (first.get(..7).is_some_and(|m| period.as_str() < m)
+            || last.get(..7).is_some_and(|m| period.as_str() > m))
+            && ["inflow_volume", "outflow_volume", "fees_btc", "fees_fiat"]
+                .iter()
+                .all(|key| !truthy(value(flow, key)))
+            && !history.iter().any(|r| text(r, "period") == period)
+            && !realized
+                .iter()
+                .any(|r| text(r, "period") == period && truthy(value(r, "count")))
+    };
+    let flows = if flows.first().is_some_and(empty_edge) {
+        &flows[1..]
+    } else {
+        flows
+    };
+    let flows = if flows.last().is_some_and(empty_edge) {
+        &flows[..flows.len() - 1]
+    } else {
+        flows
+    };
     let mut blocks = Vec::new();
-    if !history.is_empty() {
+    // A single month has a table value but no line segment.
+    if history.len() > 1 {
         let months: Vec<String> = history.iter().map(|r| text(r, "period")).collect();
         let series = |key: &str| history.iter().map(|r| float(r, key)).collect::<Vec<_>>();
         blocks.push(Block::Chart(balance_chart(
@@ -412,7 +485,7 @@ pub fn summary(model: &Value) -> Document {
     let by_month =
         |rows: &[Value], period: &str| rows.iter().find(|r| text(r, "period") == period).cloned();
     let months = vec![
-        col("month", t("col.month"), Kind::Date, 1.45),
+        col("month", t("activity.month_utc"), Kind::Date, 1.45),
         col("inflow", tf("col.inflow"), Kind::Fiat, 1.1).sparse(),
         col("outflow", tf("col.outflow"), Kind::Fiat, 1.1).sparse(),
         col("realized_gain", tf("col.realized_gain"), Kind::Fiat, 1.1).sparse(),
@@ -901,25 +974,37 @@ pub fn summary_model(
 /// `reports.export-summary-pdf`: the summary report in the shared design.
 /// The envelope keeps Python's keys and title; pages and bytes are the new
 /// PDF's.
-pub(crate) fn prepare(
+pub(crate) fn pdf_document(
     conn: &Connection,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-) -> Result<crate::artifact_csv::Prepared> {
+) -> Result<(Value, crate::report_design::Document)> {
     let draft = crate::draft_mode(args);
     let model = summary_model(conn, args, sources)?;
     let mut doc = summary(&model);
     if crate::privacy_mode(args) {
         let (_, profile) = kassiber_setup::references::scope(conn, args)?;
-        doc.apply_privacy_mode_for(&crate::wealth::wallet_custody_map(
-            conn,
-            &text(&profile, "id"),
-        )?);
+        let mut custody = crate::wealth::wallet_custody_map(conn, &text(&profile, "id"))?;
+        let selected = list(value(&model, "summary"), "wallets")
+            .iter()
+            .map(|w| text(w, "label"))
+            .collect::<std::collections::BTreeSet<_>>();
+        custody.retain(|label, _| selected.contains(label));
+        doc.apply_privacy_mode_for(&custody);
     }
     if draft {
         let reasons: Vec<String> = list(&model, "draft_reasons").iter().map(py_str).collect();
         doc.apply_draft(&reasons);
     }
+    Ok((model, doc))
+}
+
+pub(crate) fn prepare(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<crate::artifact_csv::Prepared> {
+    let (model, doc) = pdf_document(conn, args, sources)?;
     let (bytes, pages) = super::pdf(&doc)?;
     let report = value(&model, "summary");
     let timeframe = value(report, "timeframe");
@@ -986,7 +1071,7 @@ pub(crate) fn prepare(
         .iter()
         .map(|w| s(py_str(value(w, "id"))))
         .collect();
-    let completion = if draft {
+    let completion = if crate::draft_mode(args) {
         None
     } else {
         Some(crate::export_completion::Completion {

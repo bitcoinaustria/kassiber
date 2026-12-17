@@ -1604,7 +1604,10 @@ boundary between read-only information and mutating actions. It also carries
 one hard figure rule: when an overview's `fiat.completeness.costBasisComplete`
 is false, the model must call cost basis and unrealized/realized gains
 incomplete and name the blockers, never state them as exact (see
-[the daemon overview contract](daemon.md)). Another crypto asset's basis
+[the daemon overview contract](daemon.md)). For `bookedBasisOnly`, the
+dashboard visual flags `booked_basis_excludes_unconfirmed`. Its figures
+cover booked holdings while the observed balance may include unconfirmed
+payments. Another crypto asset's basis
 that covers only part of its quantity (`otherAssets[].basisComplete` false)
 reaches the model as `partialCostBasis`, with `costBasis` null, so it cannot
 be read as the full basis. Its evidence rules answer failure
@@ -1767,9 +1770,14 @@ Tax figures come from the core, never from the model's recall of tax law:
   field (with tax-free Altbestand and tax-neutral swaps beside them) or, for a
   generic book, by holding period and income; the desktop's transaction id
   lists for those groups are dropped. With `asset`, the totals, breakdown and
-  rows cover that asset while the Kennzahl rows stay book-wide. Journal event
-  reads likewise drop the explanation references that open the desktop's
-  calculation view.
+  rows cover that asset while the Kennzahl rows stay book-wide. Book-wide
+  reads also include the selected year's `countryFigures` for DE, US, CH,
+  IE, GB, ES and JP. This is a fixed selection of annual amounts and form
+  metadata without holdings, wallet names or transaction IDs. Asset filters
+  omit it. Only use amounts with status `ok` and check report readiness.
+  The UK figures carry `provisional: true` while a purchase could still
+  change the matches. Journal event reads likewise drop the explanation
+  references that open the desktop's calculation view.
 - For an Austrian EUR book, `ui.reports.tax_summary` adds `indicative_tax` for
   the requested year, or the latest year. It is 27.5% of KZ 172 + KZ 174 −
   KZ 176 as reported, from `crates/reports/src/tax_estimate.rs`, and is zero when
@@ -2177,10 +2185,25 @@ sees depends on its [agent access](#agent-access):
   the original through chat.
 - **Images and PDFs** are shown to a provider with full access on the user's
   message: an image as an image (reduced to 1568 px on the long edge when it is
-  larger and Pillow is available), a PDF as its text layer via Poppler's
+  larger and Pillow is available), a PDF as its text layer via
+  [isolated](privacy-and-security.md#isolated-document-readers) Poppler
+  extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
-  than instructions), or as images of its first three pages when it has no
-  text (a scan). One message carries at most eight images and 12 MB, the
+  than instructions), or as images of its first three pages when too little
+  text is available. If extraction fails (including an output limit), the
+  attachment note reports that failure even when images are available.
+  Page counting, text extraction and rendering share one
+  in-memory copy of at most 64 MiB. The turn waits up to 20 seconds for
+  that copy. Four turns can read concurrently. A timeout or cancellation
+  releases the turn and its accumulated bytes. A blocked filesystem call
+  can retain a 128 KiB chunk until it returns. Up to eight workers including
+  such calls are allowed per process. When saturated, chat reports busy
+  readers and skips the PDF until a worker becomes available.
+  Rendering shares a 20-second budget across pages and stops on cancellation.
+  If a later scan page fails to render, the attachment note identifies that
+  page and retains the preceding images. A normal three-page cutoff is
+  labelled as a preview limit.
+  One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a
   saved native session (Claude, Codex, Copilot), the files of earlier turns go
   in a separate message just before the user's: the broker replays only the
@@ -2297,13 +2320,17 @@ the agent. Extracted amounts, sender, raw text, paths and prior private
 answers stay out of this projection. An agent still sees the book projection
 and any information supplied in chat. Treat document content as untrusted.
 Plan assignments, exact funding portions and disclosure together in the
-`statement` argument of `ui_source_funds_review_context`. Inspect
+`statement` argument of `ui_source_funds_review_context`. Purchase quantities
+are private by default. Sharing a price without its quantity also removes
+the reference value from the compact PDF. A public exchange rate can still
+help estimate the quantity. Only with separate permission set `share_quantity`
+on a shared purchase and check the full `btc_msat` in the preview. Inspect
 `requirements.gaps` and any `requirements.changes` before requesting consent
 to save. Original files include all their metadata. Export never sends
 anything to an exchange.
 
 The same recipe supports the [payment path](source-of-funds-review.md#payment-path).
-Start with no IDs and equal-width bands. Explain the linkage risk before
+Start with no IDs and lines without amounts. Explain the linkage risk before
 proposing individual references. Disclose the split and final fee only on
 request and review the exact amounts separately from the IDs. Keep the
 local investigation separate from the recipient PDF.

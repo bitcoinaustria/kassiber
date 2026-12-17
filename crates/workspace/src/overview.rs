@@ -1141,6 +1141,18 @@ fn fiat_snapshot(
     Ok(payload)
 }
 
+fn apply_coverage(fiat: &mut Value, coverage: Value, rate: f64) -> Result<()> {
+    if truthy(&val(&coverage, "bookedBasisOnly")) {
+        // Observed balances can already include the receipt or spend. Value exactly the
+        // quantity that produced this basis, including for outgoing transactions with fees.
+        let booked = btc(msat(&val(&coverage, "basisCoveredMsat"))?);
+        let gain = booked * rate - float(&val(fiat, "eurCostBasis"))?;
+        set(fiat, "eurUnrealized", Value::Float(gain));
+    }
+    set(fiat, "completeness", coverage);
+    Ok(())
+}
+
 /// `_unavailable_fiat_completeness()`.
 pub fn unavailable_completeness() -> Value {
     dict([
@@ -1216,13 +1228,16 @@ fn completeness(
 ) -> Result<Value> {
     let stale = truthy(&val(freshness, "needs_processing"));
     let quarantines = count(freshness, "quarantine_count");
-    let (inbound, outbound, earliest_quarantine) = if quarantines != 0 {
+    let (inbound, outbound, earliest_quarantine, pending) = if quarantines != 0 {
         let row = rows(
             conn,
             "SELECT COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'inbound' \
              THEN ABS(COALESCE(t.amount, 0)) ELSE 0 END), 0) AS inbound_msat, \
              COALESCE(SUM(CASE WHEN t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') AND t.direction = 'outbound' \
              THEN ABS(COALESCE(t.amount, 0)) + ABS(COALESCE(t.fee, 0)) ELSE 0 END), 0) AS outbound_msat, \
+             COUNT(CASE WHEN q.reason = 'pending_onchain_confirmation' AND t.confirmed_at IS NULL \
+             AND t.profile_id = q.profile_id AND t.excluded = 0 AND t.asset IN ('BTC', 'LBTC') \
+             AND COALESCE(t.review_status,'') = '' THEN 1 END) AS pending, \
              MIN(t.occurred_at) AS earliest_at FROM journal_quarantines q JOIN transactions t ON t.id = q.transaction_id \
              WHERE q.profile_id = ?",
             [profile],
@@ -1232,16 +1247,20 @@ fn completeness(
             msat(&val(row, "inbound_msat"))?,
             msat(&val(row, "outbound_msat"))?,
             val(row, "earliest_at"),
+            count(row, "pending"),
         )
     } else {
-        (0, 0, Value::Null)
+        (0, 0, Value::Null, 0)
     };
     let (custody_count, blocked_from) = custody_issues(conn, profile);
     let missing = rows(
         conn,
         &format!(
             "SELECT COUNT(*) AS count, MIN(t.occurred_at) AS earliest_at FROM transactions t WHERE t.profile_id = ? \
-             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {}",
+             AND t.excluded = 0 AND (t.amount > 0 OR t.fee > 0) AND {} \
+             AND NOT EXISTS (SELECT 1 FROM journal_quarantines q WHERE q.profile_id = t.profile_id \
+             AND q.transaction_id = t.id AND q.reason = 'pending_onchain_confirmation' \
+             AND t.confirmed_at IS NULL AND t.asset IN ('BTC', 'LBTC') AND COALESCE(t.review_status,'') = '')",
             kassiber_rates::missing_price_sql("t.")
         ),
         [profile],
@@ -1294,7 +1313,7 @@ fn completeness(
         }
     }
     let int = |v: i128| Value::Int(v.into());
-    Ok(dict([
+    let mut result = dict([
         ("state", s(state)),
         ("costBasisComplete", Value::Bool(complete)),
         ("reasons", Value::List(reasons)),
@@ -1306,7 +1325,12 @@ fn completeness(
         ("earliestIncompleteAt", earliest),
         ("missingPriceCount", missing_count.into()),
         ("marketRateMissing", Value::Bool(rate_missing)),
-    ]))
+    ]);
+    // This narrower display permission never makes the observed portfolio or a report complete.
+    if pending > 0 && pending == quarantines && !stale && custody_count == 0 && missing_count == 0 {
+        set(&mut result, "bookedBasisOnly", Value::Bool(true));
+    }
+    Ok(result)
 }
 
 /// `_relative_last(value)`.
@@ -2252,11 +2276,8 @@ fn profile_overview(
         total,
         adjustment,
     )?;
-    set(
-        &mut fiat,
-        "completeness",
-        completeness(conn, &id, &freshness, total, market_rate.is_none())?,
-    );
+    let coverage = completeness(conn, &id, &freshness, total, market_rate.is_none())?;
+    apply_coverage(&mut fiat, coverage, book_rate)?;
     let scope = Scope {
         workspace_id: &text(workspace, "id"),
         profile_id: &id,
@@ -2898,7 +2919,7 @@ fn rollup_completeness(items: &[Value]) -> Value {
     } else {
         Value::Null
     };
-    dict([
+    let mut result = dict([
         ("state", s(state)),
         ("costBasisComplete", Value::Bool(complete)),
         (
@@ -2926,7 +2947,15 @@ fn rollup_completeness(items: &[Value]) -> Value {
                     .any(|item| val(item, "marketRateMissing") == Value::Bool(true)),
             ),
         ),
-    ])
+    ]);
+    if !incomplete.is_empty()
+        && incomplete
+            .iter()
+            .all(|item| truthy(&val(item, "bookedBasisOnly")))
+    {
+        set(&mut result, "bookedBasisOnly", Value::Bool(true));
+    }
+    result
 }
 
 /// `ui.workspace.overview.snapshot` arguments: only a non-blank workspace id.
@@ -3457,6 +3486,60 @@ mod other_asset_tests {
             &kassiber_setup::SystemSources,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn only_mempool_holds_allow_booked_basis_and_never_change_report_completeness() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        insert(conn, "pending", "w", "BTC", 20_000_000_000, None);
+        conn.execute_batch("INSERT INTO journal_wallet_holdings(id,workspace_id,profile_id,wallet_id,asset,quantity,cost_basis,created_at)
+            VALUES ('h','ws','p','w','BTC',100000000000,30000,'t');
+            INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at)
+            VALUES ('pending','ws','p','pending_onchain_confirmation','t');").unwrap();
+        let coverage = |balance: f64, stale: bool| {
+            completeness(
+                conn,
+                "p",
+                &dict([
+                    ("quarantine_count", 1.into()),
+                    ("needs_processing", Value::Bool(stale)),
+                ]),
+                balance,
+                false,
+            )
+            .unwrap()
+        };
+        for (direction, balance) in [("inbound", 1.2), ("outbound", 0.8)] {
+            conn.execute("UPDATE transactions SET direction = ?", [direction])
+                .unwrap();
+            let c = coverage(balance, false);
+            assert_eq!(val(&c, "costBasisComplete"), Value::Bool(false));
+            assert_eq!(count(&c, "quarantineCount"), 1);
+            assert_eq!(count(&c, "missingPriceCount"), 0);
+            assert!(truthy(&val(&c, "bookedBasisOnly")));
+            let mut fiat = dict([
+                ("eurBalance", Value::Float(balance * 50_000.)),
+                ("eurCostBasis", Value::Float(30_000.)),
+            ]);
+            apply_coverage(&mut fiat, c, 50_000.).unwrap();
+            assert_eq!(val(&fiat, "eurBalance"), Value::Float(balance * 50_000.));
+            assert_eq!(val(&fiat, "eurUnrealized"), Value::Float(20_000.));
+        }
+        let good = coverage(0.8, false);
+        let stale = coverage(0.8, true);
+        assert!(truthy(&val(
+            &rollup_completeness(std::slice::from_ref(&good)),
+            "bookedBasisOnly"
+        )));
+        assert!(!truthy(&val(
+            &rollup_completeness(&[good, stale]),
+            "bookedBasisOnly"
+        )));
+        insert(conn, "unpriced", "v", "BTC", 100_000, None);
+        assert!(!truthy(&val(&coverage(0.8, false), "bookedBasisOnly")));
+        conn.execute_batch("UPDATE transactions SET fiat_rate=100; UPDATE journal_quarantines SET reason='conflicting_spend';").unwrap();
+        assert!(!truthy(&val(&coverage(0.8, false), "bookedBasisOnly")));
     }
 
     #[test]

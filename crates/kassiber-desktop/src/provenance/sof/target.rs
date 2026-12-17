@@ -5,7 +5,7 @@
 use rune::{Color, Cx, El, Icon, TextEdit, col, el, row, text};
 use serde_json::Value;
 
-use super::kit::{self, emerald, red, zinc};
+use super::kit::{self, emerald};
 use super::model;
 use crate::app::App;
 use crate::i18n::{t, tr};
@@ -14,39 +14,13 @@ use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
-/// `StageHeader`: `border-b pb-4`, an `h2` (`text-lg font-semibold tracking-tight`), the lede.
-pub fn stage_header(tk: &Tk, title: &str, lede: &str, actions: Option<El>) -> El {
-    let texts = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(tk.r(0.125))
-        .child(
-            text(title.to_owned())
-                .font(tk.tlg(600.0).tracking(-0.45))
-                .color(tk.fg)
-                .role("heading")
-                .level(2),
-        )
-        .child(
-            text(lede.to_owned())
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .max_w(tk.r(42.0)),
-        );
-    let mut r = row()
-        .w_full()
-        .pb(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .items_start()
-        .justify_between()
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
-        .child(texts);
-    if let Some(a) = actions {
-        r = r.child(a);
-    }
-    r
+pub(super) fn heading(tk: &Tk, title: &str) -> El {
+    text(title.to_owned())
+        .font(tk.txl(600.0).tracking(-0.4))
+        .color(tk.fg)
+        .wrap()
+        .role("heading")
+        .level(1)
 }
 
 fn case(a: &mut App) -> &mut super::Case {
@@ -77,43 +51,25 @@ pub fn toggle_open(a: &mut App, k: &str) {
     }
 }
 
-/// `PurposeButton`. Stays special: a choice card (a title over a description), not a button.
-fn purpose(
-    tk: &Tk,
-    key: &str,
-    active: bool,
-    title: String,
-    body: String,
-    value: &'static str,
-) -> El {
-    col()
-        .key(key.to_owned())
-        .grow(1.0)
-        .w(0.0)
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .border(1.0, if active { tk.primary } else { tk.border })
-        .border_layout()
-        .fill(if active {
-            tk.primary.alpha(0.05)
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(if active {
-            tk.primary.alpha(0.05)
-        } else {
-            tk.muted.alpha(0.6)
-        })
-        .role("button")
-        .label(title.clone())
-        .checked(active)
-        .focusable(true)
-        .on_press(move |a: &mut App| case(a).purpose = value.to_owned())
-        .child(text(title).font(tk.tsm(600.0)).color(tk.fg))
-        .child(text(body).font(tk.txs(400.0)).color(tk.muted_fg).wrap())
+pub(super) fn amount_field(c: &super::Case, tk: &Tk) -> El {
+    let label = t(if c.purpose == "planned_exchange_sale" {
+        "sourceFunds:setup.amountLabelPlanned"
+    } else {
+        "sourceFunds:setup.amountLabelExisting"
+    });
+    kit::field(
+        tk,
+        &label,
+        kit::input(
+            tk,
+            "sof-amount",
+            &c.amount,
+            &label,
+            &t("sourceFunds:case.fullAmount"),
+            edit_amount,
+            tk.r(2.25),
+        ),
+    )
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -121,108 +77,79 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let c = sof.case.as_ref().expect("case");
     let ww = crate::reports::ledger::common::win_w(app, cx);
     let planned = c.purpose == "planned_exchange_sale";
-    let target_label = t(if planned {
-        "sourceFunds:setup.targetLabelPlanned"
-    } else {
-        "sourceFunds:setup.targetLabelExisting"
-    });
-    let amount_label = t(if planned {
-        "sourceFunds:setup.amountLabelPlanned"
-    } else {
-        "sourceFunds:setup.amountLabelExisting"
-    });
-    let mut out = col()
+    let viewport = cx
+        .layout_size("app-main")
+        .map_or_else(|| crate::shell::window_h(app) - 48.0, |[_, h]| h);
+    let compact = viewport < tk.r(52.0);
+    let gap = tk.r(if compact { 0.5 } else { 1.0 });
+    let mut out = col().w_full().min_w(0.0).gap(gap);
+    let mut head = row()
         .w_full()
-        .min_w(0.0)
-        .gap(tk.r(1.25))
-        .child(stage_header(
+        .gap(tk.r(0.5))
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .child(heading(
             tk,
             &t("sourceFunds:workstation.whatNeedsExplaining"),
-            &t("sourceFunds:workstation.everyDossierIsAnchoredTo"),
-            None,
         ));
     if !c.selected_target().is_empty() {
-        out = out.child(kit::field(
+        head = head.child(super::page::forward_button(
             tk,
-            &amount_label,
-            kit::input(
-                tk,
-                "sof-amount",
-                &c.amount,
-                &amount_label,
-                &t("sourceFunds:case.fullAmount"),
-                edit_amount,
-                tk.r(2.25),
-            ),
+            &t("sourceFunds:journey.resume"),
+            !super::selected_tx_id(app).is_empty() && !sof.resolved.fetching(),
         ));
     }
+    out = out.child(
+        col()
+            .key("sof-picker-intro")
+            .w_full()
+            .gap(tk.r(0.25))
+            .child(head)
+            .child(
+                text(t(if planned {
+                    "sourceFunds:purpose.plannedHint"
+                } else {
+                    "sourceFunds:journey.pickReceipt"
+                }))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+            ),
+    );
     // `<details>`: planned sale or transaction reference.
     let open = c.is_open("target-options");
-    let mut details = col()
-        .w_full()
-        .padding(tk.r(0.75))
-        .radius(tk.r(0.5))
-        .border(1.0, tk.border)
-        .border_layout()
-        .child(kit::summary(
-            tk,
-            "sof-target-options",
-            open,
-            &t("sourceFunds:journey.targetOptions"),
-            tk.tsm(400.0),
-            tk.muted_fg,
-            |a| toggle_open(a, "target-options"),
-        ));
+    let mut details = col().child(kit::summary(
+        tk,
+        "sof-target-options",
+        open,
+        &t("sourceFunds:journey.targetOptions"),
+        tk.tsm(400.0),
+        tk.muted_fg,
+        |a| toggle_open(a, "target-options"),
+    ));
     if open {
         let mut inner = col().w_full().gap(tk.r(1.0)).pt(tk.r(1.0));
-        let buttons = vec![
-            purpose(
-                tk,
-                "sof-purpose-planned",
-                planned,
-                t("sourceFunds:purpose.planned.title"),
-                t("sourceFunds:purpose.planned.body"),
-                "planned_exchange_sale",
-            ),
-            purpose(
-                tk,
+        let mut purposes = row().w_full().gap(tk.r(0.5)).flex_wrap();
+        for (key, value, label) in [
+            (
                 "sof-purpose-existing",
-                !planned,
-                t("sourceFunds:purpose.existing.title"),
-                t("sourceFunds:purpose.existing.body"),
                 "existing_transaction",
+                "sourceFunds:purpose.existing.title",
             ),
-        ];
-        inner = inner.child(if ww >= 768.0 {
-            row().w_full().gap(tk.r(0.75)).children(buttons)
-        } else {
-            col().w_full().gap(tk.r(0.75)).children(buttons)
-        });
-        if planned {
-            inner = inner.child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .items_start()
-                    .px(tk.r(0.75))
-                    .py(tk.r(0.625))
-                    .radius(tk.r(0.375))
-                    .border(1.0, tk.border)
-                    .border_layout()
-                    .fill(tk.muted.alpha(0.3))
-                    .child(
-                        ic(&I::INFO, tk.r(1.0), tk.muted_fg.alpha(0.7))
-                            .mt(2.0)
-                            .a11y_hidden(),
-                    )
-                    .child(
-                        text(t("sourceFunds:purpose.plannedHint"))
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .shrink(),
-                    ),
+            (
+                "sof-purpose-planned",
+                "planned_exchange_sale",
+                "sourceFunds:purpose.planned.title",
+            ),
+        ] {
+            purposes = purposes.child(
+                crate::ui::chip(tk, key, &t(label), c.purpose == value)
+                    .on_press(move |a: &mut App| case(a).purpose = value.into()),
             );
+        }
+        inner = inner.child(purposes);
+        if planned {
             let dest_l = t("sourceFunds:setup.exchangeBroker.label");
             let note_l = t("sourceFunds:setup.bankNote.label");
             let f1 = kit::field(
@@ -277,7 +204,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
         details = details.child(inner);
     }
-    out = out.child(details);
     if !c.selected_target().is_empty() && sof.resolved.error() {
         out = out.child(
             text(t("sourceFunds:case.targetUnavailable"))
@@ -287,7 +213,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .role("alert"),
         );
     }
-    out = out.child(picker(app, tk, layer, ww, &target_label));
+    // Measure the wrapping header and filters independently of the scroll
+    // area. Leave room for the coverage toggle even on a long first page.
+    let intro = cx
+        .layout_size("sof-picker-intro")
+        .map_or(tk.r(3.25), |[_, h]| h);
+    let controls = cx
+        .layout_size("sof-picker-controls")
+        .map_or(tk.r(if ww >= 1200.0 { 2.75 } else { 4.75 }), |[_, h]| h);
+    let available = viewport - 2.0 * (tk.page_pad() + gap) - intro - controls - tk.r(3.0);
+    out = out.child(picker(app, tk, layer, ww, details, available, compact));
     if c.next_cursor.is_some() && c.pages_loading {
         out = out.child(
             text(t("sourceFunds:case.loading"))
@@ -328,14 +263,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         c.show_coverage,
         &I::GIT_BRANCH,
         &t("sourceFunds:coverage.sectionTitle"),
-        Some(summary),
+        (cov.is_some() && !app.prefs.hide_sensitive()).then_some(summary),
         |a| case(a).show_coverage ^= true,
         body,
     ));
     out
 }
 
-/// `OptionalSection`: a `kb-surface-inset` collapsible whose trigger names it and summarizes.
+/// Flat disclosure rows keep optional tools out of the main reading order.
 #[allow(clippy::too_many_arguments)]
 pub fn optional_section(
     tk: &Tk,
@@ -347,23 +282,25 @@ pub fn optional_section(
     toggle: fn(&mut App),
     body: El,
 ) -> El {
-    let mut texts = col()
-        .min_w(0.0)
-        .shrink()
-        .child(text(title.to_owned()).font(tk.tsm(600.0)).color(tk.fg));
+    let mut texts = col().min_w(0.0).shrink().child(
+        text(title.to_owned())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .wrap(),
+    );
     if let Some(s) = &summary {
         texts = texts.child(
             text(s.clone())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .truncate(),
+                .wrap(),
         );
     }
     let trigger = row()
         .key(key.to_owned())
         .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
+        .py(tk.r(0.875))
+        .hover(crate::ui::button::soft_fill(tk))
         .gap(tk.r(0.75))
         .center_y()
         .justify_between()
@@ -397,41 +334,54 @@ pub fn optional_section(
             )
             .a11y_hidden(),
         );
-    let mut s = kit::inset(tk).key(format!("{key}-section")).child(trigger);
+    let mut s = col()
+        .w_full()
+        .key(format!("{key}-section"))
+        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_layout()
+        .child(trigger);
     if open {
-        s = s.child(
-            col()
-                .w_full()
-                .padding(tk.r(1.0))
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .child(body),
-        );
+        s = s.child(col().w_full().pb(tk.r(1.0)).child(body));
     }
     s
 }
 
-/// The transaction picker (`kb-surface-inset overflow-hidden`).
-fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) -> El {
+/// Transaction search and list.
+fn picker(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    ww: f32,
+    options: El,
+    available: f32,
+    compact: bool,
+) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
-    let filters_open = c.show_filters;
-    let wide = ww >= 1024.0;
-    let left = col()
-        .min_w(0.0)
-        .child(
-            text(target_label.to_owned())
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        )
-        .child(
-            text(tr(
-                "sourceFunds:case.loadedTransactions",
-                &[("count", &c.pages.len().to_string())],
-            ))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg),
-        );
+    let open = c.is_open("target-options");
+    let wide = ww >= 1200.0;
+    let mut wallet = vec![("all".to_owned(), t("sourceFunds:filters.wallet.all"), false)];
+    let names: Vec<String> = match app.provenance.sof.wallets.data() {
+        Some(d) => model::unique_sorted(
+            model::arr(d, "wallets")
+                .iter()
+                .map(|w| model::s(w, "label").to_owned()),
+        ),
+        None => model::unique_sorted(c.pages.iter().map(model::tx_wallet)),
+    };
+    wallet.extend(names.into_iter().map(|n| (n.clone(), n, false)));
+    let wallet_sel = kit::select(
+        app,
+        tk,
+        layer,
+        "f-wallet",
+        &t("sourceFunds:filters.wallet.ariaLabel"),
+        wallet,
+        &c.filters.wallet,
+        "",
+        tk.r(2.0),
+        |a, v| case(a).filters.wallet = v.to_owned(),
+    );
     let search_l = t("sourceFunds:workstation.searchTxidWalletNote");
     let search = kit::search_input(
         tk,
@@ -443,25 +393,15 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
     );
     let mut bar = row()
         .w_full()
+        .flex_wrap()
         .gap(tk.r(0.5))
-        .child(if filters_open || !wide {
+        .child(col().w(tk.r(13.5)).child(wallet_sel))
+        .child(if !wide {
             col().grow(1.0).min_w(220.0).child(search)
         } else {
-            col().w(220.0).child(search)
+            col().w(tk.r(17.0)).child(search)
         })
-        .child(
-            button(
-                tk,
-                "sof-filters",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::SLIDERS_HORIZONTAL),
-                &t("sourceFunds:filters.title"),
-                true,
-            )
-            .expanded(filters_open)
-            .on_press(|a: &mut App| case(a).show_filters ^= true),
-        );
+        .child(filters_menu(app, tk, layer));
     if c.filters.active() || !c.search.text.is_empty() {
         bar = bar.child(
             button(
@@ -480,40 +420,27 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
             }),
         );
     }
-    let mut right = col().gap(tk.r(0.75)).child(bar);
-    if filters_open {
-        right = right.child(filter_grid(app, tk, layer, ww));
-    }
-    let head = if wide {
-        let right = if filters_open {
-            right.grow(1.0).w(0.0).min_w(0.0)
-        } else {
-            right
-        };
+    let mut head = col()
+        .key("sof-picker-controls")
+        .w_full()
+        .gap(tk.r(0.75))
+        .pb(tk.r(0.75));
+    head = head.child(if wide && !open {
         row()
             .w_full()
-            .padding(tk.r(0.75))
             .gap(tk.r(0.75))
             .center_y()
             .justify_between()
-            .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-            .border_layout()
-            .child(left.shrink())
-            .child(right)
+            .child(bar.grow(1.0).w(0.0).min_w(0.0))
+            .child(options.shrink())
     } else {
         col()
             .w_full()
-            .padding(tk.r(0.75))
             .gap(tk.r(0.75))
-            .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-            .border_layout()
-            .child(left)
-            .child(right.w_full())
-    };
-    let mut list = kit::inset(tk)
-        .key("sof-picker")
-        .clip_rounded(tk.r(0.5))
-        .child(head);
+            .child(bar)
+            .child(options.w_full())
+    });
+    let mut list = col().w_full().key("sof-picker").child(head);
     if c.pages_error {
         list = list.child(
             text(t("sourceFunds:case.transactionsError"))
@@ -524,56 +451,75 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
                 .role("alert"),
         );
     }
-    let md = ww >= 768.0;
+    let visible = c
+        .pages
+        .iter()
+        .filter(|r| c.filters.flow != "receipts" || model::has_movement(r))
+        .collect::<Vec<_>>();
+    let md = ww >= 850.0;
     if md {
         // The table kit's header band and labels.
         use crate::ui::table as tb;
+        let mut title = t(if c.pages_receipts {
+            "sourceFunds:filters.direction.receipts"
+        } else {
+            "sourceFunds:transactionRow.header.transaction"
+        });
+        if !visible.is_empty() {
+            let more = if c.next_cursor.is_some() { "+" } else { "" };
+            title.push_str(&format!(" ({}{more})", visible.len()));
+        }
         list = list.child(
             tb::head(tk)
                 .h(tk.r(tb::HEAD_H))
                 .px(tk.r(0.75))
                 .gap(tk.r(0.75))
                 .center_y()
-                .child(row().grow(1.0).w(0.0).min_w(0.0).child(tb::th_text(
-                    tk,
-                    t("sourceFunds:transactionRow.header.transaction"),
-                )))
                 .child(
                     row()
-                        .w(150.0)
+                        .grow(1.0)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .child(tb::th_text(tk, title)),
+                )
+                .child(
+                    row()
+                        .w(110.0)
+                        .child(tb::th_text(tk, t("sourceFunds:transactionRow.date"))),
+                )
+                .child(
+                    row()
+                        .w(175.0)
                         .justify_end()
                         .child(tb::th_text(tk, t("sourceFunds:sourceOrGap.amount"))),
-                )
-                .child(
-                    row()
-                        .w(160.0)
-                        .child(tb::th_text(tk, t("sourceFunds:fallback.wallet"))),
-                )
-                .child(
-                    row()
-                        .w(130.0)
-                        .justify_end()
-                        .child(tb::th_text(tk, t("sourceFunds:transactionRow.header.flow"))),
                 )
                 .child(el().w(44.0 - tk.r(0.75)).a11y_hidden()),
         );
     }
-    let body = if c.pages.is_empty() {
-        col()
-            .w_full()
-            .padding(tk.r(0.75))
-            .child(kit::empty_state(tk, t("sourceFunds:setup.noMatches")))
+    let body = if visible.is_empty() && c.next_cursor.is_none() {
+        col().w_full().padding(tk.r(0.75)).child(kit::empty_state(
+            tk,
+            t(if c.pages_loading {
+                "sourceFunds:case.loading"
+            } else if c.filters.flow == "receipts" {
+                "sourceFunds:journey.noReceipts"
+            } else {
+                "sourceFunds:setup.noMatches"
+            }),
+        ))
     } else {
         let selected = c.selected_target();
         let hidden = app.prefs.hide_sensitive();
         let mut rows = col().w_full();
-        let n = c.pages.len();
-        for (i, r) in c.pages.iter().enumerate() {
+        let n = visible.len();
+        for (i, r) in visible.into_iter().enumerate() {
             rows = rows.child(target_row(
                 tk,
                 r,
                 model::tx_ref(r) == selected,
+                c.pages_receipts,
                 md,
+                compact,
                 hidden,
                 i + 1 == n,
             ));
@@ -582,16 +528,21 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
             // The next transactions load as the list's end scrolls into view.
             rows = rows.child(crate::ui::more::end_in(
                 "sof-targets",
-                n,
+                c.pages.len(),
                 targets_at_end,
                 super::load_more,
             ));
         }
         rows
     };
+    let header = if md {
+        tk.r(crate::ui::table::HEAD_H)
+    } else {
+        0.0
+    };
     let scroll = col()
         .w_full()
-        .max_h(430.0)
+        .max_h((available - header).max(tk.r(12.0)))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
@@ -607,277 +558,264 @@ fn targets_at_end(a: &mut App) -> &mut bool {
     &mut a.provenance.sof.targets_at_end
 }
 
-fn filter_grid(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32) -> El {
-    let c = app.provenance.sof.case.as_ref().expect("case");
+/// The Filters menu: a toolbar trigger with the number of set filters in its label, and one
+/// submenu per filter (its current choice as the row's description), as Activity has it.
+fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    use crate::ui::kit_menu::{Entry, Item};
+    let sof = &app.provenance.sof;
+    let c = sof.case.as_ref().expect("case");
     let fl = &c.filters;
-    let o = |v: &str, l: String| (v.to_owned(), l, false);
-    let direction = vec![
-        o("all", t("sourceFunds:filters.direction.all")),
-        o("incoming", t("sourceFunds:flow.incoming")),
-        o("outgoing", t("sourceFunds:flow.outgoing")),
-        o("transfer", t("sourceFunds:flow.transfer")),
-        o("swap", t("sourceFunds:linkType.swap")),
-    ];
-    let date = vec![
-        o("all", t("sourceFunds:filters.date.all")),
-        o("today", t("sourceFunds:filters.date.today")),
-        o("yesterday", t("sourceFunds:filters.date.yesterday")),
-        o("7days", t("sourceFunds:filters.date.last7days")),
-        o("30days", t("sourceFunds:filters.date.last30days")),
-        o("older", t("sourceFunds:filters.date.older")),
-    ];
-    let status = vec![
-        o("all", t("sourceFunds:filters.status.all")),
-        o("confirmed", t("sourceFunds:filters.status.confirmed")),
-        o("pending", t("sourceFunds:filters.status.pending")),
-        o("review", t("sourceFunds:filters.status.review")),
-    ];
-    let mut network = vec![o("all", t("sourceFunds:filters.network.all"))];
-    network.extend(
-        ["on-chain", "lightning", "liquid", "exchange"]
-            .iter()
-            .map(|n| o(n, (*n).to_owned())),
-    );
-    let mut asset = vec![o("all", t("sourceFunds:filters.asset.all"))];
-    asset.extend(["BTC", "LBTC"].iter().map(|n| o(n, (*n).to_owned())));
-    let mut wallet = vec![o("all", t("sourceFunds:filters.wallet.all"))];
-    let names: Vec<String> = match app.provenance.sof.wallets.data() {
-        Some(d) => model::unique_sorted(
-            model::arr(d, "wallets")
+    let open = matches!(sof.popup, Some(super::Popup::Filters(_)));
+    if open {
+        let sub = match sof.popup {
+            Some(super::Popup::Filters(s)) => s,
+            _ => None,
+        };
+        let o = |v: &str, l: String| (v.to_owned(), l);
+        let direction = vec![
+            o("receipts", t("sourceFunds:filters.direction.receipts")),
+            o("all", t("sourceFunds:filters.direction.all")),
+            o("incoming", t("sourceFunds:filters.direction.external")),
+            o("outgoing", t("sourceFunds:filters.direction.outflows")),
+            o("transfer", t("sourceFunds:filters.direction.transfers")),
+            o("swap", t("sourceFunds:filters.direction.swaps")),
+        ];
+        let date = vec![
+            o("all", t("sourceFunds:filters.date.all")),
+            o("today", t("sourceFunds:filters.date.today")),
+            o("yesterday", t("sourceFunds:filters.date.yesterday")),
+            o("7days", t("sourceFunds:filters.date.last7days")),
+            o("30days", t("sourceFunds:filters.date.last30days")),
+            o("older", t("sourceFunds:filters.date.older")),
+        ];
+        let status = vec![
+            o("all", t("sourceFunds:filters.status.all")),
+            o("completed", t("sourceFunds:filters.status.confirmed")),
+            o("pending", t("sourceFunds:filters.status.pending")),
+            o("review", t("sourceFunds:filters.status.review")),
+        ];
+        let mut network = vec![o("all", t("sourceFunds:filters.network.all"))];
+        network.extend(
+            ["on-chain", "lightning", "liquid", "exchange"]
                 .iter()
-                .map(|w| model::s(w, "label").to_owned()),
-        ),
-        None => model::unique_sorted(c.pages.iter().map(model::tx_wallet)),
-    };
-    wallet.extend(names.into_iter().map(|n| (n.clone(), n, false)));
-    let h = tk.r(2.0);
-    let items = vec![
-        kit::select(
-            app,
+                .map(|n| o(n, (*n).to_owned())),
+        );
+        let mut asset = vec![o("all", t("sourceFunds:filters.asset.all"))];
+        asset.extend(["BTC", "LBTC"].iter().map(|n| o(n, (*n).to_owned())));
+        type Set = fn(&mut App, &str);
+        /// (submenu name, label, options as (value, label), current value, setter).
+        type Group<'a> = (&'static str, String, Vec<(String, String)>, &'a str, Set);
+        let groups: [Group<'_>; 5] = [
+            (
+                "flow",
+                t("sourceFunds:filters.direction.label"),
+                direction,
+                &fl.flow,
+                |a, v| case(a).filters.flow = v.to_owned(),
+            ),
+            (
+                "date",
+                t("sourceFunds:filters.date.label"),
+                date,
+                &fl.date,
+                |a, v| case(a).filters.date = v.to_owned(),
+            ),
+            (
+                "status",
+                t("sourceFunds:filters.status.label"),
+                status,
+                &fl.status,
+                |a, v| case(a).filters.status = v.to_owned(),
+            ),
+            (
+                "network",
+                t("sourceFunds:filters.network.label"),
+                network,
+                &fl.network,
+                |a, v| case(a).filters.network = v.to_owned(),
+            ),
+            (
+                "asset",
+                t("sourceFunds:filters.asset.label"),
+                asset,
+                &fl.asset,
+                |a, v| case(a).filters.asset = v.to_owned(),
+            ),
+        ];
+
+        let mut entries = Vec::new();
+        for (name, label, options, current, set) in groups.iter() {
+            let (name, set) = (*name, *set);
+            let shown = options
+                .iter()
+                .find(|(v, _)| v == current)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_default();
+            let items = options
+                .iter()
+                .map(|(v, l)| {
+                    let v = v.clone();
+                    Entry::Item(
+                        Item::new(l.clone())
+                            .revealed(crate::ui::oneline::Cut::Middle)
+                            .checked(&v == current)
+                            .on_select(move |a: &mut App| {
+                                set(a, &v);
+                                a.provenance.sof.popup = Some(super::Popup::Filters(None));
+                            }),
+                    )
+                })
+                .collect();
+            entries.push(Entry::Item(
+                Item::new(label.clone()).description(shown).submenu(
+                    items,
+                    sub == Some(name),
+                    move |a: &mut App| {
+                        a.provenance.sof.popup = Some(super::Popup::Filters(Some(name)))
+                    },
+                    |a: &mut App| a.provenance.sof.popup = Some(super::Popup::Filters(None)),
+                ),
+            ));
+        }
+        crate::ui::kit_menu::mount(
             tk,
             layer,
-            "f-flow",
-            &t("sourceFunds:filters.direction.ariaLabel"),
-            direction,
-            &fl.flow,
-            "",
-            h,
-            |a, v| case(a).filters.flow = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-date",
-            &t("sourceFunds:filters.date.ariaLabel"),
-            date,
-            &fl.date,
-            "",
-            h,
-            |a, v| case(a).filters.date = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-status",
-            &t("sourceFunds:filters.status.ariaLabel"),
-            status,
-            &fl.status,
-            "",
-            h,
-            |a, v| case(a).filters.status = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-network",
-            &t("sourceFunds:filters.network.ariaLabel"),
-            network,
-            &fl.network,
-            "",
-            h,
-            |a, v| case(a).filters.network = v.to_owned(),
-        ),
-        kit::select(
-            app,
-            tk,
-            layer,
-            "f-asset",
-            &t("sourceFunds:filters.asset.ariaLabel"),
-            asset,
-            &fl.asset,
-            "",
-            h,
-            |a, v| case(a).filters.asset = v.to_owned(),
-        ),
-    ];
-    let wallet_sel = kit::select(
-        app,
-        tk,
-        layer,
-        "f-wallet",
-        &t("sourceFunds:filters.wallet.ariaLabel"),
-        wallet,
-        &fl.wallet,
-        "",
-        h,
-        |a, v| case(a).filters.wallet = v.to_owned(),
-    );
-    let gap = tk.r(0.5);
-    let grid = if ww >= 1280.0 {
-        // `xl:grid-cols-5`, the wallet select spanning two columns.
-        col()
-            .w_full()
-            .gap(gap)
-            .child(kit::grid(tk, 5, gap, items))
-            .child(
-                row()
-                    .w_full()
-                    .gap(gap)
-                    .child(col().grow(2.0).w(0.0).child(wallet_sel))
-                    .child(el().grow(3.0).w(0.0)),
-            )
+            "sof-filters-menu",
+            "sof-filters",
+            rune_kit::Placement::BottomEnd,
+            4.0,
+            tk.r(15.0),
+            entries,
+            std::rc::Rc::new(|a: &mut App| a.provenance.sof.popup = None),
+        );
+    }
+    let set_count = fl.selection_count() - usize::from(fl.wallet != "all");
+    let label = t("sourceFunds:filters.title");
+    let label = if set_count > 0 {
+        format!("{label} ({set_count})")
     } else {
-        let mut all = items;
-        all.push(wallet_sel);
-        kit::grid(tk, if ww >= 640.0 { 2 } else { 1 }, gap, all)
+        label
     };
-    col()
-        .w_full()
-        .pt(tk.r(0.75))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(grid)
+    let b = crate::ui::button::trigger(
+        tk,
+        "sof-filters",
+        Some(&I::SLIDERS_HORIZONTAL),
+        &label,
+        true,
+    );
+    crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
+        let open = matches!(a.provenance.sof.popup, Some(super::Popup::Filters(_)));
+        a.provenance.sof.popup = if open {
+            None
+        } else {
+            Some(super::Popup::Filters(None))
+        };
+    })
 }
 
-/// The flow tones of a picker row: (pill fill, pill border, ink).
-fn flow_tone(tk: &Tk, flow: &str) -> (Color, Color, Color) {
-    match flow {
-        "incoming" => {
-            let e = emerald();
-            (
-                if tk.dark { e.c900.alpha(0.25) } else { e.c50 },
-                e.c600.alpha(0.2),
-                kit::ink(tk, &e),
-            )
+/// Keep the same identity from the picker through the journal check and both report views.
+pub(super) fn transaction_heading(r: &Value, receipts: bool) -> (String, Option<String>) {
+    let txid = model::first(r, &["external_id", "externalId", "id"]);
+    let counter = model::first(r, &["counter", "description", "note"]);
+    let wallet = model::tx_wallet(r);
+    if receipts && model::tx_flow(r) != "swap" {
+        // A journal rebuild may add a sending wallet. The destination remains
+        // the same, and a counterparty label is never proof of a sender.
+        let pair = &r["pair"];
+        if pair["type"] == "transfer" {
+            let from = model::s(pair, "outWallet");
+            let to = model::s(pair, "inWallet");
+            if !to.is_empty() {
+                return (
+                    tr("sourceFunds:journey.receivedAt", &[("wallet", to)]),
+                    (!from.is_empty())
+                        .then(|| tr("sourceFunds:journey.sentFrom", &[("wallet", from)])),
+                );
+            }
+        } else {
+            return (
+                tr("sourceFunds:journey.receivedAt", &[("wallet", &wallet)]),
+                (!counter.is_empty() && counter != txid && counter != wallet)
+                    .then(|| counter.to_owned()),
+            );
         }
-        "outgoing" => {
-            let r = red();
-            (
-                if tk.dark { r.c900.alpha(0.25) } else { r.c50 },
-                r.c600.alpha(0.2),
-                kit::ink(tk, &r),
-            )
-        }
-        _ => {
-            let z = zinc();
-            (
-                if tk.dark { z.c800.alpha(0.7) } else { z.c50 },
-                z.c500.alpha(0.2),
-                if tk.dark { z.c300 } else { z.c700 },
-            )
-        }
+    }
+    if r["pair"]["type"] == "transfer" {
+        (crate::transactions::model::Row::parse(r).title(), None)
+    } else if counter.is_empty() || counter == txid {
+        let flow = t(&format!("sourceFunds:flow.{}", model::tx_flow(r)));
+        (format!("{flow} · {wallet}"), None)
+    } else {
+        (counter.to_owned(), (counter != wallet).then_some(wallet))
     }
 }
 
-/// `TransactionTargetRow`: the select button and the eye that opens the detail panel.
-fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bool) -> El {
-    let flow = model::tx_flow(r);
-    let glyph: &'static Icon = match flow {
-        "incoming" => &I::ARROW_DOWN_RIGHT,
-        "outgoing" => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
+fn target_identity(r: &Value, receipts: bool, hidden: bool) -> (String, String) {
+    if hidden {
+        return ("••••".into(), String::new());
+    }
+    let (desc, context) = transaction_heading(r, receipts);
+    let short = model::short_id(model::first(r, &["external_id", "externalId", "id"]));
+    let meta = context.map_or_else(|| short.clone(), |w| format!("{w} · {short}"));
+    (desc, meta)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn target_row(
+    tk: &Tk,
+    r: &Value,
+    active: bool,
+    receipts: bool,
+    md: bool,
+    compact: bool,
+    hidden: bool,
+    last: bool,
+) -> El {
+    let receipt = receipts && model::tx_flow(r) != "swap";
+    let flow = if receipt {
+        "incoming"
+    } else {
+        model::tx_flow(r)
     };
-    let (fill, border, ink) = flow_tone(tk, flow);
-    let amount_ink = match flow {
-        "incoming" => kit::ink(tk, &emerald()),
-        "outgoing" => kit::ink(tk, &red()),
-        _ => tk.muted_fg,
+    let direction = crate::transactions::model::Flow::parse(flow)
+        .unwrap_or(crate::transactions::model::Flow::Transfer);
+    // A receiving leg can be an internal transfer, so keep its amount neutral.
+    let amount_ink = if receipt {
+        tk.fg
+    } else {
+        crate::transactions::amount_color(tk, direction)
     };
-    let txid = model::first(r, &["external_id", "externalId", "id"]).to_owned();
-    let desc = {
-        let d = model::first(r, &["counter", "description", "note"]);
-        if r["pair"]["type"] == "transfer" {
-            crate::transactions::model::Row::parse(r).title()
-        } else if !d.is_empty() {
-            d.to_owned()
-        } else if !txid.is_empty() {
-            txid.clone()
-        } else {
-            t("sourceFunds:transactionRow.fallbackDescription")
-        }
-    };
-    let desc_name = desc.clone();
     let id = model::tx_ref(r);
-    let flow_label = t(&format!("sourceFunds:flow.{flow}"));
+    let (desc, meta) = target_identity(r, receipts, hidden);
+    let date = model::tx_date(r);
+    let amount = model::tx_signed_amount(r);
+    let quantity = super::statement::number(
+        if receipt {
+            amount.trim_start_matches('+')
+        } else {
+            &amount
+        },
+        hidden,
+    );
+    let row_name = format!("{desc} {meta} {date} {quantity}");
     // The table kit's leading slot: the direction glyph on its tinted 1.5 rem tile.
     use crate::ui::table as tb;
-    let icon_box = row()
-        .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, border)
-        .border_layout()
-        .a11y_hidden()
-        .child(ic(glyph, tk.r(0.875), ink));
-    let meta = row()
-        .gap(tk.r(0.5))
-        .flex_wrap()
-        .child(
-            text(model::s(r, "asset").to_owned())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg),
-        )
-        .child(
-            text(model::short_id(&txid))
-                .font(tk.txs(400.0).mono())
-                .color(tk.muted_fg),
-        );
+    let icon_box = crate::transactions::flow_tile(tk, direction);
     let main = row()
-        .grow(1.0)
-        .w(0.0)
         .min_w(0.0)
         .gap(tk.r(tb::LEAD_GAP))
-        .items_start()
+        .center_y()
         .child(icon_box)
         .child(
             col()
                 .min_w(0.0)
                 .shrink()
-                .gap(tk.r(0.25))
-                .child(if desc == txid {
-                    // A bare txid keeps both ends.
-                    tb::cell_text(desc, tk.tsm(500.0), tk.fg).truncate_middle()
-                } else {
-                    tb::cell_text(desc, tk.tsm(500.0), tk.fg)
-                })
-                .child(meta),
+                .gap(tk.r(if compact { 0.0 } else { 0.125 }))
+                .child(tb::cell_text(desc, tk.tsm(500.0), tk.fg).truncate_middle())
+                .child(tb::cell_text(meta, tk.txs(400.0), tk.muted_fg).truncate_middle()),
         );
-    let amount = tb::num(tk, model::tx_signed_amount(r), amount_ink, hidden);
-    // The direction is the leading tile; the flow column says it in words, without a second badge.
-    let flow_col = col()
-        .w(130.0)
-        .gap(tk.r(0.25))
-        .items_end()
-        .child(text(flow_label).font(tk.tsm(400.0)).color(tk.fg))
-        .child(tb::num_sub(tk, model::tx_date(r), false));
-    let row_name = format!(
-        "{} {} {} {} {} {} {}",
-        desc_name,
-        model::s(r, "asset"),
-        model::short_id(&txid),
-        if hidden {
-            "••••".to_owned()
-        } else {
-            model::tx_signed_amount(r)
-        },
-        model::tx_wallet(r),
-        t(&format!("sourceFunds:flow.{flow}")),
-        model::tx_date(r)
-    );
+    let amount = tb::num(tk, quantity, amount_ink, hidden);
+    let date = text(date).font(tk.tsm(400.0)).color(tk.muted_fg);
     let sel_id = id.clone();
     let mut button = row()
         .key(format!("sof-row-{id}"))
@@ -885,39 +823,29 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
         .w(0.0)
         .min_w(0.0)
         .px(tk.r(0.75))
-        .py(tk.r(0.5))
+        .py(tk.r(if compact { 0.25 } else { 0.5 }))
         .gap(tk.r(0.75))
         .center_y()
         .role("button")
         .label(row_name)
         .checked(active)
         .focusable(true)
-        .on_press(move |a: &mut App| case(a).target = TextEdit::new(&sel_id));
+        .on_press(move |a: &mut App| super::select_row(a, &sel_id));
     button = if md {
         button
-            .child(main)
-            .child(row().w(150.0).justify_end().child(amount))
-            .child(row().w(160.0).min_w(0.0).child(
-                tb::cell_text(model::tx_wallet(r), tk.tsm(400.0), tk.muted_fg).truncate_middle(),
-            ))
-            .child(flow_col)
+            .child(main.grow(1.0).w(0.0))
+            .child(row().w(110.0).child(date))
+            .child(row().w(175.0).justify_end().child(amount))
     } else {
         button.child(
-            col()
-                .w_full()
-                .gap(tk.r(0.5))
-                .child(main)
-                .child(amount)
-                .child(
-                    text(format!(
-                        "{}{}",
-                        t("sourceFunds:transactionRow.walletMobile"),
-                        model::tx_wallet(r)
-                    ))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg)
-                    .truncate_middle(),
-                ),
+            col().w_full().gap(tk.r(0.375)).child(main.w_full()).child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .center_y()
+                    .child(date)
+                    .child(amount),
+            ),
         )
     };
     let open_id = id.clone();
@@ -1228,4 +1156,43 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool) -> El 
         tk.r(1.0),
         cells,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn picker_shows_the_id_once_and_masks_both_title_and_wallet() {
+        let id = "a".repeat(64);
+        let mut row = json!({"external_id": id, "wallet": "Reserve"});
+        for title in ["", &id, "Invoice"] {
+            row["description"] = json!(title);
+            let (desc, meta) = target_identity(&row, false, false);
+            assert!(!desc.contains(&id));
+            assert!(meta.contains(&model::short_id(&id)));
+            for receipts in [true, false] {
+                assert_eq!(
+                    target_identity(&row, receipts, true),
+                    ("••••".into(), String::new())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn receiving_wallet_stays_the_heading_after_journal_processing() {
+        let payment = json!({"account":"Exchange C","counter":"Strike","amountSat":123});
+        let paired = json!({"account":"cold -> Exchange C","internal":true,"amountSat":0,
+            "pair":{"type":"transfer","outWallet":"cold","inWallet":"Exchange C","inAmountSat":123}});
+        let (heading, detail) = transaction_heading(&payment, true);
+        assert!(heading.contains("Exchange C"));
+        assert_eq!(detail.as_deref(), Some("Strike"));
+        let (rebuilt, context) = transaction_heading(&paired, true);
+        assert_eq!(heading, rebuilt);
+        assert!(context.unwrap().contains("cold"));
+        // Unfiltered lists can also contain the sending leg.
+        assert_ne!(transaction_heading(&paired, false).0, heading);
+    }
 }

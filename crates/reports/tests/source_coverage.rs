@@ -27,9 +27,9 @@ const LAGGING: &str = "
     INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','in'),('run','out');";
 
 const ENGLISH: [&str; 3] = [
-    "Provisional: 1 source(s) do not cover the period through",
+    "Provisional figures. Sources with incomplete records through",
     "Behind",
-    "Import a newer export",
+    "Newer file import",
 ];
 
 fn encode(v: &Value) -> String {
@@ -190,9 +190,32 @@ fn a_lagging_source_marks_every_export_provisional_without_changing_a_figure() {
         &report_design::austrian(&lagging),
         "austrian",
         [
-            "Vorläufig: 1 Quelle(n) decken den Zeitraum nicht bis 31.12.2025 ab.",
+            "Vorläufige Zahlen. Quellen mit unvollständigen Daten bis 31.12.2025: 1.",
             "Im Rückstand",
             "Neueren Export importieren",
         ],
     );
+}
+
+#[test]
+fn wealth_coverage_uses_the_cutoff_and_does_not_change_quantities() {
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("data"), None).unwrap();
+    let conn = book.connection();
+    let args =
+        kassiber_pytext::loads(r#"{"as_of":"2025-12-31","include_valuation":false}"#).unwrap();
+    let (covered, lagging) = both(conn, "", |conn| {
+        kassiber_reports::wealth::model(conn, &args, &Fixed).unwrap()
+    });
+    assert_eq!(get(&covered, "report"), get(&lagging, "report"));
+    assert_eq!(
+        get(get(&lagging, "source_coverage"), "period_end"),
+        &kassiber_envelope::s("2025-12-31")
+    );
+    let doc = report_design::wealth(&lagging);
+    check_renderings(&doc, "wealth", ENGLISH);
+    assert!(!format!("{doc:?}").contains("No open journal issues"));
+    let mut private = doc;
+    private.apply_privacy_mode();
+    assert!(!format!("{private:?}").contains("Cold"));
 }

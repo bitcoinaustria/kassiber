@@ -1,30 +1,118 @@
 # Source-of-funds review
 
-The desktop follows one case through four steps: choose funds, trace and resolve,
-review the report, and export. It starts with an existing transaction and the
-full amount; a partial amount, planned-sale purpose or exact reference can be
-set explicitly. Only the current step is shown. The canonical recorded flow
-is the primary trace view, with expandable stations and transaction details;
-open findings and an assistant action lead to missing evidence. Manual source
-and link tools remain available on demand.
+In the desktop, choose a transaction to open its report. The list starts
+with incoming payments, including the receiving side of paired transfers.
+For a deposit, use **All wallets** to select the receiving wallet. Each
+receipt shows its destination first. A transfer's sending wallet appears
+below it once the journals identify the transfer. Under **Filters**,
+**All flows** also shows outgoing payments and rows with no movement. The eye opens
+transaction details. The list uses the space between the filters and
+**Coverage of all incoming payments**. Scroll within it for older entries.
+A new selection starts with the full amount. Choose
+**Change amount** in the report to explain a portion. **Planned sale or
+exact ID** in the transaction list lets you change the purpose or enter a
+specific reference.
 
-The report step shows a concise disclosure summary and the shared interactive
-evidence graph, using only the report's disclosure-filtered flow. Exact references,
+Use **Prepare PDF** to choose what to share. **Review payment path** opens the
+interactive graph for your own inspection. Switching views does not change
+the PDF selection or approve an export.
+The app's Back and Forward arrows follow these views and keep edits in the
+open case. **Change transaction** returns to the list.
+
+Review original attachments separately before including them in a bundle.
+The date of issue comes from the clock at export.
+
+The transaction shortcut and **Resolve open questions** open the same graph.
+When only history is missing, choose **Review gap**. Select a station for
+details. Long routes with up to three sources can open with the intermediate
+stations folded together. **Show all … stations** expands the same graph
+from the sources forward. A long path with room for its parallel branches
+reads from top to bottom. Inbound and outbound entries remain separate.
+**Pan and zoom** opens the free canvas. **Back to overview** folds the intermediate
+stations again.
+Warnings and unresolved history keep the path expanded. Use **Fit graph** for
+the whole route, or **Go to start** and **Go to target** to inspect either end.
+The local graph marks a gap only at a matching transaction. **Add origin**
+opens the missing payment with its amount and asset already set. Choose a
+source, optionally adding a name, record or note. When the history is
+unavailable, **Document gap** opens the same form with **Origin unknown**
+selected. You can add a note or go back. Only confirming the form links
+the entry in the book. A documented gap remains visible in the PDF.
+The separate **Unknown** source type in the manual editor records a source
+without specifying its economic origin. It does not document a history gap.
+Before saving, the app calls out the gap and shows the amount at the source,
+before deductions, if there is one unambiguous amount and amounts are visible.
+Names and notes can appear in the technical appendix.
+The choice of files and identifiers to share stays separate.
+The legend below the expanded graph shows the line styles used on that path.
+**Notes** explains limitations. Expand multi-party transactions to compare
+your inputs, outputs and the recorded classification.
+Findings for this payment remain visible. **More tools** includes the optional
+assistant, book-wide decisions, manual source and link editing and bank statements.
+Book-wide decisions can affect other transactions.
+
+When a stale custody link and an allocation shortfall refer to the same
+incoming payment, the graph lists the payment once. **Details** keeps both
+findings and their actions available. Opening a report checks the active
+book's journals. The selected payment remains in view during this check.
+If the journals need processing, the desktop normally rebuilds
+them locally before showing the payment path. This step never starts a
+wallet or rate sync, pairs transfers or approves a disclosure. If automatic
+processing is unavailable or fails, **Recalculate journals** remains available
+for stale links. Only the resulting review determines whether export is
+available. See [desktop updates](desktop.md#loading-and-freshness).
+
+Amounts and **PDF contents** appear side by side in wide windows and stack
+in narrow ones. Expand **Other recorded outflows** to inspect the transactions
+behind that deduction locally. The technical appendix
+also shows an interactive graph of the report's disclosure-filtered flow. Exact references,
 recipient and detail controls, and saved flow graphics are expandable. The
-PDF arranges the saved graph for print. Continuing to export requires
-a current exportable review, an available printable preview and explicit preview
-confirmation. Approval is bound to the review fingerprint: changed evidence,
-amount or disclosure options require another review. A restored draft step is
-not approval. Truncated reviews, stale/error responses and preview rendering
-errors cannot authorize export. Saved PDF and ZIP receipts describe the frozen
-case, not future edits. No step sends information to a bank or external service.
+PDF arranges the saved graph for print. For an existing transaction in
+the default summary without IDs, files or a statement, **Save in book**
+confirms the displayed selection and saves the case in one action. Other
+selections keep a separate confirmation and save screen. In the compact
+editions the confirmation lists the released purchase and sale details,
+document summaries, original files and transaction IDs from the recipient
+preview. When an ID is included, the desktop explains that recipients can
+look up amounts and earlier payments on public blockchains even if the PDF
+omits them. References before and after a multi-party transaction also
+carry a warning that the IDs can link payments. Both paths require a
+current exportable review and the matching disclosure diagram. Approval
+is bound to the review fingerprint. Changes to evidence, amount or disclosure
+options require another review. Restoring a draft never grants approval.
+Truncated reviews, stale responses and preview errors block export.
+The selection flags a PDF language that differs from the interface.
+**PDF preview** displays the report for the current review.
+A disclosure change requires a fresh preview request. Original files stay
+outside the viewer. Additional disclosures still go through **Review
+disclosures**, and a bundle with originals requires confirmation there.
+**Save in book** writes the reviewed PDF into the book, both from the
+form and from **PDF preview**. **Save a copy…** opens the file dialog
+for each additional copy. ZIP exports still prompt for a copy.
+The viewer flags disclosed wallet names and transaction IDs.
+Open **Saved** in the toolbar to open or reveal the book file.
+After making a copy, the same menu shows the selected file and lets
+you switch between it and the book file. **Edit selection**
+returns to the disclosure options for another review. **Done** returns
+to the previous form. After a successful PDF export the file confirmation
+appears above the disclosures. **Go to reports** shows the confirmation
+near the top of Reports, with the same file selected. Changing
+the tax year keeps it visible. Leaving Reports or starting another export
+clears that confirmation. Disclosure settings remain separate.
+Canceling the copy dialog keeps
+the book's file and the current selection. While the completed selection
+is current, the confirmation on the form lets you select, open or reveal
+the book file or its copies. **Save another version in book** starts another export.
+The technical edition also shows the case ID and snapshot hash. The desktop sends
+nothing to a bank or external service.
 
 The Rust review service in `crates/reports/src/source_funds_review.rs`
 combines the source-of-funds report with
 target-reachable links, sources and attachments under one database read
 snapshot. It does not interpret custody or tax independently. The result names
 the canonical book and target, the normalized report recipe, current findings,
-and a review fingerprint. Bounded record lists explicitly report truncation.
+and a review fingerprint. Guided reviews also return `pdf_language` from
+the book's tax profile. Bounded record lists explicitly report truncation.
 The fingerprint covers provenance and evidence edits even when those edits do
 not invalidate journals. Coverage shares immutable inputs only for one request;
 there is no persistent report cache that can outlive a book change.
@@ -69,10 +157,19 @@ recorded are not re-exported; re-run the report and save the case again.
 ### PDF layouts
 
 Every source-of-funds PDF identifies the holder’s declaration in the title.
-The compact closing note and the detailed limitations explain that Kassiber
+The compact scope note and the detailed limitations explain that Kassiber
 has not verified the information or certified the source of funds or ownership.
+The summary places the note below the headline figures and any warnings
+on the first page, with or without the payment path. It explains which intermediate
+steps are omitted or grouped and how wallet names and transaction IDs are
+handled.
+Preparation and confirmation say when the PDF shows multi-party transactions,
+even with all transaction IDs and individual path amounts omitted. The
+confirmation also shows whether the recipient sees amounts per path.
 The logo and project link credit the software. The PDF author field stays
-empty. These rules also apply when exporting a previously saved case.
+empty. Source-of-funds PDF keywords identify the software and report type
+only. The country profile still determines the language of the document.
+These rules also apply when exporting a previously saved case.
 
 A recipient cannot establish authenticity from the layout, a link, a version
 string or a matching SHA-256 inside the same ZIP. Anyone can modify the
@@ -80,22 +177,31 @@ software or replace both files and hashes. Check the underlying records
 independently when assurance is needed. Export eligibility is an internal
 check on the supplied data.
 
-The desktop starts new and reopened reviews in **Overview** (Minimal). The PDF groups
+The desktop starts new and reopened reviews in **Summary** (Minimal). The PDF groups
 sources by kind and asset, shows the destination category, date and selected
-amount, and reconciles differences where the records allow. A valuation for
-the whole transaction is omitted for a partial amount. The PDF identifies
-holder attributions, gaps and warnings in words. It omits coverage percentages,
+amount, and reconciles differences where the records allow. The desktop and
+PDF show the recorded reference value for a full transaction when available.
+Both omit that value for a partial amount or if any purchase price is
+shared without its quantity in either compact edition. The PDF identifies
+holder attributions, gaps and warnings in words. When documented missing
+history is the only finding, the gap notice covers it once. Other warnings
+remain visible. For a single shared price without a quantity, the confirmation
+and PDF state that the purchased quantity and overall cost are omitted.
+When the quantity is included, the price applies only to that quantity.
+Both explanations are independent of private entries.
+The summary omits coverage percentages,
 bank-match counts and internal purchase numbering. Only purchases referenced
 in the shared statement are numbered, and only if needed to tell them apart.
 Intermediate transfers, names, free text, bank entries, attachments and
 transaction IDs stay out by default.
 
-Expand **Evidence and bank matches** for the private breakdown. A transfer
+Expand **Attribution and bank matches** for the private breakdown. A transfer
 can be documented even when the holder supplied the link to the original
 purchase. A linked bank entry supports payment for that purchase. It cannot
 establish how the buyer earned the money.
 
-Select **Include the target transaction ID** only if the recipient needs it.
+Select **Destination transaction ID and available explorer link** only if
+the recipient needs the ID.
 This can add one 64-digit hexadecimal reference for an existing transaction.
 A matching saved public explorer link can accompany it. Private explorer
 addresses and planned sales never produce an explorer link in this summary.
@@ -115,20 +221,27 @@ machine output contain sensitive records. Share only the reviewed PDF.
 
 ### Payment path
 
-Choose **Payment path** to add a short account of how funds moved to the
+Check **Show payment path** to add a short account of how funds moved to the
 overview. The second part groups transfers between the holder's wallets and
 recognized shared transactions, including remixes. It leaves out individual
 rounds, participants, times, outpoints and wallet names. A single diagram
 shows the source and destination totals. Orange marks funds that went
-through shared transactions. Parallel bands have equal widths by default
-regardless of the amounts. If the saved records cannot support a continuous
+through shared transactions. Grey marks other transfers that contribute
+to the destination. The diagram uses thin lines by default. Sharing the
+split replaces them with bands proportional to the amounts. If the saved
+records cannot support a continuous
 BTC path, the PDF describes the available steps in words. The diagram
-describes allocations and cannot trace individual satoshis. The overview
-links to this section and the running title returns to the first page.
+describes allocations and cannot trace individual satoshis. A short diagram
+and its explanation share the overview page when they fit. With a separate
+statement or an ID list, the overview links to the payment path on a new
+page and the running title returns to the first page.
 
 Select **Show branch amounts and the final network fee** only to disclose
 the split immediately before the final spend. Band widths then reflect
-the two amounts before that fee. This requires a whole BTC transaction,
+the two amounts before that fee. The caption also gives the difference
+between the gross source total and those inputs when the recorded amounts
+establish a positive difference in integer millisatoshis.
+This requires a whole BTC transaction,
 separately attributable inputs and an exact reconciliation to the target.
 Kassiber does not estimate a split after an earlier merge. The choice is
 independent of transaction IDs and starts off for every new target.
@@ -140,7 +253,8 @@ can identify a useful reference without naming a protocol. For example, choose
 the preparation transaction or a later spend. Together they can link the two
 sides of a CoinJoin. Each ID also exposes public neighbours. Leave the boxes
 clear unless that disclosure is intended. The destination has a separate switch.
-Changing editions clears releases and requires another review. If an entry is
+Changing the payment path setting or switching to or from the technical
+appendix clears releases and requires another review. If an entry is
 still being checked, it returns to the editor as a private draft. Apply it
 again in a compact edition. Original files can independently reveal any of
 these details.
@@ -148,7 +262,7 @@ these details.
 On the CLI use both `--omit-section identifying_details` and
 `--omit-section intermediate_details`. In a recipe put both strings in
 `report_options.omit_sections` and start with `reveal_mode: "labels_only"`.
-Keep `report_options.diagram_detail` at `"summary"` for equal widths.
+Keep `report_options.diagram_detail` at `"summary"` for lines without amounts.
 When `report.path_amounts_available` is true, `--diagram-detail detailed`
 includes the split. Review `disclosure_preview.payment_path.amounts`
 before saving. Older cases without a frozen route retain the text version.
@@ -169,16 +283,19 @@ half cent up. Funding portions must sum to that price. The journal keeps
 the exact recorded value. Reusing an earlier case keeps only purchases
 compatible with the current route and price. Review disclosure again.
 
-In the report step, review the files already attached to the target, upstream
-transactions, links and sources. Add an email, scan or other file to the target
-with the local picker. An assignment says which claim it supports. It creates
-no transaction, ownership proof, bank match, cost basis or tax event.
+In the report, expand **Add details and records** to review files
+already attached to the target, upstream transactions, links and sources.
+Add a saved email (`.eml`), scan or other file to the target with the local
+picker. Kassiber never connects to a mailbox. An assignment says which claim
+the record supports. It creates no transaction, ownership proof, bank match,
+cost basis or tax event.
 A link stays a private reference. For a bank statement use the separate
 [bank-line workflow](bank-statements.md) to review particular payments.
 
 Choose **Read and compare locally** for one managed file. Poppler
-(`pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
-data handles PNG, JPEG and scanned pages. Both are optional system tools.
+(`pdfinfo`, `pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
+data handles PNG, JPEG and scanned pages. Both are optional system tools and require
+[isolated readers](privacy-and-security.md#isolated-document-readers).
 The MIME reader handles EML, including text from HTML without rendering the
 message. The reader also accepts UTF-8 text, CSV and TSV. A TSV amount and
 its EUR or BTC label may occupy adjacent cells in either order on the same
@@ -186,7 +303,12 @@ row. An ambiguous currency sequence prevents a purchase suggestion even
 when another row matches. **Hide amounts** masks EUR and BTC amounts in
 the local inspection results. The reader examines up to
 three PDF pages and three mail attachments with a 16 MiB file limit, a
-15-second subprocess budget and a bounded text sample. Results may miss
+15-second subprocess budget and a 262,144-character limit. Exceeding
+that limit or failing to obtain text for any inspected PDF page (including
+a blank page) stops comparison for the whole document or email. If a recognized
+PDF, PNG or JPEG among the inspected email attachments yields no readable
+text, inspection stops and asks for manual review. No purchase suggestion
+is made from the email body alone in that case. Results may miss
 handwriting, mixed scans, embedded files or unfamiliar number formats.
 Check the document manually if needed. The comparison shows date, amount,
 provider and reference matches or conflicts where available. **Select this
@@ -195,12 +317,26 @@ conflicts or multiple candidate values. The selection starts internal and
 requires review. It does not import bookkeeping rows.
 
 For a purchase, enter the full EUR price alone or include its funding sources.
+The local purchase list pairs the price with the recorded quantity. Sharing
+the price alone omits the quantity from the statement and removes the
+reference value from the compact PDF. A recipient may still estimate the
+quantity using a public exchange rate. To include it, also select the BTC
+quantity for that purchase (`share_quantity: true` with `share: true`).
+Kassiber takes `btc_msat` from the full BTC purchase in `requirements.purchases`,
+even when only part of the purchase funds the deposit. The option is available
+only for a known positive BTC quantity. Reuse clears both permissions.
 With only a price, the funding origin stays open. If entered, the portions
 must sum exactly to the price. Identify the source of savings
 when known. A holder statement, an unavailable document and an unknown origin
 are separate choices. The report can disclose a missing record without
 resolving a gap in custody. A completed sale takes its own date and net EUR
 proceeds. A reference value at deposit never populates this field.
+
+Both compact editions show the selected amounts and reconciled deductions
+in the report. When additional disclosures are selected, the save screen
+repeats the target amount and lists the information being shared. The
+summary uses the recipient projection. Private drafts, file labels and
+the bank comparison stay out of that summary.
 
 Each file starts internal. A summary adds the record type and claim to the
 statement. It copies no text or metadata from the file. **Original** includes
@@ -256,22 +392,19 @@ review the revised recipe and use its new fingerprint. For selected originals us
 `reports export-source-funds-bundle` with a ZIP destination instead.
 Keep the recipe, review and machine output private.
 
-For more detail, select **Technical appendix** and choose **Adjust report →
-PDF layout**. The layouts select table detail and appendices. Check
-recipient, masking, reveal mode, overrides and precision separately. Even
-Executive can include transaction IDs and bank evidence.
+For more detail, expand **Technical appendix** and choose **Configure
+appendix**. This replaces the summary. Under **Adjust report**, check the
+tables to include and turn on **Detailed diagram** if needed. Review
+recipient, masking, reveal mode, overrides and precision separately.
+Transaction IDs and bank evidence can appear even with all optional
+tables off. **Back to summary** returns to the compact report.
 
-| Layout | Detail setting | Optional appendices |
-| --- | --- | --- |
-| Executive | Summary | None |
-| Compliance | Summary | Transactions by level and reviewed links |
-| Forensic | Detailed | All, including the graph node register |
-
-Manual combinations show as **Custom**. On the CLI, use `--evidence-grades`
-and `--omit-section flow_levels --omit-section graph_nodes` for the Compliance
-layout. Also omit `transaction_details` and `flow_links` for Executive.
-For Forensic use `--diagram-detail detailed` with no omissions. When level and
-transaction details are both selected, they share one table. The local SVG
+On the CLI, use `--evidence-grades` and `--omit-section flow_levels
+--omit-section graph_nodes` for the initial technical selection.
+Also omit `transaction_details` and `flow_links` to leave out all
+optional tables. Use `--diagram-detail detailed` for the detailed diagram.
+When level and transaction details are both selected, they share one table.
+The local SVG
 is a review aid and can contain more information than the recipient PDF.
 
 The opening statement distinguishes acquisition records from evidence of

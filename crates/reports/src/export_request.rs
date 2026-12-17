@@ -294,13 +294,6 @@ fn execute_admitted(
     };
     let draft = draft_mode(raw);
     let desktop = command.starts_with("ui.");
-    let xlsx = command == "ui.reports.export_xlsx"
-        || command == "ui.reports.export_austrian_e1kv_xlsx"
-        || command == "ui.reports.export_exit_tax_xlsx"
-        || command == "ui.reports.export_wealth_xlsx"
-        || command == "ui.transactions.export_xlsx"
-        || (command == "transactions.export" && text(raw, "export_format") == "xlsx")
-        || command == "ui.reports.export_year_handoff";
     if !desktop && command != "transactions.export" {
         // The CLI admits final accounting exports against source freshness
         // before it reads anything else. Draft exports and wealth statements
@@ -337,6 +330,87 @@ fn execute_admitted(
         );
         return export::export(conn, command, raw, &target, sources);
     }
+    let Resolved {
+        native,
+        args,
+        stem,
+        suffix,
+        scope,
+        xlsx,
+        draft_filename,
+    } = resolve(conn, command, raw, sources)?;
+    let privacy = privacy_mode(raw);
+    let stem = if privacy && !stem.ends_with("-minimal") {
+        format!("{stem}-minimal")
+    } else {
+        stem
+    };
+    let stem = if draft_filename && !stem.ends_with("-draft") {
+        format!("{stem}-draft")
+    } else {
+        stem
+    };
+    let target = if desktop {
+        managed(exports_root, &stem, suffix, &now(conn, sources)?.0)?
+    } else {
+        PathBuf::from(text(
+            raw,
+            if native == "reports.export-austrian-e1kv-csv" {
+                "dir"
+            } else {
+                "file"
+            },
+        ))
+    };
+    let mut result = export::export(conn, native, &args, &target, sources)?;
+    if desktop {
+        let format = if xlsx {
+            "xlsx"
+        } else if native.ends_with("-pdf") {
+            "pdf"
+        } else {
+            "csv"
+        };
+        replace(&mut result, "format", s(format));
+        replace(&mut result, "scope", s(scope));
+        if scope == "capital_gains" {
+            replace(&mut result, "tax_year", value(raw, "year").clone());
+        }
+        replace(
+            &mut result,
+            "filename",
+            s(target.file_name().unwrap().to_string_lossy().into_owned()),
+        );
+    }
+    Ok(result)
+}
+
+struct Resolved {
+    native: &'static str,
+    args: Value,
+    stem: String,
+    suffix: &'static str,
+    scope: &'static str,
+    xlsx: bool,
+    draft_filename: bool,
+}
+
+// Shared admission and option resolution ends before a path is allocated.
+fn resolve(
+    conn: &Connection,
+    command: &str,
+    raw: &Value,
+    sources: &dyn Sources,
+) -> Result<Resolved> {
+    let draft = draft_mode(raw);
+    let desktop = command.starts_with("ui.");
+    let xlsx = command == "ui.reports.export_xlsx"
+        || command == "ui.reports.export_austrian_e1kv_xlsx"
+        || command == "ui.reports.export_exit_tax_xlsx"
+        || command == "ui.reports.export_wealth_xlsx"
+        || command == "ui.transactions.export_xlsx"
+        || (command == "transactions.export" && text(raw, "export_format") == "xlsx")
+        || command == "ui.reports.export_year_handoff";
     if command == "transactions.export" {
         let days = !matches!(value(raw, "from_day"), Value::Null)
             || !matches!(value(raw, "to_day"), Value::Null);
@@ -370,6 +444,7 @@ fn execute_admitted(
     {
         freshness(conn, &profile)?;
     }
+    let mut draft_filename = draft;
     let (native, stem, suffix, scope) = match command {
         "reports.export-csv"
         | "ui.reports.export_csv"
@@ -483,6 +558,9 @@ fn execute_admitted(
                 value(value(&model, "report"), "departureDate").clone()
             } else {
                 let report = execute_with_sources(conn, "reports.exit-tax", &args, sources)?;
+                // Only mark the filename. Passing draft=true to the writer
+                // would relax its independent checks on the final export.
+                draft_filename = !xlsx && report_design::exit_pdf_draft(&report);
                 value(&report, "departureDate").clone()
             };
             replace(&mut args, "departure_date", departure.clone());
@@ -682,50 +760,132 @@ fn execute_admitted(
             ))
         }
     };
-    let privacy = privacy_mode(raw);
-    let stem = if privacy && !stem.ends_with("-minimal") {
-        format!("{stem}-minimal")
-    } else {
-        stem
+    Ok(Resolved {
+        draft_filename: draft_filename || draft_mode(&args),
+        native,
+        args,
+        stem,
+        suffix,
+        scope,
+        xlsx,
+    })
+}
+
+/// Desktop print preview only accepts the options its PDF forms expose.
+/// There is no filesystem target, completion marker, or general command dispatch.
+pub(super) fn preview_layout(
+    conn: &Connection,
+    request: &Value,
+    sources: &dyn Sources,
+) -> Result<Value> {
+    let invalid = || validation("Invalid PDF preview options or page");
+    let Value::Int(number) = value(request, "page") else {
+        return Err(invalid());
     };
-    let stem = if (draft || draft_mode(&args)) && !stem.ends_with("-draft") {
-        format!("{stem}-draft")
-    } else {
-        stem
+    let page = usize::try_from(number)
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(invalid)?;
+    let options = value(request, "options");
+    let Value::Dict(fields) = options else {
+        return Err(invalid());
     };
-    let target = if desktop {
-        managed(exports_root, &stem, suffix, &now(conn, sources)?.0)?
-    } else {
-        PathBuf::from(text(
-            raw,
-            if native == "reports.export-austrian-e1kv-csv" {
-                "dir"
-            } else {
-                "file"
-            },
-        ))
-    };
-    let mut result = export::export(conn, native, &args, &target, sources)?;
-    if desktop {
-        let format = if xlsx {
-            "xlsx"
-        } else if native.ends_with("-pdf") {
-            "pdf"
-        } else {
-            "csv"
-        };
-        replace(&mut result, "format", s(format));
-        replace(&mut result, "scope", s(scope));
-        if scope == "capital_gains" {
-            replace(&mut result, "tax_year", value(raw, "year").clone());
-        }
-        replace(
-            &mut result,
-            "filename",
-            s(target.file_name().unwrap().to_string_lossy().into_owned()),
-        );
+    if !matches!(request, Value::Dict(v) if v.len() == 3) {
+        return Err(invalid());
     }
-    Ok(result)
+    if text(request, "report") == "source_funds" {
+        if fields.len() != 2 {
+            return Err(invalid());
+        }
+        let expected = value(options, "fingerprint");
+        source_funds_review::require_fingerprint(expected)?;
+        let review = source_funds_review::execute(
+            conn,
+            "ui.source_funds.review_context",
+            value(options, "review"),
+        )?;
+        if expected != value(&review, "review_fingerprint")
+            || truthy(value(&review, "scope_truncated"))
+        {
+            return Err(AppError::new(
+                "source_funds_review_stale",
+                "Review the current selection again",
+            ));
+        }
+        let mut report = value(&review, "report").clone();
+        if !truthy(value(value(&report, "explain_gates"), "exportable")) {
+            return Err(AppError::new(
+                "export_blocked",
+                "Resolve open questions before previewing",
+            ));
+        }
+        source_funds_svg::attach(&mut report)?;
+        let hash = source_funds_pdf::snapshot_hash(&report)?;
+        let model = dict([
+            ("report", report),
+            ("snapshot_hash", s(hash)),
+            ("generated_at", s(sources.now(conn)?)),
+        ]);
+        return report_design::preview(&report_design::source_funds(&model), page, &model);
+    }
+    let (kind, allowed): (&str, &[&str]) = match text(request, "report").as_str() {
+        "full" => ("ui.reports.export_pdf", &[]),
+        "austrian_e1kv" => ("ui.reports.export_austrian_e1kv_pdf", &["year"]),
+        "summary" => (
+            "ui.reports.export_summary_pdf",
+            &["year", "wallets", "include_snapshot"],
+        ),
+        "wealth" => (
+            "ui.reports.export_wealth_pdf",
+            &[
+                "as_of",
+                "include_regime",
+                "include_valuation",
+                "include_wallets",
+                "wallets",
+            ],
+        ),
+        "exit_tax" => (
+            "ui.reports.export_exit_tax_pdf",
+            &["departure_date", "destination"],
+        ),
+        _ => return Err(invalid()),
+    };
+    for (key, v) in fields {
+        let kassiber_pyjson::Key::Str(key) = key else {
+            return Err(invalid());
+        };
+        let key = key.as_str().ok_or_else(invalid)?;
+        if !(allowed.contains(&key) || matches!(key, "draft" | "privacy_mode"))
+            || !match key {
+                "year" => matches!(v, Value::Int(_)),
+                "as_of" | "departure_date" | "destination" => matches!(v, Value::Str(_)),
+                "wallets" => {
+                    matches!(v, Value::List(items) if items.iter().all(|i| matches!(i, Value::Str(_))))
+                }
+                _ => matches!(v, Value::Bool(_)),
+            }
+        {
+            return Err(invalid());
+        }
+    }
+    let Resolved { native, args, .. } = resolve(conn, kind, options, sources)?;
+    let (workspace, profile) = kassiber_setup::references::scope(conn, &args)?;
+    let (model, document) = match native {
+        "reports.export-exit-tax-pdf" => exit_pdf::pdf_document(conn, &args, sources)?,
+        "reports.export-wealth-pdf" => wealth::pdf_document(conn, &args, sources)?,
+        "reports.export-summary-pdf" => report_design::summary_document(conn, &args, sources)?,
+        "reports.export-pdf" | "reports.export-austrian-e1kv-pdf" => {
+            artifact_csv::admit_context(conn, &profile, &args)?;
+            if native == "reports.export-pdf" {
+                full_pdf::pdf_document(conn, &workspace, &profile, &args, sources)?
+            } else {
+                austrian_pdf::pdf_document(conn, &workspace, &profile, &args, sources)?
+            }
+        }
+        _ => return Err(invalid()),
+    };
+    report_design::preview(&document, page, &model)
 }
 
 #[cfg(test)]

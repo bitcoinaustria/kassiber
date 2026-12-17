@@ -7,10 +7,10 @@ pub mod engine;
 /// Shared by the PDF template and the workbook styles.
 pub mod palette {
     pub const ORANGE: &str = "#F7931A";
-    pub(crate) const PRINT_INK: &str = "#18181B";
-    pub(crate) const PRINT_MUTED: &str = "#58585F";
-    pub(crate) const PRINT_HEADER: &str = "#F4F4F5";
-    pub(crate) const PRINT_TOTAL: &str = "#FFF6E9";
+    pub const PRINT_INK: &str = "#18181B";
+    pub const PRINT_MUTED: &str = "#58585F";
+    pub const PRINT_HEADER: &str = "#F4F4F5";
+    pub const PRINT_TOTAL: &str = "#FFF6E9";
     pub const NAVY: &str = "#132C48";
     pub const BLUE: &str = "#2354B8";
     pub const TEAL: &str = "#007569";

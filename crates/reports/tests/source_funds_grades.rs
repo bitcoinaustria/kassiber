@@ -146,7 +146,9 @@ fn an_unbooked_remainder_still_blocks_as_ambiguous() {
 
 #[test]
 fn a_quarantined_row_or_stale_journal_does_not_continue() {
-    let (_root, book) = open("INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('r','ws','p','custody_basis_barrier','fixed');");
+    let (_root, book) = open(
+        "INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('r','ws','p','custody_basis_barrier','fixed');",
+    );
     assert!(codes(&report(book.connection(), false), "blocker")
         .contains(&"ambiguous_allocation".into()));
     let (_root, book) = open("UPDATE profiles SET journal_input_version=8 WHERE id='p';");
@@ -356,6 +358,7 @@ fn summary_review_binds_the_target_only_exception_and_ignores_broader_overrides(
         .unwrap();
     let limited = preview("full", "show");
     let target = preview("minimal", "show");
+    assert!(target["pdf_language"].is_string());
     assert_eq!(
         target["report"]["disclosure_preview"]["txids"],
         preview(" Minimal ", "show")["report"]["disclosure_preview"]["txids"]
@@ -577,7 +580,9 @@ fn adjacent_tsv_cells_support_purchase_review_and_preserve_conflicts() {
     use kassiber_reports::source_funds_inspect;
     use sha2::{Digest, Sha256};
 
-    let (dir, book) = open("UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';");
+    let (dir, book) = open(
+        "UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';",
+    );
     let conn = book.connection();
     for (id, price, extra) in [
         ("matching", "1000.00", ""),
@@ -619,7 +624,9 @@ fn managed_mail_funding_split_review_and_selective_export() {
     use kassiber_setup::SystemSources;
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    let (dir,book)=open("UPDATE profiles SET tax_country='at';UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';");
+    let (dir, book) = open(
+        "UPDATE profiles SET tax_country='at';UPDATE source_funds_sources SET source_type='fiat_purchase',fiat_currency='EUR',fiat_value=1000 WHERE id='sa';",
+    );
     let conn = book.connection();
     let mail=b"From: Private <private@example.test>\r\nDate: Wed, 31 Dec 2025 09:00:00 +0100\r\nSubject: Purchase\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>1000,00=20EUR for 0.015 BTC</p><img src=3D'https://example.invalid/do-not-load'>";
     std::fs::write(dir.path().join("proof.eml"), mail).unwrap();
@@ -691,6 +698,31 @@ fn managed_mail_funding_split_review_and_selective_export() {
     let purchase = &checked["report"]["disclosure_preview"]["statement"]["purchases"][0];
     assert_eq!(purchase["eur"], "1000.00");
     assert_eq!(purchase["origins"], json!([]));
+    assert!(purchase.get("btc_msat").is_none());
+    assert_eq!(
+        checked["requirements"]["purchases"][0]["btc_msat"],
+        1500000000
+    );
+    let mut with_quantity = price_only.clone();
+    with_quantity["statement"]["purchases"][0]["share_quantity"] = json!(true);
+    let with_amount = review(&with_quantity).unwrap();
+    assert_eq!(
+        with_amount["report"]["disclosure_preview"]["statement"]["purchases"][0]["btc_msat"],
+        1500000000
+    );
+    assert_ne!(
+        checked["review_fingerprint"],
+        with_amount["review_fingerprint"]
+    );
+    for (field, invalid) in [
+        ("share", json!(false)),
+        ("share_quantity", json!("true")),
+        ("btc_msat", json!(1)),
+    ] {
+        let mut bad = with_quantity.clone();
+        bad["statement"]["purchases"][0][field] = invalid;
+        assert!(review(&bad).is_err());
+    }
     assert!(checked["requirements"]["gaps"]
         .as_array()
         .unwrap()
@@ -704,6 +736,12 @@ fn managed_mail_funding_split_review_and_selective_export() {
     assert!(review(&bad).is_err());
     assert!(save(&args).is_err());
     args["expected_review_fingerprint"] = preview["review_fingerprint"].clone();
+    args["statement"]["purchases"][0]["share_quantity"] = json!(true);
+    assert!(save(&args).is_err());
+    args.as_object_mut()
+        .unwrap()
+        .remove("expected_review_fingerprint");
+    args["expected_review_fingerprint"] = review(&args).unwrap()["review_fingerprint"].clone();
     let saved = save(&args).unwrap();
     let case = saved["case"]["id"].as_str().unwrap();
     let options = dict([("case", s(case))]);
@@ -711,6 +749,7 @@ fn managed_mail_funding_split_review_and_selective_export() {
     let doc = report_design::source_funds(&model);
     assert_eq!(doc.title, "Selbstauskunft zur Mittelherkunft");
     let shown = format!("{doc:?}");
+    assert!(shown.contains("0,01500000 BTC") && !shown.contains("Gesamtpreis"));
     assert!(shown.contains("Kassiber hat die Angaben nicht geprüft"));
     assert!(
         shown.contains("Ersparnisse") && shown.contains("Schenkung") && shown.contains("E-Mail")
@@ -759,6 +798,7 @@ fn managed_mail_funding_split_review_and_selective_export() {
     let reusable = &follow["requirements"]["local_reuse"];
     assert_eq!(reusable["documents"][0]["release"], "internal");
     assert_eq!(reusable["purchases"][0]["share"], false);
+    assert!(reusable["purchases"][0].get("share_quantity").is_none());
     assert_eq!(
         follow["requirements"]["changes"].as_array().unwrap().len(),
         3
@@ -997,4 +1037,33 @@ fn reviewed_recipe_refuses_conflicting_flags_and_renders_inside_the_save() {
         assert!(matches!(save(&args).unwrap(), Value::Str(_)));
     }
     assert_eq!(count(), initial + 2);
+}
+
+#[test]
+fn preview_layout_requires_the_current_review_fingerprint() {
+    use serde_json::json;
+    let (_root, book) = open("");
+    let conn = book.connection();
+    let call = |kind: &str, args: &serde_json::Value| {
+        kassiber_reports::execute(
+            conn,
+            kind,
+            &kassiber_pytext::loads(&args.to_string()).unwrap(),
+        )
+        .map(|r| kassiber_custody::codec::to_json(&r))
+    };
+    let review = json!({"target_transaction":"t","evidence_grades":true,"report_options":{"omit_sections":["identifying_details"]}});
+    let checked = call("ui.source_funds.review_context", &review).unwrap();
+    let mut request = json!({"report":"source_funds","options":{"review":review,"fingerprint":checked["review_fingerprint"]},"page":1});
+    let kind = "ui.reports.preview_layout";
+    let result = call(kind, &request).unwrap();
+    assert!(result["sheets"][0]["svg"]
+        .as_str()
+        .unwrap()
+        .starts_with("<svg"));
+    request["options"]["fingerprint"] = json!("0".repeat(64));
+    assert_eq!(
+        call(kind, &request).unwrap_err().code,
+        "source_funds_review_stale"
+    );
 }

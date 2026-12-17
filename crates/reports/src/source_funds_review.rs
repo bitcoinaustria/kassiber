@@ -204,7 +204,14 @@ pub fn context(
     }
     let mut params = vec![profile_id.clone()];
     params.extend(transaction_ids.iter().cloned());
-    let mut link_rows = rows(conn,&format!("SELECT * FROM source_funds_links WHERE profile_id=? AND to_transaction_id IN ({}) ORDER BY id LIMIT 201",marks(transaction_ids.len())),kassiber_store::rusqlite::params_from_iter(&params))?;
+    let mut link_rows = rows(
+        conn,
+        &format!(
+            "SELECT * FROM source_funds_links WHERE profile_id=? AND to_transaction_id IN ({}) ORDER BY id LIMIT 201",
+            marks(transaction_ids.len())
+        ),
+        kassiber_store::rusqlite::params_from_iter(&params),
+    )?;
     let mut truncated = link_rows.len() > 200;
     link_rows.truncate(200);
     let links = link_rows
@@ -239,7 +246,13 @@ pub fn context(
         predicate.push_str(&format!(" OR id IN ({})", marks(attachment_ids.len())));
         params.extend(attachment_ids);
     }
-    let mut evidence = rows(conn,&format!("SELECT id,transaction_id,attachment_type,label,original_filename,media_type,size_bytes,sha256,created_at FROM attachments WHERE profile_id=? AND ({predicate}) ORDER BY id LIMIT 201"),kassiber_store::rusqlite::params_from_iter(&params))?;
+    let mut evidence = rows(
+        conn,
+        &format!(
+            "SELECT id,transaction_id,attachment_type,label,original_filename,media_type,size_bytes,sha256,created_at FROM attachments WHERE profile_id=? AND ({predicate}) ORDER BY id LIMIT 201"
+        ),
+        kassiber_store::rusqlite::params_from_iter(&params),
+    )?;
     truncated |= evidence.len() > 200;
     evidence.truncate(200);
     let guided = truthy(value(recipe, "evidence_grades"))
@@ -327,9 +340,16 @@ pub fn context(
     }
     let fingerprint = s(digest(&packet)?);
     replace(&mut packet, "review_fingerprint", fingerprint);
-    // A previous case is only a navigation hint. Bind its contents when the
-    // user explicitly chooses to compare it.
     if guided {
+        // The print language derives from the country already bound by the fingerprint.
+        let country = text(
+            value(value(&packet, "report"), "report_context"),
+            "tax_country",
+        );
+        let language = crate::report_design::Lang::for_country(&country);
+        replace(&mut packet, "pdf_language", s(language.code()));
+        // A previous case is only a navigation hint. Bind its contents when the
+        // user explicitly chooses to compare it.
         let recent = rows(
             conn,
             "SELECT id,created_at FROM source_funds_cases

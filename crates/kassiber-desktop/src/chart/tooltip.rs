@@ -4,7 +4,7 @@
 use rune::{Color, El, Shadow, col, row, text};
 use rune_kit::{Placement, popover};
 
-use super::data::{AFlow, Pt};
+use super::data::{AFlow, BasisCoverage, Pt};
 use super::plot::Ctx;
 use super::tip_place::{PillBand, place, rows_that_fit};
 use super::{ChartPopup, View, flow_color};
@@ -522,7 +522,11 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         hide,
         None,
     ));
-    let avg = if p.basis_incomplete { None } else { p.avg_cost };
+    let avg = if p.coverage == BasisCoverage::Incomplete {
+        None
+    } else {
+        p.avg_cost
+    };
     rows = rows.child(kv(
         tk,
         &t("overview:tooltip.avgBasisAfter"),
@@ -541,7 +545,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         ));
     }
     card = card.child(rows);
-    if p.basis_incomplete {
+    if p.coverage == BasisCoverage::Incomplete {
         card = card.child(
             text(basis_hint())
                 .font(tk.t2xs(400.0))
@@ -559,8 +563,9 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
 fn base_card(c: &Ctx, p: &Pt) -> El {
     let tk = c.tk;
     let hide = c.hide;
-    let avg = if p.basis_incomplete { None } else { p.avg_cost };
-    let unreal = if p.basis_incomplete {
+    let incomplete = p.coverage == BasisCoverage::Incomplete;
+    let avg = if incomplete { None } else { p.avg_cost };
+    let unreal = if incomplete {
         ("—".to_owned(), tk.fg)
     } else {
         let pct = if p.cost_basis != 0.0 {
@@ -612,11 +617,19 @@ fn base_card(c: &Ctx, p: &Pt) -> El {
             hide,
             Some(unreal.1),
         ));
-    if p.basis_incomplete {
+    if incomplete {
         card = card.child(
             text(basis_hint())
                 .font(tk.t2xs(400.0))
                 .color(tk.warn.text)
+                .wrap()
+                .w(276.0),
+        );
+    } else if p.coverage == BasisCoverage::BookedOnly {
+        card = card.child(
+            text(t("overview:widgets.tax.bookedOnly"))
+                .font(tk.t2xs(400.0))
+                .color(tk.muted_fg)
                 .wrap()
                 .w(276.0),
         );

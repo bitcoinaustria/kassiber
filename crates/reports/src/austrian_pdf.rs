@@ -111,13 +111,13 @@ const SECTIONS: [&str; 9] = [
     "faq",
 ];
 
-pub(super) fn prepare(
+pub(super) fn pdf_document(
     conn: &Connection,
     workspace: &Value,
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-) -> Result<Prepared> {
+) -> Result<(Value, crate::report_design::Document)> {
     let draft = draft_mode(args);
     let reasons = if draft {
         require_context_admit(conn, profile, true, true)?
@@ -132,6 +132,17 @@ pub(super) fn prepare(
     if draft {
         doc.apply_draft(&reasons);
     }
+    Ok((model, doc))
+}
+
+pub(super) fn prepare(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<Prepared> {
+    let (model, doc) = pdf_document(conn, workspace, profile, args, sources)?;
     let (bytes, pages) = report_design::pdf(&doc)?;
     let report = value(&model, "report");
     let year = value(report, "tax_year").clone();
@@ -165,7 +176,7 @@ pub(super) fn prepare(
                 ),
             ),
         ]),
-        completion: (!draft).then(|| crate::export_completion::Completion {
+        completion: (!draft_mode(args)).then(|| crate::export_completion::Completion {
             kind: "austrian-e1kv.pdf".into(),
             year: Some(year),
             end_year: None,

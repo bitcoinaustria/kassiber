@@ -106,6 +106,61 @@ fn mainnet(a: &mut App) {
     );
 }
 
+#[test]
+fn explorer_link_aligns_with_the_source_and_only_opens_confirmation() {
+    use crate::app::Privacy;
+    for width in [340., 460.] {
+        let size = (width, 800.);
+        let spec = rune::AppSpec::new("facts", size, crate::app::tests::quiet_app, |a, cx| {
+            let width = cx.layout_size("txd-details-grid").map_or(0., |[w, _]| w);
+            let o = a.detail.open.as_ref().unwrap();
+            super::tabs::details(a, &a.tk(), o, o.record.as_ref().unwrap(), width)
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        let mut o = super::Open::new("row", super::Tab::Details, vec![]);
+        o.record = Some(
+            json!({"id":"row","chain":"bitcoin","explorerId":"ab".repeat(32),
+            "externalId":"import-reference", "account":"Firmenkasse", "type":"withdrawal"}),
+        );
+        rt.state.detail.open = Some(Box::new(o));
+        rt.state.prefs.privacy = Privacy::Normal;
+        mainnet(&mut rt.state);
+        rt.state.sent.clear();
+        rt.frame(1. / 60.);
+        rt.invalidate();
+        rt.frame(1. / 60.);
+        let elements = rt.elements();
+        let source = elements
+            .iter()
+            .find(|e| {
+                e.text
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("Firmenkasse"))
+            })
+            .unwrap();
+        let link = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("txd-details-explorer"))
+            .unwrap();
+        assert_eq!(link.help.as_deref(), Some("mempool.bitcoin-austria.at"));
+        assert!(link.rect[0] + link.rect[2] <= width);
+        if width < 400. {
+            assert_eq!(source.rect[0], link.rect[0]);
+            assert!(source.rect[1] < link.rect[1]);
+        } else {
+            assert_eq!(source.rect[1], link.rect[1]);
+            assert!(source.rect[0] + source.rect[2] <= link.rect[0]);
+        }
+        rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert!(!tree.contains("abababab") && !tree.contains("import-ref"));
+        rt.click("txd-details-explorer");
+        assert!(rt.state.detail.open.as_ref().unwrap().explorer_open);
+        assert!(rt.state.sent.is_empty());
+    }
+}
+
 /// `--scene txd-open --tx <id> [--tab <tab>] [--width <px>] [--max]`: the parity harness's
 /// panel at a given width or maximized (the web's `sidePanelWidth` / Maximize).
 fn open_args(a: &mut App) {

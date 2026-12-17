@@ -347,7 +347,7 @@ fn conditions(app: &App) -> Vec<Condition> {
             )),
         });
     }
-    if let Some(message) = &app.shell.journals_failed {
+    if let Some((message, _)) = &app.shell.journals_failed {
         // `journals.process-failed`: the failure's message, then Retry with the run's options.
         out.push(Condition {
             blocking: false,
@@ -495,10 +495,7 @@ fn act(s: &mut App, a: Act) {
             let force = s.shell.run.force_full;
             s.refresh_book(force)
         }
-        Act::RetryJournals => {
-            let auto_pair = s.shell.run.journals_auto_pair;
-            s.process_journals_with(auto_pair)
-        }
+        Act::RetryJournals => s.retry_journals(),
         Act::Security => crate::secrets::open_security(s),
         Act::Coverage => {
             let period = s.wallets.behind.as_ref().map(|(p, _)| p.clone());

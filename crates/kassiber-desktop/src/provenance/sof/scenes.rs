@@ -31,7 +31,7 @@ fn with(a: &mut App, f: impl FnOnce(&mut super::Case)) {
 
 fn trace(a: &mut App, tx: &str) {
     open(a, &format!("/source-of-funds?tx={tx}"));
-    super::forward(a);
+    super::go_stage(a, Stage::Trace);
     super::prime(a);
 }
 
@@ -44,6 +44,8 @@ fn story_target(a: &mut App) -> Option<String> {
     }
     a.navigate("/source-of-funds");
     super::prime(a);
+    // This fixture deliberately exercises the sending side as well.
+    with(a, |c| c.filters.flow = "all".into());
     let rows = &a.provenance.sof.case.as_ref()?.pages;
     rows.iter().find(|r| {
         r["pair"]["outWallet"] == "cold"
@@ -103,6 +105,29 @@ fn lengthen_rows(a: &mut App) {
     }
 }
 
+/// Confirm the overview on a disposable book. Cancel the native Save As
+/// prompt after the managed PDF has been written.
+fn save_overview(a: &mut App) {
+    // Headless scene setup runs before the first frame sets the UI language.
+    crate::i18n::set_lang(a.prefs.lang);
+    super::confirm_pdf(a, &super::recipe_key(a));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while a.provenance.sof.pending_save.is_none()
+        && a.provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.exporting.is_some())
+        && std::time::Instant::now() < deadline
+    {
+        a.pump();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if let Some(w) = a.provenance.sof.pending_save.take() {
+        super::finish(a, &w, Ok(None));
+    }
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-story-entry", |a| {
         if let Some(tx) = story_target(a) {
@@ -110,6 +135,11 @@ pub const SCENES: &[crate::app::Scene] = &[
             crate::transactions::prime(a, true);
             crate::txdetail::open(a, &tx, "details");
             crate::txdetail::settle(a);
+        }
+    }),
+    ("provenance-sof-story-selected", |a| {
+        if let Some(tx) = story_target(a) {
+            open(a, &format!("/source-of-funds?tx={tx}"));
         }
     }),
     ("provenance-sof-story", story),
@@ -122,10 +152,55 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::questions::scene_batch(a, true);
         super::prime(a);
     }),
+    ("provenance-sof-story-legend", |a| {
+        story(a);
+        with(a, |c| {
+            c.open.insert("trace-all".into());
+            c.open.insert("flow-limits-trace".into());
+        });
+    }),
+    ("provenance-sof-story-origin", |a| {
+        story(a);
+        if let Some(gap) = super::report(a).and_then(|r| {
+            model::arr(&r["explain_gates"], "blockers")
+                .iter()
+                .find(|f| model::origin_gap(f))
+                .cloned()
+        }) {
+            super::gap_action(a, "open_source_creator", &gap);
+            super::prime(a);
+        }
+    }),
+    ("provenance-sof-story-tools", |a| {
+        story(a);
+        with(a, |c| {
+            c.open.insert("trace-tools".into());
+        });
+    }),
     ("provenance-sof-story-history", |a| {
         story(a);
         with(a, |c| {
             c.open.insert("sof-history-trace".into());
+        });
+    }),
+    ("provenance-sof-story-review", |a| {
+        story(a);
+        super::forward(a);
+        super::prime(a);
+    }),
+    ("provenance-sof-story-partial", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| {
+            c.open.insert("amount".into());
+            c.amount = rune::TextEdit::new(super::statement::number("0.01", false));
+        });
+    }),
+    ("provenance-sof-story-records", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| {
+            c.open.insert("records".into());
         });
     }),
     ("provenance-sof-story-path", |a| {
@@ -145,10 +220,16 @@ pub const SCENES: &[crate::app::Scene] = &[
             c.open.insert("report-options".into());
         });
     }),
-    ("provenance-sof-story-export", |a| {
+    ("provenance-sof-story-saved", |a| {
         story(a);
         super::forward(a);
         super::prime(a);
+        save_overview(a);
+    }),
+    ("provenance-sof-story-export", |a| {
+        story(a);
+        super::forward(a);
+        with(a, |c| c.summary_target_id = true);
         super::forward(a);
         super::prime(a);
     }),
@@ -176,12 +257,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("provenance-sof-filters", |a| {
         open(a, "/source-of-funds");
-        with(a, |c| c.show_filters = true);
+        a.provenance.sof.popup = Some(super::Popup::Filters(None));
     }),
     ("provenance-sof-filter-menu", |a| {
         open(a, "/source-of-funds");
-        with(a, |c| c.show_filters = true);
-        a.provenance.sof.popup = Some(super::Popup::Select("f-date"));
+        a.provenance.sof.popup = Some(super::Popup::Filters(Some("date")));
     }),
     ("provenance-sof-empty", |a| {
         open(a, "/source-of-funds");
@@ -220,12 +300,12 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("provenance-sof-trace-advanced", |a| {
         trace(a, a_tx());
-        with(a, |c| c.show_advanced = true);
+        with(a, |c| c.open_editor());
     }),
     ("provenance-sof-trace-brief", |a| {
         trace(a, a_tx());
         with(a, |c| {
-            c.show_advanced = true;
+            c.open_editor();
             c.open.insert("evidence".into());
         });
     }),
@@ -286,12 +366,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-disclose-blocked", |a| disclose(a, a_tx())),
     ("provenance-sof-export", |a| {
         disclose(a, b_tx());
+        with(a, |c| c.summary_target_id = true);
         super::forward(a);
         super::prime(a);
     }),
     ("provenance-sof-export-light", |a| {
         a.prefs.theme = ThemeMode::Light;
         disclose(a, b_tx());
+        with(a, |c| c.summary_target_id = true);
         super::forward(a);
         super::prime(a);
     }),
@@ -299,24 +381,6 @@ pub const SCENES: &[crate::app::Scene] = &[
     // "cancel" (the managed file stays).
     ("provenance-sof-exported", |a| {
         disclose(a, b_tx());
-        super::forward(a);
-        super::prime(a);
-        super::export(a, false);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while a.provenance.sof.pending_save.is_none()
-            && a.provenance
-                .sof
-                .case
-                .as_ref()
-                .is_some_and(|c| c.exporting.is_some())
-            && std::time::Instant::now() < deadline
-        {
-            a.pump();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        if let Some(w) = a.provenance.sof.pending_save.take() {
-            super::finish(a, &w, Ok(None));
-        }
-        let _ = Stage::Export;
+        save_overview(a);
     }),
 ];

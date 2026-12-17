@@ -453,6 +453,13 @@ pub struct Ev {
     pub tooltip_rows: Box<[usize]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasisCoverage {
+    Complete,
+    BookedOnly,
+    Incomplete,
+}
+
 /// `TreasuryChartPoint`.
 #[derive(Clone, Debug)]
 pub struct Pt {
@@ -462,7 +469,7 @@ pub struct Pt {
     pub value_eur: f64,
     pub cost_basis: f64,
     pub unrealized: f64,
-    pub basis_incomplete: bool,
+    pub coverage: BasisCoverage,
     pub price: f64,
     pub avg_cost: Option<f64>,
     pub l_bal: Option<f64>,
@@ -500,8 +507,8 @@ pub fn sample_max(p: Period, detailed: bool) -> usize {
 }
 
 /// `samplePortfolioPoints` over the display points in `r`, as indices: the balance points are
-/// thinned to at most `max` (keeping the first and the last), activity points (the 30-day
-/// view's line stops) are all kept.
+/// thinned toward `max`, retaining endpoints, balance and coverage changes, and all
+/// activity points (the 30-day view's line stops).
 pub fn sample_indices(display: &[Pt], r: Range, max: usize) -> Vec<usize> {
     if display.is_empty() {
         return vec![];
@@ -518,16 +525,15 @@ pub fn sample_indices(display: &[Pt], r: Range, max: usize) -> Vec<usize> {
     let step = (nbase - 2).div_ceil((max - 2).max(1));
     let mut out = Vec::with_capacity(max + 8);
     let mut ord = 0usize;
-    let mut last_balance: Option<f64> = None;
+    let mut last_daily = None;
     for (i, p) in display.iter().enumerate().take(end + 1).skip(start) {
         let keep = if p.is_event() {
             true
         } else {
-            // A day the balance changed is always kept: thinning it would move the step (and
-            // leave its activity dot off the line) to the next kept day. Only flat stretches
-            // are thinned.
-            let changed = last_balance.is_some_and(|b| b != p.balance);
-            last_balance = Some(p.balance);
+            // Keep the actual day of a balance step or the start of a basis gap,
+            // even when a single incomplete day precedes the booked close.
+            let daily = (p.balance, p.coverage);
+            let changed = last_daily.replace(daily).is_some_and(|prev| prev != daily);
             let k = ord == 0 || ord == nbase - 1 || ord.is_multiple_of(step) || changed;
             ord += 1;
             k
@@ -559,7 +565,11 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
             value_eur: value,
             cost_basis: basis,
             unrealized: value - basis,
-            basis_incomplete: incomplete,
+            coverage: if incomplete {
+                BasisCoverage::Incomplete
+            } else {
+                BasisCoverage::Complete
+            },
             price,
             avg_cost: avg,
             l_bal: Some(balance),
@@ -623,6 +633,29 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
     base.extend(filled);
     base.sort_by(|a, b| a.sort_ms.total_cmp(&b.sort_ms));
 
+    // Only the latest daily close has an independently known booked quantity.
+    // Earlier points and transaction markers retain their own coverage boundary.
+    let c = &s.fiat.completeness;
+    if c.booked_basis_only
+        && c.show_basis()
+        && !c.market_rate_missing
+        && let Some(last) = base.last_mut()
+        && let Some(msat) = c.basis_covered_msat
+        && last.coverage == BasisCoverage::Incomplete
+        && let Some(value) = match &s.fiat.booked_close {
+            Some((date, value)) => (date == &last.date).then_some(*value),
+            None => (last.price > 0.).then_some(msat / 1e11 * last.price),
+        }
+    {
+        // The daily quote may differ from the latest quote in the overview.
+        let booked_btc = msat / 1e11;
+        last.cost_basis = s.fiat.eur_cost_basis;
+        last.unrealized = value - last.cost_basis;
+        last.coverage = BasisCoverage::BookedOnly;
+        last.avg_cost =
+            (booked_btc > 0. && last.cost_basis > 0.).then(|| last.cost_basis / booked_btc);
+        last.l_avg = last.avg_cost;
+    }
     let latest_balance = s.latest_balance_btc();
     let mut by_day = std::collections::HashMap::with_capacity(base.len());
     for (i, p) in base.iter().enumerate() {
@@ -688,7 +721,11 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
             value_eur: value,
             cost_basis: basis,
             unrealized: value - basis,
-            basis_incomplete: incomplete,
+            coverage: if incomplete {
+                BasisCoverage::Incomplete
+            } else {
+                BasisCoverage::Complete
+            },
             price: e.price,
             avg_cost: avg,
             l_bal: Some(balance),
@@ -1092,6 +1129,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_last_close_can_use_the_current_booked_quantity() {
+        let s=Snapshot::parse(&serde_json::json!({
+          "fiat":{"eurCostBasis":100,"eurBalance":105,"eurUnrealized":40,"completeness":{
+              "state":"incomplete","bookedBasisOnly":true,"costBasisComplete":false,
+              "quarantineCount":1,"basisCoveredMsat":100000000000_i64,
+              "reasons":["quarantines"],"earliestIncompleteAt":"2026-03-04T12:00:00Z"}},
+          "portfolioSeries":[{"date":"2026-03-04","balanceBtc":0.75,"valueEur":80,"costBasisEur":100},
+                             {"date":"2026-03-05","balanceBtc":0.75,"valueEur":90,"costBasisEur":100}]
+        })).unwrap();
+        let points = build(&s, &[]);
+        assert_eq!(points[0].coverage, BasisCoverage::Incomplete);
+        assert!(points[0].avg_cost.is_none());
+        assert_eq!(points[1].coverage, BasisCoverage::BookedOnly);
+        assert_eq!(points[1].price, 120.);
+        assert_eq!(points[1].avg_cost, Some(100.));
+        assert_eq!(points[1].unrealized, 20.);
+        assert_eq!(points[1].value_eur, 90.);
+        let g = super::super::geo(&Default::default(), &s, super::super::View::Compact);
+        assert!(g.region.is_some());
+        let mut single = s;
+        single.portfolio_series.remove(0);
+        let g = super::super::geo(&Default::default(), &single, super::super::View::Compact);
+        assert!(g.region.is_none());
+    }
+
+    #[test]
+    fn pending_amounts_do_not_reweight_the_booked_close_of_a_book_set() {
+        use crate::reports::books::birds_eye::chart_snapshot;
+        let mut rollup = serde_json::json!({
+            "status":{"needsJournals":false,"transactionCount":1,"quarantines":1},
+            "books":[
+                {"fiat":{"completeness":{"basisCoveredMsat":100000000000_i64}},
+                 "portfolioSeries":[{"date":"2026-03-05","priceEur":200}]},
+                {"fiat":{"completeness":{"basisCoveredMsat":100000000000_i64}},
+                 "portfolioSeries":[{"date":"2026-03-04","priceEur":100}]}
+            ],
+            "fiat":{"eurCostBasis":200,"completeness":{
+                "state":"incomplete","bookedBasisOnly":true,"costBasisComplete":false,
+                "quarantineCount":1,"basisCoveredMsat":200000000000_i64,
+                "reasons":["quarantines"],"earliestIncompleteAt":"2026-03-05T12:00:00Z"}},
+            "portfolioSeries":[{"date":"2026-03-05","balanceBtc":1.5,"valueEur":200,"priceEur":200./1.5}]
+        });
+        let close = |d: &serde_json::Value| {
+            build(&Snapshot::parse(&chart_snapshot(d)).unwrap(), &[])
+                .last()
+                .unwrap()
+                .clone()
+        };
+        let p = close(&rollup);
+        assert_eq!(p.coverage, BasisCoverage::BookedOnly);
+        assert_eq!(p.unrealized, 100.);
+        assert_eq!(p.value_eur, 200.);
+        rollup["portfolioSeries"][0]["priceEur"] = serde_json::json!(150.);
+        rollup["portfolioSeries"][0]["balanceBtc"] = serde_json::json!(2.);
+        rollup["portfolioSeries"][0]["valueEur"] = serde_json::json!(300.);
+        assert_eq!(close(&rollup).unrealized, 100.);
+        rollup["books"][0]["portfolioSeries"][0]["priceEur"] = serde_json::Value::Null;
+        assert_eq!(close(&rollup).coverage, BasisCoverage::Incomplete);
+    }
+
+    #[test]
     fn grouped_dots_keep_event_order_and_original_balances_after_rebasing() {
         let s = Snapshot::parse(&serde_json::json!({
             "activityTxs":[
@@ -1198,10 +1296,10 @@ mod tests {
     }
 
     #[test]
-    fn thinning_keeps_every_balance_change() {
-        // 400 daily points, the balance changing on day 202 (an odd day the regular stride
+    fn thinning_keeps_balance_changes_and_one_day_basis_gaps() {
+        // 400 daily points, the balance changing on day 202 (a day the regular stride
         // would skip): the step stays on its own day.
-        let pts: Vec<Pt> = (0..400)
+        let mut pts: Vec<Pt> = (0..400)
             .map(|d| {
                 let b = if d < 202 { 1.0 } else { 0.5 };
                 Pt {
@@ -1211,7 +1309,7 @@ mod tests {
                     value_eur: 0.0,
                     cost_basis: 0.0,
                     unrealized: 0.0,
-                    basis_incomplete: false,
+                    coverage: BasisCoverage::Complete,
                     price: 0.0,
                     avg_cost: None,
                     l_bal: Some(b),
@@ -1228,5 +1326,9 @@ mod tests {
         let kept = sample_indices(&pts, Range { start: 0, end: 399 }, 180);
         assert!(kept.contains(&202));
         assert!(kept.len() < 200, "flat stretches are still thinned");
+        pts[179].coverage = BasisCoverage::Incomplete;
+        pts[180].coverage = BasisCoverage::BookedOnly;
+        let kept = sample_indices(&pts, Range { start: 0, end: 180 }, 180);
+        assert!(kept.ends_with(&[179, 180]));
     }
 }

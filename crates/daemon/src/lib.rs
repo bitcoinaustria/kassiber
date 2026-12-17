@@ -152,6 +152,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.sources.attest_coverage",
     "ui.sources.groups",
     "ui.reports.wealth_preview",
+    "ui.reports.preview_layout",
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",

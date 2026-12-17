@@ -2,8 +2,9 @@
 
 **Status:** in the registry as a **preview** country with generic rules on
 its legal income year (2026-11-16). Not reviewed by an Australian tax
-professional; every Australian report and screen carries the preview
-notice. Nothing here is tax advice, and no Australian form or schedule is
+professional.
+XLSX and CSV exports carry the preview notice.
+Nothing here is tax advice, and no Australian form or schedule is
 produced.
 
 Scope: an individual Australian resident holding bitcoin as an investment

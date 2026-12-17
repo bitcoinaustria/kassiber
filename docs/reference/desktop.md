@@ -331,7 +331,9 @@ choice shows its operator, not its URLs.
 The side nav remembers whether it was folded to its icon rail, and folds by
 itself while the window is narrower than 1100px (plus the docked right
 panel's width, so the page keeps that room beside it) without changing that choice;
-the profile stays on the rail either way. Back and forward also run from
+the profile stays on the rail either way. Chat starts at 480 pt and remembers
+its width independently of transaction details for the session. Drag the divider to
+resize it or double-click to reset the active panel. Back and forward also run from
 Cmd/Ctrl+[ and ] or Alt+Left/Right. History stays put while typing, with a
 dialog open, or while locked. Tooltips and menus
 write shortcuts in the platform's notation (`⌘⇧A` on macOS, `Ctrl+Shift+A`
@@ -632,7 +634,19 @@ incomplete cost basis to the tile and the chart.
 
 Overview, Wallets, the book-set overview, and the Reports metric strip read the
 daemon's `fiat.completeness` block (see [the daemon reference](daemon.md)) instead of
-trusting cost basis as-is. While it is incomplete, the fiat portfolio card turns amber
+trusting cost basis as-is. When the only holds are unconfirmed payments
+and the booked history is current and priced, Overview labels cost basis and
+gains as **Booked holdings**. It values the booked quantity for that comparison.
+The displayed wallet balance can already include the pending payment. The
+latest chart close values the booked quantity at that day's closing rate.
+For book sets the chart values each book's booked quantity at its own closing
+price before adding the values. A missing required quote leaves the close
+incomplete. The tooltip and expanded chart identify the booked figures.
+Earlier gaps stay marked and the basis line stops at the gap.
+Review labels these payments as awaiting confirmation.
+A wallet sync after confirmation can clear the hold. Report checks still apply.
+
+For other incomplete histories the fiat portfolio card turns amber
 and shows an Incomplete or Outdated badge instead of the "vs cost basis"
 percentage. It names the BTC without cost basis and links to Review, or to
 Journals when stale. The holdings header and chart summary drop their unrealized
@@ -939,10 +953,10 @@ gain/loss come from the payload's full-year `totals`; the gain/loss tile names
 the income and the tax-free Altbestand gain (from the breakdown's `tax_free`
 group) it includes. For an Austrian EUR book the payload carries the core's
 indicative tax (`indicativeTax`: 27.5 % of KZ 172 + 174 − 176, with KZ 801
-listed and never estimated) and the screen shows it with the core's caveats
-behind the tile's info icon. A year before 2022 has no crypto Kennzahlen
+listed and never estimated). Expand **Tax rules** under the figures to read
+the core's notes on the estimate. A year before 2022 has no crypto Kennzahlen
 (`e1kvApplies: false`): the screen states only KZ 801, shows no estimate,
-says so in the readiness notice and Rules, and offers no E 1kv tax report.
+says so in the readiness notice and Tax rules, and offers no E 1kv tax report.
 Rows dated before 2022 have no crypto field in any year. 2022 is reported
 whole under the new rules, as if the taxpayer opted for them for January and
 February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
@@ -957,11 +971,31 @@ the notice then shows the core's first blocker (a pending Silent Payments scan,
 for example) and how many more there are. When a readiness notice names a
 blocker, the header pill is hidden rather than repeating it.
 
-The breakdown card states the result the way the report does. An Austrian book
-lists its E 1kv fields and KZ 801 on the E 1 with the core's amounts, then what
-stays off the return: tax-free Altbestand, tax-neutral swaps, and rows without
-a field. Rows without a field may still be taxable, so they show in amber, mark
-the figures Provisional and keep the year from "Ready for export". A generic book lists short-term gains, long-term gains, and income.
+The breakdown card starts with a compact annual summary. An Austrian book
+shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801
+belongs to the separate E 1 and appears in the summary when populated or
+before 2022. Expanding the card shows all applicable fields, including empty
+ones. Tax-free Altbestand, tax-neutral swaps and rows without a field stay
+visible in the summary when present. Rows without a field may still be
+taxable, so they show in amber, mark the figures Provisional and keep the
+year from "Ready for export".
+
+The other countries with a dedicated report show the selected year's
+`countryFigures` first. Germany shows the Anlage SO holding period, income
+and exemption thresholds. The US shows Form 8949 boxes and Schedule D lines
+when the form year is known, plus ordinary income and any fee basis. The
+other summaries cover the Swiss securities statement, Irish CG1, UK SA108,
+Spanish IRPF and Japanese NTA figures. The headline overall result includes
+income. Missing amounts appear as a dash.
+
+Books without a country form use journal amounts for the selected year in
+the book currency. Australia separates holdings by the one-year anniversary
+before any CGT discount. New Zealand, India, South Africa and books without
+tax residence show disposal results and income separately. Generic books
+use their configured holding period. Expand the card to see the underlying
+groups and transaction links.
+
+The journal breakdown groups gains by holding period and lists income separately.
 Each row's transaction count links to Transactions filtered to exactly those
 transactions (`txids`, from the payload's `breakdown`); a group of more than 128
 opens the whole tax year instead, since the Transactions filter takes no more:
@@ -973,18 +1007,154 @@ a single gain was calculated opens from the Calculation row on the
 transaction's Tax tab, which `ui.journals.events.list` feeds with an
 `explanationReference` for realized disposals and income.
 
-A Rules card lists the book's country, its stored gains algorithm, the core's
-rate (none when the core gives none), the Altbestand rule for an Austrian book
-or the holding rule for another (no long-term rate, held more than a year past
-the anniversary of acquisition, or a generic book's own day count), and the
-tax-year boundary with the zone the payload's `taxYear` carries, and links to
-Books, where they change. The Files panel writes the
-tax report as PDF, XLSX, or CSV (the year's E 1kv for an Austrian book, the
-complete history for a generic one), the bookkeeping handoff, the summary PDF,
-and the audit package; the ledger's own exports stay on Transactions. The
-summary's wallet scope and cover page and the audit package's scope and
-contents fold under their rows. The outcome of the last export stays at the
-top of the panel.
+The **Tax rules** row shows the book's country and selected method. It opens
+independently of the journal breakdown. Expand it for the full method, the
+applicable rate, the Altbestand or holding-period rule, the tax year and time
+zone, and a link to the book settings. Leaving Reports collapses both rows.
+Readiness and coverage warnings remain visible when the rows are closed.
+
+**Exports** lists six destinations. Select a row to
+review the options for that report. Opening a row or choosing a format does
+not write a file. Tax, wealth and summary offer **PDF preview** and a direct
+save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
+without rendering a PDF. The tax report covers the year's E 1kv for an
+Austrian book or the complete history for a generic one. The bookkeeping
+handoff exports as XLSX. The ledger's own exports stay on Transactions.
+
+The summary dialog lets you choose wallets and current balances. Below
+the divider, **Source of funds** opens the payment selector and the audit
+package opens its own scope and contents dialog. Both have separate
+disclosure controls.
+
+The wealth statement defaults to December 31 of the selected year or
+today's UTC date, whichever comes
+first. An explicit calendar selection takes precedence.
+The PDF confirmation appears below the report row. Reopen the row for
+options or another format. After a direct save or a return from a
+saved preview, the report and exit-tax PDF buttons show the result for
+three seconds before accepting another save. The confirmation calls out
+missing rates in saved wealth and exit-tax PDFs.
+Other export results appear at the top of the panel.
+
+**PDF preview** uses one viewer for the summary, wealth, tax, exit-tax and
+source-of-funds reports. The toolbar keeps the report title, any warnings,
+active disclosures and the main action in view. The sliders open options
+for the current report. For source of funds, **Edit selection** returns to
+the disclosure form. The book's tax country determines the PDF language.
+The preview opens at 100% when the page fits horizontally
+and at **Fit width** in narrower windows. Use **Fit page** to see a whole
+sheet, the zoom percentage to return to 100%, and the
+arrows or Page Up and Page Down to turn pages. At page width, reports
+of up to five pages scroll continuously within the 4 MiB drawing limit. Use
+the arrows for longer reports. At an explicit zoom above 180%, the desktop
+renders an additional, sharper image of the current page from the same
+in-memory drawing. When you open a PDF from an export dialog, Escape
+returns to that dialog before saving. After saving, it returns to the
+page with the confirmation.
+
+Names and IDs are off by default. In the preview, open **PDF options**
+with the sliders and check **Names and IDs for this PDF only**.
+Turning on the switch in Reports or
+Exit tax also enables them for subsequent exports from that form until
+you turn the switch off or leave the page. Changing the tax year within
+Reports keeps the setting.
+The Reports setting covers tax, accounting, wealth and summary exports.
+While it is on, the Exports header shows **With names and IDs**. Click
+this control to revoke access for subsequent exports.
+The audit package, source of funds and exit tax have separate controls.
+An active permission and its scope appear in the preview toolbar.
+Click the eye with the × or uncheck **Names and IDs** to withdraw
+permission on the form as well, even if you close without saving.
+The form shows a note until you change the setting or leave the page.
+The **PDF options** menu also controls the tables for this PDF. Escape closes the menu first.
+The wealth report can group holdings **By wallet** when names are visible
+and **By custody** when they are hidden. The report covers selected wallets with
+zero balances, including when the holdings table is turned off.
+The summary shows each position with its custody type in place of the name.
+The summary's **Current balances** option adds a table under **Holdings**,
+which can appear on a later page. A disclosure change removes the
+old pages immediately. An A4 placeholder and the zoom controls appear
+on first opening. The save action stays unavailable while the report loads.
+The header calls out a PDF language that differs from the interface.
+Page and zoom controls float over the scrollable paper. Fit page keeps
+the full sheet above the controls.
+During updates, the placeholder follows the previous
+paper dimensions without using any of the report content. Masking hides the preview.
+The toolbar flags an open period, incomplete source coverage or missing rates.
+A draft has its own save action and watermark.
+Saving checks the selection again and generates a new PDF, so timestamps
+and live data may change. The viewer accepts no files or attachments.
+
+**Save in book** writes the PDF under `exports/reports`. Direct PDF exports
+use the same destination. The timestamp in a generated filename is UTC.
+For period, wealth and exit-tax reports, `minimal` identifies the version
+without names and IDs. Only **Save a copy…** opens the native Save As
+dialog for a PDF. Each copy comes from the same book file, even when a copy
+is selected. Canceling keeps the existing files and selection. After saving,
+open **Saved** in the toolbar for the file name, disclosure status,
+file actions and **New version** or **Edit selection**. When a PDF
+contains names and IDs, the confirmation distinguishes a one-time grant
+from permission that stays active on the form. **Done** and the file menu
+wait 600 ms after success so a second click on the old save button cannot
+close the preview or open the menu. The confirmation
+counts copies by destination, so switching files or replacing a copy at
+the same path does not increase the count. After the first copy, the
+menu button shows the current selection. Choose the book file or a copy
+in the menu, then open or reveal it. Escape closes the menu.
+On the form, a dialog shows the paths without moving the page. Use
+the arrow keys and Enter to select a file or Escape to return to the
+selector without changing the selection. When a pointer click opens or
+closes a file or version dialog, the desktop ignores a repeat click at
+that spot for 600 ms. A double-click keeps the dialog open when selecting
+the field and cannot activate a link underneath when selecting a file.
+A leading `~` denotes the home folder.
+The **Open** button names the selected file's role, such as **Open copy 1**.
+It hands that file to the system's default application.
+**Done** and the back arrow return to the form. Reports and Exit tax
+bring the saved file and its actions into view, including when you leave a new
+version unsaved. If you saved nothing, they restore the previous scroll position.
+The form shows the same selection and disclosure status for the last PDF,
+including any copies made from the form itself. The saved file's details
+record whether the summary includes current balances or how the wealth
+statement shows values and holdings. For these reports the row above the
+receipt labels the settings for the next export.
+Use **Collapse file details** to hide file actions while keeping the report
+name, selected filename, disclosure status and warnings visible. **Show file
+details** restores those actions. The list of copies lives in memory with
+the confirmation.
+Leaving Reports or Exit tax or replacing the result clears the list and keeps the files.
+For Reports and Exit tax, **New version** lets you prepare a new
+version while keeping the page, zoom and table options. The saved PDF
+stays in the book. If you showed names and IDs for one PDF only, the new
+version immediately hides them again and the toolbar reports that the
+permission ended. A second click within 600 ms
+cannot turn them back on or change the tables. Hiding names and IDs
+is always available while editing. Editing an option requests a fresh preview.
+The history icon opens the list of earlier PDFs saved during this preview,
+most recent first. Each entry shows the book filename and whether the file
+contains names and IDs. For summaries it also shows whether current balances
+are included. For wealth statements it shows the valuation and breakdown
+chosen for that version. Each entry also lists its copies by number and path.
+You can open the book file or a copy in the system viewer or show it in its
+folder. Saving another version keeps the earlier files in the book.
+If you replace a copy with a later version, its path appears only under the
+latest version written there. The earlier entry marks the replaced copy
+and keeps the original numbers of the other copies.
+After you save a copy, the confirmation shows the copy count in place of
+the version number. You can open the dialog
+listing earlier versions even when the confirmation is collapsed.
+Opening an earlier file leaves the current selection and disclosure settings
+unchanged. The file selector and copy action apply only to the latest version.
+The menu lives in memory and is scoped to the current book and confirmation.
+For [Source of funds](source-of-funds-review.md), **Edit selection**
+returns to the disclosure step. The file actions remain available there
+while the saved selection matches. **Done** returns to the form with the
+saved file above the reviewed disclosures. **Go to reports** brings the
+confirmation and selected file to the top of Reports.
+This action carries no disclosure permissions into Reports.
+The preview indicates whether the
+PDF includes transaction IDs before saving. Kassiber checks the reviewed selection
+again at export and requires separate confirmation for extra disclosures.
 
 Privacy Mirror is the dedicated desktop page for local privacy linkage. It
 reads `ui.reports.privacy_mirror` and shows exposure summary, adversary cards,
@@ -1027,7 +1197,10 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
-Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview` and
+Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
+The daemon can rebuild journals before answering. If the estimate has journal
+entries and the title bar still shows stale journals, the desktop re-reads
+the local overview and review badges to confirm the book status. The page
 follows Reports' layout. Its header holds the two inputs as toolbar controls: the departure day
 (a menu button over the shared month and year calendar; empty means the core's current day)
 and the destination as a segmented EU/EEA or third-country choice, then an "Estimate" tag
@@ -1044,7 +1217,7 @@ when shares are hidden; it is left out while a total is unpriced). Under it a wh
 the preview's `assumed_btc_price`: "Market", a share of the day's market price (−25 %, +25 %,
 +50 %, ×2, rounded to a whole thousand, a hundred below 10,000) or a typed price (Enter applies
 it; `150.000`, `150,000` and `150000,50` all read). While one is set, a header tag, the tiles
-and a line under the row name the price, the Basis card shows it as "Your what-if price",
+and a line under the row name the price, the Basis section shows it as "Your what-if price",
 the readiness notice still names a missing market price, and the handoff card says exports keep
 market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
 page clears it. The lots and wallet holdings follow as tables, each asset led by its rail logo
@@ -1052,10 +1225,12 @@ and each lot tagged by regime in the same orange (taxable) or emerald (tax-free)
 opens Transactions on the incoming rows of its regime's acquisition window in the departure
 zone (Altbestand up to 28 February 2021, Neubestand from 1 March 2021 through the departure
 day; a lot pools its asset, so every asset bought in the window shows). A side column carries the
-Steuerberater handoff (PDF and XLSX rows, each with one Export, then the native Save As; the
-last outcome stays at the top of the card), the Basis card (country, method, departure day
-and zone, destination, the collection rule, and each price with its source and time), and the
-core's assumptions with its review gate. The page does no tax math
+Steuerberater handoff (PDF with an optional copy and XLSX with Save As),
+and a collapsible Basis section. Expand it for country, method, departure day
+and zone, destination, collection rule, each price with its source and time,
+and the core's assumptions and review gate. The PDF hides names and IDs by default.
+Changing that option affects only PDF exports on this visit. Leaving the page
+or switching books restores the default. The page does no tax math
 ([tax](tax.md#exit-tax-departure-day-and-timezone)).
 
 Settings -> AI providers displays each provider's API-key presence plus storage
@@ -1605,24 +1780,46 @@ book, and the sequence stops as soon as the book or daemon session changes. Menu
 never contact an exchange ([privacy](privacy-and-security.md)).
 
 The Reports page reads `ui.sources.coverage` for the selected period's end.
-Sources that are `behind` (or failed, or never imported) for it appear as a
-readiness warning naming each source and its action; the report is marked
-provisional, as missing fiat rates mark it, and export is not blocked. While
-that read is pending or after it failed, the page says "Source coverage
-unknown" and also marks the figures provisional: an unread coverage is not a
-current one. Exports carry the same verdict: the full report (period end: its
+An inline note below the figures counts sources that need attention for
+that date. If all affected sources end on the same day, the note shows
+their cutoff alongside the requested date. **Check sources** opens
+**Wallets & sources** filtered to that period, with each source's own
+cutoff or sync or import status. The figures remain provisional while
+coverage is loading, if the check fails or if sources need attention.
+Coverage alone does not block export. The full report (period end: its
 generation time, scoped to its wallet), the summary (its timeframe end and
 wallets) and the Austrian report (its tax year's end, or today for the running
 year) add a provisional note and a table of the lagging sources with their
 action to the issues section of the PDF and XLSX, `source_coverage.csv` plus a
 `source_coverage,notice` row in `summary.csv`, and `source_coverage_notice` in
-the CSV manifest. Export proceeds, no figure changes, and a book whose sources
-all reach the period end exports exactly as before.
+the CSV manifest. The wealth statement checks the selected wallets through
+its cutoff date and puts the same warning and table in Scope. A draft keeps
+its watermark and draft status. Coverage alone changes no figures and does
+not block export.
 `ui.report.blockers` is unchanged and takes no period. The assistant
 reads `ui_sources_coverage` with the report's period end instead
 ([AI](ai.md)).
 
 ## Loading and freshness
+
+After a book refresh reports stale journals and when opening Reports or a
+source-of-funds report, the desktop checks the active book's local journal
+status. If processing is needed, it checks the journal policy and runs
+`ui.journals.process` with `auto_pair: false` and `automatic: true`. If the profile
+or processing slot is unavailable, Reports waits and retries on a later poll.
+The daemon rechecks the policy after reserving the database writer. This is independent of
+background network sync. No wallet, price or exchange requests are made by
+this step. Disabled or paused journals and pending journal jobs take
+precedence. Opening the transaction picker alone does not request a rebuild.
+
+Reports retry interrupted checks and wait for the calculation and its
+follow-up refresh. If mandatory repairs or cached pricing would change
+the inputs, the automatic run rolls back. Recalculate manually to apply
+the changes. A successful
+automatic run without warnings finishes quietly. A failed run keeps the
+manual retry available and does not automatically repeat for the same
+input version and transaction count during that book session. Existing
+report readiness checks still apply.
 
 Screens show skeletons only before their first data arrives. Once a screen has
 shown data, it keeps showing it until the new data replaces it; a refresh

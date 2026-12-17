@@ -32,6 +32,13 @@ The declaration is [`supported_kinds()` in crates/daemon](../../crates/daemon/sr
 Renderer authority is a separate subset under the [desktop invoke contract](#desktop-invoke-contract).
 
 
+For DE, US, CH, IE, GB, ES and JP, the book-wide `ui.reports.capital_gains`
+read includes `countryFigures` for the selected year. The country layer
+supplies decimal strings in the book currency and form metadata. A missing
+amount is null. The status is `ok`, `empty`, `stale` or `unavailable`. Only
+`ok` carries amounts. UK figures also carry `provisional: true` within the
+30-day matching window. The journal and report readiness checks still apply.
+
 `ui.reports.export_summary_pdf` writes a managed stakeholder summary PDF. It
 accepts either an integer tax `year` (2009–2100), which the core resolves to
 the book's own tax year ([tax years](tax.md#tax-years)), or optional
@@ -74,6 +81,13 @@ wallet labels with custody categories and strips transaction IDs), and `draft`
 record). `draft` and `privacy_mode` are also accepted by the other report
 export kinds (`export_pdf`, `export_xlsx`, `export_csv`, `export_summary_pdf`,
 `export_austrian_e1kv_*`, `export_exit_tax_*`, `export_year_handoff`).
+Rendered wealth statements show provisional figures when selected
+sources fall short of the cutoff. The read model's `isDraft` still reports
+draft admission separately.
+For `ui.reports.export_exit_tax_pdf`, a managed filename includes `-draft`
+when the estimate has missing market prices or quarantined rows. This
+reflects the PDF watermark. Only an explicit draft request allows draft
+admission.
 
 `ui.journals.verify` (read) runs the [reproducibility check](replay-bundle.md) on
 the open book; it accepts only `limit` (1-200, default 20) and returns the
@@ -1103,6 +1117,22 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+`ui.reports.preview_layout` is a scoped, read-only desktop request. It
+takes a report kind, its typed export options and a one-based page number.
+The source-of-funds variant requires the current review fingerprint.
+The reply contains document language, draft and provisional flags, the reasons
+for provisional figures (`period_open` and `incomplete_coverage`), missing
+rate status, page count and generated
+page drawings (up to five pages within a 4 MiB drawing budget, otherwise
+only the requested page). The request cannot supply a document, template
+or file path. It creates no export and grants no disclosure. The assistant
+has no preview tool.
+
+The wealth and exit-tax PDF export replies include a `missing_rates`
+boolean derived from the report used to write the file. The desktop
+uses that value for the confirmation even if the earlier preview
+used different market data.
+
 `ui.loans.review` reads one local BTC transaction by internal `transaction` id.
 It returns available choices with exact msat strings and a `plan_digest` per
 choice. The desktop sends `expected_scope` with both the review and the confirmed
@@ -1314,6 +1344,17 @@ basis, from processed wallet holdings or the journal-entry net), and
 has `earliestIncompleteAt`, the first quarantined, custody-blocked, or unpriced
 instant, plus `missingPriceCount` and `marketRateMissing`. Stale journals
 report `null` coverage and `null` start, which means every point is affected.
+
+With current journals and only pending on-chain confirmations,
+`bookedBasisOnly: true` permits displaying the booked subset with a label.
+`eurCostBasis` and `eurRealizedYTD` still come from journal entries.
+`eurUnrealized` uses `basisCoveredMsat` at the book rate less that basis.
+`eurBalance` still values the observed balance. Missing prices on those
+pending rows do not count as missing booked prices. A rollup carries this
+flag only when each incomplete book qualifies. A missing market rate still
+prevents showing market gains. Report readiness and quarantine counts stay
+unchanged.
+
 When `costBasisComplete` is false, basis, unrealized, and realized figures must
 not be presented as exact. Series points at or after `earliestIncompleteAt`
 share that limit; earlier points stay valid. `eurBalance` keeps its
@@ -1455,9 +1496,15 @@ I/O and honors the policy's `journals` source class. Its outcome is returned as
 `cancelled`, or `skipped`; a failed or deferred step never turns the finished
 sync or import into an error. `ui.freshness.run` returns the same summary when
 journals were requested, including `disabled` when the policy skips them.
-`ui.journals.process` runs the same step (always rebuilding); its only
-argument, `auto_pair: false`, skips automatic pairing. The Review screen
-passes it after the owner's own decisions, so a recalculation never pairs
+`ui.journals.process` runs the same step (always rebuilding). The optional
+argument `auto_pair: false` skips automatic pairing. Desktop maintenance also
+sets `automatic: true`, which requires pairing off. The worker checks that
+journals are enabled, unpaused and free of competing jobs at admission and
+again inside the write transaction. In automatic mode, any writes from
+input repair or cached pricing roll back the transaction with
+`journal_input_changes_required`. Retry from a failure notification preserves
+the original automatic mode and pairing choice. Explicit rebuilds remain available.
+The Review screen passes `auto_pair: false` after the owner's own decisions, so a recalculation never pairs
 what the owner did not choose. A run without automatic pairing, and a run
 whose automatic pairing paired something, recount the open transfer
 candidates for `ui.review.badges` on the rebuilt journals; so do a review

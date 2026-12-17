@@ -14,10 +14,12 @@ crates/backup/src/encryption.rs|run|let status = std::process::Command::new(path
 crates/backup/src/desktop_tests.rs|incoming_authentication_is_quiet_and_ignores_active_operator_binding|let child = std::process::Command::new(std::env::current_exe().unwrap())
 crates/journals/tests/crash.rs|killed_writes_recover_complete_stale_books_on_sqlite_and_sqlcipher|let mut command = Command::new(std::env::current_exe().unwrap());
 crates/diagnostics/build.rs|main|std::process::Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-crates/wallets/src/file_import/document/pdf.rs|run|let mut child = Command::new(program)
-# AI chat PDF previews: `pdfinfo`/`pdftotext`/`pdftoppm` resolved by `which`, as Python's
-# `shutil.which` + `subprocess.run(..., timeout=20)`; no network, local file arguments only.
-crates/ai/src/chat/files.rs|run|let mut child = Command::new(program)
+# Document imports, chat and evidence inspection share the isolated reader launcher.
+crates/paths/src/document.rs|isolated|let mut command = Command::new("/usr/bin/bwrap");
+crates/paths/src/document.rs|isolated|let mut command = Command::new("/usr/bin/sandbox-exec");
+# Timeout tests launch their synthetic child directly, without a document.
+crates/wallets/src/file_import/document/pdf.rs|document_pdf_subprocess_timeout_kills_reaps_and_joins_capture_threads|Command::new(&tool),
+crates/wallets/src/file_import/document/pdf.rs|document_pdf_subprocess_timeout_kills_reaps_and_joins_capture_threads|let output = capture_reader(Command::new(&tool), TIMEOUT, true, None).unwrap();
 crates/kassiber/src/real_store/journals/hybrid.rs|replay|Command::new(std::env::var_os("KASSIBER_RUST_TEST_JOURNAL_PYTHON").ok_or_else(failed)?)
 # R6 child launches (docs/reference/r6-ai-operator-port.md, section 4): the one
 # std launch behind kassiber-ipc's explicit-inheritance builder, and its tests.
@@ -139,8 +141,6 @@ crates/test-support/src/lib.rs|write_executable|let mut writer = Command::new("/
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new("/bin/sh").arg("-c").arg(":").status().unwrap();
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new(&script).output()
 crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
-# Explicit local evidence inspection only. Fixed Poppler/Tesseract argv, managed bytes over stdin.
-crates/reports/src/source_funds_inspect.rs|run|let mut child = Command::new(program)
 # Managed Bitcoin Core, its private Tor client and the optional background session.
 crates/node/src/lib.rs|spawn|let mut cmd = Command::new(binary);
 crates/node/src/tor.rs|launch|let mut cmd = Command::new(binary);

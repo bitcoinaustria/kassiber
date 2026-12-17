@@ -296,9 +296,8 @@ fn describe(world: &SealedWorld, errors: &[SourceDiagnostic]) -> String {
         .join("; ")
 }
 
-/// Compile `document` and write its PDF. Any Typst error or warning is a
-/// renderer failure: a template must never silently drop content or a glyph.
-pub fn render(document: Document<'_>) -> Result<Rendered, String> {
+/// Both outputs use the same sealed world. Treat every layout warning as an error.
+fn layout(document: Document<'_>) -> Result<(SealedWorld, PagedDocument, Datetime), String> {
     use crate::palette::*;
     let created = document
         .created
@@ -351,6 +350,48 @@ pub fn render(document: Document<'_>) -> Result<Rendered, String> {
     if !compiled.warnings.is_empty() {
         return Err(describe(&world, &compiled.warnings));
     }
+    Ok((world, paged, created))
+}
+
+/// Produce ink from our own layout only. No PDF parser, file or URL input.
+/// For short reports, keep consecutive pages from one layout together.
+pub fn preview(
+    document: Document<'_>,
+    page: usize,
+) -> Result<(usize, Vec<(usize, String)>), String> {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    if document.template != REPORT || page == 0 {
+        return Err("Expected a report and a one-based page number".into());
+    }
+    let (_, paged, _) = layout(document)?;
+    let count = paged.pages().len();
+    let number = page.min(count);
+    if number == 0 {
+        return Err("Empty report".into());
+    }
+    let sheet = |n: usize| typst_svg::svg(&paged.pages()[n - 1], &Default::default());
+    let svg = sheet(number);
+    let mut budget = LIMIT
+        .checked_sub(svg.len())
+        .ok_or("Report page exceeds preview limit")?;
+    let mut sheets = vec![(number, svg)];
+    if count <= 5 {
+        for other in (1..=count).filter(|n| *n != number) {
+            let svg = sheet(other);
+            let Some(left) = budget.checked_sub(svg.len()) else {
+                sheets.truncate(1);
+                break;
+            };
+            budget = left;
+            sheets.push((other, svg));
+        }
+    }
+    Ok((count, sheets))
+}
+
+/// Compile `document` and write its PDF.
+pub fn render(document: Document<'_>) -> Result<Rendered, String> {
+    let (world, paged, created) = layout(document)?;
     let options = typst_pdf::PdfOptions {
         ident: Smart::Auto,
         creator: Smart::Custom(Some("Kassiber".into())),

@@ -1,3 +1,4 @@
+mod figures;
 use super::*;
 use kassiber_store::rusqlite::params;
 use std::collections::BTreeSet;
@@ -429,6 +430,12 @@ pub(super) fn report(
             ("yearLabel", s(book.label(year as i32))),
         ])
     });
+    let (current, needs_journals) = gain_explanation::fresh(conn, &profile)?;
+    let figures = if asset.is_none() {
+        figures::project(conn, &profile, year, current, needs_journals, sources)
+    } else {
+        None
+    };
     let mut result = dict([
         ("jurisdictionCode", s(country)),
         ("fiatCurrency", s(fiat)),
@@ -448,14 +455,14 @@ pub(super) fn report(
         (
             "status",
             dict([
-                (
-                    "needsJournals",
-                    Value::Bool(gain_explanation::fresh(conn, &profile)?.1),
-                ),
+                ("needsJournals", Value::Bool(needs_journals)),
                 ("quarantines", Value::Int(quarantines.into())),
             ]),
         ),
     ]);
+    if let Some(figures) = figures {
+        replace(&mut result, "countryFigures", figures);
+    }
     if let Some(labels) = labels {
         replace(&mut result, "taxYear", labels);
     }

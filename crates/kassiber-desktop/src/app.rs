@@ -33,6 +33,7 @@ use crate::i18n::t;
 use crate::kinds;
 use crate::model::{Badges, Snapshot};
 
+mod journals;
 mod snapshot_work;
 use snapshot_work::Prepared;
 
@@ -336,6 +337,7 @@ pub struct App {
     pub back: Vec<Route>,
     pub forward: Vec<Route>,
     pub busy: Busy,
+    journals: journals::Automatic,
     pub toasts: Vec<Toast>,
     pub next_toast: u64,
     /// App clock (seconds) as of the last poll.
@@ -633,6 +635,7 @@ impl App {
             back: vec![],
             forward: vec![],
             busy: Busy::default(),
+            journals: Default::default(),
             toasts: vec![],
             next_toast: 0,
             clock: 0.0,
@@ -896,6 +899,8 @@ impl App {
         }
         if queued {
             self.refresh_reads();
+        } else {
+            self.after_journal_inputs();
         }
     }
 
@@ -1353,8 +1358,12 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Packages and page results live only in the open extension screen.
-        if reply.error.is_none() && tag != "app.revision" && !kind.starts_with("ui.extensions.") {
+        // Keep extension payloads and private page drawings in their owning screen only.
+        if reply.error.is_none()
+            && tag != "app.revision"
+            && kind != "ui.reports.preview_layout"
+            && !kind.starts_with("ui.extensions.")
+        {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
@@ -1586,6 +1595,7 @@ impl App {
         let old_overview = std::mem::replace(&mut self.overview, Load::Idle);
         self.badges = None;
         self.busy = Busy::default();
+        self.journals = Default::default();
 
         let sort = self.txs.filters.sort;
         let old_txs = retire_async.then(|| self.txs.take_heavy());
@@ -1792,6 +1802,7 @@ impl App {
                 self.badges = serde_json::from_value(r.data.clone()).ok();
             }
             "app.revision" => self.on_revision(r),
+            "app.journal_health" | "app.journal_policy" => self.journal_check_reply(tag, r),
             "app.unlock" => self.on_unlock_reply(r),
             #[cfg(test)]
             "test.panic" => panic!("synthetic reply handler panic"),
@@ -2027,10 +2038,17 @@ impl App {
     /// `runJournalProcessingWith`: `auto_pair: false` recalculates without pairing exact
     /// matches (a Retry repeats the failed run's choice).
     pub fn process_journals_with(&mut self, auto_pair: bool) {
+        self.start_journal_processing(auto_pair, false);
+    }
+
+    fn start_journal_processing(&mut self, auto_pair: bool, automatic: bool) -> bool {
         if self.busy.processing || self.busy.syncing {
-            return;
+            return false;
         }
         let mut args = json!({"expected_scope": self.expected_scope()});
+        if automatic {
+            args["automatic"] = json!(true);
+        }
         if !auto_pair {
             args["auto_pair"] = json!(false);
         }
@@ -2039,8 +2057,11 @@ impl App {
             .is_some()
         {
             self.busy.processing = true;
+            self.journals.owns_request = automatic;
             crate::shell::maint::start_journals(self, auto_pair);
+            return true;
         }
+        false
     }
 }
 
@@ -2493,7 +2514,10 @@ pub(crate) mod tests {
     fn a_book_switch_starts_a_new_session() {
         let mut app = quiet_app();
         in_app(&mut app);
-        app.shell.journals_failed = Some("journal run failed".into());
+        app.shell.journals_failed = Some((
+            "journal run failed".into(),
+            crate::shell::maint::JournalRetry::Automatic,
+        ));
         crate::txdetail::open(&mut app, "tx-a", "details");
         app.pump();
         assert!(app.detail.open.is_some());

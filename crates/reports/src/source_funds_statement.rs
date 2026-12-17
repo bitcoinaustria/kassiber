@@ -42,7 +42,10 @@ fn choice<'a>(row: &'a J, key: &str, choices: &[&str]) -> Result<&'a str> {
         .ok_or_else(|| invalid("Unsupported statement choice"))
 }
 fn public(row: &J) -> Result<bool> {
-    match row.get("share") {
+    permission(row, "share")
+}
+fn permission(row: &J, key: &str) -> Result<bool> {
+    match row.get(key) {
         None => Ok(false),
         Some(J::Bool(v)) => Ok(*v),
         _ => Err(invalid("Disclosure requires a boolean")),
@@ -86,7 +89,14 @@ const ORIGINS: &[&str] = &[
 fn funding(row: &J, price: Option<&str>) -> Result<J> {
     fields(
         row,
-        &["source_id", "eur", "origins", "availability", "share"],
+        &[
+            "source_id",
+            "eur",
+            "origins",
+            "availability",
+            "share",
+            "share_quantity",
+        ],
     )?;
     let total = cents(row)?;
     if let Some(price) = price {
@@ -219,8 +229,17 @@ pub(super) fn plan(
         let price = purchase_price(conn, &profile_id, node)?;
         let date = text(node, "acquired_at");
         let date = day(&date).map(str::to_owned);
-        requirements.push(json!({"source_id":id,"date":date,"eur":price,"bank_matched":truthy(value(node,"bank_evidence"))}));
-        purchases.insert(id, (price, date, text(node, "fiat_currency")));
+        // The EUR price is for the entire purchase, even on a partial route.
+        // No client-supplied quantity or proportional allocation can stand in for it.
+        let btc_msat = (text(node, "asset") == "BTC")
+            .then(|| int(node, "amount_msat"))
+            .filter(|n| *n > 0);
+        let mut item = json!({"source_id":id,"date":date,"eur":price,"bank_matched":truthy(value(node,"bank_evidence"))});
+        if let Some(msat) = btc_msat {
+            item["btc_msat"] = json!(msat);
+        }
+        requirements.push(item);
+        purchases.insert(id, (price, date, text(node, "fiat_currency"), btc_msat));
     }
     let mut result = json!({"purchases":requirements,"gaps":[],"changes":[]});
     let Some(raw) = get(recipe, "statement") else {
@@ -248,7 +267,7 @@ pub(super) fn plan(
     let mut gaps = vec![];
     for row in entries(&d, "purchases")? {
         let id = string(row, "source_id")?;
-        let (price, date, currency) = purchases
+        let (price, date, currency, btc_msat) = purchases
             .get(id)
             .ok_or_else(|| invalid("Purchase is outside this case"))?;
         if !linked.insert(id) || !matches!(currency.as_str(), "EUR" | "" | "None") {
@@ -258,7 +277,15 @@ pub(super) fn plan(
         if claim["availability"] == "declared" {
             declared.insert(id);
         }
-        if public(row)? {
+        let share = public(row)?;
+        if permission(row, "share_quantity")? {
+            if !share {
+                return Err(invalid("A purchase quantity requires a shared purchase"));
+            }
+            claim["btc_msat"] =
+                json!(btc_msat.ok_or_else(|| invalid("Missing BTC purchase quantity"))?);
+        }
+        if share {
             claim["date"] = json!(date);
             claim["reference"] = json!(purchases.keys().position(|k| k == id).unwrap() + 1);
             shown.push(claim);
@@ -415,7 +442,7 @@ pub(super) fn plan(
                         row["source_id"]
                             .as_str()
                             .and_then(|id| purchases.get(id))
-                            .is_some_and(|(price, _, currency)| {
+                            .is_some_and(|(price, _, currency, _)| {
                                 matches!(currency.as_str(), "EUR" | "" | "None")
                                     && funding(row, price.as_deref()).is_ok()
                             })
@@ -453,6 +480,9 @@ pub(super) fn plan(
                 }
                 if let Some(J::Array(rows)) = fields.get_mut("purchases") {
                     for row in rows {
+                        if let Some(fields) = row.as_object_mut() {
+                            fields.remove("share_quantity");
+                        }
                         row["share"] = json!(false);
                     }
                 }

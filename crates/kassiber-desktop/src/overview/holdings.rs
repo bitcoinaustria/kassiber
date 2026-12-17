@@ -182,6 +182,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, x: &hm::Extras, 
         } else {
             0.0
         };
+        let comparison = t(if f.completeness.booked_basis_only {
+            "overview:widgets.tax.booked"
+        } else {
+            "overview:holdings.vsCostBasis"
+        });
         let txt = format!("{}{:.1}%", if pct >= 0.0 { "+" } else { "" }, pct);
         let pct_color = if pct >= 0.0 {
             tk.good.solid
@@ -194,12 +199,12 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, x: &hm::Extras, 
                 .gap(tk.r(0.25))
                 .child(sensitive(shown, tk.txs(500.0), pct_color, true))
                 .child(
-                    text(t("overview:holdings.vsCostBasis"))
+                    text(comparison.clone())
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg),
                 )
         } else {
-            let content = format!("{shown} {}", t("overview:holdings.vsCostBasis"));
+            let content = format!("{shown} {comparison}");
             row().child(
                 rune::rich(
                     content,

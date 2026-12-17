@@ -97,7 +97,7 @@ pub struct ShellUi {
     /// The book refresh in flight (its option and progress so far).
     pub run: maint::Run,
     /// The journal-processing failed condition (`journals.process-failed`), with its message.
-    pub journals_failed: Option<String>,
+    pub journals_failed: Option<(String, maint::JournalRetry)>,
     /// The "Skip to main content" link has keyboard focus (it shows only then, `sr-only
     /// focus:not-sr-only`).
     pub skip_focused: bool,
@@ -1104,6 +1104,25 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                     stick_bottom: false,
                 })
                 .children((!crate::txdetail::view::page_hidden(app)).then_some(main_content));
+            let main = if app.reports.print.is_none()
+                && matches!(app.route.path(), "/reports" | "/exit-tax")
+                && crate::reports::report::print::current_receipt(app).is_some()
+            {
+                main.scroll_margin(tk.page_pad())
+            } else {
+                main
+            };
+            // The PDF reader has its own scroll view. Keep the form's last
+            // offset while it is unmounted, including when a menu opened it.
+            let main = if matches!(app.route.path(), "/reports" | "/exit-tax")
+                && app.reports.print.is_none()
+                && app.reports.return_to_export.is_none()
+            {
+                let offset = app.reports.form_scroll.clone();
+                main.on_scroll_offset(move |pos| offset.set(Some(pos.offset[1])))
+            } else {
+                main
+            };
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
             let main = crate::nav::swipe_area(main);
             // The assistant's approval notice and closed bar sit under the page's scroll.

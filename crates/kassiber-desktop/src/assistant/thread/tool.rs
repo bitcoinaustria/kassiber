@@ -852,7 +852,9 @@ fn overview_summary(d: &Value) -> String {
             .unwrap_or_else(|| "EUR".into());
         parts.push(tr(key, &[("value", &crate::format::fiat(r, &book))]));
     }
-    if !basis_complete {
+    if comp["bookedBasisOnly"] == true {
+        parts.push(t("overview:widgets.tax.bookedOnly"));
+    } else if !basis_complete {
         parts.push(t(if state == "stale" {
             "assistant:tool.overviewSnapshot.basisStale"
         } else {

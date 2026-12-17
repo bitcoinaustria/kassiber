@@ -256,23 +256,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     let xs = tk.txs(400.0);
     // Cell 1: the 2 rem flow tile (`mt-0.5 rounded-md border`), `gap-3`, then the title line and
     // the wrapping `text-xs` wallet · date (· txid) line.
-    let fc = flow_chip(tk, flow);
-    let glyph = match flow {
-        Flow::Incoming => &I::ARROW_DOWN_RIGHT,
-        Flow::Outgoing => &I::ARROW_UP_RIGHT,
-        _ => &I::ARROW_LEFT_RIGHT,
-    };
-    // The table kit's leading slot: the direction glyph on its tinted 1.5 rem tile.
-    let lead = crate::ui::table::LEAD;
-    let tile = row()
-        .size(tk.r(lead), tk.r(lead))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(fc.bg)
-        .border(1.0, fc.ring)
-        .border_layout()
-        .a11y_hidden()
-        .child(ic(glyph, tk.r(0.875), fc.fg));
+    let tile = flow_tile(tk, flow);
     // A paired move or swap: its kind as the title ("Transfer", "Swap LBTC → BTC") and its two
     // wallets on their own line, "From → To", each name cut on its own.
     let route = route_of(r, flow);
@@ -1854,4 +1838,24 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(close)
             .child(dialog),
     );
+}
+
+pub(crate) fn flow_tile(tk: &Tk, flow: Flow) -> El {
+    let fc = flow_chip(tk, flow);
+    let glyph = match flow {
+        Flow::Incoming => &I::ARROW_DOWN_RIGHT,
+        Flow::Outgoing => &I::ARROW_UP_RIGHT,
+        _ => &I::ARROW_LEFT_RIGHT,
+    };
+    // The table kit's leading slot: the direction glyph on its tinted 1.5 rem tile.
+    let lead = crate::ui::table::LEAD;
+    row()
+        .size(tk.r(lead), tk.r(lead))
+        .center()
+        .radius(tk.r(0.375))
+        .fill(fc.bg)
+        .border(1.0, fc.ring)
+        .border_layout()
+        .a11y_hidden()
+        .child(ic(glyph, tk.r(0.875), fc.fg))
 }
