@@ -321,8 +321,8 @@ natively; generic `cancel` keeps Python's refusal.
 - [x] Port BTCPay wallet sources, payment ledgers, provenance enrichment of
   file-sourced wallets and `wallets sync-btcpay`
   ([wallet sync routes](docs/reference/rust-shell.md#wallet-sync-routes)).
-- [ ] Port BTCPay provenance enrichment on descriptor wallets (network inside
-  the chain publication savepoint) and node-wallet sync.
+- [x] Enrich mapped descriptor wallets with BTCPay provenance during chain publication.
+- [ ] Port BTCPay provenance enrichment on node-wallet sync.
 - [ ] Add main #707's `ownership` count to the native auto-pair summary (S4)
   ([connections](docs/reference/rust-shell.md#bull-bitcoin-wallet)).
 - [ ] Complete failure-path/TLS/proxy differential fixtures across all backend
@@ -2900,15 +2900,14 @@ Remaining:
   Remove store stays enabled when the store's only Lightning method belongs
   to an imported wallet; `wallets update --config` can write
   `btcpay_lightning` without the attach checks or its invoice route.
-- [ ] Show the Bark settlement mark on the store's Lightning method and offer
-  a reviewed conversion plan for an existing Lightning payment ledger after
-  Ark-checkout-off discovery finds its Bark wallet. Conversion can change the
-  journals and needs confirmation.
-- [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
-  role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
-  a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
-  instead of the amber payment-ledger label; reuse
-  `btcpay::ledger::is_ledger`. A wallet shared by two expanded stores keeps
+- [x] Import checked BTCPay stores with recommended methods and wallet refresh,
+  including a shared wallet when only a later store is checked. Show method logos.
+- [x] Trace settled BTCPay orders through unambiguous wallet spends and verified
+  transfers in source-of-funds reports, with disclosure controls for references.
+- [x] Offer reviewed conversion of an existing Lightning payment ledger
+  to full Bark history and normalize payment-ledger roles in store groups.
+- [x] Explain Bark settlement on invoice-only Lightning methods in store groups.
+- [ ] BTCPay store groups follow-up (Codex P2 on #874): A wallet shared by two expanded stores keeps
   unscoped balance-control keys (`wallets-bal-{key}`, `wallets-bal2-{key}` in
   `crates/kassiber-desktop/src/wallets/list.rs`), duplicate keys the scene
   accessibility check refuses in `wallets-list-stores`; scope them by group.

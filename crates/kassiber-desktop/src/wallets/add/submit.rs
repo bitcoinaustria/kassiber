@@ -484,9 +484,16 @@ pub fn submit_label(app: &App) -> String {
     {
         "add.submit.saving"
     } else if k == SetupKind::Btcpay {
+        if super::btcpay::converting(app) {
+            return crate::i18n::t("connections:add.btcpay.confirmBark");
+        }
         if super::btcpay::reviewing(app) {
             return crate::i18n::tc(
-                "connections:add.btcpay.saveStores",
+                if f.sync_after {
+                    "connections:add.btcpay.importStores"
+                } else {
+                    "connections:add.btcpay.saveStores"
+                },
                 super::btcpay::selected_count(app),
                 &[],
             );
@@ -2279,6 +2286,9 @@ fn on_job(app: &mut App, r: &Reply) {
             next_sync_job(app, job);
         }
         Stage::BtcpayCreate => {
+            if d["bark_conversion"].is_object() {
+                crate::shell::maint::record_journal_step(app, &d["journals"]);
+            }
             let created = super::btcpay::created(app, d);
             if job.form.sync_after {
                 job.syncs.extend(created.sync);

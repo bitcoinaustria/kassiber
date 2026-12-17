@@ -305,6 +305,11 @@ balance source; do not push users towards watch-only wallets. Explain the
 permission trade-off and let the user choose: a wallet-history key, or mapping
 the store to a wallet they already track.
 
+In the desktop, choose stores and **Import stores** to apply the recommended
+methods and refresh new and linked wallets. Individual changes are under
+**Advanced settings**. A switch of an existing Lightning ledger to Bark
+requires its own confirmation.
+
 Setup actions per store payment method: `wallet_source` (import BTCPay wallet
 history), `existing_wallet` (the store pays into a wallet Kassiber tracks),
 `payment_ledger` (Lightning, LNURL, and bitcoin plugin rails Kassiber cannot
@@ -314,10 +319,17 @@ an already imported wallet), `skip`. A payment ledger only sees what passes
 through BTCPay; withdrawals made outside it need their own record, and it needs
 a key that can read payouts. A Bark store (`BTC-ARK`) with plugin 0.10 or later
 is a `wallet_source` for the read-only key: the whole Bark wallet with its fees.
-A `BTC-ARK` ledger switches to it on the next sync and keeps the payments it
-booked; a payment it cannot match stops the sync (`bark_migration_conflict`)
-with the book unchanged. Lightning payments that settle into Bark belong to
-the Bark wallet, never also to a `BTC-LN` ledger. A configured wallet source or ledger stays until
+A `BTC-ARK` ledger alone switches on sync. When an existing Lightning
+ledger receives through Bark, direct the user to the saved BTCPay setup,
+**Check key and stores**, then **Review switch to Bark** for that store.
+Confirmation imports sweeps and fees, keeps matched payments, archives
+a separate emptied Lightning ledger and runs the normal local import
+journal step if enabled. An unmatched payment stops the switch.
+Keep Lightning and LNURL as invoice records. Map the receiving on-chain
+wallet if already tracked by descriptor. Refresh it and process journals
+to match verified sweeps and carry basis. A unique confirmed BTC receipt
+can use BTCPay's explicit rate in the book currency before market rates.
+This price alone does not classify income. A configured wallet source or ledger stays until
 its wallet is archived. One wallet
 is imported once: stores that share a wallet, or the same store reached through
 a second API key, must not become two wallet sources or two ledgers; the core

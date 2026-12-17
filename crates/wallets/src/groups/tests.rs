@@ -250,6 +250,119 @@ fn a_lightning_link_guards_the_whole_ledger_group_and_names_its_wallet() {
 }
 
 #[test]
+fn unsupported_plugin_does_not_change_lightning_setup() {
+    use crate::btcpay::setup::{field, plan, routes_from_plan};
+    use kassiber_chain::btcpay::{discovery::Inspection, normalize::normalize_payment_method};
+    use kassiber_pyjson::PyStr;
+    let methods = ["ARKADE", "BTC-LN", "BTC-LNURL"].map(|id| {
+        normalize_payment_method(
+            &PyStr::from("store"),
+            &dict([("paymentMethodId", s(id)), ("enabled", Value::Bool(true))]),
+        )
+        .unwrap()
+    });
+    let inspection = Inspection {
+        public: dict([
+            ("payment_methods", Value::List(methods.into())),
+            ("stores", Value::List(vec![dict([("id", s("store"))])])),
+        ]),
+        grant: Default::default(),
+        previews: vec![],
+    };
+    let plan = plan(&book(), "p", &inspection, "shop", &test_backends(), None).unwrap();
+    let routes = routes_from_plan(&plan, &[], true).unwrap();
+    assert_eq!(routes.len(), 2, "{routes:?}");
+    for route in routes {
+        assert_ne!(field(&route, "payment_method_id"), &s("ARKADE"));
+        assert_eq!(field(&route, "action"), &s("payment_ledger"));
+    }
+}
+
+#[test]
+fn btcpay_shared_history_alternatives_require_access_and_no_existing_mapping() {
+    use crate::btcpay::setup::{field, plan, routes_from_plan};
+    use kassiber_chain::btcpay::discovery::Inspection;
+    let conn = book();
+    let config = test_backends();
+    // Deliberately discover the stores in a different order than their names.
+    let stores = [("C", true), ("A", true), ("B", false), ("D", true)];
+    let methods = stores.map(|(id, _)| {
+        dict([
+            ("store_id", s(id)),
+            ("payment_method_id", s("BTC-CHAIN")),
+            ("rail", s("onchain")),
+            ("bitcoin_asset", Value::Bool(true)),
+            ("sync_supported", Value::Bool(true)),
+            ("wallet_fingerprint", s("preview")),
+        ])
+    });
+    let inspection = Inspection {
+        public: dict([
+            ("payment_methods", Value::List(methods.into())),
+            (
+                "stores",
+                Value::List(
+                    stores
+                        .map(|(id, access)| {
+                            dict([
+                                ("id", s(id)),
+                                ("name", s(id)),
+                                (
+                                    "capabilities",
+                                    dict([("wallet_history", Value::Bool(access))]),
+                                ),
+                            ])
+                        })
+                        .into(),
+                ),
+            ),
+        ]),
+        grant: Default::default(),
+        previews: vec![],
+    };
+    let discover = || plan(&conn, "p", &inspection, "shop", &config, None).unwrap();
+    let fresh = discover();
+    let Value::List(methods) = field(&fresh, "payment_methods") else {
+        panic!()
+    };
+    let priority = |i: usize| field(&methods[i], "shared_source_priority");
+    assert_eq!(priority(0), &Value::Int(2.into()));
+    assert_eq!(priority(1), &Value::Null);
+    assert_eq!(priority(2), &Value::Null);
+    assert_eq!(priority(3), &Value::Int(3.into()));
+    let recommended = routes_from_plan(&fresh, &[], true).unwrap();
+    for r in &recommended {
+        let expected = if field(r, "store_id") == &s("A") {
+            "wallet_source"
+        } else {
+            "provenance_only"
+        };
+        assert_eq!(field(r, "action"), &s(expected));
+    }
+
+    wallet(
+        &conn,
+        "p",
+        "one",
+        "Online",
+        "descriptor",
+        r#"{"btcpay_provenance":[{"backend":"shop","store_id":"D","payment_method_id":"BTC-CHAIN"}]}"#,
+    );
+    let mapped = discover();
+    let Value::List(methods) = field(&mapped, "payment_methods") else {
+        panic!()
+    };
+    assert!(methods
+        .iter()
+        .all(|m| field(m, "shared_source_priority") == &Value::Null));
+    let recommended = routes_from_plan(&mapped, &[], true).unwrap();
+    assert!(recommended
+        .iter()
+        .all(|r| field(r, "action") != &s("wallet_source")));
+    assert_eq!(field(&recommended[3], "action"), &s("existing_wallet"));
+}
+
+#[test]
 fn same_store_id_on_another_backend_does_not_bypass_the_fingerprint_check() {
     use crate::btcpay::setup;
     use kassiber_chain::btcpay::discovery::Inspection;

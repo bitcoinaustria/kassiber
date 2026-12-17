@@ -990,6 +990,12 @@ an opaque `wallet_fingerprint`, local ownership recognition (`owned_by`),
 shared-wallet and other-key notes, per-action availability, and a
 `recommendation`, plus `warnings`, `sibling_backends`, `existing_routes`,
 `book_network`, `detected_network`, and `key_upgrade`/`key_read_only` guides.
+Eligible alternatives to a shared on-chain wallet source can carry
+`shared_source_priority`. The desktop uses the lowest eligible priority
+among checked stores if no checked route already supplies or maps that
+wallet. An explicit edit overrides an alternative. **Import stores** sends
+the checked routes, then requests a refresh of the distinct returned wallets.
+Turning off that refresh keeps the record import.
 Configured stores carry a local `sync_state` (last attempt, last success, last
 error code, `stale`); stale ones add a `stale_store_data` warning because
 BTCPay never pushes updates. It reads
@@ -1670,7 +1676,7 @@ Wallets list. It reads the routes setup stored and writes nothing:
 - a wallet the user tracks (`mapped`): its `btcpay_provenance` routes, and a
   Lightning wallet's `btcpay_lightning` links (a store's `BTC-LN` or
   `BTC-LNURL` settles in it);
-- invoice-only methods (`records_only`): `provenance_only` account routes
+- records-only methods (`records_only`): `provenance_only` account routes
   whose method no wallet in the group books.
 
 The answer is `summary` (`groups`, `backends`, distinct `wallets`) and
@@ -1688,7 +1694,7 @@ describe the last successful fetch for that backend and store, which can
 be incremental. A `null` payout count means payouts were unavailable or
 omitted on that fetch. Zero means the payout read succeeded and returned
 no rows. A failed attempt preserves the last successful timestamp and counts.
-The read never includes server error messages or invoice contents.
+The read excludes server error messages and raw invoices.
 
 The group takes its `label` from the mapped route's optional `store_name`
 or the invoice-only route's label (`label_source: "route"`). The fallback is
