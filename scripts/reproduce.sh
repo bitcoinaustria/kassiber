@@ -27,7 +27,9 @@ channel=prerelease compare=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --channel) channel="${2:-}"; shift 2 ;;
-    --compare) compare="${2:-}"; shift 2 ;;
+    --compare)
+      [ -n "${2:-}" ] || { echo "--compare needs a directory with the release downloads" >&2; exit 2; }
+      compare="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -35,10 +37,16 @@ done
 case "$channel" in dev|prerelease|release) ;; *) echo "--channel is dev, prerelease or release" >&2; exit 2 ;; esac
 if [ -n "$compare" ]; then
   [ -d "$compare" ] || { echo "--compare needs a directory with the release downloads: $compare" >&2; exit 2; }
-  compare="$(cd "$compare" && pwd)"
+  compare="$(cd "$compare" && pwd -P)"
+  case "$compare/" in
+    "$(pwd -P)/target/reproduce/"*) echo "--compare must be outside target/reproduce, which this script clears" >&2; exit 2 ;;
+  esac
 fi
 
 commit="$(git rev-parse HEAD)"
+# The commit time, as release CI uses, not an epoch the environment carries.
+SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$commit")"
+export SOURCE_DATE_EPOCH
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "warning: the checkout has local changes; the binaries will not match a release" >&2
 fi
@@ -79,6 +87,15 @@ else
   (cd "$deb_tree" && ar x "$deb" && tar -xf data.tar.* ./usr/bin/kassiber-ui)
 fi
 mv "$deb_tree/usr/bin/kassiber-ui" "$published/kassiber-ui"
+
+# Only regular files count: a symlink in a download would compare whatever it
+# points at, such as the rebuilt binary itself.
+for binary in kassiber kassiber-ui; do
+  if [ -L "$published/$binary" ] || [ ! -f "$published/$binary" ]; then
+    echo "$binary in the downloads is not a regular file" >&2
+    exit 1
+  fi
+done
 
 echo
 echo "Published (from $compare):"

@@ -97,8 +97,10 @@ binary unchanged.
 
 ## Linux x86_64
 
-`scripts/build-linux-x64-rust-artifacts.sh` runs the CI Linux legs locally and
-writes `dist/linux-x64/`. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
+`scripts/build-linux-x64-rust-artifacts.sh` runs the CI Linux packaging steps
+locally and writes `dist/linux-x64/`. It builds on the host, not in the release
+container, so its binaries follow the host's glibc and toolchain; use
+`scripts/reproduce.sh` to rebuild release bytes. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
 `appimagetool` and an AppImage runtime file (`--appimage-runtime`) and stops
 unless `--allow-partial` is given. It never downloads anything itself, and the
 desktop packaging script hands appimagetool the runtime file so it does not

@@ -53,12 +53,18 @@ fi
 cargo_cache="$ROOT/target/release-container-cargo"
 mkdir -p "$cargo_cache"
 
-# Same user as the host, so the outputs belong to whoever ran this. Podman
-# runs rootless containers as the caller already.
+# Same user as the host, so the outputs belong to whoever ran this. Rootless
+# Docker already maps the container's root to the caller (another uid would
+# land on a subordinate id that cannot write the checkout); Podman keeps the
+# caller's id with keep-id.
 user_args=(--user "$(id -u):$(id -g)")
-[ "$engine" = podman ] && user_args=(--userns=keep-id)
+if [ "$engine" = podman ]; then
+  user_args=(--userns=keep-id)
+elif "$engine" info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootless'; then
+  user_args=()
+fi
 
-exec "$engine" run --rm "${user_args[@]}" \
+exec "$engine" run --rm ${user_args[@]+"${user_args[@]}"} \
   -e HOME=/tmp \
   -e CARGO_HOME=/cargo \
   -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
