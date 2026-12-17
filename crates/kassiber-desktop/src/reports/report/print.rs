@@ -364,6 +364,9 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
     let path = app.route.path();
     let (report, original, year) = match form {
         Form::Report(fmt, draft) if path == "/reports" => {
+            if !app.reports.report.valid_selection(fmt) {
+                return None;
+            }
             let year = super::effective_year(app)?;
             let (kind, options) = super::form_request(app, fmt, year, draft);
             let report = match kind {
@@ -2328,6 +2331,13 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         app.route = Route("/reports".into());
         app.reports.report.year = Some(2026);
+        app.reports
+            .report
+            .update_wallets(vec![super::super::WalletChoice {
+                id: "a".into(),
+                label: "A".into(),
+                chain: String::new(),
+            }]);
         app.locked = false;
         app.prefs.privacy = Privacy::Normal;
         let form = Form::Report(Fmt::SummaryPdf, false);

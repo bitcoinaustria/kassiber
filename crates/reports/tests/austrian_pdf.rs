@@ -365,30 +365,29 @@ fn a_long_wallet_name_keeps_every_disposal_column_on_the_page() {
     assert_eq!(rendered.off_page, Vec::<String>::new());
 }
 
-/// A summary whose range reaches back before the crypto Kennzahlen (2022) lists the years that
-/// have them instead of refusing the whole summary.
+/// Even a range spanning multiple filing years must stay inside the selected portfolio.
 #[test]
-fn an_austrian_summary_before_2022_skips_the_years_without_kennzahlen() {
+fn portfolio_periods_never_append_book_wide_filing_totals() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
     let conn = book.connection();
     conn.execute_batch(include_str!("data/book.sql")).unwrap();
     conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p';")
         .unwrap();
-    let args = kassiber_pytext::loads(
-        r#"{"workspace": "ws", "profile": "p", "start": "2019-01-01T00:00:00Z", "end": "2023-06-30T00:00:00Z"}"#,
-    )
-    .unwrap();
-    let model = report_design::summary_model(conn, &args, &Fixed)
-        .unwrap_or_else(|e| panic!("summary refused: {}", error(e)));
-    let model: serde_json::Value =
-        serde_json::from_str(&kassiber_pyjson::dumps(&model, &Default::default()).unwrap())
-            .unwrap();
-    let years: Vec<&str> = model["kennzahlen"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(years, ["2022", "2023"]);
+    for period in [
+        r#""start":"2019-01-01T00:00:00Z","end":"2023-06-30T00:00:00Z""#,
+        r#""year":2024"#,
+    ] {
+        let args = kassiber_pytext::loads(&format!(
+            r#"{{"workspace":"ws","profile":"p","wallets":["cold"],{period}}}"#
+        ))
+        .unwrap();
+        let model = report_design::summary_model(conn, &args, &Fixed).unwrap();
+        assert!(kassiber_envelope::get(&model, "kennzahlen").is_none());
+        let doc = report_design::summary(&model);
+        assert!(doc
+            .sections
+            .iter()
+            .all(|section| section.id != "country_at"));
+    }
 }

@@ -398,6 +398,9 @@
     "draftHint": "Erstellt einen Entwurf mit Wasserzeichen, ohne einen eingereichten Bericht zu speichern.",
     "exportFile": "{{file}} exportieren",
     "exportFileAs": "{{file}} als {{format}} exportieren",
+    "scopeLost": "Wähle die Wallets für diesen Export erneut aus.",
+    "scopeLoading": "Wallets werden geladen …",
+    "scopeError": "Wallets konnten nicht geladen werden. Öffne die Berichte erneut.",
     "walletPicker": {
       "all": "Alle ({{count}})",
       "some": "{{selected}} von {{total}}",

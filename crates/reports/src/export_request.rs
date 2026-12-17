@@ -833,7 +833,7 @@ pub(super) fn preview_layout(
         "austrian_e1kv" => ("ui.reports.export_austrian_e1kv_pdf", &["year"]),
         "summary" => (
             "ui.reports.export_summary_pdf",
-            &["year", "wallets", "include_snapshot"],
+            &["year", "start", "end", "wallets", "include_snapshot"],
         ),
         "wealth" => (
             "ui.reports.export_wealth_pdf",
@@ -859,7 +859,9 @@ pub(super) fn preview_layout(
         if !(allowed.contains(&key) || matches!(key, "draft" | "privacy_mode"))
             || !match key {
                 "year" => matches!(v, Value::Int(_)),
-                "as_of" | "departure_date" | "destination" => matches!(v, Value::Str(_)),
+                "as_of" | "start" | "end" | "departure_date" | "destination" => {
+                    matches!(v, Value::Str(_))
+                }
                 "wallets" => {
                     matches!(v, Value::List(items) if items.iter().all(|i| matches!(i, Value::Str(_))))
                 }
@@ -961,6 +963,55 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn portfolio_preview_and_direct_pdf_stay_scoped_even_with_names_hidden() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        // Cold has a disposal in tax year 2025. Hot has separate income.
+        for period in [
+            r#""year":2025"#,
+            r#""start":"2024-12-31T23:00:00Z","end":"2025-01-15T00:00:00Z""#,
+        ] {
+            for private in [true, false] {
+                let args = kassiber_pytext::loads(&format!(
+                    r#"{{"wallets":["cold"],"privacy_mode":{private},{period}}}"#
+                ))
+                .unwrap();
+                let (model, doc) = report_design::summary_document(conn, &args, &Fixed).unwrap();
+                assert!(!doc
+                    .sections
+                    .iter()
+                    .any(|section| section.id == "country_at"));
+                assert!(get(&model, "kennzahlen").is_none());
+                let content = format!("{:?}", doc.sections);
+                assert!(!content.contains("Hot"));
+                assert_eq!(content.contains("Cold"), !private);
+                let wallets = value(value(&model, "summary"), "wallets");
+                assert!(
+                    matches!(wallets,Value::List(v) if v.len()==1 && text(&v[0],"label")=="Cold")
+                );
+                let layout = preview_layout(
+                    conn,
+                    &dict([
+                        ("report", s("summary")),
+                        ("page", Value::Int(1.into())),
+                        ("options", args.clone()),
+                    ]),
+                    &Fixed,
+                )
+                .unwrap();
+                let direct = report_design::prepare_summary(conn, &args, &Fixed).unwrap();
+                assert_eq!(int(&layout, "pages"), int(&direct.metadata, "pages"));
+                assert!(int(&layout, "pages") > 0);
+            }
+        }
+    }
+
     #[test]
     fn exit_tax_exports_refuse_an_assumed_price() {
         let root = tempfile::tempdir().unwrap();
