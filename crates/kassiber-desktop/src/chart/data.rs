@@ -453,6 +453,13 @@ pub struct Ev {
     pub tooltip_rows: Box<[usize]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasisCoverage {
+    Complete,
+    BookedOnly,
+    Incomplete,
+}
+
 /// `TreasuryChartPoint`.
 #[derive(Clone, Debug)]
 pub struct Pt {
@@ -462,7 +469,7 @@ pub struct Pt {
     pub value_eur: f64,
     pub cost_basis: f64,
     pub unrealized: f64,
-    pub basis_incomplete: bool,
+    pub coverage: BasisCoverage,
     pub price: f64,
     pub avg_cost: Option<f64>,
     pub l_bal: Option<f64>,
@@ -559,7 +566,11 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
             value_eur: value,
             cost_basis: basis,
             unrealized: value - basis,
-            basis_incomplete: incomplete,
+            coverage: if incomplete {
+                BasisCoverage::Incomplete
+            } else {
+                BasisCoverage::Complete
+            },
             price,
             avg_cost: avg,
             l_bal: Some(balance),
@@ -623,6 +634,26 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
     base.extend(filled);
     base.sort_by(|a, b| a.sort_ms.total_cmp(&b.sort_ms));
 
+    // Only the latest daily close has an independently known booked quantity.
+    // Earlier points and transaction markers retain their own coverage boundary.
+    let c = &s.fiat.completeness;
+    if c.booked_basis_only
+        && c.show_basis()
+        && !c.market_rate_missing
+        && let Some(last) = base.last_mut()
+        && let Some(msat) = c.basis_covered_msat
+        && last.coverage == BasisCoverage::Incomplete
+        && last.price > 0.
+    {
+        // The daily quote may differ from the latest quote in the overview.
+        let booked_btc = msat / 1e11;
+        last.cost_basis = s.fiat.eur_cost_basis;
+        last.unrealized = booked_btc * last.price - last.cost_basis;
+        last.coverage = BasisCoverage::BookedOnly;
+        last.avg_cost =
+            (booked_btc > 0. && last.cost_basis > 0.).then(|| last.cost_basis / booked_btc);
+        last.l_avg = last.avg_cost;
+    }
     let latest_balance = s.latest_balance_btc();
     let mut by_day = std::collections::HashMap::with_capacity(base.len());
     for (i, p) in base.iter().enumerate() {
@@ -688,7 +719,11 @@ pub fn build(s: &Snapshot, evs: &[Event]) -> Arc<Vec<Pt>> {
             value_eur: value,
             cost_basis: basis,
             unrealized: value - basis,
-            basis_incomplete: incomplete,
+            coverage: if incomplete {
+                BasisCoverage::Incomplete
+            } else {
+                BasisCoverage::Complete
+            },
             price: e.price,
             avg_cost: avg,
             l_bal: Some(balance),
@@ -1092,6 +1127,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_last_close_can_use_the_current_booked_quantity() {
+        let s=Snapshot::parse(&serde_json::json!({
+          "fiat":{"eurCostBasis":100,"eurBalance":105,"eurUnrealized":40,"completeness":{
+              "state":"incomplete","bookedBasisOnly":true,"costBasisComplete":false,
+              "quarantineCount":1,"basisCoveredMsat":100000000000_i64,
+              "reasons":["quarantines"],"earliestIncompleteAt":"2026-03-04T12:00:00Z"}},
+          "portfolioSeries":[{"date":"2026-03-04","balanceBtc":0.75,"valueEur":80,"costBasisEur":100},
+                             {"date":"2026-03-05","balanceBtc":0.75,"valueEur":90,"costBasisEur":100}]
+        })).unwrap();
+        let points = build(&s, &[]);
+        assert_eq!(points[0].coverage, BasisCoverage::Incomplete);
+        assert!(points[0].avg_cost.is_none());
+        assert_eq!(points[1].coverage, BasisCoverage::BookedOnly);
+        assert_eq!(points[1].price, 120.);
+        assert_eq!(points[1].avg_cost, Some(100.));
+        assert_eq!(points[1].unrealized, 20.);
+        assert_eq!(points[1].value_eur, 90.);
+    }
+
+    #[test]
     fn grouped_dots_keep_event_order_and_original_balances_after_rebasing() {
         let s = Snapshot::parse(&serde_json::json!({
             "activityTxs":[
@@ -1211,7 +1266,7 @@ mod tests {
                     value_eur: 0.0,
                     cost_basis: 0.0,
                     unrealized: 0.0,
-                    basis_incomplete: false,
+                    coverage: BasisCoverage::Complete,
                     price: 0.0,
                     avg_cost: None,
                     l_bal: Some(b),

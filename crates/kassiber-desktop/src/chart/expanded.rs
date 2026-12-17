@@ -2,6 +2,7 @@
 
 use rune::{Cx, El, col, row, text};
 
+use super::data::BasisCoverage;
 use super::{Geo, View, card};
 use crate::app::App;
 use crate::format;
@@ -94,12 +95,13 @@ pub fn inspector(app: &App, tk: &Tk, s: &Snapshot, g: &Geo) -> El {
     );
     let Some(p) = p else { return a };
     let dash = || "—".to_owned();
-    let basis = if p.basis_incomplete {
+    let incomplete = p.coverage == BasisCoverage::Incomplete;
+    let basis = if incomplete {
         dash()
     } else {
         format::fiat(p.cost_basis, &cur)
     };
-    let (unreal, tone) = if p.basis_incomplete {
+    let (unreal, tone) = if incomplete {
         (dash(), tk.fg)
     } else {
         (
@@ -122,20 +124,34 @@ pub fn inspector(app: &App, tk: &Tk, s: &Snapshot, g: &Geo) -> El {
         &t("overview:inspector.unrealized"),
         sensitive(unreal, v, tone, hide),
     );
-    if p.basis_incomplete {
+    if incomplete {
         basis_cell = basis_cell.help(hint.clone());
         unreal_cell = unreal_cell.help(hint);
     }
-    a.child(cell(
-        tk,
-        &t("overview:inspector.value"),
-        sensitive(format::fiat(p.value_eur, &cur), v, tk.fg, hide),
-    ))
-    .child(cell(
-        tk,
-        &t("overview:inspector.btc"),
-        sensitive(format::btc(p.balance, 8, false), v, tk.fg, hide),
-    ))
-    .child(basis_cell)
-    .child(unreal_cell)
+    let observed = a
+        .child(cell(
+            tk,
+            &t("overview:inspector.value"),
+            sensitive(format::fiat(p.value_eur, &cur), v, tk.fg, hide),
+        ))
+        .child(cell(
+            tk,
+            &t("overview:inspector.btc"),
+            sensitive(format::btc(p.balance, 8, false), v, tk.fg, hide),
+        ));
+    if p.coverage == BasisCoverage::BookedOnly {
+        observed.child(
+            col()
+                .gap(2.)
+                .child(
+                    text(t("overview:widgets.tax.booked"))
+                        .font(tk.t3xs(500.))
+                        .color(tk.muted_fg),
+                )
+                .child(row().gap(6.).child(basis_cell).child(unreal_cell))
+                .help(t("overview:widgets.tax.bookedOnly")),
+        )
+    } else {
+        observed.child(basis_cell).child(unreal_cell)
+    }
 }

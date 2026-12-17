@@ -204,6 +204,19 @@ fn cause_panel(
     }
     if count > 0 {
         let att_count = snap.attention_count();
+        // A stale journal can still list payments that have since confirmed.
+        let pending = if warning {
+            0
+        } else {
+            snap.summary["by_reason"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["reason"] == "pending_onchain_confirmation")
+                .map_or(0, |r| model::num(r, "count") as usize)
+                .min(att_count)
+        };
+        let actionable = att_count - pending;
         let waiting = snap.waiting_count();
         let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.125)).child(
             row()
@@ -217,10 +230,14 @@ fn cause_panel(
                         .font(tk.tsm(600.0))
                         .color(tk.fg),
                 )
-                .child(
-                    text(tc("journals:quarantine.summary.needsYou", att_count, &[]))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
+                .children(
+                    [
+                        ("journals:quarantine.summary.needsYou", actionable),
+                        ("journals:quarantine.summary.pending", pending),
+                    ]
+                    .into_iter()
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(key, n)| text(tc(key, n, &[])).font(tk.txs(400.0)).color(tk.muted_fg)),
                 ),
         );
         if waiting > 0 {
@@ -259,7 +276,7 @@ fn cause_panel(
             .items_start()
             .justify_between()
             .child(left);
-        if app.prefs.ai_features && att_count > 0 {
+        if app.prefs.ai_features && actionable > 0 {
             // `FixWithAssistant`: disabled while an answer streams.
             let idle = !app.assistant.streaming;
             let mut b = btn::button(
@@ -272,7 +289,7 @@ fn cause_panel(
                 idle,
             );
             if idle {
-                b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, att_count));
+                b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, actionable));
             }
             summary = summary.child(b);
         }

@@ -1184,6 +1184,8 @@
       "custody_unresolved": "Die Verwahrung zwischen deinen Wallets ist nicht vollständig geklärt.",
       "market_rate_missing": "Es gibt keinen aktuellen Marktkurs, daher werden keine Werte angezeigt.",
       "basis_incomplete": "Die Anschaffungskosten sind unvollständig.",
+      "booked_basis_excludes_unconfirmed_one": "Das Guthaben kann bereits {{count}} unbestätigte Zahlung enthalten. Anschaffungskosten und Gewinne beziehen sich auf den gebuchten Bestand.",
+      "booked_basis_excludes_unconfirmed_other": "Das Guthaben kann bereits {{count}} unbestätigte Zahlungen enthalten. Anschaffungskosten und Gewinne beziehen sich auf den gebuchten Bestand.",
       "more_transactions_one": "{{count}} weitere Transaktion passt; frag nach, um mehr zu sehen.",
       "more_transactions_other": "{{count}} weitere Transaktionen passen; frag nach, um mehr zu sehen.",
       "other": "Hinweis: {{code}}",

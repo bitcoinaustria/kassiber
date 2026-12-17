@@ -669,6 +669,10 @@ Quarantine causes typically include:
   Core RPC wallet rows do not yet stamp it, so Core mempool activity remains on
   the prior journal path because Kassiber cannot distinguish those rows from
   graphless imports using `confirmed_at` alone.
+  When these pending rows are the only holds and booked prices and custody
+  are resolved, the overview shows booked cost basis and gains excluding
+  pending amounts and fees. A fresh journal is required. The observed balance
+  may already reflect those payments. Report checks still use all holds.
 - `conflicting_spend` — transactions share a prevout and current chain
   evidence has not settled which one won: none of them is confirmed, two or
   more claim to be (contradictory chain data, including an imported claim),

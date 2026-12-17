@@ -680,7 +680,11 @@ fn overview_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built 
     }
     if kassiber_envelope::truthy(field(completeness, "quarantineCount")) {
         caveats.push(caveat(
-            "quarantines",
+            if kassiber_envelope::truthy(field(completeness, "bookedBasisOnly")) {
+                "booked_basis_excludes_unconfirmed"
+            } else {
+                "quarantines"
+            },
             int(field(completeness, "quarantineCount")),
         ));
     }
@@ -2091,6 +2095,32 @@ pub fn render(book: &mut dyn Book, arguments: &Value) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_explains_booked_only_gains_without_claiming_complete_coverage() {
+        let payload = dict([(
+            "fiat",
+            dict([
+                (
+                    "completeness",
+                    dict([
+                        ("bookedBasisOnly", Value::Bool(true)),
+                        ("costBasisComplete", Value::Bool(false)),
+                        ("quarantineCount", 1.into()),
+                    ]),
+                ),
+                ("eurUnrealized", Value::Float(20.0)),
+            ]),
+        )]);
+        let (_, _, caveats, extras) = overview_visual(&Value::Null, &payload, "EUR");
+        assert_eq!(
+            caveats,
+            vec![caveat("booked_basis_excludes_unconfirmed", Some(1))]
+        );
+        let stats = &extras.iter().find(|(key, _)| *key == "stats").unwrap().1;
+        assert_eq!(field(stats, "basis_complete"), &Value::Bool(false));
+        assert_eq!(number(field(stats, "unrealized")), Some(20.0));
+    }
 
     #[test]
     fn cash_flow_periods_start_where_the_transactions_page_does() {
