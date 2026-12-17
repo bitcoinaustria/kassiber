@@ -529,7 +529,7 @@ pub struct BookRefresh {
     held: Vec<(&'static str, String, Delivery)>,
     /// A refresh asked for while this one runs: one follow-up cycle.
     queued: bool,
-    /// Keep a local demo reload read-only through the last coalesced pass.
+    /// Only a normal refresh can request journal maintenance for a batch.
     mode: RefreshMode,
     before: Option<BookView>,
 }
@@ -789,7 +789,7 @@ impl App {
         }
         if self.cycle.phase != Phase::Idle {
             self.cycle.queued = true;
-            if mode == RefreshMode::ReadOnly {
+            if mode == RefreshMode::Normal {
                 self.cycle.mode = mode;
             }
             return;
@@ -2041,7 +2041,14 @@ impl App {
             .as_ref()
             .is_some_and(|session| session.example == crate::demo::Example::Business)
         {
-            self.refresh_reads_with(RefreshMode::ReadOnly);
+            // A new read cycle invalidates an in-flight health check. Let the independent
+            // request recheck the final badges even if its own read cycle already ended.
+            let mode = if self.journals_updating() {
+                RefreshMode::Normal
+            } else {
+                RefreshMode::ReadOnly
+            };
+            self.refresh_reads_with(mode);
             self.toast(
                 ToastTone::Info,
                 &t("chrome:demo.localRefresh"),

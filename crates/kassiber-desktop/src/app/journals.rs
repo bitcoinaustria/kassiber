@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn business_demo_reload_cannot_schedule_journals_even_when_coalesced() {
+    fn business_demo_reload_neither_requests_nor_cancels_journal_maintenance() {
         for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut a = book();
             a.demo.active = Some(crate::app::tests::business_demo_session());
@@ -304,23 +304,53 @@ mod tests {
                 a.refresh_reads();
             }
             a.refresh_book_from_title_bar(true);
+            a.refresh_book(false);
             if after {
                 a.refresh_reads();
             }
             a.release_cycle();
-            if before || after {
-                assert_eq!(a.cycle.phase, Phase::StartRev);
+            assert_eq!(a.cycle.phase, Phase::StartRev);
+            assert!(!a.journals_updating());
+            a.release_cycle();
+            assert_eq!(a.cycle.phase, Phase::Idle);
+            if !before && !after {
+                assert!(!a.journals_updating());
+                assert!(a.sent.iter().all(|(k, _)| k != "ui.workspace.health"));
+
+                // A later independent mutation still gets its own check.
+                a.refresh_reads();
                 a.release_cycle();
             }
-            assert_eq!(a.cycle.phase, Phase::Idle);
-            assert!(!a.journals_updating());
-            assert!(a.sent.iter().all(|(k, _)| k != "ui.workspace.health"));
-
-            // A later independent refresh after a mutation still checks stale inputs.
-            a.refresh_reads();
-            a.release_cycle();
-            assert!(a.journals_updating());
+            assert_eq!(
+                a.sent
+                    .iter()
+                    .filter(|(k, _)| k == "ui.workspace.health")
+                    .count(),
+                1
+            );
+            respond(&mut a, "ui.workspace.health", health(4));
+            respond(&mut a, "ui.freshness.status", policy());
+            assert!(a.automatic_journals() && a.busy.processing);
         }
+    }
+
+    #[test]
+    fn demo_reload_preserves_an_edits_in_flight_journal_check() {
+        let mut a = book();
+        a.demo.active = Some(crate::app::tests::business_demo_session());
+        a.badges = Some(crate::model::Badges {
+            journals_needs_processing: true,
+            ..Default::default()
+        });
+        a.refresh_reads();
+        a.release_cycle();
+        a.refresh_book(false);
+        respond(&mut a, "ui.workspace.health", health(4));
+        assert!(!a.busy.processing);
+        a.release_cycle();
+        respond(&mut a, "ui.workspace.health", health(5));
+        respond(&mut a, "ui.freshness.status", policy());
+        assert!(a.automatic_journals() && a.busy.processing);
     }
 
     #[test]
