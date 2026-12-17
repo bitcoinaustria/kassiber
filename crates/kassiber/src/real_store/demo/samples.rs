@@ -81,10 +81,10 @@ fn sample_entry(
     units: i64,
     price: i64,
     description: &str,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     let rate = price * 1000;
     let id = format!("demo-{wallet}-{when}");
-    let direction = if matches!(kind, "buy" | "income") {
+    let direction = if matches!(kind, "buy" | "income" | "deposit") {
         "inbound"
     } else {
         "outbound"
@@ -101,7 +101,7 @@ fn sample_entry(
          FROM wallets WHERE id=?2",
         params![id,wallet,when,direction,units * 1_000_000,kind,description,rate,rate.to_string(),value],
     ).map_err(sql_error)?;
-    Ok(())
+    Ok(id)
 }
 
 /// A last-synced date alone would leave the file wallets with no coverage range.
@@ -207,8 +207,156 @@ fn business_wallets(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError
         sample_entry(conn, wallet, &when, kind, units, 78, label)?;
     }
     sample_statement(conn, "demo-bitstamp")?;
+    complete_sample_return(conn, scope)?;
     sample_statement(conn, "demo-bitvavo")?;
     kassiber_wallets::invalidate_journals(conn, scope.profile_id)
+}
+
+/// The frozen chain predates the scenario's full return. Preserve its real
+/// graph, amounts and fees. A separate sample statement settles the last
+/// 10,000 sats. A regenerated, balanced scenario needs no extra entry.
+fn complete_sample_return(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError> {
+    let Some(loan) = kassiber_transactions::loans::collateral(conn, scope.profile_id)?
+        .into_iter()
+        .find(|c| c.loan.as_deref() == Some("regtest-loan-1") && c.asset == "BTC")
+    else {
+        return Ok(());
+    };
+    if !loan.needs_review() {
+        return Ok(());
+    }
+    if loan.invalid
+        || loan.remaining != 10_000_000
+        || loan.returns != ["5c07acf8-5882-4dc5-93a2-274b634ec83f"]
+    {
+        return Err(AppError::new(
+            "demo_payload_invalid",
+            "Unexpected demo collateral return",
+        ));
+    }
+    let when = "2023-05-10T12:00:00Z";
+    let id = sample_entry(
+        conn,
+        "demo-bitstamp",
+        when,
+        "deposit",
+        10,
+        25,
+        "Final collateral return",
+    )?;
+    // Keep the 2023 receipt separate from November 2026. A single batch
+    // spanning both dates would imply continuous statement coverage.
+    conn.execute(
+        "INSERT INTO import_batches(id, workspace_id, profile_id, wallet_id, source_format,
+             imported_at, rows_inserted, first_row_at, last_row_at, rows_read)
+         SELECT 'sample-settlement',workspace_id,profile_id,id,'bitstamp_csv',
+             json_extract(config_json,'$.last_synced_at'),1,?1,?1,1
+         FROM wallets WHERE id='demo-bitstamp'",
+        [when],
+    )
+    .map_err(sql_error)?;
+    conn.execute(
+        "INSERT INTO import_batch_transactions(batch_id,transaction_id)
+                  VALUES('sample-settlement',?1)",
+        [&id],
+    )
+    .map_err(sql_error)?;
+    conn.execute(
+        "INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,loan_id,role,note,created_at)
+         VALUES('demo-final-return',?1,?2,?3,'regtest-loan-1','collateral_release',
+                'Synthetic settlement of the remaining collateral on the exchange statement.',?4)",
+        params![scope.workspace_id,scope.profile_id,id,when]
+    ).map_err(sql_error)?;
+    Ok(())
+}
+
+/// Only the roastery fixture has these known counterparties. The recurring
+/// receipts in full_accounting.json come from customers, the exchange and
+/// the mining pool. Never turn custody moves, loans, dust, opening balances
+/// or the intentionally incomplete case into reviewed economic origins.
+fn business_origins(conn: &Connection, scope: &Scope<'_>) -> Result<(), AppError> {
+    conn.execute(
+        "WITH samples AS (
+            SELECT t.*,
+              CASE
+                WHEN w.id IN ('demo-bitstamp','demo-bitvavo') AND t.kind='buy' THEN 'fiat_purchase'
+                WHEN w.id IN ('demo-bark','demo-lnd') AND t.kind='income' THEN 'income'
+                WHEN w.label='Mining Rig' THEN 'mining'
+                WHEN w.label IN ('Merchant','Merchant 2022','Spending') THEN 'income'
+                WHEN w.label='Liquid Payments' AND t.occurred_at > '2018-11-20T10:50:00Z' THEN 'income'
+                WHEN w.label='Cold Storage' AND t.amount=6482105000 THEN 'exchange_withdrawal'
+                WHEN w.label='Cold Storage 2024' AND t.amount=3145729000 THEN 'exchange_withdrawal'
+                WHEN w.label IN ('Treasury','Treasury 2020') THEN 'exchange_withdrawal'
+              END AS origin
+            FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+            WHERE t.profile_id=?1 AND t.direction='inbound' AND t.excluded=0 AND t.confirmed_at IS NOT NULL
+              AND t.occurred_at > '2017-09-01T09:30:00Z' AND t.amount>0
+              -- Unsolicited dust and the Liquid peg-out are not sales or exchange withdrawals.
+              AND NOT (w.label='Merchant' AND t.amount=600000)
+              AND NOT (w.label='Treasury 2020' AND t.amount=4080000000)
+              AND t.privacy_boundary IS NULL
+              AND NOT EXISTS (SELECT 1 FROM loan_legs l WHERE l.transaction_id=t.id)
+              AND NOT EXISTS (SELECT 1 FROM source_funds_links l WHERE l.to_transaction_id=t.id)
+              AND NOT EXISTS (SELECT 1 FROM journal_custody_decisions d WHERE d.target_transaction_id=t.id)
+              AND (t.wallet_id IN ('demo-bitstamp','demo-bitvavo','demo-lnd','demo-bark')
+                   OR EXISTS (SELECT 1 FROM journal_entries j WHERE j.transaction_id=t.id
+                       AND j.entry_type='acquisition' AND j.quantity=t.amount))
+         )
+         INSERT INTO source_funds_sources(id,workspace_id,profile_id,source_type,label,asset,amount,
+             acquired_at,description,created_at,updated_at)
+         SELECT 'demo-origin-'||id,workspace_id,profile_id,origin,
+           'Demo · '||CASE WHEN kind IN ('buy','income') THEN description
+             WHEN origin='income' THEN 'Customer payment' WHEN origin='mining' THEN 'Pool payout'
+             ELSE 'Exchange withdrawal' END,
+           asset,amount,occurred_at,'Synthetic roastery sample',created_at,created_at
+         FROM samples WHERE origin IS NOT NULL", [scope.profile_id]
+    ).map_err(sql_error)?;
+    conn.execute(
+        "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_source_id,to_transaction_id,
+          link_type,state,confidence,method,asset,allocation_amount,from_asset,allocation_policy,
+          explanation,created_at,updated_at)
+         SELECT 'demo-link-'||t.id,t.workspace_id,t.profile_id,s.id,t.id,'manual_source','reviewed',
+          'strong','synthetic_fixture_review',t.asset,t.amount,t.asset,'explicit',
+          s.description,s.created_at,s.updated_at
+         FROM transactions t JOIN source_funds_sources s ON s.id='demo-origin-'||t.id AND s.profile_id=t.profile_id
+         WHERE t.profile_id=?1", [scope.profile_id]
+    ).map_err(sql_error)?;
+    // Allocate just the November payroll principal. The migration pooled
+    // many inputs. This is a sample accounting decision, not a tracing
+    // claim about individual sats. The 2026 transfer spends change from
+    // the collateral lock, not the pledged output.
+    let path = [
+        "cc0c39db-7067-46a7-8b82-8fd560477dc1", // 2021 exchange withdrawal
+        "1ae45b63-fcde-48f3-bbdb-447268bcf943", // cold storage migration
+        "de5372a8-8c26-47cf-829c-75f44b3a006c", // Cold Storage 2024
+        "c05ca625-2c5e-4f21-b12c-2ba58975d702", // October transfer
+        "b6a6b8d5-b273-46eb-b7a1-a75a1049ef56", // Treasury 2020
+        "4f743a3b-9045-473b-afd8-d838b64bcbb4", // LA-2026-0011
+    ];
+    for pair in path.windows(2) {
+        let inserted = conn.execute(
+            "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_transaction_id,to_transaction_id,
+                link_type,state,confidence,method,asset,allocation_amount,from_asset,from_allocation_amount,
+                allocation_policy,explanation,created_at,updated_at)
+             SELECT 'demo-flow-'||b.id,b.workspace_id,b.profile_id,a.id,b.id,'self_transfer','reviewed',
+                'strong','synthetic_fixture_review','BTC',p.amount,'BTC',p.amount,'explicit',
+                'Synthetic treasury allocation for November payroll (LA-2026-0011)',p.created_at,p.created_at
+             FROM transactions a JOIN transactions b ON a.profile_id=b.profile_id
+             JOIN transactions p ON p.profile_id=b.profile_id
+             WHERE a.id=?1 AND b.id=?2 AND p.id=?3 AND b.profile_id=?4
+               AND a.asset='BTC' AND b.asset='BTC' AND p.amount=1028460000
+               AND a.amount>=p.amount AND b.amount>=p.amount AND a.occurred_at<=b.occurred_at
+               AND (a.wallet_id=b.wallet_id OR a.external_id=b.external_id)",
+            params![pair[0],pair[1],path[5],scope.profile_id]
+        ).map_err(sql_error)?;
+        if inserted != 1 {
+            return Err(AppError::new(
+                "demo_payload_invalid",
+                "Unexpected demo payroll path",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Enrich the bundled roastery through the same provenance writer as Greenfield.
@@ -224,6 +372,7 @@ pub(super) fn business(database: &Path) -> Result<(), AppError> {
         profile_id: &profile,
     };
     business_wallets(&conn, &scope)?;
+    business_origins(&conn, &scope)?;
     // Two storefronts share one receiving wallet. Alternate their receipts
     // so the same payment is never attributed to both stores.
     for (server, store, label, wallet, method, parity) in [

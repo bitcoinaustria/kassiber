@@ -847,6 +847,67 @@ mod tests {
         let conn = Connection::open(&db).unwrap();
         let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         assert!(count("SELECT count(*) FROM transactions") > 1000);
+        let profile: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key='context_profile'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let loans = kassiber_transactions::loans::collateral(&conn, &profile).unwrap();
+        assert!(loans.iter().all(|loan| !loan.needs_review()));
+        assert!(loans
+            .iter()
+            .any(|loan| loan.loan.as_deref() == Some("regtest-loan-2")
+                && loan.remaining > 0
+                && loan.returns.is_empty()));
+        assert!(loans
+            .iter()
+            .any(|loan| loan.loan.as_deref() == Some("regtest-loan-1")
+                && loan.remaining == 0
+                && !loan.returns.is_empty()));
+        let mut stmt = conn.prepare(
+            "SELECT id FROM transactions WHERE wallet_id IN ('demo-bitstamp','demo-bitvavo','demo-lnd','demo-bark')
+             AND kind IN ('buy','income')"
+        ).unwrap();
+        let samples = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(samples.len(), 8);
+        for id in samples
+            .into_iter()
+            .chain(["4f743a3b-9045-473b-afd8-d838b64bcbb4".to_owned()])
+        {
+            let report = kassiber_reports::execute(
+                &conn,
+                "reports.source-funds",
+                &dict([("target_transaction", s(id.as_str()))]),
+            )
+            .unwrap();
+            let gates = kassiber_envelope::get(&report, "explain_gates").unwrap();
+            assert_eq!(
+                kassiber_envelope::get(gates, "exportable"),
+                Some(&Value::Bool(true)),
+                "{id}"
+            );
+        }
+        drop(stmt);
+        let incomplete = kassiber_reports::execute(
+            &conn,
+            "reports.source-funds",
+            &dict([(
+                "target_transaction",
+                s("014482a3-fac2-45d1-9e8a-ef2edc66804f"),
+            )]),
+        )
+        .unwrap();
+        let gates = kassiber_envelope::get(&incomplete, "explain_gates").unwrap();
+        assert_eq!(
+            kassiber_envelope::get(gates, "exportable"),
+            Some(&Value::Bool(false))
+        );
         assert_eq!(count("SELECT count(*) FROM backends"), 0);
         assert_eq!(
             count("SELECT count(*) FROM sqlite_master WHERE name = 'demo_payload_files'"),

@@ -173,6 +173,12 @@ fn the_demo_book_opens_with_nothing_to_contact() {
         .unwrap();
     drop(conn);
 
+    let blockers = desk.ask("ui.report.blockers", r#"{"local_only":true}"#);
+    assert_eq!(
+        path(&blockers, &["data", "ready"]),
+        Some(&Value::Bool(true)),
+        "{blockers:?}"
+    );
     let snapshot = desk.ask("ui.overview.snapshot", "{}");
     assert_eq!(list(&snapshot, &["data", "connections"]).len(), 18);
     let groups = desk.ask("ui.sources.groups", "{}");
