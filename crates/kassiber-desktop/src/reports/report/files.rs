@@ -1574,7 +1574,7 @@ fn mount_export(
 ) {
     use crate::reports::books::kit;
     let ui = &app.reports.report;
-    let picker = ui.wallets.as_ref().is_some_and(|w| w.len() > 1);
+    let picker = ui.wallets.as_ref().is_some_and(|w| !w.is_empty());
     let y = year.to_string();
     let mut menus = Vec::new();
     let (title, detail, blocked, options) = match fmt {
@@ -1596,7 +1596,7 @@ fn mount_export(
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
             "reports:files.wealth.title",
             String::new(),
-            picker && ui.wealth.wallets.is_empty(),
+            !ui.valid_selection(fmt),
             Some(wealth_options(
                 app,
                 tk,
@@ -1609,7 +1609,7 @@ fn mount_export(
         Fmt::SummaryPdf => (
             "reports:files.summary.title",
             tr("reports:files.summary.detail", &[("year", &y)]),
-            picker && ui.summary_wallets.is_empty(),
+            !ui.valid_selection(fmt),
             Some(summary_options(app, tk, &mut menus, picker)),
         ),
         Fmt::YearHandoff => (
@@ -1639,6 +1639,21 @@ fn mount_export(
         })
         .children(format_picker(tk, fmt))
         .children(options);
+    if !ui.valid_selection(fmt) {
+        content = content.child(
+            text(t(if ui.wallet_error {
+                "reports:files.scopeError"
+            } else if ui.wallet_request.is_some() || ui.wallets.is_none() {
+                "reports:files.scopeLoading"
+            } else {
+                "reports:files.scopeLost"
+            }))
+            .font(tk.txs(500.))
+            .color(tk.warn.text)
+            .wrap()
+            .w_full(),
+        );
+    }
     if fmt != Fmt::AuditPackage {
         content = content.child(privacy_bar(app, tk));
     }

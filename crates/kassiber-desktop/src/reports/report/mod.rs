@@ -197,6 +197,9 @@ pub struct Ui {
     pub queue: VecDeque<Option<i32>>,
     pub wallets: Option<Vec<WalletChoice>>,
     pub wallets_requested: bool,
+    /// A successful read stays cached across visits. A failure only blocks its own visit.
+    wallet_request: Option<(u64, crate::app::Ticket)>,
+    wallet_error: bool,
     /// `ui.report.blockers`: the core's readiness verdict, kept on screen while it is read
     /// again after a book refresh.
     pub blockers: Load<Value>,
@@ -249,6 +252,32 @@ pub struct Ui {
 }
 
 impl Ui {
+    fn update_wallets(&mut self, choices: Vec<WalletChoice>) {
+        // Only the first successful load selects all. An empty intersection
+        // is intentional and stays empty until the user picks a wallet.
+        for selected in [&mut self.summary_wallets, &mut self.wealth.wallets] {
+            if self.wallets.is_none() {
+                *selected = choices.iter().map(|w| w.id.clone()).collect();
+            } else {
+                selected.retain(|id| choices.iter().any(|w| &w.id == id));
+            }
+        }
+        self.wallets = Some(choices);
+    }
+
+    fn valid_selection(&self, fmt: Fmt) -> bool {
+        let ids = match fmt {
+            Fmt::SummaryPdf => &self.summary_wallets,
+            Fmt::WealthPdf | Fmt::WealthCsv | Fmt::WealthXlsx => &self.wealth.wallets,
+            _ => return true,
+        };
+        !self.wallet_error
+            && self.wallet_request.is_none()
+            && self.wallets.as_ref().is_some_and(|all| {
+                !ids.is_empty() && ids.iter().all(|id| all.iter().any(|w| w.id == *id))
+            })
+    }
+
     /// Leaving `/reports` unmounts `ReportOverview`: what it keeps in `useState` (the export's
     /// status strip, the export dialog, summary and audit choices, open
     /// menus) starts over on the next visit. The reads (React Query's cache) and
@@ -256,6 +285,9 @@ impl Ui {
     /// state keeps a second export from starting meanwhile (the web loses `activeExport` here).
     pub fn leave(&mut self) {
         self.visit += 1;
+        if self.wallet_error {
+            self.wallets_requested = false;
+        }
         self.show_journal_breakdown = false;
         self.show_rules = false;
         self.popup = None;
@@ -406,8 +438,11 @@ fn step(app: &mut App) -> bool {
         changed = true;
     }
     if !app.reports.report.wallets_requested {
-        app.reports.report.wallets_requested = true;
-        app.send("ui.wallets.list", Value::Null, "reports.report.wallets");
+        let ticket = app.send_ticket("ui.wallets.list", Value::Null, "reports.report.wallets");
+        let ui = &mut app.reports.report;
+        ui.wallets_requested = true;
+        ui.wallet_error = false;
+        ui.wallet_request = Some((ui.visit, ticket));
     }
     if !app.reports.report.cases_requested {
         app.reports.report.cases_requested = true;
@@ -604,7 +639,25 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 (None, false) => Load::Failed(t("reports:page.noData")),
             };
         }
-        "reports.report.wallets" if r.error.is_none() => {
+        "reports.report.wallets" => {
+            let Some(visit) = app
+                .reports
+                .report
+                .wallet_request
+                .as_ref()
+                .and_then(|(visit, ticket)| ticket.answers(app).then_some(*visit))
+            else {
+                return;
+            };
+            let ui = &mut app.reports.report;
+            ui.wallet_request = None;
+            ui.wallet_error = r.error.is_some() || !r.data["wallets"].is_array();
+            if ui.wallet_error {
+                if visit != ui.visit {
+                    ui.wallets_requested = false;
+                }
+                return;
+            }
             let choices: Vec<WalletChoice> = r.data["wallets"]
                 .as_array()
                 .map(|a| {
@@ -625,30 +678,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         .collect()
                 })
                 .unwrap_or_default();
-            // Keep the selection's survivors; a selection with none left takes every wallet.
-            let ui = &mut app.reports.report;
-            let all: Vec<String> = choices.iter().map(|w| w.id.clone()).collect();
-            ui.summary_wallets = if all.len() <= 1 {
-                all.clone()
-            } else {
-                let kept: Vec<String> = all
-                    .iter()
-                    .filter(|id| ui.summary_wallets.contains(id))
-                    .cloned()
-                    .collect();
-                if kept.is_empty() { all.clone() } else { kept }
-            };
-            ui.wealth.wallets = if all.len() <= 1 {
-                all
-            } else {
-                let kept: Vec<String> = all
-                    .iter()
-                    .filter(|id| ui.wealth.wallets.contains(id))
-                    .cloned()
-                    .collect();
-                if kept.is_empty() { all } else { kept }
-            };
-            ui.wallets = Some(choices);
+            ui.update_wallets(choices);
         }
         "reports.report.cases" if r.error.is_none() => {
             let ui = &mut app.reports.report;
@@ -783,7 +813,10 @@ pub fn export_draft(app: &mut App, fmt: Fmt) {
 }
 
 fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
-    if waiting_for_journals(app) || app.reports.report.active.is_some() {
+    if waiting_for_journals(app)
+        || app.reports.report.active.is_some()
+        || !app.reports.report.valid_selection(fmt)
+    {
         return;
     }
     let Some(year) = effective_year(app) else {
@@ -826,7 +859,6 @@ fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static s
 /// The export request for `fmt` over the page's `year`. Year-based exports send the year
 /// itself; the core cuts it with the book's tax calendar, as the page's own report does.
 fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'static str, Value) {
-    let picker = ui.wallets.as_ref().is_some_and(|w| w.len() > 1);
     let (kind, mut args) = match fmt {
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => {
             let mut a = json!({
@@ -835,10 +867,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
                 "include_valuation": ui.wealth.include_valuation,
                 "include_wallets": ui.wealth.include_wallets,
             });
-            let total = ui.wallets.as_ref().map(Vec::len).unwrap_or(0);
-            if picker && !ui.wealth.wallets.is_empty() && ui.wealth.wallets.len() < total {
-                a["wallets"] = json!(ui.wealth.wallets);
-            }
+            a["wallets"] = json!(ui.wealth.wallets);
             let kind = match fmt {
                 Fmt::WealthPdf => "ui.reports.export_wealth_pdf",
                 Fmt::WealthXlsx => "ui.reports.export_wealth_xlsx",
@@ -848,13 +877,11 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             (kind, a)
         }
         Fmt::SummaryPdf => {
-            let mut a = json!({
+            let a = json!({
                 "year": year,
                 "include_snapshot": !ui.no_cover,
+                "wallets":ui.summary_wallets,
             });
-            if picker {
-                a["wallets"] = json!(ui.summary_wallets);
-            }
             ("ui.reports.export_summary_pdf", a)
         }
         Fmt::AuditPackage => {
@@ -1869,6 +1896,93 @@ mod transient_tests {
     }
 
     #[test]
+    fn revisit_retries_a_failed_wallet_read_before_allowing_exports() {
+        let mut ui = Ui {
+            wallets_requested: true,
+            wallet_error: true,
+            ..Ui::default()
+        };
+        ui.leave();
+        assert!(!ui.wallets_requested);
+        assert!(!ui.valid_selection(Fmt::SummaryPdf));
+        assert!(!ui.valid_selection(Fmt::WealthPdf));
+    }
+
+    #[test]
+    fn late_wallet_failure_retries_once_on_the_next_visit() {
+        use crate::app::tests::{answer, answer_error, drop_answers, quiet_app};
+        for success in [false, true] {
+            let mut app = quiet_app();
+            app.route = crate::app::Route("/reports".into());
+            app.reports.report.journal_entry_started = true;
+            step(&mut app);
+            drop_answers(&mut app);
+            let kind = "ui.wallets.list";
+            let id = app
+                .pending
+                .iter()
+                .find(|(_, (_, k, _))| k == kind)
+                .unwrap()
+                .0
+                .clone();
+            app.reports.report.leave();
+            app.route = crate::app::Route("/overview".into());
+            if success {
+                answer(&mut app, &id, kind, json!({"wallets":[{"id":"a"}]}));
+            } else {
+                answer_error(&mut app, &id, json!({"code":"busy","message":"Busy"}));
+            }
+            app.pump();
+            app.route = crate::app::Route("/reports".into());
+            app.reports.report.journal_entry_started = true;
+            step(&mut app);
+            // The quiet transport fails any retry. Later polls must not keep trying.
+            app.pump();
+            step(&mut app);
+            assert_eq!(
+                app.sent.iter().filter(|(k, _)| k == kind).count(),
+                if success { 1 } else { 2 }
+            );
+            for fmt in [Fmt::SummaryPdf, Fmt::WealthPdf] {
+                assert_eq!(app.reports.report.valid_selection(fmt), success);
+            }
+        }
+    }
+
+    #[test]
+    fn losing_wallets_cannot_silently_widen_either_export() {
+        let mut ui = Ui::default();
+        let wallet = |id: &str| WalletChoice {
+            id: id.into(),
+            label: id.into(),
+            chain: String::new(),
+        };
+        ui.update_wallets(vec![wallet("a"), wallet("b")]);
+        ui.summary_wallets = vec!["a".into()];
+        ui.wealth.wallets = vec!["b".into()];
+        ui.update_wallets(vec![wallet("b")]);
+        assert!(!ui.valid_selection(Fmt::SummaryPdf));
+        assert!(ui.valid_selection(Fmt::WealthPdf));
+        assert_eq!(
+            request(&ui, Fmt::WealthPdf, 2025, true, false).1["wallets"],
+            json!(["b"])
+        );
+        ui.update_wallets(vec![]);
+        ui.update_wallets(vec![wallet("c"), wallet("a")]);
+        for fmt in [
+            Fmt::SummaryPdf,
+            Fmt::WealthPdf,
+            Fmt::WealthXlsx,
+            Fmt::WealthCsv,
+        ] {
+            assert!(!ui.valid_selection(fmt));
+        }
+        ui.summary_wallets.push("c".into());
+        assert!(ui.valid_selection(Fmt::SummaryPdf));
+        assert!(!ui.valid_selection(Fmt::WealthPdf));
+    }
+
+    #[test]
     fn the_summary_export_sends_the_pages_tax_year_not_utc_bounds() {
         let mut ui = Ui::default();
         assert_eq!(
@@ -1878,7 +1992,10 @@ mod transient_tests {
         ui.include_identifiers = true;
         let (kind, args) = request(&ui, Fmt::SummaryPdf, 2024, false, false);
         assert_eq!(kind, "ui.reports.export_summary_pdf");
-        assert_eq!(args, json!({"year": 2024, "include_snapshot": true}));
+        assert_eq!(
+            args,
+            json!({"year": 2024, "include_snapshot": true, "wallets":[]})
+        );
         // A wallet pick and the cover choice ride along; still no hand-built range.
         ui.wallets = Some(vec![
             WalletChoice {

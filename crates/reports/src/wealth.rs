@@ -459,6 +459,11 @@ pub fn report(
         wallet_meta.insert(text(w, "id"), (text(w, "label"), text(w, "kind"), chain));
     }
 
+    // The desktop pins the selected IDs, including when every wallet is
+    // selected. Only an exact match to the current catalog uses book-wide
+    // journal totals and Alt/Neu. Keep the requested labels for disclosure.
+    let wallet_filter = wallet_filter.filter(|ids| !ids.iter().eq(wallet_meta.keys()));
+
     // Check readiness conditions up to `cutoff`.
     let active_tx_count: i64 = conn
         .query_row(
