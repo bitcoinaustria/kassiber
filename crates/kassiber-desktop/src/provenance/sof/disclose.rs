@@ -374,10 +374,22 @@ pub fn disclose(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
                 },
                 true,
             ));
-        if super::current(app) {
+        let graph = if super::current(app) {
             view = view.children(release_summary(app, tk, r, false));
-        }
-        return overview(view.child(super::page::save_actions(app, tk, layer)));
+            // Share the inspection graph and expansion state with Review
+            // payment path. The PDF still follows the separate edition choice.
+            super::trace::flow_preview(app, cx, tk, "trace", &r["simplified_flow"], true)
+        } else {
+            None
+        };
+        return col()
+            .w_full()
+            .min_w(0.)
+            .gap(tk.section_gap())
+            .child(overview(
+                view.child(super::page::save_actions(app, tk, layer)),
+            ))
+            .children(graph);
     }
     let reveal_opts: Vec<(String, String, bool)> = REVEAL_MODES
         .iter()
