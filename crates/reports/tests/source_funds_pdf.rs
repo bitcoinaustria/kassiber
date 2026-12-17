@@ -63,10 +63,9 @@ fn source_funds_model_matches_python_and_renders_deterministically() {
                     panic!("{name}: one PDF")
                 };
                 assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
-                assert!(
-                    !String::from_utf8_lossy(&file.bytes).contains("/Author"),
-                    "{name}"
-                );
+                let pdf = String::from_utf8_lossy(&file.bytes);
+                assert!(pdf.contains("/Keywords(kassiber, source_funds)"), "{name}");
+                assert!(!pdf.contains("/Author"), "{name}");
                 assert_eq!(
                     kassiber_envelope::get(&prepared.metadata, "title").unwrap(),
                     &s(document.title.as_str())
@@ -446,13 +445,13 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     });
     let doc = statement(report.clone());
     let ids = doc.sections.iter().map(|s| s.id).collect::<Vec<_>>();
-    assert_eq!(ids, ["overview", "reconciliation", "scope"]);
+    assert_eq!(ids, ["overview", "scope", "reconciliation"]);
     let Block::Kpis(items) = &doc.sections[0].blocks[0] else {
         panic!()
     };
     assert_eq!(items[0].label, "Selected portion");
     assert!(items.iter().all(|i| i.key != "fiat_value"));
-    let Block::Table(balance) = &doc.sections[1].blocks[0] else {
+    let Block::Table(balance) = &doc.sections[2].blocks[0] else {
         panic!()
     };
     assert_eq!(balance.rows.len(), 3);
@@ -473,6 +472,13 @@ fn compact_balance_only_combines_exact_same_asset_categories() {
     let rendered = report_design::rendered_pdf(&doc).unwrap();
     assert!(rendered.off_page.is_empty());
     assert_eq!(rendered.pages.len(), 1);
+    let mut with_disposal = report.clone();
+    with_disposal["allocations"]["route_difference_explanation"] = json!({
+        "kind":"booked_custody", "disposal":0.00000001,"disposal_msat":1000
+    });
+    assert!(!shown.contains("recorded as disposals"));
+    let deducted = format!("{:?}", statement(with_disposal));
+    assert!(deducted.contains("0.00000001 BTC recorded as disposals"));
     for different in [
         json!({"asset":"BTC","amount_msat":9999}),
         json!({"asset":"ETH","amount_msat":10000}),
@@ -521,6 +527,73 @@ fn compact_statement_only_describes_recorded_transfers_from_a_frozen_breakdown()
 }
 
 #[test]
+fn compact_gap_notice_covers_only_declared_missing_history() {
+    use serde_json::json;
+    let gap = json!({"code":"missing_history","severity":"warning"});
+    let mut report = json!({
+        "report_options":{"omit_sections":["identifying_details"]},
+        "evidence_grades":{"breakdown":[{"grade":"owner_declared_gap","amount_msat":9000}]},
+        "gaps":[gap], "findings":[gap],
+        "explain_gates":{"exportable":true,"warnings":[gap],"blockers":[]}
+    });
+    let output = |v| format!("{:?}", statement(v));
+    let shown = output(report.clone());
+    assert_eq!(shown.matches("holder reported a gap").count(), 1);
+    assert!(!shown.contains("review contains warnings"));
+    let other = json!([{"code":"private-warning","severity":"warning"}]);
+    for field in ["gaps", "findings"] {
+        let mut mixed = report.clone();
+        mixed[field] = other.clone();
+        let shown = output(mixed);
+        assert!(shown.contains("review contains warnings") && !shown.contains("private-warning"));
+    }
+    for field in ["warnings", "blockers"] {
+        let mut mixed = report.clone();
+        mixed["explain_gates"][field] = other.clone();
+        assert!(output(mixed).contains("review contains warnings"));
+    }
+    report["evidence_grades"]["breakdown"][0]["grade"] = json!("untraced");
+    let shown = output(report);
+    assert!(shown.contains("review contains warnings") && !shown.contains("holder reported a gap"));
+}
+
+#[test]
+fn price_without_quantity_omits_the_implied_rate_from_both_compact_editions() {
+    use report_design::Block;
+    use serde_json::json;
+    let has_valuation = |report| {
+        let doc = statement(report);
+        let Block::Kpis(items) = &doc.sections[0].blocks[0] else {
+            panic!()
+        };
+        items.iter().any(|i| i.key == "fiat_value")
+    };
+    for omit in [
+        json!(["identifying_details"]),
+        json!(["identifying_details", "intermediate_details"]),
+    ] {
+        let mut report = json!({
+            "report_options":{"omit_sections":omit},
+            "target":{"direction":"inbound","asset":"BTC","required_amount_msat":9000,"amount_msat":9000},
+            "overview":{"target_date":"2026-03-04","target_fiat_currency":"EUR","target_fiat_value":500},
+            "holder_review":{"purchases":[{"share":false,"eur":"123"}]},
+            "disclosure_preview":{"statement":{"purchases":[]}}
+        });
+        assert!(has_valuation(report.clone()));
+        let price = json!({"availability":"declared","eur":"450"});
+        report["disclosure_preview"]["statement"]["purchases"] = json!([price]);
+        assert!(!has_valuation(report.clone()));
+        report["disclosure_preview"]["statement"]["purchases"][0]["btc_msat"] = json!(1500000000);
+        assert!(has_valuation(report.clone()));
+        report["disclosure_preview"]["statement"]["purchases"]
+            .as_array_mut()
+            .unwrap()
+            .push(price);
+        assert!(!has_valuation(report));
+    }
+}
+
+#[test]
 fn minimal_purchase_numbers_reveal_only_shared_purchases() {
     use serde_json::json;
     let mut report = json!({
@@ -532,12 +605,27 @@ fn minimal_purchase_numbers_reveal_only_shared_purchases() {
         }}
     });
     let single = format!("{:?}", statement(report.clone()));
-    assert!(single.contains("Purchase") && !single.contains("Purchase 1"));
+    assert!(single.contains("Amount paid for a single purchase") && !single.contains("Purchase 1"));
+    let scope = "No total acquisition cost is stated";
+    assert_eq!(single.matches(scope).count(), 1);
+    report["holder_review"]["purchases"] = json!([{"reference":37,"eur":"300"}]);
+    assert_eq!(single, format!("{:?}", statement(report.clone())));
+    let mut with_quantity = report.clone();
+    with_quantity["disclosure_preview"]["statement"]["purchases"][0]["btc_msat"] =
+        json!(1500000000);
+    let priced = format!("{:?}", statement(with_quantity.clone()));
+    assert!(
+        priced.contains("only the quantity shown here")
+            && !priced.contains("quantity bought at this price is not shown")
+    );
+    with_quantity["holder_review"] = json!({});
+    assert_eq!(priced, format!("{:?}", statement(with_quantity)));
     report["disclosure_preview"]["statement"]["purchases"]
         .as_array_mut()
         .unwrap()
         .push(json!({"reference":3,"availability":"declared","eur":"500"}));
     let multiple = format!("{:?}", statement(report));
+    assert!(!multiple.contains(scope));
     assert_eq!(multiple.matches("Purchase 1").count(), 2);
     assert!(
         multiple.contains("Purchase 2")
@@ -575,10 +663,11 @@ fn private_statement_only_contains_aggregates_and_the_explicit_target_id() {
     assert!(shown.contains("holder reported a gap") && !shown.contains('%'));
     assert!(shown.contains("Deposit at a trading platform"));
     assert!(doc.book.is_empty());
-    assert_eq!(doc.title, "Source of funds declaration");
+    assert_eq!(doc.title, "Source of funds self-declaration");
     assert!(shown.contains("Kassiber has not verified the information"));
     assert!(!shown.contains("Minimal disclosure"));
-    assert_eq!(doc.sections.last().unwrap().title, "Basis and scope");
+    assert_eq!(doc.sections[1].title, "Basis and scope");
+    assert!(shown.contains("omits intermediate steps and wallet names"));
     assert!(!shown.contains("bank entry"));
     assert!(shown.contains("does not certify ownership"));
     let rendered = report_design::rendered_pdf(&doc).unwrap();
@@ -587,6 +676,8 @@ fn private_statement_only_contains_aggregates_and_the_explicit_target_id() {
     let bytes = String::from_utf8_lossy(&rendered.bytes);
     assert!(!bytes.contains("mempool.space"));
     assert!(!bytes.contains("/Author"));
+    assert!(bytes.contains("/Keywords(kassiber, source_funds)"));
+    assert!(bytes.contains("<pdf:Keywords>kassiber, source_funds</pdf:Keywords>"));
     assert_eq!(
         bytes
             .matches("/URI(https://github.com/bitcoinaustria/kassiber)")
@@ -770,6 +861,14 @@ fn payment_path_prints_only_selected_references_and_groups_rounds() {
     let doc = statement(report.clone());
     let shown = format!("{doc:?}");
     assert!(shown.contains("Payment path") && shown.contains("Shared transactions"));
+    assert!(shown.contains("groups intermediate steps and omits wallet names"));
+    assert_eq!(doc.sections[1].id, "scope");
+    assert!(!doc.sections[1].page_break);
+    assert!(format!("{:?}", doc.sections[1]).contains("does not certify ownership"));
+    assert!(doc
+        .sections
+        .iter()
+        .any(|s| s.id == "payment_path" && s.page_break));
     assert!(!shown.contains("Sankey"), "no route in the saved preview");
     assert!(shown.contains("750.00 EUR"));
     assert_eq!(shown.matches("Source of purchase funds").count(), 1);
@@ -803,7 +902,7 @@ fn one_payment_path_only_scales_bands_when_amounts_are_released() {
         "report_options":{"omit_sections":["identifying_details"],"diagram_detail":"summary"},
         "target":{"direction":"inbound","wallet":"private_wallet","asset":"BTC",
                   "required_amount_msat":9000,"amount_msat":9000},
-        "allocations":{"gross_source_requirement":[{"asset":"BTC","amount_msat":10000}]},
+        "allocations":{"gross_source_requirement":[{"asset":"BTC","amount_msat":13000}]},
         "disclosure_preview":{"payment_path":{"shared":true,"route":"parallel","references":[],
             "amounts":{"shared_msat":8000,"ordinary_msat":2000,"fee_msat":1000}}}
     });
@@ -827,6 +926,12 @@ fn one_payment_path_only_scales_bands_when_amounts_are_released() {
             panic!("expected exactly one payment path")
         };
         assert_eq!((map.columns, map.rows, map.bands.len()), (3, 2, 4));
+        assert_eq!(map.schematic, detail == "summary");
+        if map.schematic {
+            for band in &map.bands {
+                assert_eq!(if band.x == 0 { band.start } else { band.end }, 0.5);
+            }
+        }
         for band in &map.bands {
             assert_eq!(
                 band.width,
@@ -839,11 +944,16 @@ fn one_payment_path_only_scales_bands_when_amounts_are_released() {
         }
         let shown = format!("{doc:?}");
         assert!(!shown.contains("private_wallet"));
-        for amount in ["0.00000008 BTC", "0.00000002 BTC", "0.00000001 BTC"] {
+        for amount in [
+            "0.00000003 BTC",
+            "0.00000008 BTC",
+            "0.00000002 BTC",
+            "0.00000001 BTC",
+        ] {
             assert_eq!(shown.contains(amount), detail == "detailed", "{amount}");
         }
         let pdf = report_design::rendered_pdf(&doc).unwrap();
-        assert_eq!(pdf.pages.len(), 2);
+        assert_eq!(pdf.pages.len(), 1);
         assert!(pdf.off_page.is_empty());
     }
     report["gaps"] = json!([{"amount_msat":1000}]);

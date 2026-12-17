@@ -664,15 +664,17 @@ pub fn full(model: &Value) -> Document {
         }
         let assets: std::collections::BTreeSet<String> =
             history.iter().map(|r| text(r, "asset")).collect();
-        blocks.push(Block::Chart(balance_chart(
-            lang,
-            t("history.chart"),
-            &months,
-            &market,
-            &basis,
-            (assets.len() == 1).then_some(quantity.as_slice()),
-            &currency,
-        )));
+        if months.len() > 1 {
+            blocks.push(Block::Chart(balance_chart(
+                lang,
+                t("history.chart"),
+                &months,
+                &market,
+                &basis,
+                (assets.len() == 1).then_some(quantity.as_slice()),
+                &currency,
+            )));
+        }
     }
     blocks.push(table_or(
         table(
@@ -711,10 +713,10 @@ pub fn full(model: &Value) -> Document {
     sections.push(Section {
         id: "history",
         title: t("history.title").into(),
-        lead: if history.is_empty() {
-            String::new()
-        } else {
+        lead: if matches!(blocks.first(), Some(Block::Chart(_))) {
             t("history.lead").into()
+        } else {
+            String::new()
         },
         page_break: false,
         landscape: false,

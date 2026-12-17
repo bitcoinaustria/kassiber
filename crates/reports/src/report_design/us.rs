@@ -509,18 +509,19 @@ mod tests {
             document.preview_notice(),
             Some(kassiber_tax_countries::PREVIEW_NOTICE_EN)
         );
-        // Every rendering carries the notice: the PDF's meta, the XLSX
-        // summary sheet, the CSV summary and manifest.
+        // PDFs share a disclaimer. Spreadsheets retain the registry notice.
         let stamp = kassiber_pdf::engine::Stamp::parse("2026-01-02T03:04:05Z").unwrap();
         let mut document = document;
         document.generated_at = "2026-01-02T03:04:05Z".into();
         let notice = kassiber_tax_countries::PREVIEW_NOTICE_EN;
         let pdf = crate::report_design::pdf_data(&document, stamp);
-        assert_eq!(value(value(&pdf, "meta"), "notice"), &s(notice));
+        let meta = value(&pdf, "meta");
+        assert_eq!(value(meta, "notice"), &Value::Null);
+        assert_eq!(value(meta, "disclaimer"), &s(Lang::En.t("doc.disclaimer")));
         let workbook = crate::report_design::xlsx_document(&document);
         assert!(workbook.sheets[0].operations.iter().any(|op| matches!(
             op,
-            kassiber_xlsx::Operation::Cell { row: 2, value: kassiber_xlsx::Cell::String(text), .. } if text == notice
+            kassiber_xlsx::Operation::Merge { first_row: 2, last_col: 1, text, .. } if text == notice
         )));
         let files = crate::report_design::csv(&document).unwrap();
         let summary = String::from_utf8(files[0].1.clone()).unwrap();
@@ -536,5 +537,10 @@ mod tests {
             crate::report_design::full(&dict([("profile", dict([("tax_country", s("generic"))]))]));
         assert!(!generic.sections.iter().any(|s| s.id.starts_with("us_")));
         assert_eq!(generic.preview_notice(), None);
+        let generic_pdf = crate::report_design::pdf_data(&generic, stamp);
+        assert_eq!(
+            value(value(&generic_pdf, "meta"), "disclaimer"),
+            value(meta, "disclaimer")
+        );
     }
 }

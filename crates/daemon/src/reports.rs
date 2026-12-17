@@ -20,6 +20,7 @@ pub const KINDS: &[&str] = &[
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
     "ui.reports.wealth_preview",
+    "ui.reports.preview_layout",
     "ui.reports.export_pdf",
     "ui.reports.export_summary_pdf",
     "ui.reports.export_csv",
@@ -75,6 +76,9 @@ pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<V
             kind,
             raw.filter(|v| !matches!(v, Value::Null)).unwrap_or(&empty),
         );
+    }
+    if kind == "ui.reports.preview_layout" {
+        return book.reports(kind, &cross_check_args(raw)?);
     }
     if kind == "ui.reports.psbt_privacy" {
         return book.reports(kind, &psbt_args(raw)?);
@@ -932,6 +936,7 @@ mod tests {
                 "ui.reports.cross_check",
                 "ui.reports.key_exposure",
                 "ui.reports.wealth_preview",
+                "ui.reports.preview_layout",
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
                 "ui.reports.export_wealth_csv",

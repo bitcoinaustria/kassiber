@@ -24,7 +24,7 @@ pub use book::{BookCalendar, CalendarError};
 /// The country a profile without one uses.
 pub const DEFAULT_CODE: &str = "generic";
 
-/// Text every report and screen of a preview country carries.
+/// Country review notice for the desktop picker, onboarding and XLSX/CSV exports.
 pub const PREVIEW_NOTICE_EN: &str =
     "Not yet reviewed by a tax professional for this country — check results before filing.";
 /// The German text of [`PREVIEW_NOTICE_EN`].

@@ -313,13 +313,13 @@ pub fn model(
     Ok(model)
 }
 
-pub(super) fn prepare(
+pub(super) fn pdf_document(
     conn: &Connection,
     workspace: &Value,
     profile: &Value,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-) -> Result<Prepared> {
+) -> Result<(Value, crate::report_design::Document)> {
     let draft = draft_mode(args);
     let reasons = if draft {
         require_context_admit(conn, profile, false, true)?
@@ -334,6 +334,17 @@ pub(super) fn prepare(
     if draft {
         design.apply_draft(&reasons);
     }
+    Ok((model, design))
+}
+
+pub(super) fn prepare(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<Prepared> {
+    let (model, design) = pdf_document(conn, workspace, profile, args, sources)?;
     let (bytes, pages) = report_design::pdf(&design)?;
     let title = text(&model, "title");
     let wallet = if truthy(value(args, "wallet")) {
@@ -364,7 +375,7 @@ pub(super) fn prepare(
                 },
             ),
         ]),
-        completion: (!draft).then(|| crate::export_completion::Completion {
+        completion: (!draft_mode(args)).then(|| crate::export_completion::Completion {
             kind: "full-report.pdf".into(),
             year: None,
             end_year: None,

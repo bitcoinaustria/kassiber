@@ -226,6 +226,10 @@ fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>,
         ws.set_name(&sheet.name)?;
         if let Some(color) = tab_color {
             ws.set_tab_color(color)
+                .set_screen_gridlines(false)
+                .set_paper_size(9)
+                .set_print_fit_to_pages(1, 0)
+                .set_margins(0.35, 0.35, 0.6, 0.6, 0.3, 0.3)
                 .set_header("&L&BKassiber&R&A")
                 .set_footer("&R&P / &N");
         }
@@ -313,6 +317,9 @@ fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>,
                 }
                 Operation::Freeze { row, col } => {
                     ws.set_freeze_panes(*row, *col)?;
+                    if tab_color.is_some() && *row > 0 {
+                        ws.set_repeat_rows(0, *row - 1)?;
+                    }
                 }
                 Operation::Autofilter {
                     first_row,

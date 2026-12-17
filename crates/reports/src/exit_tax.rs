@@ -5,7 +5,10 @@ fn metadata() -> &'static Value {
     static META: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     META.get_or_init(|| kassiber_pytext::loads(include_str!("exit_tax_metadata.json")).unwrap())
 }
-fn note(key: &str) -> Value {
+pub(super) fn matches_note(key: &str, note: &str) -> bool {
+    matches!(value(metadata(), key), Value::Str(s) if s.is(note))
+}
+pub(super) fn note(key: &str) -> Value {
     value(metadata(), key).clone()
 }
 pub(crate) fn exact(row: &Value, key: &str) -> Result<Option<Decimal>> {

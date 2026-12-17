@@ -149,6 +149,14 @@ pub(crate) fn custody_class(kind: &str) -> &'static str {
     }
 }
 
+fn private_custody_class(kind: &str) -> &'static str {
+    if custody_class(kind) == "platform" {
+        "platform"
+    } else {
+        "self_custody"
+    }
+}
+
 /// Map every wallet label in `profile_id` to its coarse custody class
 /// (`"platform"` or `"self_custody"`) for minimal-disclosure report redaction.
 pub(crate) fn wallet_custody_map(
@@ -164,12 +172,7 @@ pub(crate) fn wallet_custody_map(
     for w in &wallet_rows {
         let label = text(w, "label");
         if !label.is_empty() {
-            let group = if custody_class(&text(w, "kind")) == "platform" {
-                "platform"
-            } else {
-                "self_custody"
-            };
-            map.insert(label, group);
+            map.insert(label, private_custody_class(&text(w, "kind")));
         }
     }
     Ok(map)
@@ -1072,11 +1075,7 @@ pub fn report(
                 .get(wid)
                 .cloned()
                 .unwrap_or_else(|| (wid.clone(), String::new(), String::new()));
-            let group = if custody_class(&kind) == "platform" {
-                "platform"
-            } else {
-                "self_custody"
-            };
+            let group = private_custody_class(&kind);
             let qty_dec = msat_to_decimal(*qty_msat)?;
             let rate = rate_map.get(asset).and_then(Option::as_ref);
             let market = if include_valuation {
@@ -1223,11 +1222,18 @@ pub fn report(
         || !draft_reasons.is_empty()
         || (include_valuation && !missing_fmv_assets.is_empty());
 
-    // The scope's custody classes, kept apart from the optional breakdown
-    // rows so hiding the wallet table cannot change the reported custody.
-    let scope_custody_classes: BTreeSet<String> = wallet_holdings
+    // Coverage includes selected wallets even when their balance is zero.
+    // Derive scope from the same selection, independently of the breakdown.
+    let scope_custody_classes: BTreeSet<_> = wallet_meta
         .iter()
-        .map(|row| text(row, "custodyClass"))
+        .filter(|(id, _)| wallet_filter.as_ref().is_none_or(|ids| ids.contains(*id)))
+        .map(|(_, (_, kind, _))| {
+            if privacy {
+                private_custody_class(kind)
+            } else {
+                custody_class(kind)
+            }
+        })
         .collect();
 
     let wallet_scope_labels: Vec<Value> = if privacy {
@@ -1351,10 +1357,37 @@ pub fn model(
 ) -> Result<Value> {
     let (workspace, profile) = kassiber_setup::references::scope(conn, args)?;
     let report = report(conn, &workspace, &profile, args, sources)?;
-    Ok(dict([
-        ("report", report),
-        ("generated_at", s(sources.now(conn)?)),
-    ]))
+    let generated = sources.now(conn)?;
+    let cutoff = text(&report, "asOfDate");
+    let id = text(&profile, "id");
+    let wallets = resolve_wallets(conn, &id, args)?
+        .map(|rows| rows.into_iter().map(|w| w.id).collect::<Vec<_>>());
+    let mut model = dict([("report", report), ("generated_at", s(generated.as_str()))]);
+    // Admission and source coverage are independent. Even fully processed
+    // journals can be missing activity from a source that ends too early.
+    crate::source_coverage::attach(
+        conn,
+        &mut model,
+        &id,
+        wallets.as_deref(),
+        &cutoff,
+        &generated,
+    )?;
+    Ok(model)
+}
+
+pub(super) fn pdf_document(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<(Value, crate::report_design::Document)> {
+    let model = model(conn, args, sources)?;
+    let mut doc = report_design::wealth(&model);
+    if privacy_mode(args) {
+        let (_, profile) = kassiber_setup::references::scope(conn, args)?;
+        doc.apply_privacy_mode_for(&wallet_custody_map(conn, &text(&profile, "id"))?);
+    }
+    Ok((model, doc))
 }
 
 pub(super) fn prepare_pdf(
@@ -1362,12 +1395,7 @@ pub(super) fn prepare_pdf(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Prepared> {
-    let model = model(conn, args, sources)?;
-    let mut doc = report_design::wealth(&model);
-    if privacy_mode(args) {
-        let (_, profile) = kassiber_setup::references::scope(conn, args)?;
-        doc.apply_privacy_mode_for(&wallet_custody_map(conn, &text(&profile, "id"))?);
-    }
+    let (model, doc) = pdf_document(conn, args, sources)?;
     let (bytes, pages) = report_design::pdf(&doc)?;
     let report = value(&model, "report");
     let title = format!(
@@ -1387,6 +1415,10 @@ pub(super) fn prepare_pdf(
             ("title", s(title)),
             ("scope", s("wealth")),
             ("format", s("pdf")),
+            (
+                "missing_rates",
+                Value::Bool(report_design::missing_rates(report)),
+            ),
             ("as_of", value(report, "asOfDate").clone()),
             ("status", value(report, "status").clone()),
             ("is_draft", value(report, "isDraft").clone()),

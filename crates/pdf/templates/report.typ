@@ -76,31 +76,51 @@
 } else { value }
 
 #let facts(block) = grid(
-  columns: (38%, 1fr),
+  columns: (33%, 1fr),
   column-gutter: 12pt,
   row-gutter: 5pt,
   ..block.rows.map(row => (
-    text(size: 8pt, fill: muted, row.label),
-    cell-text(breakable(row.value), size: 8.5pt, fill: tone-fill(row.tone)),
+    text(size: 8.5pt, fill: muted, row.label),
+    cell-text(breakable(row.value), size: 9pt, fill: tone-fill(row.tone)),
   )).flatten(),
 )
 
-// Headline figures: label above value, four to a row.
-#let kpis(block) = grid(
-  columns: (1fr,) * 4,
-  column-gutter: 14pt,
-  row-gutter: 12pt,
-  ..block.items.map(item => stack(
-    spacing: 4pt,
-    text(size: 7.5pt, fill: muted, item.label),
-    cell-text(item.value, size: 12pt, weight: 500, fill: tone-fill(item.tone)),
-    if item.detail != "" { text(size: 7pt, fill: muted, item.detail) },
-  )),
-)
+// Only lift a unit when every figure explicitly names the same one.
+#let common-unit(s) = {
+  let groups = s.blocks.filter(b => b.t == "kpis")
+  if groups.len() != 1 or groups.first().items.len() < 2 { return "" }
+  let items = groups.first().items
+  let suffix = items.first().label.match(regex("( [(][A-Z]{3}[)]|（[A-Z]{3}）)$"))
+  if suffix != none and items.all(item => item.label.ends-with(suffix.text)) {
+    suffix.text
+  } else { "" }
+}
+
+// Keep the same tracks across rows, including a partially filled last row.
+// Each group starts its labels together and shares a baseline for amounts.
+#let kpis(block, suffix) = {
+  let count = block.items.len()
+  if count == 0 { return }
+  let columns = if count in (5, 6) { 3 } else { calc.min(4, count) }
+  stack(spacing: 14pt, ..block.items.chunks(columns).map(items => {
+    let pad = ([],) * (columns - items.len())
+    grid(
+      columns: (1fr,) * columns,
+      column-gutter: 14pt,
+      row-gutter: 5pt,
+      ..items.map(item => text(size: 7.5pt, fill: muted,
+        item.label.slice(0, item.label.len() - suffix.len()))), ..pad,
+      ..items.map(item => cell-text(item.value, size: 12pt, weight: 500, fill: tone-fill(item.tone))), ..pad,
+      ..if items.any(item => item.detail != "") {
+        items.map(item => text(size: 7pt, fill: muted, item.detail.replace(" · ", "\n")))
+      } else { () },
+    )
+  }))
+}
 
 // A table is its header, a hairline under it and right-aligned figures.
 #let report-table(block, statement: false, refs: (:)) = {
-  if block.title != "" { std.block(sticky: true, below: 4pt, text(size: if statement {9.5pt} else {8pt}, weight: 500, block.title)) }
+  if block.title != "" { std.block(sticky: true, below: 5pt, text(size: 9.5pt, weight: 600, block.title)) }
   let cols = block.columns
   let opening = statement and block.id=="origin_summary"
   let long-appendix = statement and block.id in ("transaction_details","flow_levels","flow_links","graph_nodes") and block.rows.len()>10
@@ -199,10 +219,10 @@
     fill: (x,y) => if y == 0 { if not opening {tint} } else if block.total != none and y == block.rows.len()+1 { rgb(palette.total) },
     align: (x, y) => aligns.at(x) + top,
     stroke: (x, y) => (
-      bottom: if y == 0 { 0.5pt + (if statement {muted} else {ink}) } else if not opening { 0.25pt + hairline },
+      bottom: if y == 0 { 0.5pt + muted } else if not opening { 0.25pt + hairline },
       top: if block.total != none and y == block.rows.len() + 1 { 0.4pt + hairline } else { none },
     ),
-    inset: (x: if opening {0pt} else {4pt}, y: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else if statement {4.2pt} else {3.2pt}),
+    inset: (x: if opening {0pt} else {4pt}, y: if opening {6pt} else if statement and block.id=="journey_legs" {5pt} else if long-appendix {3.8pt} else {4.2pt}),
     table.header(..header),
     ..body,
     ..total,
@@ -301,6 +321,7 @@
 // The same scale applies to every ribbon. Overlay a dashed centreline
 // for declared gaps, even if the band is less than a printer dot wide.
 #let sankey(b, refs, compact: false) = layout(size => {
+  let schematic = compact and b.at("schematic", default:false)
   let pad = if compact {55pt} else {34pt}
   let step = (size.width - 2 * pad) / (b.columns - 1)
   let px(x) = pad + x * step
@@ -316,6 +337,11 @@
       let v = py(l.end)
       let r = l.width * band / 2
       let paint = journey-color(l.style)
+      if schematic {
+        place(top + left, curve(stroke:(paint:paint,thickness:1.6pt),
+          curve.move((a,y)),curve.cubic((m,y),(m,v),(z,v))))
+        continue
+      }
       place(top + left, curve(fill: paint.lighten(65%), stroke: none,
         curve.move((a,y - r)), curve.cubic((m,y - r),(m,v - r),(z,v - r)),
         curve.line((z,v+r)), curve.cubic((m,v+r),(m,y+r),(a,y+r)), curve.close(mode:"straight")))
@@ -330,13 +356,17 @@
       let y = py(nd.y)
       let hgt = calc.max(1pt,nd.height * band)
       let paint = journey-color(nd.style)
-      place(top+left,dx:x - 2.5pt,dy:y - hgt/2,
-        rect(width:5pt,height:hgt,radius:1pt,fill:paint))
+      if schematic {
+        place(top+left,dx:x - 4pt,dy:y - 4pt,circle(radius:4pt,fill:paint))
+      } else {
+        place(top+left,dx:x - 2.5pt,dy:y - hgt/2,
+          rect(width:5pt,height:hgt,radius:1pt,fill:paint))
+      }
       if compact {
         let gap = if nd.x == 1 or b.rows == 1 {7pt} else {14pt}
-        place(top+left,dx:x - pad,dy:y + band/2 + gap,
+        place(top+left,dx:x - pad,dy:y + (if schematic {13pt} else {band/2 + gap}),
           std.block(width:2*pad,align(center,{
-            set par(leading:3pt)
+            set par(leading:5pt)
             text(size:10pt,weight:600,fill:ink,hyphenate:false,nd.name)
             if nd.reference!="" { linebreak(); text(size:9pt,fill:ink,nd.reference) }
           })))
@@ -381,7 +411,7 @@
       ..items.map(item => text(size:9pt,fill:muted,item.label)),
       grid(columns:(auto,1fr),column-gutter:if btc {6pt} else {0pt},align:horizon,
         if btc { image("bitcoin.svg",height:17pt) },
-        [#text(font:mono,size:size,fill:ink,amount.value)#h(5pt)#text(size:12pt,weight:500,fill:ink,amount.detail)]),
+        [#text(size:size,weight:500,fill:ink,amount.value)#h(5pt)#text(size:12pt,weight:500,fill:ink,amount.detail)]),
       ..extra.map(item => cell-text((item.value + " " + item.detail).trim(),
         size:if item.value.len()>13 {9pt} else {12pt},weight:500,fill:ink))))
 }
@@ -427,15 +457,15 @@
 
 #let section-number(i) = if i < 10 { "0" + str(i) } else { str(i) }
 
-#let statement-heading(s,anchor,index,rich,gap) = {
-  let top-section = s.id=="overview"
+#let report-heading(s,anchor,index,rich,gap,statement:true) = {
+  let top-section = statement and s.id=="overview"
   block(above:if top-section {12pt} else if rich {17pt} else {26pt},below:if top-section {18pt} else {gap},sticky:true,{
     show heading: it => if top-section {
       text(size:12pt,fill:muted,it.body)
     } else {
       grid(columns:(26pt,1fr),align:horizon,
         box(width:18pt,height:15pt,fill:orange,align(center+horizon,
-          text(font:mono,size:9pt,fill:ink,section-number(index)))),
+          text(number-width:"tabular",weight:600,size:9pt,fill:ink,section-number(index)))),
         text(size:14pt,weight:600,fill:ink,it.body))
     }
     [#heading(level:1,bookmarked:true,s.title)#label(anchor)]
@@ -444,7 +474,8 @@
 }
 
 #let compact-section(s, anchor, unit, explorers, index, rich) = {
-  let gap = if s.id in ("payment_path","path_references") {16pt} else if rich {5pt} else {10pt}
+  let gap = if s.id=="payment_path" and not s.at("page_break", default:false) {9pt}
+    else if s.id in ("payment_path","path_references") {16pt} else if rich {5pt} else {10pt}
   if s.id=="scope" {
     return block(above:if rich {16pt} else {27pt},width:100%,inset:(left:26pt),breakable:false,{
       text(size:10pt,weight:600,fill:ink,s.title)
@@ -453,7 +484,7 @@
     })
   }
   let top-section = s.id=="overview"
-  statement-heading(s,anchor,index,rich,gap)
+  report-heading(s,anchor,index,rich,gap)
   for b in s.blocks {
     block(above:gap,below:gap,inset:(left:if top-section {0pt} else {26pt}),width:100%,breakable:b.t=="table" and b.id!="disclosed_txids",{
       if b.t=="kpis" { statement-amount(b.items) }
@@ -475,14 +506,19 @@
   }
 }
 
-#let shortcuts(nav) = {
-  if nav.len()>0 {
-    v(6pt)
-    grid(columns:(1fr,1fr,1fr),column-gutter:12pt,row-gutter:5pt,
-      ..nav.map(item=>link(label(item.anchor),
-        text(size:8pt,weight:500,fill:blue,item.title + " →"))))
-  }
-}
+// Resolve page numbers after layout, including rotated appendices. The title
+// and page number belong to the same link even when the title wraps.
+#let index-entry(item) = link(label(item.anchor),
+  block(width:100%,inset:(y:5pt),
+    grid(columns:(auto,1fr,auto),column-gutter:8pt,align:horizon,
+      text(size:8pt,number-width:"tabular",fill:muted,section-number(item.index)),
+      text(size:9pt,weight:500,fill:ink,item.title),
+      text(size:9pt,number-width:"tabular",fill:muted,
+        context str(counter(page).at(label(item.anchor)).first())))))
+
+#let section-index(nav) = block(width:100%,above:14pt,
+  grid(columns:(1fr,1fr),column-gutter:24pt,align:horizon,
+    ..nav.map(item => grid.cell(stroke:(bottom:0.4pt+hairline),index-entry(item)))))
 
 // The complete ID stays on one copyable line. A single ID can describe
 // multiple wallet entries, or a shared round with no separate wallet row.
@@ -506,30 +542,12 @@
     }).flatten())
 }
 
-#let statement-index(nav) = block(width:100%,above:22pt,breakable:false,{
-  line(length:100%,stroke:0.5pt+hairline)
-  v(8pt)
-  grid(columns:(1fr,1fr),column-gutter:24pt,row-gutter:9pt,
-    ..nav.map(item => link(label(item.anchor),grid(columns:(auto,1fr,auto),column-gutter:7pt,align:horizon,
-      text(font:mono,fill:muted,size:8pt,section-number(item.index)),
-      text(size:9pt,fill:ink,item.title),
-      text(size:9pt,fill:ink,[#context counter(page).at(label(item.anchor)).first() →])))))
-})
-
 #let section(s, anchor, statement: false, refs: (:), nav: (), explorers: (:), index: 0, unit: "") = {
   let cover = statement and s.id in ("origin_summary","reconciliation","coverage")
-  if statement {
-    statement-heading(s,anchor,index,not cover,8pt)
-  } else {
-    block(above:16pt,below:8pt,sticky:true,{
-      let paint = if s.id in ("gaps","issues") {amber} else {orange}
-      show heading: it => grid(columns:(3pt,1fr),column-gutter:7pt,
-        rect(width:3pt,height:11pt,fill:paint),
-        text(size:12pt,fill:ink,weight:500,it.body))
-      [#heading(level:1,bookmarked:true,s.title)#label(anchor)]
-      if s.lead != "" { v(4pt); text(size:7.5pt,fill:muted,s.lead) }
-    })
-  }
+  let suffix = if statement {""} else {common-unit(s)}
+  let heading-data = s
+  heading-data.title += suffix
+  report-heading(heading-data,anchor,index,not cover,8pt,statement:statement)
   for b in s.blocks {
     let checklist = statement and b.t=="table" and b.id=="evidence_checklist" and b.rows.len()<=6 and b.rows.all(row=>row.last().len()<=300)
     block(above: 7pt, below: 7pt, breakable: b.t == "table" and not checklist,
@@ -558,7 +576,7 @@
       else if b.t == "facts" { facts(b) }
       else if b.t == "kpis" {
         if statement { statement-amount(b.items) } else {
-          std.block(width:100%,fill:tint,inset:9pt,radius:4pt,kpis(b))
+          std.block(width:100%,fill:tint,inset:12pt,radius:2pt,kpis(b,suffix))
         }
       }
       else if statement and b.t=="table" and b.id=="disclosed_txids" { transaction-register(b,refs,explorers) }
@@ -576,14 +594,14 @@
       else if b.t == "note" { note(b) }
     })
   }
-  if statement and s.id=="coverage" and nav.len()>0 { statement-index(nav) }
+  if statement and s.id=="coverage" and nav.len()>0 { section-index(nav) }
 }
 
 #let report(data) = {
   let m = data.meta
   let statement = "source_funds" in m.keywords
   let compact = m.at("compact_statement",default:false)
-  let notice = m.at("notice", default: none)
+  let disclaimer = m.at("disclaimer", default: none)
   let watermark = m.at("watermark", default: none)
   // The PDF engine identifies the software in Creator. The project is not the author.
   set document(title: m.title, keywords: m.keywords,
@@ -606,23 +624,22 @@
     },
     header: context {
       if counter(page).get().first() > 1 {
-        set text(size: if statement {8pt} else {7pt}, fill: muted)
-        grid(columns: (1fr, 1fr),column-gutter:12pt,
-          link(<report-start>, text(fill:if statement {ink} else {blue},"↑  " + m.running_title)),
+        set text(size: 8pt, fill: muted)
+        grid(columns: if statement { (2fr, 3fr) } else { (1fr, 1fr) }, column-gutter: 12pt,
+          link(<report-start>, linked(m.running_title)),
           align(right,if compact {breakable(m.period)} else {breakable(m.book) + "  ·  " + breakable(m.period)}))
       }
     },
     footer: context {
       set text(size: if statement {8pt} else {7pt}, fill: muted)
-      // A preview country's notice stands above the footer on every page.
-      if notice != none {
-        text(fill: ink, weight: 500, notice)
+      if disclaimer != none and counter(page).get().first() == 1 {
+        text(disclaimer)
         v(5pt)
       }
       grid(columns: (1fr, auto, auto), column-gutter:12pt,
         m.footer,
         if counter(page).get().first() == counter(page).final().first() {
-          link("https://github.com/bitcoinaustria/kassiber", text(fill:ink,if statement {m.software_credit} else {"Kassiber · GitHub ↗"}))
+          link("https://github.com/bitcoinaustria/kassiber", linked(if statement {m.software_credit} else {"Kassiber · GitHub ↗"}))
         },
         m.page_format.replace("{page}", str(counter(page).get().first()))
           .replace("{total}", str(counter(page).final().first())))
@@ -633,9 +650,11 @@
   let route-ids = (:)
   let nav = ()
   let anchor(i) = "section-" + str(i)
+  // The declaration starts with an unnumbered overview.
+  let number(i) = if statement {i} else {i+1}
   for (i,s) in data.sections.enumerate() {
     if not statement or s.id in ("journey","origins","evidence_grades","shared_transactions","route_records","disclosure","transaction_details") {
-      if s.title!="" {nav.push((anchor:anchor(i),title:s.title,index:i))}
+      if s.title!="" {nav.push((anchor:anchor(i),title:s.title,index:number(i)))}
     }
   }
   if statement {
@@ -677,49 +696,54 @@
   // links back to each individual wallet entry in the appendix.
   let route-refs = refs + route-ids
   [#metadata(none)<report-start>]
-  if statement {
-    grid(columns:(1fr,auto),align:horizon,
-      image("kassiber.svg",width:96pt,alt:"Kassiber"),
-      image("dawn.svg",width:168pt))
-    v(10pt)
-    text(size:21pt,weight:500,fill:ink,m.title)
-  } else {
-    grid(columns:(auto,1fr),column-gutter:16pt,
-      image("kassiber.svg",width:82pt,alt:"Kassiber"),
-      align(right,text(size:15pt,fill:ink,weight:500,m.title)))
-    v(14pt)
+  grid(columns:(1fr,auto),align:horizon,
+    image("kassiber.svg",width:96pt,alt:"Kassiber"),
+    image("dawn.svg",width:168pt))
+  v(10pt)
+  text(size:21pt,weight:500,fill:ink,m.title)
+  if not statement {
+    v(4pt)
     grid(columns:(1fr,auto),column-gutter:10pt,
-      text(size:8pt,fill:muted,breakable(m.book) + "  ·  " + breakable(m.period)),
-      text(size:8pt,fill:ink,m.kicker.replace(regex("^Kassiber( · )?"),"")))
+      text(size:10pt,fill:muted,breakable(m.book) + "  ·  " + breakable(m.period)),
+      text(size:10pt,fill:muted,m.kicker.replace(regex("^Kassiber( · )?"),"")))
   }
-  if notice != none {
-    v(6pt)
-    block(width: 100%, inset: (x: 8pt, y: 6pt), stroke: 0.6pt + ink,
-      text(size: 8.5pt, weight: 500, notice))
-  }
-  if not statement and nav.len()>1 { shortcuts(nav.slice(0,calc.min(9,nav.len()))) }
+  if not statement and nav.len()>1 { section-index(nav) }
   let unit = if statement { data.sections.first().blocks.first().items.first().detail } else {""}
-  let rich = compact and data.sections.any(s => s.id=="statement" and s.blocks.len()>4)
-  // The detailed declaration ends with consecutive wide tables. Let short
-  // tables share a sheet, keeping the repeated headers for long ones.
+  let rich = compact and data.sections.any(s =>
+    (s.id=="statement" and s.blocks.len()>4) or
+    (s.id=="payment_path" and not s.at("page_break", default:false)))
+  // Consecutive wide tables share a page unless the report requests a break.
+  let wide(body) = page(flipped:true,margin:(x:if statement {16mm} else {14mm},top:20mm,bottom:18mm),body)
   let appendix = []
+  let compact-index = 0
   for (i,s) in data.sections.enumerate() {
-    let body=if compact { compact-section(s,anchor(i),unit,explorers,i,rich) }
-      else { section(s,anchor(i),statement:statement,refs:if s.id in ("journey","route_records","shared_transactions") {route-refs} else {refs},nav:nav,explorers:explorers,index:i,unit:unit) }
-    if statement and s.at("landscape", default:false) {
+    // Keep link anchors stable. The scope note has no section number.
+    let index = if compact {compact-index} else {number(i)}
+    let body=if compact { compact-section(s,anchor(i),unit,explorers,index,rich) }
+      else { section(s,anchor(i),statement:statement,refs:if s.id in ("journey","route_records","shared_transactions") {route-refs} else {refs},nav:nav,explorers:explorers,index:index,unit:unit) }
+    if compact and s.id!="scope" { compact-index += 1 }
+    if s.at("landscape", default:false) {
+      if not statement and appendix != [] and s.at("page_break", default:false) {
+        appendix += pagebreak(weak:true)
+      }
       appendix += body
-    } else if s.at("landscape", default: false) {
-      page(flipped: true, margin: (x: 14mm, top: 20mm, bottom: 18mm),body)
     } else {
+      if appendix != [] {
+        wide(appendix)
+        appendix = []
+      }
+      if compact and s.id=="payment_path" and not s.at("page_break", default:false) {
+        // Keep the interpretation of band widths on the same sheet as the diagram.
+        block(width:100%,above:18pt,breakable:false,body)
+        continue
+      }
       if compact and s.id=="payment_path" {
-        block(above:18pt,inset:(left:26pt),link(label(anchor(i)),
-          text(size:10pt,weight:500,fill:ink,s.title + "  →")))
+        block(above:18pt,inset:(left:26pt),stroke:(bottom:0.4pt+hairline),
+          index-entry((anchor:anchor(i),title:s.title,index:index)))
       }
       if s.at("page_break", default: false) { pagebreak(weak: true) }
       body
     }
   }
-  if appendix != [] {
-    page(flipped:true,margin:(x:16mm,top:20mm,bottom:18mm),appendix)
-  }
+  if appendix != [] { wide(appendix) }
 }

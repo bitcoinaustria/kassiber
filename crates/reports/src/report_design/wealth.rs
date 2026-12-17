@@ -172,6 +172,7 @@ pub fn wealth(model: &Value) -> Document {
         let has_self = classes.iter().any(|class| class != "platform");
         let has_platform = classes.iter().any(|class| class == "platform");
         match (has_self, has_platform) {
+            (false, false) => t("scope.all_wallets").to_owned(),
             (false, true) => t("privacy.platform").to_owned(),
             (true, true) => format!("{}, {}", t("privacy.self_custody"), t("privacy.platform")),
             _ => t("privacy.self_custody").to_owned(),
@@ -192,8 +193,11 @@ pub fn wealth(model: &Value) -> Document {
     } else {
         "wealth.data_source.observed"
     };
+    let coverage = source_coverage(lang, model);
     let status_key = if is_draft {
         "wealth.status.draft"
+    } else if !coverage.is_empty() {
+        "wealth.status.provisional"
     } else {
         "wealth.status.final"
     };
@@ -226,7 +230,7 @@ pub fn wealth(model: &Value) -> Document {
         },
         Fact {
             display: Some(t(status_key).into()),
-            accent: is_draft,
+            accent: is_draft || !coverage.is_empty(),
             ..fact(
                 "status",
                 t("wealth.status"),
@@ -263,7 +267,7 @@ pub fn wealth(model: &Value) -> Document {
             ..fact("pool_scope", t("wealth.pool_scope"), Cell::Text(pool_scope))
         },
     ];
-    if clean_final {
+    if clean_final && coverage.is_empty() {
         scope_facts.push(Fact {
             display: Some(t("wealth.audit_status.verified").into()),
             ..fact(
@@ -276,7 +280,7 @@ pub fn wealth(model: &Value) -> Document {
     if let Some(v) = input_version {
         scope_facts.push(fact(
             "journal_input_version",
-            t("wealth.input_version"),
+            t("scope.input_version"),
             Cell::Count(v),
         ));
     }
@@ -302,6 +306,7 @@ pub fn wealth(model: &Value) -> Document {
         });
     }
     scope_blocks.push(Block::Facts(scope_facts));
+    scope_blocks.extend(coverage);
 
     sections.push(Section {
         id: "scope",
@@ -313,7 +318,8 @@ pub fn wealth(model: &Value) -> Document {
     });
 
     // 2. Summary KPIs
-    let total_qty_detail = if regime_resolved {
+    // The quantity-only layout already gives each regime its own figure.
+    let total_qty_detail = if regime_resolved && include_valuation {
         let alt_cell = dec_cell(totals, "altQuantityBtc", true);
         let neu_cell = dec_cell(totals, "neuQuantityBtc", true);
         lang.tf(
@@ -648,7 +654,7 @@ pub fn wealth(model: &Value) -> Document {
         if !sources_raw.is_empty() {
             let val_cols = vec![
                 col("asset", t("col.asset"), Kind::Text, 0.6),
-                col("pair", t("exit.col.pair"), Kind::Code, 0.9),
+                col("pair", t("exit.col.pair"), Kind::Text, 0.9),
                 col("rate", tf("wealth.col.unit_rate"), Kind::Fiat, 1.1),
                 col("source", t("exit.col.source"), Kind::Text, 1.5),
                 col("as_of", t("exit.col.as_of"), Kind::Code, 1.4),
@@ -771,6 +777,8 @@ pub fn wealth(model: &Value) -> Document {
             Block::Note {
                 text: t(if is_draft {
                     "wealth.method.disclaimer_draft"
+                } else if !include_valuation {
+                    "wealth.method.quantities"
                 } else {
                     "wealth.method.disclaimer"
                 })

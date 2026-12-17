@@ -1269,12 +1269,21 @@ fn pdf_and_audit_package_exports_run_under_their_own_kinds() {
             "ui.reports.export_wealth_pdf",
         ),
     ] {
+        let priced_pdf = matches!(
+            kind,
+            "ui.reports.export_wealth_pdf" | "ui.reports.export_exit_tax_pdf"
+        );
+        fake.payload = priced_pdf.then(|| dict([("missing_rates", Value::Bool(true))]));
         let result = write(&mut fake, &mut state, "ui.reports.export", arguments, None);
+        fake.payload = None;
         let envelope = get(&result, "envelope").unwrap_or_else(|| panic!("{result:?}"));
         assert_eq!(get(envelope, "kind"), Some(&s(kind)));
         let data = get(envelope, "data").unwrap();
         assert_eq!(get(data, "artifact_kind"), Some(&s(kind)));
         assert_eq!(get(data, "saved_locally"), Some(&Value::Bool(true)));
+        if priced_pdf {
+            assert_eq!(get(data, "missing_rates"), Some(&Value::Bool(true)));
+        }
     }
     for (format, kind) in [
         ("pdf", "ui.source_funds.export_pdf"),
@@ -1696,6 +1705,37 @@ fn an_attested_network_fee_runs_only_at_the_amount_the_call_states() {
         let mut fake = book();
         write(&mut fake, &mut consented(), name, arguments, None);
         assert_eq!(fake.writes.len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn purchase_quantity_permission_is_boolean_and_the_amount_is_not_an_agent_input() {
+    use kassiber_ai::validate::validate_arguments;
+    for (name, wrapper) in [
+        ("ui.source_funds.review_context", false),
+        ("ui.source_funds.request_input", true),
+        ("ui.source_funds.cases.save", false),
+    ] {
+        let tool = get_tool(name).unwrap();
+        for (extra, valid) in [
+            (r#""share_quantity":true"#, true),
+            (r#""share_quantity":"true""#, false),
+            (r#""btc_msat":1500000000"#, false),
+        ] {
+            let statement = kassiber_pytext::loads(&format!(r#"{{"purchases":[{{"source_id":"src","eur":"450","availability":"declared","share":true,{extra}}}]}}"#)).unwrap();
+            let mut args = dict([("target_transaction", s("target"))]);
+            if wrapper {
+                kassiber_envelope::set(&mut args, "action", s("attach_evidence"));
+                kassiber_envelope::set(&mut args, "recipe", dict([("statement", statement)]));
+            } else {
+                kassiber_envelope::set(&mut args, "statement", statement);
+            }
+            if name != "ui.source_funds.review_context" {
+                kassiber_envelope::set(&mut args, "expected_review_fingerprint", s("a".repeat(64)));
+            }
+            let checked = validate_arguments(tool, &args);
+            assert_eq!(checked.is_ok(), valid, "{name} {extra}: {checked:?}");
+        }
     }
 }
 

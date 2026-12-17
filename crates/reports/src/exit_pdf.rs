@@ -24,11 +24,11 @@ pub fn model(
     Ok(out)
 }
 
-pub(super) fn prepare(
+pub(super) fn pdf_document(
     conn: &Connection,
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
-) -> Result<Prepared> {
+) -> Result<(Value, crate::report_design::Document)> {
     let draft = draft_mode(args);
     let model = model(conn, args, sources)?;
     let mut design = report_design::exit_tax(&model);
@@ -43,6 +43,15 @@ pub(super) fn prepare(
             .collect();
         design.apply_draft(&reasons);
     }
+    Ok((model, design))
+}
+
+pub(super) fn prepare(
+    conn: &Connection,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<Prepared> {
+    let (model, design) = pdf_document(conn, args, sources)?;
     let (bytes, pages) = report_design::pdf(&design)?;
     let report = value(&model, "report");
     let title = format!(
@@ -62,6 +71,10 @@ pub(super) fn prepare(
             ("title", s(title)),
             ("scope", s("exit_tax")),
             ("format", s("pdf")),
+            (
+                "missing_rates",
+                Value::Bool(report_design::missing_rates(report)),
+            ),
             ("departure_date", value(report, "departureDate").clone()),
             ("destination", value(report, "destination").clone()),
         ]),

@@ -3484,10 +3484,10 @@
   {
     "id": "artifact-readiness",
     "file": "crates/reports/src/artifact_csv.rs",
-    "find": "require_context(conn, &profile, false)?;",
+    "find": "require_context(conn, profile, false)?;",
     "replace": "// readiness omitted",
     "expect_failing": [
-      "full_report_csv_artifact_vectors"
+      "kassiber-reports/artifact_vectors:full_report_csv_artifact_vectors"
     ],
     "rule": "Artifact preparation preserves every live report-readiness barrier."
   },
@@ -11005,10 +11005,10 @@
   {
     "id": "sof-review-link-cap",
     "file": "crates/reports/src/source_funds_review.rs",
-    "find": "ORDER BY id LIMIT 201\",marks(transaction_ids.len())",
-    "replace": "ORDER BY id LIMIT 200\",marks(transaction_ids.len())",
+    "find": "to_transaction_id IN ({}) ORDER BY id LIMIT 201",
+    "replace": "to_transaction_id IN ({}) ORDER BY id LIMIT 200",
     "expect_failing": [
-      "source_funds_review_mutation_witnesses"
+      "kassiber-reports/source_funds_review:source_funds_review_mutation_witnesses"
     ],
     "rule": "The inspection probes beyond its link limit."
   },
@@ -11025,10 +11025,10 @@
   {
     "id": "sof-review-evidence-cap",
     "file": "crates/reports/src/source_funds_review.rs",
-    "find": "ORDER BY id LIMIT 201\"),kassiber_store",
-    "replace": "ORDER BY id LIMIT 200\"),kassiber_store",
+    "find": "AND ({predicate}) ORDER BY id LIMIT 201",
+    "replace": "AND ({predicate}) ORDER BY id LIMIT 200",
     "expect_failing": [
-      "source_funds_review_mutation_witnesses"
+      "kassiber-reports/source_funds_review:source_funds_review_mutation_witnesses"
     ],
     "rule": "The inspection probes beyond its evidence limit."
   },

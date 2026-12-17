@@ -41,6 +41,15 @@ pub(super) fn history_limit(raw: &Value) -> Result<Value> {
     Ok(Value::Int(parsed))
 }
 
+pub(super) fn admit_context(conn: &Connection, profile: &Value, args: &Value) -> Result<()> {
+    if draft_mode(args) {
+        require_context_admit(conn, profile, false, true)?;
+    } else {
+        require_context(conn, profile, false)?;
+    }
+    Ok(())
+}
+
 /// Prepare the complete artifact before the caller starts publication.
 pub fn prepare(
     conn: &Connection,
@@ -90,11 +99,7 @@ pub fn prepare(
                 "Capital-gains CSV does not support draft exports; resolve blockers or export a draft PDF/XLSX/wealth statement instead.",
             ));
         }
-        if draft_mode(&args) {
-            require_context_admit(conn, &profile, false, true)?;
-        } else {
-            require_context(conn, &profile, false)?;
-        }
+        admit_context(conn, &profile, &args)?;
         match command {
             "reports.export-capital-gains-csv" => capital_csv::prepare(conn, &profile, &args),
             "reports.export-csv" => full_csv::prepare(conn, &workspace, &profile, &args, sources),

@@ -1,8 +1,8 @@
 # Japan (`jp`): crypto tax rules and report specification
 
 **Status:** implemented in the Rust backend as a **preview** country
-(2026-11-07). No Japanese tax professional (税理士) has reviewed it; every
-Japanese report and screen carries the preview notice until one does.
+(2026-11-07). No Japanese tax professional (税理士) has reviewed it.
+XLSX and CSV exports carry the preview notice.
 Sources were read on 2026-11-07. Nothing here is tax advice.
 
 Test vectors: [tax-country-jp-vectors.json](tax-country-jp-vectors.json)
@@ -311,7 +311,7 @@ barrier marks the current year provisional.
 [Shared report design](report-design.md), Japanese country layer:
 
 - **Method:** 総平均法 or 移動平均法 per coin, with the effective year; JPY;
-  Asia/Tokyo; preview notice; "Kassiber does not file the return"; the
+  Asia/Tokyo; "Kassiber does not file the return"; the
   ¥200,000 filing threshold for salaried taxpayers (所得税法121条, [JP-S6])
   as information only.
 - **Calculation sheet per coin and year** (after Income), mirroring the NTA

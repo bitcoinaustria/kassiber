@@ -2,8 +2,9 @@
 
 **Status:** implemented in the Rust backend as a **preview** country
 (2026-11-07; [implementation](#implementation)). Not reviewed by a Swiss
-tax adviser (Steuerberater/Treuhänder). Every Swiss report and screen
-carries the preview notice until one does. Nothing here is tax advice.
+tax adviser (Steuerberater/Treuhänder).
+XLSX and CSV exports carry the preview notice.
+Nothing here is tax advice.
 
 Switzerland is different from the other countries: a private investor's
 capital gains are **tax-free** and losses are not deductible. What a Swiss
@@ -208,8 +209,8 @@ goes in the main form.
 One German (`de-CH`) document in the [shared report design](report-design.md),
 per tax period:
 
-1. **Scope** adds the canton field (free text, informational), the valuation
-   sources, and the preview notice.
+1. **Scope** adds the canton field (free text, informational) and the valuation
+   sources.
 2. **Wertschriftenverzeichnis** section (after Income): one row per asset
    (and per wallet in the detail table): Bezeichnung, Menge per 31.12.,
    Steuerwert pro Einheit, Steuerwert total, source (ESTV-Kursliste /
@@ -360,7 +361,7 @@ sections after Income, in Swiss German (no ß, `1'234.56`, `31.12.2024`,
 
 The Method section states the tax-free gains, the valuation sources, where
 the KS 36 inputs come from, and the canton when given. The preview notice
-is on every page, the XLSX summary and the CSV summary and manifest.
+appears in the XLSX summary and the CSV summary and manifest.
 
 ### Using it
 

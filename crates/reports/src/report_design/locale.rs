@@ -64,8 +64,7 @@ impl Lang {
             None => self.t("doc.kicker").into(),
         }
     }
-    /// The preview notice every rendering of a preview country's report
-    /// carries.
+    /// The country preview notice used in spreadsheets and CSV bundles.
     pub fn preview_notice(self, country: &str) -> Option<&'static str> {
         kassiber_tax_countries::lookup(country)?.preview_notice(self.registry())
     }

@@ -1,9 +1,9 @@
 # Ireland (`ie`): crypto tax rules and report specification
 
 **Status:** implemented in the Rust backend as a **preview** country
-(2026-11-07). No Irish tax professional has reviewed it; every Irish report
-and screen carries the preview notice until one does. Sources were read on
-2026-11-07. Nothing here is tax advice.
+(2026-11-07). No Irish tax professional has reviewed it.
+XLSX and CSV exports carry the preview notice.
+Sources were read on 2026-11-07. Nothing here is tax advice.
 
 Test vectors: [tax-country-ie-vectors.json](tax-country-ie-vectors.json)
 (18 cases, same format as the
@@ -204,7 +204,7 @@ As for Spain, reviewed gifts need a country hook in place of today's
 [Shared report design](report-design.md), Irish country layer:
 
 - **Method:** FIFO (s.580); EUR; Europe/Dublin; rate table; exemption used;
-  losses brought forward (opening value and source); preview notice;
+  losses brought forward (opening value and source);
   "Kassiber does not file the return".
 - **Disposals:** shared columns plus `consideration`, `allowable_cost`,
   `period` (initial/later), `rate`.

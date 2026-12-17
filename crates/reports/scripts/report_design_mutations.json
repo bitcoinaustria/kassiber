@@ -256,12 +256,12 @@
     "rule": "A country layer's sections follow Income in the full report."
   },
   {
-    "id": "preview-notice-pdf",
+    "id": "report-disclaimer-pdf",
     "file": "crates/reports/src/report_design/mod.rs",
-    "find": "        kassiber_envelope::set(&mut meta, \"notice\", s(notice));",
-    "replace": "        let _ = notice;",
+    "find": "        kassiber_envelope::set(&mut meta, \"disclaimer\", s(lang.t(\"doc.disclaimer\")));",
+    "replace": "",
     "expect_failing": ["the_full_report_places_the_layer_and_the_notice"],
-    "rule": "A preview country's PDF carries the preview notice."
+    "rule": "Regular report PDFs include the shared disclaimer."
   },
   {
     "id": "preview-notice-csv",
