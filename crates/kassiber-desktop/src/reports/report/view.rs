@@ -1,6 +1,6 @@
 //! The Reports page (`ReportOverview` / `ReportsView`): the readiness header with the tax-year
 //! select, the metric strip, then the breakdown with expandable rules
-//! beside the Files panel, and the Lightning panel under them.
+//! beside the Files panel.
 
 use rune::{Color, Cx, El, col, row, text};
 use serde_json::Value;
@@ -150,7 +150,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Keep the export choices near the figures even in a single column.
     // Leave room for saved-file actions in the two-column layout.
     let export_width = tk.r(28.);
-    page = if width >= tk.r(69.) {
+    if width >= tk.r(69.) {
         page.child(
             row()
                 .w_full()
@@ -161,11 +161,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         )
     } else {
         page.child(figures).child(exports)
-    };
-    if let Some(ln) = super::extra::lightning_panel(app, cx, tk, layer) {
-        page = page.child(ln);
     }
-    page
 }
 
 pub(super) fn unavailable(tk: &Tk, message: &str) -> El {
@@ -1029,13 +1025,6 @@ fn rules(tk: &Tk, r: &Report, open: bool) -> El {
         "/settings/book".into(),
     )));
     section.child(dl)
-}
-
-/// The `ui.overview.snapshot` connections the Lightning panel lists.
-pub(super) fn connections(app: &App) -> Vec<Value> {
-    app.read("ui.overview.snapshot")
-        .and_then(|d| d["connections"].as_array().cloned())
-        .unwrap_or_default()
 }
 
 /// `useBlockingSourceCount` (lib/reportBlockers.ts): the bell's `source.refresh-failed`

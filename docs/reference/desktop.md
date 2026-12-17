@@ -1975,6 +1975,9 @@ carries that book's `expected_scope`, which the daemon refuses for another
 book, and the sequence stops as soon as the book or daemon session changes. Opening the menu, background freshness, startup, and display reads
 never contact an exchange ([privacy](privacy-and-security.md)).
 
+Lightning routing profitability stays in the node view. The Reports page
+does not offer a separate routing query.
+
 The Reports page reads `ui.sources.coverage` for the selected period's end.
 An inline note below the figures counts sources that need attention for
 that date. If all affected sources end on the same day, the note shows

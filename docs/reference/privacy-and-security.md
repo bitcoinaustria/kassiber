@@ -1859,8 +1859,9 @@ request-local grant on completion or failure. It reads fixed
 1000-event/payment/invoice pages, including private-peer alias
 lookups, and never follows redirects or retries directly around a proxy.
 Only report channels and routing totals leave the helper; errors omit raw
-node bodies. Only explicit profitability requests use it: the CLI read/CSV,
-the desktop kind and the assistant's redacted tool. See the
+node bodies. Profitability requests require an explicit CLI read or CSV export,
+daemon request or approved tool call. The desktop Reports page has no direct
+access to this request. See the
 [Lightning product checkpoint](rust-shell.md#lightning-profitability-product-wiring-r5).
 
 The native CLN profitability client gates `lightning-cli` launch
