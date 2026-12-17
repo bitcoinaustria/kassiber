@@ -60,8 +60,7 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "warning: the checkout has local changes; the binaries will not match a release" >&2
 fi
 
-out="$ROOT/target/reproduce"
-mkdir -p "$out"
+mkdir -p target/reproduce
 # Native dependencies such as openssl-sys can reuse an earlier commit's
 # SOURCE_DATE_EPOCH. Give each rebuild fresh targets at the same paths as CI.
 work="$(mktemp -d "$ROOT/target/rebuild.XXXXXXXX")"
@@ -75,8 +74,10 @@ scripts/release-container.sh --rebuild "$work" scripts/build-rust-cli.sh \
 
 echo "== Desktop"
 scripts/release-container.sh --rebuild "$work" scripts/build-desktop-release.sh
-mv -f "$work/cli/dist/kassiber" "$out/kassiber"
-mv -f "$work/desktop/release/kassiber-desktop" "$out/kassiber-ui"
+# Keep the pair together even if another run finishes before verification.
+out="$(mktemp -d "target/reproduce/$channel.XXXXXXXX")"
+mv "$work/cli/dist/kassiber" "$out/kassiber"
+mv "$work/desktop/release/kassiber-desktop" "$out/kassiber-ui"
 
 echo
-scripts/release-container.sh --verify "$compare"
+scripts/release-container.sh --verify "$out" "$compare"

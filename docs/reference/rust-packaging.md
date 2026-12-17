@@ -145,8 +145,9 @@ slow and has not been verified here. Hashing and extraction run inside the
 container. A remote Docker context would resolve bind mounts on the remote host.
 Use real directories for both Cargo targets and `target/reproduce`. Each run uses fresh
 Cargo build directories to avoid reusing OpenSSL with a previous tag's build
-timestamp. The registry cache and the rebuilt binaries in `target/reproduce`
-remain available after the check.
+timestamp. Each run prints and retains its own directory under
+`target/reproduce/` so concurrent runs compare their own binaries. You can
+remove that directory after checking the hashes. The registry cache is shared.
 
 The script rebuilds two executables, prints SHA-256 hashes and compares three
 files byte for byte. The CLI must match both the standalone copy in the tarball

@@ -76,10 +76,10 @@ fi
 if [ "$1" = --verify ]; then
   # Keep archive tools in the image. Only the two downloads are needed.
   run+=(--network none -v "$ROOT:/kassiber:ro")
-  args=(target/reproduce)
-  if [ -n "${2:-}" ]; then
+  args=("$2")
+  if [ -n "$3" ]; then
     for file in kassiber-cli-linux-x64.tar.gz kassiber-linux-x64.deb; do
-      run+=(-v "$2/$file:/downloads/$file:ro")
+      run+=(-v "$3/$file:/downloads/$file:ro")
     done
     args+=(/downloads)
   fi
