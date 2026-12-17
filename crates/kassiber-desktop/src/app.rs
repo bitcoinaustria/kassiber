@@ -2030,7 +2030,9 @@ impl App {
     }
 
     fn refresh_book_with(&mut self, force_full: bool, exchanges: bool) {
-        if self.busy.syncing || self.busy.processing {
+        // During a root switch the visible book still selects the refresh mode, but
+        // deferred commands would run on whichever daemon wins the switch.
+        if self.switching() || self.busy.syncing || self.busy.processing {
             return;
         }
         // The business sample has no live sources. A full freshness run would record
@@ -2499,6 +2501,31 @@ pub(crate) mod tests {
             state_root: "/d".into(),
             env: Vec::new(),
             providers_lost: false,
+        }
+    }
+
+    #[test]
+    fn a_whole_book_refresh_never_crosses_a_demo_switch() {
+        for leaving in [false, true] {
+            let mut app = quiet_app();
+            in_app(&mut app);
+            app.demo.active = leaving.then(business_demo_session);
+            app.root_switch = Some(RootSwitch {
+                done: None,
+                deferred: Vec::new(),
+            });
+            app.refresh_book_from_title_bar(false);
+            app.refresh_book_from_title_bar(true);
+            app.refresh_book(false);
+            assert!(app.root_switch.take().unwrap().deferred.is_empty());
+            assert_eq!(app.cycle.phase, Phase::Idle);
+            assert!(!app.busy.syncing && !app.shell.run.exchanges);
+            assert!(app.toasts.is_empty());
+
+            app.demo.active = (!leaving).then(business_demo_session);
+            app.refresh_book_from_title_bar(false);
+            assert_eq!(app.busy.syncing, leaving);
+            assert_eq!(app.cycle.phase == Phase::StartRev, !leaving);
         }
     }
 

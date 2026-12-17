@@ -286,6 +286,7 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     ))
     .focusable(true)
     .busy(working)
+    .disabled(app.switching())
     .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
     .child(spin);
     let mut caret = button::surface(
@@ -304,6 +305,7 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .label(t("chrome:shell.refreshMenu.options"))
         .help(t("chrome:shell.refreshMenu.options"))
         .focusable(true)
+        .disabled(app.switching())
         .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg))
         .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::RefreshMenu));
     if open {
