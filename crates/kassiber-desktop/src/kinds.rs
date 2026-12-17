@@ -280,7 +280,6 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.sources.attest_coverage",
     "ui.sources.groups",
     "ui.connections.node.snapshot",
-    "ui.reports.lightning_profitability",
     "ui.metadata.bip329.preview",
     "ui.metadata.bip329.import",
     "ui.metadata.bip329.export",
@@ -460,7 +459,6 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.reports.balance_history"
             | "ui.reports.key_exposure"
             | "ui.reports.preview_layout"
-            | "ui.reports.lightning_profitability"
             | "ui.source_funds.preview"
             | "ui.transactions.commercial_context"
             | "ui.transactions.history"

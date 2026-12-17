@@ -3,7 +3,7 @@
 //! - `model`: the report read, its breakdown, readiness and formatting (reportModel.ts);
 //! - `view`: the header, metric strip, breakdown and rules cards;
 //! - `files`: the Files panel and the export's status;
-//! - `extra`: the Lightning profitability panel and the capital-gain explanation
+//! - `extra`: the capital-gain explanation
 //!   (`/reports?result=<reference>`);
 //! - `widgets`: selects, info notes, checkboxes and links shared by the above.
 //!
@@ -12,7 +12,6 @@
 //! `ui.source_funds.cases.list`; completeness comes from the shell's `ui.overview.snapshot`.
 //! Exports run only from a press and write into the book's `exports/reports` folder. PDF exports
 //! offer a separate copy action. Other formats prompt for a copy immediately.
-//! `ui.reports.lightning_profitability` contacts the node, so it runs only from "Run report".
 
 mod country;
 pub(crate) use country::disclosure;
@@ -39,7 +38,6 @@ pub enum Popup {
     Year,
     AuditScope,
     AuditCase,
-    LnConnection,
     /// The wealth statement's cutoff-date calendar popover.
     WealthDate,
     /// The wealth statement's wallet checklist menu.
@@ -229,12 +227,7 @@ pub struct Ui {
     funds_pdf: Option<print::Receipt>,
     pub pending_save: Option<Written>,
     pub book: Option<String>,
-    pub ln_selected: Option<String>,
-    /// `ui.reports.lightning_profitability` for (connection id): None until "Run report".
-    pub ln: Option<(String, Load<Value>)>,
-    /// The connection of each profitability read and the reference of each explanation read in
-    /// flight, in send order (replies come in order): a reply lands only on what asked for it.
-    /// Kept through a book switch, since the replies still come.
+    /// Match replies to the book or reference requested, even across a book switch.
     pub asked: Asked,
     /// Bumped each time the page is left (`leave`): an export started on an earlier visit
     /// finishes without a strip, as the web's `setExportStatus` on an unmounted view does.
@@ -257,8 +250,8 @@ pub struct Ui {
 
 impl Ui {
     /// Leaving `/reports` unmounts `ReportOverview`: what it keeps in `useState` (the export's
-    /// status strip, the export dialog, summary and audit choices, the Lightning
-    /// selection, open menus) starts over on the next visit. The reads (React Query's cache) and
+    /// status strip, the export dialog, summary and audit choices, open
+    /// menus) starts over on the next visit. The reads (React Query's cache) and
     /// a running export stay: its Save As and notification follow the promise, and its busy
     /// state keeps a second export from starting meanwhile (the web loses `activeExport` here).
     pub fn leave(&mut self) {
@@ -284,7 +277,6 @@ impl Ui {
             wallets: self.summary_wallets.clone(),
             ..WealthOpts::default()
         };
-        self.ln_selected = None;
         self.explain_open.clear();
         self.route_seen.clear();
         self.journal_entry_started = false;
@@ -679,21 +671,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             fill_case(ui);
         }
         "reports.report.export" => on_export(app, r),
-        "reports.report.ln" => {
-            let asked = app.reports.report.asked.ln.pop_front();
-            if let Some((_, load)) = app
-                .reports
-                .report
-                .ln
-                .as_mut()
-                .filter(|(c, _)| Some(c) == asked.as_ref())
-            {
-                *load = match &r.error {
-                    Some(e) => Load::Failed(e.clone()),
-                    None => Load::Ready(r.data.clone()),
-                };
-            }
-        }
         "reports.report.explain" => {
             let asked = app.reports.report.asked.explain.pop_front();
             let generation = app.reports.report.explain_generation;
@@ -713,11 +690,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-/// What the profitability and explanation reads in flight were asked for, in send order (an
-/// explanation with the book generation it was read in).
 #[derive(Default)]
 pub struct Asked {
-    pub ln: VecDeque<String>,
+    /// Explanation reference and book generation in send order.
     pub explain: VecDeque<(String, u64)>,
     /// The book each `ui.report.blockers` read was asked for.
     pub blockers: VecDeque<Option<String>>,
@@ -1358,17 +1333,6 @@ pub fn open_export(app: &mut App, path: &str) {
     crate::toastopen::open_managed(app, path);
 }
 
-/// "Run report" (Lightning): contacts the node, so only from that press.
-pub fn run_ln(app: &mut App, connection: &str) {
-    app.reports.report.ln = Some((connection.to_owned(), Load::Loading));
-    app.reports.report.asked.ln.push_back(connection.to_owned());
-    app.send(
-        "ui.reports.lightning_profitability",
-        json!({"connection": connection}),
-        "reports.report.ln",
-    );
-}
-
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if app.reports.books.form.sale.is_some() {
         return super::books::on_key(app, ev, tx);
@@ -1893,36 +1857,6 @@ mod transient_tests {
             !app.reports.report.blockers_requested,
             "a refresh reads it again"
         );
-    }
-
-    /// Profitability run for A, then for B before A answers: A's numbers never show as B's,
-    /// and B stays loading until its own reply.
-    #[test]
-    fn a_profitability_reply_lands_only_on_its_connection() {
-        let mut app = crate::app::tests::quiet_app();
-        app.reports
-            .report
-            .asked
-            .ln
-            .extend(["a".to_owned(), "b".to_owned()]);
-        app.reports.report.ln = Some(("b".into(), Load::Loading));
-        let reply = |n: u64| Reply {
-            kind: "ui.reports.lightning_profitability".into(),
-            data: json!({ "revenue_msat": n }),
-            error: None,
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        };
-        on_reply(&mut app, "reports.report.ln", &reply(1));
-        assert!(matches!(app.reports.report.ln, Some((_, Load::Loading))));
-        on_reply(&mut app, "reports.report.ln", &reply(2));
-        match &app.reports.report.ln {
-            Some((c, Load::Ready(v))) => {
-                assert_eq!((c.as_str(), &v["revenue_msat"]), ("b", &json!(2)))
-            }
-            _ => panic!("B's own reply lands"),
-        }
-        assert!(app.reports.report.asked.ln.is_empty());
     }
 
     #[test]
