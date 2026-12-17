@@ -446,6 +446,7 @@ impl Row {
             let a = account.to_lowercase();
             if a.contains("lightning")
                 || a.contains("phoenix")
+                || crate::logos::lightning_id_in(&a)
                 || a.split_whitespace().any(|w| w == "ln")
             {
                 "Lightning".into()
@@ -709,6 +710,7 @@ impl Row {
             let l = txt.to_lowercase();
             if l.contains("lightning")
                 || l.contains("phoenix")
+                || crate::logos::lightning_id_in(&l)
                 || l.split(|c: char| !c.is_alphanumeric()).any(|w| w == "ln")
             {
                 "Lightning"

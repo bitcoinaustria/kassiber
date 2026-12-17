@@ -228,8 +228,13 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
             row()
                 .gap(tk.r(0.5))
                 .center_y()
+                .children(
+                    method
+                        .rail()
+                        .map(|rail| crate::ui::table::rail_logo(app, tk, rail, &label)),
+                )
                 .child(text(label.clone()).font(tk.tsm(600.0)).color(tk.fg))
-                .children((label != method.id).then(|| {
+                .children((!label.eq_ignore_ascii_case(&method.id)).then(|| {
                     text(method.id.clone())
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
@@ -302,7 +307,13 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
         block = block.child(holder(
             tk,
             format!("store-methods-{}-records", method.id),
-            t("connections:storeMethods.recordsOnly"),
+            t(
+                if g.bark_history() && matches!(method.settlement.as_str(), "lightning" | "lnurl") {
+                    "connections:groups.barkHelp"
+                } else {
+                    "connections:storeMethods.recordsOnly"
+                },
+            ),
             None,
             if busy {
                 b

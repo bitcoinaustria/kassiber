@@ -199,6 +199,7 @@ pub struct MonthBalance {
 
 #[derive(Clone, Debug, Default)]
 pub struct ConnExtra {
+    pub plugin: Option<crate::logos::RailLogo>,
     pub last_transaction_at: Option<String>,
     /// `None` when the daemon does not send the field (before the month-balance change).
     pub month_balances: Option<Vec<MonthBalance>>,
@@ -260,6 +261,19 @@ impl Extras {
             conns.insert(
                 id.to_owned(),
                 ConnExtra {
+                    plugin: crate::wallets::common::btcpay_wallet_method(
+                        c["kind"].as_str().unwrap_or_default(),
+                        c["syncSource"].as_str(),
+                        c["syncMode"].as_str(),
+                        c["paymentMethodId"].as_str(),
+                    )
+                    .and_then(|id| crate::wallets::common::btcpay_rail(id, ""))
+                    .filter(|logo| {
+                        matches!(
+                            logo,
+                            crate::logos::RailLogo::Bark | crate::logos::RailLogo::Arkade
+                        )
+                    }),
                     last_transaction_at: c["lastTransactionAt"]
                         .as_str()
                         .filter(|s| !s.is_empty())
@@ -400,9 +414,10 @@ fn rail_for_connection(kind: &str, label: &str) -> Group {
     if value.contains("liquid") || value.contains("lbtc") {
         return Group::Liquid;
     }
-    if ["lightning", "phoenix", "nwc", "core-ln", "lnd"]
-        .iter()
-        .any(|w| value.contains(w))
+    if crate::logos::lightning_id_in(&value)
+        || ["lightning", "phoenix", "nwc", "core-ln", "lnd"]
+            .iter()
+            .any(|w| value.contains(w))
     {
         return Group::Lightning;
     }
@@ -729,6 +744,7 @@ mod tests {
             x.conns.insert(
                 (*id).into(),
                 ConnExtra {
+                    plugin: None,
                     last_transaction_at: last.map(str::to_owned),
                     month_balances: months.as_ref().map(|v| {
                         v.iter()

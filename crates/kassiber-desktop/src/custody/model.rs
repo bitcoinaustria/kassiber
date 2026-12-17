@@ -186,13 +186,15 @@ impl Rail {
 
 /// `railForLeg`.
 pub fn rail_for_leg(asset: Option<&str>, wallet_kind: Option<&str>) -> Rail {
-    let a = asset.unwrap_or("").to_uppercase();
+    let a = asset.unwrap_or("").to_lowercase();
     let k = wallet_kind.unwrap_or("").to_lowercase();
-    if a == "LBTC" || k.contains("liquid") {
+    if a == "lbtc" || k.contains("liquid") {
         return Rail::Liquid;
     }
     if k.contains("phoenix")
         || k.contains("lightning")
+        || crate::logos::lightning_id_in(&k)
+        || crate::logos::lightning_id_in(&a)
         || k.contains("coreln")
         || k.contains("core-ln")
         || k == "lnd"
