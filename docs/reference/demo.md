@@ -220,6 +220,11 @@ carried with its row. The earlier database is read only as a regular file
 inside its copy, never through a symlink; a copy whose database is missing or
 points elsewhere is a failed carry.
 
+While a demo is open, desktop preferences keep the previous launch target
+and page. Returning to an encrypted book still requires unlocking it. The
+demo does not need a copy of the previous workspace name, profile name or
+tax settings to restore that book.
+
 The assistant starts each demo without a chosen model; the demo's carried
 default provider and its default model take over, else its setup shows. A
 model chosen in the demo is never remembered, and leaving the demo brings back

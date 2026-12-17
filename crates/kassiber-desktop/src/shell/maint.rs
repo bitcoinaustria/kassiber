@@ -1173,8 +1173,10 @@ pub fn on_refresh_reply(app: &mut App, r: &Reply) {
     let pending = has_pending(data);
     let blocks_first_sync = attention || pending || quarantine_count(data) > 0;
     if !blocks_first_sync
-        && let Some(k) =
-            crate::onboarding::model::book_identity_key(app.onboarding.identity.as_ref())
+        && let Some(k) = crate::onboarding::model::book_identity_key(
+            app.onboarding.identity.as_ref(),
+            app.daemon.data_root(),
+        )
     {
         app.onboarding.first_sync_done.insert(k, true);
     }

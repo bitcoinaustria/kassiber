@@ -757,11 +757,21 @@ desktop or operator owner defers migration; startup keeps using the legacy root
 until that process stops. `kassiber status` reports the effective root.
 
 - The desktop's UI preferences (`desktop-ui.json` in the app's config
-  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`:
-  language, theme, privacy mode, panel layout, the open book's identity
-  without paths, table sorts, the main window's frame, and similar) hold no
-  notifications. On macOS that directory is the native state root, so the file
-  sits in `~/.kassiber` until the default-root migration moves it. Notification
+  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`)
+  store language, theme, privacy mode, panel layout, table sorts and window
+  position in owner-only plaintext. Processes running as the same
+  OS user may be able to read them. To reopen a book, schema 2 saves only a
+  launch target (the launch root or a hash identifying an approved folder),
+  the encryption flag and whether backend setup was custom. The hash is a
+  lookup hint, never a credential. First-sync markers also use root hashes.
+  On upgrade, the desktop replaces the old identity and removes name-based
+  markers on its first preferences save, even while locked. This does not
+  clean old backups. Workspace and profile names, tax rules and accounting
+  currency are no longer copied from the book into the preferences.
+  The project catalog and approved folder paths remain separate local metadata.
+  The preferences hold no notifications. On macOS the app config directory
+  is the native state root, so the file sits in `~/.kassiber` until the
+  default-root migration moves it. Notification
   text, detail lines, book and source scope, timestamps, and actions stay in
   RAM for the session; reading an older preferences shape drops any
   notifications it stored, and none is ever restored, so a stored Retry cannot run against

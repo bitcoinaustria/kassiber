@@ -46,7 +46,10 @@ fn loaded() -> &'static Loaded {
     LOADED.get_or_init(|| {
         let launch = crate::daemon::Launch::from_args(rune::extra_args());
         let path = file::location(launch.data_root.as_deref());
-        let m = model::migrate(path.as_deref().and_then(file::read));
+        let m = model::migrate(
+            launch.data_root.as_deref(),
+            path.as_deref().and_then(file::read),
+        );
         // No usable file (first launch, or one that is corrupt): write a good one at once.
         let fresh = m.doc.get("schemaVersion").is_none();
         Loaded {
@@ -253,7 +256,7 @@ pub fn restorable(app: &App, route: &str) -> bool {
 /// Writes the saved preferences into the app's state.
 fn apply(app: &mut App, p: &UiPrefs) {
     // The identity first: the saved page is only reachable with one.
-    app.onboarding.identity = p.identity.clone();
+    app.onboarding.identity = p.launch_book.as_ref().map(|book| book.resume());
     app.onboarding.first_sync_done = p.first_sync_done.clone();
     app.secrets.asked = crate::secrets::BookSet::from_keys(p.touch_id_asked.clone());
     app.secrets.saved = crate::secrets::BookSet::from_keys(p.touch_id_saved.clone());
@@ -524,11 +527,11 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         table_sorts,
         holdings_view: app.ov.holdings.clone(),
         overview_layout: app.ov.layout.clone(),
-        // The demo book is never remembered (`crate::demo`): the real book's route and identity
+        // The demo book is never remembered (`crate::demo`): the real book's route and launch target
         // stay while it is open.
         last_route: model::route_root(&crate::demo::persisted_route(app))
             .filter(|r| restorable(app, r)),
-        identity: crate::demo::persisted_identity(app),
+        launch_book: crate::demo::persisted_book(app),
         touch_id_asked: app.secrets.asked.keys().to_vec(),
         touch_id_saved: app.secrets.saved.keys().to_vec(),
         first_sync_done: {
@@ -772,6 +775,64 @@ mod tests {
         assert!(!opted_in(&path));
         std::fs::write(&path, "true\nextra").unwrap();
         assert!(!opted_in(&path));
+    }
+
+    #[test]
+    fn an_upgrade_scrubs_identity_on_disk_before_unlock_and_preserves_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let key = model::book_key(Some(&dir.path().join("book")));
+        let mut app = crate::app::tests::quiet_app();
+        file::write(&path, &json!({
+            "schemaVersion": 1, "lastRoute": "/transactions",
+            "ui": {
+                "identity": {
+                    "name":"PrivateLabel", "workspace":"PersonalGroup", "profile":"PrivateLabel",
+                    "databaseMode":"sqlcipher", "country":"AT", "taxCountry":"at",
+                    "taxLongTermDays":365, "gainsAlgorithm":"MOVING_AVERAGE_AT", "fiatCurrency":"EUR",
+                    "importedProject":{"bookKey":key}, "backendSetupMode":"custom"
+                },
+                "touchIdSaved":[key], "firstSyncDone":{(key.clone()):true,"id:PersonalGroup/PrivateLabel":true}
+            }
+        })).unwrap();
+        let m = model::migrate(None, file::read(&path));
+        assert!(m.rewrite);
+        restore_loaded(
+            &mut app,
+            &Loaded {
+                prefs: UiPrefs::read(&m.doc),
+                path: Some(path.clone()),
+                window: None,
+                rewrite: m.rewrite,
+                read_only: m.read_only,
+            },
+        );
+        assert_eq!(app.route.path(), "/transactions");
+        assert!(!crate::onboarding::is_first_sync(&app));
+        let id = app.onboarding.identity.as_mut().unwrap();
+        assert_eq!(id.imported.as_ref(), Some(&key));
+        assert!(id.is_encrypted());
+        assert_eq!(id.backend_setup_mode.as_deref(), Some("custom"));
+        assert!(id.workspace.is_empty() && id.tax_country.is_none());
+        flush(&mut app);
+        let doc = file::read(&path).unwrap();
+        assert_eq!(doc["ui"]["touchIdSaved"], json!([key]));
+        assert_eq!(doc["ui"]["launchBook"]["target"], key);
+        assert!(doc["ui"].get("identity").is_none());
+        for secret in [
+            "PrivateLabel",
+            "PersonalGroup",
+            "taxCountry",
+            "taxLongTermDays",
+            "fiatCurrency",
+            "gainsAlgorithm",
+            "MOVING_AVERAGE_AT",
+        ] {
+            assert!(!doc.to_string().contains(secret));
+        }
+        let reloaded = UiPrefs::read(&doc);
+        assert_eq!(reloaded.launch_book, crate::demo::persisted_book(&app));
+        assert_eq!(reloaded.first_sync_done.len(), 1);
     }
 
     #[test]

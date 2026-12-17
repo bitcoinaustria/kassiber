@@ -104,11 +104,10 @@ if [[ -n $demo ]]; then
     "$target/debug/examples/pro_demo" "$scratch/signet"
     "$KASSIBER_BIN" --data-root "$scratch/signet" journals process >/dev/null
     # This synthetic book has already completed setup. Keep its temporary
-    # identity out of the user's saved books, including on macOS.
+    # launch target out of the user's saved books, including on macOS.
     cat > "$KASSIBER_DESKTOP_PREFS_FILE" <<'JSON'
-{"schemaVersion":1,"lastRoute":"/connections","ui":{
-  "identity":{"name":"Signet · Offline Demo","workspace":"Demo","profile":"Signet · Offline Demo",
-              "country":"Generic","encrypted":false,"fiatCurrency":"EUR"},
+{"schemaVersion":2,"lastRoute":"/connections","ui":{
+  "launchBook":{"target":"launch","encrypted":false,"customBackend":false},
   "assistantPanelOpen":false,"assistantClosedBar":"hidden"
 }}
 JSON
