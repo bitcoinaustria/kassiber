@@ -6,8 +6,7 @@
 //!
 //! While a transaction's details are in front, `txdetail` draws the panel (its own tab bar, which
 //! takes this module's tabs through `detail_bar_tab`); this module draws it while the assistant,
-//! a surface or the launcher is in front, with the same width, resize edge and maximize flag (the
-//! web keeps one width for every tab).
+//! a surface or the launcher is in front, with a shared resize edge and maximize flag. Chat remembers its own width.
 
 use rune::{Color, Cx, Drag, El, Key, KeyEvent, Phase, Tx, col, el, row, text};
 
@@ -25,6 +24,29 @@ use crate::ui::{Cut, ic, oneline};
 /// Whether this module draws the panel now (otherwise `txdetail` does, or it is closed).
 pub fn in_front(app: &App) -> bool {
     super::panel_shown(app) && super::front(app) != Some(Front::Detail)
+}
+
+fn surface(app: &App) -> bool {
+    matches!(super::front(app), Some(Front::Surface(_)))
+}
+
+pub(super) fn width(app: &App, window: f32) -> f32 {
+    clamp(
+        if surface(app) {
+            app.detail.width
+        } else {
+            app.assistant.panel_width
+        },
+        window,
+    )
+}
+
+fn set_width(app: &mut App, width: Option<f32>) {
+    if surface(app) {
+        app.detail.width = clamp(width.unwrap_or(DEFAULT_WIDTH), app.shell.window_w);
+    } else {
+        app.assistant.panel_width = clamp(width.unwrap_or(MIN_WIDTH), app.shell.window_w);
+    }
 }
 
 fn clamp(w: f32, window: f32) -> f32 {
@@ -79,7 +101,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
                 .on_press(super::hide_panel)
                 .role("none"),
         );
-        let w = clamp(app.detail.width, window).min((window - 48.0).max(0.0));
+        let w = width(app, window).min((window - 48.0).max(0.0));
         // Its own layer root on the right edge below the title bar, so it slides in and out
         // itself.
         layer.push(
@@ -110,10 +132,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         let w = cx.layout_size("app-main").map(|[w, _]| w).unwrap_or(0.0)
             + cx.layout_size("asst-dock")
                 .map(|[w, _]| w)
-                .unwrap_or(app.detail.width);
+                .unwrap_or_else(|| width(app, window));
         outer.w(w).min_w(w)
     } else {
-        let w = clamp(app.detail.width, window);
+        let w = width(app, window);
         outer
             .w(w)
             .min_w(w)
@@ -134,28 +156,31 @@ fn resize_handle(tk: &Tk) -> El {
         .focusable(true)
         .cursor(rune::Cursor::ResizeColumn)
         .on_drag(|a: &mut App, d: &mut Drag, _tx: &mut Tx| match d.phase {
-            Phase::Down => a.detail.drag_from = Some((a.detail.width, 0.0)),
+            Phase::Down => a.detail.drag_from = Some((width(a, a.shell.window_w), 0.0)),
             Phase::Move | Phase::Up => {
                 if let Some((start, _)) = a.detail.drag_from {
-                    a.detail.width = clamp(start - d.dx, a.shell.window_w);
+                    set_width(a, Some(start - d.dx));
                 }
                 if d.phase == Phase::Up {
                     a.detail.drag_from = None;
                 }
             }
         })
-        .on_double_press(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
+        .on_double_press(|a: &mut App, _: &mut Tx| set_width(a, None))
         .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
-            let w = a.detail.width;
+            let w = width(a, a.shell.window_w);
             let next = match ev.key {
                 Key::Left => w + 16.0,
                 Key::Right => w - 16.0,
                 Key::Home => MIN_WIDTH,
                 Key::End => MAX_WIDTH,
-                Key::Enter => DEFAULT_WIDTH,
+                Key::Enter => {
+                    set_width(a, None);
+                    return true;
+                }
                 _ => return false,
             };
-            a.detail.width = clamp(next, a.shell.window_w);
+            set_width(a, Some(next));
             true
         })
         .child(
@@ -851,4 +876,22 @@ pub fn detail_bar_tab(app: &App, tk: &Tk) -> Vec<El> {
         return vec![];
     }
     own_tabs(app, tk)
+}
+
+#[test]
+fn resizing_and_resetting_chat_preserves_the_transaction_width() {
+    let mut a = crate::app::tests::quiet_app();
+    a.locked = false;
+    a.prefs.ai_features = true;
+    a.shell.window_w = 1600.;
+    a.detail.width = 750.;
+    super::open_panel(&mut a);
+    assert_eq!(super::docked_width(&a), MIN_WIDTH);
+    set_width(&mut a, Some(580.));
+    super::hide_panel(&mut a);
+    super::open_panel(&mut a);
+    assert_eq!(super::docked_width(&a), 580.);
+    set_width(&mut a, None);
+    assert_eq!(super::docked_width(&a), MIN_WIDTH);
+    assert_eq!(a.detail.width, 750.);
 }

@@ -168,6 +168,8 @@ impl Focus {
 /// This area's UI state (`app.assistant`): the web's `AssistantSessionProvider` state plus the
 /// UI store's assistant fields.
 pub struct Ui {
+    /// A compact chat should not narrow a transaction or report opened beside it.
+    panel_width: f32,
     // ---- The conversation (AssistantSessionContextValue) ----
     pub messages: Vec<Msg>,
     pub pending_consents: Vec<Consent>,
@@ -322,6 +324,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Ui {
+            panel_width: crate::txdetail::MIN_WIDTH,
             messages: vec![],
             pending_consents: vec![],
             error: None,
@@ -2284,7 +2287,7 @@ pub fn docked_width(app: &App) -> f32 {
     match front(app) {
         Some(Front::Detail) => 0.0,
         _ if app.detail.maximized || sheet => -details,
-        _ => app.detail.width - details,
+        _ => panel::width(app, window) - details,
     }
 }
 
