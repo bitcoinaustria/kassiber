@@ -234,6 +234,34 @@ fn austrian_wealth_statement_splits_alt_neu_and_computes_lower_of_cost_or_market
 }
 
 #[test]
+fn explicitly_selecting_the_complete_catalog_preserves_austrian_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(&dir.path().join("data"), None).unwrap();
+    let conn = book.connection();
+    seed_austrian_book(conn);
+    let read = |wallets| {
+        let args = dict([
+            ("workspace", s("Privat")),
+            ("profile", s("Hauptbuch AT")),
+            ("as_of", s("2025-12-31")),
+            ("wallets", wallets),
+        ]);
+        kassiber_reports::execute_with_sources(conn, "reports.wealth", &args, &Fixed).unwrap()
+    };
+    let book_scope = read(Value::Null);
+    let all = read(Value::List(vec![s("w-hot"), s("w-cold")]));
+    assert_eq!(field(&all, "regimeResolved"), &Value::Bool(true));
+    assert_eq!(field(&all, "totals"), field(&book_scope, "totals"));
+    assert_eq!(field(&all, "assets"), field(&book_scope, "assets"));
+    let subset = read(Value::List(vec![s("w-hot")]));
+    assert_eq!(field(&subset, "regimeResolved"), &Value::Bool(false));
+    assert_eq!(
+        py_str(field(field(&subset, "totals"), "quantityMsat")),
+        "50000000000"
+    );
+}
+
+#[test]
 fn per_wallet_cost_basis_pool_reports_exact_wallet_basis() {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(&dir.path().join("data"), None).unwrap();
