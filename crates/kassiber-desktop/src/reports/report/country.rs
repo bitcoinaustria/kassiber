@@ -54,7 +54,8 @@ pub(super) fn title(r: &Report) -> String {
     })
 }
 
-struct Figure {
+struct Figure<'a> {
+    source: Option<&'a super::model::BreakdownRow>,
     label: String,
     detail: String,
     amount: Option<String>,
@@ -63,7 +64,7 @@ struct Figure {
 
 /// Austria already supplies the filing fields and their off-return groups.
 /// Other books without a form keep the journal's own holding-period split.
-fn journal_rows(r: &Report, groups: &[Group]) -> Vec<Figure> {
+fn journal_rows<'a>(r: &Report, groups: &'a [Group]) -> Vec<Figure<'a>> {
     let au = r.jurisdiction.eq_ignore_ascii_case("au");
     groups
         .iter()
@@ -88,6 +89,7 @@ fn journal_rows(r: &Report, groups: &[Group]) -> Vec<Figure> {
                 _ => (row.label.clone(), String::new()),
             };
             Some(Figure {
+                source: Some(row),
                 label,
                 detail,
                 amount: row.display_amount(&r.fiat),
@@ -113,9 +115,10 @@ fn threshold(verdict: &Value, cur: &str, hidden: bool) -> String {
     tr(status, &[("amount", &limit)])
 }
 
-fn rows(r: &Report, hidden: bool) -> Vec<Figure> {
+fn rows(r: &Report, hidden: bool) -> Vec<Figure<'static>> {
     let f = &r.country_figures;
     let field = |key: &str, label: &str, detail: &str| Figure {
+        source: None,
         label: t(label),
         detail: detail.into(),
         amount: f[key].as_str().and_then(|v| form_amount(v, &r.fiat)),
@@ -276,7 +279,17 @@ pub(super) fn summary(tk: &Tk, r: &Report, groups: &[Group], hidden: bool) -> El
             Some(s) => sensitive(s, font, ink, hidden),
             None => text("—").font(font).color(tk.muted_fg),
         };
-        list = list.child(line().child(label).child(amount));
+        let mut item = line().child(label);
+        if r.region() == Region::At
+            && let Some(source) = f.source
+        {
+            item = item.child(super::view::transactions_link(
+                tk,
+                format!("rep-row-{}-link", source.key),
+                source,
+            ));
+        }
+        list = list.child(item.child(amount));
     }
     list
 }
@@ -364,7 +377,8 @@ mod tests {
             let r = Report::parse(&json!({
                 "jurisdictionCode":"at", "e1kvApplies":applies, "kennzahlRows":fields
             }));
-            let summary = journal_rows(&r, &breakdown(&r));
+            let groups = breakdown(&r);
+            let summary = journal_rows(&r, &groups);
             assert_eq!(summary.len(), if applies { 2 } else { 1 });
             assert_eq!(summary.last().unwrap().detail, "E 1 · KZ 801");
             assert_eq!(title(&r).contains("1kv"), applies);
@@ -388,7 +402,8 @@ mod tests {
                     {"key":"income","rowCount":1,"incomeEur":30}
                 ]
             }));
-            let summary = journal_rows(&r, &breakdown(&r));
+            let groups = breakdown(&r);
+            let summary = journal_rows(&r, &groups);
             assert_eq!(summary.len(), 2);
             assert_eq!(summary[0].amount, form_amount("-2.55", currency));
             assert_eq!(summary[1].amount, form_amount("30.00", currency));

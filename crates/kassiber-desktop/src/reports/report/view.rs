@@ -463,7 +463,7 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provision
 
 // ---- Breakdown ------------------------------------------------------------------------------
 
-fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow) -> El {
+pub(super) fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow) -> El {
     let count = format::count(row_.transaction_count);
     let Some(href) = row_.href.clone() else {
         return text(count).font(tnum(tk.tsm(400.0))).color(tk.muted_fg);
@@ -529,15 +529,17 @@ fn breakdown(
             r.transactions_href(year, &[]),
         )),
     );
+    let open = app.reports.report.show_journal_breakdown;
     let mut card = card(tk, "rep-breakdown")
         .role("region")
         .label(title.clone())
-        .child(head)
-        .child(country::summary(tk, r, &groups, hidden));
-    if groups.is_empty() {
+        .child(head);
+    if !austrian || groups.is_empty() || r.needs_journals {
+        card = card.child(country::summary(tk, r, &groups, hidden));
+    }
+    if groups.is_empty() || (austrian && r.needs_journals) {
         return card;
     }
-    let open = app.reports.report.show_journal_breakdown;
     let label = t(if austrian {
         "reports:country.atDetails"
     } else {
@@ -550,7 +552,12 @@ fn breakdown(
         }),
     );
     if !open {
-        return card;
+        // Keep the disclosure above both versions so it stays under the pointer.
+        return if austrian {
+            card.child(country::summary(tk, r, &groups, hidden))
+        } else {
+            card
+        };
     }
     let sm = |s: &str| tw(s, tnum(tk.tsm(400.0)));
     let smm = |s: &str| tw(s, tnum(tk.tsm(500.0)));
