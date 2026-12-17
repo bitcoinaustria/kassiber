@@ -13,6 +13,7 @@
 //! Exports run only from a press and write into the book's `exports/reports` folder. PDF exports
 //! offer a separate copy action. Other formats prompt for a copy immediately.
 
+pub(crate) mod blockers;
 mod country;
 pub(crate) use country::disclosure;
 pub mod extra;

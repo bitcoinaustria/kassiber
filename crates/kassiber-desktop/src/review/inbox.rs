@@ -23,7 +23,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let rv = &app.review.rv;
     let updating = Review::refreshing(app);
     let failed_run = rv.q.attention().and_then(|a| a.last_error()).is_some();
-    let clear = !updating
+    let clear = rv.readiness == crate::reports::report::model::CoreReadiness::Ready
+        && !updating
         && !failed_run
         && app.badges.as_ref().is_some_and(|b| {
             b.quarantine_attention.or(b.quarantine).unwrap_or(0.0) == 0.0
@@ -71,6 +72,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Quick yes-or-no decisions first, wider apart than the rows inside them (`space-y-6`).
     // Keyed, so the "Updating" line above it does not remount it (focus stays in the list).
     let mut sections = col().key("rv-sections").w_full().gap(tk.r(1.5));
+    if let Some(notice) = crate::reports::report::blockers::inbox(tk, &rv.readiness) {
+        sections = sections.child(notice);
+    }
     if let Some(tr) = transfers(app, cx, tk, layer) {
         sections = sections.child(tr);
     }
