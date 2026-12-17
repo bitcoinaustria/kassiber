@@ -939,10 +939,10 @@ gain/loss come from the payload's full-year `totals`; the gain/loss tile names
 the income and the tax-free Altbestand gain (from the breakdown's `tax_free`
 group) it includes. For an Austrian EUR book the payload carries the core's
 indicative tax (`indicativeTax`: 27.5 % of KZ 172 + 174 − 176, with KZ 801
-listed and never estimated) and the screen shows it with the core's caveats
-behind the tile's info icon. A year before 2022 has no crypto Kennzahlen
+listed and never estimated). Expand **Tax rules** under the figures to read
+the core's notes on the estimate. A year before 2022 has no crypto Kennzahlen
 (`e1kvApplies: false`): the screen states only KZ 801, shows no estimate,
-says so in the readiness notice and Rules, and offers no E 1kv tax report.
+says so in the readiness notice and Tax rules, and offers no E 1kv tax report.
 Rows dated before 2022 have no crypto field in any year. 2022 is reported
 whole under the new rules, as if the taxpayer opted for them for January and
 February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
@@ -957,11 +957,31 @@ the notice then shows the core's first blocker (a pending Silent Payments scan,
 for example) and how many more there are. When a readiness notice names a
 blocker, the header pill is hidden rather than repeating it.
 
-The breakdown card states the result the way the report does. An Austrian book
-lists its E 1kv fields and KZ 801 on the E 1 with the core's amounts, then what
-stays off the return: tax-free Altbestand, tax-neutral swaps, and rows without
-a field. Rows without a field may still be taxable, so they show in amber, mark
-the figures Provisional and keep the year from "Ready for export". A generic book lists short-term gains, long-term gains, and income.
+The breakdown card starts with a compact annual summary. An Austrian book
+shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801
+belongs to the separate E 1 and appears in the summary when populated or
+before 2022. Expanding the card shows all applicable fields, including empty
+ones. Tax-free Altbestand, tax-neutral swaps and rows without a field stay
+visible in the summary when present. Rows without a field may still be
+taxable, so they show in amber, mark the figures Provisional and keep the
+year from "Ready for export".
+
+The other countries with a dedicated report show the selected year's
+`countryFigures` first. Germany shows the Anlage SO holding period, income
+and exemption thresholds. The US shows Form 8949 boxes and Schedule D lines
+when the form year is known, plus ordinary income and any fee basis. The
+other summaries cover the Swiss securities statement, Irish CG1, UK SA108,
+Spanish IRPF and Japanese NTA figures. The headline overall result includes
+income. Missing amounts appear as a dash.
+
+Books without a country form use journal amounts for the selected year in
+the book currency. Australia separates holdings by the one-year anniversary
+before any CGT discount. New Zealand, India, South Africa and books without
+tax residence show disposal results and income separately. Generic books
+use their configured holding period. Expand the card to see the underlying
+groups and transaction links.
+
+The journal breakdown groups gains by holding period and lists income separately.
 Each row's transaction count links to Transactions filtered to exactly those
 transactions (`txids`, from the payload's `breakdown`); a group of more than 128
 opens the whole tax year instead, since the Transactions filter takes no more:
@@ -973,12 +993,13 @@ a single gain was calculated opens from the Calculation row on the
 transaction's Tax tab, which `ui.journals.events.list` feeds with an
 `explanationReference` for realized disposals and income.
 
-A Rules card lists the book's country, its stored gains algorithm, the core's
-rate (none when the core gives none), the Altbestand rule for an Austrian book
-or the holding rule for another (no long-term rate, held more than a year past
-the anniversary of acquisition, or a generic book's own day count), and the
-tax-year boundary with the zone the payload's `taxYear` carries, and links to
-Books, where they change. The Files panel writes the
+The **Tax rules** row shows the book's country and selected method. It opens
+independently of the journal breakdown. Expand it for the full method, the
+applicable rate, the Altbestand or holding-period rule, the tax year and time
+zone, and a link to the book settings. Leaving Reports collapses both rows.
+Readiness and coverage warnings remain visible when the rows are closed.
+
+The Files panel writes the
 tax report as PDF, XLSX, or CSV (the year's E 1kv for an Austrian book, the
 complete history for a generic one), the bookkeeping handoff, the summary PDF,
 and the audit package; the ledger's own exports stay on Transactions. The
@@ -1605,12 +1626,13 @@ book, and the sequence stops as soon as the book or daemon session changes. Menu
 never contact an exchange ([privacy](privacy-and-security.md)).
 
 The Reports page reads `ui.sources.coverage` for the selected period's end.
-Sources that are `behind` (or failed, or never imported) for it appear as a
-readiness warning naming each source and its action; the report is marked
-provisional, as missing fiat rates mark it, and export is not blocked. While
-that read is pending or after it failed, the page says "Source coverage
-unknown" and also marks the figures provisional: an unread coverage is not a
-current one. Exports carry the same verdict: the full report (period end: its
+An inline note below the figures counts sources that need attention for
+that date. If all affected sources end on the same day, the note shows
+their cutoff alongside the requested date. **Check sources** opens
+**Wallets & sources** filtered to that period, with each source's own
+cutoff or sync or import status. The figures remain provisional while
+coverage is loading, if the check fails or if sources need attention.
+Coverage alone does not block export. The full report (period end: its
 generation time, scoped to its wallet), the summary (its timeframe end and
 wallets) and the Austrian report (its tax year's end, or today for the running
 year) add a provisional note and a table of the lagging sources with their

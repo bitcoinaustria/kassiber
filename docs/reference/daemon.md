@@ -32,6 +32,13 @@ The declaration is [`supported_kinds()` in crates/daemon](../../crates/daemon/sr
 Renderer authority is a separate subset under the [desktop invoke contract](#desktop-invoke-contract).
 
 
+For DE, US, CH, IE, GB, ES and JP, the book-wide `ui.reports.capital_gains`
+read includes `countryFigures` for the selected year. The country layer
+supplies decimal strings in the book currency and form metadata. A missing
+amount is null. The status is `ok`, `empty`, `stale` or `unavailable`. Only
+`ok` carries amounts. UK figures also carry `provisional: true` within the
+30-day matching window. The journal and report readiness checks still apply.
+
 `ui.reports.export_summary_pdf` writes a managed stakeholder summary PDF. It
 accepts either an integer tax `year` (2009–2100), which the core resolves to
 the book's own tax year ([tax years](tax.md#tax-years)), or optional

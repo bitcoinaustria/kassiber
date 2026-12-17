@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::format;
 use crate::i18n::{t, tc, tr};
 
-/// The book regions the core supports; anything else reads as generic.
+/// The two journal breakdowns. Country forms are separate annual projections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {
     At,
@@ -32,6 +32,10 @@ pub fn method_label(method: &str) -> String {
         "lofo" => t("reports:method.lofo"),
         "moving_average" => t("reports:method.movingAverage"),
         "moving_average_at" => t("reports:method.movingAverageAt"),
+        "uk_share_matching"
+        | "jp_total_average"
+        | "jp_moving_average"
+        | "moving_average_fifo_period" => crate::reports::books::model::method_label(method),
         _ if method.is_empty() => "—".into(),
         _ => method.to_uppercase(),
     }
@@ -70,6 +74,7 @@ pub struct Field {
     pub label: String,
     pub form: String,
     pub amount: Option<f64>,
+    pub amount_cents: Option<i64>,
     pub row_count: f64,
 }
 
@@ -89,6 +94,7 @@ pub struct Report {
     pub income: f64,
     pub breakdown: Vec<Bucket>,
     pub fields: Vec<Field>,
+    pub country_figures: Value,
     pub e1kv_applies: Option<bool>,
     pub tax_rate: Option<String>,
     /// `indicativeTax` present: (estimated cents or None, progressive cents sum, notes).
@@ -109,6 +115,23 @@ fn s(v: &Value) -> String {
     v.as_str().unwrap_or("").to_owned()
 }
 
+// This reply carries English notes without codes. Translate only an exact
+// match, keeping new or changed qualifications visible verbatim.
+fn tax_note(note: &str) -> String {
+    use crate::i18n::{Lang, t_in};
+    [
+        "reports:rules.estimate",
+        "reports:rules.netting",
+        "reports:rules.withholding",
+        "reports:rules.option2022",
+        "reports:rules.progressive",
+    ]
+    .into_iter()
+    .find(|key| t_in(key, Lang::En) == note)
+    .map(t)
+    .unwrap_or_else(|| note.to_owned())
+}
+
 impl Report {
     pub fn parse(d: &Value) -> Report {
         let tax = d.get("indicativeTax").filter(|t| t.is_object()).map(|t| {
@@ -119,11 +142,7 @@ impl Report {
                 .unwrap_or(0.0);
             let notes = t["notes"]
                 .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|n| n.as_str().map(str::to_owned))
-                        .collect()
-                })
+                .map(|a| a.iter().filter_map(|n| n.as_str().map(tax_note)).collect())
                 .unwrap_or_default();
             (est, prog, notes)
         });
@@ -152,6 +171,7 @@ impl Report {
                 })
                 .unwrap_or_default(),
             jurisdiction: s(&d["jurisdictionCode"]),
+            country_figures: d["countryFigures"].clone(),
             fiat: d["fiatCurrency"].as_str().unwrap_or("EUR").to_uppercase(),
             method: s(&d["method"]),
             long_term_days: d["longTermDays"].as_f64(),
@@ -196,6 +216,7 @@ impl Report {
                             label: s(&f["label"]),
                             form: s(&f["form"]),
                             amount: f["amount"].as_f64(),
+                            amount_cents: f["amountEurCents"].as_i64(),
                             row_count: num(&f["rowCount"]),
                         })
                         .collect()
@@ -213,6 +234,11 @@ impl Report {
         region(&self.jurisdiction)
     }
 
+    pub fn by_term(&self) -> bool {
+        use crate::reports::books::model::{LongTerm, country};
+        !country(&self.jurisdiction).is_some_and(|c| matches!(c.long_term, LongTerm::Never))
+    }
+
     /// The rules row's region: the book's country by its registry name, `Generic` for the
     /// generic book or a code the copy doesn't know.
     pub fn region_name(&self) -> String {
@@ -221,6 +247,20 @@ impl Report {
             Some(c) if c.code != "generic" => crate::reports::books::model::region_label(c.code),
             _ => t("reports:rules.generic"),
         }
+    }
+
+    /// Keep the actual method visible even if it differs from the country's default.
+    pub fn rules_summary(&self) -> String {
+        let method = match self.method.to_ascii_lowercase().as_str() {
+            "moving_average_at" => t("reports:rules.altNeuMethod"),
+            "moving_average" | "jp_moving_average" => t("onboarding:books.method.MOVING_AVERAGE"),
+            "moving_average_fifo_period" => t("reports:rules.fifoPeriod"),
+            "uk_share_matching" => t("reports:rules.shareMatching"),
+            "jp_total_average" => t("reports:rules.totalAverage"),
+            "" => return self.region_name(),
+            _ => self.method.to_uppercase(),
+        };
+        format!("{} · {method}", self.region_name())
     }
 
     /// The rules rows' holding period: (label, value), None when the report states none. The
@@ -290,6 +330,7 @@ impl Report {
                 label: field_label(code),
                 form: (*form).into(),
                 amount: None,
+                amount_cents: None,
                 row_count: 0.0,
             })
             .collect()
@@ -528,9 +569,22 @@ pub struct BreakdownRow {
     pub href: Option<String>,
     pub exact: bool,
     pub amount: Option<f64>,
+    amount_cents: Option<i64>,
     pub attention: bool,
     pub proceeds: f64,
     pub cost: f64,
+}
+
+impl BreakdownRow {
+    /// Keep the core's integer form amounts intact in both the summary and the table.
+    pub fn display_amount(&self, cur: &str) -> Option<String> {
+        if let Some(cents) = self.amount_cents {
+            let n = cents.unsigned_abs();
+            let sign = if cents < 0 { "-" } else { "" };
+            return format::form_amount(&format!("{sign}{}.{:02}", n / 100, n % 100), "EUR");
+        }
+        self.amount.map(|a| format::fiat(a, cur))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -556,7 +610,14 @@ pub fn breakdown(r: &Report) -> Vec<Group> {
     if r.region() != Region::At {
         let mut rows = vec![];
         for (key, label) in [
-            ("short_term", "reports:breakdown.row.shortTerm"),
+            (
+                "short_term",
+                if r.by_term() {
+                    "reports:breakdown.row.shortTerm"
+                } else {
+                    "reports:country.disposals"
+                },
+            ),
             ("long_term", "reports:breakdown.row.longTerm"),
             ("income", "reports:breakdown.row.income"),
         ] {
@@ -574,6 +635,7 @@ pub fn breakdown(r: &Report) -> Vec<Group> {
                 href,
                 exact,
                 amount: Some(if key == "income" { b.income } else { b.gain }),
+                amount_cents: None,
                 attention: false,
                 proceeds: b.proceeds,
                 cost: b.cost,
@@ -612,6 +674,7 @@ pub fn breakdown(r: &Report) -> Vec<Group> {
                 href,
                 exact,
                 amount: f.amount,
+                amount_cents: f.amount_cents,
                 attention: false,
                 proceeds: b.map(|b| b.proceeds).unwrap_or(0.0),
                 cost: b.map(|b| b.cost).unwrap_or(0.0),
@@ -676,6 +739,7 @@ pub fn breakdown(r: &Report) -> Vec<Group> {
             href,
             exact,
             amount: if key == "swaps" { None } else { Some(b.gain) },
+            amount_cents: None,
             attention: key == "unassigned",
             proceeds: b.proceeds,
             cost: b.cost,
@@ -951,7 +1015,7 @@ pub fn readiness(
             detail.push_str(&tc("reports:readiness.noFields.tail", n(unassigned), &[]));
         }
         return ready(
-            tr("reports:readiness.noFields.title", &[("year", &first)]),
+            t("reports:readiness.noFields.title"),
             detail,
             Tone::Warning,
             Glyph::Alert,
@@ -972,7 +1036,7 @@ pub fn readiness(
             t("reports:readiness.noRows.title"),
             tr(
                 "reports:readiness.noRows.detail",
-                &[("year", &year.to_string())],
+                &[("year", &r.year_label(year))],
             ),
             Tone::Neutral,
             Glyph::Alert,
@@ -991,6 +1055,7 @@ pub fn readiness(
 /// `reportFiguresProvisional`.
 pub fn provisional(r: &Report, completeness: Option<&Completeness>, pending: bool) -> bool {
     r.needs_journals
+        || r.country_figures["provisional"] == true
         || r.quarantines > 0.0
         || r.unassigned_rows() > 0.0
         || (!pending && !completeness.is_some_and(|c| c.cost_basis_complete))
@@ -1064,6 +1129,40 @@ pub fn encode(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rule_summary_uses_the_books_actual_method_and_localizes_country_methods() {
+        let mut r = Report::parse(&json!({"jurisdictionCode":"AT", "method":"fifo"}));
+        assert_eq!(r.rules_summary(), "Austria · FIFO");
+        r.method = "moving_average_at".into();
+        assert_eq!(r.rules_summary(), "Austria · FIFO and moving average");
+        for (code, method) in [
+            ("JP", "jp_total_average"),
+            ("JP", "jp_moving_average"),
+            ("GB", "uk_share_matching"),
+            ("DE", "moving_average_fifo_period"),
+        ] {
+            let r = Report::parse(&json!({"jurisdictionCode":code, "method":method}));
+            assert!(r.rules_summary().starts_with(&r.region_name()));
+            assert!(!r.rules_summary().contains('_'));
+            assert!(!method_label(method).contains('_'));
+        }
+    }
+
+    #[test]
+    fn estimate_notes_follow_the_ui_language_and_keep_unknown_caveats() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let before = lang();
+        set_lang(Lang::De);
+        let report = Report::parse(&json!({"indicativeTax":{"notes":[
+            "Indicative only, not tax advice; a Steuerberater confirms the figure.",
+            "A new qualification."
+        ]}}));
+        set_lang(before);
+        let (_, _, notes) = report.tax.unwrap();
+        assert!(notes[0].contains("Steuerberatung"));
+        assert_eq!(notes[1], "A new qualification.");
+    }
 
     fn generic() -> Report {
         Report::parse(&json!({
