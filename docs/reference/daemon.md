@@ -947,6 +947,9 @@ names `store_id`, `payment_method_id`, and an `action`:
   and again under the write lock. [Bark conversion](backends.md#bark-wallets-btc-ark)
   returns the synced wallet in `wallet_sources`, the confirmed plan in
   `bark_conversion` and the local import journal outcome in `journals`.
+  If scheduling the journal step fails after commit, the wallet and
+  conversion still return with `journals.status=failed`. Retry journal
+  processing alone.
   A dry run performs no journal step.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and

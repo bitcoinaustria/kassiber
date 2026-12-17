@@ -84,7 +84,8 @@ fn store_rail(c: &Conn, member: Option<&super::groups::Member>) -> Option<RailLo
 pub fn wallet_plugin(app: &App, id: &str) -> Option<RailLogo> {
     app.snapshot()
         .and_then(|s| s.extras.conns.get(id))
-        .and_then(|c| c.plugin)
+        .and_then(|c| c.method_rail)
+        .filter(|logo| matches!(logo, RailLogo::Bark | RailLogo::Arkade))
 }
 
 pub fn plugin_label(logo: RailLogo) -> Option<String> {

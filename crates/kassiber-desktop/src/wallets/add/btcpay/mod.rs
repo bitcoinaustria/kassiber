@@ -424,6 +424,17 @@ pub fn created(app: &mut App, data: &Value) -> Created {
         .filter(|r| r["payouts_available"] == false)
         .count();
     let (body, tone) = match &failure {
+        None if data["bark_conversion"].is_object()
+            && matches!(
+                data["journals"]["status"].as_str(),
+                Some("failed" | "cancelled")
+            ) =>
+        {
+            (
+                t("connections:add.btcpay.convertedJournalFailed"),
+                ToastTone::Warning,
+            )
+        }
         None if data["bark_conversion"].is_object() => {
             (t("connections:add.btcpay.converted"), ToastTone::Success)
         }
@@ -2502,6 +2513,21 @@ mod discovery_tests {
         let args = submit(&mut app, "Shop").unwrap();
         assert_eq!(args["routes"].as_array().unwrap().len(), 1);
         assert_eq!(args["routes"][0]["payment_method_id"], "BTC-LN");
+    }
+
+    #[test]
+    fn a_failed_journal_step_does_not_repeat_the_bark_conversion() {
+        let mut app = crate::app::tests::quiet_app();
+        let result = created(
+            &mut app,
+            &json!({
+                "wallets":[{"id":"converted","label":"Shop Lightning"}],
+                "bark_conversion":{"payments":1},
+                "journals":{"status":"failed"}
+            }),
+        );
+        assert_eq!(result.tone, ToastTone::Warning);
+        assert!(result.sync.is_empty());
     }
 
     #[test]
