@@ -40,3 +40,35 @@ for spec in zip:zip tar:tar.gz; do
     { echo "check-cli-archive: $format printed $printed, not $archive" >&2; exit 1; }
 done
 echo "check-cli-archive: both formats land in a relative output directory"
+
+# The desktop package ships a second copy of the CLI. A good standalone
+# archive and UI must not mask a different backend in the deb.
+if command -v dpkg-deb >/dev/null 2>&1; then
+  downloads="$work/downloads"
+  deb="$work/deb"
+  mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/lib/Kassiber/binaries"
+  printf 'Package: kassiber\nVersion: 1\nArchitecture: amd64\nMaintainer: Test <test@example.org>\nDescription: test\n' > "$deb/DEBIAN/control"
+  "$ROOT/scripts/package-cli-archive.sh" --binary "$work/kassiber" \
+    --build-info "$work/BUILD_INFO.json" --name kassiber-cli-linux-x64 \
+    --format tar --output-dir "$downloads"
+  printf desktop > "$work/kassiber-ui"
+  cp "$work/kassiber-ui" "$deb/usr/bin/kassiber-ui"
+  sidecar="$deb/usr/lib/Kassiber/binaries/kassiber-cli-x86_64-unknown-linux-gnu"
+  cp "$work/kassiber" "$sidecar"
+  verify="$ROOT/packaging/reproducible/verify.sh"
+  dpkg-deb -b "$deb" "$downloads/kassiber-linux-x64.deb"
+  bash "$verify" "$work" "$downloads"
+  printf changed > "$sidecar"
+  dpkg-deb -b "$deb" "$downloads/kassiber-linux-x64.deb"
+  if bash "$verify" "$work" "$downloads" > "$work/result" 2>&1; then
+    echo "check-cli-archive: accepted a different desktop backend" >&2
+    exit 1
+  fi
+  grep -F "$(basename "$sidecar"): DIFFERS" "$work/result"
+  mv "$sidecar" "$work/changed"
+  dpkg-deb -b "$deb" "$downloads/kassiber-linux-x64.deb"
+  if bash "$verify" "$work" "$downloads" > "$work/result" 2>&1; then
+    echo "check-cli-archive: accepted a missing desktop backend" >&2
+    exit 1
+  fi
+fi

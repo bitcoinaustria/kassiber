@@ -635,7 +635,22 @@ jobs:
       - name: Extract reviewed release notes
         env:
           RELEASE_TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-        run: '"$KASSIBER_RELEASE_TOOL" release-notes --version "$RELEASE_TAG_NAME" --output "$RUNNER_TEMP/release-notes.md"'
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          "$KASSIBER_RELEASE_TOOL" release-notes --version "$RELEASE_TAG_NAME" --output "$notes"
+          if [ -x scripts/reproduce.sh ]; then
+            cat >> "$notes" <<EOF
+
+          ### Verify the Linux x86-64 binaries
+
+          Download \`kassiber-cli-linux-x64.tar.gz\` and \`kassiber-linux-x64.deb\` into one directory.
+          In a clean checkout of \`$RELEASE_TAG_NAME\` with Docker or Podman, run
+          \`scripts/reproduce.sh --channel $BUILD_CHANNEL --compare DIR\` with that directory.
+          This compares the standalone CLI, desktop app and bundled CLI byte for byte.
+          [Requirements and scope](https://github.com/bitcoinaustria/kassiber/blob/$RELEASE_TAG_NAME/docs/reference/rust-packaging.md#reproducibility)
+          EOF
+          fi
       - name: Create or update release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:

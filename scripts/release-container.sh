@@ -16,7 +16,7 @@
 # desktop's commit stamp, exactly seven characters, because `git rev-parse
 # --short` grows in a clone where seven are ambiguous).
 #
-# Needs Docker or Podman (KASSIBER_CONTAINER_ENGINE picks one). The registry
+# Needs a local Docker or Podman engine with linux/amd64 support. The registry
 # cache lives in target/release-container-cargo.
 set -euo pipefail
 
@@ -40,9 +40,11 @@ fi
 rust_version="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 [ -n "$rust_version" ] || { echo "rust-toolchain.toml names no channel" >&2; exit 1; }
 dockerfile=packaging/reproducible/Dockerfile
-tag="kassiber-release-build:$(cat "$dockerfile" rust-toolchain.toml | sha256sum | cut -c1-16)"
+platform=linux/amd64
+# Git is already required on the host. macOS ships without sha256sum.
+tag="kassiber-release-build:amd64-$(cat "$dockerfile" rust-toolchain.toml | git hash-object --stdin | cut -c1-16)"
 if ! "$engine" image inspect "$tag" >/dev/null 2>&1; then
-  "$engine" build --build-arg "RUST_VERSION=$rust_version" -t "$tag" \
+  "$engine" build --platform "$platform" --build-arg "RUST_VERSION=$rust_version" -t "$tag" \
     -f "$dockerfile" packaging/reproducible >&2
 fi
 
@@ -64,12 +66,25 @@ elif "$engine" info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q 'name=rootle
   user_args=()
 fi
 
-exec "$engine" run --rm ${user_args[@]+"${user_args[@]}"} \
+run=("$engine" run --rm --platform "$platform" ${user_args[@]+"${user_args[@]}"} -w /kassiber)
+if [ "$1" = --verify ]; then
+  # Keep archive tools in the image. Only the two downloads are needed.
+  run+=(--network none -v "$ROOT:/kassiber:ro")
+  args=(target/reproduce)
+  if [ -n "${2:-}" ]; then
+    for file in kassiber-cli-linux-x64.tar.gz kassiber-linux-x64.deb; do
+      run+=(-v "$2/$file:/downloads/$file:ro")
+    done
+    args+=(/downloads)
+  fi
+  exec "${run[@]}" "$tag" bash packaging/reproducible/verify.sh "${args[@]}"
+fi
+
+exec "${run[@]}" \
   -e HOME=/tmp \
   -e CARGO_HOME=/cargo \
   -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
   -e KASSIBER_COMMIT="$(printf '%s' "$commit" | cut -c1-7)" \
   -v "$ROOT:/kassiber" \
   -v "$cargo_cache:/cargo" \
-  -w /kassiber \
   "$tag" "$@"

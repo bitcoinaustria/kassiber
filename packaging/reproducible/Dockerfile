@@ -2,8 +2,7 @@
 #
 # Release CI and scripts/reproduce.sh build inside this image through
 # scripts/release-container.sh, which mounts the checkout at /kassiber and
-# Cargo's registry at /cargo. Every input is pinned, so anyone can rebuild a
-# release and get the same bytes:
+# Cargo's registry at /cargo. The pinned inputs for Linux x86-64 are:
 #   - the base image by digest (Ubuntu 22.04 is the glibc 2.35 floor the deb,
 #     rpm and AppImage declare);
 #   - the system packages (the C compiler that builds SQLCipher and OpenSSL)

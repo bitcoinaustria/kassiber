@@ -128,24 +128,37 @@ macOS build and its `otool -L` check refuses any non-system dylib.
 
 ### Reproducibility
 
-The Linux release binaries, the `kassiber` CLI and the `kassiber-ui` desktop
-binary, are reproducible: anyone can rebuild a release and get byte-identical
-files. Check out the release tag, download `kassiber-cli-linux-x64.tar.gz` and
-`kassiber-linux-x64.deb` into a directory, and run
+You can check the Linux x86-64 binaries for releases built with the pinned
+container. Use a clean Git checkout of the exact release tag. Tags before
+this workflow (including `v1.0.0-alpha.6`) used a different build environment.
+Download `kassiber-cli-linux-x64.tar.gz` and `kassiber-linux-x64.deb` from
+the same release into one directory. Replace `DIR` with that directory and run
 
 ```sh
 scripts/reproduce.sh --compare DIR
 ```
 
-with Docker or Podman installed. It rebuilds both binaries, prints their
-SHA-256, takes the same binaries out of the downloads and reports whether they
-are identical. Pass `--channel` if the release was not built as `prerelease`
+Use Bash, Git and a local Docker or Podman engine with access to the checkout
+and downloads. The build downloads tools and dependencies. Linux x86-64 is
+the tested host. Apple Silicon needs `linux/amd64` emulation, which can be
+slow and has not been verified here. Hashing and extraction run inside the
+container. A remote Docker context would resolve bind mounts on the remote host.
+
+The script rebuilds two executables, prints SHA-256 hashes and compares three
+files byte for byte. The CLI must match both the standalone copy in the tarball
+and the backend bundled in the desktop deb. The UI must match
+`/usr/bin/kassiber-ui` in the same deb. All three comparisons must report
+`identical` and the script must exit successfully. Package metadata, scripts and
+other files are outside this check. Verify the [signed manifest](release-signing.md)
+separately to authenticate the downloads.
+
+Pass `--channel` if the release was not built as `prerelease`
 (`kassiber --version` shows the channel; CI builds tags as `prerelease` and
 pull requests as `dev`).
 
 Release CI and `scripts/reproduce.sh` build the same way: through
 `scripts/release-container.sh`, in the image `packaging/reproducible/Dockerfile`
-describes. It pins every input that reaches the bytes:
+describes. The following build inputs are fixed:
 
 - the base image by digest (Ubuntu 22.04, the glibc floor), and the C
   compiler and system libraries by an Ubuntu archive snapshot;
@@ -174,6 +187,11 @@ for local runs; the script turns them off. Its fallback to a checkout-built
 CLI, the only runtime use of its build path, exists in agent-tooling builds
 only (`daemon::BUILD_CRATE_DIR`), and the Kraken seed path `crates/rates`
 reports is checkout-relative.
+
+For [PR #1043, commit `62d2d5ee3`](https://github.com/bitcoinaustria/kassiber/actions/runs/49790222587),
+a fresh local build matched the standalone CLI and desktop UI in the `dev`
+CI artifacts. That comparison predates the bundled CLI check. Each release
+can be checked independently.
 
 Checked on 2026-12-16: two clean clones at different host paths built in the
 container gave identical CLI and desktop binaries. Before the container, the

@@ -3288,9 +3288,10 @@ on the CLI, daemon and desktop.
   evidence so far is functional only (host glibc 2.44, no dpkg/rpm/linuxdeploy).
 - [ ] Extend reproducible builds beyond the Linux binaries. The Linux CLI and
   desktop binaries build in the pinned container and `scripts/reproduce.sh`
-  checks a release ([reproducibility](docs/reference/rust-packaging.md#reproducibility)).
-  Still open: a CI job that rebuilds at a second host path and fails on
-  differing hashes; deterministic desktop deb, rpm and AppImage (sorted
+  compares the standalone CLI, desktop UI and bundled CLI with the downloads
+  ([reproducibility](docs/reference/rust-packaging.md#reproducibility)).
+  Record the result of a voluntary rebuild of the first published alpha using
+  this workflow. Still open: deterministic desktop deb, rpm and AppImage (sorted
   entries, `SOURCE_DATE_EPOCH` mtimes) and a `BUILD_INFO.json` without the CI
   run id; Windows from the same container with `x86_64-pc-windows-gnu`
   (a test build worked once `crates/secrets` links `kernel32` in lower case;

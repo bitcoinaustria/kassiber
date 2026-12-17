@@ -15,7 +15,10 @@ release-manifest signing; older unsigned downloads are not retroactively signed.
   `.github/workflows/prerelease-binaries.yml` without publishing.
 - Pushes to `main` run `.github/workflows/ci.yml` only.
 - Pushes of tags matching `v*` run `.github/workflows/prerelease-binaries.yml`
-  and stage the resulting artifacts in a GitHub draft. Only
+  and stage the resulting artifacts in a GitHub draft. The draft includes the
+  reviewed changelog section and instructions for an optional
+  [Linux x86-64 rebuild check](rust-packaging.md#reproducibility)
+  for the standalone CLI, desktop UI and bundled CLI. Only
   `finalize-signed-release.yml` publishes after verification.
 
 Keep the packaging workflow's pull-request path filter narrow. For one-off
