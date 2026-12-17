@@ -258,9 +258,9 @@ observer and RAM-metadata boundaries are described in
 
 ## Native profitability reports
 
-The Rust profitability CLI read/CSV export and desktop profitability kind use
-the same discard boundary before rendering: only open-channel report fields
-and routing aggregates leave acquisition. They do not persist snapshots or
+The CLI profitability report, CSV export and daemon request share the same
+discard boundary. Only open-channel report fields and routing aggregates
+leave acquisition. They do not persist snapshots or
 change accounting authority. The explicit operator CSV keeps the reference
 alias/channel-id columns; the full report remains outside AI and diagnostics
 projections. Exact-action grants cover book/profile/connection, window, export
