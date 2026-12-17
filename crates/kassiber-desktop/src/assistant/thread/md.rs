@@ -529,6 +529,21 @@ fn find_closing(s: &str, from: usize, delim: &str) -> Option<usize> {
 pub fn inline(src: &str) -> Inline {
     let mut out = Inline::default();
     inline_into(src, &mut out);
+    // Keep the text selectable, including inline code and table cells.
+    // Only whole hexadecimal tokens are local references. Never relink URLs.
+    let mut at = 0;
+    for part in out
+        .text
+        .split_inclusive(|c: char| !c.is_alphanumeric() && c != '_')
+    {
+        let token = part.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+        let end = at + token.len();
+        if super::txid::valid(token) && !out.links.iter().any(|(s, e, _)| *s < end && *e > at) {
+            out.links.push((at, end, format!("txid:{token}")));
+        }
+        at += part.len();
+    }
+    out.links.sort_by_key(|link| link.0);
     out
 }
 
@@ -1248,7 +1263,9 @@ fn code_block(app: &App, tk: &Tk, copy_key: &str, lang: Option<&str>, code: &str
 /// system browser (the user's explicit action, as the web's `target="_blank"`).
 pub fn open_link(app: &mut App, url: &str) {
     let url = url.trim();
-    if url.starts_with('/') && !url.starts_with("//") {
+    if let Some(id) = url.strip_prefix("txid:") {
+        super::txid::lookup(app, id);
+    } else if url.starts_with('/') && !url.starts_with("//") {
         let path = url.split(['?', '#']).next().unwrap_or("");
         if ["/overview", "/reports", "/transactions", "/review"].contains(&path) {
             app.navigate(url);
@@ -1261,6 +1278,20 @@ pub fn open_link(app: &mut App, url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_complete_txids_link_and_the_copy_text_is_unchanged() {
+        let id = "aB09".repeat(16);
+        let p = inline(&format!("TX `{id}` · {id}:1"));
+        assert_eq!(p.text, format!("TX {id} · {id}:1"));
+        assert_eq!(p.links.len(), 2);
+        for (start, end, target) in p.links {
+            assert_eq!(target, format!("txid:{id}"));
+            assert_eq!(&p.text[start..end], id);
+        }
+        assert!(inline(&format!("g{id} {id}a {id}_x")).links.is_empty());
+        assert_eq!(inline(&format!("https://example.org/{id}")).links.len(), 1);
+    }
 
     #[test]
     fn inline_marks_links_and_images() {

@@ -1279,7 +1279,92 @@ fn more_menu(tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
 /// `PendingApprovalRow`, drawn as Nativ's consent card (`tcard`): a soft filled panel with
 /// the request's icon and title, what will run (the plan, or the call in a code block), the
 /// risks, then Deny and the one primary decision as pills and the rarer choices under ⋯.
+pub(super) fn books(name: &str) -> bool {
+    matches!(
+        name,
+        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
+    )
+}
+
+fn book_permission(app: &App, tk: &Tk, r: &Consent) -> El {
+    let key = format!("asst-approval-{}", r.call_id);
+    let provider = app
+        .assistant
+        .turn
+        .as_ref()
+        .map(|turn| turn.provider.as_str())
+        .map(|name| {
+            crate::assistant::picker::providers(app)
+                .iter()
+                .find(|p| p.name == name)
+                .map_or_else(|| name.to_owned(), |p| p.label())
+        })
+        .unwrap_or_else(|| t("assistant:bookScope.provider"));
+    let live = app.prefs.ai_features && app.assistant.streaming;
+    let mut card = col()
+        .key(key.clone())
+        .w_full()
+        .gap(tk.r(0.5))
+        .padding(tk.r(0.75))
+        .radius(tk.r(0.625))
+        .border(1.0, tk.border)
+        .fill(tk.card)
+        .child(
+            text(tr("assistant:bookScope.ask", &[("provider", &provider)]))
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
+    if let Some(snapshot) = app
+        .read("ui.profiles.snapshot")
+        .filter(|_| !app.prefs.hide_sensitive())
+        && let Some(ws) = snapshot["workspaces"].as_array().and_then(|list| {
+            list.iter()
+                .find(|w| w["id"] == snapshot["activeWorkspaceId"])
+        })
+    {
+        let names = ws["profiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|b| b["name"].as_str())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if !names.is_empty() {
+            card = card.child(
+                text(names)
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            );
+        }
+    }
+    let mut actions = row().w_full().flex_wrap().gap(tk.r(0.5));
+    for (suffix, label, choice, variant) in [
+        ("approve", "include", "allow_once", Variant::Default),
+        ("decline", "stay", "deny", Variant::Outline),
+    ] {
+        let id = r.call_id.clone();
+        let mut b = button::button(
+            tk,
+            format!("{key}-{suffix}"),
+            variant,
+            Size::Sm,
+            None,
+            &t(&format!("assistant:bookScope.{label}")),
+            live,
+        );
+        if live {
+            b = b.on_press(move |a: &mut App| crate::assistant::chat::send_consent(a, &id, choice));
+        }
+        actions = actions.child(b);
+    }
+    card.child(actions)
+}
+
 pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
+    if books(&r.name) {
+        return book_permission(app, tk, r);
+    }
     let key = format!("asst-approval-{}", r.call_id);
     let kind = if r.name == "ui.review.apply" {
         "review"

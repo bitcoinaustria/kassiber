@@ -404,8 +404,10 @@ machine):
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Workbook wallet ownership and private link storage always require individual
-  confirmation, even after switching modes or passing `--yes` to terminal chat.
+  Workbook wallet ownership, private link storage and managed document
+  inspection always require individual confirmation. Reading other books
+  requires one decision per answer, even after switching modes or passing
+  `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
 (`{target_request_id, permission_mode}`) changes a running chat's mode and
@@ -1943,9 +1945,12 @@ matter across tool additions:
   for handoffs. Dataset import requires a validated source/recipe/hash-bound
   preview, full agent access and once-only consent. See
   [chain analysis](local-chain-analysis.md) and [Privacy Mirror](privacy-mirror.md).
-- Cross-book context requires an explicit book-set request within the chat's
-  original workspace. Keep each book's tax/lot scope and mixed fiat values
-  separate. Ordinary health remains active-book scoped.
+- Chat starts in the active book. The first request for `ui.profiles.snapshot`
+  or `ui.workspace.overview.snapshot` pauses before reading. Approval covers
+  both reads for this answer in the original workspace. Declining keeps the
+  answer in the active book. Prompt text never grants access. The assistant's
+  `status` omits database-wide counts. Use `ui.workspace.health` for the
+  active book. Keep each book's tax, lot and fiat figures separate.
 - Report tools return processed journal facts. Rates remain local unless live
   access is enabled; a rate rebuild can complete while journal processing fails,
   and must report those outcomes separately. [Tax and journals](tax.md) owns
@@ -2733,10 +2738,23 @@ into a typed specification, long-format `rows` and source-specific extras:
 | `balance_history` | `ui.reports.balance_history` | balance per asset over time; amount, value, cost basis, or value vs cost basis | `interval`, `start`, `end`, `wallet`, `asset`, `limit` (buckets, default 60, at most 240) |
 | `portfolio` | `ui.reports.portfolio_summary` | holdings by wallet or asset; value, amount, cost basis or unrealized | `group_by`, `asset` |
 | `tax_summary` | `ui.reports.tax_summary` | realized result per tax year, with each year's breakdown by asset and holding period | none |
-| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions, between the period's exact bounds | received and sent per period, in BTC or fiat; transfers and swaps counted apart | `period`, `wallet` |
+| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions, between the period's exact bounds | monthly Bitcoin inflows and outflows with their fiat values, peak month by combined volume, transfers and swaps counted separately | `period`, `wallet` |
 | `transactions` | `ui.transactions.list` | a list of up to 25 transactions that open in the app; `largest` and `smallest` rank payments in and out only (the Transactions page's Incoming and Outgoing), leaving out transfers between the book's own wallets and swaps | `query`, `direction`, `wallet`, `period`, `status`, `sort` (recent, oldest, largest, smallest), `limit` |
 | `transaction_flow` | `ui.transactions.graph`, local only, and `ui.transactions.resolve` | the transaction detail panel's own graph, with the change to the user's wallets, the amount moved and the fee above it, or the transaction itself when there is no graph | `transaction` (required) |
 | `readiness` | `ui.report.blockers` | a checklist of what blocks reports, each open item with an action | none |
+
+Chat links complete transaction hashes to a local lookup on click. If several
+rows share the hash, choose a row before opening its detail panel. Review
+cards use the quarantine summary's attention and waiting counts. Blocked
+report calls remain inspectable in the work log. The overview withholds
+unrealized and year-to-date gains when cost basis is incomplete.
+
+In chat, `ui.transactions.extremes` ranks nonzero movements by absolute amount before
+limiting the result. It defaults to Bitcoin including Liquid Bitcoin. Pass an
+asset for a single currency. A transfer's `movementMsat` is the magnitude of
+the ranked leg, even when the displayed row shows only the fee. The cash-flow
+digest includes `totals.peak_month` for nonempty external volume. The month is
+in UTC and the amount is in msat. A tie shows the most recent peak.
 
 A filter that belongs to another source is refused, not ignored. Every row
 carries all of its source's measures, so the user switches measure, grouping,

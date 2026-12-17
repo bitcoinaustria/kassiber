@@ -50,19 +50,30 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
-    /// Mutations, network requests and managed document inspection need consent.
+    /// Mutations, network requests, managed documents and other books need consent.
     pub fn requires_consent(&self) -> bool {
         self.kind_class == KindClass::Mutating
             || self.egresses
             || self.name == "ui.source_funds.evidence.inspect"
+            || crate::consent::book_set_read(&self.name)
     }
 
     /// `to_responses_tool()`.
     pub fn to_responses_tool(&self) -> Value {
+        // Chat applies narrower status and movement projections than MCP.
+        let description = match self.name.as_str() {
+            "ui.transactions.extremes" => concat!(
+                "Read largest and smallest nonzero movements by absolute movementMsat before the limit. ",
+                "Defaults to BTC including Liquid BTC. Specify asset for other currencies. ",
+                "Distinguish transfers and fees from payments. Kassiber shows clickable results, so do not repeat rows or IDs."
+            ),
+            "status" => "Read the current book name and runtime version. For counts use ui.workspace.health.",
+            _ => self.description.as_str(),
+        };
         dict([
             ("type", s("function")),
             ("name", s(self.provider_name())),
-            ("description", s(self.description.as_str())),
+            ("description", s(description)),
             ("parameters", self.parameters.clone()),
             // Kassiber's optional-argument semantics: an omitted strict flag
             // may be resolved as strict by the Responses API.

@@ -1,4 +1,36 @@
 {
+  "bookScope": {
+    "ask": "Share all books with {{provider}} for this answer?",
+    "provider": "the assistant",
+    "include": "Include all books",
+    "stay": "Current book only",
+    "included": "Included all books",
+    "stayed": "Used the current book only",
+    "checking": "Checking the current book",
+    "checked": "Checked the current book"
+  },
+  "insights": {
+    "blocked": "Transfers between wallets need review",
+    "choose": "Choose a transaction",
+    "missing": "This transaction isn’t in the current book.",
+    "lookupFailed": "Couldn’t load the transaction.",
+    "truncated": "Showing the first 20 matches.",
+    "peak": "Highest volume · received plus sent",
+    "attention_one": "Review {{count}} transaction",
+    "attention_other": "Review {{count}} transactions",
+    "waiting_one": "{{count}} more transaction is waiting on this.",
+    "waiting_other": "{{count}} more transactions are waiting on this.",
+    "openReview": "Open review",
+    "review": "Review transfers",
+    "details": "Details",
+    "largest": "Largest movement",
+    "smallest": "Smallest movement",
+    "fee": "Fee",
+    "swap": "Swap",
+    "transfer": "Self-transfer",
+    "sent": "Sent",
+    "received": "Received"
+  },
   "page": {
     "heading": "What needs reviewing today?",
     "conversationLabel": "Assistant conversation",

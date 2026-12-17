@@ -208,6 +208,65 @@ fn reviewed_move(conn: &kassiber_store::rusqlite::Connection) {
 }
 
 #[test]
+fn monthly_volume_uses_exact_external_movements_and_extremes_use_absolute_amounts() {
+    use kassiber_envelope::dict;
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "UPDATE transactions SET amount=9007199254740996 WHERE id='c';
+        UPDATE transactions SET amount=0 WHERE id='g';
+        UPDATE transactions SET asset='L-BTC' WHERE id='b';
+        UPDATE transactions SET asset='USDT',amount=9007199254740997 WHERE id='e'",
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let data = desktop::dashboard(
+        conn,
+        &scope,
+        &dict([("period", s("all")), ("monthlyBitcoin", Value::Bool(true))]),
+        &[],
+        &desktop::Zones {
+            display: &|key| Ok(kassiber_pytext::zone::Zone::utc(key)),
+            book: &|_| Ok(kassiber_pytext::zone::Zone::utc("UTC")),
+        },
+    )
+    .unwrap();
+    assert_eq!(get(&data, "bucketSize"), Some(&s("month")));
+    let peak = get(get(&data, "summary").unwrap(), "peakMonth").unwrap();
+    assert_eq!(get(peak, "month"), Some(&s("2025-02")));
+    assert_eq!(
+        get(peak, "volume_msat"),
+        Some(&Value::Int(18014398509581992_i64.into()))
+    );
+    let data = execute(
+        conn,
+        &scope,
+        "ui.transactions.extremes",
+        Some(&dict([
+            ("byMagnitude", Value::Bool(true)),
+            ("limit", 1.into()),
+        ])),
+    )
+    .unwrap();
+    for (field, id, amount) in [("largest", "c", 9007199254740996_i64), ("smallest", "g", 3)] {
+        let Some(Value::List(rows)) = get(&data, field) else {
+            panic!()
+        };
+        assert_eq!(get(&rows[0], "id"), Some(&s(id)));
+        assert_eq!(
+            get(&rows[0], "movementMsat"),
+            Some(&Value::Int(amount.into()))
+        );
+    }
+}
+
+#[test]
 fn dashboard_separates_mempool_waits_without_clearing_review_holds() {
     let tmp = tempfile::tempdir().unwrap();
     let book = Book::create(tmp.path(), None).unwrap();

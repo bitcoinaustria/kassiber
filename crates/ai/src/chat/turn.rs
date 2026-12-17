@@ -33,8 +33,8 @@ use crate::executor::{
 };
 use crate::mutate::{execute_mutating, record_nonexecuted_custody_call, CustodyAudit};
 use crate::planner::{
-    cross_book_read_allowed, insert_auto_tool_context_message, pinned_entity_read,
-    planned_auto_reads, with_pinned_entity_read,
+    insert_auto_tool_context_message, pinned_entity_read, planned_auto_reads,
+    with_pinned_entity_read,
 };
 use crate::previews::{plan_consent_preview, preview_arguments, review_preview};
 use crate::prompt::{build_chat_messages, PromptKind};
@@ -962,8 +962,10 @@ impl Worker {
         set(
             &mut self.turn.state,
             "cross_book_read_allowed",
-            Value::Bool(cross_book_read_allowed(&validated.messages)),
+            Value::Bool(false),
         );
+        // A shared decision for both reads, never part of chat/session permissions.
+        let mut book_decision: Option<&'static str> = None;
         // Automatic local reads, before the first provider leg.
         {
             let mut closed = false;
@@ -1114,6 +1116,9 @@ impl Worker {
                 // The chat's permission mode (or an earlier "allow for this
                 // chat") may approve the call without asking.
                 let preapproval = entry.filter(|_| consent_gated).and_then(|entry| {
+                    if crate::consent::book_set_read(&entry.name) {
+                        return book_decision;
+                    }
                     chat.consent.preapproval(
                         &lossy(&display_name),
                         entry.reversible,
@@ -1220,6 +1225,26 @@ impl Worker {
                             entry.egresses,
                         ),
                     };
+                    if crate::consent::book_set_read(&entry.name) {
+                        book_decision = Some(match decision.as_str() {
+                            "allow_once" => {
+                                if let Some(session) = validated.session_id.as_ref() {
+                                    self.turn.registry.retire_provider_session(
+                                        &lossy(session),
+                                        &self.turn.provider.name,
+                                    );
+                                }
+                                set(
+                                    &mut self.turn.state,
+                                    "cross_book_read_allowed",
+                                    Value::Bool(true),
+                                );
+                                "allow_once"
+                            }
+                            "consent_timeout" => "consent_timeout",
+                            _ => "deny",
+                        });
+                    }
                     let decided_at = host.now();
                     // A denied, timed-out or cancelled custody proposal is
                     // audited in the book although nothing ran.
@@ -1245,7 +1270,11 @@ impl Worker {
                                 &decided_at,
                                 ("denied", "user_denied"),
                             );
-                            tool_result_denied("user_denied", None)
+                            if crate::consent::book_set_read(&entry.name) {
+                                tool_result_denied("user_denied", Some(&PyStr::from("Use only the active book for this answer. Continue without asking again.")))
+                            } else {
+                                tool_result_denied("user_denied", None)
+                            }
                         }
                         "consent_timeout" => {
                             self.record_unexecuted(
@@ -1340,6 +1369,7 @@ impl Worker {
         }
         if finish_reason.as_deref() != Some("cancelled")
             && self.turn.validated.keeps_provider_session()
+            && book_decision != Some("allow_once")
         {
             self.remember_provider_session(content);
         }

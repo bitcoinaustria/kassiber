@@ -226,6 +226,15 @@ impl ActiveChats {
         (recorded.as_str() == fingerprint).then(|| cursor.clone())
     }
 
+    /// A native session can retain hidden tool results beyond the visible
+    /// transcript. Retire the handle before disclosing a second book, even
+    /// when the provider leg subsequently fails or the user cancels.
+    pub(super) fn retire_provider_session(&self, session: &str, provider: &str) {
+        self.lock()
+            .provider_sessions
+            .remove(&(session.to_owned(), provider.to_owned()));
+    }
+
     /// `remember_provider_session(...)`.
     pub fn remember_provider_session(
         &self,

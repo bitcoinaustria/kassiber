@@ -138,7 +138,16 @@ scopes to. They are counted in the request's display `timezone`, like
 `buckets`, so a yearly bar and the year it opens hold the same transactions;
 exports keep the book's calendar. `bucketSize` names how `buckets` are grouped
 (`day`, `week`, `month`, `quarter`, or `year`); `all` over a decade or more
-groups by year.
+groups by year. The optional `monthlyBitcoin: true` used for chat restricts
+the dashboard to BTC and Liquid BTC and selects calendar months even for
+long histories. `summary.peakMonth` gives the month and `volume_msat` of
+the greatest combined external inflows and outflows. Transfers and swaps
+are excluded. Zero volume has no peak.
+
+`ui.transactions.extremes` accepts `byMagnitude: true` for nonzero
+movements ranked by absolute amount. Without an explicit asset this mode
+selects Bitcoin and Liquid Bitcoin. Rows carry the ranked `movementMsat`.
+The default list order still uses signed amounts.
 
 `ui.reports.cross_check` compares a CoinTracking or Blockpit CSV with the
 book (`kassiber reports cross-check`). The renderer sends `tool`, `filename`
@@ -476,8 +485,9 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. `ui.workspace.overview.snapshot` is AI-readable only for the
-chat's frozen workspace and keeps every profile/book boundary visible.
+categories. Chat requires explicit consent for the first profile list
+or book-set overview per answer, including in full access mode. Both reads
+are limited to the original workspace and keep every book boundary visible.
 
 `ui.journals.quarantine.groups` (quarantine counts and msat totals by reason
 and root cause, with a journal-state-bound member cursor) and

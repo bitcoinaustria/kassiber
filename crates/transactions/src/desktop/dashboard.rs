@@ -12,7 +12,7 @@ const AUTO_MIN_AMOUNT_MSAT: i64 = 1_000_000;
 const AUTO_MIN_TRANSACTIONS: usize = 3;
 const AUTO_MIN_BUCKETS: usize = 2;
 const SEGMENTS: [&str; 4] = ["incoming", "outgoing", "transfers", "swaps"];
-const DISPLAY_AMOUNT: &str = "CASE WHEN t.direction='outbound' AND COALESCE(t.amount,0)=0 AND COALESCE(t.fee,0)>0 THEN ABS(t.fee) ELSE ABS(COALESCE(t.amount,0)) END";
+pub(super) const DISPLAY_AMOUNT: &str = "CASE WHEN t.direction='outbound' AND COALESCE(t.amount,0)=0 AND COALESCE(t.fee,0)>0 THEN ABS(t.fee) ELSE ABS(COALESCE(t.amount,0)) END";
 /// Microseconds from 0001-01-01 to 1970-01-01, the parser's and zone epochs.
 const UNIX_US: i64 = 719_162 * 86_400_000_000;
 const DAY: i64 = 86_400;
@@ -708,7 +708,7 @@ fn empty(resolve_auto: bool) -> Value {
     ])
 }
 
-fn bool_arg(args: &Value, key: &str) -> Result<bool> {
+pub(super) fn bool_arg(args: &Value, key: &str) -> Result<bool> {
     let Some(raw) = get(args, key) else {
         return Ok(false);
     };
@@ -748,9 +748,11 @@ pub(super) fn execute(
             "wallet",
             "timezone",
             "resolveAuto",
+            "monthlyBitcoin",
         ],
     )?;
     let resolve_auto = bool_arg(args, "resolveAuto")?;
+    let monthly = bool_arg(args, "monthlyBitcoin")?;
     if scope.profile_id.is_empty() {
         return Ok(empty(resolve_auto));
     }
@@ -798,6 +800,9 @@ pub(super) fn execute(
     if !wallet.is_empty() {
         base.push(wallet_sql(&wallet));
         wallet_args(&mut base_bind, &wallet);
+    }
+    if monthly {
+        base.push(bitcoin_filter());
     }
     let base = base.join(" AND ");
     let history = rows(
@@ -886,6 +891,7 @@ pub(super) fn execute(
     // Python sizes by the canonical period and measures "all" to `until`
     // when the request gives one.
     let size = match &earliest_text {
+        _ if monthly => "month",
         Some(earliest) => {
             let end_us = if until.is_empty() {
                 now_us(conn)?
@@ -932,6 +938,15 @@ pub(super) fn execute(
             cursor = next(cursor, size);
         }
     }
+    // The chart uses rendered sats. Rank months from stored integer amounts
+    // using the same classification, including exclusions for candidate pairs.
+    let mut volumes = BTreeMap::<String, i128>::new();
+    let mut comparable = true;
+    let amounts: BTreeMap<_, _> = raw
+        .iter()
+        .filter(|_| monthly)
+        .map(|row| (text(row, "id"), row))
+        .collect();
     let mut external = 0;
     for (index, tx) in transactions.iter().enumerate() {
         let id = py_str(&val(tx, "id"));
@@ -956,6 +971,20 @@ pub(super) fn execute(
         };
         let date = wall(&zone, parse(&raw_date, "occurredAt")?)?;
         let (key, start) = bucket(date, size);
+        if monthly && matches!(segment, "incoming" | "outgoing") {
+            if let Some(row) = amounts
+                .get(id.as_str())
+                .filter(|row| kassiber_store::assets::is_bitcoin(text(row, "asset")))
+            {
+                let mut amount = i128::from(num(row, "amount")).abs();
+                if amount == 0 && text(row, "direction") == "outbound" {
+                    amount = i128::from(num(row, "fee")).max(0);
+                }
+                *volumes.entry(key.clone()).or_default() += amount;
+            } else {
+                comparable = false;
+            }
+        }
         let index = match buckets.iter().position(|(k, _)| *k == key) {
             Some(index) => index,
             None => {
@@ -993,6 +1022,22 @@ pub(super) fn execute(
             set(&mut summary, "awaitingConfirmation", val(row, "waiting"));
         }
         set(&mut summary, status, val(row, "count"));
+    }
+    if monthly && comparable {
+        if let Some((month, total)) = volumes
+            .iter()
+            .filter(|(_, v)| **v > 0)
+            .max_by_key(|(_, v)| **v)
+        {
+            set(
+                &mut summary,
+                "peakMonth",
+                dict([
+                    ("month", s(month.as_str())),
+                    ("volume_msat", Value::Int((*total).into())),
+                ]),
+            );
+        }
     }
     let swaps = val(&summary, "swaps");
     set(&mut summary, "markedSwapCount", val(&swaps, "count"));

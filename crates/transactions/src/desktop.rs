@@ -635,16 +635,34 @@ pub fn execute(
         unknown(
             args,
             kind,
-            &["limit", "direction", "asset", "wallet", "since"],
+            &[
+                "limit",
+                "direction",
+                "asset",
+                "wallet",
+                "since",
+                "byMagnitude",
+            ],
         )?;
         let limit = limit(args, 3, 20)?;
+        let by_magnitude = dashboard::bool_arg(args, "byMagnitude")?;
         let mut base = args.clone();
+        if let Value::Dict(fields) = &mut base {
+            fields.retain(|(key, _)| *key != Key::from("byMagnitude"));
+        }
+        let ranked = |args: &Value| {
+            if by_magnitude && !scope.profile_id.is_empty() && !scope.workspace_id.is_empty() {
+                page(conn, scope, "ui.transactions.list", args, true)
+            } else {
+                execute(conn, scope, Projection::List, Some(args), pair_reading)
+            }
+        };
         set(&mut base, "limit", Value::Int(limit.into()));
         set(&mut base, "sort", s("amount"));
         set(&mut base, "order", s("desc"));
-        let largest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
+        let largest = ranked(&base)?;
         set(&mut base, "order", s("asc"));
-        let smallest = execute(conn, scope, Projection::List, Some(&base), pair_reading)?;
+        let smallest = ranked(&base)?;
         let filters = val(&largest, "filters");
         return Ok(dict([
             ("largest", val(&largest, "txs")),
@@ -663,10 +681,24 @@ pub fn execute(
             ),
         ]));
     }
-    page(conn, scope, kind, args)
+    page(conn, scope, kind, args, false)
 }
 
-fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Result<Value> {
+/// Whole-coin quantities are comparable across BTC and Liquid BTC only.
+fn bitcoin_filter() -> String {
+    format!(
+        "upper(trim(t.asset)) IN ('{}')",
+        kassiber_store::assets::BITCOIN.join("','")
+    )
+}
+
+fn page(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    kind: &str,
+    args: &Value,
+    extremes: bool,
+) -> Result<Value> {
     unknown(
         args,
         kind,
@@ -786,6 +818,8 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     let sort = get(args, "sort").cloned().unwrap_or(s("occurred-at"));
     let column = match crate::sql::string(&sort) {
         Some("occurred-at") => "t.occurred_at",
+        // Rank movements by magnitude. A regular list retains signed sorting.
+        Some("amount") if extremes => dashboard::DISPLAY_AMOUNT,
         Some("amount") => sql::AMOUNT,
         Some("fee") => sql::FEE,
         Some("fiat-value") => sql::FIAT_VALUE,
@@ -909,6 +943,12 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
         ("with_fees", s(if fees { "1" } else { "" })),
         ("quick", s(quick.as_str())),
     ]);
+    if extremes {
+        if asset.is_empty() {
+            conditions.push(bitcoin_filter());
+        }
+        conditions.push(format!("({column}) > 0"));
+    }
     let count = rows(
         conn,
         &format!(
@@ -982,6 +1022,10 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
             seen.insert(id, pair.unwrap());
         }
         let mut payload = render::row(conn, row, pair)?;
+        if extremes {
+            // A transfer's displayed amountSat may be just its fee.
+            set(&mut payload, "movementMsat", val(row, "_sort_value"));
+        }
         if pair.is_some_and(|p| text(p, "kind") != "journal-derived") {
             if let Some(rank) = ranks.get(text(row, "id")) {
                 set(

@@ -113,7 +113,19 @@ impl Book for FakeBook<'_> {
         arguments: &Value,
         _source: &'static str,
     ) -> Result<Value, ToolError> {
-        if kind == "ui.transactions.graph" {
+        if kind == "status" {
+            return Ok(load(
+                r#"{"current_profile":"active-book-label","wallets":987654321,"profiles":234567891}"#,
+            ));
+        }
+        if kind == "ui.profiles.snapshot" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(r#"{"workspaces":[{"id":"w1"},{"id":"w2"}]}"#));
+        }
+        if matches!(
+            kind,
+            "ui.transactions.graph" | "ui.workspace.overview.snapshot"
+        ) {
             self.log.push(format!("read:{kind}"), arguments.clone());
         }
         Ok(dict([("read", s(kind))]))
@@ -709,6 +721,11 @@ fn the_privacy_receipt_counts_what_was_sent() {
         get(receipt, "egress_subsystems"),
         Some(&Value::List(vec![s("ai")]))
     );
+    // The provider cannot infer another book's totals by subtraction.
+    let requests = provider.bodies("responses");
+    let followup = std::str::from_utf8(requests.last().unwrap()).unwrap();
+    assert!(followup.contains("active-book-label"));
+    assert!(!followup.contains("987654321") && !followup.contains("234567891"));
     // Python's estimate: method, path, each header as key + value + 4, body.
     let headers = "Accept".len()
         + "text/event-stream".len()
@@ -799,23 +816,72 @@ fn review_and_source_funds_questions_get_the_long_budget() {
 }
 
 #[test]
-fn cross_book_reads_need_an_explicit_book_set_phrase() {
-    let ask = |text: &str| {
-        kassiber_ai::planner::cross_book_read_allowed(&[dict([
-            ("role", s("user")),
-            ("content", s(text)),
-        ])])
-    };
-    for text in [
-        "Show all books",
-        "Gesamtvermögen bitte",
-        "the treasury view",
-        "über alle Bücher",
+fn book_scope_is_one_explicit_decision_even_in_full_access() {
+    let registry = ActiveChats::default();
+    for (prompt, decision) in [
+        ("these books", "allow_session"),
+        ("Treasury", "deny"),
+        ("all books", "allow_once"),
     ] {
-        assert!(ask(text), "{text}");
-    }
-    for text in ["show my books", "this book", "workspace"] {
-        assert!(!ask(text), "{text}");
+        let provider = ScriptedProvider::new().unwrap();
+        let overview = |id, workspace| {
+            function_call(id, "ui_workspace_overview_snapshot").replace(
+                "{}",
+                &dumps(&dict([("workspace_id", s(workspace))])).replace('"', "\\\""),
+            )
+        };
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("books", "ui_profiles_snapshot")], None),
+                responses(&[overview("overview", "w1"), overview("other", "w2")], None),
+                answer("ok"),
+            ],
+        );
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "books", decision));
+        let mut turn = turn(&provider, &registry, &TOOLS.replace("hello", prompt));
+        turn.validated.session_id = Some(PyStr::from("local-session"));
+        let name = turn.provider.name.clone();
+        registry.remember_provider_session(
+            Some("local-session"),
+            &name,
+            Some("existing"),
+            "old-history",
+        );
+        turn.chat.consent.set_permission_mode("full_access");
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            get(&consent_card(&host, "books"), "can_allow_session"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            host.records
+                .iter()
+                .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_consent_required")))
+                .count(),
+            1
+        );
+        let allowed = decision != "deny";
+        assert_eq!(
+            registry
+                .provider_session(Some("local-session"), &name, Some("old-history"))
+                .is_none(),
+            allowed
+        );
+        for id in ["books", "overview", "other"] {
+            let result = host.result(id);
+            assert_eq!(
+                get(&result, "ok"),
+                Some(&Value::Bool(allowed && id != "other")),
+                "{result:?}"
+            );
+        }
+        assert_eq!(
+            host.reads.log.operations().len(),
+            if allowed { 2 } else { 0 }
+        );
     }
 }
 
