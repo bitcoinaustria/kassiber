@@ -81,19 +81,29 @@ fn opened_by_keys() -> bool {
 /// popup. Adds `aria-expanded`, the press, and ArrowDown (menus) / ArrowDown+ArrowUp (selects)
 /// opening it.
 pub fn trigger(el: El, kind: Kind, open: bool, toggle: impl Fn(&mut App) + Clone + 'static) -> El {
+    trigger_tx(el, kind, open, move |app, _| toggle(app))
+}
+
+/// Like `trigger`, with access to the originating press when opening a dialog.
+pub fn trigger_tx(
+    el: El,
+    kind: Kind,
+    open: bool,
+    toggle: impl Fn(&mut App, &mut Tx) + Clone + 'static,
+) -> El {
     let t = toggle.clone();
     el.expanded(open)
         .on_press(move |a: &mut App, tx: &mut Tx| {
             note_open(tx.by_keys());
-            t(a);
+            t(a, tx);
         })
-        .on_key(move |a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
+        .on_key(move |a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             if open || ev.mods.cmd || ev.mods.alt || ev.mods.ctrl {
                 return false;
             }
             if opens_on(kind, &ev.key) {
                 note_open(true);
-                toggle(a);
+                toggle(a, tx);
                 return true;
             }
             false

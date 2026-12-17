@@ -1,4 +1,8 @@
 {
+  "pdfGerman": "PDF auf Deutsch",
+  "pdfEnglish": "PDF auf Englisch",
+  "pdfSpanish": "PDF auf Spanisch",
+  "pdfJapanese": "PDF auf Japanisch",
   "proof": {
     "title": "Belege und eigene Angaben",
     "hint": "Alles bleibt zunächst privat. Ergänze bei Bedarf den Kaufpreis, die Herkunft des Geldes oder einen tatsächlichen Verkauf. Ein fehlender Beleg lässt sich offen angeben.",
@@ -546,6 +550,7 @@
     "rescanNeededBody_other": "{{count}} Transaktionen wurden synchronisiert, bevor Kassiber festgehalten hat, welche Inputs ihnen gehören. Führe einen vollständigen Rescan der Wallet aus, um ihre Historie zu verknüpfen."
   },
   "case": {
+    "savedInBook": "Im Buch gespeichert",
     "description": "Erkläre die Herkunft eines Betrags anhand der Nachweise in diesem Buch.",
     "loading": "Aktueller Fall wird geladen…",
     "scopeError": "Das aktive Buch konnte nicht bestimmt werden. Bitte versuche es erneut.",
