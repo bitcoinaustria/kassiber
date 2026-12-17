@@ -77,7 +77,7 @@ impl App {
 
     // Only the final set of badges from a book refresh can schedule a rebuild.
     // Initial shell reads, redraws and arbitrary requests for badges cannot.
-    pub(super) fn after_journal_inputs(&mut self) {
+    pub(super) fn after_journal_inputs(&mut self, allow_rebuild: bool) {
         if self.busy.processing {
             return;
         }
@@ -91,7 +91,9 @@ impl App {
             .as_ref()
             .is_some_and(|b| b.journals_needs_processing)
         {
-            self.check_report_journals();
+            if allow_rebuild {
+                self.check_report_journals();
+            }
         } else if self.badges.is_some() {
             self.journals.attempted = None;
         }
@@ -286,6 +288,38 @@ mod tests {
             respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
             assert!(a.shell.journals_failed.is_none());
             assert_eq!(a.journals_updating(), automatic);
+        }
+    }
+
+    #[test]
+    fn business_demo_reload_cannot_schedule_journals_even_when_coalesced() {
+        for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut a = book();
+            a.demo.active = Some(crate::app::tests::business_demo_session());
+            a.badges = Some(crate::model::Badges {
+                journals_needs_processing: true,
+                ..Default::default()
+            });
+            if before {
+                a.refresh_reads();
+            }
+            a.refresh_book_from_title_bar(true);
+            if after {
+                a.refresh_reads();
+            }
+            a.release_cycle();
+            if before || after {
+                assert_eq!(a.cycle.phase, Phase::StartRev);
+                a.release_cycle();
+            }
+            assert_eq!(a.cycle.phase, Phase::Idle);
+            assert!(!a.journals_updating());
+            assert!(a.sent.iter().all(|(k, _)| k != "ui.workspace.health"));
+
+            // A later independent refresh after a mutation still checks stale inputs.
+            a.refresh_reads();
+            a.release_cycle();
+            assert!(a.journals_updating());
         }
     }
 

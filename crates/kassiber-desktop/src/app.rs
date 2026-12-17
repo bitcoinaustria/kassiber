@@ -509,6 +509,13 @@ pub enum Phase {
     EndRev,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum RefreshMode {
+    #[default]
+    Normal,
+    ReadOnly,
+}
+
 /// `bookRefresh.ts` state.
 #[derive(Default)]
 pub struct BookRefresh {
@@ -522,6 +529,8 @@ pub struct BookRefresh {
     held: Vec<(&'static str, String, Delivery)>,
     /// A refresh asked for while this one runs: one follow-up cycle.
     queued: bool,
+    /// Keep a local demo reload read-only through the last coalesced pass.
+    mode: RefreshMode,
     before: Option<BookView>,
 }
 
@@ -771,15 +780,23 @@ impl App {
     /// background freshness event) as one book refresh cycle; a request while one runs merges
     /// into one follow-up cycle.
     pub fn refresh_reads(&mut self) {
+        self.refresh_reads_with(RefreshMode::Normal);
+    }
+
+    fn refresh_reads_with(&mut self, mode: RefreshMode) {
         if self.locked {
             return;
         }
         if self.cycle.phase != Phase::Idle {
             self.cycle.queued = true;
+            if mode == RefreshMode::ReadOnly {
+                self.cycle.mode = mode;
+            }
             return;
         }
         self.cycle = BookRefresh {
             phase: Phase::StartRev,
+            mode,
             holding: true,
             attempt: 1,
             started: Some(Instant::now()),
@@ -885,9 +902,8 @@ impl App {
     /// Releases the hold: every screen swaps at once, then the change summary.
     fn release_cycle(&mut self) {
         let before = self.cycle.before.take();
-        let queued = self.cycle.queued;
         self.deliver_held();
-        self.cycle = BookRefresh::default();
+        let cycle = std::mem::take(&mut self.cycle);
         // The list already re-read with the cycle; its count watcher must not load it again.
         if let Some(c) = self.book_view().transaction_count {
             self.txs.seen_tx_count = Some(c);
@@ -897,10 +913,10 @@ impl App {
         {
             self.last_change = Some(change);
         }
-        if queued {
-            self.refresh_reads();
+        if cycle.queued {
+            self.refresh_reads_with(cycle.mode);
         } else {
-            self.after_journal_inputs();
+            self.after_journal_inputs(cycle.mode == RefreshMode::Normal);
         }
     }
 
@@ -2025,7 +2041,7 @@ impl App {
             .as_ref()
             .is_some_and(|session| session.example == crate::demo::Example::Business)
         {
-            self.refresh_reads();
+            self.refresh_reads_with(RefreshMode::ReadOnly);
             self.toast(
                 ToastTone::Info,
                 &t("chrome:demo.localRefresh"),
@@ -2469,18 +2485,22 @@ pub(crate) mod tests {
         app.route = Route("/overview".into());
     }
 
+    pub(super) fn business_demo_session() -> crate::demo::Session {
+        crate::demo::Session {
+            example: crate::demo::Example::Business,
+            data_root: "/d/data".into(),
+            state_root: "/d".into(),
+            env: Vec::new(),
+            providers_lost: false,
+        }
+    }
+
     #[test]
     fn business_demo_refresh_only_reloads_local_data() {
         for (title_bar, full) in [(true, false), (true, true), (false, false)] {
             let mut app = quiet_app();
             in_app(&mut app);
-            app.demo.active = Some(crate::demo::Session {
-                example: crate::demo::Example::Business,
-                data_root: "/d/data".into(),
-                state_root: "/d".into(),
-                env: Vec::new(),
-                providers_lost: false,
-            });
+            app.demo.active = Some(business_demo_session());
             app.sent.clear();
             if title_bar {
                 app.refresh_book_from_title_bar(full);
