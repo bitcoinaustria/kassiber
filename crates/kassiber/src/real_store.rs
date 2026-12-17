@@ -1548,11 +1548,19 @@ impl Book for RealBook {
         &mut self,
         context: &BookContext,
         auto_pair: bool,
+        automatic: bool,
         cancel: &kassiber_wallets::scan::Cancellation,
         progress: &mut dyn FnMut(&Value) -> Result<(), AppError>,
     ) -> Result<Box<dyn JournalReply + '_>, AppError> {
         let slot = kassiber_wallets::freshness::planning::Execution::acquire()?;
-        let result = journals::explicit(self.conn()?, context, auto_pair, cancel, progress)?;
+        let result = journals::explicit(
+            self.conn()?,
+            context,
+            auto_pair,
+            automatic,
+            cancel,
+            progress,
+        )?;
         Ok(Box::new(NativeJournalReply {
             result,
             _slot: Some(slot),

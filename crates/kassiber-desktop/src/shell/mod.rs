@@ -97,7 +97,7 @@ pub struct ShellUi {
     /// The book refresh in flight (its option and progress so far).
     pub run: maint::Run,
     /// The journal-processing failed condition (`journals.process-failed`), with its message.
-    pub journals_failed: Option<String>,
+    pub journals_failed: Option<(String, maint::JournalRetry)>,
     /// The "Skip to main content" link has keyboard focus (it shows only then, `sr-only
     /// focus:not-sr-only`).
     pub skip_focused: bool,

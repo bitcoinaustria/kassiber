@@ -194,6 +194,8 @@ pub struct Ui {
     /// `?year=`; None follows the daemon's default year.
     pub year: Option<i32>,
     pub route_seen: String,
+    journal_entry_started: bool,
+    journal_wait: JournalWait,
     /// Capital-gains reads by year (0 = the daemon's default).
     pub reports: HashMap<i32, Load<Value>>,
     /// Years whose cached read is stale and must be fetched again (kept on screen meanwhile).
@@ -280,6 +282,12 @@ impl Ui {
         self.ln_selected = None;
         self.explain_open.clear();
         self.route_seen.clear();
+        self.journal_entry_started = false;
+        self.journal_wait = JournalWait::Idle;
+    }
+
+    pub(crate) fn defer_journal_entry(&mut self) {
+        self.journal_entry_started = false;
     }
 
     /// The running export belongs to this visit of the page (its outcome may show).
@@ -341,6 +349,18 @@ fn step(app: &mut App) -> bool {
     }
     if book.is_some() {
         app.reports.report.book = book;
+    }
+    // A route change can precede both the profile snapshot and an idle writer.
+    // Retry on later polls before starting any report or explanation reads.
+    if !app.reports.report.journal_entry_started {
+        if !app.check_report_journals() {
+            return changed;
+        }
+        app.reports.report.journal_entry_started = true;
+        changed = true;
+    }
+    if app.journals_updating() {
+        return changed;
     }
     if app.route.0 != app.reports.report.route_seen {
         let route = app.route.0.clone();
@@ -431,7 +451,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.focus(key, ring);
         changed = true;
     }
-    changed | coverage_step(app) | step(app)
+    changed |= coverage_step(app) | step(app);
+    let waiting = owns(app.route.path()) && waiting_for_journals(app);
+    let wait = &mut app.reports.report.journal_wait;
+    changed |= wait.update(waiting, app.clock);
+    if let JournalWait::Pending(until) = *wait {
+        tx.wake_after(std::time::Duration::from_secs_f64(until - app.clock));
+    }
+    changed
 }
 
 /// `reportPeriodEnd`: the year's last day, or today while the year runs.
@@ -480,9 +507,51 @@ fn coverage_step(app: &mut App) -> bool {
     true
 }
 
+const JOURNAL_WAIT_SECS: u64 = 40;
+
+// Only the presentation times out. A write may still commit, so keep its
+// ticket and the readiness barrier until the normal reply path finishes.
+#[derive(Default, PartialEq, Clone, Copy)]
+enum JournalWait {
+    #[default]
+    Idle,
+    Pending(f64),
+    TimedOut,
+}
+
+impl JournalWait {
+    fn update(&mut self, waiting: bool, now: f64) -> bool {
+        let next = match *self {
+            _ if !waiting => Self::Idle,
+            Self::Idle => Self::Pending(now + JOURNAL_WAIT_SECS as f64),
+            Self::Pending(until) if now >= until => Self::TimedOut,
+            _ => return false,
+        };
+        let changed = next != *self;
+        *self = next;
+        changed
+    }
+}
+
+fn waiting_for_journals(app: &App) -> bool {
+    app.journals_updating()
+        || (app.route.path() == "/reports" && !app.reports.report.journal_entry_started)
+}
+
 pub fn prime(app: &mut App) {
-    step(app);
-    super::pump_until(app, |a| a.pending.is_empty());
+    // Share the two former 20-second waits. The final maintenance reply can
+    // itself start the first report reads, so always step before checking idle.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(JOURNAL_WAIT_SECS);
+    loop {
+        step(app);
+        if (!waiting_for_journals(app) && app.pending.is_empty())
+            || std::time::Instant::now() >= deadline
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.pump();
+    }
 }
 
 /// The shell re-reads the overview after every sync, journal run and book switch; the web
@@ -734,7 +803,7 @@ pub fn export_draft(app: &mut App, fmt: Fmt) {
 }
 
 fn export_with_draft(app: &mut App, fmt: Fmt, draft: bool) {
-    if app.reports.report.active.is_some() {
+    if waiting_for_journals(app) || app.reports.report.active.is_some() {
         return;
     }
     let Some(year) = effective_year(app) else {
@@ -1269,6 +1338,13 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if waiting_for_journals(app) {
+        if app.reports.report.journal_wait == JournalWait::TimedOut {
+            return view::unavailable(tk, &t("journals:processing.reportTimeout"));
+        }
+        return super::ledger::common::inline_status(tk, t("journals:processing.phase.fallback"))
+            .padding(tk.page_pad());
+    }
     if app.reports.report.explain.is_some() {
         return extra::explanation_page(app, tk);
     }
@@ -1292,7 +1368,15 @@ fn open(a: &mut App, route: &str) {
 /// Runs an export headless and answers the Save As with "cancel" (the managed file stays).
 fn scene_export(a: &mut App, fmt: Fmt) {
     open(a, "/reports");
+    if waiting_for_journals(a) {
+        eprintln!("report export scene timed out waiting for journal readiness");
+        return;
+    }
     export(a, fmt);
+    if a.reports.report.active.is_none() {
+        eprintln!("report export scene could not dispatch an export");
+        return;
+    }
     super::pump_until(a, |a| {
         a.reports.report.active.is_none() || a.reports.report.pending_save.is_some()
     });
@@ -1537,6 +1621,123 @@ mod transient_tests {
         ));
     }
 
+    fn finish_entry(app: &mut App, profile: &str) {
+        use crate::app::tests::{answer, drop_answers, inject};
+        let kind = "ui.profiles.snapshot";
+        let id = inject(app, kind, "app.profiles");
+        answer(
+            app,
+            &id,
+            kind,
+            json!({"activeProfileId":profile,"activeWorkspaceId":"w"}),
+        );
+        app.pump();
+        app.busy.syncing = true;
+        step(app);
+        assert!(waiting_for_journals(app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.syncing = false;
+        step(app);
+        drop_answers(app);
+        let kind = "ui.workspace.health";
+        let interrupted = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        app.busy.syncing = true;
+        answer(app, &interrupted, kind, Value::Null);
+        app.pump();
+        step(app);
+        assert!(waiting_for_journals(app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.syncing = false;
+        step(app);
+        drop_answers(app);
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            app,
+            &id,
+            kind,
+            json!({"workspace":{"id":"w"},"profile":{"id":profile},"journals":{"needs_processing":false}}),
+        );
+        app.pump();
+        step(app);
+        assert!(!waiting_for_journals(app));
+    }
+
+    #[test]
+    fn slow_journals_show_a_timeout_without_releasing_stale_figures() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports".into());
+        app.busy.processing = true;
+        let mut wait = JournalWait::default();
+        assert!(wait.update(waiting_for_journals(&app), 10.0));
+        assert!(!wait.update(true, 49.9));
+        assert!(wait.update(true, 50.0));
+        assert!(wait == JournalWait::TimedOut);
+        assert!(!wait.update(true, 90.0));
+        app.reports.report.journal_wait = wait;
+        step(&mut app);
+        assert!(waiting_for_journals(&app));
+        assert!(app.reports.report.reports.is_empty());
+        app.busy.processing = false;
+        finish_entry(&mut app, "p");
+        assert!(wait.update(waiting_for_journals(&app), 91.0));
+        assert!(wait == JournalWait::Idle);
+        assert!(app.reports.report.current().is_some());
+        app.reports.report.leave();
+        assert!(app.reports.report.journal_wait == JournalWait::Idle);
+    }
+
+    #[test]
+    fn priming_drives_report_reads_after_the_last_health_reply() {
+        use crate::app::tests::{answer, drop_answers, inject};
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route("/reports?year=2025".into());
+        let kind = "ui.profiles.snapshot";
+        let id = inject(&mut app, kind, "app.profiles");
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"activeProfileId":"p","activeWorkspaceId":"w"}),
+        );
+        app.pump();
+        step(&mut app);
+        drop_answers(&mut app);
+        let kind = "ui.workspace.health";
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (_, k, _))| k == kind)
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"workspace":{"id":"w"},"profile":{"id":"p"},"journals":{"needs_processing":false}}),
+        );
+        prime(&mut app);
+        assert_eq!(app.reports.report.year, Some(2025));
+        assert!(
+            app.sent
+                .iter()
+                .any(|(k, _)| k == "ui.reports.capital_gains")
+        );
+        assert!(app.pending.is_empty());
+    }
+
     /// Another book opens (outside a session start) while the old book's year is being read,
     /// and the page reads the same year of the new one: the old figures never show as the new
     /// book's, and the new read lands.
@@ -1558,6 +1759,8 @@ mod transient_tests {
         app.reports.report.book = Some("a".into());
         app.reports.report.queue.push_back(Some(0));
         step(&mut app);
+        assert!(waiting_for_journals(&app));
+        finish_entry(&mut app, "b");
         on_reply(
             &mut app,
             "reports.report.cg",
@@ -1586,6 +1789,8 @@ mod transient_tests {
         app.route = crate::app::Route("/reports".into());
         app.reports.report.book = Some("a".into());
         step(&mut app);
+        assert!(waiting_for_journals(&app));
+        finish_entry(&mut app, "a");
         assert!(matches!(app.reports.report.blockers, Load::Loading));
         assert_eq!(app.reports.report.asked.blockers.len(), 1);
         let reply = |data: Value| Reply {

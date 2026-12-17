@@ -165,7 +165,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page
 }
 
-fn unavailable(tk: &Tk, message: &str) -> El {
+pub(super) fn unavailable(tk: &Tk, message: &str) -> El {
     // `screenPanelClassName` + `kb-surface p-(--kb-card-padding)`.
     col()
         .key("rep-page")

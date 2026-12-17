@@ -66,6 +66,95 @@ fn journals_desktop_match_ordered_envelopes_events_and_all_tables() {
     desk.check();
 }
 
+#[test]
+fn automatic_journals_can_refresh_unchanged_inputs() {
+    let desk = journal_desk("automatic_journal_projection", "auto-exact");
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let before = desk.tables();
+    let result = daemon.step(
+        "auto",
+        KIND,
+        Some(r#"{"automatic":true,"auto_pair":false}"#),
+    );
+    assert!(
+        path(&result, &["data", "processed_at"]).is_some(),
+        "{result:?}"
+    );
+    daemon.exit_cleanly();
+    let after = desk.tables();
+    for table in [
+        "transactions",
+        "wallets",
+        "wallet_utxos",
+        "freshness_source_states",
+    ] {
+        assert_eq!(before[table], after[table], "{table}");
+    }
+}
+
+#[test]
+fn automatic_journal_processing_rolls_back_cached_pricing() {
+    let desk = journal_desk("automatic_journal_pricing", "auto-exact");
+    desk.change(
+        "INSERT INTO rates_cache(pair,timestamp,rate,source,fetched_at) VALUES
+        ('BTC-USD','2026-03-14T17:30:00Z',10000,'manual','2026-03-14T17:30:00Z');",
+    );
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let before = desk.tables();
+    let auto = daemon.step(
+        "auto",
+        KIND,
+        Some(r#"{"automatic":true,"auto_pair":false}"#),
+    );
+    assert_eq!(
+        path(&auto, &["error", "code"]).and_then(text),
+        Some("journal_input_changes_required"),
+        "{auto:?}"
+    );
+    assert_eq!(before, desk.tables());
+    let manual = daemon.step("manual", KIND, Some(r#"{"auto_pair":false}"#));
+    assert!(path(&manual, &["data"]).is_some(), "{manual:?}");
+    daemon.exit_cleanly();
+    assert_ne!(before["transactions"], desk.tables()["transactions"]);
+}
+
+#[test]
+fn automatic_journal_processing_respects_disabled_policy_but_manual_processing_remains_available() {
+    let desk = journal_desk("automatic_journal_policy", "auto-exact");
+    let env = paused(&desk, "writer_wait");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut daemon = Daemon::spawn(&desk, &env);
+    daemon.send(OPEN);
+    daemon.until("open", "status");
+    let args = Some(r#"{"automatic":true,"auto_pair":false}"#);
+    daemon.request(KIND, "auto", args);
+    read_until_phase(&mut daemon, "writer_wait");
+    // Simulate a policy change after admission but before the worker gets the writer.
+    desk.connection().execute_batch(r#"INSERT OR REPLACE INTO settings(key,value) SELECT 'freshness.policy.profile.' || id, '{"source_classes":{"journals":false}}' FROM profiles;"#).unwrap();
+    let before = desk.tables();
+    std::fs::write(desk.base_path().join("release-writer_wait"), []).unwrap();
+    let refused = daemon.until("auto", KIND);
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("cancelled"),
+        "{refused:?}"
+    );
+    assert_eq!(before, desk.tables());
+    let refused = daemon.step("disabled", KIND, args);
+    assert_eq!(
+        path(&refused, &["error", "code"]).and_then(text),
+        Some("cancelled")
+    );
+    daemon.request(KIND, "manual", Some(r#"{"auto_pair":false}"#));
+    let manual = daemon.until("manual", KIND);
+    assert!(path(&manual, &["data"]).is_some(), "{manual:?}");
+    daemon.exit_cleanly();
+}
+
 /// Review recalculates after the owner's own decisions (#707): nothing is
 /// paired, and the rebuild recounts the cached transfer candidates.
 #[test]

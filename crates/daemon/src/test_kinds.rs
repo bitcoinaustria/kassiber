@@ -81,10 +81,13 @@ pub(crate) fn handle(
             let context = daemon.book_mut()?.context()?;
             let output = daemon.output.clone();
             let cancel = kassiber_wallets::scan::Cancellation::default();
-            let result =
-                daemon
-                    .book_mut()?
-                    .refresh_journals(&context, auto_pair, &cancel, &mut |_| Ok(()))?;
+            let result = daemon.book_mut()?.refresh_journals(
+                &context,
+                auto_pair,
+                false,
+                &cancel,
+                &mut |_| Ok(()),
+            )?;
             output
                 .write(&with_request_id(
                     success("ui.journals.process", result.payload().clone()),
