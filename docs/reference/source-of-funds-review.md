@@ -177,8 +177,9 @@ A link stays a private reference. For a bank statement use the separate
 [bank-line workflow](bank-statements.md) to review particular payments.
 
 Choose **Read and compare locally** for one managed file. Poppler
-(`pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
-data handles PNG, JPEG and scanned pages. Both are optional system tools.
+(`pdfinfo`, `pdftotext`, `pdftoppm`) handles PDFs and Tesseract with English language
+data handles PNG, JPEG and scanned pages. Both are optional system tools and require
+[isolated readers](privacy-and-security.md#isolated-document-readers).
 The MIME reader handles EML, including text from HTML without rendering the
 message. The reader also accepts UTF-8 text, CSV and TSV. A TSV amount and
 its EUR or BTC label may occupy adjacent cells in either order on the same
@@ -186,7 +187,12 @@ row. An ambiguous currency sequence prevents a purchase suggestion even
 when another row matches. **Hide amounts** masks EUR and BTC amounts in
 the local inspection results. The reader examines up to
 three PDF pages and three mail attachments with a 16 MiB file limit, a
-15-second subprocess budget and a bounded text sample. Results may miss
+15-second subprocess budget and a 262,144-character limit. Exceeding
+that limit or failing to obtain text for any inspected PDF page (including
+a blank page) stops comparison for the whole document or email. If a recognized
+PDF, PNG or JPEG among the inspected email attachments yields no readable
+text, inspection stops and asks for manual review. No purchase suggestion
+is made from the email body alone in that case. Results may miss
 handwriting, mixed scans, embedded files or unfamiliar number formats.
 Check the document manually if needed. The comparison shows date, amount,
 provider and reference matches or conflicts where available. **Select this

@@ -1,6 +1,7 @@
 //! Read-only path resolution. No mkdir, legacy migration, catalog refresh, or
 //! settings rewrite occurs here. Explicit bootstrap belongs to kassiber-store.
 pub mod core_storage;
+pub mod document;
 pub mod durable;
 mod error;
 #[cfg(windows)]

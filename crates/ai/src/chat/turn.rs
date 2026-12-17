@@ -666,7 +666,9 @@ impl Worker {
                 set(&mut options, "provider_session_id", s(cursor));
             }
             let mut messages = messages;
-            files::attach_chat_files_to_turn(&mut messages, &self.turn.state, resumed);
+            files::attach_chat_files_to_turn(&mut messages, &self.turn.state, resumed, &|| {
+                self.turn.chat.is_cancelled()
+            });
             let chat = Arc::clone(&self.turn.chat);
             let model = lossy(&self.turn.validated.model);
             let state = &mut self.turn.state;
@@ -837,7 +839,9 @@ impl Worker {
             screen_context = Some(context);
         }
         // The files' note, and the images and PDFs the provider may see.
-        files::attach_chat_files_to_turn(&mut messages, &self.turn.state, resumed);
+        files::attach_chat_files_to_turn(&mut messages, &self.turn.state, resumed, &|| {
+            self.turn.chat.is_cancelled()
+        });
         // The previous turn ran out of rounds: what it already did, unless a
         // resumed native session holds its results itself (`resume.rs`).
         if !resumed {

@@ -2177,10 +2177,25 @@ sees depends on its [agent access](#agent-access):
   the original through chat.
 - **Images and PDFs** are shown to a provider with full access on the user's
   message: an image as an image (reduced to 1568 px on the long edge when it is
-  larger and Pillow is available), a PDF as its text layer via Poppler's
+  larger and Pillow is available), a PDF as its text layer via
+  [isolated](privacy-and-security.md#isolated-document-readers) Poppler
+  extraction with
   `pdftotext` (up to 30 pages and 40,000 characters, framed as data rather
-  than instructions), or as images of its first three pages when it has no
-  text (a scan). One message carries at most eight images and 12 MB, the
+  than instructions), or as images of its first three pages when too little
+  text is available. If extraction fails (including an output limit), the
+  attachment note reports that failure even when images are available.
+  Page counting, text extraction and rendering share one
+  in-memory copy of at most 64 MiB. The turn waits up to 20 seconds for
+  that copy. Four turns can read concurrently. A timeout or cancellation
+  releases the turn and its accumulated bytes. A blocked filesystem call
+  can retain a 128 KiB chunk until it returns. Up to eight workers including
+  such calls are allowed per process. When saturated, chat reports busy
+  readers and skips the PDF until a worker becomes available.
+  Rendering shares a 20-second budget across pages and stops on cancellation.
+  If a later scan page fails to render, the attachment note identifies that
+  page and retains the preceding images. A normal three-page cutoff is
+  labelled as a preview limit.
+  One message carries at most eight images and 12 MB, the
   files a message first sends taking that budget first. When the chat has a
   saved native session (Claude, Codex, Copilot), the files of earlier turns go
   in a separate message just before the user's: the broker replays only the
