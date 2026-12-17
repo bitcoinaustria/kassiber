@@ -542,13 +542,10 @@ fn bark_wallet(
     } else {
         bark_history_checkpoint(env.conn, scope, &checkpoint)?
     };
-    let (rows, meta) = fetch::bark_wallet_rows(reads, store_id, page_size, &from, &mut |row| {
+    let (rows, meta) = fetch::bark_wallet_rows(reads, store_id, page_size, &from, &|row| {
         bark::records(row, &store).map(|_| ())
     })?;
-    let mut records = Vec::new();
-    for row in &rows {
-        records.extend(bark::records(row, &store)?);
-    }
+    let mut batch = bark::Batch::from_rows(&rows, &store)?;
     let label = or_text(field(scope.wallet, "label"));
     if migrated.is_some() && get(&provenance, "status") != Some(&s("synced")) {
         // Without current provenance the booked payments cannot be matched.
@@ -594,7 +591,7 @@ fn bark_wallet(
                 .with_details(dict([("reason", s(LIGHTNING_LEDGER_REVIEW_REQUIRED))])));
             }
             let (mut outcome, identities, kept, moved) =
-                import_bark(conn, scope, &name, &store, &mut records, migrated)?;
+                import_bark(conn, scope, &name, &store, &mut batch, migrated)?;
             if get(&provenance, "status") == Some(&s("synced")) {
                 set(&mut provenance, "suggestions", suggestions(conn, scope)?);
                 receipts(conn, scope, &name, &store, &mut outcome)?;
@@ -610,7 +607,7 @@ fn bark_wallet(
                 ("store_id", s(store.as_str())),
                 ("payment_method_id", s(methods::BARK_PAYMENT_METHOD_ID)),
                 ("page_size", int(page_size)),
-                ("fetched", int(records.len() as i64)),
+                ("fetched", int(batch.records.len() as i64)),
                 (
                     "bark",
                     dict([
@@ -679,12 +676,13 @@ pub(crate) fn import_bark(
     scope: &Scope<'_>,
     name: &str,
     store: &str,
-    records: &mut [bark::Record],
+    batch: &mut bark::Batch,
     migrated: Option<&Json>,
 ) -> Result<(Value, bark::Identities, i64, i64)> {
     let wallet_id = scope.wallet_id();
     let label = or_text(field(scope.wallet, "label"));
-    let identities = bark::assign_identities(conn, scope.profile_id, &wallet_id, store, records)?;
+    let identities = bark::assign_identities(conn, scope.profile_id, &wallet_id, store, batch)?;
+    let records = &batch.records;
     let mut kept = 0;
     if let Some(config) = migrated {
         kept = bark::migrate_payment_ledger(conn, scope.profile_id, &wallet_id, &label, records)?;

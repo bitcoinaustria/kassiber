@@ -261,13 +261,13 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
             "Bark conversion requires access to this store's payouts",
         ));
     }
-    let mut movements = Vec::new();
-    let _ = fetch::bark_wallet_rows(reads, &store_id, PAGE_SIZE, &Value::Null, &mut |row| {
-        movements.extend(bark::records(row, store)?);
-        Ok(())
-    })?;
+    let (rows, pages) =
+        fetch::bark_wallet_rows(reads, &store_id, PAGE_SIZE, &Value::Null, &|row| {
+            bark::records(row, store).map(|_| ())
+        })?;
+    let mut batch = bark::Batch::from_rows(&rows, store)?;
     let mut hashes = std::collections::BTreeSet::new();
-    for movement in &movements {
+    for movement in &batch.records {
         if let Some(hash) = &movement.payment_hash {
             if !hashes.insert((movement.direction, hash.to_ascii_lowercase())) {
                 return Err(AppError::new(
@@ -303,10 +303,10 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
         &sync,
         backend,
         store,
-        &mut movements,
+        &mut batch,
         Some(&target.config),
     )?;
-    if !covers_payments(&lock, profile, store, &plan, &movements)?
+    if !covers_payments(&lock, profile, store, &plan, &batch.records)?
         || kept != target.count
         || moved
             != if plan.bark.is_some() {
@@ -379,13 +379,20 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
     // Conversion has already fetched and applied the complete wallet history.
     // Publish the same sync time as a normal refresh in this transaction.
     let timestamp = crate::lifecycle::now(&lock)?;
+    let checkpoint = serde_json::json!({
+        "backend":{"kind":"btcpay","name":backend},
+        "store_id":store,
+        "payment_method_id":methods::BARK_PAYMENT_METHOD_ID,
+        "btcpay_pages":kassiber_custody::codec::to_json(field(&pages,"btcpay_pages")),
+        "btcpay_pagination":kassiber_custody::codec::to_json(field(&pages,"btcpay_pagination")),
+    });
     crate::publication::mark_synced(
         &lock,
         &crate::publication::Synced {
             profile_id: profile,
             wallet_id: &target.id,
             wallet_label: &target.label,
-            checkpoint: None,
+            checkpoint: Some(&checkpoint),
             partial_success: false,
             degraded_reason: None,
             blocking_reports: false,

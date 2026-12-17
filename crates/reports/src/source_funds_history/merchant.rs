@@ -23,6 +23,17 @@ pub(super) fn verified_rail(
     }
     let raw = text(row, "raw_json");
     let payload: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    // The ledger books the payment's stable key even when the provider
+    // supplied no hash. settled_receipts already required the same route,
+    // key and current invoice, and any supplied payment hash to match.
+    if payload["source"] == "btcpay_payment_ledger"
+        && matches!(value(row, "payment_hash"), Value::Null)
+    {
+        return Ok(payload["record_type"] == "payment"
+            && payload["payment_method_id"] == method
+            && payload["stable_key"] == text(row, "external_id")
+            && payload["invoice_id"] == text(receipt, "invoice_id"));
+    }
     if matches!(method.as_str(), "BTC-LN" | "BTC-LNURL")
         || payload["kind"] == "lightning-receive"
         || truthy(value(row, "payment_hash"))
@@ -44,9 +55,6 @@ pub(super) fn verified_rail(
                 raw_json: &raw,
             },
         );
-    }
-    if payload["source"] == "btcpay_payment_ledger" {
-        return Ok(payload["record_type"] == "payment" && payload["payment_method_id"] == method);
     }
     if method != "BTC-ARK" || payload["kind"] != "ark-receive" {
         return Ok(false);
@@ -157,6 +165,62 @@ fn receive_fees(
     Ok(fees.is_empty().then_some(result))
 }
 
+// A page may also name pending movements. Never use a page ID by itself
+// as a receipt or a spend. Require a matching confirmed booking below.
+fn bark_movements(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    cfg: &serde_json::Value,
+) -> Result<HashSet<String>> {
+    let mut ids = HashSet::new();
+    let states = rows(
+        conn,
+        "SELECT checkpoint_json FROM freshness_source_states WHERE profile_id=?
+         AND source_type='onchain_wallet' AND source_key='onchain_wallet:'||? AND last_success_at IS NOT NULL",
+        [profile, wallet],
+    )?;
+    let Some(checkpoint) = states.first().and_then(|state| {
+        serde_json::from_str::<serde_json::Value>(&text(state, "checkpoint_json")).ok()
+    }) else {
+        return Ok(ids);
+    };
+    if checkpoint["backend"]["kind"] != "btcpay"
+        || checkpoint["backend"]["name"] != cfg["backend"]
+        || cfg["backend"].as_str().is_none_or(str::is_empty)
+        || checkpoint["store_id"] != cfg["store_id"]
+        || checkpoint["payment_method_id"] != "BTC-ARK"
+    {
+        return Ok(ids);
+    }
+    let mut unusable = HashSet::new();
+    for page in checkpoint["btcpay_pages"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.values())
+    {
+        let Some(stable) = page["stable_ids"].as_array() else {
+            continue;
+        };
+        if page["rows"] != stable.len() {
+            continue;
+        }
+        if let Some(pending) = page.get("pending_ids") {
+            let Some(pending) = pending.as_array() else {
+                continue;
+            };
+            unusable.extend(pending.iter().filter_map(serde_json::Value::as_str));
+        }
+        for id in stable.iter().filter_map(serde_json::Value::as_str) {
+            if !ids.insert(id.to_owned()) {
+                unusable.insert(id);
+            }
+        }
+    }
+    ids.retain(|id| !unusable.contains(id.as_str()));
+    Ok(ids)
+}
+
 pub(super) fn spends(
     conn: &Connection,
     profile: &str,
@@ -167,18 +231,33 @@ pub(super) fn spends(
 ) -> Result<()> {
     let active = &inputs.active;
     let mut pending = HashMap::<String, Vec<Value>>::new();
-    let uncertain: HashSet<_> = rows(conn,
-        "SELECT DISTINCT wallet_id FROM transactions t WHERE profile_id=? AND asset='BTC' AND
+    // An exclusion or file import breaks continuity from that instant
+    // forward. An unreadable boundary cannot be ordered and blocks all.
+    let time = |row: &Value| kassiber_wallets::time::timestamp(&text(row, "occurred_at")).ok();
+    let mut uncertain = HashMap::new();
+    for row in rows(
+        conn,
+        "SELECT wallet_id,occurred_at FROM transactions t WHERE profile_id=? AND asset='BTC' AND
          (excluded IS NOT 0 OR EXISTS (SELECT 1 FROM import_batch_transactions b WHERE b.transaction_id=t.id))",
-        [profile])?.iter().map(|r|text(r,"wallet_id")).collect();
+        [profile],
+    )? {
+        let boundary = time(&row);
+        let first = uncertain.entry(text(&row, "wallet_id")).or_insert_with(|| boundary.clone());
+        if boundary < *first {
+            *first = boundary;
+        }
+    }
     let mut wallets = BTreeMap::<String, Vec<&Value>>::new();
     for row in active.iter().filter(|r| text(r, "asset") == "BTC") {
         let wallet = text(row, "wallet_id");
-        if !uncertain.contains(&wallet) {
+        if uncertain
+            .get(&wallet)
+            .is_none_or(|limit| time(row).as_ref() < limit.as_ref())
+        {
             wallets.entry(wallet).or_default().push(row);
         }
     }
-    for mut rows in wallets.into_values() {
+    for (wallet, mut rows) in wallets {
         let Ok(cfg) =
             serde_json::from_str::<serde_json::Value>(&text(rows[0], "wallet_config_json"))
         else {
@@ -196,22 +275,19 @@ pub(super) fn spends(
         {
             continue;
         }
+        let mut movements = HashSet::new();
         let fees = if cfg["payment_method_id"] == "BTC-ARK" {
             let Some(fees) = receive_fees(conn, profile, &rows, blocked)? else {
                 continue;
             };
+            movements = bark_movements(conn, profile, &wallet, &cfg)?;
             fees
         } else {
             HashMap::new()
         };
         // Make every simultaneous receipt visible to the strict chronology
         // check below. Creation order cannot establish which came first.
-        rows.sort_by_cached_key(|row| {
-            (
-                kassiber_wallets::time::timestamp(&text(row, "occurred_at")).ok(),
-                text(row, "direction") != "inbound",
-            )
-        });
+        rows.sort_by_cached_key(|row| (time(row), text(row, "direction") != "inbound"));
         let mut pool = Vec::<Lot>::new();
         for row in rows {
             let id = text(row, "id");
@@ -224,7 +300,11 @@ pub(super) fn spends(
                     && (raw["_kassiber_bark_sync"] == true
                         || raw["_kassiber_provenance"]["import_source"] == "btcpay-bark"
                         || history.receipts.contains_key(&id)
-                        || raw["part"] == "fee")
+                        || raw["part"] == "fee"
+                        || (raw["bark_row_id"]
+                            .as_str()
+                            .is_some_and(|id| movements.remove(id))
+                            && bark::matches_debit(&to_json(row), &raw)))
             } else {
                 raw["_kassiber_provenance"]["import_source"] == "btcpay"
                     && raw["TransactionId"] == text(row, "external_id")
@@ -291,14 +371,12 @@ pub(super) fn spends(
             {
                 break;
             }
-            if amount != 0.into()
-                && !pool.iter().all(|l| {
-                    source_funds_report::timestamp_after(
-                        value(row, "occurred_at"),
-                        value(l.row, "occurred_at"),
-                    )
-                })
-            {
+            if !pool.iter().all(|l| {
+                source_funds_report::timestamp_after(
+                    value(row, "occurred_at"),
+                    value(l.row, "occurred_at"),
+                )
+            }) {
                 break;
             }
             let available: BigInt = pool.iter().map(|l| &l.remaining).sum();

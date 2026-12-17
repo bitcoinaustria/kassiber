@@ -761,6 +761,13 @@ evidence or the route names its network. Setup refuses a
 testnet3, testnet4 or signet balance route because BTCPay cannot tell those
 networks apart. A bound book keeps its network when a route omits it.
 
+When a new payment shifts the page boundaries and two Bark pages repeat an
+identical movement, Kassiber restarts the history read once within the same
+time and page limits. A second overlap, conflicting copies or a change to a
+booked amount, direction or fee stops the import and leaves the wallet
+checkpoint unchanged. This includes a booked movement that changes to zero.
+A new row with zero amount and zero fee adds no transaction.
+
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
 fee included, to the msat:

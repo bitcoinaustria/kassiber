@@ -575,7 +575,7 @@ fn reconcile_sweep(two_ledgers: bool) {
                 {"paymentMethodId":"BTC-LNURL","enabled":true},
                 {"paymentMethodId":"BTC-ARK","enabled":true}
             ]),
-            "/api/v1/stores/shop/payment-methods/BTC-ARK/wallet" => json!({"balance":"0.000098"}),
+            "/api/v1/stores/shop/payment-methods/BTC-ARK/wallet" => json!({"balance":"0"}),
             path if path.starts_with("/api/v1/stores/shop/invoices?") => json!([{
                 "id":"inv-123","metadata":{"orderId":"pretix-123"},"amount":"10","currency":"EUR",
                 "status":"Settled","createdTime":1737000000,
@@ -589,6 +589,7 @@ fn reconcile_sweep(two_ledgers: bool) {
             }]),
             path if path.contains("BTC-ARK/wallet/transactions") && empty_history.load(Ordering::Relaxed) => json!([]),
             path if path.contains("BTC-ARK/wallet/transactions") => json!([
+                {"id":"supplier-ark","kind":"ark-send","amount":"-0.000098","fee":"0.000001","status":"Confirmed","timestamp":1737000150},
                 {"id":"sweep","kind":"send-onchain","transactionHash":txid,"amount":"-0.000101","fee":"0.000001","status":"Confirmed","timestamp":1737000100},
                 {"id":"payment","kind":"lightning-receive","paymentHash":hash,"amount":if ready.load(Ordering::Relaxed) {"0.000199"} else {"0.000099"},"fee":"0.000001","status":"Confirmed","timestamp":1737000001}
             ]),
@@ -730,6 +731,36 @@ fn reconcile_sweep(two_ledgers: bool) {
     assert_eq!(converted["journals"]["status"], "processed", "{converted}");
     if two_ledgers {
         assert_eq!(converted["journals"]["quarantines"], 0, "{converted}");
+        // The supplier spends the unswept remainder. Its receipt must
+        // already be traceable before the first incremental sync.
+        let rows = kassiber(root, &["transactions", "list"], None);
+        let supplier = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| {
+                t["wallet"] == "Ark"
+                    && t["direction"] == "outbound"
+                    && t["amount_msat"] == 9_700_000
+            })
+            .unwrap();
+        let proof = daemon_call(
+            root,
+            "ui.source_funds.review_context",
+            json!({
+                "target_transaction":supplier["id"], "reveal_mode":"labels_only","evidence_grades":true
+            }),
+        );
+        assert_eq!(
+            proof["data"]["btcpay_receipts"][0]["order_id"], "pretix-123",
+            "{proof}"
+        );
+        let report = &proof["data"]["report"];
+        assert_eq!(report["explain_gates"]["exportable"], true, "{report}");
+        assert_eq!(
+            report["allocations"]["gross_source_requirement"][0]["amount_msat"],
+            9_800_000
+        );
         let transfers = kassiber(root, &["journals", "transfers", "list"], None);
         assert_eq!(
             transfers["custody_transfers"][0]["custody_state"],
@@ -759,7 +790,7 @@ fn reconcile_sweep(two_ledgers: bool) {
     let chain = sync("Chain");
     assert_eq!(chain[0]["status"], "synced", "{chain}");
     let txs = kassiber(root, &["transactions", "list"], None);
-    assert_eq!(txs.as_array().unwrap().len(), 5, "{txs}");
+    assert_eq!(txs.as_array().unwrap().len(), 6, "{txs}");
     let receipt = txs
         .as_array()
         .unwrap()

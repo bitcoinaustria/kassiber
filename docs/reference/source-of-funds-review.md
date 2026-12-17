@@ -459,13 +459,20 @@ payment contributes only its own bitcoin amount and valuation.
 Kassiber checks a settled payment against its current settled invoice,
 the store, the unique confirmed wallet receipt and a matching BTC acquisition
 in the current journal. The order number alone cannot match a payment.
+When a Lightning or LNURL payment has no hash, its original payment ledger
+can identify the receipt by the store, invoice and exact payment key.
+If BTCPay supplied a hash, the wallet must confirm it.
 An invoice is evidence of a receipt. It does not classify the sale for
 taxes, establish a customer's identity or prove delivery of goods.
 
 For full Bark or BTCPay on-chain history, a spend can draw from a single
 remaining receipt or exhaust a known pool of receipts. The latter allocates
 fees proportionally in whole millisatoshis. A separate Bark receipt fee
-reduces that receipt's available balance. A verified wallet transfer can
+reduces that receipt's available balance. For Ark sends, exits and separate
+maintenance fees, Kassiber also checks the movement in that wallet's Bark
+sync and verifies the confirmed debit against the imported amount and fee.
+An excluded or file-imported row interrupts the path from that time onward.
+Earlier complete payments remain traceable. A verified wallet transfer can
 continue the path to another wallet or an exchange without another acquisition.
 Descriptor wallets use the existing wallet input checks. A payment ledger can
 document a receipt but cannot establish how funds left the underlying wallet.
@@ -743,7 +750,9 @@ Current deterministic bulk eligibility is computed outside that fingerprint.
 Only an explicitly selected, bounded CLI recipe file is read; evidence files
 remain unopened. See the [review checkpoint](rust-shell.md#source-funds-review-and-input-checkpoint-r5-partial).
 Native CLI and daemon coverage classify historical inbound observations through
-those report gates. Totals retain each inbound hop and already-spent inflows;
+those report gates, including journal-backed receipts and verified transfers
+without a manually saved source link. Rejected links still prevent automatic
+attribution. Totals retain each inbound hop and already-spent inflows;
 they are not a current-holdings calculation. The six buckets remain exhaustive,
 and capped rows stay visible as `not_classified`. Shared report inputs live
 only for that request. The truncated text includes skipped rows in its

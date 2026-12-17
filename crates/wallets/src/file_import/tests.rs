@@ -6708,12 +6708,12 @@ fn bark_sync_distinguishes_movements_and_refuses_revised_amounts_before_booking(
         wallet: &wallet,
     };
     let sync = |rows: Vec<Json>| {
-        let mut movements = Vec::new();
-        for row in rows {
-            let row = kassiber_pytext::loads(&row.to_string()).unwrap();
-            movements.extend(crate::btcpay::bark::records(&row, "shop").unwrap());
-        }
-        import_bark(&conn, &scope, "store", "shop", &mut movements, None)
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| kassiber_pytext::loads(&row.to_string()).unwrap())
+            .collect();
+        let mut batch = crate::btcpay::bark::Batch::from_rows(&rows, "shop").unwrap();
+        import_bark(&conn, &scope, "store", "shop", &mut batch, None)
     };
     let send = |id: &str, amount: &str, fee: &str| {
         json!({"id":id, "kind":"send-onchain", "amount":amount, "fee":fee,
@@ -6739,14 +6739,17 @@ fn bark_sync_distinguishes_movements_and_refuses_revised_amounts_before_booking(
     ];
     sync(history.clone()).unwrap();
     sync(history).unwrap();
+    sync(vec![send("new", "0", "0")]).unwrap();
     assert_eq!(count(), 4);
     for changed in [
         revised,
         send("a", "-0.00032", "0.00002"),
+        send("a", "0", "0"),
+        receipt("0", "0"),
         receipt("0.00098", "0.00002"),
         receipt("0.001", "0"),
     ] {
-        let error = sync(vec![changed]).unwrap_err();
+        let error = sync(vec![send("new", "-0.00031", "0.00001"), changed]).unwrap_err();
         assert_eq!(error.code, "bark_migration_conflict");
         assert_eq!(count(), 4);
     }
