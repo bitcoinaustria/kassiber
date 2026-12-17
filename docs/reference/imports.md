@@ -1670,10 +1670,19 @@ payment ledgers and mapped on-chain wallets. Split payments use each
 payment's BTC amount times its quote. The full invoice total cannot price
 multiple receipts. A computed rate from a total alone, a file import or a
 suggested link does not qualify. Unpriced receipts keep the usual market
-rate fallback. User-entered prices and applied commercial reviews take
-precedence. A later wallet sync updates corrected quotes or removes an
-automatic quote that no longer qualifies. Rejecting that payment link
-also removes its automatic price.
+rate fallback, including when a quote exceeds the supported valuation
+range. Explicit review reports that validation error. Transaction details
+show the applied price source separately from the payment quote. Only a
+verified explicit quote appears there, formatted in the active language
+and hidden when amounts are hidden.
+
+User-entered prices and applied commercial reviews take precedence.
+Wallet sync checks for competing claims across stores before applying a
+quote. It updates corrected quotes and removes automatic prices that no
+longer qualify. Rejecting a payment link or detaching its store also
+removes the corresponding automatic price. Reopening a review restores
+an earlier automatic quote only if the wallet mapping, payment evidence
+and valuation still agree.
 
 Invoice pricing leaves the receipt's classification unchanged. Review it
 to establish income. A verified [Bark sweep](backends.md#bark-wallets-btc-ark)

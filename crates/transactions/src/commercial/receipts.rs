@@ -45,11 +45,41 @@ WITH payments AS (
     )
 }
 
+// Recheck the live route as well as the payment. A store can be detached
+// after a sync starts or while a commercial review owns the price.
+const LIVE_RECEIPT: &str = r#"
+      AND CASE WHEN json_valid(w.config_json) AND json_valid(t.raw_json) THEN
+        (json_extract(w.config_json,'$.sync_source')='btcpay'
+         AND lower(json_extract(w.config_json,'$.backend'))=p.backend_name
+         AND json_extract(w.config_json,'$.store_id')=p.store_id
+         AND ((p.stable_key=t.external_id AND json_extract(t.raw_json,'$.store_id')=p.store_id
+             AND (p.payment_hash IS NULL OR lower(p.payment_hash)=lower(t.payment_hash))
+             AND ((json_extract(t.raw_json,'$.source')='btcpay_payment_ledger'
+                   AND json_extract(w.config_json,'$.source_mode')='payments'
+                   AND json_extract(t.raw_json,'$.stable_key')=p.stable_key)
+               OR (json_extract(t.raw_json,'$.source')='btcpay_bark_wallet'
+                   AND json_extract(t.raw_json,'$.part')='principal'
+                   AND json_extract(w.config_json,'$.payment_method_id')='BTC-ARK')))
+           OR (p.payment_method_id='BTC-CHAIN' AND p.txid=t.external_id
+             AND json_extract(t.raw_json,'$._kassiber_provenance.import_source')='btcpay'
+             AND json_extract(t.raw_json,'$.TransactionId')=p.txid)))
+        OR (p.payment_method_id='BTC-CHAIN' AND p.txid=t.external_id
+           AND EXISTS (SELECT 1 FROM chain_observation_provenance o
+                       WHERE o.transaction_id=t.id AND o.wallet_id=t.wallet_id)
+           AND EXISTS (SELECT 1 FROM json_each(w.config_json,'$.btcpay_provenance') r
+                       WHERE r.type='object' AND json_extract(r.value,'$.store_id')=p.store_id
+                       AND lower(json_extract(r.value,'$.backend'))=p.backend_name
+                       AND coalesce(json_extract(r.value,'$.payment_method_id'),'BTC-CHAIN')=p.payment_method_id))
+      END
+      AND (p.payment_method_id!='BTC-CHAIN' OR
+        (length(p.txid)=64 AND p.txid NOT GLOB '*[^0-9a-fA-F]*'))
+"#;
+
 const RECEIPTS: &str = r#"
 SELECT t.id AS receipt, t.pricing_source_kind AS price_kind,
        t.fiat_price_source AS source, t.fiat_currency AS currency, t.pricing_method,
        t.fiat_rate_exact AS current_rate, t.fiat_value_exact AS current_value,
-       t.pricing_external_ref, t.pricing_timestamp AS current_timestamp,
+       t.pricing_timestamp AS current_timestamp,
        t.fiat_rate IS NOT NULL OR t.fiat_value IS NOT NULL OR
          t.fiat_rate_exact IS NOT NULL OR t.fiat_value_exact IS NOT NULL AS priced,
        p.id,p.stable_key,p.amount,p.raw_json,p.fiat_currency,p.fiat_value_exact,
@@ -59,23 +89,14 @@ SELECT t.id AS receipt, t.pricing_source_kind AS price_kind,
                   OR d.field LIKE 'pricing_%')) AS price_edited,
        EXISTS (SELECT 1 FROM commercial_links l WHERE l.transaction_id=t.id AND l.btcpay_record_id=p.id) AS linked
   FROM counted c JOIN transactions t ON t.id=c.receipt JOIN btcpay_provenance_records p ON p.id=c.payment
+  JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
   JOIN profiles f ON f.id=t.profile_id
- WHERE c.payments=1 AND c.receipts=1 AND t.wallet_id=?2 AND p.backend_name=?3 AND p.store_id=?4
+ WHERE c.payments=1 AND c.receipts=1
    AND t.direction='inbound' AND t.confirmed_at IS NOT NULL AND t.amount>0 AND t.amount=p.amount
    AND t.asset='BTC' AND p.asset=t.asset AND lower(p.status)='settled'
    AND t.commercial_applied_link_id IS NULL
    AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b WHERE b.transaction_id=t.id)
    AND NOT EXISTS (SELECT 1 FROM commercial_links l WHERE l.transaction_id=t.id AND l.state IN ('reviewed','rejected'))
-   AND (
-     (p.stable_key=t.external_id AND json_valid(t.raw_json)
-      AND json_extract(t.raw_json,'$.store_id')=p.store_id
-      AND json_extract(t.raw_json,'$.source') IN ('btcpay_payment_ledger','btcpay_bark_wallet')
-      AND (p.payment_hash IS NULL OR lower(t.payment_hash)=lower(p.payment_hash)))
-     OR (p.payment_method_id='BTC-CHAIN' AND length(p.txid)=64 AND p.txid NOT GLOB '*[^0-9a-fA-F]*'
-      AND p.txid=t.external_id AND (
-       (json_valid(t.raw_json) AND json_extract(t.raw_json,'$._kassiber_provenance.import_source')='btcpay')
-       OR EXISTS (SELECT 1 FROM chain_observation_provenance o WHERE o.transaction_id=t.id AND o.wallet_id=t.wallet_id)))
-   )
 "#;
 
 /// Exact, settled merchant evidence for a journal review. Recheck the
@@ -111,31 +132,7 @@ pub fn settled_receipts(conn: &Connection, profile: &str) -> Result<Vec<Value>> 
            OR (l.link_type='btcpay_payment_transaction' AND l.state='reviewed'
               AND (l.transaction_id=t.id OR l.btcpay_record_id=p.id)
               AND NOT (l.transaction_id=t.id AND l.btcpay_record_id=p.id))))
-      AND CASE WHEN json_valid(w.config_json) AND json_valid(t.raw_json) THEN
-        (json_extract(w.config_json,'$.sync_source')='btcpay'
-         AND lower(json_extract(w.config_json,'$.backend'))=p.backend_name
-         AND json_extract(w.config_json,'$.store_id')=p.store_id
-         AND ((p.stable_key=t.external_id AND json_extract(t.raw_json,'$.store_id')=p.store_id
-             AND (p.payment_hash IS NULL OR lower(p.payment_hash)=lower(t.payment_hash))
-             AND ((json_extract(t.raw_json,'$.source')='btcpay_payment_ledger'
-                   AND json_extract(w.config_json,'$.source_mode')='payments'
-                   AND json_extract(t.raw_json,'$.stable_key')=p.stable_key)
-               OR (json_extract(t.raw_json,'$.source')='btcpay_bark_wallet'
-                   AND json_extract(t.raw_json,'$.part')='principal'
-                   AND json_extract(w.config_json,'$.payment_method_id')='BTC-ARK')))
-           OR (p.payment_method_id='BTC-CHAIN' AND p.txid=t.external_id
-             AND json_extract(t.raw_json,'$._kassiber_provenance.import_source')='btcpay'
-             AND json_extract(t.raw_json,'$.TransactionId')=p.txid)))
-        OR (p.payment_method_id='BTC-CHAIN' AND p.txid=t.external_id
-           AND EXISTS (SELECT 1 FROM chain_observation_provenance o
-                       WHERE o.transaction_id=t.id AND o.wallet_id=t.wallet_id)
-           AND EXISTS (SELECT 1 FROM json_each(w.config_json,'$.btcpay_provenance') r
-                       WHERE r.type='object' AND json_extract(r.value,'$.store_id')=p.store_id
-                       AND lower(json_extract(r.value,'$.backend'))=p.backend_name
-                       AND json_extract(r.value,'$.payment_method_id')=p.payment_method_id))
-      END
-      AND (p.payment_method_id!='BTC-CHAIN' OR
-        (length(p.txid)=64 AND p.txid NOT GLOB '*[^0-9a-fA-F]*'))
+    {LIVE_RECEIPT}
     ORDER BY t.id"#,
             claims()
         ),
@@ -152,6 +149,85 @@ pub(super) fn clear_quote(conn: &Connection, profile: &str, tx: &str, key: &str)
         WHERE profile_id=? AND id=? AND pricing_external_ref=? AND commercial_applied_link_id IS NULL
           AND pricing_source_kind='btcpay_payment' AND pricing_method='btcpay_payment_rate'",
         [profile,tx,key]).map_err(error)? > 0)
+}
+
+fn automatic_quotes(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    backend: &str,
+    store: &str,
+    include_excluded: bool,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let rows = rows(conn,"SELECT t.id,t.pricing_external_ref FROM transactions t
+        JOIN btcpay_provenance_records p ON p.profile_id=t.profile_id AND p.stable_key=t.pricing_external_ref
+        WHERE t.profile_id=? AND t.wallet_id=? AND p.backend_name=lower(?) AND p.store_id=?
+          AND t.pricing_source_kind='btcpay_payment' AND t.pricing_method='btcpay_payment_rate'
+          AND t.commercial_applied_link_id IS NULL AND (t.excluded=0 OR ?)",
+        params![profile,wallet,backend,store,include_excluded])?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (
+                text(row, "id").to_owned(),
+                text(row, "pricing_external_ref").to_owned(),
+            )
+        })
+        .collect())
+}
+
+/// Removing a store mapping also removes its automatic prices, including
+/// those on excluded receipts that the user could later include again.
+/// The wallet update owns the write transaction and journal invalidation.
+pub fn clear_store_quotes(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    backend: &str,
+    store: &str,
+) -> Result<usize> {
+    let mut changes = 0;
+    for (tx, key) in automatic_quotes(conn, profile, wallet, backend, store, true)? {
+        changes += usize::from(clear_quote(conn, profile, &tx, &key)?);
+    }
+    Ok(changes)
+}
+
+/// A review freezes its own price, but its previous automatic quote may
+/// have ceased to apply before the user reopened the link. Restoring it
+/// never authorizes switching to a new price outside a wallet sync.
+pub(super) fn recheck_restored_quote(conn: &Connection, profile: &str, tx: &str) -> Result<()> {
+    let restored = rows(
+        conn,
+        "SELECT pricing_external_ref FROM transactions
+        WHERE profile_id=? AND id=? AND commercial_applied_link_id IS NULL
+          AND pricing_source_kind='btcpay_payment' AND pricing_method='btcpay_payment_rate'",
+        [profile, tx],
+    )?;
+    let Some(restored) = restored.first() else {
+        return Ok(());
+    };
+    let key = text(restored, "pricing_external_ref");
+    let matches = rows(
+        conn,
+        &format!(
+            "{}{RECEIPTS}{LIVE_RECEIPT} AND t.id=?2 AND p.stable_key=?3",
+            claims()
+        ),
+        [profile, tx, key],
+    )?;
+    if let [record] = matches.as_slice() {
+        if let Some((rate, fiat)) = quote(record)? {
+            if rate == value(record, "current_rate")
+                && fiat == value(record, "current_value")
+                && value(record, "pricing_timestamp") == value(record, "current_timestamp")
+            {
+                return Ok(());
+            }
+        }
+    }
+    clear_quote(conn, profile, tx, key)?;
+    Ok(())
 }
 
 // One completed payout must account for the entire principal. Keep batch
@@ -273,17 +349,17 @@ fn quote(record: &Value) -> Result<Option<(Value, Value)>> {
         ("fmv_provider" | "", "rates_cache") | ("fmv_provider", "") => {
             text(record, "pricing_method") != "desktop_transaction_detail"
         }
-        ("btcpay_payment", "import") => {
-            text(record, "pricing_method") == "btcpay_payment_rate"
-                && text(record, "pricing_external_ref") == text(record, "stable_key")
-        }
+        // The claims query already requires a single current payment. It
+        // may replace another store's withdrawn automatic quote even if
+        // that store's cleanup runs later in this refresh.
+        ("btcpay_payment", "import") => text(record, "pricing_method") == "btcpay_payment_rate",
         ("", "") => !truthy(&value(record, "priced")),
         _ => false,
     };
     if !automatic {
         return Ok(None);
     }
-    payment_quote(text(record, "raw_json"), &value(record, "amount"))
+    eligible_quote(text(record, "raw_json"), &value(record, "amount"))
 }
 
 fn payment_amount(raw: &Value, details: &Value) -> Option<Value> {
@@ -297,11 +373,14 @@ fn payment_amount(raw: &Value, details: &Value) -> Option<Value> {
     .find(truthy)
 }
 
-fn exact_payment_amount(paid: &Value, amount: &Value) -> Result<bool> {
-    Ok(decimal(paid)?
-        .mul(&Decimal::from(100_000_000_000u64), &Context::RP2)
-        .map_err(|_| AppError::new("validation", "Invalid BTCPay payment valuation"))?
-        == decimal(amount)?)
+/// A refused valuation only disqualifies this quote during display or sync.
+/// An explicit review calls payment_quote directly so the refusal reaches
+/// the reviewer instead of falling back to an invoice total.
+pub(super) fn eligible_quote(raw: &str, amount: &Value) -> Result<Option<(Value, Value)>> {
+    match payment_quote(raw, amount) {
+        Err(e) if e.code == "validation" => Ok(None),
+        result => result,
+    }
 }
 
 /// Keep the invoice total in the evidence. Both automatic and reviewed
@@ -316,15 +395,20 @@ pub(super) fn payment_quote(raw: &str, amount: &Value) -> Result<Option<(Value, 
     let (Some(rate), Some(paid)) = (explicit, paid) else {
         return Ok(None);
     };
-    let unit = decimal(&rate)?;
     if matches!(amount, Value::Null) {
         return Ok(None);
     }
+    let parse =
+        |v| decimal(v).map_err(|_| AppError::new("validation", "Invalid BTCPay payment decimal"));
+    let unit = parse(&rate)?;
+    let paid = parse(&paid)?;
     let invalid = |_| AppError::new("validation", "Invalid BTCPay payment valuation");
-    if !unit.is_positive() || !exact_payment_amount(&paid, amount)? {
+    let msat = paid
+        .mul(&Decimal::from(100_000_000_000u64), &Context::RP2)
+        .map_err(invalid)?;
+    if !unit.is_positive() || msat != decimal(amount)? {
         return Ok(None);
     }
-    let paid = decimal(&paid)?;
     let total = unit.mul(&paid, &Context::RP2).map_err(invalid)?;
     let rate = review::exact_decimal(&rate, "fiat_rate")?;
     let fiat = review::exact_decimal(&s(total.to_canonical()), "fiat_value")?;
@@ -344,19 +428,12 @@ pub fn sync_receipts(
 ) -> Result<usize> {
     let profile = scope.profile_id;
     atomic(conn, || {
-        let mut stale = std::collections::BTreeMap::new();
-        for row in rows(conn,"SELECT t.id,t.pricing_external_ref FROM transactions t
-            JOIN btcpay_provenance_records p ON p.profile_id=t.profile_id AND p.stable_key=t.pricing_external_ref
-            WHERE t.profile_id=? AND t.wallet_id=? AND p.backend_name=? AND p.store_id=?
-              AND t.pricing_method='btcpay_payment_rate' AND t.commercial_applied_link_id IS NULL
-              AND t.excluded=0",[profile,wallet,backend,store])? {
-            stale.insert(text(&row,"id").to_owned(),text(&row,"pricing_external_ref").to_owned());
-        }
+        let mut stale = automatic_quotes(conn, profile, wallet, backend, store, false)?;
         let mut changes = 0;
         let now = now(conn)?;
         for record in rows(
             conn,
-            &format!("{}{RECEIPTS}", claims()),
+            &format!("{}{RECEIPTS}{LIVE_RECEIPT} AND t.wallet_id=?2 AND p.backend_name=lower(?3) AND p.store_id=?4", claims()),
             [profile, wallet, backend, store],
         )? {
             let tx = text(&record, "receipt");
@@ -388,7 +465,7 @@ pub fn sync_receipts(
             if let Some((rate, fiat)) = quote(&record)? {
                 let prior = stale.remove(tx);
                 let timestamp = value(&record, "pricing_timestamp");
-                if prior.is_none()
+                if prior.as_deref() != Some(text(&record, "stable_key"))
                     || rate != value(&record, "current_rate")
                     || fiat != value(&record, "current_value")
                     || timestamp != value(&record, "current_timestamp")

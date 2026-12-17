@@ -107,6 +107,52 @@ fn mainnet(a: &mut App) {
 }
 
 #[test]
+fn commercial_quote_requires_verified_evidence_and_respects_language_and_privacy() {
+    use crate::{app::Privacy, i18n::Lang};
+    let size = (460., 640.);
+    let spec = rune::AppSpec::new("commercial", size, crate::app::tests::quiet_app, |a, _| {
+        crate::i18n::set_lang(a.prefs.lang);
+        super::rail::commercial(a, &a.tk(), a.detail.open.as_ref().unwrap()).unwrap()
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    let mut o = super::Open::new("row", super::Tab::Details, vec![]);
+    o.base.pricing_source_kind = Some("fmv_provider".into());
+    o.commercial = Some(json!({"btcpay":[{
+        "link":{"id":"a","state":"suggested"},
+        "payment":{"record_type":"payment","asset":"BTC","fiat_currency":"EUR",
+                   "fiat_rate_exact":"150000"}
+    }]}));
+    rt.state.detail.open = Some(Box::new(o));
+    rt.state.prefs.lang = Lang::En;
+    rt.state.prefs.privacy = Privacy::Normal;
+    rt.frame(1. / 60.);
+    let tree = rt.accessibility_json().to_string();
+    assert!(!tree.contains("150000") && !tree.contains("150,000"));
+    assert!(tree.contains(&super::draft::source_kind_label("fmv_provider")));
+    rt.update(|a, _| {
+        let open = a.detail.open.as_mut().unwrap();
+        open.commercial.as_mut().unwrap()["btcpay"][0]["payment"]["quoted_rate_exact"] =
+            json!("50000.251234567890");
+    });
+    rt.frame(1. / 60.);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("50,000.251234567890")
+    );
+    rt.update(|a, _| a.prefs.lang = Lang::De);
+    rt.frame(1. / 60.);
+    assert!(
+        rt.accessibility_json()
+            .to_string()
+            .contains("50.000,251234567890")
+    );
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    rt.frame(1. / 60.);
+    assert!(!rt.accessibility_json().to_string().contains("251234567890"));
+}
+
+#[test]
 fn explorer_link_aligns_with_the_source_and_only_opens_confirmation() {
     use crate::app::Privacy;
     for width in [340., 460.] {

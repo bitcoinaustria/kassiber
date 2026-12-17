@@ -1164,13 +1164,13 @@ pub(crate) fn enrichment(
                 provenance
             }
         };
-        if get(&provenance, "status") == Some(&s("synced")) {
-            receipts(conn, scope, &name, &store, &mut result)?;
-        }
         set(&mut result, "invoice_provenance", provenance);
         results.push(result);
         totals[0] += 1;
     }
+    // A later store can claim the very same receipt. Evaluate all prices
+    // against the final set of invoice claims, independent of route order.
+    price_mapped_receipts(conn, scope, &mut results)?;
     let sorted = |mut entries: Vec<(String, Value)>| {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Value::Dict(
@@ -1180,7 +1180,7 @@ pub(crate) fn enrichment(
                 .collect(),
         )
     };
-    let mut pairs: Vec<(&str, Value)> = [
+    let pairs: Vec<(&str, Value)> = [
         "routes",
         "fetched",
         "btcpay_notes_set",
@@ -1192,7 +1192,6 @@ pub(crate) fn enrichment(
     .zip(totals)
     .map(|(key, value)| (key, Value::Int(value.into())))
     .collect();
-    pairs.push(("route_results", Value::List(results)));
     let mut checkpoint = checkpoint;
     set(&mut checkpoint, "routes", sorted(route_checkpoints));
     set(
@@ -1200,8 +1199,44 @@ pub(crate) fn enrichment(
         "invoice_routes",
         sorted(invoice_checkpoints),
     );
-    pairs.push(("freshness_checkpoint", checkpoint));
-    Ok(Some(dict(pairs)))
+    let mut enriched = dict(pairs);
+    add_route_results(&mut enriched, results);
+    set(&mut enriched, "freshness_checkpoint", checkpoint);
+    Ok(Some(enriched))
+}
+
+fn add_route_results(enriched: &mut Value, results: Vec<Value>) {
+    if results
+        .iter()
+        .any(|route| truthy(field(route, "journal_invalidated")))
+    {
+        set(enriched, "journal_invalidated", Value::Bool(true));
+    }
+    set(enriched, "route_results", Value::List(results));
+}
+
+fn price_mapped_receipts(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    results: &mut [Value],
+) -> Result<()> {
+    for route in results {
+        if field(field(route, "invoice_provenance"), "status") == &s("synced")
+            && field(route, "payment_method_id") == &s("BTC-CHAIN")
+        {
+            let backend = or_text(field(route, "backend"));
+            let store = or_text(field(route, "store_id"));
+            receipts(conn, scope, &backend, &store, route)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn merge_enrichment(outcome: &mut Value, enriched: Value) {
+    if truthy(field(&enriched, "journal_invalidated")) {
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    set(outcome, "btcpay_provenance", enriched);
 }
 
 /// `wallets sync-btcpay` (`sync_btcpay_into_wallet`): point the wallet at a
@@ -1293,6 +1328,26 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wallet_sync_reports_invalidation_from_the_scan_or_any_mapped_store() {
+        for (scan, store) in [(true, false), (false, true), (false, false)] {
+            let mut outcome = dict([("journal_invalidated", Value::Bool(scan))]);
+            let mut enriched = dict::<&str>([]);
+            add_route_results(
+                &mut enriched,
+                vec![
+                    dict([("journal_invalidated", Value::Bool(store))]),
+                    dict::<&str>([]),
+                ],
+            );
+            merge_enrichment(&mut outcome, enriched);
+            assert_eq!(
+                field(&outcome, "journal_invalidated"),
+                &Value::Bool(scan || store)
+            );
+        }
+    }
 
     /// Bark Lightning or on-chain rows the sync stored before it stamped
     /// them make the next read take the whole history once; stamped, file-imported or

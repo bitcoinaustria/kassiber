@@ -60,6 +60,46 @@ fn history(conn: &Connection, id: &str, raw: &str) {
     conn.execute("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at) VALUES('tx','ws','p',?,'fp','2025-01-01','inbound','BTC',1,?,'2025-01-01')",[id,raw]).unwrap();
 }
 #[test]
+fn removing_the_store_retires_only_its_automatic_prices() {
+    let conn = fixture();
+    let route = json!({"backend":"shop", "store_id":"S1"});
+    let id = create(&conn, "Treasury", json!({"btcpay_provenance":[route]}));
+    conn.execute_batch(
+        "INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,record_type,stable_key,backend_name,store_id,created_at,updated_at)
+         VALUES('pay','ws','p','payment','payment-1','shop','S1','2025','2025');",
+    ).unwrap();
+    for (transaction, method, excluded) in [
+        ("automatic", "btcpay_payment_rate", 0),
+        ("hidden", "btcpay_payment_rate", 1),
+        ("reviewed", "commercial_review", 0),
+        ("manual", "manual_override", 0),
+    ] {
+        conn.execute(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,fee,created_at,
+             pricing_external_ref,pricing_source_kind,pricing_method,fiat_price_source,fiat_rate_exact,excluded)
+             VALUES(?1,'ws','p',?2,?1,?1,'2025','inbound','BTC',1000000,0,'2025','payment-1','btcpay_payment',?3,'import','50000',?4)",
+            params![transaction, id, method, excluded],
+        ).unwrap();
+    }
+    let prices = || {
+        scalar(
+            &conn,
+            "SELECT COUNT(*) FROM transactions WHERE fiat_rate_exact='50000'",
+        )
+    };
+    update(
+        &conn,
+        &id,
+        json!({"btcpay_provenance":[{"backend":"SHOP","store_id":"S1","store_name":"renamed"}]}),
+    )
+    .unwrap();
+    assert_eq!(prices(), 4);
+    update(&conn, &id, json!({"btcpay_provenance":null})).unwrap();
+    assert_eq!(prices(), 2);
+    assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM transactions WHERE id IN ('automatic','hidden') AND pricing_external_ref IS NULL AND fiat_rate_exact IS NULL"), 2);
+}
+
+#[test]
 fn lifecycle_selection_storage_and_redaction() {
     let conn = fixture();
     let config = descriptor_config();

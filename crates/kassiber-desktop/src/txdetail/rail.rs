@@ -737,7 +737,6 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     if matches.is_empty() {
         return None;
     }
-    let _ = app;
     let mut c = inset(tk).key("txd-commercial").child(
         text(t("transactions:commercial.title"))
             .font(tk.txs(600.0))
@@ -775,6 +774,19 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 .font(tk.t2xs(400.0))
                 .color(if warn { tk.warn.text } else { tk.muted_fg })
                 .wrap(),
+        );
+    }
+    // The applied price belongs to the transaction, even if none of its
+    // matched payments carries an explicit BTCPay quote.
+    if let Some(source) = o.base.pricing_source_kind.as_deref() {
+        c = c.child(
+            text(tr(
+                "transactions:commercial.priceSource",
+                &[("source", &super::draft::source_kind_label(source))],
+            ))
+            .font(tk.t2xs(400.0))
+            .color(tk.muted_fg)
+            .wrap(),
         );
     }
     for (i, m) in matches.iter().enumerate() {
@@ -845,29 +857,25 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         if let Some(p) = payment
             && !payout
             && s(p, "asset") == "BTC"
-            && let Some(rate) = opt_s(p, "fiat_rate_exact")
+            && let Some(rate) = opt_s(p, "quoted_rate_exact")
             && let Some(currency) = opt_s(p, "fiat_currency")
         {
+            // Austrian currency grouping uses a dot where plain numbers
+            // use a nonbreaking space. Keep the quote's full precision.
+            let rate = crate::review::model::format_exact_decimal(&rate).replace('\u{a0}', ".");
             rows = rows.child(
-                text(tr(
-                    "transactions:commercial.paymentRate",
-                    &[("rate", &rate), ("currency", &currency)],
-                ))
-                .font(tk.txs(500.0))
-                .color(tk.fg)
+                super::widgets::sens(
+                    tk,
+                    tr(
+                        "transactions:commercial.paymentRate",
+                        &[("rate", &rate), ("currency", &currency)],
+                    ),
+                    tk.txs(500.0),
+                    tk.fg,
+                    app.prefs.hide_sensitive(),
+                )
                 .wrap_anywhere(),
             );
-            if let Some(source) = o.base.pricing_source_kind.as_deref() {
-                rows = rows.child(
-                    text(tr(
-                        "transactions:commercial.priceSource",
-                        &[("source", &super::draft::source_kind_label(source))],
-                    ))
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-                );
-            }
         }
         if let Some(pr) = m.get("payment_request").filter(|v| v.is_object()) {
             rows = rows.child(

@@ -419,6 +419,29 @@ fn delete_freshness(
     Ok(())
 }
 fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
+    if w.config.get("btcpay_provenance") != new.get("btcpay_provenance") {
+        let before = config::provenance(&w.config["btcpay_provenance"])?;
+        let after = config::provenance(&new["btcpay_provenance"])?;
+        for route in before.as_array().into_iter().flatten() {
+            if route["payment_method_id"] != "BTC-CHAIN" {
+                continue;
+            }
+            let retained = after.as_array().into_iter().flatten().any(|r| {
+                r["backend"] == route["backend"]
+                    && r["store_id"] == route["store_id"]
+                    && r["payment_method_id"] == route["payment_method_id"]
+            });
+            if !retained {
+                kassiber_transactions::commercial::clear_store_quotes(
+                    conn,
+                    &w.profile_id,
+                    &w.id,
+                    route["backend"].as_str().expect("normalized backend"),
+                    route["store_id"].as_str().expect("normalized store"),
+                )?;
+            }
+        }
+    }
     if config::policy_identity(new) != config::policy_identity(&w.config) {
         roll_epoch(conn, w, new)?;
     }

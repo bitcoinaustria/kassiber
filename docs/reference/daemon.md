@@ -1052,7 +1052,9 @@ metadata enriches matching rows during `ui.wallets.sync`.
 commercial provenance for one transaction. It joins wallet transactions to
 BTCPay payments, their parent invoices, payment-request ids when present,
 normalized origin hints such as POS/app/external-order, and linked external
-documents. `payout_batch` summarises several payouts proven by the same send
+documents. `payment.quoted_rate_exact` is present only for a valid explicit
+payment quote. The applied transaction price can have a different source.
+`payout_batch` summarises several payouts proven by the same send
 (count, summed amount and fiat value), which review together, and
 `btcpay_freshness` gives each contributing store's last successful refresh and
 `stale` flag. The payload is a redacted UI read model; it does not expose raw
@@ -1729,7 +1731,11 @@ wallet?, if_present?}`; same authority as attach, no network) undoes one link.
 With `wallet` it removes that store method from the wallet's
 `btcpay_provenance` or `btcpay_lightning` (a Lightning store keeps its
 invoices as records); without, it deletes the store method's invoice-only
-route, and records already fetched stay. It refuses a link that does not exist
+route, and records already fetched stay. Removing an on-chain mapping retires
+automatic payment prices for that store and wallet. Manual prices and
+applied reviews remain. A mapped wallet refresh checks all store claims before
+pricing and reports a price change as `journal_invalidated` on the wallet.
+Detach refuses a link that does not exist
 unless `if_present` is set (then a missing route answers `records_removed:
 false` and a missing wallet link answers the unchanged wallet), and the
 backend name is taken as stored, so a link outlives a deleted backend. Wallets

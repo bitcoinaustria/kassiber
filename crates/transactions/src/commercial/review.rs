@@ -922,7 +922,9 @@ pub(super) fn review(conn: &Connection, scope: &Scope<'_>, request: &Review) -> 
         )
         .map_err(error)?;
     }
-    if state == "rejected" && has_transaction {
+    if restored {
+        receipts::recheck_restored_quote(conn, profile, text(&before, "transaction_id"))?;
+    } else if state == "rejected" && has_transaction {
         if let Some(record) = first(
             conn,
             "SELECT stable_key FROM btcpay_provenance_records WHERE profile_id=? AND id=?",
