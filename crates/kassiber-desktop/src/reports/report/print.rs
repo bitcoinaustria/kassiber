@@ -2,6 +2,7 @@
 //! attachment is ever an input. Export re-enters the owning form's gates.
 use super::{App, Cx, El, Fmt, Reply, Tk, Value, json, t};
 use crate::icons as I;
+use crate::provenance::sof;
 use crate::reports::{
     ledger::exit_tax,
     viewer::{Chrome, Controls, Viewer, Zoom},
@@ -17,6 +18,7 @@ const REPEAT_GUARD: f64 = 0.6;
 enum Form {
     Report(Fmt, bool),
     Exit,
+    Funds(sof::Stage),
 }
 #[derive(Clone, PartialEq)]
 struct Selection {
@@ -42,6 +44,7 @@ pub(crate) struct Preview {
 impl Preview {
     fn can_toggle(&self, field: &str) -> bool {
         matches!(self.export, Export::Idle)
+            && !matches!(self.selection.form, Form::Funds(_))
             // Never delay withdrawing permission to show names.
             && (self.options_ready_at.is_none() || (field == "privacy_mode" && self.shows_identifiers()))
     }
@@ -87,7 +90,7 @@ impl Preview {
     fn shows_identifiers(&self) -> bool {
         // The form omits privacy_mode when names are allowed. The switch
         // sends false explicitly. Both must show the same disclosure.
-        self.options["privacy_mode"] != true
+        !matches!(self.selection.form, Form::Funds(_)) && self.options["privacy_mode"] != true
     }
 }
 
@@ -277,6 +280,34 @@ impl Receipt {
     fn details(&self) -> Option<String> {
         self.contents.details(self.privacy)
     }
+    fn funds_privacy(app: &App) -> Option<&'static str> {
+        let disclosure = sof::report(app)?.get("disclosure_preview")?;
+        Some(Self::funds_disclosure(disclosure))
+    }
+
+    fn funds_disclosure(disclosure: &Value) -> &'static str {
+        let included = |field: &str| {
+            disclosure[field]
+                .as_array()
+                .is_some_and(|values| !values.is_empty())
+        };
+        match (included("wallets_named"), included("txids")) {
+            (true, true) => "reports:print.named",
+            (true, false) => "reports:print.withWallets",
+            (false, true) => "reports:print.withIds",
+            (false, false) => "reports:print.withoutIds",
+        }
+    }
+
+    pub(crate) fn funds(app: &App, path: &str) -> Option<Self> {
+        Self::new(
+            app,
+            path,
+            "sourceFunds:header.title",
+            Self::funds_privacy(app)?,
+            None,
+        )
+    }
     fn confirmation(&self) -> String {
         if self.copies.is_empty() && !self.history.versions.is_empty() {
             crate::i18n::tr(
@@ -311,6 +342,12 @@ fn busy(app: &App, form: Form) -> bool {
     match form {
         Form::Report(..) => app.reports.report.active.is_some(),
         Form::Exit => app.reports.ledger.exit.active_export.is_some(),
+        Form::Funds(_) => app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.exporting.is_some()),
     }
 }
 fn selection(app: &App, form: Form) -> Option<Selection> {
@@ -339,6 +376,20 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
             (report, options, year)
         }
         Form::Exit if path == "/exit-tax" => ("exit_tax", exit_tax::options(app, "pdf"), 0),
+        Form::Funds(stage)
+            if path == sof::ROUTE
+                && stage == sof::stage(app)
+                && matches!(stage, sof::Stage::Disclose | sof::Stage::Export)
+                && sof::preview_ready(app)
+                && (stage != sof::Stage::Export || sof::can_export(app)) =>
+        {
+            let case = app.provenance.sof.case.as_ref()?;
+            (
+                "source_funds",
+                json!({"review":sof::preview_args(case),"fingerprint":sof::fingerprint(app)?}),
+                0,
+            )
+        }
         _ => return None,
     };
     Some(Selection {
@@ -430,14 +481,15 @@ fn close(app: &mut App) {
 fn back(app: &mut App) {
     // At narrow widths the export panel sits below the figures. Remounting
     // the form resets scrolling. Reveal the receipt or the disclosure switch.
-    app.reports.return_to_export = active(app).map(|p| match p.selection.form {
+    app.reports.return_to_export = active(app).and_then(|p| match p.selection.form {
         Form::Report(..) | Form::Exit
             if current_receipt(app).is_some() || previous_receipt(app).is_some() =>
         {
-            "print-receipt"
+            Some("print-receipt")
         }
-        Form::Report(..) => "rep-privacy-bar",
-        Form::Exit => "et-pdf-private",
+        Form::Report(..) => Some("rep-privacy-bar"),
+        Form::Exit => Some("et-pdf-private"),
+        Form::Funds(_) => None,
     });
     if app.reports.return_to_export == Some("print-receipt") {
         let until = app.clock + 3.;
@@ -464,7 +516,7 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
         }
         return true;
     }
-    if matches!(app.route.path(), "/reports" | "/exit-tax") {
+    if matches!(app.route.path(), "/reports" | "/exit-tax" | sof::ROUTE) {
         let now = app.clock;
         if let Some(r) = receipt(app)
             && let Some((_, _, until)) = r.choice_press
@@ -546,6 +598,7 @@ fn toggle_option(app: &mut App, field: &str) {
                 app.reports.report.hidden_by_preview = true;
             }
             Form::Exit => exit_tax::hide_pdf_identifiers(app),
+            Form::Funds(_) => return,
         }
         source.original[field] = json!(true);
         if selection(app, source.form).as_ref() != Some(&source) {
@@ -579,7 +632,15 @@ fn save(app: &mut App, shown: &Selection, options: &Value) {
             super::send_export(app, fmt, shown.year, draft, kind, options.clone());
         }
         Form::Exit => exit_tax::send_export(app, "pdf", options.clone()),
+        Form::Funds(sof::Stage::Disclose) if sof::inline_pdf(app) => {
+            sof::confirm_pdf(app, &sof::recipe_key(app))
+        }
+        Form::Funds(sof::Stage::Disclose) => sof::forward(app),
+        Form::Funds(sof::Stage::Export) if !sof::selected_originals(app) => sof::export(app, false),
+        Form::Funds(_) => {}
     }
+    // Extra disclosures go back to review. Only an actual write keeps
+    // the viewer open, including the two-step case save and PDF export.
     if !busy(app, shown.form) {
         close(app);
     }
@@ -591,6 +652,11 @@ fn new_version(app: &mut App, tx: &mut rune::Tx) {
         return;
     };
     if busy(app, p.selection.form) {
+        return;
+    }
+    if matches!(p.selection.form, Form::Funds(_)) {
+        close(app);
+        sof::go_stage(app, sof::Stage::Disclose);
         return;
     }
     // The new controls may occupy the old button's exact hit area. Keep
@@ -911,13 +977,40 @@ fn managed_pdf(app: &App, path: &str) -> Option<Saved> {
     Saved::new(file.to_str()?, true)
 }
 
+/// Only the explicit return action carries a completed PDF into Reports.
+/// No case, attachment, disclosure choice or page drawing travels with it.
+pub(crate) fn return_with_funds_pdf(app: &mut App) {
+    if app.route.path() != sof::ROUTE
+        || app.reports.print.is_some()
+        || busy(app, Form::Funds(sof::stage(app)))
+    {
+        return;
+    }
+    let Some(mut pdf) = current_receipt(app).cloned() else {
+        return;
+    };
+    pdf.choice_press = None;
+    pdf.list_open = false;
+    pdf.collapsed = false;
+    app.navigate("/reports");
+    if app.route.path() == "/reports" && app.book_generation == pdf.generation {
+        app.reports.report.funds_pdf = Some(pdf);
+    }
+}
+
 fn form_receipt(app: &App) -> Option<&Receipt> {
     if app.locked || app.switching() || app.prefs.hide_sensitive() {
         return None;
     }
     let r = match app.route.path() {
-        "/reports" => app.reports.report.status.as_ref()?.pdf.as_ref()?,
+        "/reports" => {
+            let ui = &app.reports.report;
+            ui.funds_pdf
+                .as_ref()
+                .or_else(|| ui.status.as_ref()?.pdf.as_ref())?
+        }
         "/exit-tax" => app.reports.ledger.exit.status.as_ref()?.pdf.as_ref()?,
+        sof::ROUTE => sof::completed(app)?.pdf.as_ref()?,
         _ => return None,
     };
     if app.book_generation != r.generation {
@@ -939,8 +1032,22 @@ pub(crate) fn current_receipt(app: &App) -> Option<&Receipt> {
 fn receipt(app: &mut App) -> Option<&mut Receipt> {
     current_receipt(app)?;
     match app.route.path() {
-        "/reports" => app.reports.report.status.as_mut()?.pdf.as_mut(),
+        "/reports" => {
+            let ui = &mut app.reports.report;
+            ui.funds_pdf
+                .as_mut()
+                .or_else(|| ui.status.as_mut()?.pdf.as_mut())
+        }
         "/exit-tax" => app.reports.ledger.exit.status.as_mut()?.pdf.as_mut(),
+        sof::ROUTE => app
+            .provenance
+            .sof
+            .case
+            .as_mut()?
+            .completed
+            .as_mut()?
+            .pdf
+            .as_mut(),
         _ => None,
     }
 }
@@ -1032,6 +1139,7 @@ pub(crate) fn exported(app: &mut App, tag: &str, reply: &Reply) {
             (p.selection.form, tag),
             (Form::Report(..), "reports.report.export")
                 | (Form::Exit, "reports.ledger.exit.export")
+                | (Form::Funds(_), "provenance.sof.export")
         )
     {
         return;
@@ -1172,6 +1280,25 @@ pub(crate) fn actions(
                 .opacity(if just_saved { 1. } else { 0.5 })
         })
 }
+pub(crate) fn sof_action(app: &App, tk: &Tk) -> El {
+    if app.prefs.hide_sensitive() {
+        return rune::el();
+    }
+    let form = Form::Funds(sof::stage(app));
+    button(
+        tk,
+        "sof-preview-pdf",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::EYE),
+        &t("reports:print.open"),
+        !busy(app, form) && selection(app, form).is_some(),
+    )
+    .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+        tx.instant();
+        show(a, form);
+    })
+}
 pub(crate) fn names_status(included: bool) -> String {
     t(if included {
         "reports:print.named"
@@ -1285,6 +1412,35 @@ fn options(tk: &Tk, p: &Preview, layer: &mut Vec<El>) -> El {
             p.settings_open = !p.settings_open;
         }
     });
+    if matches!(p.selection.form, Form::Funds(_)) {
+        if p.settings_open {
+            let change = Item::new(t("reports:print.editSelection"))
+                .icon(&I::PENCIL)
+                .disabled(!matches!(p.export, Export::Idle))
+                .on_select_tx(|a, tx| {
+                    if active(a).is_some_and(|p| {
+                        matches!(p.selection.form, Form::Funds(_))
+                            && matches!(p.export, Export::Idle)
+                    }) {
+                        tx.instant();
+                        close(a);
+                        sof::go_stage(a, sof::Stage::Disclose);
+                    }
+                });
+            kit_menu::mount(
+                tk,
+                layer,
+                KEY,
+                KEY,
+                rune_kit::Placement::BottomEnd,
+                tk.r(0.25),
+                tk.r(12.),
+                vec![Entry::Item(change)],
+                std::rc::Rc::new(close_settings),
+            );
+        }
+        return trigger;
+    }
     if p.settings_open {
         let item = |field: &'static str, label: &str, checked: bool| {
             Item::new(t(label))
@@ -1503,7 +1659,7 @@ fn file_selector(tk: &Tk, r: &Receipt, viewer: Option<Form>, layer: &mut Vec<El>
         };
         let mut menu = if in_viewer {
             let mut menu = Popup::menu(ANCHOR, close);
-            file_actions(tk, r, &mut menu);
+            file_actions(tk, r, &mut menu, matches!(viewer, Some(Form::Funds(_))));
             menu
         } else {
             let mut menu = Popup::listbox(ANCHOR, close);
@@ -1842,7 +1998,7 @@ fn selected_actions(r: &Receipt) -> Vec<crate::toastopen::ToastAction> {
 
 // Keep one toolbar after saving. Only the menu needs file paths or copy
 // details. Every action is bound to the selected file the user saw.
-fn file_actions(tk: &Tk, r: &Receipt, menu: &mut crate::ui::popup::Popup) {
+fn file_actions(tk: &Tk, r: &Receipt, menu: &mut crate::ui::popup::Popup, funds: bool) {
     let mut details = vec![t(r.privacy)];
     details.extend(r.details());
     menu.add(
@@ -1923,7 +2079,11 @@ fn file_actions(tk: &Tk, r: &Receipt, menu: &mut crate::ui::popup::Popup) {
         );
     }
     let copy = t("reports:print.saveCopy");
-    let edit = t("reports:print.newVersion");
+    let edit = t(if funds {
+        "reports:print.editSelection"
+    } else {
+        "reports:print.newVersion"
+    });
     for (key, glyph, label, action) in [
         (
             "print-save-copy",
@@ -1937,7 +2097,7 @@ fn file_actions(tk: &Tk, r: &Receipt, menu: &mut crate::ui::popup::Popup) {
         let mut control = item(glyph, &label);
         if key == "print-save-copy" {
             control = control.description(t("reports:print.copySource"));
-        } else {
+        } else if !funds {
             control = control.description(t("reports:print.newVersionHelp"));
         }
         menu.item(
@@ -2029,6 +2189,7 @@ fn notice(app: &App, tk: &Tk, p: &Preview) -> Option<El> {
 
 fn document_name(p: &Preview) -> String {
     let name = t(match p.selection.report {
+        "source_funds" => "sourceFunds:header.title",
         "summary" => "reports:files.summary.title",
         "wealth" => "reports:files.wealth.title",
         "exit_tax" => "reports:print.exit",
@@ -2062,6 +2223,12 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
         _ if opening || p.options_ready_at.is_some() => ("reports:print.preparing", &I::HOURGLASS),
         _ if matches!(p.export, Export::Writing) => ("common:state.saving", &I::FILE_DOWN),
         _ if matches!(p.export, Export::Saved(_)) => ("common:actions.done", &I::CHECK),
+        Form::Funds(sof::Stage::Disclose) if !sof::inline_pdf(app) => {
+            ("reports:print.toDisclosures", &I::ARROW_RIGHT)
+        }
+        Form::Funds(sof::Stage::Export) if sof::selected_originals(app) => {
+            ("reports:print.review", &I::ARROW_LEFT)
+        }
         _ if p.viewer.draft() => ("reports:print.saveDraft", &I::FILE_DOWN),
         _ => ("reports:print.save", &I::FILE_DOWN),
     };
@@ -2091,20 +2258,25 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
     } else {
         primary.on_press(move |a: &mut App| save(a, &shown, &opts))
     };
+    let funds = matches!(p.selection.form, Form::Funds(_));
     // Keep the options menu anchored while the save label changes.
-    let primary = if matches!(p.export, Export::Saved(_)) {
+    let primary = if funds || matches!(p.export, Export::Saved(_)) {
         primary
     } else {
         primary.min_w(tk.r(10.25))
     };
     let mut tools = row().center_y().gap(tk.r(0.5));
     let file = current_receipt(app);
-    let privacy = file.map(|r| p.saved_privacy(r));
+    let privacy = if funds {
+        Receipt::funds_privacy(app)
+    } else {
+        file.map(|r| p.saved_privacy(r))
+    };
     if let Some(key) = privacy {
         if !matches!(key, "reports:print.hidden" | "reports:print.withoutIds") {
             tools = tools.child(disclosure(tk, key));
         }
-    } else {
+    } else if !funds {
         tools = tools.children(grant_status(tk, p));
     }
     tools = tools.children(previous_menu(app, tk, layer));
@@ -2113,7 +2285,19 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
     } else {
         tools = tools.child(options(tk, p, layer));
     }
-    let notice = if opening { None } else { notice(app, tk, p) };
+    let notice = if funds && sof::selected_originals(app) {
+        Some(crate::ui::icon_note(
+            tk,
+            &I::INFO,
+            tk.muted_fg,
+            tk.muted_fg,
+            t("reports:print.files"),
+        ))
+    } else if opening {
+        None
+    } else {
+        notice(app, tk, p)
+    };
     Some(p.viewer.view(
         app,
         cx,
@@ -2562,6 +2746,52 @@ mod tests {
             env: vec![],
         });
         (app, root, file)
+    }
+
+    #[test]
+    fn technical_pdf_flags_named_wallets_even_without_transaction_ids() {
+        let mut projection = json!({"wallets_named":["Depot"],"txids":[]});
+        assert_eq!(
+            Receipt::funds_disclosure(&projection),
+            "reports:print.withWallets"
+        );
+        projection["txids"] = json!(["id"]);
+        assert_eq!(
+            Receipt::funds_disclosure(&projection),
+            "reports:print.named"
+        );
+        projection["wallets_named"] = json!([]);
+        assert_eq!(
+            Receipt::funds_disclosure(&projection),
+            "reports:print.withIds"
+        );
+    }
+
+    #[test]
+    fn funds_confirmation_is_scoped_to_the_current_book_and_reports_visit() {
+        let (mut app, root, file) = book_with_pdf();
+        let pdf = Receipt::new(
+            &app,
+            file.to_str().unwrap(),
+            "sourceFunds:header.title",
+            "reports:print.withIds",
+            None,
+        )
+        .unwrap();
+        let book = pdf.book.clone();
+        app.reports.report.funds_pdf = Some(pdf);
+        copy_to(&mut app, &book, &root.join("copy.pdf")).unwrap();
+        super::super::set_year(&mut app, 2025);
+        assert_eq!(current_receipt(&app).unwrap().selected().name(), "copy.pdf");
+        assert!(!app.reports.report.include_identifiers);
+        app.locked = true;
+        assert!(current_receipt(&app).is_none());
+        app.locked = false;
+        app.book_generation += 1;
+        assert!(receipt(&mut app).is_none());
+        app.reports.report.leave();
+        assert!(app.reports.report.funds_pdf.is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -33,11 +33,15 @@ impl Panel {
         };
         if let Some(draft) = &mut edit {
             draft.share = false;
+            draft.share_quantity = false;
             draft.release = "internal".into();
         }
         if let Some(rows) = recipe.get_mut("purchases").and_then(Value::as_array_mut) {
             for row in rows {
                 row["share"] = Value::Bool(false);
+                if let Some(fields) = row.as_object_mut() {
+                    fields.remove("share_quantity");
+                }
             }
         }
         if let Some(rows) = recipe.get_mut("documents").and_then(Value::as_array_mut) {
@@ -86,6 +90,7 @@ pub(super) struct Edit {
     parts: Vec<Value>,
     availability: String,
     share: bool,
+    share_quantity: bool,
 }
 impl Edit {
     fn new(mode: &'static str, id: &str) -> Self {
@@ -104,7 +109,20 @@ impl Edit {
             parts: vec![],
             availability: "declared".into(),
             share: false,
+            share_quantity: false,
         }
+    }
+    fn purchase(row: &Value) -> Self {
+        let mut edit = Self::new("purchase", s(row, "source_id"));
+        edit.price = TextEdit::new(number(s(row, "eur"), false));
+        edit.parts = arr(row, "origins").to_vec();
+        edit.include_origin = !edit.parts.is_empty();
+        if let Some(status) = row["availability"].as_str() {
+            edit.availability = status.into();
+        }
+        edit.share = row["share"] == true;
+        edit.share_quantity = edit.share && row["share_quantity"] == true;
+        edit
     }
     fn part(&self) -> Value {
         let mut v = json!({"kind":self.kind,"eur":if self.amount.text.is_empty() && self.parts.is_empty(){money(&self.price)}else{money(&self.amount)}});
@@ -114,7 +132,7 @@ impl Edit {
         v
     }
     fn entry(&self) -> Value {
-        match self.mode {
+        let mut entry = match self.mode {
             "sale" => json!({"date":self.date.text,"eur":money(&self.price),"share":self.share}),
             "purchase" if !self.include_origin => json!({
                 "source_id":self.subject,"eur":money(&self.price),"origins":[],
@@ -130,7 +148,11 @@ impl Edit {
             _ => {
                 json!({"attachment_id":self.attachment,"subject":self.subject,"role":self.role,"release":self.release})
             }
+        };
+        if self.mode == "purchase" && self.share && self.share_quantity {
+            entry["share_quantity"] = json!(true);
         }
+        entry
     }
 }
 fn money(v: &TextEdit) -> String {
@@ -165,6 +187,9 @@ fn action(tk: &Tk, id: &str, key: &str) -> El {
     )
 }
 fn start(a: &mut App, e: Edit) {
+    if let Some(c) = a.provenance.sof.case.as_mut() {
+        c.open.remove("match-details");
+    }
     let p = panel(a);
     p.inspected = Value::Null;
     p.error = false;
@@ -219,6 +244,7 @@ fn inspect(a: &mut App) {
     );
     let p = panel(a);
     p.ticket = Some(ticket);
+    p.inspected = Value::Null;
     p.error = false;
 }
 fn pick(a: &mut App, tx: &mut Tx) {
@@ -319,18 +345,19 @@ fn date(raw: &str) -> String {
         .map(|d| d.numeric_ui())
         .unwrap_or_else(|| raw.into())
 }
-fn summary(v: &Value, hidden: bool) -> String {
+fn summary(v: &Value, hidden: bool, req: &Value) -> String {
     if v["role"].is_string() {
         return format!("{} · {}", label(s(v, "role")), label(s(v, "release")));
     }
-    let mut words = vec![
-        if v["date"].is_string() {
-            format!("{} {}", label("sale"), date(s(v, "date")))
-        } else {
-            label("purchase")
-        },
-        format!("{} EUR", number(s(v, "eur"), hidden)),
-    ];
+    let mut words = if v["source_id"].is_string() {
+        vec![purchase_label(req, v, hidden)]
+    } else {
+        vec![
+            label("sale"),
+            date(s(v, "date")),
+            format!("{} EUR", number(s(v, "eur"), hidden)),
+        ]
+    };
     for part in arr(v, "origins") {
         words.push(part_label(part, hidden));
     }
@@ -339,27 +366,16 @@ fn summary(v: &Value, hidden: bool) -> String {
     {
         words.push(label(s(v, "availability")));
     }
-    words.push(label(if v["share"] == true {
-        "shared"
-    } else {
-        "internal"
-    }));
     words.join(" · ")
 }
 pub(super) fn path_values(amounts: &Value, hidden: bool) -> String {
-    use super::model::amount_input;
+    let btc = |key: &str| super::disclose::quantity(&amounts[key], "BTC", hidden);
     crate::i18n::tr(
         "sourceFunds:review.pathValues",
         &[
-            (
-                "shared",
-                &number(&amount_input(&amounts["shared_msat"]), hidden),
-            ),
-            (
-                "ordinary",
-                &number(&amount_input(&amounts["ordinary_msat"]), hidden),
-            ),
-            ("fee", &number(&amount_input(&amounts["fee_msat"]), hidden)),
+            ("shared", &btc("shared_msat")),
+            ("ordinary", &btc("ordinary_msat")),
+            ("fee", &btc("fee_msat")),
         ],
     )
 }
@@ -390,17 +406,23 @@ fn difference(field: &str, v: &Value, hidden: bool) -> String {
             )
         }
         Value::Object(_) if v["role"].is_string() => {
-            format!("{} · {}", summary(v, hidden), s(v, "kind").to_uppercase())
+            format!(
+                "{} · {}",
+                summary(v, hidden, &Value::Null),
+                s(v, "kind").to_uppercase()
+            )
         }
-        Value::Object(_) => std::iter::once(format!(
-            "{} · {} EUR",
-            date(s(v, "date")),
-            number(s(v, "eur"), hidden)
-        ))
-        .chain(arr(v, "origins").iter().map(|v| part_label(v, hidden)))
-        .chain(std::iter::once(label(s(v, "availability"))))
-        .collect::<Vec<_>>()
-        .join(" · "),
+        Value::Object(_) => std::iter::once(date(s(v, "date")))
+            .filter(|day| !day.is_empty())
+            .chain(purchase_quantity(v, hidden))
+            .chain(std::iter::once(format!(
+                "{} EUR",
+                number(s(v, "eur"), hidden)
+            )))
+            .chain(arr(v, "origins").iter().map(|v| part_label(v, hidden)))
+            .chain(std::iter::once(label(s(v, "availability"))))
+            .collect::<Vec<_>>()
+            .join(" · "),
         _ => label("none"),
     }
 }
@@ -418,10 +440,18 @@ fn part_label(v: &Value, hidden: bool) -> String {
     )
 }
 fn inspection_hints(local: &Value, hidden: bool) -> String {
-    let mut hints = vec![label("candidate")];
+    let mut hints = Vec::new();
     for key in ["sender", "date"] {
         if !s(local, key).is_empty() {
-            hints.push(s(local, key).to_owned());
+            if key == "date" {
+                let sent = s(local, key);
+                let day = sent.get(..10).unwrap_or(sent);
+                if !arr(local, "dates").iter().any(|d| d == day) {
+                    hints.push(date(day));
+                }
+            } else {
+                hints.push(s(local, key).to_owned());
+            }
         }
     }
     hints.extend(
@@ -463,6 +493,7 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
         }};
     }
     if e.mode == "document" {
+        out = out.child(line(tk, label("localFile")));
         let file = arr(ctx, "evidence")
             .iter()
             .find(|a| s(a, "id") == e.attachment);
@@ -473,20 +504,15 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
             out = out.child(line(tk, label("reading")));
         }
         if p.inspected.is_object() {
-            out = out.child(line(tk, label("partial")));
+            out = out
+                .child(text(label("candidate")).font(tk.tsm(600.0)).color(tk.fg))
+                .child(line(tk, label("partial")));
             out = out.child(line(
                 tk,
                 inspection_hints(&p.inspected["local_candidates"], app.prefs.hide_sensitive()),
             ));
-            for item in arr(&p.inspected, "matches").iter().take(6) {
-                let mut words = vec![super::model::short_id(s(item, "subject"))];
-                for k in ["reasons", "conflicts"] {
-                    if !arr(item, k).is_empty() {
-                        words.push(label(k));
-                        words.extend(arr(item, k).iter().filter_map(Value::as_str).map(label));
-                    }
-                }
-                out = out.child(line(tk, words.join(" · ")));
+            if p.inspected["suggested_purchase"].is_null() {
+                out = out.child(line(tk, label("noSuggestion")));
             }
             if let Some(id) = p.inspected["suggested_purchase"].as_str()
                 && let Some(purchase) = arr(&ctx["requirements"], "purchases")
@@ -498,7 +524,7 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
                 out =
                     out.child(line(
                         tk,
-                        purchase_label(purchase, app.prefs.hide_sensitive()),
+                        purchase_label(&ctx["requirements"], purchase, app.prefs.hide_sensitive()),
                     ))
                     .child(row().child(
                         action(tk, "suggested", "selectPurchase").on_press(move |a: &mut App| {
@@ -508,6 +534,48 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
                             e.release = "internal".into();
                         }),
                     ));
+            }
+            let matches = arr(&p.inspected, "matches");
+            if !matches.is_empty() {
+                let open = app
+                    .provenance
+                    .sof
+                    .case
+                    .as_ref()
+                    .is_some_and(|c| c.is_open("match-details"));
+                out = out.child(kit::summary(
+                    tk,
+                    "sof-match-details",
+                    open,
+                    &label("showMatches"),
+                    tk.tsm(500.0),
+                    tk.fg,
+                    |a| super::target::toggle_open(a, "match-details"),
+                ));
+                if open {
+                    for item in matches {
+                        let subject = s(item, "subject");
+                        let name = arr(&ctx["requirements"], "purchases")
+                            .iter()
+                            .find(|v| v["source_id"] == subject)
+                            .map(|v| {
+                                purchase_label(&ctx["requirements"], v, app.prefs.hide_sensitive())
+                            })
+                            .unwrap_or_else(|| super::model::short_id(subject));
+                        let mut words = vec![name];
+                        for k in ["reasons", "conflicts"] {
+                            let fields: Vec<_> = arr(item, k)
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(label)
+                                .collect();
+                            if !fields.is_empty() {
+                                words.push(format!("{} ({})", label(k), fields.join(", ")));
+                            }
+                        }
+                        out = out.child(line(tk, words.join(" · ")));
+                    }
+                }
             }
         }
         let mut roles = vec!["receipt", "transfer", "swap"];
@@ -534,7 +602,7 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
                     .map(|v| {
                         (
                             s(v, "source_id").into(),
-                            purchase_label(v, app.prefs.hide_sensitive()),
+                            purchase_label(&ctx["requirements"], v, app.prefs.hide_sensitive()),
                             false,
                         )
                     })
@@ -572,6 +640,8 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
             tk,
             label(if e.release == "original" {
                 "originalWarning"
+            } else if e.release == "internal" {
+                "internalHint"
             } else {
                 "releaseHint"
             }),
@@ -658,12 +728,45 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
             |a| {
                 let e = edit(a);
                 e.share = !e.share;
+                e.share_quantity = false;
             },
         ));
+        if e.mode == "purchase"
+            && e.share
+            && let Some(amount) = arr(&ctx["requirements"], "purchases")
+                .iter()
+                .find(|v| v["source_id"] == e.subject)
+                .and_then(|v| purchase_quantity(v, app.prefs.hide_sensitive()))
+        {
+            out = out.child(kit::checkbox(
+                tk,
+                "proof-share-quantity",
+                e.share_quantity,
+                &quantity_choice(&amount),
+                |a| {
+                    let e = edit(a);
+                    e.share_quantity = !e.share_quantity;
+                },
+            ));
+        }
+        if e.mode == "purchase" && e.share && !e.share_quantity {
+            out = out.child(line(tk, label("priceOnlyHint")));
+        }
     }
     let mut actions = row().gap(tk.r(0.5));
     if p.ticket.is_none() && !e.subject.is_empty() {
-        actions = actions.child(action(tk, "apply", "apply").on_press(apply));
+        actions = actions.child(
+            button(
+                tk,
+                "sof-proof-apply",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &label("apply"),
+                true,
+            )
+            .on_press(apply),
+        );
     }
     out.child(
         actions.child(action(tk, "cancel", "cancel").on_press(|a: &mut App| {
@@ -676,24 +779,179 @@ fn editor(app: &App, tk: &Tk, layer: &mut Vec<El>, e: &Edit, p: &Panel, ctx: &Va
         })),
     )
 }
-fn purchase_label(v: &Value, hidden: bool) -> String {
-    let mut words = vec![label("purchase"), date(s(v, "date"))];
+fn gap_hint(tk: &Tk, req: &Value, source_id: &str) -> El {
+    let missing: Vec<_> = arr(req, "gaps")
+        .iter()
+        .filter(|v| s(v, "source_id") == source_id)
+        .filter_map(|v| match s(v, "role") {
+            "origin" => Some(label("originMissing")),
+            "purchase" => Some(label("purchaseMissing")),
+            "funding" => Some(label("fundingMissing")),
+            "sale" => Some(label("saleMissing")),
+            _ => None,
+        })
+        .collect();
+    if missing.is_empty() {
+        return col();
+    }
+    text(format!("{} · {}", label("optional"), missing.join(", ")))
+        .font(tk.txs(400.0))
+        .color(tk.muted_fg)
+        .wrap()
+}
+
+fn purchase_quantity(v: &Value, hidden: bool) -> Option<String> {
+    let msat = &v["btc_msat"];
+    super::model::msat(msat)
+        .filter(|n| *n > 0)
+        .map(|_| super::disclose::quantity(msat, "BTC", hidden))
+}
+
+fn quantity_choice(amount: &str) -> String {
+    crate::i18n::tr("sourceFunds:proof.shareQuantity", &[("amount", amount)])
+}
+
+fn purchase_label(req: &Value, v: &Value, hidden: bool) -> String {
+    let purchases = arr(req, "purchases");
+    let mut title = label("purchase");
+    // The local draft carries the edited price. Its date stays on the source.
+    let mut day = s(v, "date");
+    let mut quantity = None;
+    if let Some((i, source)) = purchases
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p["source_id"] == v["source_id"])
+    {
+        if purchases.len() > 1 {
+            title.push_str(&format!(" {}", i + 1));
+        }
+        day = s(source, "date");
+        quantity = purchase_quantity(source, hidden);
+    }
+    let mut words = vec![title];
+    if !day.is_empty() {
+        words.push(date(day));
+    }
+    words.extend(quantity);
     if v["eur"].is_string() {
         words.push(format!("{} EUR", number(s(v, "eur"), hidden)));
     }
-    words.push(super::model::short_id(s(v, "source_id")));
     words.join(" · ")
 }
+pub(super) fn price_only(preview: &Value) -> bool {
+    arr(&preview["statement"], "purchases")
+        .iter()
+        .any(|entry| entry["btc_msat"].is_null())
+}
+
+/// Use only the server's recipient projection. The local recipe also contains
+/// private entries and file identifiers, even when sharing just a summary.
+pub(super) fn released_details(preview: &Value, hidden: bool) -> Vec<String> {
+    let statement = &preview["statement"];
+    let mut details = Vec::new();
+    // The short PDF numbers only the purchases the recipient can see.
+    let mut refs = std::collections::BTreeMap::new();
+    for row in arr(statement, "purchases")
+        .iter()
+        .chain(arr(statement, "documents"))
+    {
+        if let Some(id) = row["reference"].as_u64() {
+            let next = refs.len() + 1;
+            refs.entry(id).or_insert(next);
+        }
+    }
+    for field in ["purchases", "sale", "documents"] {
+        let entries = if field == "sale" && statement[field].is_object() {
+            std::slice::from_ref(&statement[field])
+        } else {
+            arr(statement, field)
+        };
+        for entry in entries {
+            let mut title = if field == "documents" {
+                label(s(entry, "role"))
+            } else {
+                label(if field == "sale" { "sale" } else { "purchase" })
+            };
+            if refs.len() > 1
+                && let Some(i) = entry["reference"].as_u64().and_then(|id| refs.get(&id))
+            {
+                title.push_str(&format!(" {i}"));
+            }
+            if field == "documents" {
+                let mut parts = vec![
+                    title,
+                    label(s(entry, "release")),
+                    s(entry, "kind").to_uppercase(),
+                ];
+                if entry["release"] == "original"
+                    && let Some(n) = entry["number"].as_u64()
+                {
+                    parts.push(format!("Document-{n:02}"));
+                }
+                details.push(parts.join(" · "));
+            } else {
+                details.push(format!("{title} · {}", difference(field, entry, hidden)));
+                if field == "purchases" && entries.len() == 1 {
+                    details.push(label(if purchase_quantity(entry, hidden).is_some() {
+                        "quantityScope"
+                    } else {
+                        "purchaseScope"
+                    }));
+                }
+            }
+        }
+    }
+    if arr(statement, "purchases").len() > 1 && price_only(preview) {
+        details.push(label("priceOnlyHint"));
+    }
+    if preview["payment_path"]["amounts"].is_object() {
+        details.push(path_values(&preview["payment_path"]["amounts"], hidden));
+    }
+    details
+}
+
 pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let c = app.provenance.sof.case.as_ref().expect("case");
     let p = &c.statement;
+    // Keep an active editor and errors visible even if the edition changed.
+    if p.edit.is_some() || p.pending.is_some() || p.error || app.provenance.sof.preview.error() {
+        return records(app, tk, layer);
+    }
+    let open = c.is_open("records");
+    super::target::optional_section(
+        tk,
+        "sof-records",
+        open,
+        &crate::icons::PAPERCLIP,
+        &label("title"),
+        Some(label("recordsHint")),
+        |a| super::target::toggle_open(a, "records"),
+        if open { records(app, tk, layer) } else { col() },
+    )
+}
+
+fn records(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let c = app.provenance.sof.case.as_ref().expect("case");
+    let p = &c.statement;
     let ctx = super::context(app).unwrap_or(&Value::Null);
-    let mut out = kit::bordered(tk)
-        .px(tk.r(0.875))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.625))
-        .child(text(label("title")).font(tk.tlg(600.0)).color(tk.fg))
-        .child(line(tk, label("hint")));
+    let mut out = col().w_full().gap(tk.r(0.75));
+    if let Some(e) = &p.edit {
+        out = out.child(
+            text(match e.mode {
+                "document" => label("assign"),
+                "purchase" => arr(&ctx["requirements"], "purchases")
+                    .iter()
+                    .find(|v| v["source_id"] == e.subject)
+                    .map(|v| purchase_label(&ctx["requirements"], v, app.prefs.hide_sensitive()))
+                    .unwrap_or_else(|| label("editPurchase")),
+                _ => label("sale"),
+            })
+            .font(tk.tbase(600.0))
+            .color(tk.fg)
+            .role("heading")
+            .level(3),
+        );
+    }
     if p.error {
         out = out.child(line(tk, label("failed")));
     }
@@ -701,11 +959,12 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         out = out.child(line(tk, label("invalid")));
     }
     if p.pending.is_some() {
-        return out;
+        return out.child(line(tk, t("sourceFunds:case.loading")).role("status"));
     }
     if let Some(e) = &p.edit {
         return out.child(editor(app, tk, layer, e, p, ctx));
     }
+    out = out.child(line(tk, label("hint")));
     let req = &ctx["requirements"];
     for key in ["purchases", "documents", "sale"] {
         let items = if key == "sale" && p.recipe[key].is_object() {
@@ -714,18 +973,24 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             arr(&p.recipe, key)
         };
         for (i, v) in items.iter().enumerate() {
-            let mut desc = summary(v, app.prefs.hide_sensitive());
+            let mut desc = summary(v, app.prefs.hide_sensitive(), req);
             if key == "documents"
                 && let Some(a) = arr(ctx, "evidence")
                     .iter()
                     .find(|a| a["id"] == v["attachment_id"])
             {
-                desc = format!(
-                    "{} · {} · {}",
-                    s(a, "label"),
-                    desc,
-                    super::model::short_id(s(v, "subject"))
-                );
+                desc = format!("{} · {}", s(a, "label"), desc);
+                if let Some(purchase) = arr(req, "purchases")
+                    .iter()
+                    .find(|p| p["source_id"] == v["subject"])
+                {
+                    desc.push_str(&format!(
+                        " · {}",
+                        purchase_label(req, purchase, app.prefs.hide_sensitive())
+                    ));
+                } else if matches!(s(v, "role"), "transfer" | "swap") {
+                    desc.push_str(&format!(" · {}", super::model::short_id(s(v, "subject"))));
+                }
             }
             let mut toggle = row();
             if key != "documents" {
@@ -742,51 +1007,85 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             &mut p.recipe[key][i]
                         };
                         item["share"] = json!(item["share"] != true);
+                        if let Some(fields) = item.as_object_mut() {
+                            fields.remove("share_quantity");
+                        }
                     },
                 ));
             }
-            out = out.child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(tk.r(0.5))
-                    .child(line(tk, desc).grow(1.0).min_w(0.0))
-                    .child(toggle)
-                    .child(action(tk, &format!("remove-{key}-{i}"), "remove").on_press(
+            let mut item = col()
+                .w_full()
+                .min_w(0.0)
+                .child(text(desc).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere());
+            if key != "documents" {
+                item = item.child(gap_hint(tk, req, s(v, "source_id")));
+            }
+            let mut controls = row()
+                .w_full()
+                .center_y()
+                .flex_wrap()
+                .gap(tk.r(0.5))
+                .child(toggle);
+            if key == "purchases" {
+                controls = controls.child(
+                    action(tk, &format!("edit-purchase-{i}"), "editEntry").on_press(
                         move |a: &mut App| {
-                            let p = panel(a);
-                            if key == "sale" {
-                                p.recipe.as_object_mut().unwrap().remove("sale");
-                            } else {
-                                p.recipe[key].as_array_mut().unwrap().remove(i);
-                            }
+                            let Some(purchase) = a
+                                .provenance
+                                .sof
+                                .case
+                                .as_ref()
+                                .and_then(|c| c.statement.recipe["purchases"].get(i))
+                                .map(Edit::purchase)
+                            else {
+                                return;
+                            };
+                            start(a, purchase);
                         },
-                    )),
+                    ),
+                );
+            }
+            controls = controls.child(
+                action(tk, &format!("remove-{key}-{i}"), "discardEntry").on_press(
+                    move |a: &mut App| {
+                        let p = panel(a);
+                        if key == "sale" {
+                            p.recipe.as_object_mut().unwrap().remove("sale");
+                        } else {
+                            p.recipe[key].as_array_mut().unwrap().remove(i);
+                        }
+                    },
+                ),
             );
+            item = item.gap(tk.r(0.25)).child(controls);
+            if key == "purchases"
+                && v["share"] == true
+                && let Some(amount) = arr(req, "purchases")
+                    .iter()
+                    .find(|source| source["source_id"] == v["source_id"])
+                    .and_then(|source| purchase_quantity(source, app.prefs.hide_sensitive()))
+            {
+                item = item.child(kit::checkbox(
+                    tk,
+                    &format!("proof-quantity-{i}"),
+                    v["share_quantity"] == true,
+                    &quantity_choice(&amount),
+                    move |a| {
+                        let purchase = &mut panel(a).recipe["purchases"][i];
+                        purchase["share_quantity"] = json!(purchase["share_quantity"] != true);
+                    },
+                ));
+            }
+            out = out.child(item);
         }
     }
-    if p.originals() {
+    if p.originals() && !super::current(app) {
         out = out.child(line(tk, label("originalWarning")));
     }
     if app.provenance.sof.preview.error() {
         return out.child(line(tk, label("invalid"))).child(row().child(
             action(tk, "reset", "reset").on_press(|a: &mut App| *panel(a) = Panel::default()),
         ));
-    }
-    let gaps = arr(req, "gaps");
-    if !gaps.is_empty() {
-        let mut words = vec![label("gaps")];
-        for role in ["origin", "purchase", "funding", "sale"] {
-            let n = gaps.iter().filter(|v| v["role"] == role).count();
-            if n > 0 {
-                words.push(if role == "origin" {
-                    format!("{} ({n})", label("originMissing"))
-                } else {
-                    format!("{} · {} ({n})", label(role), label("noDocument"))
-                });
-            }
-        }
-        out = out.child(line(tk, words.join("   ")));
     }
     for (i, v) in arr(req, "purchases").iter().enumerate() {
         let id = s(v, "source_id").to_owned();
@@ -802,18 +1101,48 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .center_y()
                 .gap(tk.r(0.5))
-                .child(line(tk, purchase_label(v, app.prefs.hide_sensitive())).grow(1.0))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(tk.r(0.125))
+                        .child(
+                            text(purchase_label(req, v, app.prefs.hide_sensitive()))
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .wrap_anywhere(),
+                        )
+                        .child(gap_hint(tk, req, &id)),
+                )
                 .child(
                     action(tk, &format!("purchase-{i}"), "editPurchase").on_press(
                         move |a: &mut App| {
                             let mut e = Edit::new("purchase", &id);
-                            e.price = TextEdit::new(&price);
+                            e.price = TextEdit::new(number(&price, false));
                             start(a, e);
                         },
                     ),
                 ),
         );
     }
+    if c.purpose == "existing_transaction" && !p.recipe["sale"].is_object() {
+        out = out.child(
+            row().child(
+                action(tk, "sale", "addSale")
+                    .on_press(|a: &mut App| start(a, Edit::new("sale", "sale"))),
+            ),
+        );
+    }
+    out = out.child(
+        col()
+            .w_full()
+            .pt(tk.r(0.75))
+            .gap(tk.r(0.25))
+            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+            .border_layout()
+            .child(text(label("files")).font(tk.tsm(600.0)).color(tk.fg))
+            .child(line(tk, label("localFile"))),
+    );
     for (i, v) in arr(ctx, "evidence").iter().enumerate() {
         let mut r = row()
             .w_full()
@@ -835,16 +1164,9 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         out = out.child(r);
     }
-    let mut buttons = row().flex_wrap().gap(tk.r(0.5));
     if p.ticket.is_none() {
-        buttons = buttons.child(action(tk, "attach", "attach").on_press(pick));
+        out = out.child(row().child(action(tk, "attach", "attach").on_press(pick)));
     }
-    if c.purpose == "existing_transaction" && !p.recipe["sale"].is_object() {
-        buttons = buttons.child(
-            action(tk, "sale", "sale").on_press(|a: &mut App| start(a, Edit::new("sale", "sale"))),
-        );
-    }
-    out = out.child(buttons);
     if let Some(id) = ctx["previous_case"]["id"].as_str() {
         let id = id.to_owned();
         out = out.child(kit::checkbox(
@@ -902,6 +1224,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edited_purchase_keeps_the_source_date_and_uses_the_entered_price() {
+        let req = json!({"purchases":[{"source_id":"src","date":"2026-12-07","eur":"450.00"}]});
+        let draft = json!({"source_id":"src","eur":"475.00","share":true});
+        let shown = summary(&draft, false, &req);
+        assert!(shown.contains(&date("2026-12-07")) && shown.contains("475"));
+        assert!(!shown.contains("450") && !summary(&draft, true, &req).contains("475"));
+    }
+
+    #[test]
+    fn purchase_labels_hide_private_ids_and_number_only_released_references() {
+        let req = json!({"purchases":[{"source_id":"journal:private","eur":"450.00"},{"source_id":"journal:other","eur":"450.00"}]});
+        let item = purchase_label(&req, &req["purchases"][1], true);
+        assert!(item.contains(" 2") && !item.contains("450") && !item.contains("journal"));
+        let mut p = json!({"statement":{"purchases":[{"reference":37,"eur":"450.00","availability":"declared"}],
+            "documents":[{"role":"purchase","kind":"pdf","release":"original","reference":37,"number":1}]}});
+        let lines = released_details(&p, false);
+        assert_eq!(lines[1], label("purchaseScope"));
+        assert!(lines[2].contains("Document-01"));
+        assert!(
+            !lines[2].contains("37") && !lines[2].starts_with(&format!("{} 1", label("purchase")))
+        );
+        p["statement"]["documents"][0]["reference"] = json!(20);
+        let lines = released_details(&p, false);
+        assert!(lines[0].starts_with(&format!("{} 1", label("purchase"))));
+        assert!(lines[2].starts_with(&format!("{} 2", label("purchase"))));
+        p["statement"]["purchases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"reference":20,"eur":"300.00"}));
+        let multiple = released_details(&p, false);
+        assert!(!multiple.contains(&label("purchaseScope")));
+        assert!(multiple.contains(&label("priceOnlyHint")));
+    }
+
+    #[test]
+    fn release_summary_uses_only_projected_values_and_masks_amounts() {
+        let preview = json!({
+            "statement":{"purchases":[{"date":"2024-01-03","eur":"1234.00","origins":[{"kind":"gift","eur":"1234.00"}],"availability":"declared"}],
+            "sale":{"date":"2025-03-01","net_eur":"2199.00"},
+            "documents":[{"role":"purchase","kind":"pdf","release":"summary"}]},
+            "attachments":[{"id":"private-id","label":"bank.pdf"}],
+            "holder_review":{"purchases":[{"eur":"9876.00"}]}
+        });
+        let lines = released_details(&preview, false).join(" ");
+        assert!(lines.contains("1234") && lines.contains("2199"));
+        assert!(
+            !lines.contains("private-id") && !lines.contains("bank.pdf") && !lines.contains("9876")
+        );
+        let masked = released_details(&preview, true).join(" ");
+        assert!(!masked.contains("1234") && !masked.contains("2199"));
+        assert!(released_details(&json!({"statement":{}}), false).is_empty());
+    }
+
+    #[test]
+    fn quantity_release_is_distinct_from_price_and_uses_the_recipient_projection() {
+        let mut edit = Edit::new("purchase", "src");
+        edit.price = TextEdit::new("450");
+        edit.share = true;
+        assert!(edit.entry().get("share_quantity").is_none());
+        edit.share_quantity = true;
+        assert_eq!(edit.entry()["share_quantity"], true);
+        edit.share = false;
+        assert!(edit.entry().get("share_quantity").is_none());
+        let p = json!({"statement":{"purchases":[{"date":"2026-12-07","btc_msat":1500000000,"eur":"450.00","availability":"declared"}]}});
+        let visible = released_details(&p, false);
+        assert_eq!(visible[1], label("quantityScope"));
+        assert!(visible[0].contains(&number("0.01500000 BTC", false)));
+        assert!(!released_details(&p, true)[0].contains("01500000"));
+    }
+
+    #[test]
+    fn editing_a_purchase_keeps_funding_parts_and_only_explicit_releases() {
+        let mut row = json!({"source_id":"p","eur":"450.00","origins":[
+            {"kind":"gift","eur":"50.00"},{"kind":"savings","from":"salary","eur":"400.00"}
+        ],"availability":"unknown","share":true,"share_quantity":true});
+        assert_eq!(Edit::purchase(&row).entry(), row);
+        row["share"] = json!(false);
+        let private = Edit::purchase(&row).entry();
+        assert_eq!(private["share"], false);
+        assert!(private.get("share_quantity").is_none());
+    }
+
+    #[test]
     fn switching_editions_restores_pending_work_without_restoring_consent() {
         use super::super::{Case, Draft, Edition, preview_args};
 
@@ -912,7 +1317,7 @@ mod tests {
         draft.share = true;
         case.statement.pending = Some((
             json!({
-                "purchases":[{"share":true,"eur":"900"}],
+                "purchases":[{"share":true,"share_quantity":true,"eur":"900"}],
                 "documents":[{"release":"original"}],
                 "sale":{"share":true}
             }),

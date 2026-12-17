@@ -1,7 +1,6 @@
-//! The journey frame (routes/source-funds/index.tsx): the scope gate, the step rail, the case
-//! strip, the stage's alerts, the stage surface and the Back / forward footer.
+//! A transaction list and its report, with separate views for tracing and local save.
 
-use rune::{Cx, El, col, el, row, text};
+use rune::{Cx, El, col, row, text};
 
 use super::kit::{self, amber};
 use super::{Stage, model};
@@ -10,27 +9,51 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
-use crate::ui::ic;
 
-/// `screenShellClassName mx-auto max-w-6xl`.
+/// The same page gutter as the transaction list and the other reports.
 fn shell(tk: &Tk) -> El {
     col()
+        .key("sof-page")
         .w_full()
-        .max_w(tk.r(72.0))
+        .min_w(0.0)
         .padding(tk.page_pad())
         .gap(tk.section_gap())
-        .fill(tk.background)
 }
 
-fn centered(tk: &Tk, inner: El) -> El {
-    row()
-        .w_full()
-        .justify_center()
-        .fill(tk.background)
-        .child(inner)
+fn view_switch(tk: &Tk, stage: Stage) -> El {
+    if stage == Stage::Export {
+        return button(
+            tk,
+            "sof-edit",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::PENCIL),
+            &t("sourceFunds:journey.openPreview"),
+            true,
+        )
+        .on_press(|a: &mut App| super::go_stage(a, Stage::Disclose));
+    }
+    let items = [
+        (
+            "sof-report",
+            Stage::Disclose,
+            "sourceFunds:journey.reportView",
+        ),
+        ("sof-trace", Stage::Trace, "sourceFunds:journey.traceTarget"),
+    ]
+    .into_iter()
+    .map(|(key, view, label)| {
+        crate::ui::segment(tk, key, t(label), view == stage)
+            .on_press(move |a: &mut App| super::go_stage(a, view))
+    })
+    .collect();
+    crate::ui::segmented(tk, items).label(t("sourceFunds:header.title"))
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if let Some(view) = crate::reports::report::print::view(app, cx, tk, layer) {
+        return view;
+    }
     let sof = &app.provenance.sof;
     // The scope gate: no case before the canonical book scope is known.
     let ready = matches!(&sof.scope, Some(Ok(_))) && sof.case.is_some();
@@ -40,172 +63,155 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "sourceFunds:case.loading"
         });
-        return centered(
-            tk,
-            col()
-                .w_full()
-                .padding(tk.r(1.25))
-                .role("status")
-                .child(text(msg).font(tk.tsm(400.0)).color(tk.fg)),
-        );
+        return shell(tk)
+            .role("status")
+            .child(text(msg).font(tk.tsm(400.0)).color(tk.fg));
     }
     let c = sof.case.as_ref().expect("case");
     let stage = super::stage(app);
-    let position = stage.index();
-    let selected_tx_id = super::selected_tx_id(app);
-    let can_export = super::can_export(app);
-
-    // The step rail: `ol grid grid-cols-2 gap-2 sm:grid-cols-4`. The steps stay their own control
-    // (a numbered wizard rail, not buttons); the current one takes the soft button fill.
-    let mut steps = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .role("list")
-        .label(t("sourceFunds:header.title"));
-    for (i, s) in Stage::ALL.iter().enumerate() {
-        let active = *s == stage;
-        let enabled = !(i > 0 && selected_tx_id.is_empty() || *s == Stage::Export && !can_export);
-        let label = t(&format!("sourceFunds:journey.{}", s.id()));
-        let num = row()
-            .size(tk.r(1.5), tk.r(1.5))
-            .center()
-            .radius(tk.r(0.75))
-            .border(1.0, tk.border)
-            .border_layout();
-        let num = if i < position {
-            num.child(ic(&I::CHECK, tk.r(0.75), tk.fg))
-        } else {
-            num.child(
-                text((i + 1).to_string())
-                    .font(tk.txs(400.0))
-                    .color(if active { tk.fg } else { tk.muted_fg }),
-            )
-        };
-        let st = *s;
-        let mut b = row()
-            .key(format!("sof-step-{}", s.id()))
-            .grow(1.0)
-            .w(0.0)
-            .min_w(0.0)
-            .px(tk.r(0.75))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center_y()
-            .radius(tk.r(0.5))
-            .role("button")
-            .label(if i < position {
-                label.clone()
-            } else {
-                format!("{} {label}", i + 1)
-            })
-            .checked(active)
-            .focusable(enabled)
-            .disabled(!enabled)
-            .child(num.a11y_hidden())
-            .child(
-                text(label)
-                    .font(tk.tsm(if active { 600.0 } else { 400.0 }))
-                    .color(if active { tk.fg } else { tk.muted_fg })
-                    .truncate(),
-            );
-        if active {
-            b = b.fill(crate::ui::button::soft_fill(tk));
-        } else if enabled {
-            b = b.hover(crate::ui::button::soft_fill(tk));
-        }
-        if enabled {
-            b = b.on_press(move |a: &mut App| super::go_stage(a, st));
-        } else {
-            b = b.opacity(0.5);
-        }
-        steps = steps.child(b);
-    }
-
-    let mut page = shell(tk)
-        .key("sof-page")
-        .child(
-            text(t("sourceFunds:journey.description"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .max_w(tk.r(48.0)),
-        )
-        .child(steps);
-
-    // The case strip (every stage after the first).
+    let mut page = shell(tk);
     if stage != Stage::Target {
-        let tx = super::selected_tx(app);
-        let report = super::report(app);
-        let pick = |k: &str| {
-            tx.map(|t| model::s(t, k).to_owned())
-                .filter(|s| !s.is_empty())
-        };
-        let title = pick("note")
-            .or_else(|| pick("description"))
-            .or_else(|| pick("wallet"))
-            .or_else(|| {
-                report
-                    .map(|r| model::s(&r["target"], "wallet").to_owned())
+        let loading = app.journals_updating() || c.path_load != super::PathLoad::Ready;
+        // Only the matching picker row is safe to show while the old review is being replaced.
+        let id = c.selected_target();
+        let picked = c.pages.iter().find(|r| model::tx_ref(r) == id);
+        let receipt = c.pages_receipts && picked.is_some_and(|r| model::tx_flow(r) != "swap");
+        let tx = picked.or_else(|| {
+            if loading {
+                None
+            } else {
+                super::selected_tx(app)
+            }
+        });
+        let report = (!loading).then(|| super::report(app)).flatten();
+        let (title, wallet) = tx
+            .map(|r| super::target::transaction_heading(r, receipt))
+            .unwrap_or_else(|| {
+                let name = report
+                    .map(|r| model::s(&r["target"], "wallet"))
                     .filter(|s| !s.is_empty())
-            })
-            .unwrap_or_else(|| t("sourceFunds:case.targetSection"));
-        let amount = report
-            .and_then(|r| model::f(&r["target"], "required_amount"))
-            .or_else(|| tx.and_then(|t| model::f(t, "amount")));
-        let asset = tx
-            .map(|t| model::s(t, "asset"))
-            .filter(|s| !s.is_empty())
-            .unwrap_or("BTC");
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| t("sourceFunds:case.targetSection"));
+                (name, None)
+            });
+        let date = tx.map(model::tx_date).unwrap_or_default();
+        let title = match (wallet, tx) {
+            (Some(w), Some(r)) if !receipt => {
+                let flow = t(&format!("sourceFunds:flow.{}", model::tx_flow(r)));
+                format!("{flow} · {w} · {title}")
+            }
+            _ => title,
+        };
+        let title = if c.purpose == "planned_exchange_sale" {
+            format!("{} · {title}", t("sourceFunds:purpose.planned.title"))
+        } else {
+            title
+        };
         let status = status_key(app);
-        let hidden = app.prefs.hide_sensitive();
-        page = page.child(
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .center_y()
-                .justify_between()
-                .radius(tk.r(0.5))
-                .fill(tk.muted.alpha(0.3))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(text(title).font(tk.tsm(500.0)).color(tk.fg).truncate())
-                        .child(
-                            row()
-                                .child(crate::ui::sensitive(
-                                    model::format_btc(amount, asset),
-                                    tk.txs(400.0),
-                                    tk.muted_fg,
-                                    hidden,
-                                ))
-                                .child(
-                                    text(format!(
-                                        " · {}",
-                                        t(&format!("sourceFunds:case.{status}"))
-                                    ))
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .wrap()
-                                    .shrink(),
-                                ),
-                        ),
-                )
-                .child(
-                    button(
-                        tk,
-                        "sof-change",
-                        Variant::Ghost,
-                        Size::Sm,
-                        None,
-                        &t("sourceFunds:journey.changeTarget"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| super::go_stage(a, Stage::Target)),
-                ),
+        let mut info = col().grow(1.0).w(0.0).min_w(0.0).gap(tk.r(0.25)).child(
+            text(title.clone())
+                .font(tk.txl(600.0).tracking(-0.4))
+                .color(tk.fg)
+                .truncate()
+                .help_when_truncated(title)
+                .role("heading")
+                .level(1),
         );
+        let mut meta = row().w_full().gap(tk.r(0.625)).center_y().flex_wrap();
+        if !date.is_empty() {
+            meta = meta.child(text(date).font(tk.tsm(400.0)).color(tk.muted_fg));
+        }
+        if stage != Stage::Export {
+            meta = meta.child(
+                button(
+                    tk,
+                    "sof-change",
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::ARROW_LEFT_RIGHT),
+                    &t("sourceFunds:journey.changeTarget"),
+                    true,
+                )
+                .on_press(|a: &mut App| super::go_stage(a, Stage::Target)),
+            );
+        }
+        info = info.child(meta);
+        if !loading && !matches!(status, "exportable" | "needsEvidence" | "loading") {
+            info = info.child(
+                text(t(&format!("sourceFunds:case.{status}")))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
+        let narrow = crate::reports::ledger::common::avail(
+            cx,
+            "sof-page",
+            crate::reports::ledger::common::page_w(app, cx, tk) + 2.0 * tk.page_pad(),
+        ) < tk.r(49.0);
+        let mut strip = row().w_full().gap(tk.r(0.875)).center_y().child(info);
+        let hidden = app.prefs.hide_sensitive();
+        let amount = if let Some(r) = report {
+            let target = &r["target"];
+            Some(super::disclose::quantity(
+                &target["required_amount_msat"],
+                model::s(target, "asset"),
+                hidden,
+            ))
+        } else if loading && c.amount.text.trim().is_empty() {
+            tx.map(|r| {
+                super::statement::number(&model::tx_signed_amount(r), hidden)
+                    .trim_start_matches(['+', '-'])
+                    .to_owned()
+            })
+        } else {
+            None
+        };
+        if let Some(value) = amount {
+            strip = strip.child(crate::ui::sensitive(
+                value,
+                kit::tnum(tk.tlg(600.0)),
+                tk.fg,
+                hidden,
+            ));
+        }
+        let switch = view_switch(tk, stage);
+        let header = if narrow {
+            col()
+                .w_full()
+                .gap(tk.r(0.5))
+                .items_start()
+                .child(strip)
+                .child(switch)
+        } else {
+            strip.child(switch)
+        };
+        page = page.child(
+            header
+                .pb(tk.r(0.875))
+                .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+                .border_layout(),
+        );
+        if loading {
+            let automatic = app.automatic_journals();
+            page = page.child(crate::reports::ledger::common::inline_status(
+                tk,
+                t(if automatic || app.busy.processing {
+                    "sourceFunds:journey.processing"
+                } else {
+                    "sourceFunds:journey.updatingPath"
+                }),
+            ));
+            if automatic {
+                page = page.child(
+                    text(t("sourceFunds:journey.localRebuild"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap(),
+                );
+            }
+            return page;
+        }
     }
     if super::context(app).is_some_and(|c| c["scope_truncated"].as_bool() == Some(true)) {
         page = page.child(
@@ -247,6 +253,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     if stage == Stage::Disclose {
+        if let Some(file) = super::completed(app).filter(|done| !done.bundle && done.pdf.is_some())
+        {
+            page = page.child(saved_file(app, tk, file, layer));
+        } else if c.completed.as_ref().is_some_and(|done| !done.bundle) {
+            page = page.child(crate::ui::icon_note(
+                tk,
+                &I::CIRCLE_CHECK,
+                tk.good.text,
+                tk.good.text,
+                t("reports:print.newVersionHint"),
+            ));
+        }
         if sof.diagram.error() {
             page = page.child(
                 col()
@@ -284,36 +302,55 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .role("status"),
             );
         }
-        if super::report(app).is_some() && !super::exportable(app) {
-            let a = amber();
+        if let Some(report) = super::report(app)
+            && !super::exportable(app)
+        {
+            let only_gaps = super::model::only_history_gaps(report);
             page = page.child(
                 row()
                     .w_full()
                     .gap(tk.r(0.75))
-                    .padding(tk.r(1.0))
                     .center_y()
                     .justify_between()
                     .flex_wrap()
-                    .radius(tk.r(0.5))
-                    .border(1.0, a.c500.alpha(0.3))
-                    .border_layout()
-                    .fill(a.c500.alpha(0.05))
                     .role("status")
                     .child(
-                        text(t("sourceFunds:case.exportBlocked"))
-                            .font(tk.tsm(400.0))
-                            .color(tk.fg)
-                            .wrap()
-                            .shrink(),
+                        col()
+                            .grow(1.0)
+                            .min_w(tk.r(17.0))
+                            .w(0.0)
+                            .gap(tk.r(0.25))
+                            .child(
+                                text(t("sourceFunds:journey.locked"))
+                                    .font(tk.tbase(600.0))
+                                    .color(kit::ink(tk, &amber()))
+                                    .role("heading")
+                                    .level(2),
+                            )
+                            .child(
+                                text(t(if only_gaps {
+                                    "sourceFunds:journey.gapBlocked"
+                                } else {
+                                    "sourceFunds:case.exportBlocked"
+                                }))
+                                .font(tk.tsm(400.0))
+                                .color(tk.fg)
+                                .wrap()
+                                .shrink(),
+                            ),
                     )
                     .child(
                         button(
                             tk,
                             "sof-resolve",
-                            Variant::Outline,
+                            Variant::Default,
                             Size::Sm,
                             None,
-                            &t("sourceFunds:journey.resolveQuestions"),
+                            &t(if only_gaps {
+                                "sourceFunds:journey.resolveGap"
+                            } else {
+                                "sourceFunds:journey.resolveQuestions"
+                            }),
                             true,
                         )
                         .on_press(|a: &mut App| super::go_stage(a, Stage::Trace)),
@@ -335,64 +372,193 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         Stage::Target => super::target::view(app, cx, tk, layer),
         Stage::Trace => super::trace::view(app, cx, tk, layer),
         Stage::Disclose => super::disclose::disclose(app, cx, tk, layer),
-        Stage::Export => super::disclose::export(app, tk),
+        Stage::Export => super::disclose::export(app, tk, layer),
     };
     page = page.child(
-        crate::ui::surface(tk)
+        col()
             .key(format!("sof-stage-{}", stage.id()))
             .w_full()
             .min_w(0.0)
-            .padding(tk.card_pad())
             .role("region")
             .label(t(&format!("sourceFunds:journey.{}", stage.id())))
             .child(body),
     );
 
-    // The footer: Back, and the stage's forward action.
-    let mut footer = row()
-        .w_full()
-        .pt(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .center_y()
-        .justify_between()
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout();
-    let back = button(
-        tk,
-        "sof-back",
-        Variant::Ghost,
-        Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &t("sourceFunds:journey.back"),
-        position > 0,
-    );
-    footer = footer.child(if position > 0 {
-        back.on_press(super::back)
-    } else {
-        back
-    });
-    if stage != Stage::Export {
-        let cur = super::current(app);
-        let enabled = match stage {
-            Stage::Target => !selected_tx_id.is_empty() && !sof.resolved.fetching(),
-            Stage::Trace => cur,
-            _ => cur && super::preview_ready(app),
-        };
-        let label = t(match stage {
-            Stage::Disclose => "sourceFunds:journey.approvePreview",
-            Stage::Trace => "sourceFunds:journey.openPreview",
-            _ => "sourceFunds:journey.traceTarget",
-        });
-        footer = footer.child(forward_button(tk, &label, enabled));
-    } else {
-        footer = footer.child(el());
+    page
+}
+
+pub(super) fn saved_file(app: &App, tk: &Tk, done: &super::Completed, layer: &mut Vec<El>) -> El {
+    if let Some(pdf) = &done.pdf {
+        if crate::reports::report::print::current_receipt(app).is_none() {
+            return rune::el();
+        }
+        let ready = app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.exporting.is_none());
+        let reports = button(
+            tk,
+            "sof-to-reports",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::ARROW_LEFT),
+            &t("sourceFunds:journey.toReports"),
+            ready,
+        );
+        return col()
+            .w_full()
+            .gap(tk.r(0.625))
+            .child(crate::reports::report::print::saved_card(
+                app,
+                tk,
+                pdf,
+                layer,
+                "sof",
+                &[],
+            ))
+            .child(row().w_full().justify_end().child(if ready {
+                reports.on_press(crate::reports::report::print::return_with_funds_pdf)
+            } else {
+                reports
+            }));
     }
-    page = page.child(footer);
-    centered(tk, page)
+    let status = col().w_full().items_end().gap(tk.r(0.5)).child(
+        text(crate::i18n::tr(
+            "sourceFunds:case.exported",
+            &[("filename", &done.filename)],
+        ))
+        .shrink()
+        .font(tk.tsm(400.0))
+        .color(tk.fg)
+        .wrap_anywhere()
+        .role("status"),
+    );
+    if done.actions.is_empty() {
+        return status;
+    }
+    status.child(crate::toastopen::buttons(tk, &done.actions, "sof-saved", None).w_full())
+}
+
+fn pdf_language(app: &App) -> Option<&'static str> {
+    let language = super::context(app)?["pdf_language"].as_str()?;
+    if language == crate::i18n::lang().base().code() {
+        return None;
+    }
+    Some(match language {
+        "de" => "sourceFunds:pdfGerman",
+        "en" => "sourceFunds:pdfEnglish",
+        "es" => "sourceFunds:pdfSpanish",
+        "ja" => "sourceFunds:pdfJapanese",
+        _ => return None,
+    })
+}
+
+fn language_label(tk: &Tk, key: &str) -> El {
+    text(t(key)).font(tk.txs(400.)).color(tk.muted_fg)
+}
+
+pub(super) fn save_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let c = app.provenance.sof.case.as_ref().expect("case");
+    let mut page = col().w_full().gap(tk.r(0.75));
+    if super::exportable(app) {
+        let notice = super::disclose::gap_notice(app, tk);
+        if let Some(notice) = notice {
+            page = page.child(notice);
+        }
+        if let Some(language) = pdf_language(app) {
+            page = page.child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .child(language_label(tk, language)),
+            );
+        }
+        if super::inline_pdf(app) {
+            let done = super::completed(app).filter(|d| !d.bundle);
+            let enabled = super::preview_ready(app) && c.exporting.is_none();
+            let label = match &c.exporting {
+                Some((_, _, None)) => "sourceFunds:export.savingCase",
+                Some(_) => "sourceFunds:case.rendering",
+                None if done.is_some() => "reports:print.saveAgain",
+                None => "sourceFunds:export.saveAndExport",
+            };
+            let mut save = button(
+                tk,
+                "sof-confirm-pdf",
+                if done.is_some() {
+                    Variant::Outline
+                } else {
+                    Variant::Default
+                },
+                Size::Sm,
+                Some(&I::FILE_DOWN),
+                &t(label),
+                enabled,
+            );
+            if enabled {
+                let shown = super::recipe_key(app);
+                save = save.on_press(move |a: &mut App| super::confirm_pdf(a, &shown));
+            }
+            page = page.child(
+                col()
+                    .w_full()
+                    .items_end()
+                    .gap(tk.r(0.5))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(tk.r(0.75))
+                            .flex_wrap()
+                            .center_y()
+                            .justify_end()
+                            .child(crate::reports::report::print::sof_action(app, tk))
+                            .child(save),
+                    )
+                    .child(
+                        text(t("sourceFunds:review.localOnly"))
+                            .font(tk.tsm(400.0))
+                            .color(tk.muted_fg)
+                            .wrap(),
+                    ),
+            );
+            if let Some(file) = done.filter(|file| file.pdf.is_none()) {
+                page = page.child(saved_file(app, tk, file, layer));
+            }
+            return page;
+        }
+        page = page
+            .child(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .gap(tk.r(0.75))
+                    .center_y()
+                    .flex_wrap()
+                    .pt(tk.r(0.5))
+                    .child(crate::reports::report::print::sof_action(app, tk))
+                    .child(forward_button(
+                        tk,
+                        &t("sourceFunds:journey.approvePreview"),
+                        super::preview_ready(app),
+                    )),
+            )
+            .child(
+                row().w_full().justify_end().child(
+                    text(t("sourceFunds:journey.reviewFirst"))
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
+            );
+    }
+    page
 }
 
 /// The primary button with its trailing arrow (`<Button>{label}<ArrowRight/></Button>`).
-fn forward_button(tk: &Tk, label: &str, enabled: bool) -> El {
+pub(super) fn forward_button(tk: &Tk, label: &str, enabled: bool) -> El {
     let b = crate::ui::button::button_trailing(
         tk,
         "sof-forward",

@@ -1,17 +1,16 @@
 //! Source of funds (`/source-of-funds`; `/proof-funds` redirects here):
-//! routes/source-funds/** — the four-step case journey (choose funds, trace & resolve, review
-//! the report, export).
+//! transaction selection, report editing, local tracing and export.
 //!
 //! - `model`: the pure helpers (model.ts, caseScope.ts, journey.ts, findingCopy.ts,
 //!   provenanceGraph.ts and the evidence graph's layout), unit-tested;
 //! - `kit`: the shadcn pieces and Tailwind tones the stages use;
 //! - `graph`: the interactive `EvidenceGraph` canvas over the report's `simplified_flow`;
 //! - `target` / `trace` / `disclose`: the stages and their panels;
-//! - `page`: the journey frame (steps, case strip, alerts, footer).
+//! - `page`: navigation, case header, readiness alerts and confirmation.
 //!
-//! Every read is local and scoped with the book's `expected_scope` from `ui.workspace.health`,
-//! as the web's `DaemonScopeContext` does. Writes run only from a press, except the web's
-//! auto-assembly: opening an incomplete route runs `ui.source_funds.assemble`
+//! Case reads are local and scoped with the book's `expected_scope` from `ui.workspace.health`.
+//! On entry the app checks for stale journals and can rebuild them without pairing.
+//! Opening an incomplete route also runs `ui.source_funds.assemble`
 //! once per (profile, target, input version), which derives structural chain edges from local
 //! observations (no network). Explorer links on the disclosure list open the user's configured
 //! explorer only from a press (egress the user asks for). Exports write into the book's
@@ -58,7 +57,6 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const ALL: [Stage; 4] = [Stage::Target, Stage::Trace, Stage::Disclose, Stage::Export];
     pub fn id(self) -> &'static str {
         match self {
             Stage::Target => "target",
@@ -76,13 +74,11 @@ impl Stage {
             _ => Stage::Target,
         }
     }
-    pub fn index(self) -> usize {
-        Stage::ALL.iter().position(|s| *s == self).unwrap_or(0)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Filters(Option<&'static str>),
     Select(&'static str),
 }
 
@@ -152,6 +148,36 @@ impl Default for SourceForm {
             attachment_id: NO_ATTACHMENT.into(),
             to_transaction: String::new(),
         }
+    }
+}
+
+impl SourceForm {
+    fn select_type(&mut self, ty: &str) {
+        self.source_type = ty.to_owned();
+        if ty == "missing_history" {
+            self.link_type = "missing_history".into();
+        } else if self.link_type == "missing_history" {
+            self.link_type = "manual_source".into();
+        }
+    }
+
+    fn label_for_book(&self, focused: bool) -> String {
+        if focused && (self.source_type == "missing_history" || self.label.text.trim().is_empty()) {
+            t(&format!("sourceFunds:sourceType.{}", self.source_type))
+        } else {
+            self.label.text.to_owned()
+        }
+    }
+
+    fn matching_gap<'a>(&self, report: &'a Value) -> Option<&'a Value> {
+        model::arr(&report["explain_gates"], "blockers")
+            .iter()
+            .find(|f| {
+                f["ref"] == self.to_transaction
+                    && model::origin_gap(f)
+                    && model::amount_input(&f["amount_msat"]) == self.amount.text.as_str()
+                    && f["asset"] == self.asset.text.as_str()
+            })
     }
 }
 
@@ -237,10 +263,13 @@ pub struct Draft {
 /// A finished export: the case it saved and the file it wrote, for the recipe it was made from.
 #[derive(Clone, Debug)]
 pub struct Completed {
+    pub(crate) pdf: Option<crate::reports::report::print::Receipt>,
     pub recipe: String,
+    pub path: String,
     pub case: Value,
-    pub pdf: Option<String>,
-    pub bundle: Option<String>,
+    pub filename: String,
+    pub bundle: bool,
+    pub actions: Vec<crate::toastopen::ToastAction>,
 }
 
 /// A written export waiting for its Save As answer.
@@ -282,9 +311,17 @@ impl Edition {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum PathLoad {
+    CheckJournals,
+    Reading,
+    Ready,
+}
+
 /// One mounted case (`SourceFundsCase`): reset whenever the route's target or the book changes.
 pub struct Case {
-    pub stage: Stage,
+    /// Initial view for routes without an explicit fragment.
+    entry: Stage,
     pub purpose: String,
     pub target: TextEdit,
     pub amount: TextEdit,
@@ -303,7 +340,6 @@ pub struct Case {
     pub recipient: String,
     pub search: TextEdit,
     pub filters: Filters,
-    pub show_filters: bool,
     pub show_advanced: bool,
     pub show_coverage: bool,
     pub open: HashSet<String>,
@@ -311,6 +347,9 @@ pub struct Case {
     pub inspected: Option<Value>,
     pub link: LinkEdit,
     pub source: SourceForm,
+    // Keep the manual editor intact while a specific missing origin is open.
+    manual_source: Option<SourceForm>,
+    origin_drafts: HashMap<String, SourceForm>,
     pub manual: ManualForm,
     pub assembled: Option<Value>,
     pub reviewed_fingerprint: Option<String>,
@@ -323,9 +362,12 @@ pub struct Case {
     pub pages: Vec<Value>,
     pub next_cursor: Option<String>,
     pub pages_key: String,
+    // Paired rows omit direction. Only the inbound query identifies a receipt.
+    pages_receipts: bool,
     pub pages_error: bool,
     pub pages_loading: bool,
     pub last_target: String,
+    path_load: PathLoad,
     /// The trace stage's bank statements panel.
     pub bank: bank::Panel,
     questions: questions::Panel,
@@ -349,7 +391,7 @@ impl Case {
             }
         };
         Case {
-            stage: Stage::parse(&d.current_step),
+            entry: Stage::parse(&d.current_step),
             purpose: or(&d.report_purpose, "existing_transaction"),
             target: TextEdit::new(if initial.is_empty() {
                 &d.target
@@ -370,7 +412,7 @@ impl Case {
             omit_sections: if d.diagram_detail == "detailed" {
                 vec![]
             } else {
-                disclose::COMPLIANCE_OMISSIONS
+                ["flow_levels", "graph_nodes"]
                     .iter()
                     .map(|s| (*s).to_owned())
                     .collect()
@@ -379,7 +421,6 @@ impl Case {
             recipient: d.selected_recipient.clone(),
             search: TextEdit::new(""),
             filters: Filters::default(),
-            show_filters: false,
             show_advanced: false,
             show_coverage: false,
             open: HashSet::new(),
@@ -387,6 +428,8 @@ impl Case {
             inspected: None,
             link: LinkEdit::default(),
             source: SourceForm::default(),
+            manual_source: None,
+            origin_drafts: HashMap::new(),
             manual: ManualForm::default(),
             assembled: None,
             reviewed_fingerprint: None,
@@ -397,16 +440,18 @@ impl Case {
             pages: vec![],
             next_cursor: None,
             pages_key: String::new(),
+            pages_receipts: false,
             pages_error: false,
             pages_loading: false,
             last_target: String::new(),
+            path_load: PathLoad::CheckJournals,
             bank: bank::Panel::default(),
             questions: questions::Panel::default(),
             statement: statement::Panel::default(),
         }
     }
 
-    pub fn draft(&self) -> Draft {
+    fn draft(&self, view: Stage) -> Draft {
         Draft {
             target: self.target.text.to_owned(),
             target_amount: self.amount.text.to_owned(),
@@ -415,7 +460,7 @@ impl Case {
             planned_note: self.planned_note.text.to_owned(),
             diagram_detail: self.diagram_detail.clone(),
             selected_recipient: self.recipient.clone(),
-            current_step: self.stage.id().to_owned(),
+            current_step: view.id().to_owned(),
         }
     }
 
@@ -431,11 +476,41 @@ impl Case {
         self.path_amounts = false;
         self.reviewed_fingerprint = None;
         self.open.remove("path-options");
+        self.open.remove("advanced-pdf");
         self.statement.clear_releases();
     }
 
     pub fn selected_target(&self) -> String {
         self.target.text.trim().to_owned()
+    }
+
+    fn edit_origin(&mut self, finding: &Value) {
+        let id = model::s(finding, "ref");
+        if self.manual_source.is_some() {
+            return;
+        }
+        let mut form = self.origin_drafts.remove(id).unwrap_or_else(|| SourceForm {
+            source_type: String::new(),
+            to_transaction: id.to_owned(),
+            ..SourceForm::default()
+        });
+        form.amount = TextEdit::new(model::amount_input(&finding["amount_msat"]));
+        form.asset = TextEdit::new(model::s(finding, "asset"));
+        self.manual_source = Some(std::mem::replace(&mut self.source, form));
+    }
+
+    fn close_origin(&mut self, keep: bool) {
+        if let Some(editor) = self.manual_source.take() {
+            let form = std::mem::replace(&mut self.source, editor);
+            if keep {
+                self.origin_drafts.insert(form.to_transaction.clone(), form);
+            }
+        }
+    }
+
+    fn open_editor(&mut self) {
+        self.open.insert("trace-tools".into());
+        self.show_advanced = true;
     }
 
     pub fn is_open(&self, k: &str) -> bool {
@@ -479,6 +554,8 @@ pub struct Sof {
     /// For each source being created, in send order, the link it gets once created: the form
     /// as it was submitted, not as it reads when the source comes back.
     pub source_links: std::collections::VecDeque<Value>,
+    /// A delayed reply must not clear the editor for a different payment.
+    submitted_source: Option<(String, bool)>,
     /// For each link review in flight, in send order: the link, the evidence to attach once
     /// accepted, and its type (for the toast), as submitted. The page may be gone or showing
     /// another link when the answer comes.
@@ -537,9 +614,18 @@ fn draft_key(app: &App) -> Option<String> {
     }
 }
 
+/// Fragments name a view of the same case. They carry neither a transaction
+/// identifier nor a disclosure choice and never change the request scope.
+fn case_route(app: &App) -> &str {
+    app.route.0.split('#').next().unwrap_or_default()
+}
+
 /// `?tx=` / `?transaction=` on the route.
 pub fn initial_target(app: &App) -> String {
-    let q = app.route.0.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let q = case_route(app)
+        .split_once('?')
+        .map(|(_, q)| q)
+        .unwrap_or("");
     let mut tx = None;
     let mut transaction = None;
     for pair in q.split('&') {
@@ -580,7 +666,10 @@ pub fn preview_args(c: &Case) -> Value {
     a.insert("max_depth".into(), json!(32));
     a.insert("target_transaction".into(), json!(c.selected_target()));
     if !c.amount.text.is_empty() {
-        a.insert("target_amount".into(), json!(c.amount.text));
+        a.insert(
+            "target_amount".into(),
+            json!(c.amount.text.trim().replace(',', ".")),
+        );
     }
     a.insert("report_purpose".into(), json!(c.purpose));
     if c.purpose == "planned_exchange_sale" {
@@ -741,9 +830,13 @@ pub fn current(app: &App) -> bool {
             .iter()
             .any(|v| v == "intermediate_details");
         sof.case.as_ref().is_some_and(|c| {
-            c.edition.compact() == limited && (c.edition == Edition::PaymentPath) == path
+            let args_key = preview_args(c).to_string();
+            sof.preview.current == args_key
+                && c.edition.compact() == limited
+                && (c.edition == Edition::PaymentPath) == path
         })
-    }) && !mutating(app)
+    }) && !app.journals_updating()
+        && !mutating(app)
         && !sof.preview.stale.contains(&sof.preview.current)
         && !sof.preview.fetching()
         && !sof.preview.error()
@@ -760,7 +853,10 @@ pub fn preview_ready(app: &App) -> bool {
     model::can_approve(
         current(app),
         exportable(app),
-        d.fetching() || d.data().is_none(),
+        d.fetching()
+            || d.data().is_none()
+            || d.current != app.provenance.sof.preview.current
+            || d.stale.contains(&d.current),
         d.error(),
         fingerprint(app).as_deref(),
     )
@@ -790,7 +886,13 @@ pub fn stage(app: &App) -> Stage {
     if c.selected_target().is_empty() {
         return Stage::Target;
     }
-    if c.stage == Stage::Export {
+    let requested = app
+        .route
+        .0
+        .split_once('#')
+        .map(|(_, view)| Stage::parse(view))
+        .unwrap_or(c.entry);
+    if requested == Stage::Export {
         let still = model::is_reviewed(
             !sof.preview.error() && !sof.resolved.error() && !scope_truncated(app),
             exportable(app),
@@ -801,7 +903,7 @@ pub fn stage(app: &App) -> Stage {
             return Stage::Disclose;
         }
     }
-    c.stage
+    requested
 }
 
 /// The recipe a completed export or a failure is bound to.
@@ -829,7 +931,10 @@ pub fn sources(app: &App) -> Vec<Value> {
 
 pub fn evidence(app: &App) -> Vec<Value> {
     let sof = &app.provenance.sof;
-    let adv = sof.case.as_ref().is_some_and(|c| c.show_advanced);
+    let adv = sof
+        .case
+        .as_ref()
+        .is_some_and(|c| c.show_advanced || c.manual_source.is_some());
     if adv && let Some(d) = sof.evidence.data() {
         return model::arr(d, "attachments").to_vec();
     }
@@ -905,7 +1010,10 @@ pub fn source_name(app: &App, id: &str) -> String {
 // ---- Mount, poll and replies ------------------------------------------------------------------
 
 fn direct_trace(app: &App) -> bool {
-    app.route.0.split(['?', '&']).any(|p| p == "stage=trace") && !initial_target(app).is_empty()
+    case_route(app)
+        .split(['?', '&'])
+        .any(|p| p == "stage=trace")
+        && !initial_target(app).is_empty()
 }
 
 fn mount(app: &mut App) {
@@ -913,7 +1021,7 @@ fn mount(app: &mut App) {
     let initial = initial_target(app);
     let case = if direct_trace(app) {
         let mut case = Case::new(&Draft::default(), &initial);
-        case.stage = Stage::Trace;
+        case.entry = Stage::Trace;
         case
     } else {
         let d = app
@@ -959,7 +1067,7 @@ fn sync(app: &mut App) -> bool {
     let Some(Ok(_)) = &app.provenance.sof.scope else {
         return changed;
     };
-    let mount_key = format!("{}|{}", draft_key(app).unwrap_or_default(), app.route.0);
+    let mount_key = format!("{}|{}", draft_key(app).unwrap_or_default(), case_route(app));
     if app.provenance.sof.mounted.as_deref() != Some(mount_key.as_str()) {
         app.provenance.sof.mounted = Some(mount_key);
         mount(app);
@@ -979,18 +1087,17 @@ fn step(app: &mut App) -> bool {
         return false;
     };
     let before = app.pending.len();
+    let stage_now = stage(app);
     // A transaction shortcut must not overwrite the book's planned-sale draft.
     if !direct_trace(app)
         && let Some(k) = draft_key(app)
     {
-        let d = c.draft();
-        app.provenance.sof.drafts.insert(k, d);
+        app.provenance.sof.drafts.insert(k, c.draft(stage_now));
     }
     let c = app.provenance.sof.case.as_ref().expect("case");
     let selected = c.selected_target();
-    let show_adv = c.show_advanced;
+    let show_adv = c.show_advanced || c.manual_source.is_some();
     let show_cov = c.show_coverage;
-    let stage_now = stage(app);
     let disclosure = matches!(stage_now, Stage::Disclose | Stage::Export);
     // Target switch: forms follow it; the assembled summary belongs to one target.
     if app
@@ -1011,24 +1118,70 @@ fn step(app: &mut App) -> bool {
             c.mask_recipient = true;
             c.reviewed_fingerprint = None;
         }
+        c.close_origin(false);
+        c.origin_drafts.clear();
+        c.graph.clear();
+        c.open.remove("trace-all");
         c.last_target = selected.clone();
+        c.path_load = PathLoad::CheckJournals;
         c.questions = questions::Panel::default();
         c.statement = statement::Panel::default();
         c.assembled = None;
         c.source.to_transaction = selected.clone();
         c.manual.to_transaction = selected.clone();
     }
+    // Check once per visit, including restored drafts and direct transaction shortcuts.
+    // Switching between the graph and the PDF never starts another check.
+    let c = app.provenance.sof.case.as_mut().expect("case");
+    if stage_now == Stage::Target {
+        c.path_load = PathLoad::CheckJournals;
+    } else if c.path_load == PathLoad::CheckJournals {
+        if app
+            .pending
+            .values()
+            .any(|(tag, _, _)| *tag == "app.profiles")
+        {
+            return false;
+        }
+        c.path_load = PathLoad::Reading;
+        app.provenance.sof.preview.invalidate();
+        app.provenance.sof.diagram.invalidate();
+        if scope_value(app).as_ref() == Some(&app.expected_scope()) {
+            app.check_report_journals();
+        }
+    }
+    if stage_now != Stage::Target && app.journals_updating() {
+        if app.automatic_journals() {
+            // Don't flash pre-rebuild findings or re-use their approval while
+            // the new packet and disclosure-filtered diagram are loading.
+            let sof = &mut app.provenance.sof;
+            sof.preview.cache.clear();
+            sof.diagram.cache.clear();
+            if let Some(c) = &mut sof.case {
+                c.path_load = PathLoad::Reading;
+                c.reviewed_fingerprint = None;
+            }
+        }
+        return app.pending.len() != before;
+    }
     // Transaction pages: a new filter key restarts from the first page.
     let c = app.provenance.sof.case.as_ref().expect("case");
     let args = preview_args(c);
     let mut fl = c.filters.clone();
+    // The local link editor also needs payments sent from these wallets.
+    if stage_now == Stage::Trace && show_adv && fl.flow == "receipts" {
+        fl.flow = "all".into();
+    }
     fl.query = c.search.text.to_owned();
     let now_ms = (crate::format::now_secs() * 1000.0) as i64;
     let targs = model::target_query_args(&fl, now_ms, local_offset(now_ms / 1000));
-    let tkey = targs.to_string();
+    // The picker also supplies the report heading. Rebuilt journals can
+    // turn an incoming row into a transfer without changing its ID or filters.
+    let tkey = format!("{}:{targs}", app.book_generation);
     if c.pages_key != tkey && !c.pages_loading {
         let c = app.provenance.sof.case.as_mut().expect("case");
         c.pages_key = tkey;
+        c.pages_receipts = fl.flow == "receipts";
         c.pages.clear();
         c.next_cursor = None;
         c.pages_error = false;
@@ -1122,13 +1275,33 @@ fn step(app: &mut App) -> bool {
         .sof
         .case
         .as_ref()
-        .is_some_and(|c| c.bank.open);
+        .is_some_and(|c| c.is_open("trace-tools") && c.bank.open);
     bank::want_reads(app, bank_open && stage_now == Stage::Trace);
-    if stage_now == Stage::Trace {
+    if stage_now == Stage::Trace
+        && app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.is_open("trace-tools"))
+    {
         questions::load(app);
     }
     reconcile_link(app);
-    auto_assemble(app);
+    if stage_now != Stage::Target && !app.journals_updating() {
+        auto_assemble(app);
+        // Keep one progress line through the first review and transaction
+        // lookup. Later edits refresh in place so text fields keep focus.
+        let sof = &mut app.provenance.sof;
+        if !sof.preview.loading()
+            && !sof.preview.fetching()
+            && !sof.resolved.loading()
+            && !sof.busy.contains("assemble")
+            && let Some(c) = &mut sof.case
+        {
+            c.path_load = PathLoad::Ready;
+        }
+    }
     app.pending.len() != before
 }
 
@@ -1341,6 +1514,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "create_source" => on_source_created(app, r),
         "source_link" => {
             sof.busy.remove("create_link");
+            let submitted = sof.submitted_source.take();
             invalidate(app);
             let mine = from_this_case(app, "source_link");
             // The source was created either way (a failed link leaves it standing).
@@ -1353,17 +1527,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     Some("sof"),
                 ),
                 None => {
-                    let gap = app
-                        .provenance
-                        .sof
-                        .case
-                        .as_ref()
-                        .is_some_and(|c| c.source.source_type == "missing_history");
-                    if mine && let Some(c) = app.provenance.sof.case.as_mut() {
+                    let gap = submitted.as_ref().is_some_and(|(_, gap)| *gap);
+                    if mine
+                        && let Some(c) = app.provenance.sof.case.as_mut()
+                        && submitted.is_some_and(|(tx, _)| tx == c.source.to_transaction)
+                    {
                         c.source.label = TextEdit::new("");
                         c.source.amount = TextEdit::new("");
                         c.source.description = TextEdit::new("");
                         c.source.attachment_id = NO_ATTACHMENT.into();
+                        c.close_origin(false);
                     }
                     app.toast(
                         ToastTone::Success,
@@ -1483,7 +1656,7 @@ fn on_assembled(app: &mut App, r: &Reply, notify: bool) {
         }
         return;
     }
-    if notify || reviewed > 0 {
+    if notify {
         let title = t(if reviewed > 0 {
             "sourceFunds:case.historyAssembled"
         } else {
@@ -1663,9 +1836,19 @@ pub fn create_source_link(app: &mut App) {
         return;
     };
     let s = &c.source;
+    if mutating(app)
+        || (c.manual_source.is_some()
+            && (stage(app) != Stage::Trace
+                || !current(app)
+                || report(app).and_then(|r| s.matching_gap(r)).is_none()
+                || !model::source_types(true).any(|ty| ty == s.source_type)))
+    {
+        return;
+    }
+    let submitted = (s.to_transaction.clone(), s.source_type == "missing_history");
     let mut a = json!({
         "source_type": s.source_type,
-        "label": s.label.text,
+        "label": s.label_for_book(c.manual_source.is_some()),
         "asset": s.asset.text,
         "amount": s.amount.text,
         "description": s.description.text,
@@ -1680,7 +1863,9 @@ pub fn create_source_link(app: &mut App) {
         "allocation_policy": "explicit",
         "explanation": s.description.text,
     });
-    if s.attachment_id != NO_ATTACHMENT {
+    if s.attachment_id != NO_ATTACHMENT
+        && !(c.manual_source.is_some() && s.source_type == "missing_history")
+    {
         a["attachment_id"] = json!(s.attachment_id);
         link["attachment_id"] = json!(s.attachment_id);
     }
@@ -1691,6 +1876,7 @@ pub fn create_source_link(app: &mut App) {
         "provenance.sof.create_source",
     ) {
         app.provenance.sof.source_links.push_back(link);
+        app.provenance.sof.submitted_source = Some(submitted);
         app.provenance.sof.busy.insert("create_source");
         sent_from(app, "create_source");
     }
@@ -1819,10 +2005,22 @@ pub fn gap_action(app: &mut App, action: &str, finding: &Value) {
     let reff = model::s(finding, "ref").to_owned();
     let set_adv = |a: &mut App| {
         if let Some(c) = a.provenance.sof.case.as_mut() {
-            c.show_advanced = true;
+            c.open_editor();
         }
     };
     match action {
+        "open_source_creator" | "document_gap" if model::origin_gap(finding) => {
+            if let Some(c) = app.provenance.sof.case.as_mut()
+                && c.manual_source.is_none()
+            {
+                c.edit_origin(finding);
+                if action == "document_gap" {
+                    c.source.select_type("missing_history");
+                } else if c.source.source_type == "missing_history" {
+                    c.source.select_type("");
+                }
+            }
+        }
         "open_source_creator" => {
             prefill_origin(app, Some(finding));
             set_adv(app);
@@ -1856,19 +2054,123 @@ pub fn open_tx(app: &mut App, id: &str) {
     }
 }
 
-/// `goToStage`.
+/// Use the shell's history for the report, graph and export. The case stays
+/// mounted, including local edits. Returning via history still runs `stage`.
 pub fn go_stage(app: &mut App, s: Stage) {
-    if let Some(c) = app.provenance.sof.case.as_mut() {
-        c.stage = s;
-    }
     app.provenance.sof.popup = None;
+    if app.route.path() != ROUTE || app.provenance.sof.case.is_none() {
+        return;
+    }
+    let base = case_route(app);
+    let next = if s == Stage::Target && !initial_target(app).is_empty() {
+        format!("{ROUTE}#target")
+    } else {
+        format!("{base}#{}", s.id())
+    };
+    let from = stage(app);
+    if app.route.0 == next || from == s {
+        return;
+    }
+    // A bare route can reopen on a different draft step after remount.
+    // Record the actual view before putting it on the history stack.
+    if !app.route.0.contains('#') {
+        app.route.0 = format!("{base}#{}", from.id());
+    }
+    // Changing the transaction from its graph also leaves the report behind.
+    // The next row selection will clear these forward entries.
+    if s == Stage::Target
+        && initial_target(app).is_empty()
+        && let Some(distance) = app
+            .back
+            .iter()
+            .rev()
+            .take_while(|r| r.0.split_once('#').is_some_and(|(route, _)| route == ROUTE))
+            .position(|r| r.0 == next)
+    {
+        for _ in 0..=distance {
+            app.go_back();
+        }
+    } else if from != Stage::Target
+        && s != Stage::Export
+        && app.back.last().is_some_and(|r| r.0 == next)
+    {
+        app.go_back();
+    } else {
+        app.navigate(&next);
+    }
 }
 
-/// The footer's primary action (`forward`).
+/// Opening a report is independent of approval. A new row starts at its full amount.
+pub(super) fn select_row(app: &mut App, id: &str) {
+    if let Some(c) = app.provenance.sof.case.as_mut() {
+        if c.selected_target() != id {
+            c.target = TextEdit::new(id);
+            c.amount = TextEdit::new("");
+            c.open.remove("amount");
+            c.reviewed_fingerprint = None;
+        }
+        go_stage(app, Stage::Disclose);
+    }
+}
+
+/// Only an unmodified overview with no statement or references has a single
+/// possible file. All other recipes keep the separate handover review.
+fn simple_pdf(c: &Case, preview: &Value) -> bool {
+    c.edition == Edition::Overview
+        && c.purpose == "existing_transaction"
+        && !c.summary_target_id
+        && c.statement.recipe.is_null()
+        && preview.is_object()
+        && model::arr(preview, "txids").is_empty()
+        && model::arr(preview, "attachments").is_empty()
+        && statement::released_details(preview, true).is_empty()
+}
+
+pub(crate) fn selected_originals(app: &App) -> bool {
+    app.provenance
+        .sof
+        .case
+        .as_ref()
+        .is_some_and(|c| c.statement.originals())
+}
+
+pub(crate) fn inline_pdf(app: &App) -> bool {
+    app.provenance
+        .sof
+        .case
+        .as_ref()
+        .zip(report(app))
+        .is_some_and(|(c, report)| simple_pdf(c, &report["disclosure_preview"]))
+}
+
+/// Bind the press to the exact preview the user saw, even if a refresh landed
+/// between rendering the button and dispatching its event.
+pub(crate) fn confirm_pdf(app: &mut App, shown: &str) {
+    if stage(app) != Stage::Disclose
+        || app
+            .provenance
+            .sof
+            .case
+            .as_ref()
+            .is_some_and(|c| c.exporting.is_some())
+        || !inline_pdf(app)
+        || !preview_ready(app)
+        || recipe_key(app) != shown
+    {
+        return;
+    }
+    let fp = fingerprint(app);
+    if let Some(c) = app.provenance.sof.case.as_mut() {
+        c.reviewed_fingerprint = fp;
+    }
+    export(app, false);
+}
+
+/// Open the report or explicitly confirm its current preview.
 pub fn forward(app: &mut App) {
     match stage(app) {
-        Stage::Target if !selected_tx_id(app).is_empty() => go_stage(app, Stage::Trace),
-        Stage::Trace if current(app) => go_stage(app, Stage::Disclose),
+        Stage::Target if !selected_tx_id(app).is_empty() => go_stage(app, Stage::Disclose),
+        Stage::Trace => go_stage(app, Stage::Disclose),
         Stage::Disclose if preview_ready(app) => {
             // The explicit confirmation: bound to the fingerprint of the preview on screen.
             let fp = fingerprint(app);
@@ -1878,13 +2180,6 @@ pub fn forward(app: &mut App) {
             go_stage(app, Stage::Export);
         }
         _ => {}
-    }
-}
-
-pub fn back(app: &mut App) {
-    let i = stage(app).index();
-    if i > 0 {
-        go_stage(app, Stage::ALL[i - 1]);
     }
 }
 
@@ -1990,6 +2285,7 @@ pub fn export(app: &mut App, bundle: bool) {
     args["expected_review_fingerprint"] = json!(fingerprint(app));
     if let Some(c) = app.provenance.sof.case.as_mut() {
         c.export_failure = None;
+        c.completed = None;
         c.exporting = Some((bundle, recipe.clone(), None));
     }
     if send(
@@ -2098,28 +2394,43 @@ fn on_exported(app: &mut App, r: &Reply) {
     if !still_current(app, &recipe) {
         return;
     }
+    if mounted && !bundle {
+        crate::reports::report::print::exported(app, "provenance.sof.export", r);
+    }
     let filename = r.data["filename"].as_str().unwrap_or("").to_owned();
     let path = r.data["file"].as_str().unwrap_or("").to_owned();
+    let actions = if crate::reports::report::managed(app, Path::new(&path)).is_ok() {
+        crate::toastopen::for_path(&path, true)
+    } else {
+        Vec::new()
+    };
+    let pdf = if !bundle {
+        crate::reports::report::print::Receipt::funds(app, &path)
+    } else {
+        None
+    };
     if let Some(c) = app.provenance.sof.case.as_mut() {
-        let mut done = Completed {
-            recipe: recipe.clone(),
+        c.completed = Some(Completed {
+            pdf,
+            path: path.clone(),
+            recipe,
             case,
-            pdf: None,
-            bundle: None,
-        };
-        if bundle {
-            done.bundle = Some(filename.clone());
-        } else {
-            done.pdf = Some(filename.clone());
-        }
-        c.completed = Some(done);
+            filename: filename.clone(),
+            bundle,
+            actions,
+        });
     }
     if !path.is_empty() {
-        app.provenance.sof.pending_save = Some(Written {
+        let w = Written {
             bundle,
             path,
             filename,
-        });
+        };
+        if !bundle {
+            finish(app, &w, Ok(None));
+        } else {
+            app.provenance.sof.pending_save = Some(w);
+        }
     }
 }
 
@@ -2153,7 +2464,7 @@ fn ask_save(w: Written, tx: &mut Tx) {
         .unwrap_or("")
         .to_owned();
     let options = FileDialogOptions {
-        title: t("sourceFunds:header.title"),
+        title: t("reports:files.saveDialogTitle"),
         file_name: Some(name),
         ..Default::default()
     };
@@ -2186,7 +2497,11 @@ pub fn finish(app: &mut App, w: &Written, answer: Result<Option<String>, String>
                 .as_deref()
                 .map(basename)
                 .unwrap_or_else(|| w.filename.clone());
-            let title = t("chrome:notifications.result.reportExported.title");
+            let title = t(if saved.is_some() {
+                "chrome:notifications.result.fileSaved.title"
+            } else {
+                "sourceFunds:case.savedInBook"
+            });
             let at = app.clock;
             app.shell
                 .note(&title, Some(file.clone()), ToastTone::Info, at);
@@ -2195,6 +2510,9 @@ pub fn finish(app: &mut App, w: &Written, answer: Result<Option<String>, String>
                 Some(dest) => (dest.as_str(), false),
                 None => (w.path.as_str(), true),
             };
+            if managed && !w.bundle && completed(app).is_some_and(|c| c.path == path) {
+                return;
+            }
             crate::toastopen::saved_toast(
                 app,
                 ToastTone::Success,
@@ -2286,10 +2604,11 @@ pub fn prime(app: &mut App) {
     loop {
         let _ = sync(app);
         app.pump();
-        let busy = app
-            .pending
-            .values()
-            .any(|(tag, _, _)| tag.starts_with("provenance.sof."));
+        let busy = app.journals_updating()
+            || app
+                .pending
+                .values()
+                .any(|(tag, _, _)| tag.starts_with("provenance.sof."));
         quiet = if busy { 0 } else { quiet + 1 };
         if quiet > 3 || std::time::Instant::now() >= deadline {
             return;
@@ -2301,6 +2620,267 @@ pub fn prime(app: &mut App) {
 #[cfg(test)]
 mod source_link_tests {
     use super::*;
+
+    #[test]
+    fn book_refresh_reloads_the_rows_used_for_the_payment_heading() {
+        let mut app = crate::app::tests::quiet_app();
+        app.navigate(ROUTE);
+        mount(&mut app);
+        step(&mut app);
+        let c = app.provenance.sof.case.as_mut().unwrap();
+        c.pages_loading = false;
+        c.pages.push(json!({"id":"target","flow":"incoming"}));
+        c.next_cursor = Some("old".into());
+        app.sent.clear();
+        step(&mut app);
+        assert_eq!(app.provenance.sof.case.as_ref().unwrap().pages.len(), 1);
+        app.book_generation += 1;
+        step(&mut app);
+        step(&mut app);
+        let c = app.provenance.sof.case.as_ref().unwrap();
+        assert!(c.pages.is_empty() && c.next_cursor.is_none());
+        assert_eq!(
+            app.sent
+                .iter()
+                .filter(|(k, _)| k == "ui.transactions.list")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn opening_a_payment_checks_journals_before_assembly_or_export() {
+        use crate::app::tests::{answer, inject, quiet_app};
+        let mut app = quiet_app();
+        let kind = "ui.profiles.snapshot";
+        let id = inject(&mut app, kind, "app.profiles");
+        answer(
+            &mut app,
+            &id,
+            kind,
+            json!({"activeWorkspaceId":"w", "activeProfileId":"p"}),
+        );
+        app.pump();
+        app.onboarding.identity = Some(Default::default());
+        app.provenance.sof.scope = Some(Ok(("w".into(), "p".into())));
+        app.navigate(ROUTE);
+        mount(&mut app);
+        step(&mut app);
+        assert!(!app.journals_updating());
+        app.sent.clear();
+        select_row(&mut app, "target");
+        step(&mut app);
+        go_stage(&mut app, Stage::Trace);
+        step(&mut app);
+        assert!(app.journals_updating());
+        assert!(!preview_ready(&app) && !can_export(&app));
+        assert_eq!(app.sent, [("ui.workspace.health".into(), Value::Null)]);
+    }
+
+    #[test]
+    fn document_gap_only_opens_a_draft_and_never_submits_it() {
+        let mut app = crate::app::tests::quiet_app();
+        app.provenance.sof.case = Some(Case::new(&Draft::default(), "destination"));
+        let finding = json!({"code":"missing_history","ref":"incoming","asset":"BTC",
+            "amount_msat":"125000001","severity":"blocker",
+            "message":"The path stops at a transaction without a reviewed root source or missing-history attestation."});
+        let sent = app.sent.len();
+        gap_action(&mut app, "document_gap", &finding);
+        let c = app.provenance.sof.case.as_mut().unwrap();
+        assert_eq!(c.source.source_type, "missing_history");
+        assert_eq!(c.source.link_type, "missing_history");
+        assert_eq!(c.source.to_transaction, "incoming");
+        assert_eq!(c.source.amount.text, "0.00125000001");
+        c.close_origin(true);
+        gap_action(&mut app, "open_source_creator", &finding);
+        let c = app.provenance.sof.case.as_ref().unwrap();
+        assert!(c.source.source_type.is_empty());
+        assert_eq!(c.source.link_type, "manual_source");
+        assert_eq!(app.sent.len(), sent);
+    }
+
+    #[test]
+    fn guided_origin_offers_a_gap_without_an_uncategorized_root() {
+        assert!(model::source_types(false).any(|ty| ty == "unknown"));
+        assert!(!model::source_types(true).any(|ty| ty == "unknown"));
+        assert!(model::source_types(true).any(|ty| ty == "missing_history"));
+    }
+
+    #[test]
+    fn origin_drafts_follow_the_exact_gap_even_outside_the_picker_page() {
+        let mut c = Case::new(&Draft::default(), "destination");
+        c.source.label = TextEdit::new("other draft");
+        let mut finding = json!({"code":"missing_history","ref":"incoming","asset":"BTC",
+            "amount_msat":"125000001","severity":"blocker",
+            "message":"The path stops at a transaction without a reviewed root source or missing-history attestation."});
+        assert!(model::origin_gap(&finding));
+        c.edit_origin(&finding);
+        assert_eq!(c.source.to_transaction, "incoming");
+        assert!(c.source.source_type.is_empty());
+        assert_eq!(c.source.amount.text, "0.00125000001");
+        c.source.label = TextEdit::new("draft");
+        let mut r = json!({"explain_gates":{"blockers":[finding]}});
+        assert!(c.source.matching_gap(&r).is_some());
+        r["explain_gates"]["blockers"][0]["amount_msat"] = json!("125000000");
+        assert!(c.source.matching_gap(&r).is_none());
+        r["explain_gates"]["blockers"][0]["code"] = json!("missing_pricing");
+        assert!(!model::only_history_gaps(&r));
+        c.close_origin(true);
+        assert_eq!(c.source.label.text, "other draft");
+        finding["ref"] = json!("next");
+        c.edit_origin(&finding);
+        assert!(c.source.label.text.is_empty());
+        c.close_origin(true);
+        finding["ref"] = json!("incoming");
+        c.edit_origin(&finding);
+        assert_eq!(c.source.label.text, "draft");
+        c.source.source_type = "missing_history".into();
+        assert_ne!(c.source.label_for_book(true), "draft");
+    }
+
+    #[test]
+    fn opening_a_finding_reveals_its_editor_without_granting_disclosure() {
+        let mut app = crate::app::tests::quiet_app();
+        app.provenance.sof.case = Some(Case::new(&Draft::default(), "target"));
+        let before = recipe_key(&app);
+        gap_action(&mut app, "open_link_review", &json!({}));
+        let case = app.provenance.sof.case.as_ref().unwrap();
+        assert!(case.is_open("trace-tools") && case.show_advanced);
+        assert!(case.reviewed_fingerprint.is_none());
+        assert_eq!(before, recipe_key(&app));
+    }
+
+    #[test]
+    fn history_preserves_the_case_without_granting_export() {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.navigate(ROUTE);
+        mount(&mut app);
+        select_row(&mut app, "first");
+        let c = app.provenance.sof.case.as_mut().unwrap();
+        c.amount = TextEdit::new("0,25");
+        c.summary_target_id = true;
+        go_stage(&mut app, Stage::Trace);
+        assert_eq!(stage(&app), Stage::Trace);
+        app.go_back();
+        assert_eq!(stage(&app), Stage::Disclose);
+        app.go_back();
+        assert_eq!(stage(&app), Stage::Target);
+        app.go_forward();
+        assert_eq!(stage(&app), Stage::Disclose);
+        app.go_forward();
+        assert_eq!(stage(&app), Stage::Trace);
+        let c = app.provenance.sof.case.as_ref().unwrap();
+        assert!(c.summary_target_id);
+        assert_eq!(c.amount.text, "0,25");
+        app.navigate(&format!("{ROUTE}#export"));
+        assert_eq!(stage(&app), Stage::Disclose);
+        assert!(!can_export(&app));
+        app.go_back();
+        go_stage(&mut app, Stage::Target);
+        assert_eq!(stage(&app), Stage::Target);
+        select_row(&mut app, "second");
+        assert!(app.forward.is_empty());
+        app.go_back();
+        assert_eq!(stage(&app), Stage::Target);
+        assert!(app.back.last().is_none_or(|r| r.path() != ROUTE));
+    }
+
+    #[test]
+    fn shortcut_keeps_its_target_across_views_and_returns_to_a_clean_picker() {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        trace_target(&mut app, "one#two");
+        mount(&mut app);
+        assert_eq!(stage(&app), Stage::Trace);
+        go_stage(&mut app, Stage::Disclose);
+        assert_eq!(initial_target(&app), "one#two");
+        assert!(direct_trace(&app));
+        assert_eq!(stage(&app), Stage::Disclose);
+        app.go_back();
+        assert_eq!(stage(&app), Stage::Trace);
+        go_stage(&mut app, Stage::Target);
+        mount(&mut app);
+        assert!(initial_target(&app).is_empty());
+        assert!(!direct_trace(&app));
+        assert_eq!(stage(&app), Stage::Target);
+    }
+
+    #[test]
+    fn choosing_a_row_opens_the_report_without_approving_another_target() {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.navigate(ROUTE);
+        let mut c = Case::new(&Draft::default(), "old");
+        c.amount = TextEdit::new("0,25");
+        c.reviewed_fingerprint = Some("old-review".into());
+        app.provenance.sof.case = Some(c);
+        select_row(&mut app, "old");
+        assert_eq!(stage(&app), Stage::Disclose);
+        assert_eq!(
+            preview_args(app.provenance.sof.case.as_ref().unwrap())["target_amount"],
+            "0.25"
+        );
+        select_row(&mut app, "new");
+        let c = app.provenance.sof.case.as_ref().unwrap();
+        assert_eq!(c.selected_target(), "new");
+        assert!(c.amount.text.is_empty());
+        assert!(c.reviewed_fingerprint.is_none());
+        assert!(!can_export(&app));
+    }
+
+    #[test]
+    fn a_single_press_only_confirms_the_unmodified_overview_on_screen() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut c = Case::new(&Draft::default(), "target");
+        c.entry = Stage::Disclose;
+        assert!(!simple_pdf(&c, &Value::Null));
+        assert!(!simple_pdf(&c, &json!({"txids":["id"]})));
+        assert!(!simple_pdf(&c, &json!({"attachments":[{}]})));
+        assert!(!simple_pdf(
+            &c,
+            &json!({"statement":{"sale":{"eur":"1000"}}})
+        ));
+        c.summary_target_id = true;
+        assert!(!simple_pdf(&c, &json!({})));
+        c.change_edition(Edition::PaymentPath);
+        assert!(!simple_pdf(&c, &json!({})));
+        c.change_edition(Edition::Overview);
+        let key = preview_args(&c).to_string();
+        let sof = &mut app.provenance.sof;
+        sof.case = Some(c);
+        sof.preview.current = key.clone();
+        sof.preview.cache.insert(key.clone(), json!({
+            "review_fingerprint":"fresh",
+            "report":{"report_options":{"omit_sections":["identifying_details"]},
+                "explain_gates":{"exportable":true}, "disclosure_preview":{"txids":[],"attachments":[]}}
+        }));
+        sof.diagram.current = key.clone();
+        sof.diagram.cache.insert(key.clone(), json!({}));
+        let shown = recipe_key(&app);
+        confirm_pdf(&mut app, "older preview");
+        assert!(!can_export(&app));
+        app.provenance.sof.diagram.stale.insert(key);
+        confirm_pdf(&mut app, &shown);
+        assert!(app.provenance.sof.saves.is_empty());
+        app.provenance.sof.diagram.stale.clear();
+        app.provenance.sof.case.as_mut().unwrap().completed = Some(Completed {
+            recipe: shown.clone(),
+            case: json!({}),
+            filename: "previous.pdf".into(),
+            pdf: None,
+            path: String::new(),
+            bundle: false,
+            actions: vec![],
+        });
+        assert!(completed(&app).is_some());
+        confirm_pdf(&mut app, &shown);
+        assert!(completed(&app).is_none());
+        assert!(can_export(&app));
+        assert_eq!(app.provenance.sof.saves.front(), Some(&(false, shown)));
+        app.provenance.sof.case.as_mut().unwrap().amount = TextEdit::new("0.1");
+        assert!(!can_export(&app));
+    }
 
     /// "Applies to" changed while the source is being created: its link still goes to the
     /// transaction that was submitted.

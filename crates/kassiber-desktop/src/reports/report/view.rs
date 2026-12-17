@@ -124,6 +124,11 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut page = lc::shell(tk)
         .key("rep-page")
         .child(header(app, cx, tk, layer, &report, year));
+    // Coverage and readiness can still change the height of the page.
+    // Keep the returned payment confirmation above those moving rows.
+    if let Some(pdf) = &ui.funds_pdf {
+        page = page.child(super::print::saved_card(app, tk, pdf, layer, "rep", &[]));
+    }
     page = page.child(metrics(
         app,
         cx,
