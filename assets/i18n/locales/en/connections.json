@@ -869,6 +869,11 @@
     "time": "Locktime · Unix time"
   },
   "inbox": {
+    "matchedWallet": "Matching wallet found in this book. Check the destination.",
+    "coveredTogether": "Covered by files {{indices}} together.",
+    "useTogether": "Use files {{indices}} together.",
+    "sourceConflict": "Different sources",
+    "referenceConflict": "Different transaction IDs",
     "confirmSource": "Check the destination before importing this file.",
     "createImport": "Create and import",
     "coverage_one": "{{dates}} UTC · {{count}} asset",

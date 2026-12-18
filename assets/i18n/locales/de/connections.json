@@ -869,6 +869,11 @@
     "time": "Locktime · Unix-Zeit"
   },
   "inbox": {
+    "matchedWallet": "Passende Wallet im Buch gefunden. Prüfe das Ziel.",
+    "coveredTogether": "Schon durch Dateien {{indices}} abgedeckt.",
+    "useTogether": "Gemeinsam verwenden · Dateien {{indices}}",
+    "sourceConflict": "Andere Quelle",
+    "referenceConflict": "Abweichende Transaktions-IDs",
     "confirmSource": "Prüfe das Ziel vor dem Import.",
     "createImport": "Erstellen und importieren",
     "coverage_one": "{{dates}} UTC · {{count}} Asset",

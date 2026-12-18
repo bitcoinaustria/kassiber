@@ -76,20 +76,18 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 
 ### Import and history
 
-- [ ] **A0–A2 and desktop** — Extend [Smart Import](docs/reference/smart-import.md)
-  past the three validated provider handoffs. Plain descriptors and verified
-  public policies from supported mixed JSON open watch-only review. Sparrow
-  database hints lead to public export setup. Copies are grouped separately.
-  Extend setup to other verified public formats and add paired files,
-  mapping, retention and date and asset coverage for more readers.
-  Check the book network before setup. Preserve refusal paths and privacy
-  modes. Keep file access local.
-- [ ] **A3–A4 + B2** — The inbox suggests a source for fully overlapping
-  exports and infers supported crypto scope for mixed histories.
-  Add explicit row-group decisions across sources, revision-bound apply,
-  combined receipts, resumable interruption and supported undo. Test all six
-  input orders, conflicting fees and amounts, and distinct ID-less repeats.
-  Preserve source references even when a confirmed observation overlaps.
+- [x] **A0–A2 and desktop** — Validate eight provider formats through
+  [Smart Import](docs/reference/smart-import.md), including five additional
+  CSV handoffs and single-sheet tax workbooks. Open watch-only review for
+  supported public policies and public export setup for Sparrow hints.
+- [ ] **A2 follow-up** — Extend setup to other verified public formats and
+  paired files. Preserve network checks, privacy modes and local file access.
+- [x] **A3–A4** — Suggest one covering export or complementary whole files,
+  infer mixed crypto scope and preselect an unambiguous returning wallet.
+  Exercise all six file orders, conflicting terms and repeated ID-less rows.
+- [ ] **A3–A4 + B2** — Add explicit row-group decisions across sources,
+  revision-bound apply, combined receipts, resumable interruption and
+  supported undo. Preserve source references across confirmed overlaps.
 - [ ] **B0–B1** — Verify the [tax export fee task](#rust-backend-r5-wallets-and-imports)
   per format. Extend [multi-asset comparison](docs/plan/26-tax-platform-migration.md)
   with account suggestions, time and tax-year differences, and references
@@ -112,6 +110,10 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
   selection across pages, a plan-only selector for AI and revalidation
   under the writer lock. Exercise 120 pairs on 240 synthetic observations.
 
+- [x] **D2** — Turn a current investigation group into a single exact
+  transfer or coarse-price review plan with named exceptions. Revalidate
+  the concrete selection at apply. Exercise 120 prices across CLI, AI and
+  daemon and reject stale findings.
 - [ ] **D0–D1** — Use the [offline benchmark](docs/reference/investigation-benchmark.md)
   for further query gaps. Run comparable model trials only with an explicitly
   selected provider and approval of the projected synthetic data.
@@ -134,7 +136,8 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
   navigation, rendering and memory. Extend loaded transaction pages with
   bounded whole-history summaries, inline answers for unknowns and undo.
-  The loaded-page board already links paired legs and steps through review.
+  The loaded-page board links paired legs, shows a period overview and
+  jumps to missing-history cases with import and connection actions.
   Test matching totals across zoom levels and privacy modes.
 
 ## Python removal

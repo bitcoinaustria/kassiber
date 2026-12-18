@@ -242,10 +242,7 @@ pub(super) fn handle(
         ));
     }
     let payload = match kind {
-        "ui.wallets.inbox_select" => {
-            let (_, profile) = daemon.book_mut()?.resolve_scope(None, None)?;
-            kassiber_wallets::smart_import::select(&profile, &object(args)?)?
-        }
+        "ui.wallets.inbox_select" => daemon.book_mut()?.desktop_inbox_select(&object(args)?)?,
         "ui.wallets.analyze_file" => analyze_file(daemon, &object(args)?)?,
         ONCHAIN_CANCEL => cancel_onchain(daemon, &object(args)?)?,
         // Python hands the raw args to the snapshot, which checks them itself.

@@ -17,6 +17,8 @@ mod reader;
 pub use reader::{serve_wallet_reader, WORKER_FLAG};
 #[path = "inbox/overlap.rs"]
 mod overlap;
+#[path = "inbox/target.rs"]
+mod target;
 #[cfg(test)]
 #[path = "inbox/tests.rs"]
 mod tests;
@@ -32,6 +34,7 @@ struct Candidate {
     status: &'static str,
     reason: &'static str,
     rows: Option<usize>,
+    tax_table: Option<Vec<Vec<String>>>,
     parsed: Vec<csv::Row>,
     public: Option<String>,
     table_hash: Option<[u8; 32]>,
@@ -43,6 +46,7 @@ impl Candidate {
             status,
             reason,
             rows: None,
+            tax_table: None,
             parsed: Vec::new(),
             public: None,
             table_hash: None,
@@ -65,7 +69,16 @@ impl Candidate {
 
 pub(crate) enum Selection {
     Public(String),
-    File(String, PathBuf, Vec<u8>),
+    File(SelectedFile),
+}
+
+pub(crate) struct SelectedFile {
+    pub format: String,
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+    tax_table: Option<Vec<Vec<String>>>,
+    parsed: Vec<csv::Row>,
+    crypto: bool,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -274,7 +287,9 @@ impl<'a> Scan<'a> {
             } else {
                 self.seen.insert(key, index);
                 if item.status == "ready" {
-                    let Some(coverage) = self.overlap.include(index, &item.parsed, self.deadline)
+                    let Some(coverage) =
+                        self.overlap
+                            .include(index, item.format, &item.parsed, self.deadline)
                     else {
                         row["status"] = json!("needs_input");
                         row["reason"] = json!("review_rows");
@@ -300,11 +315,14 @@ impl<'a> Scan<'a> {
                     row["digest"] = json!(hash);
                 } else if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
                     if self.review == Some((index, hash.as_str())) {
-                        self.selected = Some(Selection::File(
-                            item.format.to_string(),
-                            path.to_path_buf(),
-                            bytes.to_vec(),
-                        ));
+                        self.selected = Some(Selection::File(SelectedFile {
+                            format: item.format.to_string(),
+                            path: path.to_path_buf(),
+                            bytes: bytes.to_vec(),
+                            tax_table: item.tax_table,
+                            parsed: item.parsed,
+                            crypto: item.reason == "crypto_history",
+                        }));
                     }
                     row["digest"] = json!(hash);
                 }
@@ -331,7 +349,7 @@ pub fn reviewed_selection(
     digest: &str,
 ) -> Result<(String, PathBuf, Vec<u8>), AppError> {
     match selection(paths, index, digest)? {
-        Selection::File(name, path, bytes) => Ok((name, path, bytes)),
+        Selection::File(file) => Ok((file.format, file.path, file.bytes)),
         Selection::Public(_) => Err(super::preview_stale("selection")),
     }
 }
@@ -344,6 +362,49 @@ pub(crate) fn selection(
     Scan::run(paths, Some((index, digest)))
         .selected
         .ok_or_else(|| super::preview_stale("selection"))
+}
+
+/// Only explicitly reviewed CSV readers can supply a file to desktop setup.
+/// A new exchange registration alone cannot grant file handoff.
+pub(crate) fn supports_handoff(format: Format) -> bool {
+    matches!(
+        format,
+        Format::BinanceHistory
+            | Format::Bitcoinde
+            | Format::Bitfinex
+            | Format::Bitstamp
+            | Format::Bitvavo
+            | Format::LedgerLive
+            | Format::CoinTracking
+            | Format::Blockpit
+    )
+}
+
+/// Preview and apply share the exact same provider mapping. A sniffed
+/// table is only reusable by the two readers that use that dialect.
+fn screened_rows(
+    format: Format,
+    text: &str,
+    records: Option<&[Vec<String>]>,
+    target: tax_platform::Target<'_>,
+) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
+    if !supports_handoff(format) {
+        return Err(super::preview_stale("selection"));
+    }
+    match format {
+        Format::Blockpit | Format::CoinTracking => {
+            let rows = records
+                .ok_or_else(|| super::preview_stale("selection"))?
+                .to_vec();
+            tax_platform::parse_table(platform_csv::table(rows), format, Some(target))
+        }
+        Format::LedgerLive => {
+            let mut tally = assets::Tally::default();
+            let rows = super::ledgerlive::parse(csv::rows(text)?, Some(target.scope), &mut tally)?;
+            Ok((rows, tally))
+        }
+        _ => exchange_api::screened_csv(format, text, target),
+    }
 }
 
 /// Only the native file chooser passes this token. It selects the bounded
@@ -365,6 +426,8 @@ pub(crate) fn token(profile: &str, format: Format, bytes: &[u8]) -> String {
 /// In-memory only. The final parser consumes this buffer, never a second
 /// open of a path that could have been replaced after inspection.
 pub struct Reviewed {
+    tax_table: Option<Vec<Vec<String>>>,
+    crypto: bool,
     bytes: Vec<u8>,
     format: Format,
     profile: String,
@@ -390,16 +453,31 @@ impl Reviewed {
         {
             return Err(stale());
         }
-        let (name, selected, bytes) = reviewed_selection(std::slice::from_ref(&path), 1, digest)?;
-        if path != selected || name != format.name() || token(profile, format, &bytes) != expected {
+        let Selection::File(selected) = selection(std::slice::from_ref(&path), 1, digest)? else {
+            return Err(stale());
+        };
+        let bytes = selected.bytes;
+        if path != selected.path
+            || selected.format != format.name()
+            || token(profile, format, &bytes) != expected
+        {
             return Err(stale());
         }
         Ok(Self {
+            tax_table: selected.tax_table,
+            crypto: selected.crypto,
             bytes,
             format,
             profile: profile.to_owned(),
             file: file.to_owned(),
         })
+    }
+
+    pub(super) fn check_scope(&self, scope: assets::Scope) -> Result<(), AppError> {
+        if self.crypto && scope != assets::Scope::Crypto {
+            return Err(super::preview_stale("selection"));
+        }
+        Ok(())
     }
 
     pub(super) fn check(&self, request: &super::Request) -> Result<(), AppError> {
@@ -423,20 +501,14 @@ impl Reviewed {
         &self,
         target: tax_platform::Target<'_>,
     ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
-        let text =
-            std::str::from_utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let (rows, tally) = match self.format {
-            Format::Bitstamp => {
-                exchange_api::bitstamp::preview_rows(csv::rows(text)?, target.scope, target.wallet)?
-            }
-            Format::Blockpit | Format::CoinTracking => tax_platform::parse_table(
-                platform_csv::table(platform_csv::text_rows(text)?),
-                self.format,
-                Some(target),
-            )?,
-            _ => return Err(super::preview_stale("selection")),
+        let text = if self.tax_table.is_some() {
+            ""
+        } else {
+            let text =
+                std::str::from_utf8(&self.bytes).map_err(|_| super::preview_stale("selection"))?;
+            text.strip_prefix('\u{feff}').unwrap_or(text)
         };
+        let (rows, tally) = screened_rows(self.format, text, self.tax_table.as_deref(), target)?;
         Ok((rows, Some(tally)))
     }
 

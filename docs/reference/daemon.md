@@ -1654,7 +1654,9 @@ Pro operations follow.
 The [Smart Import inbox](smart-import.md) uses two local desktop reads.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected local files or
 folders, and returns numbered results. A `suggested_source` index identifies
-one export covering the other files in its group. A ready export with reason
+one export covering the other files in its group. Alternatively,
+`suggested_sources` lists the nonoverlapping whole files that together
+cover it. Neither grants authority to merge rows. A ready export with reason
 `crypto_history` uses all supported crypto in new wallet setup.
 `ui.wallets.inbox_select` accepts the same list, a one-based `index` and an
 eligible item's `digest`. For a validated descriptor export or a supported
@@ -1667,7 +1669,11 @@ There is no path or import token for this case. For a bank statement it returns 
 and up to 20 `payment_rows` with position, booking date, amount and currency
 only. A parse refusal sets `payment_rows` to null. For a ready export it
 returns a `source_file`, `source_format` and `preview_token` to the native form.
-Neither response belongs in the shared cache or the agent tool catalog.
+Only a unique compatible destination in the active profile adds a
+`suggested_wallet` ID with `match_reason` of `same_file` or `provider_id`.
+Treat this as a form default. Confirm the chosen wallet separately and
+retain the import token. Neither response belongs in the shared cache or
+the agent tool catalog.
 Keep that token through `ui.wallets.import_preview`, `ui.wallets.create` and
 `ui.wallets.import_file`. Each step rechecks the selection. A changed file
 requires another inspection. Creation and import remain separate operations.

@@ -3,9 +3,9 @@
 **Proposed delivery plan A.** Start here for plans 25–32. Use the
 [parallel backlog](../../TODO.md#smart-import-and-history) to pick up work.
 These plans describe intended behavior. The [Smart Import reference](../reference/smart-import.md)
-lists the supported routes. The inbox validates Bitstamp, CoinTracking and
-Blockpit exports, recommends a single source when it covers smaller exports
-and keeps mixed crypto history together. It hands one selected file to an
+lists the supported routes. Eight provider formats have direct handoffs.
+The inbox suggests whole files that cover alternatives, keeps mixed crypto
+history together and can preselect a returning account. Each file uses an
 existing workflow. Row-level combination and grouped recovery remain open.
 
 A new user should be able to drop a folder, recognize their accounts, answer

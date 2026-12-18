@@ -34,6 +34,108 @@ pub(super) fn public_export(text: &str) -> Option<String> {
     (check(&material).ok()? == check(&public).ok()?).then_some(public)
 }
 
+fn private_marker(text: &str) -> bool {
+    static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
+    PRIVATE
+        .get_or_init(|| {
+            regex::Regex::new(concat!(
+                r"(?i)(?:[xtyuzv]prv|\b(?:seed|mnemonic|passphrase|password|",
+                r"encrypted[_ -]?(?:secret|seed)|private[_ -]?key|api[_ -]?(?:key|secret))\b)"
+            ))
+            .unwrap()
+        })
+        .is_match(text)
+}
+
+/// Only a single, complete table can use the same tax reader as a delimited
+/// export. Keep the exact stored decimal text, never the displayed value.
+fn spreadsheet(book: workbook::Workbook) -> Candidate {
+    use workbook::{CellKind, SheetKind, SheetState};
+    let mapping = || Candidate::ask(Format::Ledger.name(), "map_columns");
+    if workbook::Artifacts::extract(&book).contains_wallet_material(&book)
+        || book.sheets.iter().any(|sheet| {
+            sheet
+                .rows
+                .values()
+                .flat_map(|r| r.values())
+                .any(|cell| private_marker(&cell.text))
+        })
+    {
+        return Candidate::blocked("private_material");
+    }
+    let [sheet] = book.sheets.as_slice() else {
+        return mapping();
+    };
+    if !sheet.plain_grid
+        || sheet.state != SheetState::Visible
+        || sheet.kind != SheetKind::Worksheet
+        || book.not_read.iter().any(|n| n.what != "formatting")
+        || !sheet.not_read.is_empty()
+        || sheet.hidden_rows != 0
+        || !sheet.merged.is_empty()
+        || !sheet.comments.is_empty()
+        || !sheet.hyperlinks.is_empty()
+    {
+        return mapping();
+    }
+    let Some(range) = sheet.used_range() else {
+        return mapping();
+    };
+    let width = range.last_column;
+    if range.first_row != 1
+        || range.first_column != 1
+        || range.last_row != sheet.rows.len()
+        || width > 128
+        || range.last_row > 20001
+        || width * range.last_row > 250000
+        || sheet.rows[&1].len() != width
+    {
+        return mapping();
+    }
+    let mut records = Vec::with_capacity(range.last_row);
+    let mut budget = MAX_FILE as usize;
+    for (&row, cells) in &sheet.rows {
+        let mut values = vec![String::new(); width];
+        for (&column, cell) in cells {
+            let value = match cell.kind {
+                CellKind::Text => &cell.text,
+                CellKind::Number if row > 1 => &cell.text,
+                CellKind::Date
+                    if row > 1
+                        && matches!(
+                            river::column(&sheet.rows[&1][&column].text).as_str(),
+                            "date" | "date (utc)"
+                        ) =>
+                {
+                    let Some(iso) = &cell.iso else {
+                        return mapping();
+                    };
+                    iso
+                }
+                _ => return mapping(),
+            };
+            if value.len() > budget
+                || value.len() > 65536
+                || value.contains('\0')
+                || cell.has_formula()
+            {
+                return mapping();
+            }
+            budget -= value.len();
+            values[column - 1] = value.clone();
+        }
+        records.push(values);
+    }
+    let candidate = table(None, records);
+    if matches!(candidate.format, "cointracking_csv" | "blockpit_csv")
+        || candidate.status == "blocked"
+    {
+        candidate
+    } else {
+        mapping()
+    }
+}
+
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
     // Header recognition is routing only. Sparrow hot keystores omit
     // the xpub, so the owner chooses the passphrase in Sparrow itself.
@@ -57,10 +159,7 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
         else {
             return Candidate::blocked("unsupported_archive");
         };
-        if workbook::Artifacts::extract(&book).contains_wallet_material(&book) {
-            return Candidate::blocked("private_material");
-        }
-        return Candidate::ask(Format::Ledger.name(), "map_columns");
+        return spreadsheet(book);
     }
     if bytes.starts_with(b"%PDF-")
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -109,15 +208,7 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
             };
         }
     }
-    static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
-    let private = PRIVATE.get_or_init(|| {
-        regex::Regex::new(concat!(
-            r"(?i)(?:[xtyuzv]prv|\b(?:seed|mnemonic|passphrase|password|",
-            r"encrypted[_ -]?(?:secret|seed)|private[_ -]?key|api[_ -]?(?:key|secret))\b)"
-        ))
-        .unwrap()
-    });
-    if private.is_match(text) {
+    if private_marker(text) {
         return Candidate::blocked("private_material");
     }
     let masked = workbook::keys::masked(text);
@@ -417,10 +508,43 @@ fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// Additional requirements for a direct, unambiguous handoff. These
+/// checks never replace the native provider's validation of every row.
+fn complete_export(format: Format, records: &[Vec<String>]) -> bool {
+    let header = &records[0];
+    let data = &records[1..];
+    let column = |key| header.iter().position(|name| river::column(name) == key);
+    match format {
+        Format::BinanceHistory => column("user_id").is_some_and(|id| {
+            let user = data[0][id].trim();
+            !user.is_empty() && data.iter().all(|row| row[id].trim() == user)
+        }),
+        Format::Bitstamp => {
+            column("account").is_some_and(|i| data.iter().all(|row| !row[i].trim().is_empty()))
+        }
+        Format::Bitcoinde => column("währung")
+            .or_else(|| column("currency"))
+            .is_some_and(|i| {
+                data.iter()
+                    .all(|row| row[i].trim().eq_ignore_ascii_case("btc"))
+            }),
+        Format::Bitvavo => column("status").is_some_and(|i| {
+            data.iter().all(|row| {
+                let status = row[i].trim();
+                status.eq_ignore_ascii_case("completed")
+                    || status.eq_ignore_ascii_case("distributed")
+            })
+        }),
+        Format::LedgerLive => column("operation date")
+            .is_some_and(|i| data.iter().all(|row| !row[i].trim().is_empty())),
+        _ => true,
+    }
+}
+
 fn delimited(text: &str) -> Candidate {
     let mut records = Vec::new();
     let mut cells = 0;
-    if let Err(error) = platform_csv::visit_inbox(text, 128, false, |row| {
+    if let Err(error) = platform_csv::visit_inbox(text, 128, None, |row| {
         cells += row.len();
         if records.len() >= 20001 || cells > 250000 {
             return Err(workbook::too_large());
@@ -435,6 +559,18 @@ fn delimited(text: &str) -> Candidate {
         }
         return Candidate::blocked("limit");
     }
+    table(Some(text), records)
+}
+
+fn table(text: Option<&str>, records: Vec<Vec<String>>) -> Candidate {
+    let mut item = validate_table(text, &records);
+    if item.status == "ready" && matches!(item.format, "cointracking_csv" | "blockpit_csv") {
+        item.tax_table = Some(records);
+    }
+    item
+}
+
+fn validate_table(text: Option<&str>, records: &[Vec<String>]) -> Candidate {
     let Some(header) = records.first() else {
         return unknown();
     };
@@ -491,27 +627,26 @@ fn delimited(text: &str) -> Candidate {
     if format == Format::Bisq {
         return Candidate::ask(format.name(), "choose_timezone").with_rows(count);
     }
-    if !matches!(
-        format,
-        Format::CoinTracking | Format::Blockpit | Format::Bitstamp
-    ) {
+    if !supports_handoff(format) {
         return review();
     }
-    if format == Format::Bitstamp {
-        let Some(account) = header
-            .iter()
-            .position(|key| river::column(key) == "account")
-        else {
-            return review();
-        };
-        if records[1..]
-            .iter()
-            .any(|row| row[account].trim().is_empty())
-        {
-            return review();
+    if format.migration() {
+        // Alternative spellings of a logical column must never silently
+        // take precedence over a competing fee, date or transaction ID.
+        if tax_platform::ambiguous_columns(format, &names) {
+            return Candidate::ask(format.name(), "ambiguous");
         }
+    } else {
+        let Some(text) = text else { return review() };
+        // Verify that the exact native CSV dialect and the bounded probe
+        // agree on every field before authorizing a second parser.
+        let delimiter = if format == Format::Bitcoinde {
+            ';'
+        } else {
+            ','
+        };
         let mut expected = records.iter();
-        if platform_csv::visit_inbox(text, 128, true, |row| {
+        if platform_csv::visit_inbox(text, 128, Some(delimiter), |row| {
             if !row.is_empty() && expected.next() != Some(&row) {
                 return Err(workbook::too_large());
             }
@@ -520,20 +655,18 @@ fn delimited(text: &str) -> Candidate {
         .is_err()
             || expected.next().is_some()
             || text.starts_with(['\r', '\n'])
+            || !complete_export(format, records)
         {
             return review();
         }
     }
     let parse = |scope| {
-        if format == Format::Bitstamp {
-            exchange_api::bitstamp::preview_rows(csv::rows(text)?, scope, "")
-        } else {
-            tax_platform::parse_table(
-                platform_csv::table(records.clone()),
-                format,
-                Some(tax_platform::Target { scope, wallet: "" }),
-            )
-        }
+        screened_rows(
+            format,
+            text.unwrap_or_default(),
+            Some(records),
+            tax_platform::Target { scope, wallet: "" },
+        )
     };
     let crypto = || {
         let Ok((rows, tally)) = parse(assets::Scope::Crypto) else {
@@ -541,6 +674,7 @@ fn delimited(text: &str) -> Candidate {
         };
         let scope = assets::Preview::from_tally(&tally);
         if rows.is_empty()
+            || (format == Format::LedgerLive && rows.len() != count)
             || !scope.unread.is_empty()
             || !scope.excluded.is_empty()
             || !scope.other.is_empty()
@@ -549,7 +683,7 @@ fn delimited(text: &str) -> Candidate {
         }
         Candidate {
             parsed: rows,
-            table_hash: Some(table_hash(&records)),
+            table_hash: Some(table_hash(records)),
             ..Candidate::new(format.name(), "ready", "crypto_history").with_rows(count)
         }
     };
@@ -560,12 +694,19 @@ fn delimited(text: &str) -> Candidate {
     if !scope.other.is_empty() {
         return crypto();
     }
-    if rows.len() != count || !scope.excluded.is_empty() || !scope.unread.is_empty() {
+    // Binance groups the sides of each spot trade and reconciles internal
+    // moves. Bitcoin.de combines withdrawal fees and omits registration.
+    let grouped = matches!(format, Format::BinanceHistory | Format::Bitcoinde);
+    if rows.is_empty()
+        || (!grouped && rows.len() != count)
+        || !scope.excluded.is_empty()
+        || !scope.unread.is_empty()
+    {
         return review();
     }
     Candidate {
         parsed: rows,
-        table_hash: Some(table_hash(&records)),
+        table_hash: Some(table_hash(records)),
         ..Candidate::new(format.name(), "ready", "recognized").with_rows(count)
     }
 }

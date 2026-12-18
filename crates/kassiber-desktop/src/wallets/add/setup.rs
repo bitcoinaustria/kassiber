@@ -2560,6 +2560,12 @@ fn file_wallet_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 /// (`review-history-target`).
 pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let name = t("assistant:evidence.importTarget");
+    let inbox = st(app).form.inbox_file.as_ref();
+    let matched = st(app)
+        .history
+        .as_ref()
+        .and_then(|h| h.initial.as_deref())
+        .filter(|id| !id.is_empty() && inbox.is_some());
     let mut opts = vec![(
         String::new(),
         t("connections:add.enrichment.errorChooseWallet"),
@@ -2572,6 +2578,11 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        // Only the rechecked mixed-history destination or a new wallet
+        // can take every asset. The core checks scope again on import.
+        if inbox.is_some_and(|f| f.crypto_history) && Some(id.as_str()) != matched {
+            continue;
+        }
         opts.push((id, label, true));
     }
     opts.push((
@@ -2612,10 +2623,16 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(text(name).font(tk.tsm(500.0)).color(tk.fg))
         .child(sel)
         .child(
-            text(t("assistant:evidence.importTargetHint"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
+            text(t(
+                if matched == Some(current.as_str()) && !app.prefs.hide_sensitive() {
+                    "connections:inbox.matchedWallet"
+                } else {
+                    "assistant:evidence.importTargetHint"
+                },
+            ))
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap(),
         );
     if let Some(e) = err(app, "targetWallet") {
         block = block.child(

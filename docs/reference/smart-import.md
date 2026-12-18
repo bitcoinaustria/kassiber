@@ -101,7 +101,7 @@ the export includes all activity in the interval.
 | `unsupported` | The content could not be identified. | Check the original export and use a dedicated reader when available. |
 | `blocked` | The file was unreadable, unsafe, over a limit, an unsupported archive, opaque, or flagged by local key or secret screening. | Obtain a smaller, readable public export. A blocked item has no handoff to mapping, attachments or chat. |
 
-A validated Bitstamp, CoinTracking or Blockpit table counts once when the
+A validated provider table counts once when the
 provider, header, every field and row order match. A BOM, CSV quoting or a
 different line ending between rows can vary. The selected file still has
 to match its original bytes. Repeated transactions within it stay intact.
@@ -109,9 +109,11 @@ to match its original bytes. Repeated transactions within it stay intact.
 For separate validated exports, `overlaps` identifies other file indices with
 the same timestamp, asset and direction. A single record on each side with
 equal kind, amount, fee, fee inclusion, currency and execution value counts
-as a possible match. Differences in those terms or multiple records in that
+as a possible match. Known venues and original references must also agree.
+Differences in those terms or multiple records in that
 group count as a conflict. For each file pair, `reasons` lists the differences
-found across its conflicting groups. These can be `kind`, `amount`, `fee`
+found across its conflicting groups. These can be `source`, `reference`,
+`kind`, `amount`, `fee`
 (including how it was applied), `currency`, `execution_value` or
 `multiple_records`. Repeated entries
 at the same time require review before comparing individual values.
@@ -124,6 +126,13 @@ file by number. A tie, conflicting or repeated movements, or an incomplete
 scan prevents this recommendation. The desktop initially folds the smaller
 exports together. Expand them to inspect each alternative. These comparisons
 cover the current selection only. Matching terms cannot prove identity.
+
+Sometimes two exports cover different years and a third overlaps both.
+If unique movements require several files, the inbox can suggest them
+together in `suggested_sources`. They must cover every movement in the
+group, have no overlaps with each other and keep simultaneous legs together.
+Choose **Show overlapping files** to inspect the remaining exports. Each
+recommended file gets its own destination and confirmation.
 
 Ready exports and recognized statements include a SHA-256 `digest` of the
 selected bytes. A plain public output descriptor export has a separate
@@ -144,6 +153,12 @@ the same index, eligible status and digest. For a ready export it returns a
 local path and an import preview token bound to the profile, format and file
 contents. The provider reader uses the verified in-memory bytes. A stale
 selection needs a new inspection. A digest alone authorizes no book change.
+Only at this step does the form look for a destination in the active profile.
+It can preselect the one wallet with a still-active import of these exact
+bytes or matching exchange transaction IDs and compatible movement details.
+A tie, a conflicting movement, an incomplete lookup or a narrower asset
+scope leaves the target unset. Verify the destination before confirming.
+A matching amount or a tax export's exchange label alone cannot pick a wallet.
 The path-based routes are unavailable to AI tools.
 
 ## Reader inventory
@@ -155,17 +170,27 @@ These are the entry points from a mixed selection.
 | Source | Inbox treatment | Review and authority |
 | --- | --- | --- |
 | [Bitstamp](bitstamp.md) transaction history | Native validation of the RFC 4180 transaction export. A legacy layout, missing account, invalid row or skipped record requires review. | Use a separate export per account. The reader checks UTC times, transaction IDs and fee currency. Fiat fees adjust trade execution values. |
-| [CoinTracking and Blockpit](imports.md#moving-from-cointracking-or-blockpit) | Native validation of complete transaction CSVs, including delimited variants. | Use an unfiltered export in its dedicated historical wallet. Confirm the export clock, fee conventions and the source account. A platform name in a row cannot assign it to a particular exchange account. |
-| Binance transaction history and supplemental CSVs, Bitvavo, Bitfinex Reports and Bitcoin.de | Recognizable headings lead to provider review. | Use the corresponding [exchange reader](exchange-contract.md) to check account, export variant, time and fees. No API connection is attempted. |
+| [CoinTracking and Blockpit](imports.md#moving-from-cointracking-or-blockpit) | Native validation of complete transaction CSVs, delimited variants and simple single-sheet XLSX tables with the same columns. | Use an unfiltered export in its dedicated historical wallet. Confirm the export clock, fee conventions and the source account. A platform name in a row cannot assign it to a particular exchange account. |
+| Binance transaction history, Bitvavo, Bitcoin.de and individual Bitfinex reports | Native validation of supported CSV layouts using the [exchange readers](exchange-contract.md). | Supply one account per file. Use the dedicated readers for supplemental Binance exports, Bitfinex archives and reversals. Bitcoin.de and Bitfinex read Bitcoin only. |
+| Ledger Live | Validated operation CSV with dates and no skipped operations. | Confirm account coverage, currencies and fees. |
 | [Bisq](imports.md#bisq) | Recognizes English and German headings for either file. | Supply Portfolio history and the Funds transactions companion, plus the export's IANA time zone. The dedicated importer checks escrow and the book. |
-| Phoenix, coinos v3, River, Bull Bitcoin orders and wallet export, Coinfinity, 21bitcoin, Pocket Bitcoin, Strike, Ledger Live and BTCPay CSV | Recognizable headings lead to review. | Choose the dedicated source and check its units, network, fee rules and supported assets. |
+| Phoenix, coinos v3, River, Bull Bitcoin orders and wallet export, Coinfinity, 21bitcoin, Pocket Bitcoin, Strike and BTCPay CSV | Recognizable headings lead to review. | Choose the dedicated source and check its units, network, fee rules and supported assets. |
 | [Generic ledger](imports.md#generic-ledger-import) | Likely date and amount columns or a readable spreadsheet lead to mapping review. | Check sheets, columns, time zone, currency, direction and whether outgoing amounts include fees. No formula runs and no external reference is followed. |
 | Public descriptor or supported public wallet export | The local watch-only validator must accept the material before setup is suggested. | Confirm wallet policy and [book network](book-networks.md) during setup. A sync is a separate action. |
 | [BIP329](imports.md#bip329) | Recognizes common line-delimited label records. | Match labels against the intended wallet separately. Labels grant no ownership. |
 | [Bank statement](bank-statements.md), earlier tax report, photo or PDF | CAMT.053 markers, common bank CSV headings, PDF, PNG and JPEG signatures suggest evidence review. | Select the appropriate evidence workflow separately. A statement line or report total cannot establish a purchase, basis or filed-year fact. OCR requires a separate explicit action. |
 | Other inputs such as generic JSON, BTCPay JSON, Wasabi bundles, Samourai account sets or Silent Payments sources | Use the [individual import routes](imports.md#supported-import-paths). | The inbox does not open a wallet database or configure a backend. |
 
-A ready `crypto_history` export opens new wallet setup. Confirming the source
+For a tax workbook, use Smart Import again when adding a newer version.
+The direct CSV import and tax comparison still expect delimited files.
+The inbox needs one visible table starting at A1 with no hidden rows or
+columns, formulas, merged cells, comments, links or extra sheets. It reads
+stored decimal values, ignores display formatting and uses date cells only
+in date columns. It never recalculates a formula. Unclear layouts stay in
+review. Koinly has no verified transaction reader yet.
+
+A ready `crypto_history` export opens setup for a new wallet or a matching
+wallet that already covers those assets. Confirming the source
 automatically includes supported crypto assets after a fresh check of the
 same bytes. Both sides of a swap stay together. The asset question remains
 available in manual provider setup. Existing wallets keep their own scope.

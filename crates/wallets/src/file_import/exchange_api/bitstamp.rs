@@ -62,18 +62,6 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     stored_ids: None,
 };
 
-/// Validate the already screened bytes without ever reopening a selected path.
-pub(in crate::file_import) fn preview_rows(
-    rows: Vec<csv::Row>,
-    scope: Scope,
-    wallet: &str,
-) -> Result<(Vec<csv::Row>, assets::Tally), AppError> {
-    let mut mapper = Mapper::reading(&EXCHANGE, EXCHANGE.files[0].reads, scope, wallet);
-    export::parse(rows, &mut mapper)?;
-    let (rows, tally, _) = file_rows(mapper.finish())?;
-    Ok((rows, tally))
-}
-
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {
     let mut events = transactions(client)?
         .iter()

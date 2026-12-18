@@ -258,6 +258,9 @@ pub struct Sheet {
     pub merged: Vec<Range>,
     /// Rows the file marks hidden; they are read like any other.
     pub hidden_rows: usize,
+    /// A table handoff needs one visible value per position. Evidence
+    /// inspection still shows the cells from irregular worksheets.
+    pub(super) plain_grid: bool,
     pub not_read: Vec<NotRead>,
     /// Guesses about the sheet's tables and rows (`structure`).
     pub structure: structure::Structure,
@@ -275,6 +278,7 @@ impl Sheet {
             comments: vec![],
             merged: vec![],
             hidden_rows: 0,
+            plain_grid: true,
             not_read: vec![],
             structure: Default::default(),
         }
@@ -710,6 +714,11 @@ fn worksheet(
         });
         return Ok(());
     }
+    sheet.plain_grid = node.children("sheetData").count() == 1
+        && !node
+            .children("cols")
+            .flat_map(|cols| cols.children("col"))
+            .any(|col| matches!(col.attr("hidden"), "true" | "1"));
     // Shared formulas: the cell that holds the text, by shared index.
     let mut masters: BTreeMap<String, String> = BTreeMap::new();
     let mut dependents = vec![];
@@ -719,7 +728,9 @@ fn worksheet(
         .into_iter()
         .flat_map(|data| data.children("row"))
     {
-        current = row.integer("r", current + 1)?;
+        let next = row.integer("r", current + 1)?;
+        sheet.plain_grid &= next > current;
+        current = next;
         if ["1", "true"].contains(&row.attr("hidden")) {
             sheet.hidden_rows += 1;
         }
@@ -730,6 +741,7 @@ fn worksheet(
             } else {
                 coordinate(c.attr("r")).ok_or_else(|| xlsx::error("Invalid cell coordinates"))?
             };
+            sheet.plain_grid &= r == current && at > column && c.child("f").is_none();
             column = at;
             if r == 0 || r > MAX_ROW || column > MAX_COLUMN {
                 return Err(xlsx::error("Invalid cell coordinates"));

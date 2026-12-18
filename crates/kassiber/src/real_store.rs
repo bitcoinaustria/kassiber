@@ -3671,6 +3671,11 @@ impl Book for RealBook {
     fn import_journal_step(&mut self, payload: Value, profile_id: &str) -> Result<Value, AppError> {
         self.finish_import(payload, profile_id)
     }
+    fn desktop_inbox_select(&self, args: &Value) -> Result<Value, AppError> {
+        let (_, profile) = self.resolve_scope(None, None)?;
+        kassiber_wallets::smart_import::select(self.conn()?, &profile, args)
+    }
+
     fn desktop_import(
         &mut self,
         import: kassiber_wallets::file_import::DesktopImport,

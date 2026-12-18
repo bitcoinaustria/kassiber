@@ -264,12 +264,12 @@ pub(super) fn visit_delimited(
 pub(super) fn visit_inbox(
     text: &str,
     max_columns: usize,
-    comma: bool,
+    fixed_delimiter: Option<char>,
     row: impl FnMut(Vec<String>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    let dialect = if comma {
+    let dialect = if let Some(delimiter) = fixed_delimiter {
         Dialect {
-            delimiter: ',',
+            delimiter,
             quote: '"',
             double: true,
             spaces: false,

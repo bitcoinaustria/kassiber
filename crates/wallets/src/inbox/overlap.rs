@@ -5,8 +5,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-#[derive(PartialEq)]
 struct Terms {
+    source: String,
+    reference: String,
     kind: String,
     amount: i64,
     fee: i64,
@@ -31,12 +32,18 @@ impl Comparison {
             self.reasons.insert("multiple_records");
             return;
         };
-        if a == b {
-            self.matches += 1;
-            return;
-        }
-        self.conflicts += 1;
+        // A provider id or venue may disprove an economic match. Never
+        // use it alone as proof that two observations are identical.
+        let mut conflict = false;
         for (different, reason) in [
+            (
+                !a.source.is_empty() && !b.source.is_empty() && a.source != b.source,
+                "source",
+            ),
+            (
+                !a.reference.is_empty() && !b.reference.is_empty() && a.reference != b.reference,
+                "reference",
+            ),
             (a.kind != b.kind, "kind"),
             (a.amount != b.amount, "amount"),
             (a.fee != b.fee || a.inclusive != b.inclusive, "fee"),
@@ -44,8 +51,14 @@ impl Comparison {
             (a.value != b.value, "execution_value"),
         ] {
             if different {
+                conflict = true;
                 self.reasons.insert(reason);
             }
+        }
+        if conflict {
+            self.conflicts += 1;
+        } else {
+            self.matches += 1;
         }
     }
 }
@@ -66,6 +79,7 @@ impl Index {
     pub(super) fn include(
         &mut self,
         file: usize,
+        format: &str,
         rows: &[csv::Row],
         deadline: Instant,
     ) -> Option<Value> {
@@ -79,7 +93,18 @@ impl Index {
             if record.deferred.is_some() || !record.binding_errors.is_empty() {
                 return None;
             }
+            // The older BTC import path can round to msat. A rounded
+            // quantity must never decide that two exports are equivalent.
             let fields = record.fields;
+            if string(&fields, "asset") == "BTC" {
+                for (field, quantity) in [("amount", &record.amount), ("fee", &record.fee)] {
+                    if super::assets::exact_units("BTC", field, quantity).ok()?
+                        != integer_or_zero(fields.get(field))
+                    {
+                        return None;
+                    }
+                }
+            }
             let slot = (
                 string(&fields, "occurred_at"),
                 string(&fields, "asset"),
@@ -91,7 +116,38 @@ impl Index {
             } else {
                 Some(dec(&fiat).ok()?)
             };
+            let source = match format {
+                "cointracking_csv" | "blockpit_csv" => match string(&fields, "counterparty")
+                    .trim()
+                    .to_lowercase()
+                    .as_str()
+                {
+                    "cointracking" | "blockpit" => String::new(),
+                    name => name.to_owned(),
+                },
+                "bitcoinde_csv" => "bitcoin.de".into(),
+                "binance_history_csv" => "binance".into(),
+                _ => format.trim_end_matches("_csv").into(),
+            };
+            let reference = match format {
+                "cointracking_csv" | "blockpit_csv" => row.data["pricing_external_ref"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                "bitstamp_csv" => {
+                    let external = string(&fields, "external_id");
+                    external
+                        .strip_prefix("bitstamp:")
+                        .and_then(|id| id.parse::<u64>().ok())
+                        .map(|id| id.to_string())
+                        .unwrap_or_default()
+                }
+                _ => string(&fields, "external_id"),
+            };
             let terms = Terms {
+                source,
+                reference,
                 kind: string(&fields, "kind"),
                 amount: integer_or_zero(fields.get("amount")),
                 fee: integer_or_zero(fields.get("fee")),
@@ -172,9 +228,8 @@ impl Index {
         true
     }
 
-    // Recommend a starting point only when one file strictly covers every
-    // other member of the overlap group. Equal-size exports, partial chains
-    // and conflicting terms stay open. Count normalized legs, not CSV lines.
+    // Prefer a strict superset. Otherwise recommend whole files only when
+    // unique observations force a disjoint cover. Count normalized legs.
     // This is a preview hint, never permission to discard or merge records.
     fn suggest(&self, pairs: &BTreeMap<(usize, usize), Comparison>, files: &mut [Value]) {
         let mut neighbors = BTreeMap::<usize, Vec<usize>>::new();
@@ -186,7 +241,11 @@ impl Index {
                 ambiguous.extend([a, b]);
             }
         }
+        let mut mandatory = BTreeSet::new();
         for group in self.slots.values() {
+            if group.len() == 1 {
+                mandatory.extend(group.keys().copied());
+            }
             ambiguous.extend(
                 group
                     .iter()
@@ -222,6 +281,46 @@ impl Index {
                 for i in group {
                     files[i - 1]["suggested_source"] = json!(best);
                 }
+                continue;
+            }
+
+            // Only choose files which contain a movement found nowhere
+            // else in the group. Every other source must be fully matched
+            // by those files, which must not overlap one another.
+            let chosen: BTreeSet<_> = group
+                .iter()
+                .copied()
+                .filter(|i| mandatory.contains(i))
+                .collect();
+            if chosen.len() < 2
+                || !group.iter().all(|i| {
+                    let mut covered = 0;
+                    for &j in &neighbors[i] {
+                        if chosen.contains(&j) {
+                            if chosen.contains(i) {
+                                return false;
+                            }
+                            covered += pairs[&((*i).min(j), (*i).max(j))].matches;
+                        }
+                    }
+                    chosen.contains(i) || covered == self.sizes[i]
+                })
+            {
+                continue;
+            }
+            // Do not suggest splitting a swap or fee across two sources
+            // even if all of its legs occur separately in the selection.
+            let mut by_time = BTreeMap::new();
+            if self.slots.iter().any(|((at, _, _), entries)| {
+                entries
+                    .keys()
+                    .filter(|i| chosen.contains(i))
+                    .any(|&i| by_time.insert(at, i).is_some_and(|previous| previous != i))
+            }) {
+                continue;
+            }
+            for i in group {
+                files[i - 1]["suggested_sources"] = json!(chosen);
             }
         }
     }

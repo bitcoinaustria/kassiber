@@ -30,6 +30,12 @@ recognises Binance movements an earlier build stored under their txid
 (`exchange_api::stored_ids`) before it stores the fetched records. Moving
 that into a descriptor hook is a follow-up (TODO).
 
+The registered export parser reads either a selected path or the bounded CSV
+snapshot screened by [Smart Import](smart-import.md). Both use the same event
+mapping. The snapshot reader never reopens a path or fetches data. Archives
+and exports with voided payment IDs stay with the dedicated importer, which
+can inspect archive members and check reversals against the live wallet.
+
 ## The asset scope is a filter
 
 `Mapper::admit` decides, from an event's assets alone and before its type is

@@ -11,7 +11,8 @@ projection of comparisons.
 [CoinTracking and Blockpit](../reference/imports.md#moving-from-cointracking-or-blockpit)
 already import transaction CSVs into historical wallets, retain provider rows,
 support other assets by choice and reconcile some overlap with observed
-Bitcoin wallets. A prior tax report is managed evidence. The existing
+Bitcoin wallets. Smart Import can also read a simple single-sheet XLSX
+table with the same transaction columns. A prior tax report is managed evidence. The existing
 [cross-check](../reference/imports.md#checking-cointracking-or-blockpit-against-the-book)
 compares BTC and L-BTC by default. The opt-in multi-asset mode compares
 supported trade legs and separate fees. Each export row contributes at most

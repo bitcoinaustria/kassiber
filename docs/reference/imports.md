@@ -2,6 +2,9 @@
 
 For a mix of files, begin with [Smart Import](smart-import.md). It checks
 local exports and flags possible overlap before you choose a connection.
+Smart Import also accepts simple single-sheet XLSX transaction tables with
+the documented CoinTracking or Blockpit columns. Use that same entry point
+for repeat workbook imports. Dedicated tax-tool commands still expect CSV.
 
 Kassiber can ingest transactions and metadata from several sources. Imported data lands in the local SQLite store and then participates in the normal journal and report workflow.
 
@@ -516,6 +519,11 @@ right away unticked). The import right after the create carries the preview's
 token: when the file changed after the check, the create asks again, and an
 import after the create refuses and says so. Existing wallets keep the import
 result's notice and its **Also track these assets** confirmation.
+
+For a new wallet from [Smart Import](smart-import.md), a validated mixed
+history already selects **Bitcoin and other crypto**. This includes Binance
+transaction history, Bitvavo, Bitstamp, Ledger Live, CoinTracking and Blockpit.
+An existing wallet keeps its configured scope.
 
 ### Reconciliation with descriptor wallets
 

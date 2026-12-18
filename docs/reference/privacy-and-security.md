@@ -186,6 +186,9 @@ handoff. The scanner and reader clear their input buffers on drop. This
 does not guarantee erasure of every copy in memory or change the source file.
 Sparrow database hints open an empty public export form.
 
+The preview does not read the book. Selecting a validated transaction file
+can compare its digest and eligible provider IDs to active rows in the current
+profile. Only the local form receives a suggested wallet ID and match reason.
 Inspection starts no model, document extraction, network service or sync.
 The native selection interfaces are unavailable to chat and MCP. A confirmed
 connection can store the source path and an actual import retains provider

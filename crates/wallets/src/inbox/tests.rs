@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "providers.rs"]
+mod providers;
+
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
@@ -523,4 +526,77 @@ fn sparrow_recognition_never_produces_a_selection() {
     assert!(!result.to_string().contains("abandon"));
     let other = format!("{}opaque", STANDARD.encode(b"SPRW20123456789abcdef"));
     assert_ne!(detect::classify(other.as_bytes()).format, "sparrow_wallet");
+}
+
+#[test]
+fn complementary_files_cover_a_bridge_in_any_order_but_never_hide_conflicts() {
+    let dir = Folder::new();
+    let early = format!("{CT}Trade,0.01,BTC,200,EUR,,,2022-01-01,,early\n");
+    let late = format!(
+        "{}Trade,0.01,BTC,200,EUR,,,2024-01-01,,late\n",
+        CT.replace("2023-04-04", "2023-05-04")
+    );
+    let bridge = format!("{CT}Trade,0.01,BTC,200,EUR,,,2023-05-04,,middle\n");
+    let paths = [
+        dir.put("early", &early),
+        dir.put("bridge", &bridge),
+        dir.put("late", &late),
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let expected: Vec<usize> = (0..3).filter(|&i| order[i] != 1).map(|i| i + 1).collect();
+        let data = preview(&order.map(|i| paths[i].clone()));
+        for file in data["files"].as_array().unwrap() {
+            assert_eq!(file["status"], "ready");
+            assert_eq!(file["suggested_sources"], json!(expected), "{data}");
+            assert!(file.get("suggested_source").is_none());
+        }
+    }
+    let reject = |data: Value| {
+        for file in data["files"].as_array().unwrap() {
+            assert!(
+                file.get("suggested_sources").is_none() && file.get("suggested_source").is_none(),
+                "{data}"
+            );
+        }
+    };
+    let mut truncated = paths.to_vec();
+    truncated.resize(MAX_ENTRIES + 1, dir.0.join("missing"));
+    let data = preview(&truncated);
+    assert_eq!(data["truncated"], true);
+    reject(data);
+    for changed in [
+        bridge.replacen("EUR,,,", "EUR,0.001,BTC,", 1),
+        bridge.replacen("0.01", "0.02", 1),
+        format!("{bridge}Trade,0.01,BTC,200,EUR,,,2023-04-04,,repeat\n"),
+    ] {
+        fs::write(&paths[1], changed).unwrap();
+        let data = preview(&paths);
+        assert_eq!(data["files"][1]["status"], "ready", "{data}");
+        assert_eq!(data["files"][1]["overlaps"][0]["conflicts"], 1, "{data}");
+        reject(data);
+    }
+}
+
+#[test]
+fn known_venues_and_original_ids_can_rule_out_identical_economics() {
+    let dir = Folder::new();
+    let stamp = dir.put("stamp", STAMP);
+    let aligned = BP.replace("2024-01-02,", "2024-01-02T10:00:00Z,");
+    for (reason, changed) in [
+        ("reference", aligned.replace(",,,,1\n", ",,,,2\n")),
+        ("source", aligned.replace("Bitstamp", "Kraken")),
+    ] {
+        let data = preview(&[stamp.clone(), dir.put("history", changed)]);
+        let first = &data["files"][0];
+        assert_eq!(first["overlaps"][0]["reasons"], json!([reason]), "{data}");
+        assert!(first.get("suggested_source").is_none());
+        assert!(!data.to_string().contains("Kraken"));
+    }
 }

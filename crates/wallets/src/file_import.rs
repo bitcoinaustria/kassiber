@@ -2437,6 +2437,7 @@ fn run(
             wallet: &wallet.label,
         };
         if let Some(reviewed) = &reviewed {
+            reviewed.check_scope(target.scope)?;
             reviewed.load(target)?
         } else {
             let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;

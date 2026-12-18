@@ -74,6 +74,32 @@ fn platform(format: Format) -> &'static Platform {
         _ => &COINTRACKING,
     }
 }
+
+/// The dedicated reader accepts several export versions. An inbox file
+/// with two competing spellings of one input needs explicit review.
+pub(super) fn ambiguous_columns(
+    format: Format,
+    names: &std::collections::BTreeSet<String>,
+) -> bool {
+    let p = platform(format);
+    [
+        p.date,
+        p.fee_asset,
+        p.fee_amount,
+        p.txid,
+        p.note[0],
+        p.note[1],
+    ]
+    .into_iter()
+    .any(|aliases| {
+        aliases
+            .iter()
+            .filter(|name| names.contains(&river::column(name)))
+            .nth(1)
+            .is_some()
+    })
+}
+
 pub(super) const FIAT: &[&str] = kassiber_transactions::FIAT_CODES;
 fn fail(message: impl Into<String>, hint: &str) -> AppError {
     AppError::new("validation", message).with_hint(hint)

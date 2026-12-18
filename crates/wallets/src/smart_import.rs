@@ -38,7 +38,11 @@ pub fn preview(paths: Option<&Value>) -> Result<Value, AppError> {
 
 /// Private handoff to the native picker. A fresh scan binds the reviewed
 /// ordinal to its exact bytes or canonical public policy. No file path appears in ordinary preview data.
-pub fn select(profile: &str, args: &Value) -> Result<Value, AppError> {
+pub fn select(
+    conn: &kassiber_store::rusqlite::Connection,
+    profile: &str,
+    args: &Value,
+) -> Result<Value, AppError> {
     use crate::file_import::Format;
     let paths = selected_paths(get(args, "paths"))?;
     let invalid = || {
@@ -60,36 +64,40 @@ pub fn select(profile: &str, args: &Value) -> Result<Value, AppError> {
         .as_str()
         .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(invalid)?;
-    let (name, path, bytes) = match crate::inbox::selection(&paths, index, digest)? {
+    let file = match crate::inbox::selection(&paths, index, digest)? {
         crate::inbox::Selection::Public(public) => {
             return Ok(dict([
                 ("source_format", s("wallet_material")),
                 ("wallet_material", s(public)),
             ]));
         }
-        crate::inbox::Selection::File(name, path, bytes) => (name, path, bytes),
+        crate::inbox::Selection::File(file) => file,
     };
+    let name = &file.format;
     if matches!(name.as_str(), "bank_csv" | "camt053") {
         // A recognized header alone cannot validate a statement. A parse
         // refusal opens manual recovery without echoing any banking text.
-        let rows = kassiber_transactions::bank_statements::p2p::payment_rows(&bytes)
+        let rows = kassiber_transactions::bank_statements::p2p::payment_rows(&file.bytes)
             .unwrap_or(Value::Null);
-        return Ok(dict([("source_format", s(name)), ("payment_rows", rows)]));
+        return Ok(dict([
+            ("source_format", s(name.as_str())),
+            ("payment_rows", rows),
+        ]));
     }
-    let format = Format::from_source_format(&name)
-        .filter(|f| {
-            matches!(
-                f,
-                Format::Bitstamp | Format::Blockpit | Format::CoinTracking
-            )
-        })
+    let format = Format::from_source_format(name)
+        .filter(|&f| crate::inbox::supports_handoff(f))
         .ok_or_else(invalid)?;
-    Ok(dict([
-        ("source_file", s(path.to_str().ok_or_else(invalid)?)),
-        ("source_format", s(name)),
+    let mut result = dict([
+        ("source_file", s(file.path.to_str().ok_or_else(invalid)?)),
+        ("source_format", s(name.as_str())),
         (
             "preview_token",
-            s(crate::inbox::token(profile, format, &bytes)),
+            s(crate::inbox::token(profile, format, &file.bytes)),
         ),
-    ]))
+    ]);
+    if let Some((wallet, reason)) = file.suggested_wallet(conn, profile, format, digest)? {
+        kassiber_envelope::set(&mut result, "suggested_wallet", s(wallet));
+        kassiber_envelope::set(&mut result, "match_reason", s(reason));
+    }
+    Ok(result)
 }

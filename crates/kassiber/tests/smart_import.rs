@@ -278,49 +278,58 @@ fn differences_and_repeated_idless_purchases_require_review() {
 
 #[test]
 fn historical_swaps_infer_scope_and_never_invent_prices() {
-    let desk = fresh_book();
-    let file = desk.base_path().join("mixed");
-    fs::write(&file, include_str!("fixtures/smart_import/mixed.csv")).unwrap();
-    let before = desk.tables();
-    let inspection = ask(&desk, PREVIEW, &json!({"paths":[file]}));
-    let item = &inspection["data"]["files"][0];
-    assert_eq!(item["status"], "ready", "{inspection}");
-    assert_eq!(item["reason"], "crypto_history", "{inspection}");
-    assert_eq!(item["coverage"]["asset_count"], 4);
-    let selected = ask(
-        &desk,
-        SELECT,
-        &json!({"paths":[file],"index":1,"digest":item["digest"]}),
-    );
-    let mut args = selected["data"].clone();
-    let review = ask(&desk, "ui.wallets.import_preview", &args);
-    assert_eq!(review["data"]["choice"], true, "{review}");
-    assert_eq!(review["data"]["bitcoin_only"], false, "{review}");
-    assert_eq!(before, desk.tables());
-    let mut create = args.clone();
-    create["label"] = json!("Past trades");
-    create["kind"] = json!("cointracking");
-    create["asset_scope"] = json!("crypto");
-    let result = ask(&desk, "ui.wallets.create", &create);
-    assert_eq!(result["kind"], "ui.wallets.create", "{result}");
-    args["wallet"] = json!("Past trades");
-    for expected in [6, 0] {
-        let mut daemon = support::Daemon::spawn(&desk, &[]);
-        daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
-        let result: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
-        daemon.exit_cleanly();
-        assert_eq!(result["data"]["imported"], expected, "{result}");
-        let conn = desk.connection();
-        let stats: (i64, i64, i64, i64) = conn
-            .query_row(
-                "SELECT count(*),sum(kind='swap' AND fiat_value_exact IS NULL),
+    let csv = include_str!("fixtures/smart_import/mixed.csv");
+    let rows = csv
+        .lines()
+        .map(|line| line.split(',').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let rows = rows.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    let xlsx = kassiber_test_support::xlsx::workbook(&[("Trades", &rows)]);
+    for source in [csv.as_bytes(), xlsx.as_slice()] {
+        let desk = fresh_book();
+        let file = desk.base_path().join("mixed");
+        fs::write(&file, source).unwrap();
+        let before = desk.tables();
+        let inspection = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+        let item = &inspection["data"]["files"][0];
+        assert_eq!(item["status"], "ready", "{inspection}");
+        assert_eq!(item["reason"], "crypto_history", "{inspection}");
+        assert_eq!(item["coverage"]["asset_count"], 4);
+        let selected = ask(
+            &desk,
+            SELECT,
+            &json!({"paths":[file],"index":1,"digest":item["digest"]}),
+        );
+        let mut args = selected["data"].clone();
+        let review = ask(&desk, "ui.wallets.import_preview", &args);
+        assert_eq!(review["data"]["choice"], true, "{review}");
+        assert_eq!(review["data"]["bitcoin_only"], false, "{review}");
+        assert_eq!(before, desk.tables());
+        let mut create = args.clone();
+        create["label"] = json!("Past trades");
+        create["kind"] = json!("cointracking");
+        create["asset_scope"] = json!("crypto");
+        let result = ask(&desk, "ui.wallets.create", &create);
+        assert_eq!(result["kind"], "ui.wallets.create", "{result}");
+        args["wallet"] = json!("Past trades");
+        for expected in [6, 0] {
+            let mut daemon = support::Daemon::spawn(&desk, &[]);
+            daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+            let result: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+            daemon.exit_cleanly();
+            assert_eq!(result["data"]["imported"], expected, "{result}");
+            let conn = desk.connection();
+            let stats: (i64, i64, i64, i64) = conn
+                .query_row(
+                    "SELECT count(*),sum(kind='swap' AND fiat_value_exact IS NULL),
              sum(asset='BNB' AND kind='fee' AND amount=0 AND fee=1000000000),
              sum(asset='BTC' AND amount=5000000000) FROM transactions",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .unwrap();
-        assert_eq!(stats, (6, 4, 1, 1));
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(stats, (6, 4, 1, 1));
+        }
     }
 }
 
@@ -386,4 +395,157 @@ fn isolated_reader_returns_only_public_policy_and_never_opens_sparrow_secrets() 
     assert_eq!(stale["error"]["code"], "import_preview_stale");
     assert!(!stale.to_string().contains("private-"));
     assert_eq!(before, desk.tables());
+}
+
+#[test]
+fn more_sources_repeat_into_the_matched_wallet_without_changing_scope() {
+    for (source, format, kind, count, crypto) in [
+        (
+            include_str!("fixtures/smart_providers/binance.csv"),
+            "binance_history_csv",
+            "binance",
+            2,
+            true,
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitvavo.csv"),
+            "bitvavo_csv",
+            "bitvavo",
+            2,
+            true,
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitcoinde.csv"),
+            "bitcoinde_csv",
+            "bitcoinde",
+            1,
+            false,
+        ),
+        (
+            include_str!("fixtures/smart_providers/bitfinex.csv"),
+            "bitfinex_csv",
+            "bitfinex",
+            1,
+            false,
+        ),
+        (
+            include_str!("fixtures/smart_providers/ledger.csv"),
+            "ledgerlive_csv",
+            "ledgerlive",
+            2,
+            true,
+        ),
+    ] {
+        let desk = fresh_book();
+        let file = desk.base_path().join("pick");
+        fs::write(&file, source).unwrap();
+        let before = desk.tables();
+        let inspection = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+        let item = &inspection["data"]["files"][0];
+        assert_eq!(item["format"], format, "{inspection}");
+        assert_eq!(item["status"], "ready", "{inspection}");
+        assert_eq!(item["reason"] == "crypto_history", crypto, "{inspection}");
+        let pick = json!({"paths":[file],"index":1,"digest":item["digest"]});
+        let selected = ask(&desk, SELECT, &pick);
+        let mut args = selected["data"].clone();
+        assert!(args.get("suggested_wallet").is_none());
+        let check = ask(&desk, "ui.wallets.import_preview", &args);
+        assert_eq!(
+            check["data"]["preview_token"], args["preview_token"],
+            "{format} {check}"
+        );
+        assert_eq!(before, desk.tables());
+        let mut create = args.clone();
+        create["kind"] = json!(kind);
+        create["label"] = json!("History");
+        if crypto {
+            create["asset_scope"] = json!("crypto");
+        }
+        let result = ask(&desk, "ui.wallets.create", &create);
+        assert_eq!(result["kind"], "ui.wallets.create", "{format} {result}");
+        args["wallet"] = json!("History");
+        for expected in [count, 0] {
+            let mut daemon = support::Daemon::spawn(&desk, &[]);
+            daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+            let applied: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+            daemon.exit_cleanly();
+            assert_eq!(applied["data"]["imported"], expected, "{format} {applied}");
+            let repeat = ask(&desk, SELECT, &pick);
+            let id: String = desk
+                .connection()
+                .query_row("SELECT id FROM wallets WHERE label='History'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(repeat["data"]["suggested_wallet"], id, "{format} {repeat}");
+            assert_eq!(repeat["data"]["match_reason"], "same_file");
+            args["wallet"] = json!(id);
+        }
+        fs::write(&file, format!("{source}\n")).unwrap();
+        assert_eq!(
+            ask(&desk, SELECT, &pick)["error"]["code"],
+            "import_preview_stale"
+        );
+    }
+}
+
+#[test]
+fn exchange_account_matching_uses_provider_ids_and_refuses_competing_wallets() {
+    let desk = fresh_book();
+    let file = desk.base_path().join("history");
+    let inspect = |body: &str| {
+        fs::write(&file, body).unwrap();
+        let preview = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+        let digest = &preview["data"]["files"][0]["digest"];
+        assert!(digest.is_string(), "{preview}");
+        let selected = ask(
+            &desk,
+            SELECT,
+            &json!({"paths":[file],"digest":digest,"index":1}),
+        );
+        assert_eq!(selected["kind"], SELECT, "{selected}");
+        selected["data"].clone()
+    };
+    let mut args = inspect(BITSTAMP);
+    let mut create = args.clone();
+    create["label"] = json!("Bitstamp first");
+    create["kind"] = json!("bitstamp");
+    let result = ask(&desk, "ui.wallets.create", &create);
+    assert_eq!(result["kind"], "ui.wallets.create", "{result}");
+    args["wallet"] = json!("Bitstamp first");
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+    let result: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+    daemon.exit_cleanly();
+    assert_eq!(result["data"]["imported"], 1, "{result}");
+    let repriced = BITSTAMP
+        .replace("600.00", "800.00")
+        .replace("30000.00", "40000.00");
+    assert!(inspect(&repriced).get("suggested_wallet").is_none());
+    let other = BITSTAMP.replace("2,Main", "3,Main");
+    assert!(inspect(&other).get("suggested_wallet").is_none());
+    let more = format!(
+        "{BITSTAMP}{}\n",
+        other
+            .lines()
+            .nth(1)
+            .unwrap()
+            .replace("2024-01-02", "2024-02-02")
+    );
+    let expanded = inspect(&more);
+    assert_eq!(expanded["match_reason"], "provider_id", "{expanded}");
+    let second = other.replace("2024-01-02", "2024-02-02");
+    let mut args = inspect(&second);
+    create = args.clone();
+    create["label"] = json!("Bitstamp second");
+    create["kind"] = json!("bitstamp");
+    let result = ask(&desk, "ui.wallets.create", &create);
+    assert_eq!(result["kind"], "ui.wallets.create", "{result}");
+    args["wallet"] = json!("Bitstamp second");
+    let mut daemon = support::Daemon::spawn(&desk, &[]);
+    daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+    let result: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+    daemon.exit_cleanly();
+    assert_eq!(result["data"]["imported"], 1, "{result}");
+    assert!(inspect(&more).get("suggested_wallet").is_none());
 }
