@@ -591,6 +591,8 @@
     "databaseSizeUnknown": "Unbekannt",
     "databaseSizeWal": "Plus {{size}} an jüngsten Änderungen, die noch nicht in die Datei übernommen wurden.",
     "osBackupLabel": "Unverschlüsselte Bücher von Time Machine ausnehmen",
+    "osBackupInspector": "Öffne Kassiber ohne den Rune-Inspektor, um diese Einstellung zu ändern.",
+    "osBackupUnavailable": "Kassiber konnte die gespeicherte Einstellung für Time Machine nicht lesen. Bestehende Ausnahmen bleiben unverändert.",
     "osBackupExcluded": "Dieses Buch ist nicht verschlüsselt, daher überspringt Time Machine seine Datenbank sowie die Anhänge und Exporte, die Kassiber dafür verwaltet. Sichere es mit einem verschlüsselten Backup oder verschlüssle das Buch.",
     "osBackupEncrypted": "Dieses Buch ist verschlüsselt, daher sichert Time Machine es als verschlüsselte Daten. Seine Anhänge und Exporte sind normale Dateien und werden so gesichert, wie sie sind.",
     "osBackupOff": "Time Machine sichert dieses Buch so, wie es auf dem Datenträger liegt.",

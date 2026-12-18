@@ -9,8 +9,8 @@
 //!   migration will move (an existing native root blocks the move), so there the file follows
 //!   the CLI's `default_state_root` rule and sits in `~/.kassiber` until the move, which carries
 //!   it along.
-//! - Tooling runs (`--snap`, `--tree`, `--script`, `--scene`, `--playground`, any headless run)
-//!   and unit tests never touch the default file: without the env var they keep nothing.
+//! - Tooling runs and unit tests never save to the default file. A live macOS inspector
+//!   reads just the Time Machine policy from the regular desktop preferences.
 //! - A path inside the open book's data root is refused (preferences never go into the book).
 //! - Reading is tolerant: a missing, oversized, unreadable or malformed file is "no file".
 //! - Writing replaces the file atomically (a fresh 0600 temp file in the same directory, synced,
@@ -55,17 +55,25 @@ pub fn tooling_run() -> bool {
 
 /// The preferences file for this launch, or None to keep preferences in memory only.
 pub fn location(data_root: Option<&Path>) -> Option<PathBuf> {
+    location_for(data_root, tooling_run())
+}
+
+fn location_for(data_root: Option<&Path>, tooling: bool) -> Option<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     // Headless tooling (scenes, snapshots, scripts, the click-through and parity harnesses) keeps
     // preferences in memory even when a preferences file is configured: one run's theme, language
     // or toggles must never leak into the next. `KASSIBER_DESKTOP_PREFS_TOOLING=1` opts a scripted
-    // persistence check back in.
-    if tooling_run() && env("KASSIBER_DESKTOP_PREFS_TOOLING").is_none() {
+    // persistence check back in. Live inspectors must never write a stale copy of the
+    // backup policy back to the file they follow.
+    if tooling
+        && (env("KASSIBER_DESKTOP_PREFS_TOOLING").is_none()
+            || crate::osleaks::backup::follows_saved_policy())
+    {
         return None;
     }
     let path = match env(ENV) {
         Some(p) => Some(PathBuf::from(p)).filter(|p| p.is_absolute())?,
-        None if tooling_run() => return None,
+        None if tooling => return None,
         // Unit tests never read or write the real preferences file.
         None if cfg!(test) => return None,
         None => default_dir(Os::current(), &home()?, env)?.join(FILE_NAME),
@@ -76,6 +84,36 @@ pub fn location(data_root: Option<&Path>) -> Option<PathBuf> {
         return None;
     }
     Some(path)
+}
+
+/// Read only the setting that governs persistent file attributes. Never restore the
+/// desktop's other preferences or write back a migration from an inspector window.
+pub fn saved_backup_policy(data_root: &Path) -> Option<bool> {
+    read_backup_policy(&location_for(Some(data_root), false)?)
+}
+
+fn read_backup_policy(path: &Path) -> Option<bool> {
+    use super::model::{BACKUP_SETTING, UiPrefs, migrate};
+    // A first launch has the desktop default. An unreadable policy must leave marks alone.
+    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Some(UiPrefs::default().exclude_unencrypted_backups);
+    }
+    let raw = read(path)?;
+    let version = match raw.as_object()?.get("schemaVersion") {
+        Some(v) => v.as_u64()?,
+        None => 0,
+    };
+    if (version == 0 && raw.get("ui").is_some()) || (version > 0 && !raw["ui"].is_object()) {
+        return None;
+    }
+    let migrated = migrate(Some(raw));
+    if migrated.read_only {
+        return None;
+    }
+    match migrated.doc["ui"].get(BACKUP_SETTING) {
+        Some(value) => value.as_bool(),
+        None => Some(UiPrefs::default().exclude_unencrypted_backups),
+    }
 }
 
 fn home() -> Option<PathBuf> {
@@ -210,6 +248,34 @@ pub(crate) fn temp_dir(tag: &str) -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inspector_reads_only_a_valid_backup_policy_without_rewriting_it() {
+        let dir = temp_dir("backup");
+        let path = dir.join(FILE_NAME);
+        assert_eq!(read_backup_policy(&path), Some(true));
+        let legacy = json!({"state": {"excludeUnencryptedFromBackups": false}});
+        write(&path, &legacy).unwrap();
+        assert_eq!(read_backup_policy(&path), Some(false));
+        assert_eq!(read(&path), Some(legacy));
+        for enabled in [false, true] {
+            write(
+                &path,
+                &json!({"schemaVersion": 1, "ui": {"excludeUnencryptedFromBackups": enabled}}),
+            )
+            .unwrap();
+            assert_eq!(read_backup_policy(&path), Some(enabled));
+        }
+        write(
+            &path,
+            &json!({"schemaVersion": 1, "ui": {"excludeUnencryptedFromBackups": "no"}}),
+        )
+        .unwrap();
+        assert_eq!(read_backup_policy(&path), None);
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(read_backup_policy(&path), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn tests_never_resolve_the_real_file() {

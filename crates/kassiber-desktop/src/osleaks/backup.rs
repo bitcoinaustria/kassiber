@@ -312,14 +312,14 @@ fn provider_name(dir: &str) -> &'static str {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub book: Option<Book>,
+    /// None when the inspector could not establish the desktop's saved policy.
+    pub enabled: Option<bool>,
     pub outcome: Option<Outcome>,
     pub synced: Option<&'static str>,
 }
 
 #[derive(Default)]
 struct State {
-    /// The status and setting the marks were last applied for.
-    key: Option<(Book, bool)>,
     checked_at: f64,
     view: View,
     recorded: Vec<Selection>,
@@ -367,38 +367,62 @@ fn sync_service(book: &Book) -> Option<&'static str> {
     })
 }
 
-/// Every frame: (re)applies the marks when the open book or the setting changes, and every
-/// minute while there is something to mark. True when the Data page's view changed.
+/// A live tooling window has temporary preferences but can change real file attributes.
+pub fn follows_saved_policy() -> bool {
+    static SAVED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(target_os = "macos")
+            && !super::simulate_protections()
+            && crate::persist::file::tooling_run()
+    });
+    *SAVED
+}
+
+/// Every frame: recheck on a book or setting change, and once a minute while marking
+/// files or following the regular desktop's setting (even when it was last off).
 pub fn poll(app: &App, tx: &mut Tx) -> bool {
+    let saved = follows_saved_policy().then_some(crate::persist::file::saved_backup_policy);
+    poll_with(app, tx, saved)
+}
+
+fn poll_with(app: &App, tx: &mut Tx, saved: Option<impl FnOnce(&Path) -> Option<bool>>) -> bool {
     let book = app.read("status").and_then(Book::from_status);
-    let enabled = app.settings.prefs.exclude_unencrypted_backups;
     let simulated = super::simulate_protections();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let Some(book) = book else {
             let changed = s.view.book.is_some();
-            s.key = None;
             s.view = View::default();
             return changed;
         };
-        let key = Some((book.clone(), enabled));
-        let due = app.clock - s.checked_at >= RECHECK_SECS && !book.encrypted && enabled;
-        if s.key == key && !due {
+        let local = app.settings.prefs.exclude_unencrypted_backups;
+        let fresh = s.view.book.as_ref() != Some(&book)
+            || (saved.is_none() && s.view.enabled != Some(local));
+        let recheck = saved.is_some() || (!book.encrypted && local);
+        let due = recheck && app.clock - s.checked_at >= RECHECK_SECS;
+        if !fresh && !due {
             return false;
         }
-        let fresh = s.key != key;
-        s.key = key;
         s.checked_at = app.clock;
-        let sel = selection(&book, enabled);
-        let outcome = if simulated {
-            s.recorded.push(sel);
-            None
-        } else if cfg!(target_os = "macos") {
-            Some(apply(&sel))
-        } else {
-            None
+        let enabled = match saved {
+            Some(read) => book
+                .data_root
+                .as_deref()
+                .or_else(|| book.database.parent())
+                .and_then(read),
+            None => Some(local),
         };
-        if !simulated && enabled && !book.encrypted {
+        let outcome = enabled.and_then(|enabled| {
+            let sel = selection(&book, enabled);
+            if simulated {
+                s.recorded.push(sel);
+                None
+            } else if cfg!(target_os = "macos") {
+                Some(apply(&sel))
+            } else {
+                None
+            }
+        });
+        if !simulated && recheck {
             tx.wake_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
         }
         let synced = if fresh {
@@ -408,6 +432,7 @@ pub fn poll(app: &App, tx: &mut Tx) -> bool {
         };
         let next = View {
             book: Some(book),
+            enabled,
             outcome,
             synced,
         };
@@ -446,6 +471,51 @@ mod tests {
         } else {
             p.to_owned()
         }
+    }
+
+    #[test]
+    fn inspector_rechecks_saved_policy_and_never_uses_its_temporary_toggle() {
+        let dir = crate::persist::file::temp_dir("inspector");
+        let db = dir.join("kassiber.sqlite3");
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "status".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "database": db, "data_root": dir, "database_encrypted": false,
+                }),
+                None,
+            ),
+        );
+        let mut tx = Tx::default();
+        let mut check = |app: &App, saved| {
+            poll_with(
+                app,
+                &mut tx,
+                Some(|root: &Path| {
+                    assert_eq!(root, dir);
+                    saved
+                }),
+            )
+        };
+        app.settings.prefs.exclude_unencrypted_backups = true;
+        assert!(check(&app, Some(false)));
+        assert_eq!(view().enabled, Some(false));
+        assert!(recorded()[0].exclude.is_empty());
+        app.settings.prefs.exclude_unencrypted_backups = false;
+        assert!(!check(&app, Some(true)));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(true)));
+        assert!(recorded()[1].exclude.contains(&db));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, None));
+        assert_eq!(view().enabled, None);
+        assert_eq!(
+            recorded().len(),
+            2,
+            "unknown policy neither marks nor releases"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

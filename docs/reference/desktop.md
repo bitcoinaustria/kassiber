@@ -1411,10 +1411,15 @@ privacy rules are in
   synced-folder warning appears there while an unencrypted book is in a
   cloud-synced folder. On Windows and Linux the row is replaced by a note for
   unencrypted books.
-- Tooling runs (`persist::file::tooling_run()`: tests, `--scene`, `--snap`,
+- Simulated runs (tests, `--scene`, `--snap`,
   `--script`, `--tree`, the click-through) never write the clipboard or set
   file attributes. They record the plan instead (`osleaks::clipboard::recorded`,
   `osleaks::backup::recorded`). Scenes: `osleaks-privacy*`, `osleaks-data*`.
+  A live macOS window with the Rune inspector alone keeps the clipboard
+  isolated and screen-share detection active. It follows the regular desktop's
+  saved Time Machine setting, shown read-only in Settings → Data. If the
+  setting is unreadable, existing exclusions stay in place until the next
+  successful check.
 
 Settings -> Desktop -> Terminal command can install a user-local `kassiber`
 launcher without administrator privileges. It writes a small managed launcher

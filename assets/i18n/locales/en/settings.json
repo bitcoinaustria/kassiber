@@ -591,6 +591,8 @@
     "databaseSizeUnknown": "Unknown",
     "databaseSizeWal": "Plus {{size}} of recent changes not yet merged into the file.",
     "osBackupLabel": "Keep unencrypted books out of Time Machine",
+    "osBackupInspector": "To change this setting, open Kassiber without the Rune inspector.",
+    "osBackupUnavailable": "Kassiber could not read the saved Time Machine setting. Existing exclusions are unchanged.",
     "osBackupExcluded": "This book is not encrypted, so Time Machine skips its database and the attachments and exports Kassiber keeps for it. Keep a copy with an encrypted backup, or encrypt the book.",
     "osBackupEncrypted": "This book is encrypted, so Time Machine backs it up as encrypted data. Its attachments and exports are plain files and are backed up as they are.",
     "osBackupOff": "Time Machine backs up this book as it is stored on disk.",
