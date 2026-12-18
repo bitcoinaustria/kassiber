@@ -988,13 +988,25 @@ pub fn journal_counts(data: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
-/// `recordJournalStep`: a journal step that did not finish after a sync or import. Failed or
-/// cancelled raises the journal-processing failure (Retry processes again); deferred or disabled
-/// is the stale-journals condition the review badges raise; a skipped automatic pairing is a
-/// toast only.
+// A successful rebuild can still leave the pairing requested by a previous run unfinished.
+fn pairing_pending(app: &App) -> bool {
+    matches!(
+        app.shell.journals_failed,
+        Some((_, JournalRetry::Manual { auto_pair: true }))
+    )
+}
+
+fn clear_completed_retry(app: &mut App, pairing_incomplete: bool) {
+    if !pairing_incomplete || !pairing_pending(app) {
+        app.shell.journals_failed = None;
+    }
+}
+
+/// File imports and their journal steps run synchronously in the daemon's request loop,
+/// even when the desktop dismisses the dialog. A running foreground refresh blocks imports.
 pub fn record_journal_step(app: &mut App, journals: &Value) {
     if matches!(s(journals, "status"), Some("processed" | "current")) {
-        app.shell.journals_failed = None;
+        clear_completed_retry(app, journals["auto_pair_skipped"] == true);
     }
     if !journal_step_needs_attention(journals) {
         return;
@@ -1260,7 +1272,9 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
                 auto_pair: app.shell.run.journals_auto_pair,
             }
         };
-        app.shell.journals_failed = Some((e.clone(), retry));
+        if app.shell.run.journals_auto_pair || !pairing_pending(app) {
+            app.shell.journals_failed = Some((e.clone(), retry));
+        }
         let title = t("chrome:notifications.condition.journalsFailed.title");
         app.toast(
             ToastTone::Error,
@@ -1272,10 +1286,10 @@ pub fn on_journals_reply(app: &mut App, r: &Reply) {
             .note(&title, Some(e.clone()), ToastTone::Error, at);
         return;
     }
-    app.shell.journals_failed = None;
     let data = &r.data;
     let warnings = arr(data, "warnings").len();
     let skipped = data["auto_pair"]["skipped"].as_bool() == Some(true);
+    clear_completed_retry(app, skipped || !app.shell.run.journals_auto_pair);
     let quarantined = positive(data.get("quarantined"));
     let warn = warnings > 0 || skipped || quarantined > 0;
     if app.automatic_journals() && !warn {

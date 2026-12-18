@@ -270,6 +270,69 @@ mod tests {
     }
 
     #[test]
+    fn automatic_rebuild_without_pairing_preserves_the_import_retry() {
+        for failed in [false, true] {
+            let mut a = book();
+            crate::shell::maint::record_journal_step(
+                &mut a,
+                &json!({"status":"failed","error":{"message":"Busy"}}),
+            );
+            a.check_report_journals();
+            respond(&mut a, "ui.workspace.health", health(4));
+            respond(&mut a, "ui.freshness.status", policy());
+            assert!(a.automatic_journals() && !a.shell.run.journals_auto_pair);
+            if failed {
+                let id = pending(&mut a, "ui.journals.process");
+                answer_error(&mut a, &id, json!({"code":"busy","message":"Busy"}));
+                a.pump();
+            } else {
+                respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
+            }
+            a.release_cycle();
+            a.retry_journals();
+            assert!(a.busy.processing && a.shell.run.journals_auto_pair);
+            assert!(!a.automatic_journals());
+        }
+    }
+
+    #[test]
+    fn skipped_pairing_keeps_the_import_retry_and_warning_until_pairing_finishes() {
+        use crate::app::ToastTone;
+        use crate::shell::maint::record_journal_step;
+
+        let mut a = book();
+        record_journal_step(
+            &mut a,
+            &json!({"status":"failed","error":{"message":"Busy"}}),
+        );
+        for status in ["processed", "current"] {
+            record_journal_step(&mut a, &json!({"status":status,"auto_pair_skipped":true}));
+            assert!(a.shell.journals_failed.is_some());
+            assert!(
+                a.toasts
+                    .iter()
+                    .any(|t| t.key == Some("journal-step") && t.tone == ToastTone::Warning)
+            );
+        }
+        a.retry_journals();
+        assert!(a.shell.run.journals_auto_pair);
+        respond(
+            &mut a,
+            "ui.journals.process",
+            json!({"auto_pair":{"skipped":true}}),
+        );
+        assert!(a.shell.journals_failed.is_some());
+        a.release_cycle();
+        a.retry_journals();
+        respond(
+            &mut a,
+            "ui.journals.process",
+            json!({"auto_pair":{"applied":1}}),
+        );
+        assert!(a.shell.journals_failed.is_none());
+    }
+
+    #[test]
     fn notification_retry_keeps_the_failed_requests_authority() {
         for (automatic, pair) in [(true, false), (false, false), (false, true)] {
             let mut a = book();
