@@ -79,10 +79,11 @@
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "fit": "Fit graph",
-    "help": "Drag or use arrows to pan · scroll or + / − to zoom · 0 to fit · F for readable view",
+    "help": "Drag, scroll with two fingers or use arrow keys to pan · pinch, use the mouse wheel or + / − to zoom · 0 to fit · F to focus",
+    "connections": "Direct connections",
     "focusSelection": "Focus selection",
     "readableView": "Return to readable view",
-    "overview": "Graph overview. Click to navigate; press Enter to fit the graph.",
+    "overview": "Graph overview. Click or drag to move the viewport. Press Enter to fit the graph.",
     "inView": "{{visible}} of {{total}} nodes in view",
     "subject": "Starting point of the executed query"
   },

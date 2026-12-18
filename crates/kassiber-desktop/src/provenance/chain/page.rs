@@ -309,6 +309,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     ));
     let band = row()
         .w_full()
+        .flex_wrap()
         .min_h(tk.r(2.75))
         .px(tk.r(0.75))
         .py(tk.r(0.375))
@@ -403,11 +404,22 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .color(tk.muted_fg),
         );
     }
-    let mut body = row()
-        .w_full()
-        .items_start()
-        .child(col().grow(1.0).min_w(0.0).child(main).child(legend));
-    if inspecting && let Some(i) = inspector::view(app, tk, layer) {
+    let stacked = inspecting
+        && cx
+            .layout_size("ca-graph-body")
+            .is_some_and(|[w, _]| w < inspector::WIDTH + tk.r(29.));
+    let plot = col().min_w(0.).child(main).child(legend);
+    let mut body = if stacked {
+        col().child(plot.w_full())
+    } else {
+        row().child(plot.grow(1.))
+    }
+    .key("ca-graph-body")
+    // Interpolating individual card rectangles would detach them from the canvas.
+    .instant_changes()
+    .w_full()
+    .items_start();
+    if inspecting && let Some(i) = inspector::view(app, tk, layer, stacked) {
         body = body.child(i);
     }
     let frame = crate::ui::surface(tk)
@@ -1151,7 +1163,7 @@ fn table(app: &App, tk: &Tk, r: &model::AResult) -> El {
                 ))
                 .child(cell(
                     col().padding(pad).items_end().child(sensitive(
-                        model::format_amount(n.amount_msat.as_deref(), n.asset.as_deref()),
+                        n.display_amount(hide),
                         tk.txs(400.0).features("'tnum' 1"),
                         tk.fg,
                         hide,

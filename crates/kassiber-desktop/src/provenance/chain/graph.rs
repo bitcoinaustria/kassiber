@@ -2,14 +2,12 @@
 //! transactions and outputs under a pan/zoom camera, its zoom/fit/focus controls, the minimap
 //! and the help line.
 //!
-//! Edges, the dot grid and the dashed subject ring are one canvas; nodes are elements (buttons
-//! named by their title) for the nodes in view. The camera follows the web's rules: a readable
-//! initial view until the user moves it, a selection outside the view brought into it.
+//! Edges and rings share the node camera. Controls live outside its viewport.
 
-use rune::{Color, Cx, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
+use rune::{Color, Cx, El, Key, LineCap, Shape, Tx, canvas, col, el, row, text};
 
 use super::kit::ca;
-use super::model::{self, Camera, Edge, Node, Pos, Sel};
+use super::model::{self, AResult, Camera, Edge, Node, Pos, Sel};
 use super::st;
 use crate::app::App;
 use crate::i18n::{t, tr};
@@ -17,100 +15,172 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
 
-/// The graph's camera once the user (or a selection) moved it, the viewport it was measured
-/// in and a drag in progress.
+#[derive(Default, Clone, Copy, Debug)]
+enum View {
+    #[default]
+    Initial,
+    Fit,
+    Manual(Camera),
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct GraphState {
-    pub cam: Option<Camera>,
-    pub vp: Option<[f32; 2]>,
-    pub drag_from: Option<Camera>,
+    view: View,
+    vp: Option<[f32; 2]>,
+    drag_from: Option<View>,
 }
 
 pub const HEIGHT: f32 = 520.0;
+const TOOLBAR: f32 = 60.;
+const READABLE: f32 = 0.68;
 const KEY: &str = "ca-graph";
 
-/// The graph's viewport: as measured, else estimated from the window (the page less the nav,
-/// the panel's inset and border, the page gutters and the frame border).
-pub fn viewport(app: &App) -> [f32; 2] {
-    if let Some(v) = app.provenance.chain.graph.vp {
-        return v;
+fn viewport(app: &App) -> [f32; 2] {
+    app.provenance
+        .chain
+        .graph
+        .vp
+        .unwrap_or([800., HEIGHT - TOOLBAR])
+}
+
+impl GraphState {
+    // Use the same transform for layout, drawing and input. Fit is a mode:
+    // opening an inspector or resizing the window must fit the new viewport.
+    fn camera(&self, r: &AResult, sel: Option<&Sel>, vp: [f32; 2]) -> Camera {
+        match self.view {
+            View::Manual(cam) => {
+                if let Some(prev) = self.vp
+                    && prev != vp
+                {
+                    let p = model::selection_position(&r.layout, &r.edges, sel);
+                    return model::resize_camera(cam, prev, vp, p).bounded(&r.layout, vp);
+                }
+                cam
+            }
+            View::Fit => model::fit_camera(&r.layout, vp),
+            View::Initial => {
+                let fit = model::fit_camera(&r.layout, vp);
+                if fit.scale < READABLE
+                    && let Some(target) =
+                        sel.cloned().or_else(|| r.subject_node_id().map(Sel::node))
+                    && let Some(p) = model::selection_position(&r.layout, &r.edges, Some(&target))
+                {
+                    return context_camera(r, &target, p, vp);
+                }
+                fit
+            }
+        }
     }
-    let tk = app.tk();
-    let win = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let nav = if app.prefs.nav_collapsed {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    [
-        (win - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad() - 2.0).max(320.0),
-        HEIGHT,
-    ]
 }
 
-/// The camera the graph shows now: the user's, or the readable initial view.
-pub fn camera(app: &App) -> Option<Camera> {
+/// When the whole graph would be unreadable, try the directly connected
+/// cards together before falling back to the selected card alone.
+fn context_camera(r: &AResult, target: &Sel, p: Pos, vp: [f32; 2]) -> Camera {
+    let (mut lo, mut hi) = (p, p);
+    for edge in r.edges.iter().filter(|e| connected(e, target)) {
+        for id in [&edge.source, &edge.target] {
+            if let Some(q) = r.layout.positions.get(id) {
+                lo.x = lo.x.min(q.x);
+                lo.y = lo.y.min(q.y);
+                hi.x = hi.x.max(q.x);
+                hi.y = hi.y.max(q.y);
+            }
+        }
+    }
+    let scale = ((vp[0] - 24.) / (hi.x - lo.x + 210.))
+        .min((vp[1] - 24.) / (hi.y - lo.y + 70.))
+        .min(1.);
+    if scale < READABLE {
+        return model::focus_camera(p, vp);
+    }
+    Camera::centered(
+        Pos {
+            x: (lo.x + hi.x) / 2.,
+            y: (lo.y + hi.y) / 2.,
+        },
+        scale,
+        vp,
+    )
+}
+
+fn connected(e: &Edge, sel: &Sel) -> bool {
+    if sel.edge {
+        sel.id == e.id
+    } else {
+        sel.id == e.source || sel.id == e.target
+    }
+}
+
+fn camera(app: &App) -> Option<Camera> {
     let s = &app.provenance.chain;
-    let r = s.result.as_ref()?;
-    let vp = viewport(app);
-    Some(s.graph.cam.unwrap_or_else(|| {
-        model::initial_camera(&r.layout, vp, &r.nodes, &r.edges, s.sel.as_ref())
-    }))
+    Some(
+        s.graph
+            .camera(s.result.as_ref()?, s.sel.as_ref(), viewport(app)),
+    )
 }
 
-/// A new selection: the view is the user's from now on; a selection outside it is focused.
 pub fn on_select(app: &mut App, sel: &Sel) {
     let Some(cam) = camera(app) else { return };
     let s = &app.provenance.chain;
-    let Some(r) = s.result.clone() else { return };
+    let Some(r) = &s.result else { return };
     let vp = viewport(app);
-    let changed = s.sel.as_ref() != Some(sel);
-    let mut next = cam;
-    if changed
-        && let Some(p) = model::selection_position(&r.layout, &r.edges, Some(sel))
-        && !model::selection_in_view(p, cam, vp)
-    {
-        next = model::focus_camera(p, vp);
+    if let Some(p) = model::selection_position(&r.layout, &r.edges, Some(sel)) {
+        if !matches!(s.graph.view, View::Manual(_)) || cam.scale < READABLE {
+            // Recompute for the actual width after the inspector opens.
+            st(app).graph.view = View::Initial;
+        } else if !model::selection_in_view(p, cam, vp) {
+            set_cam(
+                app,
+                Camera::centered(p, cam.scale.min(((vp[0] - 24.) / 210.).max(0.025)), vp),
+            );
+        }
     }
-    st(app).graph.cam = Some(next);
 }
 
 fn set_cam(app: &mut App, c: Camera) {
-    st(app).graph.cam = Some(c);
+    let vp = viewport(app);
+    let s = st(app);
+    if let Some(r) = &s.result {
+        s.graph.view = View::Manual(c.bounded(&r.layout, vp));
+    }
 }
 
 fn zoom(app: &mut App, factor: f32, point: Option<Pos>) {
+    if factor == 1. || !factor.is_finite() {
+        return;
+    }
     let Some(c) = camera(app) else { return };
+    let Some(r) = &app.provenance.chain.result else {
+        return;
+    };
     let vp = viewport(app);
     let p = point.unwrap_or(Pos {
-        x: vp[0] / 2.0,
-        y: vp[1] / 2.0,
+        x: vp[0] / 2.,
+        y: vp[1] / 2.,
     });
-    set_cam(app, model::zoom_camera(c, factor, p));
+    set_cam(app, c.zoom(factor, p, &r.layout, vp));
 }
 
 fn fit(app: &mut App) {
-    let s = &app.provenance.chain;
-    let Some(r) = s.result.clone() else { return };
-    let vp = viewport(app);
-    set_cam(app, model::fit_camera(&r.layout, vp));
+    st(app).graph.view = View::Fit;
 }
 
-/// `F` / the crosshair: the readable view of the selection (or the initial anchor).
 fn focus(app: &mut App) {
     let s = &app.provenance.chain;
-    let Some(r) = s.result.clone() else { return };
-    let vp = viewport(app);
-    let c = model::initial_camera(&r.layout, vp, &r.nodes, &r.edges, s.sel.as_ref());
-    set_cam(app, c);
+    let Some(p) = s
+        .result
+        .as_ref()
+        .and_then(|r| r.focus_position(s.sel.as_ref()))
+    else {
+        return;
+    };
+    set_cam(app, model::focus_camera(p, viewport(app)));
 }
 
 fn pan(app: &mut App, dx: f32, dy: f32) {
-    if let Some(c) = camera(app) {
+    if (dx != 0. || dy != 0.)
+        && let Some(c) = camera(app)
+    {
         set_cam(
             app,
             Camera {
@@ -119,6 +189,33 @@ fn pan(app: &mut App, dx: f32, dy: f32) {
                 ..c
             },
         );
+    }
+}
+
+/// A press can start anywhere, including over a node or edge button. Rune
+/// suppresses the button's activation once the pointer has dragged.
+fn drag_graph(a: &mut App, d: &mut rune::Drag, _tx: &mut Tx) {
+    let s = st(a);
+    if d.phase == rune::Phase::Down {
+        s.graph.drag_from = Some(s.graph.view);
+        return;
+    }
+    let Some(from) = s.graph.drag_from else {
+        return;
+    };
+    if d.phase == rune::Phase::Up {
+        s.graph.drag_from = None;
+    }
+    if d.cancelled() {
+        s.graph.view = from;
+        return;
+    }
+    if d.dx.hypot(d.dy) >= 4. {
+        d.data = 1.;
+    }
+    if d.data != 0. {
+        s.graph.view = from;
+        pan(a, d.dx, d.dy);
     }
 }
 
@@ -269,21 +366,6 @@ fn circle(cx: f32, cy: f32, r: f32, n: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
-fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    Path::new()
-        .move_to([x + r, y])
-        .line_to([x + w - r, y])
-        .quad_to([x + w, y], [x + w, y + r])
-        .line_to([x + w, y + h - r])
-        .quad_to([x + w, y + h], [x + w - r, y + h])
-        .line_to([x + r, y + h])
-        .quad_to([x, y + h], [x, y + h - r])
-        .line_to([x, y + r])
-        .quad_to([x, y], [x + r, y])
-        .close()
-}
-
 /// The rounded rectangle's outline as points (for dashing).
 fn rect_outline(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 2]> {
     let r = r.min(w / 2.0).min(h / 2.0);
@@ -315,10 +397,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .map(|[w, _]| w)
         .filter(|w| *w > 0.0)
         .unwrap_or_else(|| viewport(app)[0]);
-    let vp = [w, HEIGHT];
-    let c = s.graph.cam.unwrap_or_else(|| {
-        model::initial_camera(&r.layout, vp, &r.nodes, &r.edges, s.sel.as_ref())
-    });
+    let h = HEIGHT - TOOLBAR;
+    let vp = [w, h];
+    let c = s.graph.camera(&r, s.sel.as_ref(), vp);
     let hide = app.prefs.hide_sensitive();
     let highlighted: std::collections::HashSet<&str> =
         s.highlighted.iter().map(String::as_str).collect();
@@ -330,7 +411,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let mut shape = Shape::new();
     let grid = fg.alpha(0.13);
     let mut y = 1.0;
-    while y < HEIGHT {
+    while y < h {
         let mut x = 1.0;
         while x < w {
             shape = shape.fill(circle(x, y, 0.7, 6), grid);
@@ -340,7 +421,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     }
     // Edges.
     let margin = 300.0 * c.scale.max(0.2);
+    let mut neighbors = std::collections::HashSet::new();
     for e in &r.edges {
+        let connected = s.sel.as_ref().is_some_and(|sel| connected(e, sel));
+        if connected {
+            neighbors.insert(e.source.as_str());
+            neighbors.insert(e.target.as_str());
+        }
         let (Some(a), Some(b)) = (
             r.layout.positions.get(&e.source),
             r.layout.positions.get(&e.target),
@@ -351,22 +438,28 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         if (sa[0].max(sb[0]) < -margin)
             || (sa[0].min(sb[0]) > w + margin)
             || (sa[1].max(sb[1]) < -margin)
-            || (sa[1].min(sb[1]) > HEIGHT + margin)
+            || (sa[1].min(sb[1]) > h + margin)
         {
             continue;
         }
         let (appearance, dash) = edge_style(e);
-        let active = s.sel.as_ref().is_some_and(|x| x.edge && x.id == e.id)
+        let active = connected
             || (highlighted.contains(e.source.as_str()) && highlighted.contains(e.target.as_str()));
         let impaired = appearance == "muted" || appearance == "danger";
         let color = edge_color(tk, appearance).alpha(if active {
             1.0
+        } else if s.sel.is_some() && !impaired {
+            0.18
         } else if impaired {
             0.7
         } else {
             0.5
         });
-        let width = (if active { 3.0 } else { 1.5 }) * c.scale;
+        let width = if active {
+            (3.0 * c.scale).max(1.75)
+        } else {
+            (1.5 * c.scale).max(0.7)
+        };
         let pts: Vec<[f32; 2]> = edge_points(*a, *b)
             .into_iter()
             .map(|q| to_screen(q, c))
@@ -376,7 +469,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 shape = shape.stroke_with(pts.clone(), false, width.max(0.3), LineCap::Butt, color)
             }
             Some((on, off)) => {
-                for d in dashed(&pts, on * c.scale, off * c.scale) {
+                for d in dashed(&pts, on * c.scale.max(0.5), off * c.scale.max(0.5)) {
                     shape = shape.stroke_with(d, false, width.max(0.3), LineCap::Butt, color);
                 }
             }
@@ -397,7 +490,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 [base[0] - uy * half, base[1] + ux * half],
                 [base[0] + uy * half, base[1] - ux * half],
             ],
-            edge_color(tk, appearance),
+            color,
         );
     }
     // Node bodies are elements; dashed rings (the subject, missing/stale evidence) are drawn here.
@@ -427,18 +520,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             }
         }
         let status = n.status.as_deref().unwrap_or("");
-        let selected = s.sel.as_ref().is_some_and(|x| !x.edge && x.id == n.id);
-        if !selected && matches!(status, "missing" | "stale" | "conflicting") {
+        if matches!(status, "missing" | "stale" | "conflicting") {
             let ink = if status == "missing" {
                 fg.alpha(0.18)
             } else {
                 ca::hypothesis()
             };
             let outline = rect_outline(
-                x - 99.0 * c.scale,
-                y - 29.0 * c.scale,
-                198.0 * c.scale,
-                58.0 * c.scale,
+                x - 102.0 * c.scale,
+                y - 32.0 * c.scale,
+                204.0 * c.scale,
+                64.0 * c.scale,
                 (if capsule { 26.0 } else { 8.0 }) * c.scale,
             );
             for d in dashed(&outline, 4.0 * c.scale, 3.0 * c.scale) {
@@ -446,71 +538,50 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             }
         }
     }
-    let _ = rounded_rect;
-
     let mut container = el()
         .key(KEY)
         .w_full()
-        .h(HEIGHT)
+        .h(h)
         .fill(bg)
         .clip_rounded(0.0)
         .role("group")
         .label(t("chainAnalysis:graph.label"))
         .help(t("chainAnalysis:graph.help"))
         .focusable(true)
-        .on_layout(move |a: &mut App, rect: [f32; 4]| {
+        .on_layout(|a: &mut App, rect: [f32; 4]| {
             let next = [rect[2], rect[3]];
-            let estimate = viewport(a);
-            let g = &mut a.provenance.chain.graph;
-            if let (prev, Some(cam)) = (g.vp.unwrap_or(estimate), g.cam)
-                && prev != next
-            {
-                g.cam = Some(model::resize_camera(cam, prev, next));
+            let s = st(a);
+            if next[0] <= 0. || next[1] <= 0. || s.graph.vp == Some(next) {
+                return;
             }
-            g.vp = Some(next);
+            if matches!(s.graph.view, View::Manual(_))
+                && let Some(r) = &s.result
+            {
+                s.graph.view = View::Manual(s.graph.camera(r, s.sel.as_ref(), next));
+            }
+            s.graph.drag_from = None;
+            s.graph.vp = Some(next);
         })
-        .on_drag(
-            |a: &mut App, d: &mut rune::Drag, _tx: &mut Tx| match d.phase {
-                rune::Phase::Down => {
-                    let c = camera(a);
-                    st(a).graph.drag_from = c;
-                }
-                rune::Phase::Up => {
-                    let from = st(a).graph.drag_from.take();
-                    if d.dx.abs() < 3.0 && d.dy.abs() < 3.0 {
-                        if let Some(id) = pick_edge(a, [d.x, d.y]) {
-                            super::select(a, Sel { edge: true, id });
-                        }
-                    } else if let Some(f) = from {
-                        set_cam(
-                            a,
-                            Camera {
-                                x: f.x + d.dx,
-                                y: f.y + d.dy,
-                                ..f
-                            },
-                        );
-                    }
-                }
-                _ => {
-                    if let Some(f) = a.provenance.chain.graph.drag_from
-                        && (d.dx.abs() >= 3.0 || d.dy.abs() >= 3.0)
-                    {
-                        set_cam(
-                            a,
-                            Camera {
-                                x: f.x + d.dx,
-                                y: f.y + d.dy,
-                                ..f
-                            },
-                        );
-                    }
-                }
-            },
-        )
+        .on_drag(|a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
+            drag_graph(a, d, tx);
+            if d.phase == rune::Phase::Up
+                && !d.cancelled()
+                && d.data == 0.
+                && let Some(id) = pick_edge(a, [d.x, d.y])
+            {
+                super::select(a, Sel { edge: true, id });
+            }
+        })
         .on_wheel(|a: &mut App, e: rune::WheelEvent, _tx: &mut Tx| {
-            let delta = (-e.dy).clamp(-200.0, 200.0);
-            zoom(a, (-delta * 0.003).exp(), Some(Pos { x: e.x, y: e.y }));
+            if e.precise || e.touch || e.dx != 0. {
+                pan(a, e.dx, e.dy);
+            } else {
+                let factor = e.ticks.map_or_else(
+                    || (e.dy.clamp(-120., 120.) * 0.003).exp(),
+                    |n| 1.2f32.powf(n.clamp(-3., 3.)),
+                );
+                zoom(a, factor, Some(Pos { x: e.x, y: e.y }));
+            }
             true
         })
         .on_magnify(|a: &mut App, e: rune::MagnifyEvent, _tx: &mut Tx| {
@@ -535,7 +606,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             }
             true
         })
-        .child(canvas(shape).absolute(0.0, 0.0).size(w, HEIGHT).inert());
+        .child(canvas(shape).absolute(0.0, 0.0).size(w, h).inert());
 
     // Edges in view, as buttons at their midpoints (the web's focusable edge paths).
     for e in &r.edges {
@@ -547,7 +618,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         };
         let pts = edge_points(*a, *b);
         let [mx, my] = to_screen(pts[pts.len() / 2], c);
-        if mx < 0.0 || mx > w || my < 0.0 || my > HEIGHT {
+        if mx < 0.0 || mx > w || my < 0.0 || my > h {
             continue;
         }
         let status = e
@@ -578,6 +649,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .help(format!("{label} · {}", e.evidence_level))
                 .focusable(true)
                 .cursor(rune::Cursor::Pointer)
+                .on_drag(drag_graph)
                 .on_press(move |a: &mut App| {
                     super::select(
                         a,
@@ -589,62 +661,56 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 }),
         );
     }
-    // Nodes in (and just around) the view, as buttons.
+    // Keep off-screen nodes out of the keyboard focus order.
     let mut visible = 0usize;
     for n in &r.nodes {
         let Some(p) = r.layout.positions.get(&n.id).copied() else {
             continue;
         };
-        let [sx, sy] = to_screen([p.x, p.y], c);
-        if sx + 99.0 * c.scale < -40.0
-            || sx - 99.0 * c.scale > w + 40.0
-            || sy + 29.0 * c.scale < -40.0
-            || sy - 29.0 * c.scale > HEIGHT + 40.0
-        {
+        if !in_view(p) {
             continue;
         }
-        if in_view(p) {
-            visible += 1;
-        }
+        visible += 1;
         container = container.child(node_el(
             tk,
             n,
             p,
             c,
             s.sel.as_ref(),
-            highlighted.contains(n.id.as_str()),
+            highlighted.contains(n.id.as_str()) || neighbors.contains(n.id.as_str()),
             hide,
         ));
     }
-    container = container
-        .child(controls(tk, c, s.sel.is_some()))
-        .child(minimap(
-            tk,
-            &r.layout,
-            c,
-            vp,
-            s.sel.as_ref(),
-            visible,
-            r.nodes.len(),
-        ))
-        .child(
-            row()
-                .pin(Some(12.0), None, None, Some(12.0))
-                .px(8.0)
-                .py(5.0)
-                .radius(8.0)
-                .border(1.0, tk.border)
-                .border_layout()
-                .fill(tk.card.alpha(0.95))
-                .inert()
-                .a11y_hidden()
-                .child(
-                    text(t("chainAnalysis:graph.help"))
-                        .font(tk.px(10.0, 400.0))
-                        .color(tk.muted_fg),
-                ),
+    let count = tr(
+        "chainAnalysis:graph.inView",
+        &[
+            ("visible", &visible.to_string()),
+            ("total", &r.nodes.len().to_string()),
+        ],
+    );
+    let mut bar = row()
+        .w_full()
+        .h(TOOLBAR)
+        .center_y()
+        .px(10.)
+        .gap(10.)
+        .border_sides([0., 0., 1., 0.], tk.border)
+        .child(controls(tk, c, s.sel.is_some(), w < tk.r(32.)))
+        .child(el().grow(1.));
+    if w >= tk.r(40.) {
+        bar = bar.child(
+            text(count)
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .single_line()
+                .truncate()
+                .min_w(0.),
         );
-    container
+    }
+    if w >= tk.r(24.) {
+        bar = bar.child(minimap(tk, &r.layout, c, vp, s.sel.as_ref()));
+    }
+    col().w_full().min_w(0.).child(bar).child(container)
 }
 
 /// One node card or capsule at its camera position (`GraphMarks`).
@@ -662,33 +728,18 @@ fn node_el(
     let capsule = n.kind == "output";
     let selected = sel.is_some_and(|x| !x.edge && x.id == n.id);
     let status = n.status.as_deref().unwrap_or("");
-    let amount = model::format_amount(n.amount_msat.as_deref(), n.asset.as_deref());
-    let shown_amount = if hide {
-        crate::theme::MASK.to_owned()
-    } else {
-        amount.clone()
-    };
-    let label = model::node_caption(n, 26);
-    let label = if label.chars().count() > 26 {
-        format!("{}…", label.chars().take(25).collect::<String>())
-    } else {
-        label
-    };
-    let detail = if capsule {
+    let shown_amount = n.display_amount(hide);
+    let label = model::node_caption(n, 22);
+    let detail = if n.amount_msat.is_some() {
         shown_amount.clone()
     } else {
         format!("{} · {}", n.chain, n.network)
-    };
-    let detail = if detail.chars().count() > 30 {
-        format!("{}…", detail.chars().take(29).collect::<String>())
-    } else {
-        detail
     };
     let title = format!("{}\n{}\n{}", n.label, n.identity(), shown_amount);
     let (fill, stroke, sw) = if selected {
         (tk.card.mix(ca::physical(), 0.12), ca::physical(), 2.5)
     } else if highlighted {
-        (tk.card, ca::physical(), 2.0)
+        (tk.card.mix(tk.fg, 0.06), tk.fg.alpha(0.65), 2.0)
     } else if matches!(status, "stale" | "conflicting" | "missing") {
         (tk.card, Color::TRANSPARENT, 1.0)
     } else {
@@ -708,38 +759,53 @@ fn node_el(
         .checked(selected)
         .focusable(true)
         .cursor(rune::Cursor::Pointer)
+        .on_drag(drag_graph)
         .on_press(move |a: &mut App| super::select(a, Sel::node(id.clone())));
-    if s >= 0.2 {
+    let dot = if n.wallet_ids.is_empty() {
+        ca::muted()
+    } else {
+        ca::owned()
+    };
+    if s >= READABLE {
         let pad = sw * s / 2.0;
-        let dot = if n.wallet_ids.is_empty() {
-            ca::muted()
-        } else {
-            ca::owned()
-        };
         e = e
             .child(crate::ui::dot(6.0 * s, dot).absolute(pad + 15.0 * s, pad + 19.0 * s))
             .child(
                 text(label)
-                    .font(tk.px(11.0 * s, 500.0).mono().lh(14.0 * s))
+                    .w(156. * s)
+                    .single_line()
+                    .truncate_middle()
+                    .font(
+                        tk.px((12.0 * s).max(10.), 500.0)
+                            .mono()
+                            .lh((15.0 * s).max(12.)),
+                    )
                     .color(tk.fg)
                     .absolute(pad + 28.0 * s, pad + 15.0 * s)
                     .a11y_hidden(),
             )
             .child(
                 text(detail)
-                    .font(tk.px(10.0 * s, 400.0).mono().lh(13.0 * s))
+                    .w(156. * s)
+                    .single_line()
+                    .truncate()
+                    .font(
+                        tk.px((11.0 * s).max(9.), 400.0)
+                            .mono()
+                            .lh((14.0 * s).max(11.)),
+                    )
                     .color(tk.muted_fg)
                     .absolute(pad + 28.0 * s, pad + 34.0 * s)
                     .a11y_hidden(),
             );
+    } else {
+        e = e.center().child(crate::ui::dot(16. * s, dot));
     }
     e
 }
 
-/// `.ca-graph-controls`: zoom in/out, Fit graph, focus, and the zoom percentage. The floating
-/// card stays the canvas's own (it sits over the graph); its controls are the shared `Xs` ghost
-/// buttons.
-fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
+/// Keep the graph's full viewport available for nodes at every scale.
+fn controls(tk: &Tk, c: Camera, selected: bool, compact: bool) -> El {
     let btn = |k: &str, glyph: &'static rune::Icon, label: String| {
         button::icon_button(tk, k, Variant::Ghost, tk.r(1.75), glyph, tk.r(0.875), label)
     };
@@ -749,15 +815,22 @@ fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
     } else {
         "chainAnalysis:graph.readableView"
     });
+    let fit_button = if compact {
+        btn("ca-fit", &I::FOCUS, fit_label)
+    } else {
+        button::button(
+            tk,
+            "ca-fit",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::FOCUS),
+            &fit_label,
+            true,
+        )
+    };
     row()
-        .absolute(12.0, 12.0)
-        .padding(4.0)
-        .gap(4.0)
+        .gap(4.)
         .center_y()
-        .radius((tk.r(1.75) + 8.0) / 2.0)
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.card.alpha(0.95))
         .child(
             btn("ca-zoom-in", &I::PLUS, t("chainAnalysis:graph.zoomIn"))
                 .on_press(|a: &mut App| zoom(a, 1.3, None)),
@@ -766,19 +839,7 @@ fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
             btn("ca-zoom-out", &I::MINUS, t("chainAnalysis:graph.zoomOut"))
                 .on_press(|a: &mut App| zoom(a, 1.0 / 1.3, None)),
         )
-        .child(
-            button::button(
-                tk,
-                "ca-fit",
-                Variant::Ghost,
-                Size::Xs,
-                Some(&I::FOCUS),
-                &fit_label,
-                true,
-            )
-            .help(fit_label.clone())
-            .on_press(fit),
-        )
+        .child(fit_button.on_press(fit))
         .child(btn("ca-focus", &I::CROSSHAIR, focus_label).on_press(focus))
         .child(
             row().min_w(40.0).justify_center().child(
@@ -789,18 +850,11 @@ fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
         )
 }
 
-/// `.ca-graph-overview`: every node as a dot, the viewport as a rectangle; a click centres the
-/// view there, Enter fits.
-fn minimap(
-    tk: &Tk,
-    l: &model::Layout,
-    c: Camera,
-    vp: [f32; 2],
-    sel: Option<&Sel>,
-    visible: usize,
-    total: usize,
-) -> El {
-    let o = model::overview(l, c, vp, 164.0, 60.0);
+/// Click to recenter or drag the viewport rectangle without changing zoom.
+fn minimap(tk: &Tk, l: &model::Layout, c: Camera, vp: [f32; 2], sel: Option<&Sel>) -> El {
+    const W: f32 = 134.;
+    const H: f32 = 46.;
+    let o = model::overview(l, c, vp, W, H);
     let mut shape = Shape::new();
     for id in &l.order {
         let Some(p) = l.positions.get(id) else {
@@ -835,56 +889,52 @@ fn minimap(
         LineCap::Butt,
         ca::physical(),
     );
-    let (scale, ox, oy, lw, lh) = (o.scale, o.x, o.y, l.width, l.height);
-    col()
-        .pin(None, None, Some(12.0), Some(12.0))
-        .w(164.0)
-        .radius(8.0)
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.card.alpha(0.95))
-        .clip_rounded(8.0)
-        .child(
-            el().key("ca-overview")
-                .size(162.0, 60.0)
-                .role("button")
-                .label(t("chainAnalysis:graph.overview"))
-                .help(t("chainAnalysis:graph.overview"))
-                .focusable(true)
-                .cursor(rune::Cursor::Crosshair)
-                .on_drag(move |a: &mut App, d: &mut rune::Drag, _tx: &mut Tx| {
-                    if d.phase == rune::Phase::Up {
-                        let pos = Pos {
-                            x: ((d.x * 164.0 / 162.0 - ox) / scale).clamp(0.0, lw),
-                            y: ((d.y - oy) / scale).clamp(0.0, lh),
-                        };
-                        let vp = viewport(a);
-                        set_cam(a, model::focus_camera(pos, vp));
-                    }
-                })
-                .on_key(|a: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-                    if tx.focused() == Some("ca-overview")
-                        && (matches!(ev.key, Key::Enter)
-                            || matches!(&ev.key, Key::Text(s) if s == " "))
-                    {
-                        fit(a);
-                        return true;
-                    }
-                    false
-                })
-                .child(canvas(shape).absolute(0.0, 0.0).size(164.0, 60.0).inert()),
-        )
-        .child(
-            row().w_full().px(6.0).pb(6.0).justify_center().child(
-                text(tr(
-                    "chainAnalysis:graph.inView",
-                    &[
-                        ("visible", &visible.to_string()),
-                        ("total", &total.to_string()),
-                    ],
-                ))
-                .font(tk.px(10.0, 400.0).features("'tnum' 1"))
-                .color(tk.muted_fg),
-            ),
-        )
+    let (lw, lh) = (l.width, l.height);
+    el().key("ca-overview")
+        .size(W, H)
+        .radius(6.)
+        .fill(tk.muted.alpha(0.35))
+        .border(1., tk.border)
+        .role("button")
+        .label(t("chainAnalysis:graph.overview"))
+        .help(t("chainAnalysis:graph.overview"))
+        .focusable(true)
+        .cursor(rune::Cursor::Crosshair)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, _tx: &mut Tx| {
+            if d.cancelled() {
+                return;
+            }
+            if d.phase == rune::Phase::Down {
+                if (rx..=rx + rw).contains(&d.x) && (ry..=ry + rh).contains(&d.y) {
+                    d.set_data_xy([
+                        o.x + (vp[0] / 2. - c.x) * o.scale / c.scale - d.x,
+                        o.y + (vp[1] / 2. - c.y) * o.scale / c.scale - d.y,
+                    ]);
+                }
+                return;
+            }
+            let [dx, dy] = if d.phase == rune::Phase::Up && d.dx.hypot(d.dy) < 2. {
+                [0., 0.]
+            } else {
+                d.data_xy()
+            };
+            let pos = Pos {
+                x: ((d.x + dx - o.x) / o.scale).clamp(0., lw),
+                y: ((d.y + dy - o.y) / o.scale).clamp(0., lh),
+            };
+            set_cam(a, Camera::centered(pos, c.scale, vp));
+        })
+        .on_key(|a: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+            if tx.focused() == Some("ca-overview")
+                && (matches!(ev.key, Key::Enter) || matches!(&ev.key, Key::Text(s) if s == " "))
+            {
+                fit(a);
+                return true;
+            }
+            false
+        })
+        .child(canvas(shape).absolute(0., 0.).size(W, H).inert())
 }
+
+#[cfg(test)]
+mod tests;
