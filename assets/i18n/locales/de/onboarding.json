@@ -652,7 +652,7 @@
       "description": "Blendet den Assistenten und den Chat aus."
     },
     "offlineNote": "Du kannst den Assistenten in den Einstellungen wieder einschalten.",
-    "existingFolder": "Assistent und Chat für alle Bücher in dieser App anzeigen. Bestehende Anbieter verwaltest du unter Einstellungen → Assistent."
+    "existingFolder": "Assistent und Chat für alle Bücher in dieser App anzeigen. Bestehende Provider verwaltest du unter Einstellungen → Assistent."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
