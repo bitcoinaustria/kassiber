@@ -1293,8 +1293,13 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   never marked. Each mark carries a Kassiber marker attribute
   (`at.bitcoinaustria.kassiber.backup-excluded`), so turning the setting off,
   or encrypting the book, removes Kassiber's marks and never one the user set.
-  If removal fails, Kassiber keeps its marker, warns in Settings → Data and
-  retries after a minute while the book remains open.
+  Before removing an exclusion, Kassiber changes its marker to record that
+  cleanup has started. If the exclusion is removed but the marker remains,
+  a retry removes only the marker. A new exclusion set by the user stays in
+  place. If removing the exclusion fails, Kassiber tries to restore the
+  ownership marker for a retry. If that write also fails, it leaves the
+  exclusion in place. Failures appear in Settings → Data and are rechecked
+  after a minute while the book remains open.
   An excluded unencrypted book is not in any Time Machine backup; keep a copy
   with an encrypted `.kassiber` backup. Windows and Linux backup tools have no
   per-file attribute Kassiber can set; the Data page asks the user to exclude

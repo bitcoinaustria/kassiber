@@ -45,6 +45,8 @@ pub const EXCLUDE_VALUE: [u8; 61] = [
 ];
 /// Kassiber's own note that it set [`EXCLUDE`] on an item.
 pub const MARKER: &str = "at.bitcoinaustria.kassiber.backup-excluded";
+const OWNED: u8 = b'1';
+const RELEASING: u8 = b'0';
 /// The plaintext database `secrets init` keeps as a rollback (privacy-and-security.md).
 pub const ROLLBACK: &str = "kassiber.pre-encryption.sqlite3.bak";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -142,9 +144,30 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn release(&mut self, mut remove: impl FnMut(&str) -> bool) {
-        // Keep ownership evidence for the next attempt if the exclusion is still there.
-        if remove(EXCLUDE) && remove(MARKER) {
+    fn release(
+        &mut self,
+        marker: u8,
+        mut set_marker: impl FnMut(u8) -> bool,
+        mut remove: impl FnMut(&str) -> bool,
+    ) {
+        // Retire ownership first. If marker cleanup fails or the app exits, the next
+        // pass must leave any exclusion the user added since then alone.
+        if marker == OWNED {
+            if !set_marker(RELEASING) {
+                self.failed += 1;
+                return;
+            }
+            if !remove(EXCLUDE) {
+                // Only a failed removal can restore ownership for another attempt.
+                // If this write also fails, err on the side of keeping the exclusion.
+                set_marker(OWNED);
+                self.failed += 1;
+                return;
+            }
+        } else if marker != RELEASING {
+            return;
+        }
+        if remove(MARKER) {
             self.released += 1;
         } else {
             self.failed += 1;
@@ -161,7 +184,7 @@ pub fn apply(sel: &Selection) -> Outcome {
             continue;
         }
         if xattr::has(p, EXCLUDE)
-            || (xattr::set(p, EXCLUDE, &EXCLUDE_VALUE) && xattr::set(p, MARKER, b"1"))
+            || (xattr::set(p, EXCLUDE, &EXCLUDE_VALUE) && xattr::set(p, MARKER, &[OWNED]))
         {
             out.excluded += 1;
         } else {
@@ -169,8 +192,14 @@ pub fn apply(sel: &Selection) -> Outcome {
         }
     }
     for p in &sel.release {
-        if std::fs::symlink_metadata(p).is_ok() && xattr::has(p, MARKER) {
-            out.release(|name| xattr::remove(p, name));
+        match xattr::marker(p) {
+            Ok(Some(marker)) => out.release(
+                marker,
+                |value| xattr::replace_marker(p, value),
+                |name| xattr::remove(p, name),
+            ),
+            Ok(None) => {}
+            Err(_) => out.failed += 1,
         }
     }
     out
@@ -185,6 +214,9 @@ mod xattr {
     use std::path::Path;
 
     const NOFOLLOW: c_int = 0x0001;
+    const CREATE: c_int = 0x0002;
+    const REPLACE: c_int = 0x0004;
+    const ENOATTR: i32 = 93; // Darwin <sys/errno.h>
 
     unsafe extern "C" {
         fn getxattr(
@@ -217,13 +249,57 @@ mod xattr {
         c(path, name).is_some_and(|(p, n)| unsafe { getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0, 0, NOFOLLOW) } >= 0)
     }
 
+    pub fn marker(path: &Path) -> std::io::Result<Option<u8>> {
+        let (p, n) = c(path, super::MARKER).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let mut byte = 0u8;
+        let len = unsafe {
+            getxattr(
+                p.as_ptr(),
+                n.as_ptr(),
+                (&raw mut byte).cast(),
+                1,
+                0,
+                NOFOLLOW,
+            )
+        };
+        if len < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(ENOATTR) {
+                return Ok(None);
+            }
+            return Err(err);
+        }
+        Ok((len == 1).then_some(byte))
+    }
+
     pub fn set(path: &Path, name: &str, value: &[u8]) -> bool {
-        c(path, name).is_some_and(|(p, n)| unsafe { setxattr(p.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0, NOFOLLOW) } == 0)
+        // Never overwrite an exclusion that appeared after the initial check.
+        let flags = if name == super::EXCLUDE { CREATE } else { 0 };
+        write(path, name, value, flags)
+    }
+
+    pub fn replace_marker(path: &Path, value: u8) -> bool {
+        write(path, super::MARKER, &[value], REPLACE)
+    }
+
+    fn write(path: &Path, name: &str, value: &[u8], flags: c_int) -> bool {
+        c(path, name).is_some_and(|(p, n)| {
+            let result = unsafe {
+                setxattr(
+                    p.as_ptr(),
+                    n.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    NOFOLLOW | flags,
+                )
+            };
+            result == 0
+        })
     }
 
     /// Only a successful removal or Darwin's ENOATTR proves the attribute is gone.
     pub fn remove(path: &Path, name: &str) -> bool {
-        const ENOATTR: i32 = 93; // Darwin <sys/errno.h>
         c(path, name).is_some_and(|(p, n)| {
             let result = unsafe { removexattr(p.as_ptr(), n.as_ptr(), NOFOLLOW) };
             result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(ENOATTR)
@@ -234,6 +310,12 @@ mod xattr {
 #[cfg(not(target_os = "macos"))]
 mod xattr {
     use std::path::Path;
+    pub fn marker(_: &Path) -> std::io::Result<Option<u8>> {
+        Ok(None)
+    }
+    pub fn replace_marker(_: &Path, _: u8) -> bool {
+        false
+    }
     pub fn has(_: &Path, _: &str) -> bool {
         false
     }
@@ -491,15 +573,45 @@ mod tests {
     #[test]
     fn failed_release_preserves_ownership_for_retry() {
         let mut out = Outcome::default();
-        out.release(|name| {
+        let marker = Cell::new(OWNED);
+        let set = |value| {
+            marker.set(value);
+            true
+        };
+        out.release(marker.get(), set, |name| {
             assert_eq!(name, EXCLUDE, "must not remove the marker after a failure");
             false
         });
+        assert_eq!(marker.get(), OWNED);
         assert_eq!((out.failed, out.released), (1, 0));
-        out.release(|name| name != MARKER);
-        assert_eq!((out.failed, out.released), (2, 0));
-        out.release(|_| true);
-        assert_eq!((out.failed, out.released), (2, 1));
+        out.release(marker.get(), set, |_| true);
+        assert_eq!((out.failed, out.released), (1, 1));
+    }
+
+    #[test]
+    fn leftover_marker_cannot_release_a_replacement_exclusion() {
+        let mut out = Outcome::default();
+        let marker = Cell::new(OWNED);
+        out.release(
+            marker.get(),
+            |value| {
+                marker.set(value);
+                true
+            },
+            |name| name != MARKER,
+        );
+        assert_eq!((out.failed, out.released), (1, 0));
+        // The user adds an exclusion before the next pass. Only the marker is ours.
+        let mut retry = Outcome::default();
+        retry.release(
+            marker.get(),
+            |_| unreachable!(),
+            |name| {
+                assert_eq!(name, MARKER);
+                true
+            },
+        );
+        assert_eq!((retry.failed, retry.released), (0, 1));
     }
 
     #[test]
@@ -772,6 +884,14 @@ mod tests {
         assert_eq!(out.released, 3);
         assert!(!xattr::has(&db, EXCLUDE) && !xattr::has(&db, MARKER));
         assert!(xattr::has(&mine, EXCLUDE), "the user's own exclusion stays");
+        // A failed cleanup left only a retired marker alongside a new user exclusion.
+        assert!(xattr::set(&mine, MARKER, &[RELEASING]));
+        assert_eq!(apply(&selection(&b, false)).released, 1);
+        assert!(xattr::has(&mine, EXCLUDE) && !xattr::has(&mine, MARKER));
+        // An oversized marker makes the one-byte read fail with ERANGE. Retry later.
+        assert!(xattr::set(&mine, MARKER, b"11"));
+        assert_eq!(apply(&selection(&b, false)).failed, 1);
+        assert!(xattr::has(&mine, EXCLUDE) && xattr::has(&mine, MARKER));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
