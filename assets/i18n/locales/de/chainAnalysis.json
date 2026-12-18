@@ -79,10 +79,11 @@
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
     "fit": "Graph einpassen",
-    "help": "Ziehen oder Pfeiltasten zum Verschieben · Scrollen oder + / − zum Zoomen · 0 einpassen · F für lesbare Ansicht",
+    "help": "Ziehen, mit zwei Fingern scrollen oder Pfeiltasten zum Verschieben · Aufziehen, Mausrad oder + / − zum Zoomen · 0 einpassen · F zentrieren",
+    "connections": "Direkte Verbindungen",
     "focusSelection": "Auswahl zentrieren",
     "readableView": "Zur lesbaren Ansicht zurückkehren",
-    "overview": "Graph-Übersicht. Klicke zum Navigieren; drücke Enter zum Einpassen.",
+    "overview": "Graph-Übersicht. Klicke oder ziehe, um den Ausschnitt zu verschieben. Enter passt den Graphen ein.",
     "inView": "{{visible}} von {{total}} Knoten sichtbar",
     "subject": "Ausgangspunkt der ausgeführten Abfrage"
   },

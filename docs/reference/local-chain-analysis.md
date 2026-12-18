@@ -125,8 +125,16 @@ Start with an overview or enter a transaction ID, outpoint, address, wallet ID
 (`wallet:<id>`), local transaction record or canonical graph node ID. Choose
 Bitcoin or Liquid and the network when an identifier is ambiguous. Trace forward
 to destinations, backward to sources, or find paths between two subjects. Select
-a node to inspect its evidence and continue the trace. Pan, zoom and fit the
-graph; the table-like evidence panels retain the exact data behind it.
+a node to highlight its direct connections. Follow a link in the inspector to
+move within the same result. Only an explicit trace starts a new query.
+
+The overview fits the graph. For large results the graph focuses on the selected
+node or unique starting point and includes its direct neighbors when they fit
+at a readable scale. Drag or scroll with two fingers to pan. Pinch or use
+the mouse wheel to zoom around the pointer. The minimap moves the viewport at
+the current zoom. With the graph focused, press **0** to fit everything or
+**F** to center the selection or starting point at a readable scale. Details
+move below the graph in narrow windows.
 
 The engine distinguishes:
 
