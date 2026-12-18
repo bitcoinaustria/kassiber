@@ -196,7 +196,7 @@ fn snapshot_get(snapshot: &Value, key: &str) -> Result<Value> {
     Ok(value(snapshot, key))
 }
 
-fn update_transaction(
+pub(super) fn update_transaction(
     conn: &Connection,
     profile: &str,
     transaction: &Value,
@@ -318,7 +318,7 @@ fn arithmetic(e: kassiber_pydecimal::DecimalError) -> AppError {
 
 /// `pricing_payload`'s `exact_decimal(finite_decimal(value, field))`: a
 /// bounded price with every zero canonical.
-fn exact_decimal(v: &Value, field: &str) -> Result<Value> {
+pub(super) fn exact_decimal(v: &Value, field: &str) -> Result<Value> {
     if !present(v) {
         return Ok(Value::Null);
     }
@@ -329,7 +329,7 @@ fn exact_decimal(v: &Value, field: &str) -> Result<Value> {
 
 /// `pricing_payload(amount_msat=tx["amount"], ...)` (f823b4729): the prices
 /// must also imply bounded valuations for the transaction's own quantity.
-fn validate_derived(amount: &Value, rate: &Value, value: &Value) -> Result<()> {
+pub(super) fn validate_derived(amount: &Value, rate: &Value, value: &Value) -> Result<()> {
     let amount = integer(amount)?
         .to_string()
         .parse::<Decimal>()
@@ -350,7 +350,7 @@ fn validate_derived(amount: &Value, rate: &Value, value: &Value) -> Result<()> {
     })
 }
 
-fn float(v: &Value) -> Value {
+pub(super) fn float(v: &Value) -> Value {
     match v {
         Value::Str(t) => t
             .as_str()
@@ -442,7 +442,11 @@ fn batch_members(
 
 /// `find_active_review_for_transaction`: the active authored custody
 /// component (or its legacy review) owning this boundary.
-fn custody_review(conn: &Connection, profile: &str, transaction: &Value) -> Result<Option<Value>> {
+pub(super) fn custody_review(
+    conn: &Connection,
+    profile: &str,
+    transaction: &Value,
+) -> Result<Option<Value>> {
     let Some(row) = first(
         conn,
         "SELECT component.id AS component_id, term.legacy_source_id AS review_id, term.term_kind \
@@ -496,7 +500,7 @@ fn apply(
     let tx = first(
         conn,
         &format!(
-            "SELECT id, direction, asset, amount, {} FROM transactions WHERE profile_id = ? AND id = ?",
+            "SELECT id, direction, asset, amount, fee, amount_includes_fee, {} FROM transactions WHERE profile_id = ? AND id = ?",
             APPLY_COLUMNS.join(", ")
         ),
         params![profile, sql(&transaction)?],
@@ -640,6 +644,17 @@ fn apply(
             value(&record, "fiat_rate_exact"),
         )
     };
+    if record_type == "payment" && !currency.is_empty() && asset == s("BTC") {
+        if let Some((quoted,paid))=receipts::payment_quote(text(&record,"raw_json"),&value(&record,"amount"))? {
+            rate=quoted;
+            fiat_value=paid;
+        } else if conn.query_row("SELECT count(*)>1 FROM btcpay_provenance_records WHERE profile_id=? AND store_id=? AND invoice_id=? AND record_type='payment'",
+            [profile,text(&record,"store_id"),text(&record,"invoice_id")], |row|row.get::<_,bool>(0)).map_err(error)? {
+            // An invoice total is not an allocation between split payments.
+            rate=Value::Null;
+            fiat_value=Value::Null;
+        }
+    }
     if !batch.is_empty() {
         // Batched payouts price the transaction together: the summed payout
         // value over the summed payout amount. A member without a fiat value
@@ -688,6 +703,19 @@ fn apply(
         let rate_exact = exact_decimal(&rate, "fiat_rate")?;
         let value_exact = exact_decimal(&fiat_value, "fiat_value")?;
         validate_derived(&value(&tx, "amount"), &rate_exact, &value_exact)?;
+        // A txid can cover several invoice payments. Reviewing one link
+        // applies its valuation to the entire principal, never a fraction.
+        if record_type == "payment" && asset == s("BTC") {
+            use kassiber_custody::{codec, components::review::boundary_amounts};
+            let principal = boundary_amounts(&codec::to_json(&tx))
+                .ok()
+                .and_then(|b| codec::checked_wide(&b["principal_msat"]));
+            if amount == 0 || principal != Some(amount) {
+                return Err(validation(
+                    "BTCPay payment amount does not match the transaction principal",
+                ));
+            }
+        }
         let timestamp = or(
             &value(&record, "pricing_timestamp"),
             &value(&record, "occurred_at"),
@@ -893,6 +921,22 @@ pub(super) fn review(conn: &Connection, scope: &Scope<'_>, request: &Review) -> 
             params![state, reconciliation, now, profile, member_id],
         )
         .map_err(error)?;
+    }
+    if restored {
+        receipts::recheck_restored_quote(conn, profile, text(&before, "transaction_id"))?;
+    } else if state == "rejected" && has_transaction {
+        if let Some(record) = first(
+            conn,
+            "SELECT stable_key FROM btcpay_provenance_records WHERE profile_id=? AND id=?",
+            [profile, text(&before, "btcpay_record_id")],
+        )? {
+            restored |= receipts::clear_quote(
+                conn,
+                profile,
+                text(&before, "transaction_id"),
+                text(&record, "stable_key"),
+            )?;
+        }
     }
     if applied || restored {
         crate::sql::invalidate(conn, profile)?;

@@ -5,6 +5,7 @@
 use crate::btcpay::connect::{deadline, Env};
 use crate::btcpay::{bark, ledger, provenance, setup};
 use crate::file_import::{self, RecordImport};
+use crate::freshness::execution::BarkRead;
 use crate::publication::row::{field, or_text};
 use kassiber_chain::btcpay::permissions::{MODIFY_STORE_SETTINGS, VIEW_WALLET};
 use kassiber_chain::btcpay::{fetch, payment_methods as methods, url};
@@ -13,6 +14,7 @@ use kassiber_net::Gate;
 use kassiber_pyjson::{Key, PyStr, Value};
 use kassiber_setup::backends::Config;
 use kassiber_store::rusqlite::Connection;
+use kassiber_transactions::commercial::ReceiptSync;
 use serde_json::Value as Json;
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -124,9 +126,10 @@ fn store_provenance(
     store_id: &PyStr,
     suggest: bool,
     checkpoint: &Value,
+    read: Option<&BarkRead>,
 ) -> Result<(Value, Value)> {
     let args = scope.binding(backend, &url::from_py(store_id));
-    match provenance::sync(
+    match provenance::sync_guarded(
         env,
         provenance::Sync {
             workspace_id: scope.workspace_id,
@@ -140,6 +143,7 @@ fn store_provenance(
             args: &args,
             checkpoint,
         },
+        |lock| read.map_or(Ok(()), |read| read.check(lock)),
     ) {
         Ok(mut outcome) => {
             let checkpoint =
@@ -147,7 +151,9 @@ fn store_provenance(
             set(&mut outcome, "status", s("synced"));
             Ok((outcome, checkpoint))
         }
-        Err(error) if error.code == "internal_error" => Err(error),
+        Err(error) if matches!(error.code.as_str(), "internal_error" | "source_changed") => {
+            Err(error)
+        }
         Err(error) => {
             let mut summary = error_summary(&error);
             if !["auth_error", "not_found"].contains(&error.code.as_str()) {
@@ -191,6 +197,40 @@ fn wallet_history(
         progress: env.progress,
     };
     fetch::wallet_records(reads, store_id, method, page_size, checkpoint)
+}
+
+pub(crate) fn receipts(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    backend: &str,
+    store: &str,
+    mode: ReceiptSync,
+    outcome: &mut Value,
+) -> Result<()> {
+    let book = kassiber_transactions::Scope {
+        workspace_id: scope.workspace_id,
+        profile_id: scope.profile_id,
+    };
+    let priced = kassiber_transactions::commercial::sync_receipts(
+        conn,
+        &book,
+        &scope.wallet_id(),
+        backend,
+        store,
+        mode,
+    )?;
+    if priced > 0 {
+        set(outcome, "btcpay_price_changes", Value::Int(priced.into()));
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    Ok(())
+}
+
+fn attach_provenance(outcome: &mut Value, provenance: Value) {
+    if truthy(field(&provenance, "journal_invalidated")) {
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    set(outcome, "invoice_provenance", provenance);
 }
 
 fn suggestions(conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
@@ -273,6 +313,7 @@ pub(crate) fn sync_wallet(
     config: &Json,
     page_size: i64,
     checkpoint: &Value,
+    read: Option<&BarkRead>,
 ) -> Result<Value> {
     let env = ctx.env(conn);
     // The source's previous `freshness_checkpoint` (`wallet["_freshness_checkpoint"]`).
@@ -310,23 +351,31 @@ pub(crate) fn sync_wallet(
             page_size,
             checkpoint,
             &previous_provenance,
+            read,
         );
     }
     let method = text(&btcpay["payment_method_id"]);
     if methods::canonical(&method) == methods::BARK_PAYMENT_METHOD_ID {
         return bark_wallet(
-            &env, scope, &backend, &store_id, page_size, checkpoint, None,
+            &env, scope, &backend, &store_id, page_size, checkpoint, None, read,
         );
     }
     // Payouts first: they tell the wallet import how much of a send was fee.
-    let (mut provenance, provenance_checkpoint) =
-        store_provenance(&env, scope, &name, &store_id, false, &previous_provenance)?;
+    let (mut provenance, provenance_checkpoint) = store_provenance(
+        &env,
+        scope,
+        &name,
+        &store_id,
+        false,
+        &previous_provenance,
+        None,
+    )?;
     let (read_from, reread) = history_checkpoint(conn, scope, &checkpoint)?;
     let (rows, meta) = wallet_history(
         &env, scope, &backend, &store_id, &method, page_size, &read_from,
     )?;
     // The store's provenance is already written; the import stands alone.
-    nested(conn, || {
+    nested(conn, None, || {
         let mut records = file_import::btcpay_rows(rows)?;
         let wallet_id = scope.wallet_id();
         let totals = ledger::payout_totals(
@@ -356,6 +405,14 @@ pub(crate) fn sync_wallet(
         }
         if get(&provenance, "status") == Some(&s("synced")) {
             set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+            receipts(
+                conn,
+                scope,
+                &name,
+                &store,
+                ReceiptSync::Fetched,
+                &mut outcome,
+            )?;
         }
         let mut fields: Vec<(&str, Value)> = vec![
             ("backend", s(name.as_str())),
@@ -422,7 +479,7 @@ pub(crate) fn sync_wallet(
         }
         let keep = truthy(&meta) || truthy(&provenance_checkpoint);
         set(&mut checkpoint, "invoice_provenance", provenance_checkpoint);
-        set(&mut outcome, "invoice_provenance", provenance);
+        attach_provenance(&mut outcome, provenance);
         if keep {
             set(&mut outcome, "freshness_checkpoint", checkpoint);
         }
@@ -486,6 +543,7 @@ fn bark_history_checkpoint(
 /// later). Provenance first, so rows paying an invoice book under the
 /// payment's provenance key; `migrated` is the `BTC-ARK` payment ledger's
 /// config when this sync switches it to the wallet.
+#[allow(clippy::too_many_arguments)]
 fn bark_wallet(
     env: &Env<'_>,
     scope: &Scope<'_>,
@@ -494,15 +552,24 @@ fn bark_wallet(
     page_size: i64,
     checkpoint: Value,
     migrated: Option<&Json>,
+    read: Option<&BarkRead>,
 ) -> Result<Value> {
+    let checkpoint = BarkRead::resume(read, checkpoint);
     let name = text(&backend["name"]);
     let store = url::from_py(store_id);
     let previous_provenance = match get(&checkpoint, "invoice_provenance") {
         Some(value @ Value::Dict(_)) => value.clone(),
         _ => dict::<&str>([]),
     };
-    let (mut provenance, provenance_checkpoint) =
-        store_provenance(env, scope, &name, store_id, false, &previous_provenance)?;
+    let (mut provenance, provenance_checkpoint) = store_provenance(
+        env,
+        scope,
+        &name,
+        store_id,
+        false,
+        &previous_provenance,
+        read,
+    )?;
     let (client, grant) =
         env.client("wallets.sync", &scope.binding(&name, &store), backend, None)?;
     let reads = fetch::Reads {
@@ -516,13 +583,10 @@ fn bark_wallet(
     } else {
         bark_history_checkpoint(env.conn, scope, &checkpoint)?
     };
-    let (rows, meta) = fetch::bark_wallet_rows(reads, store_id, page_size, &from, &mut |row| {
+    let (rows, meta) = fetch::bark_wallet_rows(reads, store_id, page_size, &from, &|row| {
         bark::records(row, &store).map(|_| ())
     })?;
-    let mut records = Vec::new();
-    for row in &rows {
-        records.extend(bark::records(row, &store)?);
-    }
+    let mut batch = bark::Batch::from_rows(&rows, &store)?;
     let label = or_text(field(scope.wallet, "label"));
     if migrated.is_some() && get(&provenance, "status") != Some(&s("synced")) {
         // Without current provenance the booked payments cannot be matched.
@@ -542,12 +606,14 @@ fn bark_wallet(
         return Err(error);
     }
     let conn = env.conn;
-    let wallet_id = scope.wallet_id();
     bark::require_book_network(conn, scope.profile_id, &store)?;
     // Freshness progress commits on this connection: the import stays quiet
     // inside its savepoint, as Python's does.
-    nested(conn, || {
+    nested(conn, read, || {
         crate::progress::silenced(|| {
+            if let Some(config) = migrated {
+                check_ledger_config(conn, scope, config)?;
+            }
             if migrated.is_some()
                 && setup::bark_ledger_review_required(
                     conn,
@@ -565,57 +631,18 @@ fn bark_wallet(
                 .with_hint("The Bark ledger can continue to sync as a payment ledger until its conversion is reviewed.")
                 .with_details(dict([("reason", s(LIGHTNING_LEDGER_REVIEW_REQUIRED))])));
             }
-            let identities =
-                bark::assign_identities(conn, scope.profile_id, &wallet_id, &store, &mut records)?;
-            let mut kept = 0;
-            if let Some(config) = migrated {
-                kept = bark::migrate_payment_ledger(
-                    conn,
-                    scope.profile_id,
-                    &wallet_id,
-                    &label,
-                    &records,
-                )?;
-                conn.execute(
-                    "UPDATE wallets SET config_json = ? WHERE id = ?",
-                    [
-                        crate::config::stored_json(&bark::bark_config(config)),
-                        wallet_id.clone(),
-                    ],
-                )
-                .map_err(crate::database_error)?;
-            }
-            let moved = bark::adopt_lightning_ledger_rows(
-                conn,
-                scope.profile_id,
-                &wallet_id,
-                &name,
-                &store,
-                &records,
-            )?;
-            let import_rows =
-                file_import::record_rows(records.iter().map(|r| r.record.clone()).collect());
-            let mut outcome = file_import::import_records(
-                conn,
-                &RecordImport {
-                    profile_id: scope.profile_id,
-                    wallet_id: &wallet_id,
-                    label: &format!("btcpay-bark:{name}:{store}"),
-                    match_existing_only: false,
-                    report_updates: false,
-                    btcpay: true,
-                    settlement_ids: &[],
-                },
-                &import_rows,
-            )?;
-            if (kept > 0 || moved > 0 || identities.rekeyed > 0)
-                && !get(&outcome, "journal_invalidated").is_some_and(truthy)
-            {
-                crate::invalidate_journals(conn, scope.profile_id)?;
-                set(&mut outcome, "journal_invalidated", Value::Bool(true));
-            }
+            let (mut outcome, identities, kept, moved) =
+                import_bark(conn, scope, &name, &store, &mut batch, migrated)?;
             if get(&provenance, "status") == Some(&s("synced")) {
                 set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+                receipts(
+                    conn,
+                    scope,
+                    &name,
+                    &store,
+                    ReceiptSync::Fetched,
+                    &mut outcome,
+                )?;
             }
             let int = |n: i64| Value::Int(n.into());
             let fields: Vec<(&str, Value)> = vec![
@@ -628,7 +655,7 @@ fn bark_wallet(
                 ("store_id", s(store.as_str())),
                 ("payment_method_id", s(methods::BARK_PAYMENT_METHOD_ID)),
                 ("page_size", int(page_size)),
-                ("fetched", int(records.len() as i64)),
+                ("fetched", int(batch.records.len() as i64)),
                 (
                     "bark",
                     dict([
@@ -683,30 +710,96 @@ fn bark_wallet(
             ] {
                 set(&mut next, key, value);
             }
-            set(&mut outcome, "invoice_provenance", provenance.clone());
+            attach_provenance(&mut outcome, provenance);
             set(&mut outcome, "freshness_checkpoint", next);
             Ok(outcome)
         })
     })
 }
 
-/// A savepoint of its own: the caller's commit points stay Python's.
-fn nested<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    let fail = |e: kassiber_store::rusqlite::Error| crate::database_error(e);
-    kassiber_store::begin_write_savepoint(conn, "btcpay_wallet_sync").map_err(fail)?;
-    match f() {
-        Ok(value) => {
-            conn.execute_batch("RELEASE SAVEPOINT btcpay_wallet_sync")
-                .map_err(fail)?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch(
-                "ROLLBACK TO SAVEPOINT btcpay_wallet_sync; RELEASE SAVEPOINT btcpay_wallet_sync",
-            );
-            Err(error)
-        }
+/// Both normal sync and a reviewed conversion use the same identity, fee,
+/// provenance and journal rules. The caller owns the write transaction.
+pub(crate) fn import_bark(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    name: &str,
+    store: &str,
+    batch: &mut bark::Batch,
+    migrated: Option<&Json>,
+) -> Result<(Value, bark::Identities, i64, i64)> {
+    let wallet_id = scope.wallet_id();
+    let label = or_text(field(scope.wallet, "label"));
+    let identities = bark::assign_identities(conn, scope.profile_id, &wallet_id, store, batch)?;
+    let records = &batch.records;
+    let mut kept = 0;
+    if let Some(config) = migrated {
+        kept = bark::migrate_payment_ledger(conn, scope.profile_id, &wallet_id, &label, records)?;
+        conn.execute(
+            "UPDATE wallets SET config_json = ? WHERE id = ?",
+            [
+                crate::config::stored_json(&bark::bark_config(config)),
+                wallet_id.clone(),
+            ],
+        )
+        .map_err(crate::database_error)?;
     }
+    let moved = bark::adopt_lightning_ledger_rows(
+        conn,
+        scope.profile_id,
+        &wallet_id,
+        name,
+        store,
+        records,
+    )?;
+    let import_rows = file_import::record_rows(records.iter().map(|r| r.record.clone()).collect());
+    let mut outcome = file_import::import_records(
+        conn,
+        &RecordImport {
+            profile_id: scope.profile_id,
+            wallet_id: &wallet_id,
+            label: &format!("btcpay-bark:{name}:{store}"),
+            match_existing_only: false,
+            report_updates: false,
+            btcpay: true,
+            settlement_ids: &[],
+        },
+        &import_rows,
+    )?;
+    if (kept > 0 || moved > 0 || identities.rekeyed > 0)
+        && !get(&outcome, "journal_invalidated").is_some_and(truthy)
+    {
+        crate::invalidate_journals(conn, scope.profile_id)?;
+        set(&mut outcome, "journal_invalidated", Value::Bool(true));
+    }
+    Ok((outcome, identities, kept, moved))
+}
+
+/// A savepoint of its own: the caller's commit points stay Python's.
+fn nested<T>(
+    conn: &Connection,
+    read: Option<&BarkRead>,
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    BarkRead::write(conn, "btcpay_wallet_sync", read, f)
+}
+
+// A conversion can finish while this sync waits for Greenfield. Check
+// the source again under the write lock before booking ledger rows.
+fn check_ledger_config(conn: &Connection, scope: &Scope<'_>, config: &Json) -> Result<()> {
+    let current: String = conn
+        .query_row(
+            "SELECT config_json FROM wallets WHERE profile_id=? AND id=?",
+            [scope.profile_id, &scope.wallet_id()],
+            |row| row.get(0),
+        )
+        .map_err(crate::database_error)?;
+    if serde_json::from_str::<Json>(&current).ok().as_ref() != Some(config) {
+        return Err(AppError::new(
+            "conflict",
+            "The BTCPay ledger changed during sync. Refresh the wallet list and retry.",
+        ));
+    }
+    Ok(())
 }
 
 /// `_sync_btcpay_payment_ledger`: the store's provenance is the balance
@@ -721,6 +814,7 @@ fn payment_ledger(
     page_size: i64,
     checkpoint: Value,
     previous_provenance: &Value,
+    read: Option<&BarkRead>,
 ) -> Result<Value> {
     let label = or_text(field(scope.wallet, "label"));
     let store = url::from_py(store_id);
@@ -791,11 +885,12 @@ fn payment_ledger(
                 page_size,
                 checkpoint,
                 Some(config),
+                read,
             );
         }
     }
     let args = scope.binding(&name, &store);
-    let mut provenance = provenance::sync(
+    let mut provenance = provenance::sync_guarded(
         env,
         provenance::Sync {
             workspace_id: scope.workspace_id,
@@ -809,6 +904,9 @@ fn payment_ledger(
             args: &args,
             checkpoint: previous_provenance,
         },
+        // A conversion may have retired this ledger while the invoices
+        // were in flight. Its evidence must survive the old job too.
+        |lock| check_ledger_config(lock, scope, config),
     )?;
     let provenance_checkpoint =
         pop(&mut provenance, "freshness_checkpoint").unwrap_or_else(|| dict::<&str>([]));
@@ -826,7 +924,8 @@ fn payment_ledger(
     }
     let wallet_id = scope.wallet_id();
     let conn = env.conn;
-    nested(conn, || {
+    nested(conn, None, || {
+        check_ledger_config(conn, scope, config)?;
         let (count, wallets) =
             ledger::existing_tracked_elsewhere(conn, scope.profile_id, &wallet_id)?;
         if count > 0 {
@@ -861,6 +960,14 @@ fn payment_ledger(
         )?;
         set(&mut provenance, "status", s("synced"));
         set(&mut provenance, "suggestions", suggestions(conn, scope)?);
+        receipts(
+            conn,
+            scope,
+            &name,
+            &store,
+            ReceiptSync::Fetched,
+            &mut outcome,
+        )?;
         let mut ledger_counts = counts;
         set(
             &mut ledger_counts,
@@ -884,16 +991,14 @@ fn payment_ledger(
             ("fetched", Value::Int((records.len() + held.len()).into())),
             ("ledger", ledger_counts),
             ("payouts_permission_missing", Value::Bool(missing)),
-            ("invoice_provenance", provenance),
-            ("freshness_checkpoint", {
-                let mut checkpoint = checkpoint.clone();
-                set(&mut checkpoint, "invoice_provenance", provenance_checkpoint);
-                checkpoint
-            }),
         ];
         for (key, value) in fields {
             set(&mut outcome, key, value);
         }
+        attach_provenance(&mut outcome, provenance);
+        let mut next = checkpoint.clone();
+        set(&mut next, "invoice_provenance", provenance_checkpoint);
+        set(&mut outcome, "freshness_checkpoint", next);
         if let Some(status) = bark_status {
             set(&mut outcome, "bark_wallet_history", s(status));
         }
@@ -1099,16 +1204,19 @@ pub(crate) fn enrichment(
                     _ => dict::<&str>([]),
                 };
                 let (provenance, checkpoint) =
-                    store_provenance(&env, scope, &name, &store_id, true, &previous)?;
+                    store_provenance(&env, scope, &name, &store_id, true, &previous, None)?;
                 stores.push((store_key.clone(), provenance.clone()));
                 invoice_checkpoints.push((store_key, checkpoint));
                 provenance
             }
         };
-        set(&mut result, "invoice_provenance", provenance);
+        attach_provenance(&mut result, provenance);
         results.push(result);
         totals[0] += 1;
     }
+    // A later store can claim the very same receipt. Evaluate all prices
+    // against the final set of invoice claims, independent of route order.
+    price_mapped_receipts(conn, scope, &mut results)?;
     let sorted = |mut entries: Vec<(String, Value)>| {
         entries.sort_by(|a, b| a.0.cmp(&b.0));
         Value::Dict(
@@ -1118,7 +1226,7 @@ pub(crate) fn enrichment(
                 .collect(),
         )
     };
-    let mut pairs: Vec<(&str, Value)> = [
+    let pairs: Vec<(&str, Value)> = [
         "routes",
         "fetched",
         "btcpay_notes_set",
@@ -1130,7 +1238,6 @@ pub(crate) fn enrichment(
     .zip(totals)
     .map(|(key, value)| (key, Value::Int(value.into())))
     .collect();
-    pairs.push(("route_results", Value::List(results)));
     let mut checkpoint = checkpoint;
     set(&mut checkpoint, "routes", sorted(route_checkpoints));
     set(
@@ -1138,8 +1245,47 @@ pub(crate) fn enrichment(
         "invoice_routes",
         sorted(invoice_checkpoints),
     );
-    pairs.push(("freshness_checkpoint", checkpoint));
-    Ok(Some(dict(pairs)))
+    let mut enriched = dict(pairs);
+    add_route_results(&mut enriched, results);
+    set(&mut enriched, "freshness_checkpoint", checkpoint);
+    Ok(Some(enriched))
+}
+
+fn add_route_results(enriched: &mut Value, results: Vec<Value>) {
+    if results
+        .iter()
+        .any(|route| truthy(field(route, "journal_invalidated")))
+    {
+        set(enriched, "journal_invalidated", Value::Bool(true));
+    }
+    set(enriched, "route_results", Value::List(results));
+}
+
+fn price_mapped_receipts(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    results: &mut [Value],
+) -> Result<()> {
+    for route in results {
+        if field(route, "payment_method_id") == &s("BTC-CHAIN") {
+            let mode = if field(field(route, "invoice_provenance"), "status") == &s("synced") {
+                ReceiptSync::Fetched
+            } else {
+                ReceiptSync::RevalidateOnly
+            };
+            let backend = or_text(field(route, "backend"));
+            let store = or_text(field(route, "store_id"));
+            receipts(conn, scope, &backend, &store, mode, route)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn merge_enrichment(outcome: &mut Value, enriched: Value) {
+    if truthy(field(&enriched, "journal_invalidated")) {
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    set(outcome, "btcpay_provenance", enriched);
 }
 
 /// `wallets sync-btcpay` (`sync_btcpay_into_wallet`): point the wallet at a
@@ -1207,21 +1353,37 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
         profile_id: &profile_id,
         wallet: &row,
     };
-    let outcome = sync_wallet(conn, ctx, &scope, &config, page_size, &Value::Null)?;
-    nested(conn, || {
+    let read = (method == methods::BARK_PAYMENT_METHOD_ID)
+        .then(|| BarkRead::capture(conn, &profile_id, &wallet.id))
+        .transpose()?;
+    let outcome = sync_wallet(
+        conn,
+        ctx,
+        &scope,
+        &config,
+        page_size,
+        &Value::Null,
+        read.as_ref(),
+    )?;
+    nested(conn, read.as_ref(), || {
         let now = crate::lifecycle::now(conn)?;
+        // A direct Bark import supplies the same movement evidence as
+        // wallets sync and the reviewed conversion.
+        let checkpoint = read
+            .as_ref()
+            .map(|_| kassiber_custody::codec::to_json(field(&outcome, "freshness_checkpoint")));
         crate::publication::mark_synced(
             conn,
             &crate::publication::Synced {
                 profile_id: &profile_id,
                 wallet_id: &wallet.id,
                 wallet_label: &wallet.label,
-                checkpoint: None,
+                checkpoint: checkpoint.as_ref(),
                 partial_success: false,
                 degraded_reason: None,
                 blocking_reports: false,
                 timestamp: &now,
-                updated_at: "",
+                updated_at: &now,
             },
         )
     })?;
@@ -1231,6 +1393,66 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unavailable_mapping_still_retires_an_unsupported_price() {
+        let conn = crate::publication::testbook::load(&dict::<&str>([]));
+        conn.execute_batch(
+            "INSERT INTO chain_index_clock(id,revision) VALUES(1,0);
+             INSERT INTO workspaces(id,label,created_at) VALUES('w','Shop','2025');
+             INSERT INTO profiles(id,workspace_id,label,created_at,last_processed_at) VALUES('p','w','Book','2025','2025');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('wallet','w','p','Sales','descriptor','2025');
+             INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,record_type,stable_key,backend_name,store_id,created_at,updated_at)
+                VALUES('pay','w','p','payment','payment-1','shop','a','2025','2025');
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at,
+                pricing_external_ref,pricing_source_kind,pricing_method,fiat_price_source,fiat_rate_exact)
+                VALUES('tx','w','p','wallet','tx','BTC','inbound',1000000,'2025','2025',
+                    'payment-1','btcpay_payment','btcpay_payment_rate','import','50000');",
+        ).unwrap();
+        let wallet = dict([("id", s("wallet"))]);
+        let scope = Scope {
+            workspace_id: "w",
+            profile_id: "p",
+            wallet: &wallet,
+        };
+        let mut routes = [dict([
+            ("backend", s("shop")),
+            ("store_id", s("a")),
+            ("payment_method_id", s("BTC-CHAIN")),
+            ("invoice_provenance", dict([("status", s("unavailable"))])),
+        ])];
+        price_mapped_receipts(&conn, &scope, &mut routes).unwrap();
+        assert_eq!(field(&routes[0], "journal_invalidated"), &Value::Bool(true));
+        let retired: bool = conn
+            .query_row(
+                "SELECT t.fiat_rate_exact IS NULL AND p.last_processed_at IS NULL
+             FROM transactions t JOIN profiles p ON p.id=t.profile_id WHERE t.id='tx'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(retired);
+    }
+
+    #[test]
+    fn wallet_sync_reports_invalidation_from_the_scan_or_any_mapped_store() {
+        for (scan, store) in [(true, false), (false, true), (false, false)] {
+            let mut outcome = dict([("journal_invalidated", Value::Bool(scan))]);
+            let mut enriched = dict::<&str>([]);
+            add_route_results(
+                &mut enriched,
+                vec![
+                    dict([("journal_invalidated", Value::Bool(store))]),
+                    dict::<&str>([]),
+                ],
+            );
+            merge_enrichment(&mut outcome, enriched);
+            assert_eq!(
+                field(&outcome, "journal_invalidated"),
+                &Value::Bool(scan || store)
+            );
+        }
+    }
 
     /// Bark Lightning or on-chain rows the sync stored before it stamped
     /// them make the next read take the whole history once; stamped, file-imported or
@@ -1361,7 +1583,7 @@ mod tests {
             })
         };
         wait.recv().unwrap();
-        nested(&conn, || {
+        nested(&conn, None, || {
             let read: i64 = conn
                 .query_row("SELECT v FROM booked", [], |row| row.get(0))
                 .map_err(crate::database_error)?;

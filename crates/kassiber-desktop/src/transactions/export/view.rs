@@ -584,14 +584,20 @@ fn tz_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 
 /// `ConnectionAssetBadge` at the list's 1.5 rem: the rail logo on a bordered muted tile,
 /// Lightning kinds on their brand tint (wallets/common.rs, without a `Cx`).
-fn wallet_badge(app: &App, tk: &Tk, kind: &str, chain: &str, label: &str) -> El {
+fn wallet_badge(app: &App, tk: &Tk, wallet: &super::WalletOpt) -> El {
     use crate::logos::{
         BITCOIN, CORE_LIGHTNING, LIGHTNING, LIGHTNING_LABS_SVG, LIQUID, Logo, fitted_at,
     };
+    let kind = wallet.kind.as_str();
+    let plugin = crate::wallets::common::wallet_plugin(app, &wallet.id);
     let core_ln = kind == "core-ln";
     let lnd = kind == "lnd";
-    let lightning = core_ln || lnd || kind == "nwc" || kind == "phoenix";
-    let l = format!("{chain} {label}").to_lowercase();
+    let l = format!("{} {}", wallet.chain, wallet.label).to_lowercase();
+    let lightning = plugin.is_none()
+        && (core_ln
+            || lnd
+            || matches!(kind, "nwc" | "phoenix")
+            || (matches!(kind, "btcpay" | "custom") && crate::logos::lightning_id_in(&l)));
     let liquid = !lightning && (l.contains("liquid") || l.contains("lbtc"));
     let (fill, border) = if core_ln {
         (
@@ -652,7 +658,7 @@ fn wallet_badge(app: &App, tk: &Tk, kind: &str, chain: &str, label: &str) -> El 
         .child(fitted_at(
             app,
             2.0,
-            Logo::svg(bytes),
+            plugin.map_or_else(|| Logo::svg(bytes), |logo| logo.logo(tk.dark)),
             side * 0.94 - 2.0,
             side - 2.0,
         ))
@@ -945,7 +951,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
                 }
             })
             .child(checkbox(tk, on))
-            .child(wallet_badge(app, tk, &wl.kind, &wl.chain, &wl.label))
+            .child(wallet_badge(app, tk, wl))
             .child(
                 text(wl.label.clone())
                     .font(tk.tsm(400.0))

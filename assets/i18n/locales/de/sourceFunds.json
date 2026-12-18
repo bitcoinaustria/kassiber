@@ -496,6 +496,7 @@
     "label": "Nachweise"
   },
   "sourceType": {
+    "btcpay_payment": "BTCPay-Rechnungszahlung",
     "fiat_purchase": "Fiat-Kauf",
     "exchange_withdrawal": "Exchange-Auszahlung",
     "mining": "Mining",
@@ -507,6 +508,8 @@
     "unresolved": "Ungeklärt"
   },
   "linkType": {
+    "btcpay_payment": "BTCPay-Rechnungszahlung",
+    "btcpay_spend": "Ausgabe aus BTCPay-Wallet",
     "self_transfer": "Eigenübertragung",
     "exchange_transfer": "Exchange-Übertragung",
     "trade": "Trade",

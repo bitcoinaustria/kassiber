@@ -4,6 +4,7 @@
 //! that wallet; the wallet stays the only balance source.
 use super::args::{opt_str, py_text, req_str};
 use super::connect::{existing, inline_args, Env, Instance};
+use super::conversion;
 use super::provenance::{self, redact_backend_text, Sync};
 use super::setup::{self, field};
 use super::Result;
@@ -539,9 +540,40 @@ fn without_checkpoint(mut value: Value) -> Value {
 /// `_create_btcpay_account_setup_payload`.
 fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let saved = opt_str(args, "backend")?.is_some();
-    let mut routes = setup::normalize_routes(get(args, "routes").unwrap_or(&Value::Null), saved)?;
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
+    let raw = field(args, "routes");
+    if let Value::List(items) = raw {
+        if let [r] = items.as_slice() {
+            if field(r, "action") == &s(conversion::ACTION) {
+                if !saved
+                    || !flag(get(args, "sync_provenance"))?
+                    || field(r, "payment_method_id") != &s(methods::BARK_PAYMENT_METHOD_ID)
+                {
+                    return Err(validation(
+                        "Bark conversion requires a saved instance and a full sync",
+                    ));
+                }
+                let backend = resolve(book, args, false)?.name;
+                let mut result = conversion::apply(
+                    &book.env(),
+                    conversion::Request {
+                        workspace: &workspace,
+                        profile: &profile,
+                        backend: &backend,
+                        store: &store_id(r)?,
+                        store_name: opt_str(r, "store_name")?.as_ref().map(text),
+                        id: &text(&req_str(r, "conversion_id", "Reviewed conversion ID")?),
+                        kind: "ui.connections.btcpay.create",
+                        args,
+                    },
+                )?;
+                kassiber_envelope::set(&mut result, "routes", raw.clone());
+                return Ok(result);
+            }
+        }
+    }
+    let mut routes = setup::normalize_routes(raw, saved)?;
     let candidate = resolve(book, args, false)?;
     let declared_network = if saved {
         saved_network_for_balance_routes(&candidate.backend)
@@ -1113,6 +1145,50 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
         .resolve_configured(book.conn, Some(&reference))?;
     let name = backend["name"].as_str().unwrap_or_default().to_owned();
     let server = backend["url"].as_str();
+    if let [((store, method), (action, confirmation))] = overrides.as_slice() {
+        if action == conversion::ACTION && !recommended && method == methods::BARK_PAYMENT_METHOD_ID
+        {
+            let Value::List(methods) = field(&plan, "payment_methods") else {
+                return Err(validation("Missing store methods"));
+            };
+            let conversion = methods
+                .iter()
+                .find(|m| {
+                    field(m, "store_id") == &s(store.as_str())
+                        && field(m, "payment_method_id") == &s(method.as_str())
+                })
+                .and_then(|m| get(m, "bark_conversion"))
+                .ok_or_else(|| validation("No available Bark conversion for this store"))?;
+            if get(args, "dry_run").is_some_and(truthy) {
+                return Ok(dict([
+                    ("dry_run", Value::Bool(true)),
+                    ("bark_conversion", conversion.clone()),
+                ]));
+            }
+            let id = confirmation
+                .as_deref()
+                .filter(|id| field(conversion, "id") == &s(*id))
+                .ok_or_else(|| {
+                    validation("Review with --dry-run, then use convert_bark@CONVERSION_ID")
+                })?;
+            if !get(args, "sync_provenance").is_none_or(truthy) {
+                return Err(validation("Bark conversion requires a full sync"));
+            }
+            return conversion::apply(
+                &book.env(),
+                conversion::Request {
+                    workspace: &workspace,
+                    profile: &profile,
+                    backend: &name,
+                    store,
+                    store_name: opt_str(conversion, "store_name")?.as_ref().map(text),
+                    id,
+                    kind: "btcpay.setup",
+                    args,
+                },
+            );
+        }
+    }
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
     let mut routes = setup::normalize_routes(&Value::List(routes), true)?;
     setup::fill_declared_network(

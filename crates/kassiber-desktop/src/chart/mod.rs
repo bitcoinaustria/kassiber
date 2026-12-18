@@ -709,14 +709,12 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
     };
     let completeness = &s.fiat.completeness;
     let range_change = data::range_change(with_carry);
-    // `basisIncompleteFromMs`, shown when the first plotted day reaches past it.
-    let from = data::basis_from_ms(s);
-    let region = from.filter(|f| {
-        !completeness.booked_basis_only
-            && ui.vis.basis
-            && plot
+    // Inspect the unsampled window. A qualified close does not repair earlier gaps.
+    let region = data::basis_from_ms(s).filter(|_| {
+        ui.vis.basis
+            && with_carry
                 .iter()
-                .any(|q| *f == f64::NEG_INFINITY || data::day_ms(&q.date) + data::DAY_MS > *f)
+                .any(|q| q.coverage == data::BasisCoverage::Incomplete)
     });
     let max_size = markers
         .iter()
@@ -751,7 +749,7 @@ fn build_geo(ui: &PlotSettings, s: &Snapshot, c: &Cache) -> Geo {
         last_bal: last(&|p| p.l_bal),
         last_price: last(&|p| p.l_price),
         last_value: last(&|p| p.l_val),
-        last_avg: last(&|p| p.l_avg),
+        last_avg: plot.last().and_then(|p| p.l_avg),
         basis_trusted: completeness.show_basis(),
         region,
         counts,

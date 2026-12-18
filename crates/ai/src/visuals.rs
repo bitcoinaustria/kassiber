@@ -692,12 +692,18 @@ fn overview_visual(spec: &Value, payload: &Value, fiat_currency: &str) -> Built 
     if reasons.iter().any(|reason| reason == "journals_stale") {
         caveats.push(caveat("journals_stale", None));
     }
-    if kassiber_envelope::truthy(field(completeness, "bookedBasisOnly")) {
+    if kassiber_envelope::truthy(field(completeness, "bookedBasisOnly"))
+        && !kassiber_envelope::truthy(field(completeness, "quarantineCount"))
+    {
         caveats.push(caveat("booked_basis_excludes_unconfirmed", None));
     }
     if kassiber_envelope::truthy(field(completeness, "quarantineCount")) {
         caveats.push(caveat(
-            "quarantines",
+            if kassiber_envelope::truthy(field(completeness, "bookedBasisOnly")) {
+                "booked_basis_excludes_unconfirmed"
+            } else {
+                "quarantines"
+            },
             int(field(completeness, "quarantineCount")),
         ));
     }
@@ -2138,7 +2144,10 @@ mod tests {
             ]),
         )]);
         let (_, _, caveats, extras) = overview_visual(&Value::Null, &payload, "EUR");
-        assert!(caveats.contains(&caveat("booked_basis_excludes_unconfirmed", None)));
+        assert_eq!(
+            caveats,
+            vec![caveat("booked_basis_excludes_unconfirmed", Some(1))]
+        );
         let stats = &extras.iter().find(|(key, _)| *key == "stats").unwrap().1;
         assert_eq!(field(stats, "basis_complete"), &Value::Bool(false));
         assert_eq!(number(field(stats, "unrealized")), None);

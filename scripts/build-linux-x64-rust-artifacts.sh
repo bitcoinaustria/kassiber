@@ -162,7 +162,7 @@ fi
 # Desktop: the Rune app (crates/kassiber-desktop, without agent tooling)
 # packaged around this exact binary as its sidecar, as CI does.
 if [ "$want_deb" -eq 1 ]; then
-  run bash -c 'cd crates/kassiber-desktop && cargo build --release --locked --no-default-features --features pro'
+  run "$ROOT/scripts/build-desktop-release.sh"
   rune_bin="${CARGO_TARGET_DIR:-$ROOT/crates/kassiber-desktop/target}/release/kassiber-desktop"
   appimage_args=(--no-appimage)
   if [ "$want_appimage" -eq 1 ]; then

@@ -60,6 +60,8 @@ const COMMERCIAL_READS: [&str; 5] = [
 // Evidence grades, attribution and the shared-transaction flag belong in
 // the report. Raw observation data and outpoint sets stay in the book.
 const SOURCE_FUNDS_REDACTED_KEYS: &[&str] = &[
+    "btcpay_receipts",
+    "btcpay_reference",
     "local_candidates",
     "holder_review",
     "holder_digests",

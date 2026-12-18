@@ -152,7 +152,12 @@ pub fn source_funds(model: &Value) -> Document {
     let evidence = |edge: &Value| {
         let grade = text(edge, "evidence_grade");
         let support = backing(edge);
-        if grade == "declared_source" && text(edge, "source_backing") == "exchange_record" {
+        if grade == "declared_source"
+            && matches!(
+                text(edge, "source_backing").as_str(),
+                "exchange_record" | "btcpay_record"
+            )
+        {
             return support;
         }
         let name = lang.get(&format!("sof.grade.{grade}")).unwrap_or_default();
@@ -183,6 +188,7 @@ pub fn source_funds(model: &Value) -> Document {
             .unwrap_or_else(|| label(key))
     };
     let provenance = |key: &str, source: bool| match key {
+        "btcpay_record" => t("sof.backing.btcpay_record").into(),
         "platform_export" if source => t("sof.backing.exchange_record").into(),
         "owner_confirmed" => t("sof.grade.owner_confirmed").into(),
         "" | "None" if source => t("sof.provenance.attested").into(),
@@ -2136,6 +2142,21 @@ pub fn source_funds(model: &Value) -> Document {
                                                 .map(str::to_owned)
                                                 .unwrap_or_else(|| label(&d)),
                                         );
+                                    }
+                                }
+                                if source {
+                                    let payment = value(node, "btcpay_reference");
+                                    for (key, caption) in [
+                                        ("order_id", "sof.btcpay.order"),
+                                        ("invoice_id", "sof.btcpay.invoice"),
+                                    ] {
+                                        if truthy(value(payment, key)) {
+                                            details.push(format!(
+                                                "{} {}",
+                                                t(caption),
+                                                text(payment, key)
+                                            ));
+                                        }
                                     }
                                 }
                                 if truthy(value(node, "description")) {

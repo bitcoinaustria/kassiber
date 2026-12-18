@@ -199,6 +199,7 @@ pub struct MonthBalance {
 
 #[derive(Clone, Debug, Default)]
 pub struct ConnExtra {
+    pub method_rail: Option<crate::logos::RailLogo>,
     pub last_transaction_at: Option<String>,
     /// `None` when the daemon does not send the field (before the month-balance change).
     pub month_balances: Option<Vec<MonthBalance>>,
@@ -260,6 +261,13 @@ impl Extras {
             conns.insert(
                 id.to_owned(),
                 ConnExtra {
+                    method_rail: crate::wallets::common::btcpay_wallet_method(
+                        c["kind"].as_str().unwrap_or_default(),
+                        c["syncSource"].as_str(),
+                        c["syncMode"].as_str(),
+                        c["paymentMethodId"].as_str(),
+                    )
+                    .and_then(|id| crate::wallets::common::btcpay_rail(id, "")),
                     last_transaction_at: c["lastTransactionAt"]
                         .as_str()
                         .filter(|s| !s.is_empty())
@@ -400,9 +408,10 @@ fn rail_for_connection(kind: &str, label: &str) -> Group {
     if value.contains("liquid") || value.contains("lbtc") {
         return Group::Liquid;
     }
-    if ["lightning", "phoenix", "nwc", "core-ln", "lnd"]
-        .iter()
-        .any(|w| value.contains(w))
+    if crate::logos::lightning_id_in(&value)
+        || ["lightning", "phoenix", "nwc", "core-ln", "lnd"]
+            .iter()
+            .any(|w| value.contains(w))
     {
         return Group::Lightning;
     }
@@ -410,7 +419,16 @@ fn rail_for_connection(kind: &str, label: &str) -> Group {
 }
 
 /// `holdingRail`: the logo a source gets (none for exchanges, files and ecash) and its group.
-pub fn holding_rail(c: &Connection) -> (Rail, Group) {
+fn holding_rail(c: &Connection, x: &Extras) -> (Rail, Group) {
+    use crate::logos::RailLogo;
+    if let Some(method) = x.conns.get(&c.id).and_then(|extra| extra.method_rail) {
+        return match method {
+            RailLogo::Lightning => (Rail::Lightning, Group::Lightning),
+            RailLogo::Onchain => (Rail::Onchain, Group::Onchain),
+            RailLogo::Liquid => (Rail::Liquid, Group::Liquid),
+            RailLogo::Bark | RailLogo::Ark | RailLogo::Arkade => (Rail::None, Group::Other),
+        };
+    }
     match rail_for_connection(&c.kind, &c.label) {
         Group::Other => (Rail::None, Group::Other),
         _ if c.chain == "liquid" => (Rail::Liquid, Group::Liquid),
@@ -462,7 +480,7 @@ pub fn build(s: &Snapshot, x: &Extras, view: &HoldingsView, now: (i32, u32)) -> 
     let rate = s.rate();
     let book_total: f64 = s.connections.iter().map(|c| c.balance.max(0.0)).sum();
     let to_item = |c: &Connection| {
-        let (rail, group) = holding_rail(c);
+        let (rail, group) = holding_rail(c, x);
         let extra = x.conns.get(&c.id);
         let btc = c.balance.max(0.0);
         Item {
@@ -496,7 +514,7 @@ pub fn build(s: &Snapshot, x: &Extras, view: &HoldingsView, now: (i32, u32)) -> 
     let listed: Vec<&Connection> = wallets
         .iter()
         .copied()
-        .filter(|c| view.rails.contains(&holding_rail(c).1))
+        .filter(|c| view.rails.contains(&holding_rail(c, x).1))
         .collect();
     let mut sorted: Vec<Item> = listed.iter().map(|c| to_item(c)).collect();
     sorted.sort_by(|a, b| order(view.sort, a, b));
@@ -729,6 +747,7 @@ mod tests {
             x.conns.insert(
                 (*id).into(),
                 ConnExtra {
+                    method_rail: None,
                     last_transaction_at: last.map(str::to_owned),
                     month_balances: months.as_ref().map(|v| {
                         v.iter()
@@ -762,6 +781,30 @@ mod tests {
             ("Never funded", None, None),
         ]);
         (s, x)
+    }
+
+    #[test]
+    fn a_converted_wallet_keeps_its_label_but_leaves_the_lightning_filter() {
+        let s = Snapshot {
+            connections: vec![conn("Shop Lightning", "custom", "bitcoin", 1.0)],
+            ..Snapshot::default()
+        };
+        let x = Extras::parse(Some(&json!({"connections":[{
+            "id":"Shop Lightning", "kind":"custom", "syncSource":"btcpay", "paymentMethodId":"BTC-ARK"
+        }]})));
+        let mut view = HoldingsView {
+            rails: vec![Group::Lightning],
+            ..Default::default()
+        };
+        assert_eq!(
+            build(&s, &Extras::default(), &view, (2026, 11)).total_btc,
+            1.0
+        );
+        assert_eq!(build(&s, &x, &view, (2026, 11)).total_btc, 0.0);
+        view.rails = vec![Group::Other];
+        let result = build(&s, &x, &view, (2026, 11));
+        assert_eq!(result.items[0].group, Group::Other);
+        assert_eq!(result.items[0].name, "Shop Lightning");
     }
 
     #[test]

@@ -1067,3 +1067,422 @@ fn preview_layout_requires_the_current_review_fingerprint() {
         "source_funds_review_stale"
     );
 }
+
+fn coverage(conn: &Connection, cap: i64) -> serde_json::Value {
+    let args = dict([("max_transactions", Value::Int(cap.into()))]);
+    let result = kassiber_reports::execute(conn, "ui.source_funds.coverage", &args).unwrap();
+    kassiber_custody::codec::to_json(&result)["totals"]["buckets"].clone()
+}
+
+#[test]
+fn hashless_lnurl_ledger_receipt_requires_the_exact_settled_payment() {
+    let (_root, book) = open(
+        r#"
+        DELETE FROM source_funds_links;
+        DELETE FROM journal_custody_decisions;
+        UPDATE wallets SET config_json='{"sync_source":"btcpay","source_mode":"payments","payment_method_id":"BTC-LNURL","backend":"shop","store_id":"store"}' WHERE id='main';
+        UPDATE transactions SET confirmed_at=occurred_at,external_id='btcpay:store:invoice:sale:payment:pay',
+            raw_json='{"source":"btcpay_payment_ledger","payment_method_id":"BTC-LNURL","record_type":"payment","invoice_id":"sale","store_id":"store","stable_key":"btcpay:store:invoice:sale:payment:pay"}'
+            WHERE id='pa';
+        INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,occurred_at,entry_type,asset,quantity,created_at)
+            SELECT id,'ws','p','main',id,occurred_at,'acquisition',asset,amount,created_at FROM transactions WHERE id='pa';
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at)
+            VALUES('inv','ws','p','shop','store','invoice','btcpay:store:invoice:sale',
+                'sale','webshop-1','Settled','{"payments":[{"id":"pay"}]}','fixed','fixed');
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at,payment_method_id,payment_id,amount,asset)
+            SELECT 'pay','ws','p','shop','store','payment',external_id,
+                'sale','webshop-1','Settled','{"id":"pay"}','fixed','fixed','BTC-LNURL','pay',amount,'BTC'
+                FROM transactions WHERE id='pa';
+    "#,
+    );
+    let conn = book.connection();
+    let buckets = coverage(conn, 1);
+    assert_eq!(buckets["fully_traced"]["tx_count"], 1, "{buckets}");
+    assert_eq!(buckets["not_classified"]["tx_count"], 2);
+    for change in [
+        "UPDATE transactions SET payment_hash='bad' WHERE id='pa'",
+        "UPDATE transactions SET raw_json=json_set(raw_json,'$.invoice_id','wrong') WHERE id='pa'",
+        "UPDATE transactions SET raw_json=json_set(raw_json,'$.record_type','payout') WHERE id='pa'",
+        "UPDATE btcpay_provenance_records SET payment_hash=printf('%064d',1) WHERE id='pay'",
+        "UPDATE profiles SET journal_input_version=8",
+        "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_source_id,to_transaction_id,link_type,state,confidence,method,asset,allocation_amount,allocation_policy,created_at,updated_at) VALUES('no','ws','p','sa','pa','manual_source','rejected','strong','manual','BTC',1500000000,'explicit','fixed','fixed')",
+    ] {
+        conn.execute_batch("SAVEPOINT change_evidence").unwrap();
+        conn.execute_batch(change).unwrap();
+        assert_eq!(coverage(conn,1)["untraced"]["tx_count"],1,"{change}");
+        conn.execute_batch("ROLLBACK TO change_evidence; RELEASE change_evidence").unwrap();
+    }
+}
+
+#[test]
+fn btcpay_orders_fund_one_payment_only_with_current_unambiguous_history() {
+    // Two Lightning orders with separate incoming fees fund one supplier payment.
+    // The fee entries deliberately sort before their receipts.
+    let (_root, book) = open(
+        r#"
+        DELETE FROM source_funds_links;
+        DELETE FROM journal_custody_decisions;
+        DELETE FROM journal_quantity_postings;
+        UPDATE profiles SET last_processed_tx_count=7;
+        UPDATE wallets SET config_json='{"sync_source":"btcpay","payment_method_id":"BTC-ARK","backend":"shop","store_id":"store"}' WHERE id='main';
+        UPDATE transactions SET confirmed_at=occurred_at;
+        UPDATE transactions SET payment_hash=printf('%064d',rowid), payment_hash_source='btcpay_bark',
+            external_id='btcpay:store:invoice:inv-'||id||':payment:'||printf('%064d',rowid),
+            description='BTCPay payment · private-'||id,
+            raw_json=json_object('source','btcpay_bark_wallet','part','principal','kind','lightning-receive',
+                'store_id','store','bark_row_id',id,'fee_msat',1000,'amount_msat',amount-1000,
+                '_kassiber_bark_sync',json('true'),'bark_payment_hash',printf('%064d',rowid))
+            WHERE id IN ('pa','pb');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,
+            fiat_rate,excluded,occurred_at,confirmed_at,created_at,kind,external_id,raw_json)
+            SELECT 'fee-'||id,workspace_id,profile_id,wallet_id,'fee-'||id,'BTC','outbound',0,1000,50000,0,
+                occurred_at,confirmed_at,'0','fee','btcpay-bark:store:'||id||':fee',
+                json_set(json_remove(raw_json,'$._kassiber_bark_sync'),'$.part','fee')
+            FROM transactions WHERE id IN ('pa','pb');
+        UPDATE transactions SET fee=3538000,external_id='btcpay-bark:store:send',
+            raw_json='{"source":"btcpay_bark_wallet","part":"principal","kind":"send-onchain","store_id":"store","bark_row_id":"send","_kassiber_provenance":{"import_source":"btcpay-bark"}}'
+            WHERE id='r';
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at)
+            SELECT 'inv-'||id,'ws','p','shop','store','invoice','btcpay:store:invoice:inv-'||id,
+                'inv-'||id,'private-'||id,'Settled',json_object('payments',json_array(json_object('id',payment_hash))),'fixed','fixed'
+                FROM transactions WHERE id IN ('pa','pb');
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at,payment_method_id,payment_id,payment_hash,amount,asset)
+            SELECT 'pay-'||id,'ws','p','shop','store','payment',external_id,
+                'inv-'||id,'private-'||id,'Settled',json_object('id',payment_hash),'fixed','fixed','BTC-LN',payment_hash,payment_hash,amount,'BTC'
+                FROM transactions WHERE id IN ('pa','pb');
+        INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,occurred_at,entry_type,asset,quantity,created_at)
+            SELECT id,'ws','p','main',id,occurred_at,'acquisition',asset,amount,created_at FROM transactions WHERE id IN ('pa','pb');
+        INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,asset,location_kind,location_id,amount_msat,state,created_at)
+            SELECT 'wallet-'||id,'ws','p',id,'BTC','wallet','main',-amount-fee,'observed','fixed' FROM transactions WHERE wallet_id='main' AND direction='outbound'
+            UNION ALL SELECT 'fee-'||id,'ws','p',id,'BTC','fee','network_fee',fee,'external_confirmed','fixed' FROM transactions WHERE wallet_id='main' AND direction='outbound'
+            UNION ALL SELECT 'external','ws','p','r','BTC','external','supplier',amount,'external_confirmed','fixed' FROM transactions WHERE id='r';
+    "#,
+    );
+    let conn = book.connection();
+    let preview = |mode: &str, options: serde_json::Value| {
+        let args=kassiber_pytext::loads(&serde_json::json!({"target_transaction":"r","reveal_mode":mode,"evidence_grades":true,"report_options":options}).to_string()).unwrap();
+        let data =
+            kassiber_reports::execute(conn, "ui.source_funds.review_context", &args).unwrap();
+        kassiber_custody::codec::to_json(&data)
+    };
+    let summary = || preview("labels_only", serde_json::json!({}));
+    let original = summary();
+    let report = &original["report"];
+    assert_eq!(coverage(conn, 3)["fully_traced"]["tx_count"], 2);
+    assert_eq!(report["target"]["data_provenance"], "platform_export");
+    assert_eq!(report["explain_gates"]["exportable"], true, "{report}");
+    assert_eq!(
+        report["allocations"]["gross_source_requirement"][0]["amount_msat"],
+        2699998000_i64
+    );
+    assert_eq!(
+        report["graph"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["source_backing"] == "btcpay_record"
+                && e["evidence_grade"] == "declared_source")
+            .count(),
+        2
+    );
+    assert!(!report.to_string().contains("private-"));
+    assert_eq!(original["btcpay_receipts"].as_array().unwrap().len(), 2);
+    let confirmed_read = r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+        last_success_at,updated_at,checkpoint_json) VALUES('p','onchain_wallet:main','onchain_wallet','Bark','2026-01-03T00:00:00Z','fixed',
+            '{"backend":{"kind":"btcpay","name":"shop"},"store_id":"store","payment_method_id":"BTC-ARK",
+              "btcpay_pages":{"0":{"rows":2,"stable_ids":["charge","send"]}}}');"#;
+    // Both reserved adapter stamps survive reorgs. Neither can overrule
+    // a pending or absent send in a tied or newer successful wallet read.
+    for lightning in [false, true] {
+        conn.execute_batch("SAVEPOINT stamped").unwrap();
+        if lightning {
+            conn.execute_batch(
+                "UPDATE transactions SET raw_json=json_set(
+                json_remove(raw_json,'$._kassiber_provenance'),'$.kind','lightning-send',
+                '$._kassiber_bark_sync',json('true')) WHERE id='r'",
+            )
+            .unwrap();
+        }
+        conn.execute_batch(confirmed_read).unwrap();
+        conn.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+            last_success_at,updated_at,checkpoint_json) SELECT profile_id,'btcpay_wallet:main','btcpay_wallet',source_label,
+            '2026-01-03T01:00:00+01:00',updated_at,checkpoint_json FROM freshness_source_states
+            WHERE source_key='onchain_wallet:main'").unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+        conn.execute_batch(
+            "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,
+            '$.btcpay_pages.0.pending_ids',json_array('send')) WHERE source_type='btcpay_wallet'",
+        )
+        .unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+        conn.execute_batch("UPDATE freshness_source_states SET last_success_at='2026-01-04T00:00:00Z',
+            checkpoint_json=json_set(checkpoint_json,'$.btcpay_pages',json('{}')) WHERE source_type='btcpay_wallet'").unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+        conn.execute_batch("ROLLBACK TO stamped; RELEASE stamped")
+            .unwrap();
+    }
+    // A native Ark send has no Lightning or chain marker. It must match
+    // the original import fingerprint and this wallet's synced movement.
+    conn.execute_batch(r#"SAVEPOINT ark_send;
+        UPDATE transactions SET fingerprint='0a2bb0d8e4b71ed1dbe2d21598e7a8a4d50f278968a60be514cf31c392d5cfb2',
+            raw_json=json_set(json_remove(raw_json,'$._kassiber_provenance'),'$.kind','ark-send',
+                '$.amount_msat',-amount-fee,'$.fee_msat',fee) WHERE id='r';"#).unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+    conn.execute_batch(confirmed_read).unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    // A native refresh can be the first history read or supersede a
+    // conversion. An older copy must never restore a now-pending send.
+    conn.execute_batch("SAVEPOINT native;
+        UPDATE freshness_source_states SET source_key='btcpay_wallet:main', source_type='btcpay_wallet';").unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    conn.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+        last_success_at,updated_at,checkpoint_json) SELECT profile_id,'onchain_wallet:main','onchain_wallet',source_label,
+        '2026-01-02T00:00:00Z',updated_at,json_set(checkpoint_json,'$.btcpay_pages.0.pending_ids',json_array('send'))
+        FROM freshness_source_states WHERE source_key='btcpay_wallet:main'").unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    for instant in ["2026-01-03T01:00:00+01:00", "2026-01-04T00:00:00Z"] {
+        conn.execute("UPDATE freshness_source_states SET last_success_at=? WHERE source_type='onchain_wallet'", [instant]).unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+    }
+    conn.execute_batch("ROLLBACK TO native; RELEASE native")
+        .unwrap();
+    for change in [
+        "UPDATE transactions SET fingerprint='wrong' WHERE id='r'",
+        "UPDATE transactions SET confirmed_at=NULL WHERE id='r'",
+        "UPDATE transactions SET raw_json=json_set(raw_json,'$.fee_msat',1) WHERE id='r'",
+        "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,'$.backend.name','elsewhere')",
+        "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,'$.btcpay_pages.0.stable_ids[1]','other')",
+        "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,'$.btcpay_pages.0.stable_ids[0]','send')",
+        "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,'$.btcpay_pages.0.pending_ids',json_array('send'))",
+    ] {
+        conn.execute_batch("SAVEPOINT change_send").unwrap();
+        conn.execute_batch(change).unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"],false,"{change}");
+        conn.execute_batch("ROLLBACK TO change_send; RELEASE change_send").unwrap();
+    }
+    // Standalone maintenance fees consume the available balance, without
+    // creating an acquisition or shifting the fee onto the next receipt.
+    conn.execute_batch(r#"
+        UPDATE profiles SET last_processed_tx_count=8;
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,
+            fiat_rate,excluded,occurred_at,confirmed_at,created_at,kind,external_id,raw_json) VALUES
+            ('charge','ws','p','main','09aeb91e1d6aa9bed0155214f940ad31fa5f5e4671c36b44ca5750e069ed5325',
+             'BTC','outbound',0,1000,50000,0,'2026-01-01T00:00:30Z','2026-01-01T00:00:30Z','d','fee',
+             'btcpay-bark:store:charge','{"source":"btcpay_bark_wallet","part":"principal","kind":"refresh",
+               "store_id":"store","bark_row_id":"charge","amount_msat":-1000,"fee_msat":1000}');
+        INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,asset,location_kind,location_id,amount_msat,state,created_at) VALUES
+            ('wallet-charge','ws','p','charge','BTC','wallet','main',-1000,'observed','fixed'),
+            ('fee-charge','ws','p','charge','BTC','fee','network_fee',1000,'external_confirmed','fixed');"#).unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+    conn.execute_batch("UPDATE transactions SET fee=3537000, fingerprint='ee00065e486cdf238f9bfdd0af17bb6f3ebcf9eb0fd991f8da03ed503f5ad49a',
+            raw_json=json_set(raw_json,'$.kind','exit','$.fee_msat',3537000,'$.amount_msat',-2699997000) WHERE id='r';
+        UPDATE journal_quantity_postings SET amount_msat=-2699997000 WHERE posting_id='wallet-r';
+        UPDATE journal_quantity_postings SET amount_msat=3537000 WHERE posting_id='fee-r';").unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    conn.execute_batch("ROLLBACK TO ark_send; RELEASE ark_send")
+        .unwrap();
+    let detailed = preview(
+        "standard",
+        serde_json::json!({"reveal_overrides":{"pa":"hide"}}),
+    );
+    assert!(!detailed["report"].to_string().contains("private-pa"));
+    assert!(!detailed["report"]
+        .to_string()
+        .contains("btcpay:store:invoice:"));
+    assert_eq!(
+        detailed["report"]["disclosure_preview"]["btcpay_receipts"][0]["order_id"],
+        "private-pb"
+    );
+    let model = dict([
+        (
+            "report",
+            kassiber_pytext::loads(&detailed["report"].to_string()).unwrap(),
+        ),
+        ("snapshot_hash", s("0".repeat(64))),
+        ("generated_at", s("2026-01-05T00:00:00Z")),
+    ]);
+    let document = kassiber_reports::report_design::source_funds(&model);
+    let cells = document
+        .sections
+        .iter()
+        .flat_map(|s| &s.blocks)
+        .filter_map(|block| match block {
+            kassiber_reports::report_design::Block::Table(t) if t.id == "graph_nodes" => Some(t),
+            _ => None,
+        })
+        .flat_map(|table| table.rows.iter().flatten())
+        .map(|cell| cell.display(document.lang))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        cells.contains("private-pb") && cells.contains("inv-pb"),
+        "{cells}"
+    );
+    assert!(!cells.contains("private-pa") && !cells.contains("inv-pa"));
+    let omitted = preview("full", serde_json::json!({"omit_sections":["graph_nodes"]}));
+    assert!(!omitted["report"].to_string().contains("private-"));
+    conn.execute(
+        "UPDATE btcpay_provenance_records SET order_id='edited' WHERE invoice_id='inv-pa'",
+        [],
+    )
+    .unwrap();
+    assert_ne!(
+        original["review_fingerprint"],
+        summary()["review_fingerprint"]
+    );
+    // The same spend can instead go to a verified exchange deposit. Its
+    // receiving side must not acquire a second origin or bypass quarantine.
+    conn.execute_batch("SAVEPOINT deposit;
+        DELETE FROM journal_quantity_postings WHERE posting_id='external';
+        UPDATE transactions SET amount=2696460000 WHERE id='c';
+        UPDATE wallets SET kind='kraken' WHERE id='cold';
+        INSERT INTO journal_custody_decisions(decision_id,workspace_id,profile_id,source_transaction_id,target_transaction_id,
+          source_observation_hash,source_start_msat,source_end_msat,target_observation_hash,target_start_msat,target_end_msat,
+          source_wallet_id,target_wallet_id,source_network,target_network,source_rail,target_rail,source_asset,target_asset,
+          state,basis_state,reason,occurred_at,target_occurred_at,created_at)
+        VALUES(printf('%064d',1),'ws','p','r','c',printf('%064d',2),0,2696460000,printf('%064d',3),0,2696460000,
+          'main','cold','regtest','regtest','bitcoin','bitcoin','BTC','BTC','internal_verified','eligible','exchange_txid_exact',
+          '2026-01-02T00:00:00Z','2026-01-03T00:00:00Z','fixed');").unwrap();
+    let deposit = || {
+        let args = dict([
+            ("target_transaction", s("c")),
+            ("evidence_grades", Value::Bool(true)),
+        ]);
+        kassiber_custody::codec::to_json(
+            &kassiber_reports::execute(conn, "reports.source-funds", &args).unwrap(),
+        )
+    };
+    let transfer = deposit();
+    assert_eq!(transfer["explain_gates"]["exportable"], true, "{transfer}");
+    assert_eq!(coverage(conn, 3)["fully_traced"]["tx_count"], 3);
+    assert_eq!(transfer["overview"]["root_source_count"], 2);
+    conn.execute_batch(
+        "INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at)
+        VALUES('c','ws','p','custody_basis_barrier','fixed')",
+    )
+    .unwrap();
+    assert_eq!(deposit()["explain_gates"]["exportable"], false);
+    conn.execute_batch("ROLLBACK TO deposit; RELEASE deposit")
+        .unwrap();
+    // Both excluded and file-imported rows break continuity from the
+    // earliest uncertain observation, including the instant of the spend.
+    for change in [
+        "UPDATE transactions SET excluded=1 WHERE id='t'; UPDATE profiles SET last_processed_tx_count=6;",
+        "INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at,rows_inserted,rows_read)
+             VALUES('run','ws','p','main','custom_csv','2026-01-05T00:00:00Z',1,1);
+         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('run','t');",
+    ] {
+        conn.execute_batch("SAVEPOINT boundary; UPDATE transactions SET wallet_id='main' WHERE id='t'").unwrap();
+        conn.execute_batch(change).unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"],true,"{change}");
+        conn.execute_batch("UPDATE transactions SET occurred_at='2026-01-02T01:00:00+01:00' WHERE id='t'").unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"],false,"{change}");
+        conn.execute_batch("ROLLBACK TO boundary; RELEASE boundary").unwrap();
+    }
+    // A partial spend can use the only prior receipt. A second receipt at
+    // the same instant as the spend makes that choice ambiguous, even if
+    // its database row was created later.
+    conn.execute_batch(
+        "SAVEPOINT tied_receipt;
+         UPDATE transactions SET amount=1000000000 WHERE id='r';
+         UPDATE journal_quantity_postings SET amount_msat=-1003538000 WHERE posting_id='wallet-r';
+         UPDATE journal_quantity_postings SET amount_msat=1000000000 WHERE posting_id='external';
+         UPDATE transactions SET occurred_at='2026-01-03T00:00:00Z',confirmed_at='2026-01-03T00:00:00Z',
+            created_at='z' WHERE id IN ('pb','fee-pb');
+         UPDATE journal_entries SET occurred_at='2026-01-03T00:00:00Z' WHERE transaction_id='pb';",
+    )
+    .unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    conn.execute_batch(
+        "UPDATE transactions SET occurred_at='2026-01-02T00:00:00Z',confirmed_at='2026-01-02T00:00:00Z'
+            WHERE id IN ('pb','fee-pb');
+         UPDATE journal_entries SET occurred_at='2026-01-02T00:00:00Z' WHERE transaction_id='pb';",
+    )
+    .unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+    conn.execute_batch("ROLLBACK TO tied_receipt; RELEASE tied_receipt")
+        .unwrap();
+    for change in [
+        "UPDATE profiles SET journal_input_version=8",
+        "UPDATE btcpay_provenance_records SET raw_json='{\"payments\":[]}' WHERE id='inv-pa'",
+        "UPDATE btcpay_provenance_records SET status='Invalid' WHERE id='inv-pa'",
+        "UPDATE btcpay_provenance_records SET backend_name='another' WHERE id='pay-pa'",
+        "UPDATE btcpay_provenance_records SET amount=amount+1 WHERE id='pay-pa'",
+        "UPDATE transactions SET raw_json=json_remove(raw_json,'$._kassiber_bark_sync') WHERE id='pa'",
+        "UPDATE transactions SET payment_hash=(SELECT payment_hash FROM transactions WHERE id='pa') WHERE id='c'",
+        "UPDATE transactions SET fee=fee+1 WHERE id='fee-pb'",
+        "UPDATE transactions SET amount=amount-1 WHERE id='r'; UPDATE journal_quantity_postings SET amount_msat=amount_msat+1 WHERE posting_id='wallet-r'; UPDATE journal_quantity_postings SET amount_msat=amount_msat-1 WHERE posting_id='external'",
+        "UPDATE journal_entries SET quantity=quantity-1 WHERE transaction_id='pa'",
+        "INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,created_at) VALUES('pa','ws','p','custody_basis_barrier','fixed')",
+        "INSERT INTO commercial_links(id,workspace_id,profile_id,btcpay_record_id,transaction_id,link_type,state,created_at,updated_at) VALUES('reject','ws','p','pay-pa','pa','btcpay_payment_transaction','rejected','fixed','fixed')",
+        "INSERT INTO source_funds_links(id,workspace_id,profile_id,from_source_id,to_transaction_id,link_type,state,confidence,method,asset,allocation_amount,allocation_policy,created_at,updated_at) VALUES('no','ws','p','sa','pa','manual_source','rejected','strong','manual','BTC',1500000000,'explicit','fixed','fixed')",
+    ]{
+        conn.execute_batch("SAVEPOINT change_evidence").unwrap();
+        conn.execute_batch(change).unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"],false,"{change}");
+        conn.execute_batch("ROLLBACK TO change_evidence; RELEASE change_evidence").unwrap();
+    }
+}
+
+#[test]
+fn btcpay_enriches_a_mapped_descriptor_only_while_the_observation_is_current() {
+    use kassiber_custody::evidence;
+    use kassiber_store::rusqlite::params;
+    use serde_json::json;
+    let (_root, book) = open(
+        r#"
+        DELETE FROM source_funds_links WHERE to_transaction_id='c';
+        DELETE FROM journal_custody_decisions;
+        UPDATE wallets SET kind='descriptor',config_json='{"chain":"bitcoin","network":"main",
+            "btcpay_provenance":[{"backend":"shop","store_id":"store","payment_method_id":"BTC-CHAIN"}]}' WHERE id='cold';
+        INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,occurred_at,entry_type,asset,quantity,created_at)
+            SELECT id,'ws','p','cold',id,occurred_at,'acquisition',asset,amount,created_at FROM transactions WHERE id='c';
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at)
+            VALUES('inv','ws','p','shop','store','invoice','btcpay:store:invoice:sale',
+                'sale','webshop-1','Settled','{"payments":[{"id":"pay"}]}','fixed','fixed');
+        INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,backend_name,store_id,record_type,stable_key,
+            invoice_id,order_id,status,raw_json,created_at,updated_at,payment_method_id,payment_id,txid,amount,asset)
+            SELECT 'pay','ws','p','shop','store','payment','btcpay:store:invoice:sale:payment:pay',
+                'sale','webshop-1','Settled','{"id":"pay"}','fixed','fixed','BTC-CHAIN','pay',printf('%064d',123),amount,'BTC'
+                FROM transactions WHERE id='c';
+    "#,
+    );
+    let conn = book.connection();
+    let txid = format!("{:064}", 123);
+    let own = "00141111111111111111111111111111111111111111";
+    let raw = json!({"txid":txid,"vin":[{"txid":"f".repeat(64),"vout":0}],
+        "vout":[{"scriptpubkey":own,"value":2_692_060}],"observer_owned_scripts":[own]})
+    .to_string();
+    let row = json!({"wallet_id":"cold","direction":"inbound","amount":2_692_060_000_i64,
+        "amount_includes_fee":false,"fee":0,"asset":"BTC","external_id":txid,"raw_json":raw});
+    conn.execute("UPDATE transactions SET external_id=?, external_id_kind='txid',raw_json=?,confirmed_at=occurred_at WHERE id='c'",params![txid,raw]).unwrap();
+    let linked = || {
+        report(conn, true)["graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["btcpay_reference"]["order_id"] == "webshop-1")
+    };
+    assert!(!linked());
+    conn.execute(r#"INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+        authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,
+        quantity_hash,fee_attribution,observed_at,updated_at) VALUES('c','ws','p','cold',1,'["observer"]',
+        '["bitcoinrpc"]','bitcoin','main','test-rev',?,?,'exact','fixed','fixed')"#,
+        params![evidence::graph_hash(&row["raw_json"]).unwrap().0,evidence::observed_hash(&row).unwrap().0]).unwrap();
+    assert!(linked());
+    assert_eq!(
+        report(conn, true)["target"]["data_provenance"],
+        "chain_sync"
+    );
+    conn.execute(
+        "UPDATE chain_observation_provenance SET graph_hash=printf('%064d',0)",
+        [],
+    )
+    .unwrap();
+    assert!(!linked());
+}

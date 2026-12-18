@@ -676,6 +676,12 @@ can appear on multiple branches at one level, so never use a level's fiat
 total as the amount funded. Explain the difference between gross and target
 quantities from the recorded route breakdown. An exchange purchase alone
 does not establish where its fiat funding came from.
+A `btcpay_record` backs a declared invoice payment. Trace the supplier
+payment or exchange deposit through the wallet history. A verified sweep
+continues the same funds. Do not count it as another receipt or infer a sale
+classification. Order and invoice identifiers stay out of the assistant
+projection. The user can inspect them in the local payment path and review
+the technical appendix before sharing.
 For a minimal PDF use `report_options.omit_sections: ["identifying_details"]`
 with `reveal_mode: "labels_only"`. This is the desktop starting point.
 It preserves aggregate sources, target, amounts and evidence gaps. Only

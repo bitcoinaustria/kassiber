@@ -871,7 +871,7 @@ fn publish(
             if let Some(enriched) =
                 crate::sync::btcpay::enrichment(conn, ctx, &scope, &captured, &checkpoint)?
             {
-                put(&mut outcome, "btcpay_provenance", enriched);
+                crate::sync::btcpay::merge_enrichment(&mut outcome, enriched);
             }
         }
         None if crate::sync::sources::has_btcpay_provenance(

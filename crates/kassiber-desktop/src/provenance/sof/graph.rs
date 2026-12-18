@@ -1468,7 +1468,23 @@ pub fn view(
                 None,
             )
         };
-        if let Some(title) = title {
+        if let Some(mut title) = title {
+            // The local review can show the receipt even for a summary
+            // report. Never add withheld references to the recipient view.
+            if key == "trace"
+                && *node
+                && !app.prefs.hide_sensitive()
+                && let Some(record) = super::context(app).and_then(|context| {
+                    model::arr(context, "btcpay_receipts").iter().find(|r| {
+                        let tx = model::s(r, "transaction_id");
+                        tx_id.as_deref() == Some(tx)
+                            || id.strip_prefix("source:journal:") == Some(tx)
+                    })
+                })
+            {
+                title.push_str(" · ");
+                title.push_str(&super::disclose::receipt_reference(record));
+            }
             let mut strip = row()
                 .w_full()
                 .min_w(0.0)

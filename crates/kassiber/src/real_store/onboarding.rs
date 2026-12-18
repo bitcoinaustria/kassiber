@@ -12,6 +12,51 @@ use kassiber_wallets::identify::{
 };
 use std::time::{Duration, Instant};
 
+// The import is already durable. A failure to schedule the separate journal
+// step must not tell the caller to repeat a completed conversion or import.
+fn journal_outcome(refresh: Result<Value, AppError>) -> Value {
+    let error = match refresh {
+        Ok(summary) => return summary,
+        Err(error) => error,
+    };
+    let mut summary = kassiber_wallets::freshness::ui::journal_step_summary(&[], &[]);
+    let busy = error.code == "project_operation_in_progress";
+    set(
+        &mut summary,
+        "status",
+        s(if busy { "deferred" } else { "failed" }),
+    );
+    set(
+        &mut summary,
+        "error",
+        dict([
+            ("code", s(error.code.as_str())),
+            (
+                "message",
+                s(if busy {
+                    error.message.as_str()
+                } else {
+                    "The import was saved. Retry journal processing to update the book."
+                }),
+            ),
+        ]),
+    );
+    summary
+}
+
+#[test]
+fn committed_import_reports_journal_failure_separately() {
+    for (code, status) in [
+        ("project_operation_in_progress", "deferred"),
+        ("database_error", "failed"),
+    ] {
+        let summary = journal_outcome(Err(AppError::new(code, "unavailable")));
+        assert_eq!(get(&summary, "status"), Some(&s(status)));
+        assert_eq!(get(&summary, "rebuilt"), Some(&Value::Bool(false)));
+        assert_eq!(get(get(&summary, "error").unwrap(), "code"), Some(&s(code)));
+    }
+}
+
 impl RealBook {
     /// `_with_local_journal_refresh` after the import committed: a refresh
     /// already running elsewhere is reported as deferred, never as an
@@ -24,23 +69,7 @@ impl RealBook {
         if !matches!(payload, Value::Dict(_)) || profile_id.is_empty() {
             return Ok(payload);
         }
-        let journals = match self.local_journal_refresh(profile_id) {
-            Ok(summary) => summary,
-            Err(error) if error.code == "project_operation_in_progress" => {
-                let mut summary = kassiber_wallets::freshness::ui::journal_step_summary(&[], &[]);
-                set(&mut summary, "status", s("deferred"));
-                set(
-                    &mut summary,
-                    "error",
-                    dict([
-                        ("code", s(error.code.as_str())),
-                        ("message", s(error.message.as_str())),
-                    ]),
-                );
-                summary
-            }
-            Err(error) => return Err(error),
-        };
+        let journals = journal_outcome(self.local_journal_refresh(profile_id));
         set(&mut payload, "journals", journals);
         Ok(payload)
     }

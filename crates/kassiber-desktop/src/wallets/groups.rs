@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
+use crate::logos::{self, RailLogo};
 use crate::theme::Tk;
 use crate::ui::ic;
 use crate::ui::table::{Tone, chip, tone};
@@ -20,6 +21,22 @@ pub struct Method {
     pub id: String,
     /// `btc_onchain` | `liquid_onchain` | `lightning` | `lnurl` | `bark` | `plugin` | `non_bitcoin`.
     pub settlement: String,
+}
+
+impl Method {
+    pub fn rail(&self) -> Option<RailLogo> {
+        super::common::btcpay_rail(&self.id, &self.settlement)
+    }
+}
+
+/// One icon can represent Lightning and LNURL together. Mixed or unknown
+/// methods retain the generic store or records icon.
+pub(super) fn shared_rail(methods: &[Method]) -> Option<RailLogo> {
+    let rail = methods.first()?.rail()?;
+    methods
+        .iter()
+        .all(|m| m.rail() == Some(rail))
+        .then_some(rail)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +167,12 @@ impl Group {
         }
     }
 
+    pub(super) fn bark_history(&self) -> bool {
+        self.wallets
+            .iter()
+            .any(|w| w.role == "wallet_source" && w.methods.iter().any(|m| m.settlement == "bark"))
+    }
+
     /// Every payment method of the store, each once, in the core's rail order.
     pub fn all_methods(&self) -> Vec<&Method> {
         let mut out: Vec<&Method> = Vec::new();
@@ -182,8 +205,11 @@ fn rank(settlement: &str) -> u8 {
 
 /// A payment method's short name: its rail, or the plugin's own id.
 pub fn method_label(m: &Method) -> String {
+    if let Some(label) = m.rail().and_then(super::common::plugin_label) {
+        return label;
+    }
     match m.settlement.as_str() {
-        "btc_onchain" | "liquid_onchain" | "lightning" | "lnurl" | "bark" => {
+        "btc_onchain" | "liquid_onchain" | "lightning" | "lnurl" => {
             t(&format!("connections:groups.method.{}", m.settlement))
         }
         _ => m.id.clone(),
@@ -191,15 +217,21 @@ pub fn method_label(m: &Method) -> String {
 }
 
 /// A payment method as an outlined pill.
-fn pill(tk: &Tk, label: String) -> El {
+fn pill(app: &App, scale: f32, tk: &Tk, method: &Method) -> El {
     row()
         .px(tk.r(0.375))
         .py(tk.r(0.0625))
         .radius(tk.r(0.375))
         .border(1.0, tk.border)
         .border_layout()
+        .center_y()
+        .gap(tk.r(0.25))
+        .children(method.rail().map(|rail| {
+            let size = tk.r(1.0);
+            logos::fitted_at(app, scale, rail.logo(tk.dark), size, size).a11y_hidden()
+        }))
         .child(
-            text(label)
+            text(method_label(method))
                 .font(tk.txs(500.0))
                 .color(tk.muted_fg)
                 .single_line(),
@@ -225,16 +257,16 @@ pub fn header_at(
         meta[0] = t("connections:groups.kind");
     }
     meta.push(tc("connections:table.wallets", g.wallets.len(), &[]));
-    // The badge each member wallet's BTCPay logo gets below it, so the store lines up with them.
+    // Keep the BTCPay brand on the store and the settlement logos on its wallet rows.
     let store = super::conn::Conn {
         kind: "btcpay".into(),
         ..Default::default()
     };
-    let logo = super::common::asset_badge_at(app, scale, tk, &store, None, false);
+    let logo = super::common::asset_badge_at(app, scale, tk, &store, None, false, None);
     let mut chips = row().gap(tk.r(0.375)).center_y().wrap();
     if collapsed {
         for m in g.all_methods() {
-            chips = chips.child(pill(tk, method_label(m)));
+            chips = chips.child(pill(app, scale, tk, m));
         }
     }
     let key = g.key.clone();
@@ -387,23 +419,49 @@ pub fn member_line(tk: &Tk, m: &Member, mut meta: Vec<String>) -> El {
     r
 }
 
-/// Methods of the store no wallet books: kept as invoice records, said once under its wallets.
-pub fn records_line(tk: &Tk, g: &Group, w: f32, indent: f32, last: bool) -> El {
-    let names: Vec<String> = g.records_only.iter().map(method_label).collect();
+/// Wallet and invoice rows share the same logo and text columns.
+pub(super) const MEMBER_INDENT: f32 = 2.25;
+pub(super) const BADGE_GAP: f32 = 0.625;
+
+/// Show invoice-only methods once under the store's wallets.
+pub fn records_line(app: &App, scale: f32, tk: &Tk, g: &Group, w: f32, last: bool) -> El {
+    let invoices = &g.records_only;
+    let names: Vec<String> = invoices.iter().map(method_label).collect();
+    let bark = g.bark_history()
+        && invoices
+            .iter()
+            .all(|m| matches!(m.settlement.as_str(), "lightning" | "lnurl"));
     let (_, ink, _) = tone(tk, Tone::Neutral);
+    let (art, slot) = logos::role::ASSET_BADGE_SM;
     let mut r = row()
         .key(format!("wallets-group-records-{}", g.key))
         .w(w)
-        .pl(indent)
+        .pl(tk.r(MEMBER_INDENT))
         .pr(tk.r(0.5))
         .py(tk.r(0.5))
-        .gap(tk.r(0.5))
+        .gap(tk.r(BADGE_GAP))
         .center_y()
-        .help(t("connections:groups.recordsOnlyHelp"))
-        .child(ic(&I::RECEIPT, tk.r(0.875), tk.muted_fg))
+        .help(t(if bark {
+            "connections:groups.barkHelp"
+        } else {
+            "connections:groups.recordsOnlyHelp"
+        }))
+        .child(match shared_rail(invoices) {
+            Some(rail) => logos::fitted_at(app, scale, rail.logo(tk.dark), tk.r(art), tk.r(slot))
+                .help(names.join(", ")),
+            None => row().size(tk.r(slot), tk.r(slot)).center().child(ic(
+                &I::RECEIPT,
+                tk.r(0.875),
+                tk.muted_fg,
+            )),
+        })
         .child(
             text(tr(
-                "connections:groups.recordsOnly",
+                if bark {
+                    "connections:groups.barkRecords"
+                } else {
+                    "connections:groups.recordsOnly"
+                },
                 &[("methods", &names.join(", "))],
             ))
             .font(tk.txs(400.0))

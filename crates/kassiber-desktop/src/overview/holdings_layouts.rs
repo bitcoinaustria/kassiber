@@ -74,6 +74,14 @@ fn source_link(c: &Ctx, item: &Item, body: El) -> El {
 /// `SourceIcon`: the rail's logo, a bank for an exchange or file, nothing for "Other sources".
 fn source_icon(c: &Ctx, cx: &Cx<App>, item: &Item) -> Option<El> {
     let tk = c.tk;
+    if let Some(plugin) = item
+        .connection_id
+        .as_deref()
+        .and_then(|id| crate::wallets::common::wallet_plugin(c.app, id))
+        && let Some(label) = crate::wallets::common::plugin_label(plugin)
+    {
+        return Some(crate::logos::rail(c.app, cx, tk, plugin, &label));
+    }
     if item.rail != Rail::None {
         Some(rail_icon(c.app, cx, tk, item.rail))
     } else if item.connection_id.is_some() {
@@ -345,7 +353,14 @@ pub fn table(c: &Ctx, cx: &Cx<App>, rows: &[Item]) -> El {
         .map(|item| {
             let linked = item.connection_id.is_some();
             [
-                if linked {
+                if item
+                    .connection_id
+                    .as_deref()
+                    .and_then(|id| crate::wallets::common::wallet_plugin(c.app, id))
+                    .is_some()
+                {
+                    "Ark".to_owned()
+                } else if linked {
                     t(&format!("overview:holdings.rail.{}", item.group.id()))
                 } else {
                     String::new()

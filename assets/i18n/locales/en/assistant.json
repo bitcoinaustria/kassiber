@@ -1216,6 +1216,8 @@
       "custody_unresolved": "Custody between your wallets is not fully resolved.",
       "market_rate_missing": "There is no current market price, so values are not shown.",
       "basis_incomplete": "The cost basis is incomplete.",
+      "booked_basis_excludes_unconfirmed_one": "The balance may already reflect {{count}} unconfirmed payment. Cost basis and gains cover booked holdings only.",
+      "booked_basis_excludes_unconfirmed_other": "The balance may already reflect {{count}} unconfirmed payments. Cost basis and gains cover booked holdings only.",
       "more_transactions_one": "{{count}} more transaction matches; ask to see more.",
       "more_transactions_other": "{{count}} more transactions match; ask to see more.",
       "other": "Note: {{code}}",

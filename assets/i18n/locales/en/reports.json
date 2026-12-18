@@ -438,6 +438,9 @@
     "draftHint": "Exports a watermarked draft without recording a filed report snapshot.",
     "exportFile": "Export {{file}}",
     "exportFileAs": "Export {{file}} as {{format}}",
+    "scopeLost": "Select the wallets for this export again.",
+    "scopeLoading": "Loading wallets…",
+    "scopeError": "Could not load wallets. Reopen Reports.",
     "walletPicker": {
       "search": "Search wallets",
       "clear": "Clear selection",

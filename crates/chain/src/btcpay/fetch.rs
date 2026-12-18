@@ -858,14 +858,14 @@ pub fn wallet_records(
 
 /// `fetch_btcpay_records` for `BTC-ARK`: the Bark plugin's confirmed rows,
 /// unchanged, except on-chain sends still without their transaction's hash
-/// (`bark::settled`). `check` books each one as `bark_records` would, page by page,
-/// so a row Kassiber cannot book stops the walk where Python's does.
+/// (`bark::settled`). `check` validates each changed page without publishing
+/// records. Only the returned rows belong to the successful walk.
 pub fn bark_wallet_rows(
     reads: Reads<'_>,
     store_id: &PyStr,
     page_size: i64,
     checkpoint: &Value,
-    check: &mut dyn FnMut(&Value) -> Result<()>,
+    check: &dyn Fn(&Value) -> Result<()>,
 ) -> Result<(Vec<Value>, Value)> {
     let store = super::url::from_py(store_id);
     if store.is_empty() {
@@ -880,38 +880,17 @@ pub fn bark_wallet_rows(
     }
     let previous_pagination = field(checkpoint, "btcpay_pagination");
     let mut legacy = truthy(field(previous_pagination, "legacy_wallet_paths"));
-    let paged = {
-        let mut loaded = 0;
-        let mut fetch = |skip: i64| {
+    let mut loaded = 0;
+    let paged = bark_pages(
+        &mut |skip| {
             reads.page(&mut loaded, page_size, || {
                 wallet_page(reads, &store, method, skip, page_size, &mut legacy)
             })
-        };
-        let mut normalize_page = |page: &[Value]| -> Result<Vec<Value>> {
-            let mut rows = Vec::new();
-            for tx in page {
-                if confirmed(tx)? && super::bark::settled(tx) {
-                    check(tx)?;
-                    rows.push(tx.clone());
-                }
-            }
-            Ok(rows)
-        };
-        let fns = PageFns {
-            stable_ids: &super::bark::page_ids,
-            fingerprint: &super::bark::page_fingerprint,
-            force_changed: None,
-        };
-        incremental_pages(
-            &mut fetch,
-            &mut normalize_page,
-            &fns,
-            page_size,
-            field(checkpoint, "btcpay_pages"),
-            previous_pagination,
-            &format!("BTCPay sync exceeded {MAX_PAGES} pages; aborting for safety"),
-        )?
-    };
+        },
+        page_size,
+        checkpoint,
+        check,
+    )?;
     let meta = &paged.metadata;
     let mut pagination = field(meta, "pagination").clone();
     if legacy {
@@ -930,6 +909,115 @@ pub fn bark_wallet_rows(
         ("changed_pages", field(meta, "changed_pages").clone()),
     ]);
     Ok((paged.records, metadata))
+}
+
+// Offset pagination can repeat a movement across pages when a payment
+// arrives at the head. Dropping the duplicate would miss that payment.
+// Restart once from the original checkpoint, sharing the request budget.
+fn bark_pages(
+    fetch: &mut dyn FnMut(i64) -> Result<Vec<Value>>,
+    page_size: i64,
+    checkpoint: &Value,
+    check: &dyn Fn(&Value) -> Result<()>,
+) -> Result<Paged> {
+    let limit = format!("BTCPay sync exceeded {MAX_PAGES} pages; aborting for safety");
+    let fns = PageFns {
+        stable_ids: &super::bark::page_ids,
+        fingerprint: &super::bark::page_fingerprint,
+        force_changed: None,
+    };
+    let mut normalize_page = |page: &[Value]| -> Result<Vec<Value>> {
+        let mut rows = Vec::new();
+        for tx in page {
+            if confirmed(tx)? && super::bark::settled(tx) {
+                check(tx)?;
+                rows.push(tx.clone());
+            }
+        }
+        Ok(rows)
+    };
+    let mut total = 0;
+    let mut retried = false;
+    loop {
+        let mut seen = std::collections::BTreeMap::new();
+        let mut pending = std::collections::BTreeMap::<String, Vec<PyStr>>::new();
+        let mut restart = false;
+        let result = incremental_pages(
+            &mut |skip| {
+                if total >= MAX_PAGES {
+                    return Err(AppError::new("config_error", limit.as_str()));
+                }
+                let page = fetch(skip)?;
+                total += 1;
+                let mut overlap = false;
+                // Include even unchanged pages, before the checkpoint filters them.
+                for row in &page {
+                    let id = super::bark::row_id(row)?;
+                    if !confirmed(row)? || !super::bark::settled(row) {
+                        pending
+                            .entry(skip.to_string())
+                            .or_default()
+                            .push(id.clone());
+                    }
+                    let digest = normalize::sha256_hex(&normalize::sorted_dumps(row)?);
+                    if let Some((offset, previous)) = seen.get_mut(&id) {
+                        if *offset == skip || previous != &digest {
+                            return Err(AppError::new(
+                                "bark_migration_conflict",
+                                "Bark returned a duplicate or conflicting wallet movement",
+                            ));
+                        }
+                        *offset = skip;
+                        overlap = true;
+                    } else {
+                        seen.insert(id, (skip, digest));
+                    }
+                }
+                if overlap {
+                    restart = !retried;
+                    return Err(AppError::new(
+                        "bark_migration_conflict",
+                        "Bark wallet pages still overlap after retrying the history read",
+                    ));
+                }
+                Ok(page)
+            },
+            &mut normalize_page,
+            &fns,
+            page_size,
+            field(checkpoint, "btcpay_pages"),
+            field(checkpoint, "btcpay_pagination"),
+            &limit,
+        );
+        if restart {
+            retried = true;
+            continue;
+        }
+        let mut paged = result?;
+        // Pagination needs every ID. A pending movement is not evidence
+        // of a booked debit, even when it shares a page with a settled one.
+        // Also annotate unchanged pages from older checkpoints on read.
+        if let Value::Dict(pages) = &mut paged.pages {
+            for (key, page) in pages {
+                let Key::Str(offset) = key else { continue };
+                let Some(mut ids) = offset.as_str().and_then(|k| pending.remove(k)) else {
+                    continue;
+                };
+                ids.sort();
+                kassiber_envelope::set(
+                    page,
+                    "pending_ids",
+                    Value::List(ids.into_iter().map(Value::Str).collect()),
+                );
+            }
+        }
+        kassiber_envelope::set(
+            &mut paged.metadata,
+            "pages_fetched",
+            Value::Int(total.into()),
+        );
+        return Ok(paged);
+    }
 }
 
 /// `bark_wallet_history_status`: `None` when the store's Bark plugin serves
@@ -963,6 +1051,89 @@ mod wallet_history_tests {
 
     fn py(text: &str) -> Value {
         kassiber_pytext::loads(text).unwrap()
+    }
+
+    #[test]
+    fn bark_pending_ids_keep_pagination_but_cannot_prove_a_spend() {
+        let settled = py(r#"{"id":"a","kind":"ark-send","status":"Confirmed"}"#);
+        let pending = py(r#"{"id":"b","kind":"ark-send","confirmations":0}"#);
+        let waiting = py(r#"{"id":"c","kind":"offboard","status":"Confirmed"}"#);
+        let read = |rows: Vec<Value>, previous: &Value| {
+            bark_pages(&mut |_| Ok(rows.clone()), 100, previous, &|_| Ok(())).unwrap()
+        };
+        let first = read(vec![settled.clone(), waiting, pending], &Value::Null);
+        assert_eq!(first.records, vec![settled.clone()]);
+        let page = field(&first.pages, "0");
+        assert_eq!(field(page, "stable_ids"), &py(r#"["a","b","c"]"#));
+        assert_eq!(field(page, "pending_ids"), &py(r#"["b","c"]"#));
+        let next = read(vec![settled], &dict([("btcpay_pages", first.pages)]));
+        assert!(get(field(&next.pages, "0"), "pending_ids").is_none());
+    }
+
+    #[test]
+    fn bark_overlap_restarts_from_the_head_even_when_the_first_page_was_known() {
+        let a = py(r#"{"id":"a","amount":"0.001"}"#);
+        let b = py(r#"{"id":"b","amount":"0.002"}"#);
+        let known = bark_pages(
+            &mut |skip| Ok(if skip == 0 { vec![a.clone()] } else { vec![] }),
+            1,
+            &Value::Null,
+            &|_| Ok(()),
+        )
+        .unwrap();
+        let checkpoint = dict([("btcpay_pages", known.pages)]);
+        for from in [&Value::Null, &checkpoint] {
+            let mut offsets = Vec::new();
+            let mut pages = [
+                vec![a.clone()],
+                vec![a.clone()],
+                vec![b.clone()],
+                vec![a.clone()],
+                vec![],
+            ]
+            .into_iter();
+            let walked = bark_pages(
+                &mut |skip| {
+                    offsets.push(skip);
+                    Ok(pages.next().unwrap())
+                },
+                1,
+                from,
+                &|_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(offsets, [0, 1, 0, 1, 2]);
+            assert_eq!(walked.records, vec![b.clone(), a.clone()]);
+            assert_eq!(
+                field(&walked.metadata, "pages_fetched"),
+                &Value::Int(5.into())
+            );
+            assert_eq!(
+                field(field(&walked.pages, "0"), "stable_ids"),
+                &Value::List(vec![s("b")])
+            );
+        }
+    }
+
+    #[test]
+    fn bark_overlap_is_bounded_and_conflicting_rows_do_not_retry() {
+        let row = py(r#"{"id":"a","amount":"0.001"}"#);
+        let changed = py(r#"{"id":"a","amount":"0.002"}"#);
+        for (next, expected) in [(row.clone(), vec![0, 1, 0, 1]), (changed, vec![0, 1])] {
+            let mut offsets = Vec::new();
+            let result = bark_pages(
+                &mut |skip| {
+                    offsets.push(skip);
+                    assert!(offsets.len() <= expected.len());
+                    Ok(vec![if skip == 0 { row.clone() } else { next.clone() }])
+                },
+                1,
+                &Value::Null,
+                &|_| Ok(()),
+            );
+            assert_eq!(result.err().unwrap().code, "bark_migration_conflict");
+            assert_eq!(offsets, expected);
+        }
     }
 
     #[test]

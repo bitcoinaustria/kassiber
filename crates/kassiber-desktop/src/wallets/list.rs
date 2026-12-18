@@ -447,6 +447,9 @@ fn wallet_matches(app: &App, c: &Conn, query: &str) -> bool {
 
 fn group_matches(app: &App, g: &groups::Group, query: &str) -> bool {
     query.is_empty()
+        || g.records_only
+            .iter()
+            .any(|m| groups::method_label(m).to_lowercase().contains(query))
         || [
             g.name(),
             g.store_id.clone(),
@@ -2350,7 +2353,7 @@ fn build_display_row(
             )
         }
         DisplayRow::RecordsLine { group_idx } => {
-            groups::records_line(tk, &store_groups[*group_idx], table_w, tk.r(2.25), false)
+            groups::records_line(app, scale, tk, &store_groups[*group_idx], table_w, false)
         }
         DisplayRow::OthersHeader => groups::others_header(tk, table_w),
         DisplayRow::Wallet {
@@ -2758,8 +2761,12 @@ fn wallet_row_at(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .gap(tk.r(if account.is_some() { 0.5 } else { 0.75 }))
-        .items_start()
+        .gap(tk.r(if account.is_some() {
+            0.5
+        } else {
+            groups::BADGE_GAP
+        }))
+        .center_y()
         .child(if let Some(acc) = account {
             let marker = if !hidden && (acc.stale || missing) {
                 ic(&I::CIRCLE_ALERT, tk.r(0.92), tk.warn.text)
@@ -2768,7 +2775,7 @@ fn wallet_row_at(
             };
             row().size(tk.r(1.95), tk.r(1.95)).center().child(marker)
         } else {
-            asset_badge_at(app, scale, tk, c, None, false).mt(tk.r(0.125))
+            asset_badge_at(app, scale, tk, c, None, false, member.map(|(_, m)| m))
         })
         .child(name_col);
     // `<td class="p-2 align-middle">`: the cell's own vertical-align beats the row's `align-top`.
@@ -2804,13 +2811,14 @@ fn wallet_row_at(
             at: super::store_link::Anchor::Pointer(p.x, p.y),
         });
     });
-    let lead = if member.is_some() || account.is_some() {
-        tk.r(2.25)
+    let lead = tk.r(if account.is_some() {
+        2.25
+    } else if member.is_some() {
+        groups::MEMBER_INDENT
     } else {
-        tk.r(0.5)
-    };
-    let trailing = tk.r(if account.is_some() { 0.5 } else { 1.5 });
-    r = r.child(cell(next(), lead, trailing).child(name_row));
+        0.5
+    });
+    r = r.child(cell(next(), lead, tk.r(0.5)).child(name_row));
     // Kind: a muted label.
     // The tag gives way in a narrow Kind column ("Infrastructure" at 1100 pt): it cuts and
     // shows its whole label on hover.
@@ -3210,7 +3218,7 @@ fn scene_stores(a: &mut App) {
         conn("ms", "Cafe multisig", "descriptor", "bitcoin", 1.284, 312),
         conn("lnd", "Cafe LND node", "lnd", "bitcoin", 0.0412, 1840),
         conn("liq", "Cafe Liquid", "custom", "liquid", 0.0675, 96),
-        conn("ark", "Webshop Ark", "custom", "bitcoin", 0.0158, 233),
+        conn("ark", "Webshop Bark", "custom", "bitcoin", 0.0158, 233),
         conn(
             "ln-web",
             "Webshop Lightning",
@@ -4008,6 +4016,45 @@ mod tests {
             a.route = crate::app::Route("/connections".into());
         });
         rt
+    }
+
+    #[test]
+    fn store_wallets_and_invoice_records_align_their_logos_at_any_balance() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"ark","kind":"custom","label":"Ark","balance":0.001},
+            {"id":"chain","kind":"custom","label":"Chain","balance":0.0}
+        ]));
+        rt.update(|a, _| {
+            a.wallets.list.group_by_store = true;
+            *a.wallets.list.groups_mut() = Some(serde_json::json!({"groups":[{
+                "key":"shop", "backend":"shop", "store_id":"shop",
+                "wallets":[
+                    {"wallet_id":"ark","role":"wallet_source","payment_methods":[{"id":"BTC-ARK","settlement":"bark"}]},
+                    {"wallet_id":"chain","role":"wallet_source","payment_methods":[{"id":"BTC-CHAIN","settlement":"btc_onchain"}]}
+                ],
+                "records_only":[{"id":"BTC-LN","settlement":"lightning"},{"id":"BTC-LNURL","settlement":"lnurl"}]
+            }]}));
+            a.wallets.list.groups_generation = Some(a.book_generation);
+        });
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let elements = rt.elements();
+        let logo_x = |key: &str| {
+            let row = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap();
+            let prefix = format!("{}/", row.path);
+            elements
+                .iter()
+                .find(|e| e.path.starts_with(&prefix) && e.rect[2..] == [30., 30.])
+                .unwrap_or_else(|| panic!("missing 30 px logo in {key}"))
+                .rect[0]
+        };
+        let ark = logo_x("wallets-row-shop-ark");
+        assert_eq!(logo_x("wallets-row-shop-chain"), ark);
+        assert_eq!(logo_x("wallets-group-records-shop"), ark);
     }
 
     #[test]

@@ -536,6 +536,12 @@ or slash is removed.
 
 #### 2. Inspect the key and stores
 
+Use HTTPS for a remote BTCPay server, including one on your LAN. For
+HTTP, Kassiber accepts loopback addresses and onion services reached
+through Tor on this computer. A remote HTTP server or remote proxy on
+an HTTP route is refused before sending the key, including for saved
+connections and wallet syncs.
+
 `kassiber btcpay inspect --backend NAME` (desktop: **Check key and stores**)
 reads the server version and sync state, the key's own permissions, every
 visible store, its enabled payment methods, and the first receive addresses of
@@ -550,12 +556,23 @@ each on-chain store wallet. It reports:
 - stores that pay into the same wallet (same address preview), existing
   wallets Kassiber already tracks for a store (local ownership match of the
   preview addresses), other saved keys for the same server, the detected
-  network, and transport warnings for plain `http://`.
+  network and transport.
 
 The preview addresses are only used in memory; the plan carries an opaque
 `wallet_fingerprint`.
 
-#### 3. Choose what Kassiber does per payment method
+#### 3. Import stores
+
+In the desktop, check the stores you want and choose **Import stores**.
+A single eligible store starts checked. Kassiber uses the available history
+for each supported method and adds invoices, payments and payouts where
+the key permits. If the receive addresses match a wallet you already track,
+Kassiber links it. A store using Bark for Lightning needs just one Bark
+balance. The Lightning and LNURL records describe payments into that wallet.
+
+**Advanced settings** lets you change a recommendation or turn off the
+wallet refresh. With multiple stores, expand the relevant store there.
+The following table explains the advanced options and CLI routes.
 
 | Action | Use it for |
 | --- | --- |
@@ -574,9 +591,8 @@ the write lock. Repeating a wallet import for the same backend, store and
 payment method reuses the existing wallet. If a different route claims the
 same wallet fingerprint, the second import sees the first one's changes
 and refuses the duplicate.
-For an on-chain store with a read-only key, create a
-wallet-history key to import the wallet from BTCPay, or map the store to a
-wallet you already track.
+If a key cannot read on-chain history, use a wallet-history key or
+link a wallet you already track.
 
 #### Multiple stores and keys
 
@@ -585,21 +601,20 @@ wallet you already track.
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show
   the server host and backend name when both are available.
-  A single eligible store starts checked. When the key lists several stores,
+  When the key lists several stores,
   check the ones to set up together. Search by name, store ID, wallet
   or payment method. **Select matches** and **Clear matches** apply across all pages.
   Checking a search result selects the whole store. For example, a search
-  for Lightning can also find stores with on-chain payments. Expand a row to
-  change individual payment methods.
-- **Review selected** lists the entire batch and shows the totals by import
-  method. Pending link removals stay visible in both views. **Edit selected stores together**
+  for Lightning can also find stores with on-chain payments.
+- **Review selected** lists the entire batch. Pending link removals stay
+  visible in both views. Under **Advanced settings**, **Edit selected stores together**
   can link eligible new on-chain methods to a tracked wallet on the same
   chain. Choose a wallet only if it receives those payments. This leaves
   recognised wallets and existing links alone. The records-only option
   keeps invoices and payouts for eligible new methods, including recognised
   wallets, without adding a balance or pairing those methods. Expand a row
   to review or adjust the result before saving.
-- The Save button counts checked stores even when a search hides them.
+- The import button counts checked stores even when a search hides them.
   Unchecked stores keep their current setup. Choose
   **Wallets & sources → Stores**, then **… → Payment methods** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
@@ -615,13 +630,12 @@ wallet you already track.
   wallets on the matching chain. A saved store name updates the other
   mappings of that same store and backend. A name change alone keeps
   the wallet's sync checkpoint and UTXO inventory intact.
-- Saving loads invoice records for the active routes. If some stores cannot
-  supply payouts, the result flags the payout count as incomplete.
-  **Refresh wallets after
-  setup** also syncs the affected wallets, including other stores already
-  mapped to a shared wallet. If a checked store only keeps invoices for a
-  shared wallet, check which store imports its history or maps it to a
-  tracked wallet.
+- **Import stores** refreshes affected wallets, including other stores already
+  mapped to a shared wallet. Turn off **Refresh wallets after setup** to save
+  the routes and fetch available invoices and payouts
+  without refreshing booked wallets.
+  If some stores cannot supply payouts, the result flags the payout count
+  as incomplete.
 - In **Wallets & sources**, each wallet appears once by default.
   **Stores** groups stores by saved backend and store ID.
   With multiple backends, **Filters → BTCPay server** narrows the list.
@@ -634,7 +648,7 @@ wallet you already track.
   wallet-history key scoped to one store) is saved as another backend. The plan
   lists `sibling_backends` and flags stores already imported through another
   key, so a store wallet is never imported twice.
-- Stores sharing one wallet are imported once: the first store (by name) takes
+- Stores sharing one wallet are imported once: the first eligible checked store (by name) takes
   the wallet source or mapping and the others keep provenance, or all of them
   map onto the same tracked wallet.
 - Rotate a key with `backends update NAME --token-stdin`; routes reference the
@@ -656,8 +670,8 @@ wallet you already track.
 A payment ledger is a wallet whose rows come from BTCPay's records: each
 settled invoice payment is a receipt and each completed payout or refund a
 send, identified by its provenance key so reruns update rows in place and
-commercial links match exactly. BTCPay's payment is the income evidence;
-review the suggested link to apply its invoice price.
+commercial links match exactly. A settled receipt can take the explicit
+payment rate during sync. Review the suggested link to classify income.
 
 - The ledger sees only what passes through BTCPay. Withdrawals from the node
   or wallet outside BTCPay (closing channels, sweeping to cold storage) need
@@ -711,6 +725,46 @@ ledger, needs a reviewed conversion before setup can add a Bark history
 source. Its Bark payment ledger continues to book Ark payments until that
 review and reports `lightning_ledger_review_required` on sync.
 
+**Repairing a Lightning ledger when Bark receives the payments.** Open
+**Add connection → BTCPay Server**, select the saved instance, choose
+**Check key and stores**, then choose **Review switch to Bark** beside the store.
+Check the wallet names and payment count. **Confirm and sync Bark** fetches
+the store's invoices, payouts and full Bark history. It applies only this
+switch. As with other explicit imports, the local journal step uses available
+prices and matches verified transfers if journal processing is enabled.
+If the receiving wallet lacks the sweep, refresh that wallet too.
+If you already watch that wallet by descriptor, use
+**Advanced settings** to check or change the on-chain mapping. BTCPay's address
+preview can identify that wallet without importing its descriptor.
+
+The CLI offers the same review. Replace `STORE` and use the returned
+`bark_conversion.id` for `ID` in the second command.
+
+```sh
+kassiber btcpay setup --backend shop --label Shop --route STORE:BTC-ARK=convert_bark --dry-run
+kassiber btcpay setup --backend shop --label Shop --route STORE:BTC-ARK=convert_bark@ID
+```
+
+With a single Lightning ledger the wallet keeps its name and switches to
+Bark history. With both ledgers, the Bark wallet keeps its name, matching
+Lightning rows move there and the empty Lightning ledger is archived.
+Lightning invoices remain available for matching. See [BTCPay orders and
+spends](source-of-funds-review.md#btcpay-orders-and-spends) to trace a payment
+to a supplier or exchange. Payment IDs, notes and
+tags stay with the original transactions. The switch requires active ledgers
+under the same key without excluded rows, file imports or competing routes.
+After a book reset, resync the original wallets first so saved decisions can
+reattach. The switch checks settled payments and completed payouts, including
+those first discovered during the switch. Missing, ambiguous or mismatched
+payments and changes that would invalidate
+bound evidence stop the switch. If a concurrent refresh changes stored
+invoices, payments, payouts or Bark history during the read, the switch
+stops and preserves that refresh. The same check prevents an older invoice
+refresh from overwriting records saved by the switch. No ledgers change
+on failure. A changed
+book or setup can require a new review. Recommended setup never performs
+this conversion.
+
 For Bark or Lightning balance routes without address evidence, an unbound
 book can use mainnet or regtest supplied with inline setup, or regtest from
 a saved connection. Saved mainnet values can come from older setup defaults,
@@ -718,6 +772,13 @@ so those values leave the route's network implicit unless there is address
 evidence or the route names its network. Setup refuses a
 testnet3, testnet4 or signet balance route because BTCPay cannot tell those
 networks apart. A bound book keeps its network when a route omits it.
+
+When a new payment shifts the page boundaries and two Bark pages repeat an
+identical movement, Kassiber restarts the history read once within the same
+time and page limits. A second overlap, conflicting copies or a change to a
+booked amount, direction or fee stops the import and leaves the wallet
+checkpoint unchanged. This includes a booked movement that changes to zero.
+A new row with zero amount and zero fee adds no transaction.
 
 Kassiber books every final row (BTCPay `Confirmed`) so that the booked effect
 equals the row's `amount`, the signed change of the wallet's balance with the
@@ -814,16 +875,21 @@ The plugin's behaviour above was checked against a regtest Ark server
 `tests/fixtures/btcpay_bark/`.
 A `BTC-ARK` method cannot be mapped onto another tracked wallet.
 
-A store payment method that already imports wallet history or books a payment
-ledger keeps doing so until that wallet is archived; setup does not offer a
-different action for it, and a store mapped to a tracked wallet cannot also be
-imported or booked as a ledger. This keeps one balance source per store wallet.
+Outside the Bark switches above, a store payment method that already imports
+wallet history or books a payment ledger keeps doing so until that wallet is
+archived. A store method mapped to a tracked wallet cannot also be imported or
+booked as a ledger. This keeps one balance source per store wallet.
 
 #### What is synced
 
 Wallet syncs of a BTCPay wallet source or mapped wallet also refresh that
 store's invoices, payment requests, and payouts, then create local link
-suggestions (`btcpay provenance links --state suggested`). `btcpay provenance
+suggestions (`btcpay provenance links --state suggested`). For confirmed
+BTC receipts with a unique settled payment, sync shows the store, order
+and invoice in place of the generic description. An explicit payment or
+payment-method quote in the book's currency takes priority over automatic
+market pricing. The receipt value is the amount paid times that rate.
+See [BTCPay pricing](imports.md#btcpay-receipt-pricing). `btcpay provenance
 sync --all` refreshes every configured store. Invoice origins recognise BTCPay
 Point of Sale and Crowdfund apps, payment requests (titles are loaded when an
 invoice has no description), plugin app routes, and WooCommerce/Shopify orders.
@@ -837,7 +903,10 @@ Payouts cover invoice refunds (pull payments named `Refund {invoiceId}`),
 pull-payment claims, and store payouts created by plugins such as Prism or
 payroll tools. A completed payout's proof carries the txid or Lightning payment
 hash; Kassiber suggests it only against an outbound transaction and reviews it
-as `refund` or `expense`, never income. Reviewing applies the payout's fiat
+as `refund` or `expense`, never income. For a confirmed BTCPay wallet send
+with a single completed payout matching the txid and the full amount sent
+excluding fees, the generic description shows the store and payout ID.
+Reviewing applies the payout's fiat
 value as `btcpay_payout` pricing. Lightning preimages and encoded BOLT11/LNURL
 destinations are not stored.
 

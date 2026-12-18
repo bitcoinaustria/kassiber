@@ -11,11 +11,22 @@ const PAGE_SIZE: usize = 10;
 #[derive(Default)]
 pub(super) struct Selection {
     pub checked: HashSet<String>,
+    pub converting: Option<String>,
+    pub advanced: bool,
     pub connection_open: bool,
     pub expanded: HashSet<String>,
     query: TextEdit,
     pub only_checked: bool,
     page: usize,
+}
+
+pub(super) fn conversion<'a>(plan: &'a Plan, id: &str) -> Option<&'a model::BarkConversion> {
+    plan.payment_methods
+        .iter()
+        .find(|m| m.store_id == id && m.payment_method_id == "BTC-ARK")?
+        .bark_conversion
+        .as_ref()
+        .filter(|c| !c.id.is_empty())
 }
 
 fn applies(s: &State, e: &Entry) -> bool {
@@ -24,7 +35,7 @@ fn applies(s: &State, e: &Entry) -> bool {
 }
 
 pub(super) fn selected<'a>(s: &State, plan: &'a Plan, wallets: &[WalletOption]) -> Vec<Entry<'a>> {
-    model::plan_routes(plan, &s.choices, wallets)
+    model::checked_routes(plan, &s.choices, wallets, &s.stores.checked)
         .into_iter()
         .filter(|e| s.stores.checked.contains(&e.method.store_id) && applies(s, e))
         .collect()
@@ -37,7 +48,9 @@ pub(super) fn recheck(s: &mut State, id: &str) {
             m.store_id == id
                 && s.choices
                     .get(&model::route_key(id, &m.payment_method_id))
-                    .is_some_and(|c| c.action != "skip" || m.removable())
+                    .map_or(m.shared_source_priority.is_some(), |c| {
+                        c.action != "skip" || m.removable()
+                    })
         })
     {
         s.stores.checked.remove(id);
@@ -90,19 +103,67 @@ pub fn summary(app: &App, tk: &Tk, logo: El, label: El, refresh: El) -> El {
                 true,
             )
             .on_press(reset_plan),
+        );
+    if s.stores.converting.is_some() {
+        return if s.label_edited {
+            rail.child(label)
+        } else {
+            rail
+        };
+    }
+    let advanced = s.stores.advanced;
+    let sync = app.wallets.add.form.sync_after;
+    rail = rail.child(
+        button(
+            tk,
+            "btcpay-advanced",
+            Variant::Outline,
+            Size::Xs,
+            Some(if advanced {
+                &I::CHEVRON_UP
+            } else {
+                &I::CHEVRON_DOWN
+            }),
+            &t("connections:add.btcpay.advanced"),
+            true,
         )
-        .child(label)
-        .child(refresh.help(t("connections:add.btcpay.refreshHelp")));
-    if app.wallets.add.form.sync_after
-        && entries.iter().any(|e| e.choice.action == "existing_wallet")
-    {
+        .expanded(advanced)
+        .on_press(|a: &mut App| {
+            let s = stm(a);
+            s.select = None;
+            s.stores.advanced = !s.stores.advanced;
+        }),
+    );
+    if advanced || s.label_edited {
+        rail = rail.child(label);
+    }
+    if advanced {
+        rail = rail.child(refresh.help(t("connections:add.btcpay.refreshHelp")));
+    }
+    rail = rail.child(xs(
+        tk,
+        t(if sync {
+            "connections:add.btcpay.importScope"
+        } else {
+            "connections:add.btcpay.metadata"
+        }),
+        tk.muted_fg,
+    ));
+    if sync && entries.iter().any(|e| e.choice.action == "payment_ledger") {
+        rail = rail.child(xs(
+            tk,
+            t("connections:add.btcpay.paymentScope"),
+            tk.muted_fg,
+        ));
+    }
+    if sync && entries.iter().any(|e| e.choice.action == "existing_wallet") {
         rail = rail.child(
             xs(tk, t("connections:add.btcpay.refreshMapped"), tk.muted_fg)
                 .key("btcpay-shared-refresh"),
         );
     }
-    rail = rail.child(xs(tk, t("connections:add.btcpay.metadata"), tk.muted_fg));
-    if s.stores.only_checked && !entries.is_empty() {
+    let summary = advanced && s.stores.only_checked;
+    if summary && !entries.is_empty() {
         rail = rail
             .child(row().w_full().h(1.0).fill(tk.border))
             .child(sm_medium(tk, t("connections:add.btcpay.summary.title")));
@@ -110,7 +171,7 @@ pub fn summary(app: &App, tk: &Tk, logo: El, label: El, refresh: El) -> El {
     let counts = model::summarize_routes(&entries);
     for (a, count) in ACTIONS.iter().zip(counts) {
         // Always call out removals, even outside the review.
-        if count > 0 && (s.stores.only_checked || *a == "skip") {
+        if count > 0 && (summary || *a == "skip") {
             let ink = if *a == "skip" {
                 form::amber_ink(tk)
             } else {
@@ -153,6 +214,7 @@ pub fn summary(app: &App, tk: &Tk, logo: El, label: El, refresh: El) -> El {
                     let sel = &mut stm(a).stores;
                     sel.query = TextEdit::new(&id);
                     sel.page = 0;
+                    sel.advanced = true;
                     sel.expanded.insert(id.clone());
                 }),
             );
@@ -180,12 +242,35 @@ pub fn summary(app: &App, tk: &Tk, logo: El, label: El, refresh: El) -> El {
     )
 }
 
+pub(super) fn method_rail(m: &Method) -> Option<crate::logos::RailLogo> {
+    crate::wallets::common::btcpay_rail(
+        &m.payment_method_id,
+        m.settlement.as_deref().unwrap_or_default(),
+    )
+}
+
+pub(super) fn method_label(m: &Method) -> String {
+    method_rail(m)
+        .and_then(crate::wallets::common::plugin_label)
+        .unwrap_or_else(|| {
+            if m.label.is_empty() {
+                m.payment_method_id.clone()
+            } else {
+                m.label.clone()
+            }
+        })
+}
+
 fn method_name(m: &Method) -> String {
     match model::rail_kind(&m.rail, m.chain.as_deref(), m.bitcoin_asset) {
-        "plugin" | "other_asset" if !m.label.is_empty() => m.label.clone(),
-        "plugin" | "other_asset" => m.payment_method_id.clone(),
+        "plugin" | "other_asset" => method_label(m),
         rail => t(&format!("connections:add.btcpay.rail.{rail}")),
     }
+}
+
+pub(super) fn method_logo(app: &App, tk: &Tk, m: &Method) -> Option<El> {
+    let rail = method_rail(m)?;
+    Some(crate::ui::table::rail_logo(app, tk, rail, &method_name(m)))
 }
 
 struct StoreRow<'a> {
@@ -235,7 +320,11 @@ fn matching<'a>(s: &State, plan: &'a Plan, entries: &[Entry]) -> Vec<StoreRow<'a
         {
             continue;
         }
-        let selectable = methods.iter().any(|&i| applies(s, &entries[i]));
+        let selectable = methods.iter().any(|&i| {
+            let e = &entries[i];
+            applies(s, e)
+                || (e.method.shared_source_priority.is_some() && !s.choices.contains_key(&e.key))
+        });
         rows.push(StoreRow {
             index,
             store,
@@ -262,9 +351,199 @@ pub(super) fn list(
 ) -> El {
     let s = st(app);
     let selection = &s.stores;
-    let entries = model::plan_routes(plan, &s.choices, wallets);
+    if let Some(id) = &selection.converting
+        && let Some(c) = conversion(plan, id)
+    {
+        let effect = tr(
+            if c.archive_lightning {
+                "connections:add.btcpay.mergeLedgers"
+            } else {
+                "connections:add.btcpay.switchLedger"
+            },
+            &[
+                ("lightning", &c.lightning_wallet),
+                ("target", &c.target_wallet),
+            ],
+        );
+        return col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(sm_medium(tk, model::store_name(Some(plan), id)))
+            .child(mono11(tk, id.clone(), tk.muted_fg))
+            .child(notice(tk, Tone::Warning, effect))
+            .child(xs(
+                tk,
+                tc("connections:add.btcpay.verifyPayments", c.payments, &[]),
+                tk.fg,
+            ))
+            .child(xs(
+                tk,
+                t("connections:add.btcpay.conversionScope"),
+                tk.muted_fg,
+            ))
+            .child(
+                row().child(
+                    button(
+                        tk,
+                        "btcpay-conversion-back",
+                        Variant::Outline,
+                        Size::Xs,
+                        None,
+                        &t("connections:add.btcpay.backToStores"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| stm(a).stores.converting = None),
+                ),
+            );
+    }
+    let entries = model::checked_routes(plan, &s.choices, wallets, &s.stores.checked);
     let rows = matching(s, plan, &entries);
     let mut out = col().key("btcpay-stores").w_full().gap(tk.r(0.5));
+    let multiple = plan.stores.len() > 1;
+    let page = selection
+        .page
+        .min(rows.len().div_ceil(PAGE_SIZE).saturating_sub(1));
+    if multiple {
+        out = out.child(selection_controls(tk, selection, &rows, page));
+        if selection.advanced
+            && selection.only_checked
+            && selection.query.text.trim().is_empty()
+            && !selection.checked.is_empty()
+        {
+            out = out.child(
+                batch_controls(app, cx, tk, layer, &entries, wallets).key("btcpay-batch-controls"),
+            );
+        }
+    }
+    if rows.is_empty() {
+        return out.child(notice(tk, Tone::Neutral, t("connections:add.btcpay.empty")));
+    }
+    let wide = cx
+        .layout_size("btcpay-stores")
+        .is_none_or(|[w, _]| w >= tk.r(36.0));
+    let expand_rows = selection.advanced && multiple;
+    let mut list = col().key("btcpay-store-rows").w_full().role("list");
+    for r in rows.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
+        let store = r.store;
+        let mut item = col()
+            .key(format!("btcpay-row-{}", r.index))
+            .w_full()
+            .role("listitem")
+            .gap(tk.r(0.5))
+            .py(tk.r(0.375))
+            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+            .border_layout();
+        let group_bark = r.methods.iter().any(|&i| {
+            entries[i].method.payment_method_id == "BTC-ARK"
+                && entries[i].choice.action == "wallet_source"
+        }) && r
+            .methods
+            .iter()
+            .any(|&i| entries[i].method.ledger_group.as_deref() == Some("lightning"))
+            && r.methods.iter().all(|&i| {
+                let e = &entries[i];
+                e.method.ledger_group.as_deref() != Some("lightning")
+                    || (e.choice.action == "provenance_only" && !e.method.has_links())
+            });
+
+        item = item.child(header(app, tk, r, &entries, expand_rows, group_bark, wide));
+        let id = store.id.clone();
+        if mode(app) == Mode::Saved && conversion(plan, &id).is_some() {
+            item = item
+                .child(notice(
+                    tk,
+                    Tone::Warning,
+                    t("connections:add.btcpay.missingSweeps"),
+                ))
+                .child(
+                    row().child(
+                        button(
+                            tk,
+                            format!("btcpay-convert-{}", r.index),
+                            Variant::Outline,
+                            Size::Xs,
+                            None,
+                            &t("connections:add.btcpay.reviewBark"),
+                            true,
+                        )
+                        .on_press(move |a: &mut App| stm(a).stores.converting = Some(id.clone())),
+                    ),
+                );
+        } else if group_bark && selection.advanced {
+            item = item.child(xs(
+                tk,
+                t("connections:add.btcpay.barkSettlement"),
+                tk.muted_fg,
+            ));
+        } else if r.methods.iter().any(|&i| {
+            entries[i].method.payment_method_id == "BTC-ARK"
+                && entries[i].method.wallet_history_available != Some(true)
+                && entries[i].choice.action != "wallet_source"
+        }) {
+            item = item.child(notice(
+                tk,
+                Tone::Warning,
+                t("connections:add.btcpay.noBarkHistory"),
+            ));
+        }
+
+        if store.capability("invoices") == Some(false) {
+            item = item.child(notice(
+                tk,
+                Tone::Warning,
+                t("connections:add.btcpay.reason.invoices_permission_missing"),
+            ));
+        }
+        for reason in [
+            "payouts_permission_missing",
+            "read_only_key_upgrade",
+            "network_mismatch",
+            "bark_ledger_review_required",
+        ] {
+            if reason == "bark_ledger_review_required" && conversion(plan, &store.id).is_some() {
+                continue;
+            }
+            if r.methods.iter().any(|&i| {
+                let e = &entries[i];
+                e.method.recommendation.as_ref().is_some_and(|rec| {
+                    rec.reason.as_deref() == Some(reason) && rec.action == e.choice.action
+                })
+            }) {
+                item = item.child(notice(
+                    tk,
+                    Tone::Warning,
+                    t(&format!("connections:add.btcpay.reason.{reason}")),
+                ));
+            }
+        }
+        if selection.advanced && (!multiple || selection.expanded.contains(&store.id)) {
+            let mut meta = row()
+                .w_full()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .center_y()
+                .child(mono11(tk, store.id.clone(), tk.muted_fg));
+            if let Some(currency) = &store.default_currency {
+                meta = meta.child(xs(tk, currency.clone(), tk.muted_fg));
+            }
+            if let Some(f) = store_freshness_line(tk, store) {
+                meta = meta.child(f);
+            }
+            item = item.child(meta).child(capabilities(tk, store));
+
+            for &i in &r.methods {
+                item = item.child(render_method(
+                    app, cx, tk, layer, plan, &entries, i, wallets, wide,
+                ));
+            }
+        }
+        list = list.child(item);
+    }
+    out.child(list)
+}
+
+fn selection_controls(tk: &Tk, selection: &Selection, rows: &[StoreRow], page: usize) -> El {
+    let mut out = col().w_full().gap(tk.r(0.5));
     let search = t("connections:add.btcpay.search");
     let input = crate::ui::fields::clearable_search(
         &selection.query,
@@ -355,7 +634,6 @@ pub(super) fn list(
         }),
     );
     let pages = rows.len().div_ceil(PAGE_SIZE);
-    let page = selection.page.min(pages.saturating_sub(1));
     if pages > 1 {
         bar = bar.child(rune::el().grow(1.0)).child(xs(
             tk,
@@ -386,77 +664,20 @@ pub(super) fn list(
             });
         }
     }
-    out = out.child(bar);
-    if selection.only_checked && !filtered && !selection.checked.is_empty() {
-        out = out.child(
-            batch_controls(app, cx, tk, layer, &entries, wallets).key("btcpay-batch-controls"),
-        );
-    }
-    if rows.is_empty() {
-        return out.child(notice(tk, Tone::Neutral, t("connections:add.btcpay.empty")));
-    }
-    let wide = cx
-        .layout_size("btcpay-stores")
-        .is_none_or(|[w, _]| w >= tk.r(36.0));
-    let title = |key: &str| {
-        text(t(&format!("connections:add.btcpay.{key}")))
-            .font(tk.txs(500.0))
-            .color(tk.muted_fg)
-    };
-    out = out.child(
-        row()
-            .key("btcpay-store-headings")
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
-            .child(row().min_w(0.0).grow(1.0).child(title("storeColumn")))
-            .child(
-                row()
-                    .w(tk.r(26.0))
-                    .gap(tk.r(0.625))
-                    .child(row().w(tk.r(12.0)).child(title("methodsColumn")))
-                    .child(title("importColumn")),
-            )
-            .child(rune::el().w(tk.r(2.0))),
-    );
-    let mut list = col().key("btcpay-store-rows").w_full().role("list");
-    for r in rows.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
-        let store = r.store;
-        let mut item = col()
-            .key(format!("btcpay-row-{}", r.index))
-            .w_full()
-            .role("listitem")
-            .gap(tk.r(0.5))
-            .py(tk.r(0.375))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .child(header(tk, s, r, &entries));
-        if selection.expanded.contains(&store.id) {
-            let mut meta = row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .flex_wrap()
-                .center_y()
-                .child(mono11(tk, store.id.clone(), tk.muted_fg));
-            if let Some(currency) = &store.default_currency {
-                meta = meta.child(xs(tk, currency.clone(), tk.muted_fg));
-            }
-            if let Some(f) = store_freshness_line(tk, store) {
-                meta = meta.child(f);
-            }
-            item = item.child(meta).child(capabilities(tk, store));
-            for &i in &r.methods {
-                item = item.child(render_method(
-                    app, cx, tk, layer, plan, &entries, i, wallets, wide,
-                ));
-            }
-        }
-        list = list.child(item);
-    }
-    out.child(list)
+
+    out.child(bar)
 }
 
-fn header(tk: &Tk, s: &State, r: &StoreRow, entries: &[Entry]) -> El {
+fn header(
+    app: &App,
+    tk: &Tk,
+    r: &StoreRow,
+    entries: &[Entry],
+    expand: bool,
+    group_bark: bool,
+    wide: bool,
+) -> El {
+    let s = st(app);
     let store = r.store;
     let on = s.stores.checked.contains(&store.id);
     let open = s.stores.expanded.contains(&store.id);
@@ -491,96 +712,102 @@ fn header(tk: &Tk, s: &State, r: &StoreRow, entries: &[Entry]) -> El {
             .focus_highlight(tk.accent)
             .on_press(move |a: &mut App| toggle(&mut stm(a).stores.checked, &id));
     }
-    let mut labels = Vec::new();
-    let mut outcomes = Vec::new();
-    let mut warn = false;
+    let mut methods = row().min_w(0.0).flex_wrap().gap(tk.r(0.625)).center_y();
     for &i in &r.methods {
         let e = &entries[i];
-        labels.push(method_name(e.method));
-        let action = match e.choice.action.as_str() {
+        let label = method_name(e.method);
+        let (detail, warn) = match e.choice.action.as_str() {
             "existing_wallet" if e.choice.wallet.is_empty() => {
-                warn = true;
-                t("connections:add.btcpay.selectWallet")
+                (t("connections:add.btcpay.selectWallet"), true)
             }
-            "existing_wallet" => e.choice.wallet.clone(),
-            "skip" if applies(s, e) => {
-                warn = true;
-                t("connections:add.btcpay.remove")
+            "existing_wallet" => (e.choice.wallet.clone(), false),
+            "skip" if applies(s, e) => (t("connections:add.btcpay.remove"), true),
+            "skip" if e.method.has_balance_source() || unchanged(e) => {
+                (t("connections:add.btcpay.leaveUnchanged"), false)
             }
-            "skip" if e.method.has_balance_source() => t("connections:add.btcpay.leaveUnchanged"),
-            _ if unchanged(e) => t("connections:add.btcpay.notice.alreadyConfigured"),
+            "skip" => (t("connections:add.btcpay.short.skip"), false),
             "provenance_only" if !e.method.same_wallet_imported_by.is_empty() => {
-                t("connections:add.btcpay.sharedRecords")
+                (t("connections:add.btcpay.sharedRecords"), false)
             }
-            a => t(&format!("connections:add.btcpay.short.{a}")),
+            "provenance_only"
+                if !group_bark || e.method.ledger_group.as_deref() != Some("lightning") =>
+            {
+                (t("connections:add.btcpay.short.provenance_only"), false)
+            }
+            _ => (String::new(), false),
         };
-        if !outcomes.contains(&action) {
-            outcomes.push(action);
-        }
+        let title =
+            if detail.is_empty() || (!s.stores.advanced && !warn && e.choice.action != "skip") {
+                label
+            } else {
+                format!("{label} · {detail}")
+            };
+        methods = methods.child(
+            row()
+                .key(format!("btcpay-method-{i}"))
+                .min_w(0.0)
+                .center_y()
+                .gap(tk.r(0.25))
+                .children(method_logo(app, tk, e.method))
+                .child(xs(
+                    tk,
+                    title,
+                    if warn {
+                        form::amber_ink(tk)
+                    } else if on && e.choice.action != "skip" {
+                        tk.fg
+                    } else {
+                        tk.muted_fg
+                    },
+                ))
+                .help(if detail.is_empty() {
+                    e.method.payment_method_id.clone()
+                } else {
+                    format!("{} · {detail}", e.method.payment_method_id)
+                }),
+        );
     }
     if r.methods.is_empty() {
-        outcomes.push(t("connections:add.btcpay.noMethods"));
+        methods = methods.child(xs(tk, t("connections:add.btcpay.noMethods"), tk.muted_fg));
     }
     if store
         .sync_state
         .as_ref()
         .is_some_and(|s| s.last_error_code.is_some())
     {
-        outcomes.insert(0, t("connections:add.btcpay.storeSync.failed"));
-        warn = true;
+        methods = methods.child(xs(
+            tk,
+            t("connections:add.btcpay.storeSync.failed"),
+            form::amber_ink(tk),
+        ));
     }
-    let line = |v: String, ink| {
-        text(v.clone())
-            .font(tk.txs(400.0))
-            .color(ink)
-            .help(v)
-            .min_w(0.0)
-            .truncate()
+    let mut head = row().w_full().gap(tk.r(0.5)).center_y().child(check);
+    let below = if wide {
+        head = head.child(col().min_w(0.0).w(tk.r(26.0)).child(methods));
+        None
+    } else {
+        Some(methods.w_full())
     };
-    let methods = row()
-        .w(tk.r(26.0))
-        .min_w(0.0)
-        .gap(tk.r(0.625))
-        .center_y()
-        .child(
-            col()
-                .w(tk.r(12.0))
-                .min_w(0.0)
-                .child(line(labels.join(" · "), tk.muted_fg)),
-        )
-        .child(col().min_w(0.0).grow(1.0).child(line(
-            outcomes.join(" + "),
-            if warn {
-                form::amber_ink(tk)
-            } else if on {
-                tk.fg
+    if expand {
+        let id = store.id.clone();
+        let expand = icon_button(
+            tk,
+            format!("btcpay-details-{}", r.index),
+            Variant::Ghost,
+            tk.r(2.0),
+            if open {
+                &I::CHEVRON_UP
             } else {
-                tk.muted_fg
+                &I::CHEVRON_DOWN
             },
-        )));
-    let id = store.id.clone();
-    let expand = icon_button(
-        tk,
-        format!("btcpay-details-{}", r.index),
-        Variant::Ghost,
-        tk.r(2.0),
-        if open {
-            &I::CHEVRON_UP
-        } else {
-            &I::CHEVRON_DOWN
-        },
-        tk.r(1.0),
-        tr("connections:add.btcpay.details", &[("store", &name)]),
-    )
-    .expanded(open)
-    .on_press(move |a: &mut App| toggle(&mut stm(a).stores.expanded, &id));
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(check)
-        .child(methods)
-        .child(expand)
+            tk.r(1.0),
+            tr("connections:add.btcpay.details", &[("store", &name)]),
+        )
+        .expanded(open)
+        .on_press(move |a: &mut App| toggle(&mut stm(a).stores.expanded, &id));
+        head = head.child(expand);
+    }
+    col().w_full().gap(tk.r(0.375)).child(head).children(below)
 }
 
 /// Apply only to new, active routes. Bulk pairing leaves recognised wallets
@@ -723,13 +950,6 @@ fn capabilities(tk: &Tk, store: &Store) -> El {
             caps = caps.child(b);
         }
     }
-    if store.capability("invoices") == Some(false) {
-        caps = caps.child(notice(
-            tk,
-            Tone::Warning,
-            t("connections:add.btcpay.reason.invoices_permission_missing"),
-        ));
-    }
     caps
 }
 
@@ -738,12 +958,52 @@ pub(super) fn manual_store(tk: &Tk, store: &Store) -> El {
         .child(sm_medium(tk, store.name.clone()))
         .child(mono11(tk, store.id.clone(), tk.muted_fg))
         .child(capabilities(tk, store))
+        .children((store.capability("invoices") == Some(false)).then(|| {
+            notice(
+                tk,
+                Tone::Warning,
+                t("connections:add.btcpay.reason.invoices_permission_missing"),
+            )
+        }))
         .child(xs(tk, t("connections:add.btcpay.noMethods"), tk.muted_fg))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_and_store_groups_agree_on_arkade_and_bark() {
+        use crate::logos::RailLogo;
+        for (id, settlement, label, logo) in [
+            ("ARKADE", "plugin", "Arkade", Some(RailLogo::Arkade)),
+            ("BTC-ARK", "bark", "Bark (Ark)", Some(RailLogo::Bark)),
+            ("OTHER", "plugin", "OTHER", None),
+        ] {
+            let method = Method {
+                payment_method_id: id.into(),
+                rail: "plugin".into(),
+                settlement: Some(settlement.into()),
+                bitcoin_asset: Some(settlement == "bark"),
+                label: if id == "ARKADE" {
+                    "ARKADE (plugin)"
+                } else {
+                    id
+                }
+                .into(),
+                ..Default::default()
+            };
+            let grouped = crate::wallets::groups::Method {
+                id: id.into(),
+                settlement: settlement.into(),
+            };
+            assert_eq!(method_rail(&method), logo);
+            assert_eq!(grouped.rail(), logo);
+            assert_eq!(method_name(&method), label);
+            assert_eq!(crate::wallets::groups::method_label(&grouped), label);
+        }
+    }
+
     #[test]
     fn review_distinguishes_new_sources_removals_and_unchanged_ledgers() {
         let mut plan = synthetic_plan(true);

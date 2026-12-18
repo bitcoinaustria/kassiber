@@ -144,6 +144,9 @@
     "exact": "Exakt",
     "missing": "Fehlt"
   },
+  "pricingGranularity": {
+    "invoicePayment": "Rechnungszahlung"
+  },
   "pricingProvider": {
     "manual": "Manuell"
   },
@@ -1005,6 +1008,9 @@
     "offlineNotLoaded": "Der Offline-Modus ist an, daher wird der Graph dieser Transaktion nicht geladen."
   },
   "commercial": {
+    "orderId": "Bestell-ID · {{order}}",
+    "paymentRate": "BTCPay-Kurs · {{rate}} {{currency}} pro BTC",
+    "priceSource": "Verwendeter Kurs · {{source}}",
     "title": "Kommerzielle Herkunft",
     "loading": "Wird geladen…",
     "btcpayPayment": "BTCPay-Zahlung",

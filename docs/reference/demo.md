@@ -159,6 +159,7 @@ and the strict test observer refusing every connection, loopback included.
 In the desktop business demo, refreshing or rescanning the whole book
 reloads the local views. It skips source sync, exchange follow-ups and the
 associated journal rebuild. The bundled sources have no live servers.
+An edit saved during a reload still triggers its own journal check.
 
 An explicit individual wallet sync can still fail. A failed sync is recorded
 like in any book: that wallet's source turns

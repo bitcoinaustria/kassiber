@@ -156,6 +156,7 @@ Related notes:
 - `attachments` are managed separately from wallet config and transaction rows.
 - Cost basis is pooled per asset across the wallets of one book/profile, not across a workspace’s separate books.
 - Balance-sheet output groups holdings by the wallet's assigned bucket, not by account-type rollups or counterpart postings.
+- Use HTTPS for remote BTCPay servers, including LAN servers. HTTP is allowed for loopback and onion services through local Tor.
 - If multiple BTCPay stores point at the same real wallet, keep them in one Kassiber wallet or holdings will be duplicated.
 
 ## Workflow Routing

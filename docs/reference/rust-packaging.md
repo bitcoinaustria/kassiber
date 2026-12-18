@@ -97,8 +97,10 @@ binary unchanged.
 
 ## Linux x86_64
 
-`scripts/build-linux-x64-rust-artifacts.sh` runs the CI Linux legs locally and
-writes `dist/linux-x64/`. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
+`scripts/build-linux-x64-rust-artifacts.sh` runs the CI Linux packaging steps
+locally and writes `dist/linux-x64/`. It builds on the host, not in the release
+container, so its binaries follow the host's glibc and toolchain; use
+`scripts/reproduce.sh` to rebuild release bytes. It preflights `dpkg-deb`, `rpmbuild`/`rpm2cpio`/`cpio`,
 `appimagetool` and an AppImage runtime file (`--appimage-runtime`) and stops
 unless `--allow-partial` is given. It never downloads anything itself, and the
 desktop packaging script hands appimagetool the runtime file so it does not
@@ -126,22 +128,101 @@ macOS build and its `otool -L` check refuses any non-system dylib.
 
 ### Reproducibility
 
-Two clean builds of the same commit at the same checkout and target paths, with
-the same `SOURCE_DATE_EPOCH`, produced byte-identical binaries
-(SHA-256 `09ee1b68…5ebe`, 125,047,552 bytes, both runs). Without
-`SOURCE_DATE_EPOCH` they differed only in OpenSSL's `built on:` string, which
-shifts `.rodata`. Builds from different paths still differ in two path strings
-`--remap-path-prefix` cannot reach:
+You can check the Linux x86-64 binaries for releases built with the pinned
+container. Use a clean Git checkout of the exact release tag. Tags before
+this workflow (including `v1.0.0-alpha.6`) used a different build environment.
+Download `kassiber-cli-linux-x64.tar.gz` and `kassiber-linux-x64.deb` from
+the same release into one directory. Before comparing, [authenticate both
+downloads against the signed manifest](release-signing.md#user-verification)
+using a trusted installation of Kassiber or OpenSSH. Stop if either check
+fails. Replace `DIR` with that directory and run
 
-- vendored OpenSSL's `ENGINESDIR`/`MODULESDIR` and `OPENSSLDIR` defaults point
-  into Cargo's `OUT_DIR`;
-- `crates/rates` names the Kraken source directory through
-  `env!("CARGO_MANIFEST_DIR")` in an error string.
+```sh
+scripts/reproduce.sh --compare DIR
+```
 
-CI always builds at the runner's fixed workspace path, so CI rebuilds of a tag
-are reproducible; a different machine must use the same paths. The archive
-packager uses GNU tar with sorted names, fixed owner and `--mtime` from
-`SOURCE_DATE_EPOCH`, and `gzip -n`.
+Use Bash, Git and a local Docker or Podman engine with access to the checkout
+and downloads. The build downloads tools and dependencies. Linux x86-64 is
+the tested host. Apple Silicon needs `linux/amd64` emulation, which can be
+slow and has not been verified here. Hashing and extraction run inside the
+container. A remote Docker context would resolve bind mounts on the remote host.
+Use real directories for both Cargo targets and `target/reproduce`. Each run uses fresh
+Cargo build directories to avoid reusing OpenSSL with a previous tag's build
+timestamp. Each run prints and retains its own directory under
+`target/reproduce/` so concurrent runs compare their own binaries. You can
+remove that directory after checking the hashes. The registry cache is shared.
+
+The script rebuilds two executables, prints SHA-256 hashes and compares three
+files byte for byte. The CLI must match both the standalone copy in the tarball
+and the backend bundled in the desktop deb. The UI must match
+`/usr/bin/kassiber-ui` in the same deb. All three comparisons must report
+`identical` and the script must exit successfully. Package metadata, scripts and
+other files are outside this check. The comparison runs offline in a read-only
+container with a 512 MiB temporary filesystem for the three extracted files.
+If they exceed this limit, extraction fails and the comparison stops.
+
+Pass `--channel` if the release was not built as `prerelease`
+(`kassiber --version` shows the channel; CI builds tags as `prerelease` and
+pull requests as `dev`).
+
+Release CI and `scripts/reproduce.sh` build the same way: through
+`scripts/release-container.sh`, in the image `packaging/reproducible/Dockerfile`
+describes. The following build inputs are fixed:
+
+- the base image by digest (Ubuntu 22.04, the glibc floor), and the C
+  compiler and system libraries by an Ubuntu archive snapshot. Before installing
+  TLS roots, the image checks Ubuntu's signatures and the pinned SHA-256 of
+  each suite's `InRelease` file. Both package installs use these same indexes;
+- rustup by version and checksum, and the toolchain by `rust-toolchain.toml`;
+- the paths: the checkout is always `/kassiber`, Cargo's registry `/cargo`,
+  and the target directories are the defaults under the checkout. A fixed
+  path is the only fix for two inputs Rust flags cannot reach: vendored
+  OpenSSL's `ENGINESDIR`/`MODULESDIR` point into Cargo's `OUT_DIR`
+  (`openssl-src` offers no override), and Cargo hashes the absolute path of
+  the desktop's out-of-workspace `crates/extension-sdk` dependency into its
+  crate metadata;
+- the commit inputs, which come from the host because the image has no Git:
+  `SOURCE_DATE_EPOCH` is the commit time (vendored OpenSSL embeds a `built on:`
+  stamp otherwise), and `KASSIBER_COMMIT`, the desktop's commit stamp, is
+  exactly seven characters (`git rev-parse --short` grows in a clone where
+  seven are ambiguous).
+
+`scripts/build-rust-cli.sh` and `scripts/build-desktop-release.sh` add what
+holds on every platform: `--remap-path-prefix` maps the checkout to
+`/kassiber` and Cargo's home to `/cargo` (in `CARGO_ENCODED_RUSTFLAGS`, so
+paths with spaces stay intact; a caller's own `RUSTFLAGS` or
+`CARGO_ENCODED_RUSTFLAGS` join them and become a rebuild input, and the
+container passes none), and the binaries carry no debug info and,
+outside macOS, no symbols. The desktop's release profile keeps line tables
+for local runs; the script turns them off. Its fallback to a checkout-built
+CLI, the only runtime use of its build path, exists in agent-tooling builds
+only (`daemon::BUILD_CRATE_DIR`), and the Kraken seed path `crates/rates`
+reports is checkout-relative.
+
+For [PR #1043, commit `62d2d5ee3`](https://github.com/bitcoinaustria/kassiber/actions/runs/49790222587),
+a fresh local build matched the standalone CLI and desktop UI in the `dev`
+CI artifacts. That comparison predates the bundled CLI check. Each release
+can be checked independently.
+
+Checked on 2026-12-16: two clean clones at different host paths built in the
+container gave identical CLI and desktop binaries. Before the container, the
+same check on the host (2026-12-15) gave identical files only at the same
+path. A 2026-12-16 test also built both binaries for `x86_64-pc-windows-gnu`
+with mingw-w64 in a container, identically from two host paths, once
+`crates/secrets` linked `kernel32` in lower case; Windows releases still build
+with MSVC on a Windows runner.
+
+Not reproducible yet:
+
+- the packages around the binaries: the deb, rpm and AppImage, and the CLI
+  archive's `BUILD_INFO.json`, which records the CI run id. The archive itself
+  is deterministic for a given `BUILD_INFO.json` (GNU tar with sorted names,
+  fixed owner, `--mtime` from `SOURCE_DATE_EPOCH`, and `gzip -n`);
+- macOS and Windows downloads. They build natively on their runners, and
+  their signatures differ on every signing; a comparison has to remove the
+  signature first.
+
+No CI job rebuilds a release to check it yet.
 
 ### Verification on this machine
 

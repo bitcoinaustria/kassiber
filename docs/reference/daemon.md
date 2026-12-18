@@ -961,6 +961,18 @@ names `store_id`, `payment_method_id`, and an `action`:
   store's existing mappings for that backend and store ID, even when the
   key exposes only some payment methods. BTCPay wallet sources cannot be
   mapping targets.
+- `convert_bark` is a standalone `BTC-ARK` route for a saved backend with
+  `sync_provenance: true`. The user confirms the discovered method's
+  `bark_conversion` (wallet names, payment count and archive effect). Send
+  its `id` as `conversion_id` and the optional display name as `store_name`.
+  The core checks the plan before requests
+  and again under the write lock. [Bark conversion](backends.md#bark-wallets-btc-ark)
+  returns the synced wallet in `wallet_sources`, the confirmed plan in
+  `bark_conversion` and the local import journal outcome in `journals`.
+  If scheduling the journal step fails after commit, the wallet and
+  conversion still return with `journals.status=failed`. Retry journal
+  processing alone.
+  A dry run performs no journal step.
 - `payment_ledger` creates (or extends) a `custom` wallet with
   `source_mode: "payments"` that books the store's settled payments and
   completed payouts for Lightning/LNURL (one ledger per store) or a bitcoin
@@ -1003,6 +1015,12 @@ an opaque `wallet_fingerprint`, local ownership recognition (`owned_by`),
 shared-wallet and other-key notes, per-action availability, and a
 `recommendation`, plus `warnings`, `sibling_backends`, `existing_routes`,
 `book_network`, `detected_network`, and `key_upgrade`/`key_read_only` guides.
+Eligible alternatives to a shared on-chain wallet source can carry
+`shared_source_priority`. The desktop uses the lowest eligible priority
+among checked stores if no checked route already supplies or maps that
+wallet. An explicit edit overrides an alternative. **Import stores** sends
+the checked routes, then requests a refresh of the distinct returned wallets.
+Turning off that refresh keeps the record import.
 Configured stores carry a local `sync_state` (last attempt, last success, last
 error code, `stale`); stale ones add a `stale_store_data` warning because
 BTCPay never pushes updates. It reads
@@ -1056,7 +1074,9 @@ metadata enriches matching rows during `ui.wallets.sync`.
 commercial provenance for one transaction. It joins wallet transactions to
 BTCPay payments, their parent invoices, payment-request ids when present,
 normalized origin hints such as POS/app/external-order, and linked external
-documents. `payout_batch` summarises several payouts proven by the same send
+documents. `payment.quoted_rate_exact` is present only for a valid explicit
+payment quote. The applied transaction price can have a different source.
+`payout_batch` summarises several payouts proven by the same send
 (count, summed amount and fiat value), which review together, and
 `btcpay_freshness` gives each contributing store's last successful refresh and
 `stale` flag. The payload is a redacted UI read model; it does not expose raw
@@ -1980,8 +2000,9 @@ projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
 
 Every user-triggered `ui.wallets.sync` (unless `process_journals: false`),
-`ui.wallets.import_file`, `ui.wallets.document_import.import`, and
-`ui.wallets.import_samourai` finishes with the local journal step: exact
+`ui.wallets.import_file`, `ui.wallets.document_import.import`,
+`ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
+with the local journal step. This runs exact
 automatic transfer pairing followed by a rebuild, recorded as the book's
 journal freshness job. Stored MOVE decisions and ownership review cards block
 conflicting automatic pairs only against a current projection, so a stale book
@@ -1994,7 +2015,14 @@ I/O and honors the policy's `journals` source class. Its outcome is returned as
 `journals: {status, rebuilt, quarantines, auto_pair_applied, error}` with
 `status` one of `processed`, `current`, `deferred`, `disabled`, `failed`,
 `cancelled`, or `skipped`; a failed or deferred step never turns the finished
-sync or import into an error. `ui.freshness.run` returns the same summary when
+sync or import into an error. After a successful import, the desktop
+offers a journal retry for a failed or cancelled step. Retrying leaves the
+imported wallet and its transactions in place. A later `processed` or
+`current` result clears that retry, even after a different import. If the
+result reports skipped automatic pairing, the desktop shows a warning and
+keeps any pending retry that includes pairing. A background rebuild that
+doesn't request pairing also leaves that retry available.
+`ui.freshness.run` returns the same summary when
 journals were requested, including `disabled` when the policy skips them.
 `ui.journals.process` runs the same step (always rebuilding). The optional
 argument `auto_pair: false` skips automatic pairing. Desktop maintenance also
@@ -2160,7 +2188,7 @@ Wallets list. It reads the routes setup stored and writes nothing:
 - a wallet the user tracks (`mapped`): its `btcpay_provenance` routes, and a
   Lightning wallet's `btcpay_lightning` links (a store's `BTC-LN` or
   `BTC-LNURL` settles in it);
-- invoice-only methods (`records_only`): `provenance_only` account routes
+- records-only methods (`records_only`): `provenance_only` account routes
   whose method no wallet in the group books.
 
 The answer is `summary` (`groups`, `backends`, distinct `wallets`) and
@@ -2178,7 +2206,7 @@ describe the last successful fetch for that backend and store, which can
 be incremental. A `null` payout count means payouts were unavailable or
 omitted on that fetch. Zero means the payout read succeeded and returned
 no rows. A failed attempt preserves the last successful timestamp and counts.
-The read never includes server error messages or invoice contents.
+The read excludes server error messages and raw invoices.
 
 The group takes its `label` from the mapped route's optional `store_name`
 or the invoice-only route's label (`label_source: "route"`). The fallback is
@@ -2210,7 +2238,11 @@ wallet?, if_present?}`; same authority as attach, no network) undoes one link.
 With `wallet` it removes that store method from the wallet's
 `btcpay_provenance` or `btcpay_lightning` (a Lightning store keeps its
 invoices as records); without, it deletes the store method's invoice-only
-route, and records already fetched stay. It refuses a link that does not exist
+route, and records already fetched stay. Removing an on-chain mapping retires
+automatic payment prices for that store and wallet. Manual prices and
+applied reviews remain. A mapped wallet refresh checks all store claims before
+pricing and reports a price change as `journal_invalidated` on the wallet.
+Detach refuses a link that does not exist
 unless `if_present` is set (then a missing route answers `records_removed:
 false` and a missing wallet link answers the unchanged wallet), and the
 backend name is taken as stored, so a link outlives a deleted backend. Wallets
@@ -2227,6 +2259,12 @@ read and replace the link list under one write lock. `btcpay provenance sync
 ledgers and `btcpay_provenance` mappings, not through a Lightning link alone:
 removing a store's invoice route stops its invoice fetches only when no other
 route selects that store.
+
+When refreshed invoices invalidate an automatic receipt price,
+`ui.btcpay.provenance.sync` returns `journal_invalidated: true`. Wallet
+syncs propagate this flag from their invoice refresh. A store refresh can
+remove an unsupported automatic price. Applying a replacement requires
+a successful wallet sync.
 
 The Transactions list's `paymentMethod` (and its network filter) reads a
 BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark

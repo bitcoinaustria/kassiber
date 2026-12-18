@@ -204,21 +204,23 @@ fn cause_panel(
     }
     if count > 0 {
         let att_count = snap.attention_count();
-        // The summary covers all pages. Pending rows have no corrective action.
-        let pending = snap.summary["by_reason"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|r| r["reason"] == "pending_onchain_confirmation")
-            .map_or(0, |r| model::num(r, "count") as usize)
-            .min(att_count);
+        // A stale journal can still list payments that have since confirmed.
+        let pending = if warning {
+            0
+        } else {
+            snap.summary["by_reason"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|r| r["reason"] == "pending_onchain_confirmation")
+                .map_or(0, |r| model::num(r, "count") as usize)
+                .min(att_count)
+        };
         let actionable = att_count - pending;
         let waiting = snap.waiting_count();
-        // A zero basis: the summary takes what the Fix button leaves and wraps there, instead of
-        // sizing to its longest line and running under the button in a narrow panel.
         let mut left = col()
             .w(0.0)
-            .min_w(tk.r(16.0))
+            .min_w(tk.r(16.))
             .grow(1.0)
             .gap(tk.r(0.125))
             .child(
@@ -233,14 +235,16 @@ fn cause_panel(
                             .font(tk.tsm(600.0))
                             .color(tk.fg),
                     )
-                    .child(
-                        text(if actionable == 0 && pending > 0 {
-                            tc("journals:quarantine.summary.pending", pending, &[])
-                        } else {
-                            tc("journals:quarantine.summary.needsYou", actionable, &[])
-                        })
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
+                    .children(
+                        [
+                            ("journals:quarantine.summary.needsYou", actionable),
+                            ("journals:quarantine.summary.pending", pending),
+                        ]
+                        .into_iter()
+                        .filter(|(_, n)| *n > 0)
+                        .map(|(key, n)| {
+                            text(tc(key, n, &[])).font(tk.txs(400.0)).color(tk.muted_fg)
+                        }),
                     ),
             );
         if waiting > 0 {

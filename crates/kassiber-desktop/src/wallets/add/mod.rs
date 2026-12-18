@@ -222,6 +222,7 @@ impl Form {
                 && matches!(
                     m.kind(),
                     SetupKind::Descriptor
+                        | SetupKind::Btcpay
                         | SetupKind::FileWallet
                         | SetupKind::BullbitcoinWallet
                         | SetupKind::AddressList
@@ -957,7 +958,11 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .role("heading"),
         )
         .children(setup_step.then(|| {
-            text(t(if !importing {
+            text(t(if btcpay_setup && btcpay::converting(app) {
+                "connections:add.btcpay.reviewBark"
+            } else if btcpay_setup && btcpay::reviewing(app) {
+                "connections:add.btcpay.reviewDescription"
+            } else if !importing {
                 "connections:add.setupDescription"
             } else if reviewing_wallet(app) {
                 "connections:pro.reviewHelp"
@@ -1392,10 +1397,11 @@ fn scene_continue(a: &mut App, id: &str) {
 /// The generic ledger form with a synthetic BTC-only file picked (its preview read is local).
 fn scene_ledger(a: &mut App, file: &str) {
     scene_setup(a, "generic-ledger");
-    // Synthetic, BTC-only sample files kept beside this module.
+    // Synthetic, BTC-only sample files kept beside this module. Scenes run in tooling builds only,
+    // the ones that know their checkout.
     let path = format!(
         "{}/src/wallets/add/fixtures/{file}",
-        env!("CARGO_MANIFEST_DIR")
+        crate::daemon::BUILD_CRATE_DIR.unwrap_or(".")
     );
     setup::pick_ledger_file(a, path);
     settle(a);
@@ -2088,6 +2094,57 @@ mod tests {
 
     #[cfg(feature = "tooling")]
     #[test]
+    fn btcpay_single_store_offers_review_separately_from_advanced_settings() {
+        let mut rt = headless_descriptor_runtime();
+        let (_, open_bulk) = btcpay::SCENES
+            .iter()
+            .find(|(name, _)| *name == "wallets-add-btcpay-bulk")
+            .unwrap();
+        open_bulk(&mut rt.state);
+        let s = &mut rt.state.wallets.add.btcpay;
+        s.mode = btcpay::Mode::Saved;
+        s.saved_instance = "shop-btcpay".into();
+        let plan = s.plan.as_mut().unwrap();
+        plan.stores.truncate(1);
+        plan.payment_methods.truncate(3);
+        plan.payment_methods[2].bark_conversion = Some(btcpay::model::BarkConversion {
+            id: "proof".into(),
+            lightning_wallet: "Lightning".into(),
+            target_wallet: "Ark".into(),
+            archive_lightning: true,
+            payments: 3,
+        });
+        let click = |rt: &mut rune::Runtime<App>, key| {
+            let [x, y, w, h] = el_rect(rt, key);
+            click_point(rt, x + w / 2.0, y + h / 2.0);
+        };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let visible = |rt: &rune::Runtime<App>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+        };
+        assert!(!visible(&rt, "btcpay-search"));
+        assert!(!visible(&rt, "btcpay-action-0"));
+        let previous = btcpay::submit(&mut rt.state, "Roastery").unwrap();
+        click(&mut rt, "btcpay-convert-0");
+        assert!(btcpay::converting(&rt.state));
+        assert_eq!(
+            btcpay::submit(&mut rt.state, "Roastery").unwrap()["routes"][0]["action"],
+            "convert_bark"
+        );
+        click(&mut rt, "btcpay-conversion-back");
+        assert_eq!(btcpay::submit(&mut rt.state, "Roastery").unwrap(), previous);
+        click(&mut rt, "btcpay-advanced");
+        assert!(visible(&rt, "btcpay-action-0"));
+        click(&mut rt, "btcpay-advanced");
+        assert!(!visible(&rt, "btcpay-action-0"));
+    }
+
+    #[cfg(feature = "tooling")]
+    #[test]
     fn btcpay_checklist_selects_matches_across_pages_and_keeps_hidden_selections() {
         let mut rt = headless_descriptor_runtime();
         let (_, open_bulk) = btcpay::SCENES
@@ -2108,11 +2165,21 @@ mod tests {
                 .any(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
         assert!(!visible(&rt, "btcpay-total-existing_wallet"));
+        assert!(rt.state.wallets.add.form.sync_after);
+        assert!(visible(&rt, "btcpay-shared-refresh"));
+        assert!(!visible(&rt, "add-sync-after"));
+        assert!(!visible(&rt, "btcpay-details-0"));
+        assert!(!visible(&rt, "btcpay-action-0"));
+        for i in 0..3 {
+            assert!(visible(&rt, &format!("btcpay-method-{i}")));
+        }
+        click(&mut rt, "btcpay-selected");
+        assert!(!visible(&rt, "btcpay-batch"));
+        click(&mut rt, "btcpay-advanced");
+        click(&mut rt, "add-sync-after");
         assert!(!visible(&rt, "btcpay-shared-refresh"));
         click(&mut rt, "add-sync-after");
         assert!(visible(&rt, "btcpay-shared-refresh"));
-        click(&mut rt, "add-sync-after");
-        click(&mut rt, "btcpay-selected");
         assert!(visible(&rt, "btcpay-total-existing_wallet"));
         click(&mut rt, "btcpay-selected");
         click(&mut rt, "btcpay-clear");
@@ -2138,6 +2205,7 @@ mod tests {
         assert!(routes.iter().any(|r| r["store_id"] == "store-03"
             && r["action"] == "existing_wallet"
             && r["wallet"] == "Treasury multisig"));
+        assert!(!visible(&rt, "btcpay-action-2"));
         click(&mut rt, "btcpay-details-0");
         el_rect(&rt, "btcpay-action-2");
         let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());

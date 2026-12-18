@@ -17,7 +17,13 @@ pub enum Command {
     Context { transaction: String },
     Review(Review),
 }
+mod receipts;
 mod review;
+pub(crate) use receipts::description as receipt_description;
+pub use receipts::{
+    revalidate_invoice_quotes, revalidate_store_quotes, settled_receipts, sync_receipts,
+    ReceiptSync,
+};
 pub use review::Review;
 const LINK_SELECT: &str = "SELECT cl.*, p.stable_key AS btcpay_stable_key, p.invoice_id, p.payment_id, p.txid, p.payment_request_id, p.origin_kind, p.origin_label, d.label AS document_label, t.external_id AS transaction_external_id FROM commercial_links cl LEFT JOIN btcpay_provenance_records p ON p.id=cl.btcpay_record_id LEFT JOIN external_documents d ON d.id=cl.document_id LEFT JOIN transactions t ON t.id=cl.transaction_id";
 fn limit(n: i64, default: i64, max: i64) -> i64 {
@@ -435,7 +441,7 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
         "SELECT external_id FROM transactions WHERE profile_id=? AND id=?",
         [scope.profile_id, &id],
     )?;
-    let selected = rows(conn, CONTEXT_SQL, [scope.profile_id, &id])?;
+    let selected = rows(conn, &context_sql(), [scope.profile_id, &id])?;
     let mut links = Vec::new();
     let mut btcpay = Vec::new();
     let mut documents = Vec::new();
@@ -472,7 +478,21 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
                 documents.push(doc);
             }
         }
-        let payment = record_context(row, "payment")?;
+        let mut payment = record_context(row, "payment")?;
+        if text(&payment, "record_type") == "payment"
+            && text(&payment, "asset") == "BTC"
+            && !text(&payment, "fiat_currency").is_empty()
+        {
+            if let Some((rate, fiat)) =
+                receipts::eligible_quote(text(row, "payment_raw"), &value(&payment, "amount_msat"))?
+            {
+                kassiber_envelope::set(&mut payment, "fiat_value_exact", fiat);
+                if truthy(&value(row, "current_payment")) {
+                    kassiber_envelope::set(&mut payment, "quoted_rate_exact", rate.clone());
+                }
+                kassiber_envelope::set(&mut payment, "fiat_rate_exact", rate);
+            }
+        }
         let invoice = record_context(row, "invoice")?;
         let source = if truthy(&invoice) { &invoice } else { &payment };
         if truthy(&payment) || truthy(&invoice) {
@@ -616,9 +636,12 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
     ]))
 }
 
-const CONTEXT_SQL: &str = r#"SELECT cl.*, p.invoice_id, p.payment_id,
+fn context_sql() -> String {
+    format!(
+        r#"SELECT cl.*, p.invoice_id, p.payment_id,
                d.label AS document_label,
-               p.id AS payment_record_id, p.record_type AS payment_record_type,
+               lower(p.status)='settled' AND ({current_invoice}) AS current_payment,
+               p.id AS payment_record_id, p.record_type AS payment_record_type, p.raw_json AS payment_raw,
                p.invoice_id AS payment_invoice_id,
                p.payment_id AS payment_payment_id, p.order_id AS payment_order_id,
                p.status AS payment_status, p.occurred_at AS payment_occurred_at,
@@ -668,4 +691,7 @@ const CONTEXT_SQL: &str = r#"SELECT cl.*, p.invoice_id, p.payment_id,
         LEFT JOIN external_documents d ON d.id = cl.document_id
         WHERE cl.profile_id = ? AND cl.transaction_id = ?
           AND cl.state IN ('suggested', 'reviewed')
-        ORDER BY cl.reviewed_at DESC, cl.created_at DESC, cl.id DESC"#;
+        ORDER BY cl.reviewed_at DESC, cl.created_at DESC, cl.id DESC"#,
+        current_invoice = receipts::CURRENT_INVOICE
+    )
+}

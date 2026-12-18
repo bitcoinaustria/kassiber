@@ -209,10 +209,24 @@ impl RealBook {
                 btcpay::connect::discover(&self.btcpay_env()?, args)
             }
             "btcpay.inspect" => btcpay::connect::inspect(&self.btcpay_env()?, args),
-            "ui.connections.btcpay.create" => {
-                self.with_btcpay_book(|book| btcpay::create::create(book, args))
+            "ui.connections.btcpay.create" | "btcpay.setup" => {
+                let result = self.with_btcpay_book(|book| match operation {
+                    "btcpay.setup" => btcpay::create::setup_cli(book, args),
+                    _ => btcpay::create::create(book, args),
+                })?;
+                // Only a confirmed conversion imports a full wallet here.
+                // A dry run returns a plan without an applied wallet. Other
+                // setup routes get their journal step on wallet sync.
+                if get(&result, "bark_conversion").is_some() {
+                    if let Some(Value::Str(profile)) =
+                        get(&result, "wallet").and_then(|wallet| get(wallet, "profile_id"))
+                    {
+                        let profile = kassiber_chain::btcpay::url::from_py(profile);
+                        return self.finish_import(result, &profile);
+                    }
+                }
+                Ok(result)
             }
-            "btcpay.setup" => self.with_btcpay_book(|book| btcpay::create::setup_cli(book, args)),
             "ui.connections.bullbitcoin_wallet.create" => {
                 kassiber_wallets::bull_connect::create(self.conn()?, args)
             }

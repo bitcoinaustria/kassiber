@@ -273,6 +273,51 @@ pub fn fallback_identity(store_id: &str, row_id: &str, part: &str) -> String {
     }
 }
 
+/// Ark sends, exits and standalone fees carry neither the Lightning nor
+/// the on-chain marker. Check the original debit and import fingerprint.
+/// The caller must separately establish the movement in the wallet's sync
+/// checkpoint and exclude file imports. A fingerprint alone is not proof.
+pub fn matches_debit(row: &serde_json::Value, raw: &serde_json::Value) -> bool {
+    let (Some(wallet), Some(store), Some(id), Some(kind), Some(at), Some(amount), Some(fee)) = (
+        row["wallet_id"].as_str(),
+        raw["store_id"].as_str(),
+        raw["bark_row_id"].as_str(),
+        raw["kind"].as_str(),
+        row["occurred_at"].as_str(),
+        row["amount"].as_i64(),
+        row["fee"].as_i64(),
+    ) else {
+        return false;
+    };
+    let external = fallback_identity(store, id, PART_PRINCIPAL);
+    !store.is_empty()
+        && !id.is_empty()
+        && raw["source"] == RAW_SOURCE
+        && raw["part"] == PART_PRINCIPAL
+        && row["direction"] == "outbound"
+        && row["asset"] == "BTC"
+        && row["confirmed_at"] == at
+        && row["amount_includes_fee"] == 0
+        && row["external_id"] == external
+        && ((matches!(kind, "ark-send" | "exit") && amount > 0)
+            || (FEE_KINDS.contains(&kind) && amount == 0 && fee > 0))
+        && fee >= 0
+        && raw["fee_msat"] == fee
+        && amount
+            .checked_add(fee)
+            .is_some_and(|sum| raw["amount_msat"] == -sum)
+        && row["fingerprint"]
+            == file_import::fingerprint_parts(
+                wallet,
+                &external,
+                at,
+                "outbound",
+                "BTC",
+                &file_import::msat_to_btc(amount),
+                &file_import::msat_to_btc(fee),
+            )
+}
+
 /// `is_fallback_identity`.
 pub fn is_fallback_identity(store_id: &str, external_id: &str) -> bool {
     external_id.starts_with(&format!("{FALLBACK_PREFIX}:{store_id}:"))
@@ -301,6 +346,31 @@ impl Record {
         self.id = identity.to_owned();
         kassiber_envelope::set(&mut self.record, "id", s(identity));
         kassiber_envelope::set(&mut self.record, "txid", s(identity));
+    }
+}
+
+/// A zero-value movement has no import records, but its ID must still
+/// participate in validation before a new checkpoint can be published.
+pub(crate) struct Batch {
+    pub records: Vec<Record>,
+    empty_ids: std::collections::BTreeSet<String>,
+}
+
+impl Batch {
+    pub(crate) fn from_rows(rows: &[Value], store_id: &str) -> Result<Self> {
+        let mut batch = Self {
+            records: Vec::with_capacity(rows.len()),
+            empty_ids: Default::default(),
+        };
+        for row in rows {
+            let parts = records(row, store_id)?;
+            if parts.is_empty() {
+                batch.empty_ids.insert(row_id(row)?);
+            } else {
+                batch.records.extend(parts);
+            }
+        }
+        Ok(batch)
     }
 }
 
@@ -794,6 +864,63 @@ fn identity_taken(conn: &Connection, wallet_id: &str, external_id: &str) -> Resu
     .is_empty())
 }
 
+// Bark's row ID identifies a movement even when several share a chain
+// transaction. The generic importer can insert another row for a changed
+// amount or fee, so check the whole batch before rekeying any stored row.
+fn validate_movements(batch: &Batch, stored: &BTreeMap<(String, String), Stored>) -> Result<()> {
+    if !batch.empty_ids.is_empty() {
+        if let Some((_, previous)) = stored
+            .iter()
+            .find(|((id, _), _)| batch.empty_ids.contains(id))
+        {
+            return Err(conflict(
+                "Bark changed a previously booked wallet movement to zero".into(),
+                "changed_bark_row",
+                "Check the amount and fee against the wallet history in BTCPay.",
+                vec![("transaction_id", s(previous.id.as_str()))],
+            ));
+        }
+    }
+    let records = &batch.records;
+    let mut parts = std::collections::BTreeSet::new();
+    for record in records {
+        if batch.empty_ids.contains(&record.row_id)
+            || !parts.insert((record.row_id.as_str(), record.part))
+        {
+            return Err(conflict(
+                "Bark returned the same wallet movement more than once".into(),
+                "duplicate_bark_row",
+                "Retry the sync after checking the wallet history in BTCPay.",
+                vec![("bark_row_id", s(record.row_id.as_str()))],
+            ));
+        }
+    }
+    for record in records {
+        let Some(previous) = stored.get(&(record.row_id.clone(), record.part.to_owned())) else {
+            continue;
+        };
+        // A receive fee is a separate debit. A changed net receipt can
+        // leave its gross principal unchanged while adding or losing it.
+        let fee_changed = record.part == PART_PRINCIPAL
+            && parts.contains(&(record.row_id.as_str(), PART_FEE))
+                != stored.contains_key(&(record.row_id.clone(), PART_FEE.to_owned()));
+        if previous.asset != "BTC"
+            || previous.direction != record.direction
+            || previous.amount != record.amount_msat
+            || previous.fee != record.fee_msat
+            || fee_changed
+        {
+            return Err(conflict(
+                "Bark changed a previously booked wallet movement".into(),
+                "changed_bark_row",
+                "Check the amount, direction and fee against the wallet history in BTCPay.",
+                vec![("transaction_id", s(previous.id.as_str()))],
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What `assign_identities` did.
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Identities {
@@ -804,13 +931,16 @@ pub struct Identities {
 
 /// `assign_identities`: each record's identity; a stored fallback id moves to
 /// a provenance key that appeared. A key two rows would share is ambiguous.
-pub fn assign_identities(
+pub(crate) fn assign_identities(
     conn: &Connection,
     profile_id: &str,
     wallet_id: &str,
     store_id: &str,
-    records: &mut [Record],
+    batch: &mut Batch,
 ) -> Result<Identities> {
+    let stored = stored_identities(conn, profile_id, wallet_id)?;
+    validate_movements(batch, &stored)?;
+    let records = &mut batch.records;
     let index = provenance_index(conn, profile_id, store_id)?;
     let mut claims: BTreeMap<String, i64> = BTreeMap::new();
     let mut wanted = Vec::with_capacity(records.len());
@@ -826,7 +956,6 @@ pub fn assign_identities(
         }
         wanted.push(key);
     }
-    let stored = stored_identities(conn, profile_id, wallet_id)?;
     let mut counts = Identities::default();
     for (record, key) in records.iter_mut().zip(wanted) {
         let mut key = key;
@@ -954,6 +1083,19 @@ fn mismatch(row: &Value, record: Option<&Record>) -> Option<&'static str> {
     if or_text(field(row, "direction")) != record.direction || or_text(field(row, "asset")) != "BTC"
     {
         return Some("direction_mismatch");
+    }
+    let hash = or_text(field(row, "payment_hash"));
+    let method = raw_text(&raw(field(row, "raw_json")), "payment_method_id");
+    if hash.is_empty() && methods::ledger_group(&method).as_deref() == Some("lightning") {
+        return Some("missing_payment_hash");
+    }
+    if !hash.is_empty()
+        && !record
+            .payment_hash
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&hash))
+    {
+        return Some("payment_hash_mismatch");
     }
     (record.amount_msat != int(field(row, "amount"))).then_some("amount_mismatch")
 }

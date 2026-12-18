@@ -948,7 +948,7 @@ fn sync_local(
                     if let Some(enriched) =
                         btcpay::enrichment(&tx, ctx, &scope, &json_config, &Value::Null)?
                     {
-                        kassiber_envelope::set(&mut outcome, "btcpay_provenance", enriched);
+                        btcpay::merge_enrichment(&mut outcome, enriched);
                     }
                 }
                 None if sources::has_btcpay_provenance(&py_config) => {
@@ -980,6 +980,7 @@ fn sync_local(
                 &json_config,
                 btcpay::PAGE_SIZE,
                 &Value::Null,
+                None, // This writer lock covers the entire fetch and publication.
             )?
         }
     };

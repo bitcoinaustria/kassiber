@@ -339,28 +339,6 @@ pub fn source_kind_label(kind: &str) -> String {
     }
 }
 
-/// `pricingProviderLabel`.
-pub fn provider_label(p: &str) -> String {
-    match p {
-        "" => t("transactions:pricing.providerUnknown"),
-        "kraken-csv" => "Kraken CSV".into(),
-        "coinbase-exchange" => "Coinbase Exchange".into(),
-        "coingecko" => "CoinGecko".into(),
-        "manual" => t("transactions:pricingProvider.manual"),
-        other => other
-            .split(['-', '_', ' '])
-            .filter(|w| !w.is_empty())
-            .map(|w| {
-                let mut c = w.chars();
-                c.next()
-                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
-    }
-}
-
 // ---- Draft -----------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]

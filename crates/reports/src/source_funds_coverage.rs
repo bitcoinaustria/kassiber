@@ -126,23 +126,67 @@ pub fn execute(conn: &Connection, command: &str, args: &Value) -> Result<Value> 
     let mut assets: BTreeMap<String, Breakdown> = BTreeMap::new();
     let mut totals = empty();
     let mut shared = None;
+    // A current acquisition can supply a report origin without authored
+    // links, including a merchant receipt carried across a verified move.
+    let may_derive = cap > 0.into()
+        && !inbound.is_empty()
+        && !rows(
+            conn,
+            "SELECT 1 FROM journal_entries WHERE profile_id=?
+             AND asset='BTC' AND entry_type='acquisition' LIMIT 1",
+            [&profile_id],
+        )?
+        .is_empty();
     for (index, row) in inbound.iter().enumerate() {
         let quantity = integer(value(row, "amount"))?;
         let bucket = if BigInt::from(index) >= cap {
             5
-        } else if rows(conn, "SELECT 1 FROM source_funds_links WHERE profile_id=? AND to_transaction_id=? AND state!='rejected' LIMIT 1", [&profile_id, &text(row,"id")])?.is_empty() {
-            4
         } else {
+            let id = text(row, "id");
+            let unlinked = rows(
+                conn,
+                "SELECT 1 FROM source_funds_links WHERE profile_id=?
+                 AND to_transaction_id=? AND state!='rejected' LIMIT 1",
+                [&profile_id, &id],
+            )?
+            .is_empty();
             (|| {
+                if unlinked && !may_derive {
+                    return Ok(4);
+                }
                 if shared.is_none() {
                     shared = Some(report::load_inputs(conn, &profile)?);
                 }
-                report::build(conn, &workspace, &profile, &dict([
-                    ("target_transaction", value(row,"id").clone()),
-                    ("reveal_mode", s("standard")),
-                    ("max_depth", Value::Int(depth.clone())),
-                ]), shared.as_ref()).map(|v| classify(&v))
-            })().or_else(|error: AppError| {
+                if unlinked {
+                    let derived = shared
+                        .as_ref()
+                        .is_some_and(|inputs| inputs.history.links.contains_key(&id));
+                    if !derived
+                        || !rows(
+                            conn,
+                            "SELECT 1 FROM source_funds_links WHERE profile_id=?
+                         AND to_transaction_id=? AND state='rejected' LIMIT 1",
+                            [&profile_id, &id],
+                        )?
+                        .is_empty()
+                    {
+                        return Ok(4);
+                    }
+                }
+                report::build(
+                    conn,
+                    &workspace,
+                    &profile,
+                    &dict([
+                        ("target_transaction", value(row, "id").clone()),
+                        ("reveal_mode", s("standard")),
+                        ("max_depth", Value::Int(depth.clone())),
+                    ]),
+                    shared.as_ref(),
+                )
+                .map(|v| classify(&v))
+            })()
+            .or_else(|error: AppError| {
                 if error.code != "internal_error" || error.sqlite_origin {
                     Ok(3)
                 } else {

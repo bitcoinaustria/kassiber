@@ -21,8 +21,8 @@
 # Usage: packaging/macos/build-app.sh --kassiber-bin PATH [options]
 #   --kassiber-bin PATH       the `kassiber` binary to bundle (default: $KASSIBER_BIN). Release
 #                             builds pass the one scripts/build-rust-cli.sh built and smoked.
-#   --rune-bin PATH           a prebuilt Rune app binary (default: cargo build --release
-#                             --no-default-features --features pro in this crate)
+#   --rune-bin PATH           a prebuilt Rune app binary (default: built by
+#                             scripts/build-desktop-release.sh)
 #   --identity release|dev    release: "Kassiber", at.bitcoinaustria.kassiber (default);
 #                             dev: "Kassiber Dev", at.bitcoinaustria.kassiber.dev (installs beside)
 #   --version V               bundle version (default: the repo's crates/kassiber version, if any)
@@ -96,7 +96,7 @@ min_os=11.0
 
 # --- the Rune binary, without agent tooling -------------------------------------------------
 if [ -z "$rune_bin" ]; then
-  (cd "$crate" && cargo build --release --locked --no-default-features --features pro)
+  "$crate/../../scripts/build-desktop-release.sh"
   rune_bin="${CARGO_TARGET_DIR:-$crate/target}/release/kassiber-desktop"
 fi
 [ -x "$rune_bin" ] || die "no Rune binary at $rune_bin"

@@ -420,9 +420,38 @@ fn delete_freshness(
     Ok(())
 }
 fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
+    if w.config.get("btcpay_provenance") != new.get("btcpay_provenance") {
+        let before = config::provenance(&w.config["btcpay_provenance"])?;
+        let after = config::provenance(&new["btcpay_provenance"])?;
+        for route in before.as_array().into_iter().flatten() {
+            if route["payment_method_id"] != "BTC-CHAIN" {
+                continue;
+            }
+            let retained = after.as_array().into_iter().flatten().any(|r| {
+                r["backend"] == route["backend"]
+                    && r["store_id"] == route["store_id"]
+                    && r["payment_method_id"] == route["payment_method_id"]
+            });
+            if !retained {
+                kassiber_transactions::commercial::revalidate_store_quotes(
+                    conn,
+                    &w.profile_id,
+                    &w.id,
+                    route["store_id"].as_str().expect("normalized store"),
+                )?;
+            }
+        }
+    }
     if config::policy_identity(new) != config::policy_identity(&w.config) {
         roll_epoch(conn, w, new)?;
     }
+    let bark_history = |cfg: &Value| {
+        use kassiber_chain::btcpay::payment_methods as methods;
+        cfg["sync_source"] == "btcpay"
+            && methods::canonical(cfg["payment_method_id"].as_str().unwrap_or_default())
+                == methods::BARK_PAYMENT_METHOD_ID
+            && !crate::btcpay::ledger::is_ledger(cfg)
+    };
     if config::sync_identity(new) != config::sync_identity(&w.config) {
         conn.execute(
             "DELETE FROM chain_observer_instances WHERE logical_wallet_id=? OR source_wallet_id=?",
@@ -433,7 +462,11 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
             conn.execute(&format!("DELETE FROM {table} WHERE wallet_id=?"), [&w.id])
                 .map_err(database_error)?;
         }
-        conn.execute("UPDATE freshness_source_states SET status=CASE WHEN paused THEN 'paused' WHEN blocking_reports THEN 'blocking_reports' ELSE 'partially_stale' END,state=CASE WHEN paused THEN 'paused' WHEN blocking_reports THEN 'blocking_reports' ELSE 'partially_stale' END,stale_reason='wallet_config_changed',progress_json='{}',checkpoint_json='{}',rate_limited_until=NULL,cooldown_reason=NULL,last_error_at=NULL,last_error_code=NULL,last_error_message=NULL,last_phase=NULL,updated_at=? WHERE profile_id=? AND source_key=?",params![now(conn)?,w.profile_id,format!("onchain_wallet:{}",w.id)]).map_err(database_error)?;
+        // A change of source invalidates both views of Bark history. An
+        // older book refresh must never replace a retired direct read.
+        let native = (bark_history(&w.config) || bark_history(new))
+            .then(|| format!("btcpay_wallet:{}", w.id));
+        conn.execute("UPDATE freshness_source_states SET status=CASE WHEN paused THEN 'paused' WHEN blocking_reports THEN 'blocking_reports' ELSE 'partially_stale' END,state=CASE WHEN paused THEN 'paused' WHEN blocking_reports THEN 'blocking_reports' ELSE 'partially_stale' END,stale_reason='wallet_config_changed',progress_json='{}',checkpoint_json='{}',rate_limited_until=NULL,cooldown_reason=NULL,last_error_at=NULL,last_error_code=NULL,last_error_message=NULL,last_phase=NULL,updated_at=? WHERE profile_id=? AND source_key IN (?,?)",params![now(conn)?,w.profile_id,format!("onchain_wallet:{}",w.id), native]).map_err(database_error)?;
     }
     let active_onchain = !config::boolean(new.get("deprecated"))?
         && w.kind != "coreln"
@@ -445,7 +478,11 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
             || !config::addresses(new.get("addresses"))?.is_empty());
     let deprecated = config::boolean(new.get("deprecated"))?;
     for (source, active) in [
-        ("onchain_wallet", active_onchain),
+        // Direct Bark imports also publish under onchain_wallet.
+        (
+            "onchain_wallet",
+            active_onchain || (!deprecated && bark_history(new)),
+        ),
         (
             "btcpay_wallet",
             !deprecated && config::optional_text(new.get("sync_source")).is_some(),

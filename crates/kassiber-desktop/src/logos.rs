@@ -25,8 +25,13 @@ macro_rules! web_asset {
 pub static BITCOIN: &[u8] = web_asset!("bitcoin.svg");
 pub static LIQUID: &[u8] = web_asset!("liquid.svg");
 pub static LIGHTNING: &[u8] = web_asset!("lightning.svg");
-/// Kassiber's own Ark mark (a boat on a teal disc): no Ark project artwork ships here.
-pub static ARK: &[u8] = web_asset!("ark.svg");
+/// Protocol mark from https://second.tech/images/ark-logo.svg.
+static ARK: &[u8] = web_asset!("ark.svg");
+/// The two unmodified marks from the Ark Labs Arkade brand kit.
+static ARKADE_PURPLE: &[u8] = web_asset!("arkade-purple.svg");
+static ARKADE_WHITE: &[u8] = web_asset!("arkade-white.svg");
+/// BTCPayServer.Plugins.Bark/Resources/img/bark.svg from ark-bitcoin/bark-btcpay.
+static BARK: &[u8] = web_asset!("bark.svg");
 pub static CORE_LIGHTNING: &[u8] = web_asset!("core-lightning.svg");
 pub static LIGHTNING_LABS_SVG: &[u8] = web_asset!("lightning-labs.svg");
 pub static LIGHTNING_LABS_PNG: &[u8] = web_asset!("lightning-labs.png");
@@ -46,8 +51,8 @@ pub mod role {
     pub const SOURCE_CARD: f32 = 2.25;
     /// `ConnectionAssetBadge` `sm` (`size-8`) and `md` (`size-9`): the bitcoin coin's
     /// `p-0.5 scale-115` size, which every other asset now shares.
-    pub const ASSET_BADGE_SM: f32 = 1.875;
-    pub const ASSET_BADGE_MD: f32 = 2.125;
+    pub const ASSET_BADGE_SM: (f32, f32) = (1.875, 2.0);
+    pub const ASSET_BADGE_MD: (f32, f32) = (2.125, 2.25);
     /// `NetworkMark` (`size-9 p-1.5` tile): the bitcoin coin's `size-6` (the web zooms the
     /// Liquid disc and the Core-LN bolt by 1.5 on top).
     pub const NETWORK_MARK: f32 = 1.5;
@@ -61,6 +66,10 @@ pub mod role {
 /// file's FNV-1a hash. Regenerate with `node tools/logo-bounds.mjs ../../assets/logos/integrations`.
 const BOUNDS: &[(u64, [f32; 4])] = &[
     (0x4b6659f8b144ae41, [0.000, 0.000, 1.000, 1.000]), // 21bitcoin.png
+    (0x182e69f349809c25, [0.000, 0.000, 0.998, 0.881]), // ark.svg
+    (0x192d5208ce739c50, FULL),                         // arkade-purple.svg
+    (0x6460169757a3c3f8, FULL),                         // arkade-white.svg
+    (0x44328b62dda18c16, [0.000, 0.000, 1.000, 0.984]), // bark.svg
     (0x7db9874a9dfcbeda, [0.000, 0.000, 1.000, 1.000]), // binance.svg
     (0x6311a3b36c9cbdde, [0.000, 0.000, 0.885, 0.987]), // bisq.svg
     (0x24e278ad2b7fce45, [0.207, 0.041, 0.793, 0.959]), // bitbox.svg
@@ -86,7 +95,7 @@ const BOUNDS: &[(u64, [f32; 4])] = &[
     (0xffcbe7aa5abb999c, [0.123, 0.109, 0.711, 0.891]), // liana.svg
     (0x314b229aa67146ef, [0.205, 0.012, 0.736, 0.998]), // lightning-labs.png
     (0x85b55ee47ed75904, [0.000, 0.000, 1.000, 1.000]), // lightning-labs.svg
-    (0xce16f099b0ef0efc, [0.072, 0.000, 0.928, 1.000]), // lightning.svg
+    (0x103f2e7f83afe0b9, [0.000, 0.000, 1.000, 1.000]), // lightning.svg
     (0x98f4082e884ed65f, [0.035, 0.035, 0.965, 0.965]), // liquid.svg
     (0x83194cfd3e83499a, [0.000, 0.006, 0.994, 1.000]), // mempool-space.svg
     (0x245c045899616a72, [0.109, 0.338, 0.875, 0.662]), // nunchuk.svg
@@ -254,21 +263,131 @@ pub enum RailLogo {
     Onchain,
     Lightning,
     Liquid,
-    /// Ark (a Bark wallet's own movements).
+    /// The Ark payment network.
     Ark,
+    /// Ark Labs' Arkade plugin.
+    Arkade,
+    /// The Bark wallet and its BTCPay plugin.
+    Bark,
 }
 
-/// `RailIcon size="compact"`: the rail's logo on its own, no white disc or ring (the owner
-/// removed the disc; the web's BitcoinRail.tsx still draws `bg-white ring-1`). Every rail's
-/// artwork is the same 20 px in the 24 px slot, so the bitcoin coin, the Liquid disc and the
-/// Lightning hexagon line up; `title` is the hover help.
+impl RailLogo {
+    pub fn logo(self, dark: bool) -> Logo {
+        let mut logo = Logo::svg(match self {
+            Self::Onchain => BITCOIN,
+            Self::Lightning => LIGHTNING,
+            Self::Liquid => LIQUID,
+            Self::Ark => ARK,
+            Self::Arkade if dark => ARKADE_WHITE,
+            Self::Arkade => ARKADE_PURPLE,
+            Self::Bark => BARK,
+        });
+        // Only the monochrome protocol mark needs reversing on dark surfaces.
+        if self == Self::Ark && dark {
+            logo.ink = Some("#FFFFFF");
+        }
+        logo
+    }
+}
+
+/// Recognize complete Lightning identifiers in lowercased display labels. Keep plugin
+/// names such as BTC-LNURL-PLUGIN intact so they don't inherit a payment method's logo.
+pub fn lightning_id_in(label: &str) -> bool {
+    label
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_'))
+        .any(|id| {
+            matches!(
+                id,
+                "lnurl"
+                    | "lnurlpay"
+                    | "ln-btc"
+                    | "btc-ln"
+                    | "btc-lnurl"
+                    | "btc-lnurlpay"
+                    | "btc_ln"
+                    | "btc_lnurl"
+                    | "btc_lnurlpay"
+            )
+        })
+}
+
+/// Every rail's artwork fills the same 20 px in a 24 px slot.
 pub fn rail(app: &App, cx: &Cx<App>, tk: &crate::theme::Tk, rail: RailLogo, title: &str) -> El {
-    let bytes = match rail {
-        RailLogo::Onchain => BITCOIN,
-        RailLogo::Lightning => LIGHTNING,
-        RailLogo::Liquid => LIQUID,
-        RailLogo::Ark => ARK,
-    };
     let (art, slot) = role::RAIL;
-    fitted(app, cx, Logo::svg(bytes), tk.r(art), tk.r(slot)).help(title.to_owned())
+    fitted(app, cx, rail.logo(tk.dark), tk.r(art), tk.r(slot)).help(title.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ark_network_arkade_and_bark_use_distinct_marks_in_both_themes() {
+        use crate::ui::table::rail_of;
+        assert_eq!(rail_of("Ark"), Some(RailLogo::Ark));
+        for label in ["Arkade", "ARKADE (plugin)", "ARKADE"] {
+            assert_eq!(rail_of(label), Some(RailLogo::Arkade));
+        }
+        for label in ["Bark", "BTCPay Bark", "Bark (Ark)", "BARK-CHAIN", "BTC-ARK"] {
+            assert_eq!(rail_of(label), Some(RailLogo::Bark));
+        }
+        for other in ["ARKADE-PLUGIN", "BARK-PLUGIN", "Embark"] {
+            assert_eq!(rail_of(other), None);
+        }
+        for dark in [false, true] {
+            let ark = RailLogo::Ark.logo(dark);
+            let arkade = RailLogo::Arkade.logo(dark);
+            assert_eq!(
+                arkade.bytes,
+                if dark { ARKADE_WHITE } else { ARKADE_PURPLE }
+            );
+            assert_eq!(arkade.ink, None);
+            let bark = RailLogo::Bark.logo(dark);
+            assert_eq!(ark.bytes, ARK);
+            assert_eq!(ark.ink, dark.then_some("#FFFFFF"));
+            assert_eq!(bark.bytes, BARK);
+            assert_eq!(bark.ink, None);
+            for logo in [ark, arkade, bark] {
+                assert!(BOUNDS.iter().any(|(hash, _)| *hash == fnv(logo.bytes)));
+            }
+        }
+    }
+
+    #[test]
+    fn lightning_bolt_stays_opaque_at_badge_and_rail_sizes() {
+        let app = crate::app::tests::quiet_app();
+        let bytes = RailLogo::Lightning.logo(false).bytes;
+        assert!(BOUNDS.contains(&(fnv(bytes), FULL)));
+        for side in [14, 20, 30, 34] {
+            let img = app.ov.images().svg(bytes, side as f32, 1.0);
+            let _ = img.wait();
+            let frame = img.frame_rgba(0).expect("Lightning SVG");
+            let (w, h, rgba) = (frame.width, frame.height, frame.rgba);
+            assert_eq!((w, h), (side, side));
+            let pixel = |x, y| {
+                let i = ((y * w + x) * 4u32) as usize;
+                &rgba[i..i + 4]
+            };
+            assert_eq!(pixel(w / 2, h / 2), [255, 255, 255, 255]);
+            assert_eq!(pixel(2, h / 2), [121, 46, 229, 255]);
+            assert_eq!(pixel(0, 0)[3], 0);
+        }
+    }
+
+    #[test]
+    fn lightning_and_lnurl_share_the_same_table_logo() {
+        use crate::ui::table::rail_of;
+        for label in [
+            "Lightning",
+            "LNURL",
+            "BTC-LN",
+            "BTC-LNURL",
+            "btc_lnurlpay",
+            "LN-BTC",
+            "LNURL (Lightning address)",
+        ] {
+            assert_eq!(rail_of(label), Some(RailLogo::Lightning), "{label}");
+        }
+        assert_eq!(rail_of("BTC-LNURL-PLUGIN"), None);
+    }
 }

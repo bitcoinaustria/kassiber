@@ -410,26 +410,27 @@ pub fn rail_logo(
     rail: crate::logos::RailLogo,
     title: &str,
 ) -> Node {
-    use crate::logos::{ARK, BITCOIN, LIGHTNING, LIQUID, Logo, RailLogo, fitted_at, role};
-    let bytes = match rail {
-        RailLogo::Onchain => BITCOIN,
-        RailLogo::Lightning => LIGHTNING,
-        RailLogo::Liquid => LIQUID,
-        RailLogo::Ark => ARK,
-    };
+    use crate::logos::{fitted_at, role};
     let (art, slot) = role::RAIL;
-    fitted_at(app, 2.0, Logo::svg(bytes), tk.r(art), tk.r(slot)).help(title.to_owned())
+    fitted_at(app, 2.0, rail.logo(tk.dark), tk.r(art), tk.r(slot)).help(title.to_owned())
 }
 
 /// The rail a network label names ("On-chain", "Lightning", "Liquid", a wallet kind…), if any.
 pub fn rail_of(label: &str) -> Option<crate::logos::RailLogo> {
     use crate::logos::RailLogo;
-    let l = label.to_lowercase();
-    if l.contains("lightning") || l.contains("phoenix") {
+    let l = label.trim().to_lowercase();
+    if l.contains("lightning") || l.contains("phoenix") || crate::logos::lightning_id_in(&l) {
         Some(RailLogo::Lightning)
     } else if l.contains("liquid") || l.contains("lbtc") || l.contains("l-btc") {
         Some(RailLogo::Liquid)
-    } else if l == "ark" || l.contains("bark") {
+    } else if matches!(
+        l.as_str(),
+        "bark" | "bark-chain" | "btcpay bark" | "bark (ark)" | "btc-ark" | "btc_ark"
+    ) {
+        Some(RailLogo::Bark)
+    } else if matches!(l.as_str(), "arkade" | "arkade (plugin)") {
+        Some(RailLogo::Arkade)
+    } else if l == "ark" {
         Some(RailLogo::Ark)
     } else if l.contains("on-chain") || l.contains("onchain") || l.contains("bitcoin") || l == "btc"
     {

@@ -18,6 +18,13 @@ The guiding principle:
 
 ## Tier 1 — never store (drop at the adapter boundary)
 
+For BTCPay Lightning and LNURL receipts, Greenfield can repeat the encoded
+invoice in the payment prompt, nested payment and flattened payment list.
+The BTCPay adapter drops the destination, payment link and prompt's
+additional data before storing these records.
+This applies when records are imported or refreshed. It does not rewrite
+previously stored evidence on opening a book.
+
 These fields are **not needed for routine tax/report computation**. They
 are discarded at the adapter boundary, never persisted to SQLite, never
 present on a `NodeSnapshot` field, never logged, never in diagnostics

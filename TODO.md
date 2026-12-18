@@ -359,8 +359,8 @@ natively; generic `cancel` keeps Python's refusal.
 - [x] Port BTCPay wallet sources, payment ledgers, provenance enrichment of
   file-sourced wallets and `wallets sync-btcpay`
   ([wallet sync routes](docs/reference/rust-shell.md#wallet-sync-routes)).
-- [ ] Port BTCPay provenance enrichment on descriptor wallets (network inside
-  the chain publication savepoint) and node-wallet sync.
+- [x] Enrich mapped descriptor wallets with BTCPay provenance during chain publication.
+- [ ] Port BTCPay provenance enrichment on node-wallet sync.
 - [ ] Add main #707's `ownership` count to the native auto-pair summary (S4)
   ([connections](docs/reference/rust-shell.md#bull-bitcoin-wallet)).
 - [ ] Complete failure-path/TLS/proxy differential fixtures across all backend
@@ -2938,15 +2938,14 @@ Remaining:
   Remove store stays enabled when the store's only Lightning method belongs
   to an imported wallet; `wallets update --config` can write
   `btcpay_lightning` without the attach checks or its invoice route.
-- [ ] Show the Bark settlement mark on the store's Lightning method and offer
-  a reviewed conversion plan for an existing Lightning payment ledger after
-  Ark-checkout-off discovery finds its Bark wallet. Conversion can change the
-  journals and needs confirmation.
-- [ ] BTCPay store groups follow-ups (Codex P2s on #874): the payment-ledger
-  role in `crates/wallets/src/groups.rs` compares `source_mode` exactly, so
-  a `"Payments"` or `" payments "` ledger shows "Imported from BTCPay"
-  instead of the amber payment-ledger label; reuse
-  `btcpay::ledger::is_ledger`. A wallet shared by two expanded stores keeps
+- [x] Import checked BTCPay stores with recommended methods and wallet refresh,
+  including a shared wallet when only a later store is checked. Show method logos.
+- [x] Trace settled BTCPay orders through unambiguous wallet spends and verified
+  transfers in source-of-funds reports, with disclosure controls for references.
+- [x] Offer reviewed conversion of an existing Lightning payment ledger
+  to full Bark history and normalize payment-ledger roles in store groups.
+- [x] Explain Bark settlement on invoice-only Lightning methods in store groups.
+- [ ] BTCPay store groups follow-up (Codex P2 on #874): A wallet shared by two expanded stores keeps
   unscoped balance-control keys (`wallets-bal-{key}`, `wallets-bal2-{key}` in
   `crates/kassiber-desktop/src/wallets/list.rs`), duplicate keys the scene
   accessibility check refuses in `wallets-list-stores`; scope them by group.
@@ -3324,6 +3323,17 @@ on the CLI, daemon and desktop.
   Windows build script and installers, and the first CI run of the Linux legs
   on Ubuntu 22.04 (glibc floor, CLI/desktop deb and rpm, AppImage). Local Linux
   evidence so far is functional only (host glibc 2.44, no dpkg/rpm/linuxdeploy).
+- [ ] Extend reproducible builds beyond the Linux binaries. The Linux CLI and
+  desktop binaries build in the pinned container and `scripts/reproduce.sh`
+  compares the standalone CLI, desktop UI and bundled CLI with the downloads
+  ([reproducibility](docs/reference/rust-packaging.md#reproducibility)).
+  Record the result of a voluntary rebuild of the first published alpha using
+  this workflow. Still open: deterministic desktop deb, rpm and AppImage (sorted
+  entries, `SOURCE_DATE_EPOCH` mtimes) and a `BUILD_INFO.json` without the CI
+  run id; Windows from the same container with `x86_64-pc-windows-gnu`
+  (a test build worked once `crates/secrets` links `kernel32` in lower case;
+  needs a start test on real Windows and a non-WiX or Windows-runner MSI
+  step); macOS as an unsigned `.app` rebuilt twice and compared.
 - [ ] Complete Linux channel provisioning and first-release checks in the
   [operator backlog](docs/reference/linux-packaging-operator-todo.md). Verify
   live candidates/signatures before publishing package-manager install claims.

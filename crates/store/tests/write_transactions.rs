@@ -607,13 +607,11 @@ const ROLLBACK_TO_CEILINGS: &[(&str, usize)] = &[
     ("crates/transfers/src/sql.rs", 2),
     ("crates/wallets/src/analysis_index/reads.rs", 1),
     ("crates/wallets/src/analysis_ops.rs", 2),
-    ("crates/wallets/src/btcpay/provenance.rs", 1),
     ("crates/wallets/src/file_import/attachment.rs", 1),
     ("crates/wallets/src/file_import/document/coordinator.rs", 1),
     ("crates/wallets/src/file_import/document_chat.rs", 2),
     ("crates/wallets/src/file_import/exchange_api.rs", 1),
     ("crates/wallets/src/file_import/samourai.rs", 1),
-    ("crates/wallets/src/sync/btcpay.rs", 1),
 ];
 
 fn hand_rolled_rollbacks() -> BTreeMap<String, usize> {

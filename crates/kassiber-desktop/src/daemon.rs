@@ -346,11 +346,7 @@ impl Launch {
             .or_else(|| std::env::var_os("KASSIBER_BIN"));
         // Shipped builds never run a binary from the build checkout: a missing sidecar is a clear
         // spawn error instead.
-        resolve_command(
-            env_bin,
-            &resource_dirs(),
-            cfg!(feature = "tooling").then(repo_root),
-        )
+        resolve_command(env_bin, &resource_dirs(), repo_root())
     }
 }
 
@@ -486,12 +482,20 @@ pub fn checkout_build(root: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// `KASSIBER_REPO_ROOT`, else the checkout this app was built in (`crates/kassiber-desktop/../..`).
-fn repo_root() -> PathBuf {
-    if let Ok(p) = std::env::var("KASSIBER_REPO_ROOT") {
-        return PathBuf::from(p);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+/// This crate's directory in the checkout the app was built from, compiled into agent-tooling
+/// builds only. The shipped app never runs a checkout binary or reads checkout files, and without
+/// the path its bytes do not depend on where it was built
+/// (docs/reference/rust-packaging.md#reproducibility).
+#[cfg(feature = "tooling")]
+pub const BUILD_CRATE_DIR: Option<&str> = Some(env!("CARGO_MANIFEST_DIR"));
+#[cfg(not(feature = "tooling"))]
+pub const BUILD_CRATE_DIR: Option<&str> = None;
+
+/// `KASSIBER_REPO_ROOT`, else the build checkout (`crates/kassiber-desktop/../..`); never in a
+/// shipped build.
+fn repo_root() -> Option<PathBuf> {
+    let built = PathBuf::from(BUILD_CRATE_DIR?).join("../..");
+    Some(std::env::var_os("KASSIBER_REPO_ROOT").map_or(built, PathBuf::from))
 }
 
 // ---- Default state root (lib.rs `default_state_root`) -----------------------------------------

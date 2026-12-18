@@ -490,9 +490,16 @@ pub fn submit_label(app: &App) -> String {
     {
         "add.submit.saving"
     } else if k == SetupKind::Btcpay {
+        if super::btcpay::converting(app) {
+            return crate::i18n::t("connections:add.btcpay.confirmBark");
+        }
         if super::btcpay::reviewing(app) {
             return crate::i18n::tc(
-                "connections:add.btcpay.saveStores",
+                if f.sync_after {
+                    "connections:add.btcpay.importStores"
+                } else {
+                    "connections:add.btcpay.saveStores"
+                },
                 super::btcpay::selected_count(app),
                 &[],
             );
@@ -2058,6 +2065,11 @@ fn on_job(app: &mut App, r: &Reply) {
     }
     let d = &r.data;
     let stage = job.stage.clone();
+    // The operation has committed. A failed follow-up needs a journal
+    // retry even when the import dialog has already been dismissed.
+    if let Some(journals) = d.get("journals") {
+        crate::shell::maint::record_journal_step(app, journals);
+    }
     match stage {
         Stage::CoreTest => {
             if d.get("reachable").and_then(Value::as_bool) != Some(true) {
@@ -3632,6 +3644,49 @@ mod tests {
         assert_eq!((stage, kind.as_str()), (Stage::Create, "ui.wallets.create"));
         assert!(args.get("asset_scope").is_none());
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_committed_import_with_failed_journals_offers_only_journal_retry() {
+        for stage in [Stage::ImportFile, Stage::WasabiImport] {
+            let mut app = crate::app::tests::quiet_app();
+            start(&mut app, "Wallet");
+            send_job(&mut app, stage.clone(), "ui.wallets.import_file", json!({}));
+            on_job(
+                &mut app,
+                &reply(
+                    json!({
+                        "imported": 3,
+                        "journals": {"status":"failed","error":{"message":"Journal unavailable"}}
+                    }),
+                    None,
+                ),
+            );
+            assert_eq!(app.wallets.imports_done, 1);
+            assert!(st(&app).job.is_none());
+            assert!(st(&app).setup_error.is_none());
+            assert!(matches!(
+                app.shell.journals_failed,
+                Some((_, crate::shell::maint::JournalRetry::Manual { .. }))
+            ));
+            for status in ["skipped", "disabled", "deferred"] {
+                crate::shell::maint::record_journal_step(&mut app, &json!({"status":status}));
+                assert!(app.shell.journals_failed.is_some());
+            }
+            let status = if stage == Stage::ImportFile {
+                "processed"
+            } else {
+                "current"
+            };
+            start(&mut app, "Wallet");
+            send_job(&mut app, stage, "ui.wallets.import_file", json!({}));
+            on_job(
+                &mut app,
+                &reply(json!({"imported": 1, "journals": {"status":status}}), None),
+            );
+            assert_eq!(app.wallets.imports_done, 2);
+            assert!(app.shell.journals_failed.is_none());
+        }
     }
 
     #[test]

@@ -124,7 +124,8 @@ pub fn resource_dirs() -> Vec<PathBuf> {
 
 /// The checkout's `target/{release,debug}/kassiber`, as this app's daemon launch finds it.
 fn checkout_build() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    // `None` in a shipped build, which never runs a checkout binary.
+    let root = PathBuf::from(crate::daemon::BUILD_CRATE_DIR?).join("../../target");
     let exe = format!("kassiber{}", std::env::consts::EXE_SUFFIX);
     ["release", "debug"]
         .into_iter()
@@ -176,7 +177,7 @@ pub fn kassiber_command() -> Result<Resolved, (String, &'static str)> {
     resolve(
         std::env::var_os("KASSIBER_BIN"),
         &resource_dirs(),
-        checkout_build().filter(|_| cfg!(feature = "tooling")),
+        checkout_build(),
     )
 }
 

@@ -79,7 +79,7 @@ impl App {
 
     // Only the final set of badges from a book refresh can schedule a rebuild.
     // Initial shell reads, redraws and arbitrary requests for badges cannot.
-    pub(super) fn after_journal_inputs(&mut self) {
+    pub(super) fn after_journal_inputs(&mut self, allow_rebuild: bool) {
         if self.busy.processing {
             return;
         }
@@ -93,7 +93,9 @@ impl App {
             .as_ref()
             .is_some_and(|b| b.journals_needs_processing)
         {
-            self.check_report_journals();
+            if allow_rebuild {
+                self.check_report_journals();
+            }
         } else if self.badges.is_some() {
             self.journals.attempted = None;
         }
@@ -270,6 +272,69 @@ mod tests {
     }
 
     #[test]
+    fn automatic_rebuild_without_pairing_preserves_the_import_retry() {
+        for failed in [false, true] {
+            let mut a = book();
+            crate::shell::maint::record_journal_step(
+                &mut a,
+                &json!({"status":"failed","error":{"message":"Busy"}}),
+            );
+            a.check_report_journals();
+            respond(&mut a, "ui.workspace.health", health(4));
+            respond(&mut a, "ui.freshness.status", policy());
+            assert!(a.automatic_journals() && !a.shell.run.journals_auto_pair);
+            if failed {
+                let id = pending(&mut a, "ui.journals.process");
+                answer_error(&mut a, &id, json!({"code":"busy","message":"Busy"}));
+                a.pump();
+            } else {
+                respond(&mut a, "ui.journals.process", json!({"quarantined":0}));
+            }
+            a.release_cycle();
+            a.retry_journals();
+            assert!(a.busy.processing && a.shell.run.journals_auto_pair);
+            assert!(!a.automatic_journals());
+        }
+    }
+
+    #[test]
+    fn skipped_pairing_keeps_the_import_retry_and_warning_until_pairing_finishes() {
+        use crate::app::ToastTone;
+        use crate::shell::maint::record_journal_step;
+
+        let mut a = book();
+        record_journal_step(
+            &mut a,
+            &json!({"status":"failed","error":{"message":"Busy"}}),
+        );
+        for status in ["processed", "current"] {
+            record_journal_step(&mut a, &json!({"status":status,"auto_pair_skipped":true}));
+            assert!(a.shell.journals_failed.is_some());
+            assert!(
+                a.toasts
+                    .iter()
+                    .any(|t| t.key == Some("journal-step") && t.tone == ToastTone::Warning)
+            );
+        }
+        a.retry_journals();
+        assert!(a.shell.run.journals_auto_pair);
+        respond(
+            &mut a,
+            "ui.journals.process",
+            json!({"auto_pair":{"skipped":true}}),
+        );
+        assert!(a.shell.journals_failed.is_some());
+        a.release_cycle();
+        a.retry_journals();
+        respond(
+            &mut a,
+            "ui.journals.process",
+            json!({"auto_pair":{"applied":1}}),
+        );
+        assert!(a.shell.journals_failed.is_none());
+    }
+
+    #[test]
     fn notification_retry_keeps_the_failed_requests_authority() {
         for (automatic, pair) in [(true, false), (false, false), (false, true)] {
             let mut a = book();
@@ -289,6 +354,68 @@ mod tests {
             assert!(a.shell.journals_failed.is_none());
             assert_eq!(a.journals_updating(), automatic);
         }
+    }
+
+    #[test]
+    fn business_demo_reload_neither_requests_nor_cancels_journal_maintenance() {
+        for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut a = book();
+            a.demo.active = Some(crate::app::tests::business_demo_session());
+            a.badges = Some(crate::model::Badges {
+                journals_needs_processing: true,
+                ..Default::default()
+            });
+            if before {
+                a.refresh_reads();
+            }
+            a.refresh_book_from_title_bar(true);
+            a.refresh_book(false);
+            if after {
+                a.refresh_reads();
+            }
+            a.release_cycle();
+            assert_eq!(a.cycle.phase, Phase::StartRev);
+            assert!(!a.journals_updating());
+            a.release_cycle();
+            assert_eq!(a.cycle.phase, Phase::Idle);
+            if !before && !after {
+                assert!(!a.journals_updating());
+                assert!(a.sent.iter().all(|(k, _)| k != "ui.workspace.health"));
+
+                // A later independent mutation still gets its own check.
+                a.refresh_reads();
+                a.release_cycle();
+            }
+            assert_eq!(
+                a.sent
+                    .iter()
+                    .filter(|(k, _)| k == "ui.workspace.health")
+                    .count(),
+                1
+            );
+            respond(&mut a, "ui.workspace.health", health(4));
+            respond(&mut a, "ui.freshness.status", policy());
+            assert!(a.automatic_journals() && a.busy.processing);
+        }
+    }
+
+    #[test]
+    fn demo_reload_preserves_an_edits_in_flight_journal_check() {
+        let mut a = book();
+        a.demo.active = Some(crate::app::tests::business_demo_session());
+        a.badges = Some(crate::model::Badges {
+            journals_needs_processing: true,
+            ..Default::default()
+        });
+        a.refresh_reads();
+        a.release_cycle();
+        a.refresh_book(false);
+        respond(&mut a, "ui.workspace.health", health(4));
+        assert!(!a.busy.processing);
+        a.release_cycle();
+        respond(&mut a, "ui.workspace.health", health(5));
+        respond(&mut a, "ui.freshness.status", policy());
+        assert!(a.automatic_journals() && a.busy.processing);
     }
 
     #[test]

@@ -236,7 +236,10 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
 /// Opening the menu only reads local state. Even away from a wallet the
 /// book-wide network action requires a choice or its explicit shortcut.
 fn refresh_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let book_busy = app.busy.syncing || app.busy.processing || crate::wallets::watch::running(app);
+    let book_busy = app.switching()
+        || app.busy.syncing
+        || app.busy.processing
+        || crate::wallets::watch::running(app);
     let working = book_busy
         || (crate::wallets::tree::area(app)
             && (app.wallets.detail.syncing || app.wallets.node.fetching));

@@ -194,6 +194,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
         permitted(conn, self.proof, &profile_id, "btcpay_wallet")?;
         let config = wallet_json(&wallet)?;
         let workspace_id = or_text(field(&profile, "workspace_id"));
+        let bark_read = progress.bark_read.clone();
         let outcome = {
             let events = RefCell::new(&mut *progress);
             let emit = |event: &Value| events.borrow_mut().emit(conn, event);
@@ -216,6 +217,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
                     &config,
                     crate::sync::btcpay::PAGE_SIZE,
                     &checkpoint,
+                    bark_read.as_ref(),
                 )
             });
             // Import progress the wallet's savepoint held back, in order.
@@ -229,7 +231,16 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Native<'_, B> {
             conn,
             &dict([("phase", s("import")), ("wallet", label.clone())]),
         )?;
-        mark_synced(conn, progress.sources, &wallet)?;
+        if let Some(read) = bark_read
+            .as_ref()
+            .filter(|_| execution::BarkRead::guards(&outcome))
+        {
+            execution::BarkRead::write(conn, "bark_wallet_stamp", Some(read), || {
+                stamp_synced(conn, progress.sources, &wallet)
+            })?;
+        } else {
+            mark_synced(conn, progress.sources, &wallet)?;
+        }
         Ok(spread(
             dict([("wallet", label), ("status", s("synced"))]),
             forced(job, outcome),

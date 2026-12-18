@@ -1124,7 +1124,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         } else {
             t("transactions:pricing.priceSource")
         };
-        let gran = opt_s(r, "pricingGranularity").unwrap_or_default();
+        let gran = crate::transactions::model::granularity_label(s(r, "pricingGranularity"));
         let pair_g = match (&pair, gran.is_empty()) {
             (Some(p), false) => format!("{p} · {gran}"),
             (Some(p), true) => p.clone(),
@@ -1141,7 +1141,8 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         // One line: where the price came from (provider · pair · day) and its quality; the
         // labels, the method and what a fallback means are behind the info mark. A fallback
         // keeps its way out (an exact manual price, the rate settings) below, in the same box.
-        let provider_name = draft::provider_label(provider.as_deref().unwrap_or(""));
+        let provider_name =
+            crate::transactions::model::provider_label(provider.as_deref().unwrap_or(""));
         let summary = [provider_name.clone(), pair_g.clone(), moment.clone()]
             .into_iter()
             .filter(|x| !x.is_empty())

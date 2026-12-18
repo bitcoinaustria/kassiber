@@ -1765,11 +1765,23 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
             "evidence_summary":{"breakdown":[{"grade":"owner_at_source","amount_msat":100000000}],
                 "purchases":2,"bank_linked":1}},
         "diagrams":{"flow_svg":"<svg>private:2</svg>"},
-        "graph":{"nodes":[{"label":"private","external_id":"private"},
+        "btcpay_receipts":[{"invoice_id":"merchant-invoice-34"}],
+        "graph":{"nodes":[{"label":"private","external_id":"private","btcpay_reference":{"order_id":"merchant-order-56"}},
                 {"shared_transaction":true,"external_id":"private-secondary","label":"private-secondary"}],
             "edges":[{"shared_transaction":true, "evidence_grade":"owner_confirmed",
             "peer_outpoints":["private:0"], "vin":[{"txid":"private"}], "own_inputs":["private:1"]}]}
     }"#).unwrap();
+    let assert_redacted = |raw: &str| {
+        for value in [
+            "private",
+            "merchant-invoice-34",
+            "merchant-order-56",
+            "btcpay_receipts",
+            "btcpay_reference",
+        ] {
+            assert!(!raw.contains(value), "unexpected {value}");
+        }
+    };
     let fingerprint = s("a".repeat(64));
     let mut fake = book();
     fake.payload = Some(dict([
@@ -1805,7 +1817,7 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
                 && !raw.contains("output_count")
                 && !raw.contains("regtest")
         );
-        assert!(!raw.contains("private"));
+        assert_redacted(&raw);
     }
 
     let save = "ui.source_funds.cases.save";
@@ -1816,7 +1828,7 @@ fn graded_source_funds_recipe_survives_review_handoff_and_consented_save() {
     validate_arguments(get_tool(save).unwrap(), &args).unwrap();
     let result = write(&mut fake, &mut consented(), save, args.clone(), None);
     assert_eq!(fake.written, vec![args.clone()], "{result:?}");
-    assert!(!format!("{result:?}").contains("private"));
+    assert_redacted(&format!("{result:?}"));
     set(&mut args, "evidence_grades", s("true"));
     assert!(validate_arguments(get_tool(save).unwrap(), &args).is_err());
 }
