@@ -136,9 +136,20 @@ pub fn selection(book: &Book, enabled: bool) -> Selection {
 pub struct Outcome {
     /// Items now carrying Kassiber's exclusion (or one the user set).
     pub excluded: usize,
-    /// Items that should have it and could not be marked.
+    /// Items that could not be marked or released.
     pub failed: usize,
     pub released: usize,
+}
+
+impl Outcome {
+    fn release(&mut self, mut remove: impl FnMut(&str) -> bool) {
+        // Keep ownership evidence for the next attempt if the exclusion is still there.
+        if remove(EXCLUDE) && remove(MARKER) {
+            self.released += 1;
+        } else {
+            self.failed += 1;
+        }
+    }
 }
 
 /// Marks and releases the selection's existing items. Never call it on real paths from a
@@ -159,9 +170,7 @@ pub fn apply(sel: &Selection) -> Outcome {
     }
     for p in &sel.release {
         if std::fs::symlink_metadata(p).is_ok() && xattr::has(p, MARKER) {
-            xattr::remove(p, EXCLUDE);
-            xattr::remove(p, MARKER);
-            out.released += 1;
+            out.release(|name| xattr::remove(p, name));
         }
     }
     out
@@ -212,10 +221,13 @@ mod xattr {
         c(path, name).is_some_and(|(p, n)| unsafe { setxattr(p.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0, NOFOLLOW) } == 0)
     }
 
-    pub fn remove(path: &Path, name: &str) {
-        if let Some((p, n)) = c(path, name) {
-            unsafe { removexattr(p.as_ptr(), n.as_ptr(), NOFOLLOW) };
-        }
+    /// Only a successful removal or Darwin's ENOATTR proves the attribute is gone.
+    pub fn remove(path: &Path, name: &str) -> bool {
+        const ENOATTR: i32 = 93; // Darwin <sys/errno.h>
+        c(path, name).is_some_and(|(p, n)| {
+            let result = unsafe { removexattr(p.as_ptr(), n.as_ptr(), NOFOLLOW) };
+            result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(ENOATTR)
+        })
     }
 }
 
@@ -228,7 +240,9 @@ mod xattr {
     pub fn set(_: &Path, _: &str, _: &[u8]) -> bool {
         false
     }
-    pub fn remove(_: &Path, _: &str) {}
+    pub fn remove(_: &Path, _: &str) -> bool {
+        false
+    }
 }
 
 // ---- Synced folders -----------------------------------------------------------------------------
@@ -398,7 +412,8 @@ fn poll_with(app: &App, tx: &mut Tx, saved: Option<impl FnOnce(&Path) -> Option<
         let fresh = s.view.book.as_ref() != Some(&book)
             || (saved.is_none() && s.view.enabled != Some(local));
         let recheck = saved.is_some() || (!book.encrypted && local);
-        let due = recheck && app.clock - s.checked_at >= RECHECK_SECS;
+        let retry = s.view.outcome.is_some_and(|o| o.failed > 0);
+        let due = (recheck || retry) && app.clock - s.checked_at >= RECHECK_SECS;
         if !fresh && !due {
             return false;
         }
@@ -422,7 +437,7 @@ fn poll_with(app: &App, tx: &mut Tx, saved: Option<impl FnOnce(&Path) -> Option<
                 None
             }
         });
-        if !simulated && recheck {
+        if !simulated && (recheck || outcome.is_some_and(|o| o.failed > 0)) {
             tx.wake_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
         }
         let synced = if fresh {
@@ -471,6 +486,57 @@ mod tests {
         } else {
             p.to_owned()
         }
+    }
+
+    #[test]
+    fn failed_release_preserves_ownership_for_retry() {
+        let mut out = Outcome::default();
+        out.release(|name| {
+            assert_eq!(name, EXCLUDE, "must not remove the marker after a failure");
+            false
+        });
+        assert_eq!((out.failed, out.released), (1, 0));
+        out.release(|name| name != MARKER);
+        assert_eq!((out.failed, out.released), (2, 0));
+        out.release(|_| true);
+        assert_eq!((out.failed, out.released), (2, 1));
+    }
+
+    #[test]
+    fn a_failed_release_is_retried_even_with_exclusions_off() {
+        let dir = crate::persist::file::temp_dir("release");
+        let mut app = crate::app::tests::quiet_app();
+        app.settings.prefs.exclude_unencrypted_backups = false;
+        app.reads.insert(
+            "status".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "database": dir.join("kassiber.sqlite3"), "database_encrypted": false,
+                }),
+                None,
+            ),
+        );
+        let mut tx = Tx::default();
+        poll(&app, &mut tx);
+        STATE.with(|s| {
+            s.borrow_mut().view.outcome = Some(Outcome {
+                failed: 1,
+                ..Outcome::default()
+            })
+        });
+        assert!(!poll(&app, &mut tx));
+        app.clock += RECHECK_SECS;
+        assert!(poll(&app, &mut tx));
+        assert_eq!(recorded().len(), 2);
+        assert!(
+            recorded()[1]
+                .release
+                .contains(&dir.join("kassiber.sqlite3"))
+        );
+        app.clock += RECHECK_SECS;
+        poll(&app, &mut tx);
+        assert_eq!(recorded().len(), 2, "stop retrying after success");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -692,6 +758,9 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&tm.stdout).contains("[Excluded]"));
+        // Time Machine or the user may have cleared an exclusion while our marker remains.
+        assert!(xattr::remove(&db, EXCLUDE));
+        assert!(xattr::has(&db, MARKER));
         // Encrypting the book (or turning the setting off) releases Kassiber's marks only.
         let out = apply(&selection(
             &Book {

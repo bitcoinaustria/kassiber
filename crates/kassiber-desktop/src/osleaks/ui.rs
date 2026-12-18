@@ -68,7 +68,10 @@ pub fn data_rows(app: &App, tk: &Tk) -> Vec<El> {
         let saved = backup::follows_saved_policy();
         let on = v.enabled == Some(true);
         let label = t("settings:data.osBackupLabel");
-        let note = if v.enabled.is_none() {
+        let failed = v.outcome.is_some_and(|o| o.failed > 0);
+        let note = if failed {
+            "settings:data.osBackupFailed"
+        } else if v.enabled.is_none() {
             "settings:data.osBackupUnavailable"
         } else if !on {
             "settings:data.osBackupOff"
@@ -88,17 +91,12 @@ pub fn data_rows(app: &App, tk: &Tk) -> Vec<El> {
                 a.settings.prefs.exclude_unencrypted_backups = v
             }));
         }
-        rows.push(srow_a(
-            app,
-            tk,
-            label,
-            desc(tk, description),
-            controls,
-            Some("osBackup"),
-        ));
-        if on && !book.encrypted && v.outcome.is_some_and(|o| o.failed > 0) {
-            rows.push(para(tk, t("settings:data.osBackupFailed"), tk.destructive).role("alert"));
-        }
+        let details = if failed || v.enabled.is_none() {
+            Some(para(tk, description, tk.destructive).role("alert"))
+        } else {
+            desc(tk, description)
+        };
+        rows.push(srow_a(app, tk, label, details, controls, Some("osBackup")));
     } else if !book.encrypted {
         rows.push(para(tk, t("settings:data.osBackupOther"), tk.muted_fg));
     }

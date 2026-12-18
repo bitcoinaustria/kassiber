@@ -1228,14 +1228,16 @@ data from spreading through those channels. None of them make a network
 request; all are local system calls, and tooling runs (tests, headless scenes,
 scripted runs) record what they would do instead of doing it.
 A live window opened with the Rune inspector alone still runs the macOS
-screen-share detector and applies Time Machine exclusions using the desktop's
-saved setting. It reads that setting when a book opens or changes and once a
-minute while open, even when exclusions are off. A missing preferences file
-uses the first-launch default (on). If the setting cannot be read, the window
-leaves existing marks alone and reports this in Settings → Data. The inspector
-cannot change the setting. Its clipboard and other desktop preferences stay
-isolated. Use a disposable book for inspection, since an inspector can read
-the window's contents.
+screen-share detector. To follow the desktop's Time Machine setting, start
+the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
+the same saved preferences file the regular desktop uses. The inspector
+cannot discover another launch's override. It reads the setting when a book
+opens or changes and once a minute while open, even when exclusions are off.
+Without an explicit file and a readable saved choice it leaves existing marks
+alone and warns in Settings → Data. New files can then be backed up, including
+recreated SQLite sidecars. The inspector cannot change the setting. Its
+clipboard and other desktop preferences stay isolated. Use a disposable book
+for inspection, since an inspector can read the window's contents.
 
 The app itself has no network code; every request goes through its daemon.
 `crates/net/tests/chokepoint.rs` scans `crates/kassiber-desktop` like any other
@@ -1291,6 +1293,8 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   never marked. Each mark carries a Kassiber marker attribute
   (`at.bitcoinaustria.kassiber.backup-excluded`), so turning the setting off,
   or encrypting the book, removes Kassiber's marks and never one the user set.
+  If removal fails, Kassiber keeps its marker, warns in Settings → Data and
+  retries after a minute while the book remains open.
   An excluded unencrypted book is not in any Time Machine backup; keep a copy
   with an encrypted `.kassiber` backup. Windows and Linux backup tools have no
   per-file attribute Kassiber can set; the Data page asks the user to exclude

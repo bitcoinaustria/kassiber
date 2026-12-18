@@ -1416,10 +1416,11 @@ privacy rules are in
   file attributes. They record the plan instead (`osleaks::clipboard::recorded`,
   `osleaks::backup::recorded`). Scenes: `osleaks-privacy*`, `osleaks-data*`.
   A live macOS window with the Rune inspector alone keeps the clipboard
-  isolated and screen-share detection active. It follows the regular desktop's
-  saved Time Machine setting, shown read-only in Settings → Data. If the
-  setting is unreadable, existing exclusions stay in place until the next
-  successful check.
+  isolated and screen-share detection active. Set `KASSIBER_DESKTOP_PREFS_FILE`
+  to the absolute path of the regular desktop's preferences file to follow
+  its saved Time Machine setting, shown read-only in Settings → Data. Without
+  an explicit file and a readable setting, the inspector warns and leaves
+  exclusions unchanged. New files may be backed up.
 
 Settings -> Desktop -> Terminal command can install a user-local `kassiber`
 launcher without administrator privileges. It writes a small managed launcher

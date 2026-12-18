@@ -39,6 +39,11 @@ own Kassiber state root is neither read nor written. The daemon opens the book y
 buttons act on it: use a copy. Turn offline mode on (`kassiber offline on` with the same
 preference file) or set `KASSIBER_NO_EGRESS=1` when you want no network at all.
 
+With `--inspect-socket`, the launcher skips the automatic desktop preferences file.
+On macOS, set `KASSIBER_DESKTOP_PREFS_FILE` explicitly to the absolute path of a
+saved preview preferences file to test Time Machine exclusions on the disposable
+book. Otherwise the inspector leaves exclusions unchanged.
+
 On launch the app makes only local reads. Network actions (book refresh, rate refresh,
 connection tests, graph lookups) run when you press them, or under the narrowly scoped
 exceptions in [privacy and security](../../docs/reference/privacy-and-security.md).

@@ -33,9 +33,17 @@ export KASSIBER_OFFLINE_PREFERENCE_FILE="${KASSIBER_OFFLINE_PREFERENCE_FILE:-$pr
 export KASSIBER_AGENT_ACCESS_FILE="${KASSIBER_AGENT_ACCESS_FILE:-$prefs/agent-access.json}"
 export KASSIBER_UPDATE_PREFERENCE_FILE="${KASSIBER_UPDATE_PREFERENCE_FILE:-$prefs/update.json}"
 export KASSIBER_UPDATE_CACHE_FILE="${KASSIBER_UPDATE_CACHE_FILE:-$prefs/update-cache.json}"
-# The desktop's own preferences (theme, window frame, last route, chart periods): kept with the
-# scratch preferences too, so a preview never writes into the default Kassiber state root.
-export KASSIBER_DESKTOP_PREFS_FILE="${KASSIBER_DESKTOP_PREFS_FILE:-$prefs/desktop-ui.json}"
+# The inspector treats an explicitly supplied desktop file as the source of the
+# Time Machine setting. Never silently give it a previous preview's setting.
+inspecting=false
+for arg in "$@"; do
+  case "${arg%%=*}" in
+    --inspect-socket|--inspect-background) inspecting=true ;;
+  esac
+done
+if [[ "$inspecting" == false ]]; then
+  export KASSIBER_DESKTOP_PREFS_FILE="${KASSIBER_DESKTOP_PREFS_FILE:-$prefs/desktop-ui.json}"
+fi
 
 cargo_cmd=(cargo)
 if ! cargo --version >/dev/null 2>&1; then
