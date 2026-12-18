@@ -177,6 +177,21 @@ fn stale_restart_cannot_discard_a_successors_terminal_results() {
     assert!(!server.is_stopped());
     assert_eq!(service.operation_status(&id, true), saved);
 
+    // A protocol 3 client predating generation binding sends exactly this
+    // frame for both explicit stop and a Touch ID handoff.
+    let mut legacy = channel();
+    legacy
+        .0
+        .json
+        .push_back(request(vec![("action", s("restart_for_native_auth"))]));
+    server.serve_channel(&mut legacy);
+    assert!(!server.is_stopped());
+    assert_eq!(
+        error_code(&legacy.0.sent[0]),
+        "operator_broker_generation_required"
+    );
+    assert_eq!(service.operation_status(&id, true), saved);
+
     let ping = data(
         &server
             .handle(&mut channel(), &request(vec![("action", s("ping"))]))

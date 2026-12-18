@@ -708,10 +708,11 @@ impl BrokerServer {
                 ("build", self.inner.build.clone()),
             ])));
         }
-        if is_restart(request) {
-            if is("restart_generation")
-                && required_string(request, "generation")? != self.inner.generation
-            {
+        if is("restart_for_native_auth") {
+            return Ok(ok(service.prepare_legacy_restart()?));
+        }
+        if is("restart_generation") {
+            if required_string(request, "generation")? != self.inner.generation {
                 return Err(Error::App(
                     AppError::new(
                         "operator_broker_changed",

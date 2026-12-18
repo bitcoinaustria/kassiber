@@ -47,6 +47,12 @@ pub const MAX_REMEMBERED_AGENT_DENIALS: usize = 256;
 const OPERATION_STATUS_FRAME_HEADROOM: usize = 64 * 1024;
 const AGENT_STATUS_GRACE: Duration = Duration::from_secs(10);
 
+enum Restart {
+    GenerationBound,
+    Legacy,
+    Automatic,
+}
+
 /// Commands whose completion ends the lease, with the reason queued work
 /// is cancelled under.
 fn lease_ending_reason(command_path: &str) -> Option<&'static str> {
@@ -2455,14 +2461,18 @@ impl OperatorService {
 
     /// `prepare_idle_restart()`: stop new work when a handoff is safe.
     pub fn prepare_idle_restart(&self) -> Result<Value> {
-        self.prepare_restart(false)
+        self.prepare_restart(Restart::GenerationBound)
+    }
+
+    pub(crate) fn prepare_legacy_restart(&self) -> Result<Value> {
+        self.prepare_restart(Restart::Legacy)
     }
 
     pub(crate) fn prepare_desktop_retirement(&self) -> Result<Value> {
-        self.prepare_restart(true)
+        self.prepare_restart(Restart::Automatic)
     }
 
-    fn prepare_restart(&self, automatic: bool) -> Result<Value> {
+    fn prepare_restart(&self, restart: Restart) -> Result<Value> {
         let mut state = self.state();
         // Status and cancellation are observations. Neither proves that a
         // terminal client delivered output to its caller, so any retained
@@ -2471,7 +2481,7 @@ impl OperatorService {
         let now = Instant::now();
         let active_operation = state.operations.values().any(|operation| {
             !operation.state.is_terminal()
-                || (automatic
+                || (matches!(restart, Restart::Automatic)
                     && operation
                         .agent_status_deadline
                         .is_none_or(|deadline| now < deadline))
@@ -2494,6 +2504,17 @@ impl OperatorService {
                     "Wait for active work and cleanup to finish, then lock all leases before retrying Touch ID.",
                 )
                 .retryable(true),
+            ));
+        }
+        // A legacy request may have targeted a different broker. Check the
+        // cache under the same lock that closes admission to new work.
+        if matches!(restart, Restart::Legacy) && !state.operations.is_empty() {
+            return Err(Error::App(
+                app(
+                    "operator_broker_generation_required",
+                    "discarding cached results requires a request that identifies this broker",
+                )
+                .with_hint("Collect any needed results, then run `kassiber operator stop` with the current CLI."),
             ));
         }
         state.closed = true;

@@ -227,9 +227,15 @@ For both handoff and explicit stop, a broker advertising
 only for the generation that answered the ping. A successor refuses a stale
 request with `operator_broker_changed` before touching its cached results.
 An older successor rejects the unknown action. The client never retries
-that request as an unqualified restart. If the original ping came from
-an older broker without this capability, the client uses the legacy
-`restart_for_native_auth` action. Legacy peers lack this race protection.
+that request as an unqualified restart.
+
+Older clients use `restart_for_native_auth` without identifying the broker
+they inspected. A current broker accepts this request only when idle with
+an empty result cache. If the broker is idle but still holds results,
+it returns `operator_broker_generation_required`. Collect any needed
+results, then use the current CLI to stop the broker.
+A current client still uses the legacy command when the original
+ping came from an older broker. Older brokers cannot enforce this safeguard.
 
 `kassiber operator stop` ends an idle broker of any build that speaks the
 same protocol, through the same handoff check, and reports `broker: stopping`;
