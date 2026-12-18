@@ -1191,6 +1191,40 @@ fn btcpay_orders_fund_one_payment_only_with_current_unambiguous_history() {
     );
     assert!(!report.to_string().contains("private-"));
     assert_eq!(original["btcpay_receipts"].as_array().unwrap().len(), 2);
+    let confirmed_read = r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+        last_success_at,updated_at,checkpoint_json) VALUES('p','onchain_wallet:main','onchain_wallet','Bark','2026-01-03T00:00:00Z','fixed',
+            '{"backend":{"kind":"btcpay","name":"shop"},"store_id":"store","payment_method_id":"BTC-ARK",
+              "btcpay_pages":{"0":{"rows":2,"stable_ids":["charge","send"]}}}');"#;
+    // Both reserved adapter stamps survive reorgs. Neither can overrule
+    // a pending or absent send in a tied or newer successful wallet read.
+    for lightning in [false, true] {
+        conn.execute_batch("SAVEPOINT stamped").unwrap();
+        if lightning {
+            conn.execute_batch(
+                "UPDATE transactions SET raw_json=json_set(
+                json_remove(raw_json,'$._kassiber_provenance'),'$.kind','lightning-send',
+                '$._kassiber_bark_sync',json('true')) WHERE id='r'",
+            )
+            .unwrap();
+        }
+        conn.execute_batch(confirmed_read).unwrap();
+        conn.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+            last_success_at,updated_at,checkpoint_json) SELECT profile_id,'btcpay_wallet:main','btcpay_wallet',source_label,
+            '2026-01-03T01:00:00+01:00',updated_at,checkpoint_json FROM freshness_source_states
+            WHERE source_key='onchain_wallet:main'").unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+        conn.execute_batch(
+            "UPDATE freshness_source_states SET checkpoint_json=json_set(checkpoint_json,
+            '$.btcpay_pages.0.pending_ids',json_array('send')) WHERE source_type='btcpay_wallet'",
+        )
+        .unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+        conn.execute_batch("UPDATE freshness_source_states SET last_success_at='2026-01-04T00:00:00Z',
+            checkpoint_json=json_set(checkpoint_json,'$.btcpay_pages',json('{}')) WHERE source_type='btcpay_wallet'").unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+        conn.execute_batch("ROLLBACK TO stamped; RELEASE stamped")
+            .unwrap();
+    }
     // A native Ark send has no Lightning or chain marker. It must match
     // the original import fingerprint and this wallet's synced movement.
     conn.execute_batch(r#"SAVEPOINT ark_send;
@@ -1198,10 +1232,7 @@ fn btcpay_orders_fund_one_payment_only_with_current_unambiguous_history() {
             raw_json=json_set(json_remove(raw_json,'$._kassiber_provenance'),'$.kind','ark-send',
                 '$.amount_msat',-amount-fee,'$.fee_msat',fee) WHERE id='r';"#).unwrap();
     assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
-    conn.execute_batch(r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
-        last_success_at,updated_at,checkpoint_json) VALUES('p','onchain_wallet:main','onchain_wallet','Bark','2026-01-03T00:00:00Z','fixed',
-            '{"backend":{"kind":"btcpay","name":"shop"},"store_id":"store","payment_method_id":"BTC-ARK",
-              "btcpay_pages":{"0":{"rows":2,"stable_ids":["charge","send"]}}}');"#).unwrap();
+    conn.execute_batch(confirmed_read).unwrap();
     assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
     // A native refresh can be the first history read or supersede a
     // conversion. An older copy must never restore a now-pending send.

@@ -173,7 +173,7 @@ fn bark_movements(
     profile: &str,
     wallet: &str,
     cfg: &serde_json::Value,
-) -> Result<HashSet<String>> {
+) -> Result<Option<HashSet<String>>> {
     let states = rows(
         conn,
         "SELECT checkpoint_json, julianday(last_success_at) AS synced
@@ -184,13 +184,13 @@ fn bark_movements(
         [profile, wallet],
     )?;
     let Some(first) = states.first() else {
-        return Ok(HashSet::new());
+        return Ok(None);
     };
     if states
         .iter()
         .any(|row| matches!(value(row, "synced"), Value::Null))
     {
-        return Ok(HashSet::new());
+        return Ok(Some(HashSet::new()));
     }
     let mut ids = confirmed_ids(first, cfg);
     if let Some(other) = states
@@ -200,7 +200,33 @@ fn bark_movements(
         let agreed = confirmed_ids(other, cfg);
         ids.retain(|id| agreed.contains(id));
     }
-    Ok(ids)
+    Ok(Some(ids))
+}
+
+// A reserved stamp proves which adapter wrote a row. A subsequent
+// successful wallet read must still confirm that debit.
+fn bark_debit(
+    row: &Value,
+    raw: &serde_json::Value,
+    movements: Option<&mut HashSet<String>>,
+) -> bool {
+    let Some(id) = raw["bark_row_id"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    if raw["part"] != bark::PART_PRINCIPAL {
+        return false;
+    }
+    let stamped = match raw["kind"].as_str() {
+        Some("lightning-send") => raw["_kassiber_bark_sync"] == true,
+        Some("send-onchain" | "offboard" | "onchain-send") => {
+            raw["_kassiber_provenance"]["import_source"] == "btcpay-bark"
+        }
+        _ => false,
+    };
+    match movements {
+        Some(ids) => ids.remove(id) && (stamped || bark::matches_debit(&to_json(row), raw)),
+        None => stamped,
+    }
 }
 
 // A page may also name pending movements. Never use a page ID by itself
@@ -301,7 +327,7 @@ pub(super) fn spends(
         {
             continue;
         }
-        let mut movements = HashSet::new();
+        let mut movements = None;
         let fees = if cfg["payment_method_id"] == "BTC-ARK" {
             let Some(fees) = receive_fees(conn, profile, &rows, blocked)? else {
                 continue;
@@ -321,16 +347,19 @@ pub(super) fn spends(
                 break;
             };
             let synced = if cfg["payment_method_id"] == "BTC-ARK" {
-                raw["source"] == "btcpay_bark_wallet"
+                raw["source"] == bark::RAW_SOURCE
                     && raw["store_id"] == cfg["store_id"]
-                    && (raw["_kassiber_bark_sync"] == true
-                        || raw["_kassiber_provenance"]["import_source"] == "btcpay-bark"
-                        || history.receipts.contains_key(&id)
-                        || raw["part"] == "fee"
-                        || (raw["bark_row_id"]
-                            .as_str()
-                            .is_some_and(|id| movements.remove(id))
-                            && bark::matches_debit(&to_json(row), &raw)))
+                    && match text(row, "direction").as_str() {
+                        // receive_fees already paired every inbound fee.
+                        "outbound" if raw["part"] == bark::PART_FEE => true,
+                        "outbound" => bark_debit(row, &raw, movements.as_mut()),
+                        "inbound" => {
+                            history.receipts.contains_key(&id)
+                                || raw["_kassiber_bark_sync"] == true
+                                || raw["_kassiber_provenance"]["import_source"] == "btcpay-bark"
+                        }
+                        _ => false,
+                    }
             } else {
                 raw["_kassiber_provenance"]["import_source"] == "btcpay"
                     && raw["TransactionId"] == text(row, "external_id")
