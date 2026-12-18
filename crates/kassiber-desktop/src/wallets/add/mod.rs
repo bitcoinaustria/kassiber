@@ -567,6 +567,12 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
+pub(super) fn open_sparrow_export(app: &mut App) {
+    open(app, Some("sparrow"));
+    continue_to_setup(app);
+    stm(app).form.sync_after = false;
+}
+
 pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
     open_dialog(app, None, Some(name));
 }
@@ -950,7 +956,11 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else if picking {
         tk.r(39.)
     } else if compact_import && !st(app).advanced {
-        tk.r(35.)
+        if width >= tk.r(45.) && st(app).form.wallet_material.text.is_empty() {
+            tk.r(26.)
+        } else {
+            tk.r(35.)
+        }
     } else {
         740.0
     })
@@ -992,24 +1002,24 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.fg)
                 .role("heading"),
         )
-        .children(setup_step.then(|| {
-            text(t(if inbox {
-                "connections:inbox.confirmSource"
-            } else if btcpay_setup && btcpay::converting(app) {
-                "connections:add.btcpay.reviewBark"
-            } else if btcpay_setup && btcpay::reviewing(app) {
-                "connections:add.btcpay.reviewDescription"
-            } else if !importing {
-                "connections:add.setupDescription"
-            } else if reviewing_wallet(app) {
-                "connections:pro.reviewHelp"
-            } else {
-                "connections:pro.importHelp"
-            }))
-            .wrap()
-            .font(tk.tsm(400.0))
-            .color(tk.muted_fg)
-        }));
+        .children(
+            (setup_step && (!importing || reviewing_wallet(app))).then(|| {
+                text(t(if inbox {
+                    "connections:inbox.confirmSource"
+                } else if btcpay_setup && btcpay::converting(app) {
+                    "connections:add.btcpay.reviewBark"
+                } else if btcpay_setup && btcpay::reviewing(app) {
+                    "connections:add.btcpay.reviewDescription"
+                } else if importing {
+                    "connections:pro.reviewHelp"
+                } else {
+                    "connections:add.setupDescription"
+                }))
+                .wrap()
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+            }),
+        );
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
     let body_inner = if setup_step {

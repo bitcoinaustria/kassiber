@@ -77,8 +77,9 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 ### Import and history
 
 - [ ] **A0–A2 and desktop** — Extend [Smart Import](docs/reference/smart-import.md)
-  past the three validated provider handoffs. Plain public descriptors now
-  open watch-only review. Copies and unusable files are grouped separately.
+  past the three validated provider handoffs. Plain descriptors and verified
+  public policies from supported mixed JSON open watch-only review. Sparrow
+  database hints lead to public export setup. Copies are grouped separately.
   Extend setup to other verified public formats and add paired files,
   mapping, retention and date and asset coverage for more readers.
   Check the book network before setup. Preserve refusal paths and privacy

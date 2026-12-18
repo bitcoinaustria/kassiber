@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 #[path = "inbox/detect.rs"]
 mod detect;
+#[path = "inbox/reader.rs"]
+mod reader;
+pub use reader::{serve_wallet_reader, WORKER_FLAG};
 #[path = "inbox/overlap.rs"]
 mod overlap;
 #[cfg(test)]
@@ -208,8 +211,10 @@ impl<'a> Scan<'a> {
             }
         }
         use std::io::Read;
-        let mut bytes = Vec::new();
-        let limit = self.remaining.min(MAX_FILE);
+        // Allocate once, including the growth sentinel. Drop the buffer on
+        // every return path, including malformed inputs and failed reads.
+        let limit = meta.len();
+        let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(limit as usize + 1));
         let read = file.take(limit + 1).read_to_end(&mut bytes);
         self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         if read.is_err() {
@@ -218,7 +223,25 @@ impl<'a> Scan<'a> {
         if bytes.len() as u64 > limit {
             return self.reject("limit");
         }
-        self.record(detect::classify(&bytes), path, &bytes);
+        if bytes.len() as u64 != limit {
+            return self.reject("unreadable");
+        }
+        let item = if bytes.starts_with(b"H:2,")
+            && bytes[..bytes.len().min(256)]
+                .windows(10)
+                .any(|s| s == b"blockSize:")
+            && path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.ends_with(".mv.db"))
+        {
+            // MVStore is also used by other software. This hint can only
+            // open an empty public export form, never the selected database.
+            Candidate::ask("sparrow_wallet", "check_sparrow")
+        } else {
+            detect::classify(&bytes)
+        };
+        self.record(item, path, &bytes);
     }
 
     fn record(&mut self, item: Candidate, path: &Path, bytes: &[u8]) {
@@ -264,6 +287,13 @@ impl<'a> Scan<'a> {
                     row["coverage"] = coverage;
                 }
                 if let Some(public) = item.public {
+                    // A plain export replaced by a mixed file needs a fresh
+                    // review, even if its public policy happens to match.
+                    let hash = if item.reason == "public_only" {
+                        super::sha256_hex(format!("public-only-v1:{public}").as_bytes())
+                    } else {
+                        hash
+                    };
                     if self.review == Some((index, hash.as_str())) {
                         self.selected = Some(Selection::Public(public));
                     }

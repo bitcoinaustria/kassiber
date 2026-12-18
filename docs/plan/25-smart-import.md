@@ -107,8 +107,10 @@ wiring clients. Keep sensitive input handles in the trusted local intake path.
 2. **A1 — Inspect locally.** Enumerate only selected regular files within the
    chosen roots. Bound file count, size, depth, time and decompression. Skip
    links, special files and unsupported archives. Never execute embedded content.
-   Route by content before generic parsing. Refuse ambiguous, secret-bearing or
-   encrypted wallet backups. Never request wallet passwords. Route supported
+   Route by content before generic parsing. Refuse ambiguous or opaque wallet
+   backups. Only the [isolated JSON reader](../reference/smart-import.md#wallets-with-a-password-or-passphrase)
+   may recover an existing public policy from supported mixed wallet JSON.
+   Never request wallet passwords or BIP39 passphrases. Route supported
    public exports through the [watch-only validator](../reference/chain-observers.md#descriptor-ingress-inventory)
    and check [book networks](../reference/book-networks.md). Use the existing
    [isolated readers](../reference/privacy-and-security.md#isolated-document-readers)

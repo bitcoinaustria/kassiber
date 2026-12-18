@@ -376,3 +376,151 @@ fn provider_csv_hints_dont_authorize_imports_and_ambiguous_headers_stay_unresolv
     let ambiguous = CT.replace("Comment", "Comment,Booking Date,Amount");
     assert_eq!(detect::classify(ambiguous.as_bytes()).reason, "ambiguous");
 }
+
+#[test]
+fn mixed_wallet_only_releases_public_policy_and_deduplicates_both_ways() {
+    let dir = Folder::new();
+    let mixed = json!({"descriptor":PUBLIC,"seed":WORDS,"xprv":"secret","passphrase":"secret-phrase","label":"secret-name"}).to_string();
+    let plain = dir.put("export", PUBLIC);
+    let hot = dir.put("wallet", &mixed);
+    for order in [[hot.clone(), plain.clone()], [plain.clone(), hot.clone()]] {
+        let result = preview(&order);
+        let rows = &result["files"];
+        assert_eq!(
+            rows[0]["reason"],
+            if order[0] == hot {
+                "public_only"
+            } else {
+                "setup_wallet"
+            }
+        );
+        assert_eq!(rows[1]["reason"], "same_descriptor");
+        assert_eq!(rows[1]["duplicate_of"], 1);
+        assert!(rows[1].get("digest").is_none());
+        for marker in ["abandon", "secret", "xpub"] {
+            assert!(!result.to_string().contains(marker));
+        }
+        let digest = rows[0]["digest"].as_str().unwrap();
+        assert!(reviewed_selection(&order, 1, digest).is_err());
+        let Selection::Public(public) = selection(&order, 1, digest).unwrap() else {
+            panic!()
+        };
+        assert_eq!(Some(public), detect::public_export(PUBLIC));
+        assert_eq!(fs::read_to_string(&hot).unwrap(), mixed);
+    }
+    let paths = [hot.clone()];
+    let result = preview(&paths);
+    let digest = result["files"][0]["digest"].as_str().unwrap();
+    for changed in [PUBLIC.to_owned(), mixed.replace("wpkh(", "pkh(")] {
+        fs::write(&hot, changed).unwrap();
+        assert!(selection(&paths, 1, digest).is_err());
+    }
+}
+
+#[test]
+fn mixed_wallet_rejects_ambiguous_or_missing_public_policy() {
+    let change = PUBLIC.replace("/0/*", "/1/*");
+    let pair = json!({"descriptor":PUBLIC,"change_descriptor":change,"private_key":"ignored"});
+    let item = detect::classify(pair.to_string().as_bytes());
+    assert_eq!(item.reason, "public_only");
+    assert_eq!(
+        item.public,
+        detect::public_export(&PUBLIC.replace("/0/*", "/<0;1>/*"))
+    );
+    for file in [
+        json!({"descriptor":PUBLIC,"change_descriptor":PUBLIC,"seed":WORDS}).to_string(),
+        json!({"descriptor":PUBLIC,"keystores":[],"seed":WORDS}).to_string(),
+        json!({"descriptor":PUBLIC.replace("xpub","xprv"),"seed":WORDS}).to_string(),
+        json!({"descriptor":format!("{PUBLIC}\n{WORDS}"),"seed":WORDS}).to_string(),
+        format!(r#"{{"descriptor":"{PUBLIC}","descriptor":"{PUBLIC}","seed":true}}"#),
+        format!(r#"{{"descriptor":"{PUBLIC}","seed":"unfinished"#),
+    ] {
+        let item = detect::classify(file.as_bytes());
+        assert_eq!(item.status, "blocked");
+        assert!(item.public.is_none());
+    }
+}
+
+#[test]
+fn standard_electrum_uses_public_version_and_checks_origin() {
+    let xpub = PUBLIC
+        .strip_prefix("wpkh(")
+        .unwrap()
+        .strip_suffix("/0/*)")
+        .unwrap();
+    let mut raw = bitcoin::base58::decode_check(xpub).unwrap();
+    let mut wallet = json!({"wallet_type":"standard","keystore":{"type":"bip32","xpub":xpub,"seed":WORDS,"passphrase":"ignored"}});
+    for (version, script) in [
+        (0x0488b21eu32, "pkh("),
+        (0x049d7cb2, "sh(wpkh("),
+        (0x04b24746, "wpkh("),
+    ] {
+        raw[..4].copy_from_slice(&version.to_be_bytes());
+        wallet["keystore"]["xpub"] = json!(bitcoin::base58::encode_check(&raw));
+        let public = reader::read(wallet.to_string().as_bytes()).unwrap();
+        assert!(public.starts_with(&format!("{script}{xpub}/<0;1>/*")));
+    }
+    for (field, val) in [
+        ("wallet_type", json!("2of2")),
+        ("x1/", json!({})),
+        ("x12/", json!({})),
+        ("descriptor", json!(PUBLIC)),
+    ] {
+        let mut bad = wallet.clone();
+        bad[field] = val;
+        assert!(reader::read(bad.to_string().as_bytes()).is_none());
+    }
+    let key = bitcoin::bip32::Xpub::decode(&bitcoin::base58::decode_check(xpub).unwrap()).unwrap();
+    let path = format!("m/84'/0'/{}", key.child_number);
+    wallet["keystore"]["root_fingerprint"] = json!("aabbccdd");
+    wallet["keystore"]["derivation"] = json!(path);
+    assert!(reader::read(wallet.to_string().as_bytes())
+        .unwrap()
+        .starts_with("wpkh([aabbccdd/"));
+    for (field, val) in [
+        ("derivation", "m/0"),
+        ("root_fingerprint", "bad"),
+        ("type", "hardware"),
+        ("xpub", "xprv"),
+    ] {
+        let mut bad = wallet.clone();
+        bad["keystore"][field] = json!(val);
+        assert!(reader::read(bad.to_string().as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn sparrow_recognition_never_produces_a_selection() {
+    use bitcoin::base64::{engine::general_purpose::STANDARD, Engine};
+    let dir = Folder::new();
+    let paths=[
+        dir.put("legacy",format!("{}opaque",STANDARD.encode(b"SPRW10123456789abcdef"))),
+        dir.put("db.mv.db",b"H:2,blockSize:1000,format:3\0"),
+        dir.put("legacy.json",json!({"policyType":"SINGLE","scriptType":"P2WPKH","keystores":[{"seed":WORDS,"passphrase":"secret"}]}).to_string()),
+        dir.put("db",b"H2encrypt\n12345678SPRW1\n0123456789abcdef"),
+    ];
+    let result = preview(&paths);
+    for (i, reason) in [
+        "unlock_sparrow",
+        "check_sparrow",
+        "check_sparrow",
+        "unlock_sparrow",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let row = &result["files"][i];
+        assert_eq!(row["format"], "sparrow_wallet");
+        assert_eq!(row["reason"], *reason);
+        assert!(row.get("digest").is_none());
+        assert!(selection(
+            &paths,
+            i + 1,
+            &super::super::sha256_hex(&fs::read(&paths[i]).unwrap())
+        )
+        .is_err());
+    }
+    assert!(!result.to_string().contains("abandon"));
+    let other = format!("{}opaque", STANDARD.encode(b"SPRW20123456789abcdef"));
+    assert_ne!(detect::classify(other.as_bytes()).format, "sparrow_wallet");
+}

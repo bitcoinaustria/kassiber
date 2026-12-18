@@ -323,3 +323,67 @@ fn historical_swaps_infer_scope_and_never_invent_prices() {
         assert_eq!(stats, (6, 4, 1, 1));
     }
 }
+
+#[test]
+fn isolated_reader_returns_only_public_policy_and_never_opens_sparrow_secrets() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let root = desk.base_path();
+    let hot = root.join("private-marker");
+    let other = root.join("encrypted.mv.db");
+    let xpub = "xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A";
+    let payload = json!({"wallet_type":"standard","use_encryption":true,
+        "keystore":{"type":"bip32","xpub":xpub,"seed":"private-seed","xprv":"private-key","passphrase":"private-phrase"},
+        "labels":{"addr":"private-label"}});
+    fs::write(&hot, payload.to_string()).unwrap();
+    fs::write(
+        &other,
+        b"H2encrypt\n12345678SPRW1\n0123456789abcdefprivate-marker",
+    )
+    .unwrap();
+    let files = json!({"paths":[hot,other]});
+    let result = ask(&desk, PREVIEW, &files);
+    let cli = desk
+        .command(&[
+            "wallets",
+            "inbox-preview",
+            "--path",
+            hot.to_str().unwrap(),
+            "--path",
+            other.to_str().unwrap(),
+        ])
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    assert!(cli.status.success());
+    for bytes in [&cli.stdout, &cli.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains("private-") && !text.contains("xpub"));
+    }
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cli.stdout).unwrap()["data"],
+        result["data"]
+    );
+    assert!(!result.to_string().contains("private-"));
+    assert!(!result.to_string().contains("xpub"));
+    let items = &result["data"]["files"];
+    assert_eq!(items[0]["reason"], "public_only", "{result}");
+    assert_eq!(items[1]["reason"], "unlock_sparrow");
+    assert!(items[1].get("digest").is_none());
+    let args = json!({"paths":[hot,other],"index":1,"digest":items[0]["digest"]});
+    let selected = ask(&desk, SELECT, &args);
+    assert!(!selected.to_string().contains("private-"));
+    let data = &selected["data"];
+    assert_eq!(data.as_object().unwrap().len(), 2);
+    assert_eq!(data["source_format"], "wallet_material");
+    assert!(data["wallet_material"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("pkh({xpub}/<0;1>/*)#")));
+    assert_eq!(fs::read_to_string(&hot).unwrap(), payload.to_string());
+    fs::write(&hot, json!({"seed":"private-seed"}).to_string()).unwrap();
+    let stale = ask(&desk, SELECT, &args);
+    assert_eq!(stale["error"]["code"], "import_preview_stale");
+    assert!(!stale.to_string().contains("private-"));
+    assert_eq!(before, desk.tables());
+}

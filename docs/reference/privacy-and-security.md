@@ -172,10 +172,20 @@ folder contents. Keep private keys, seeds and wallet backups elsewhere.
 The mixed-file preview reports numbered results, counts and fingerprints of
 validated exports, recognized statements and canonical public descriptors.
 Treat fingerprints as private because they identify identical files or
-public policies across runs. For plain descriptor exports the local form
-can receive a reconstructed public policy after selection. File comments
-and the original bytes stay out of that handoff. Only the local setup
-form receives a selected path.
+public policies across runs. The local form can receive a reconstructed
+public policy after selection. File comments, wallet paths and the original
+bytes stay out of that handoff.
+
+The local scanner reads the selected bytes into memory. For supported mixed
+wallet JSON it pipes those bytes to a one-shot copy of Kassiber with OS
+restrictions applied before reading input. The reader skips private fields
+and never derives keys from a seed or requests a password. It has five
+seconds to return one public descriptor of at most 64 KiB. The parent
+revalidates its canonical form. A failed sandbox or reader blocks this
+handoff. The scanner and reader clear their input buffers on drop. This
+does not guarantee erasure of every copy in memory or change the source file.
+Sparrow database hints open an empty public export form.
+
 Inspection starts no model, document extraction, network service or sync.
 The native selection interfaces are unavailable to chat and MCP. A confirmed
 connection can store the source path and an actual import retains provider

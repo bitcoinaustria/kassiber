@@ -11,14 +11,44 @@ kassiber wallets inbox-preview --path ./exports --path ./older-statement.csv
 ```
 
 Select a folder containing **exports**. Keep signing keys, recovery words,
-wallet backups and unrelated private files outside it. For Sparrow, export a
-public output descriptor and, separately, any BIP329 labels. An encrypted or
-hot wallet database is unsuitable. Kassiber never asks for its password.
+wallet backups and unrelated private files outside it. Prefer a public
+output descriptor and, separately, any BIP329 labels.
 
 Inspection uses the Rust readers on this computer. It creates no wallet,
 imports no transaction, stores no attachment and sends nothing to a model.
 It starts no OCR, network lookup, price fetch or wallet sync. The result is a
 list of proposals. Each import still needs its own review in the chosen book.
+
+## Wallets with a password or passphrase
+
+For **Sparrow**, open the wallet in Sparrow. Its file password unlocks the
+file. A BIP39 passphrase selects a wallet, and a typo can produce another
+valid wallet. Enter both only in Sparrow. Choose the intended account and
+copy **Settings → Output Descriptor**. In Kassiber choose **Add descriptor**
+to paste it, scan a QR code or open a public export. Compare the first
+receiving address at index 0 with Sparrow before saving. Repeat for each
+account or passphrase you use.
+
+Certain encrypted Sparrow headers, legacy wallet JSON and possible
+`.mv.db` databases lead to this empty form. Other applications also use
+that database format. The hint never selects or decrypts a database.
+Sparrow [omits the public key for hot keystores](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/db/KeystoreDao.java#L72-L74)
+and [derives it when opening the wallet](https://github.com/sparrowwallet/sparrow/blob/master/src/main/java/com/sparrowwallet/sparrow/io/Storage.java#L156-L201).
+
+If a selected JSON file contains private fields alongside a readable public
+account, Smart Import can recover the public part in two cases.
+
+- A standard Electrum wallet with a single BIP32 keystore and a supported
+  extended public key. The key prefix determines the script. Individually
+  encrypted private fields can stay encrypted.
+- A single public `descriptor` with an optional matching `change_descriptor`
+  and separate seed, mnemonic or private-key fields. Unrecognized fields
+  in this format block the handoff.
+
+The isolated reader skips private fields. It cannot verify that a public
+key belongs to a seed. Check the first receiving address in the original
+wallet. A fully encrypted file or a seed alone cannot supply an account.
+The original file stays unchanged.
 
 ## Try it with sample exports
 
@@ -104,7 +134,9 @@ The reader checks the branches and compares the derived address previews.
 Only this reconstructed descriptor can prefill watch-only review. Inspect
 the addresses and network before saving. Sync is off. Other recognized
 wallet formats can still require manual setup. No private wallet database
-is opened or decrypted.
+is opened or decrypted. A `public_only` result uses a separate selection
+fingerprint over the reconstructed descriptor. Matching public policies
+still count as duplicates across both formats in one selection.
 
 Treat these fingerprints as private. On explicit desktop selection, the native
 `ui.wallets.inbox_select` route scans the supplied selection again and requires

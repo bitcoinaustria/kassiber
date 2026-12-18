@@ -184,7 +184,11 @@ fn setup(app: &mut App, index: usize) {
     if inbox.completed.contains(&index) {
         return;
     }
-    if (item.bank() || item.public_export()) && app.prefs.hide_sensitive() {
+    if !item.actionable(app) {
+        return;
+    }
+    if item.format == "sparrow_wallet" {
+        crate::wallets::add::open_sparrow_export(app);
         return;
     }
     let Some(digest) = item.binding() else {
@@ -329,6 +333,7 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
         !src.planned
             && match format {
                 "wallet_material" => src.id == "descriptor",
+                "sparrow_wallet" => src.id == "sparrow",
                 "bip329" => src.id == "bip329",
                 "coinosv3_csv" => src.id == "coinos",
                 _ => meta(src.id).source_format == Some(format),
@@ -351,6 +356,9 @@ fn reason(item: &Item) -> String {
         "recognized" => "connections:inbox.recognized",
         "crypto_history" => "connections:inbox.assets",
         "review_rows" => "connections:inbox.reviewRows",
+        "public_only" => "connections:inbox.publicOnly",
+        "unlock_sparrow" => "connections:inbox.unlockSparrow",
+        "check_sparrow" => "connections:inbox.checkSparrow",
         "setup_wallet" if item.public_export() => "connections:inbox.public",
         "setup_wallet" => "connections:inbox.wallet",
         "match_labels" => "connections:inbox.labels",
@@ -377,8 +385,33 @@ impl Item {
     fn public_export(&self) -> bool {
         self.status == "needs_input"
             && self.format == "wallet_material"
-            && self.reason == "setup_wallet"
+            && matches!(self.reason.as_str(), "setup_wallet" | "public_only")
             && self.digest.as_ref().is_some_and(|d| !d.is_empty())
+    }
+
+    fn actionable(&self, app: &App) -> bool {
+        let hidden = app.prefs.hide_sensitive();
+        if self.bank() {
+            return !hidden && self.binding().is_some();
+        }
+        if source(app, &self.format).is_none() {
+            return false;
+        }
+        match self.format.as_str() {
+            "sparrow_wallet" => {
+                !hidden
+                    && self.status == "needs_input"
+                    && self.digest.is_none()
+                    && matches!(self.reason.as_str(), "unlock_sparrow" | "check_sparrow")
+            }
+            "wallet_material" => {
+                self.public_export() && !hidden
+                    || self.status == "needs_input"
+                        && self.reason == "setup_wallet"
+                        && self.digest.is_none()
+            }
+            _ => self.binding().is_some() || self.status == "needs_input",
+        }
     }
 
     fn alternative(&self) -> bool {
@@ -569,15 +602,12 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         if item.coverage.is_some() && !hidden {
             line = line.child(rune::el().w(tk.r(5.75)).a11y_hidden());
         }
-    } else if (item.bank() && bound && !hidden)
-        || (!item.bank()
-            && !(item.public_export() && hidden)
-            && src.is_some()
-            && (bound || item.status == "needs_input"))
-    {
+    } else if item.actionable(app) {
         let index = item.index;
         let action = t(if item.bank() {
             "connections:inbox.compare"
+        } else if item.format == "sparrow_wallet" {
+            "connections:inbox.addDescriptor"
         } else if bound {
             "connections:inbox.review"
         } else {
@@ -1003,6 +1033,23 @@ pub(super) fn scene(app: &mut App) {
     })).expect("synthetic inbox scene"));
 }
 
+pub(super) fn scene_hot(app: &mut App) {
+    crate::wallets::scene_route(app, "/imports");
+    app.wallets.imports.inbox.preview = Some(serde_json::from_value(json!({
+        "files":[
+            {"index":1,"format":"wallet_material","status":"needs_input","reason":"public_only","digest":"fixture-1"},
+            {"index":2,"format":"sparrow_wallet","status":"needs_input","reason":"unlock_sparrow"},
+            {"index":3,"format":"wallet_material","status":"duplicate","reason":"same_descriptor","duplicate_of":1},
+            {"index":4,"format":"bitstamp_csv","status":"ready","reason":"recognized","rows":518,"digest":"fixture-4"}
+        ],"truncated":false
+    })).expect("synthetic wallet preview"));
+}
+
+pub(super) fn scene_sparrow(app: &mut App) {
+    scene_hot(app);
+    setup(app, 2);
+}
+
 pub(super) fn scene_details(app: &mut App, empty: bool) {
     scene(app);
     let st = &mut app.wallets.imports.inbox;
@@ -1340,43 +1387,81 @@ mod tests {
 
     #[test]
     fn public_selection_prefills_local_review_and_respects_privacy_at_delivery() {
+        for reason in ["setup_wallet", "public_only"] {
+            let mut a = start();
+            let public = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+            inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+            deliver(
+                &mut a,
+                KIND,
+                json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":reason,"digest":"test-hash"}],"truncated":false}),
+            );
+            a.prefs.privacy = Privacy::HideAmounts;
+            setup(&mut a, 1);
+            assert_eq!(a.sent.len(), 1);
+            a.prefs.privacy = Privacy::Normal;
+            setup(&mut a, 1);
+            assert_eq!(a.sent.last().unwrap().1["digest"], "test-hash");
+            let answer = json!({"source_format":"wallet_material","wallet_material":public});
+            a.prefs.privacy = Privacy::HideAmounts;
+            deliver(&mut a, SELECT, answer.clone());
+            assert!(!a.ov.add_open);
+            a.prefs.privacy = Privacy::Normal;
+            setup(&mut a, 1);
+            deliver(&mut a, SELECT, answer);
+            assert!(a.ov.add_open);
+            assert_eq!(a.wallets.add.form_for, "descriptor");
+            assert!(!a.wallets.add.form.sync_after);
+            assert_eq!(a.wallets.add.form.wallet_material.text, public);
+            assert!(a.wallets.add.form.source_file.text.is_empty());
+            assert!(
+                a.sent
+                    .iter()
+                    .any(|(k, args)| k == "ui.wallets.configuration"
+                        && args["action"] == "import_preview")
+            );
+            assert!(
+                !a.sent
+                    .iter()
+                    .any(|(k, _)| k.contains("sync") || k.contains("create"))
+            );
+        }
+    }
+
+    #[test]
+    fn sparrow_only_opens_empty_descriptor_setup_and_preserves_the_batch() {
         let mut a = start();
-        let public = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
         inspect(&mut a, &[PathBuf::from("chosen-directory")]);
         deliver(
             &mut a,
             KIND,
-            json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":"setup_wallet","digest":"test-hash"}],"truncated":false}),
+            json!({"files":[
+            {"index":1,"format":"sparrow_wallet","status":"needs_input","reason":"unlock_sparrow"},
+            {"index":2,"format":"bitstamp_csv","status":"ready","reason":"recognized","digest":"other"},
+            {"index":3,"format":"wallet_material","status":"needs_input","reason":"public_only"},
+            {"index":4,"format":"sparrow_wallet","status":"needs_input","reason":"check_sparrow","digest":"unexpected"}
+        ],"truncated":false}),
         );
+        setup(&mut a, 3);
+        setup(&mut a, 4);
         a.prefs.privacy = Privacy::HideAmounts;
         setup(&mut a, 1);
-        assert_eq!(a.sent.len(), 1);
-        a.prefs.privacy = Privacy::Normal;
-        setup(&mut a, 1);
-        assert_eq!(a.sent.last().unwrap().1["digest"], "test-hash");
-        let answer = json!({"source_format":"wallet_material","wallet_material":public});
-        a.prefs.privacy = Privacy::HideAmounts;
-        deliver(&mut a, SELECT, answer.clone());
         assert!(!a.ov.add_open);
         a.prefs.privacy = Privacy::Normal;
         setup(&mut a, 1);
-        deliver(&mut a, SELECT, answer);
         assert!(a.ov.add_open);
         assert_eq!(a.wallets.add.form_for, "descriptor");
         assert!(!a.wallets.add.form.sync_after);
-        assert_eq!(a.wallets.add.form.wallet_material.text, public);
+        assert!(a.wallets.add.form.wallet_material.text.is_empty());
         assert!(a.wallets.add.form.source_file.text.is_empty());
-        assert!(
-            a.sent
-                .iter()
-                .any(|(k, args)| k == "ui.wallets.configuration"
-                    && args["action"] == "import_preview")
-        );
         assert!(
             !a.sent
                 .iter()
-                .any(|(k, _)| k.contains("sync") || k.contains("create"))
+                .any(|(k, _)| k == SELECT || k.contains("sync") || k.contains("create"))
         );
+        crate::wallets::add::close(&mut a);
+        setup(&mut a, 2);
+        assert_eq!(a.sent.last().unwrap().1["digest"], "other");
     }
 
     #[test]

@@ -1655,8 +1655,11 @@ folders, and returns numbered results. A `suggested_source` index identifies
 one export covering the other files in its group. A ready export with reason
 `crypto_history` uses all supported crypto in new wallet setup.
 `ui.wallets.inbox_select` accepts the same list, a one-based `index` and an
-eligible item's `digest`. For a validated plain descriptor export the digest
-binds the canonical public policy. Selection returns only `source_format`
+eligible item's `digest`. For a validated descriptor export or a supported
+mixed JSON wallet (`public_only`), separate digest domains bind the
+canonical public policy. A `sparrow_wallet` hint (`check_sparrow` or
+`unlock_sparrow`) has no digest or selection. For a public policy,
+selection returns only `source_format`
 and a revalidated public `wallet_material` string for local watch-only setup.
 There is no path or import token for this case. For a bank statement it returns `source_format`
 and up to 20 `payment_rows` with position, booking date, amount and currency

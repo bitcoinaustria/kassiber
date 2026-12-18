@@ -102,6 +102,9 @@ required-features = ["test-harness"]
 [dependencies]
 kassiber-chain = { path = "../chain" }
 kassiber-net = { path = "../net" }
+# Reuse the pipe-only OS sandbox and clear bounded wallet file buffers.
+kassiber-ipc = { path = "../ipc" }
+zeroize = "1"
 # The AI provider store and its error mapping, shared with chat (R6-6a).
 kassiber-ai = { path = "../ai" }
 # Withholds the provider key from what a provider sends back.
