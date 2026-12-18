@@ -204,6 +204,23 @@ rows and amount. Python's English assumption texts are translated by their
 code; an unknown code keeps Python's text. The transaction appendix is wide
 and gets landscape pages.
 
+### Transaction confirmations
+
+**Transaction details → Receipt** uses the compact source-of-funds layout
+with the wordmark, dawn artwork, amount band and numbered sections on one
+portrait A4 page. The preview and PDF come from one Typst layout. The
+service rejects extra pages and off-page text. The document describes one
+confirmed local observation, separate from a proposed transaction or a
+source-of-funds declaration. It names the payment direction, uses exact
+integer quantities, distinguishes the sent amount from the total debit
+and marks known test networks with a watermark. The optional euro equivalent
+uses the recorded EUR rate or, when absent, the proportional share of the
+recorded EUR value for the principal. **EUR only** puts this value in
+the amount band and omits the original quantity, fee and total debit.
+Both euro modes require a stored EUR valuation. The reference section
+includes a short digest of the entry ID and, when available, the explicit
+64-digit hexadecimal TXID. A provider ID or payment hash stays private.
+
 ### Source of funds
 
 The source-of-funds PDF renders the saved case snapshot. The desktop starts

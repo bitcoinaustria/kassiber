@@ -29,14 +29,7 @@ pub(super) struct State {
 }
 
 pub(super) fn active(a: &App, o: &Open) -> bool {
-    !a.locked
-        && !a.prefs.hide_sensitive()
-        && o.tab == Tab::Details
-        && !o.loading
-        && o.generation == Some(a.book_generation)
-        && o.scope.as_ref().is_some_and(|s| {
-            s == &a.expected_scope() && s["profile_id"].is_string() && s["workspace_id"].is_string()
-        })
+    o.tab == Tab::Details && o.visible_in_book(a)
 }
 
 // Never infer the account rule from the number of keys on this receipt.

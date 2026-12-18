@@ -18,6 +18,7 @@ pub mod actions;
 #[cfg(feature = "pro")]
 mod bump;
 pub mod collateral;
+pub(crate) mod confirmation;
 pub mod dialogs;
 pub mod draft;
 pub mod graph;
@@ -158,6 +159,7 @@ pub struct Open {
     pub tab: Tab,
     pub record: Option<Value>,
     proofs: signatures::State,
+    confirmation: Option<confirmation::Preview>,
     hex: Option<hex::State>,
     #[cfg(feature = "pro")]
     bump: bump::State,
@@ -222,6 +224,18 @@ pub struct Open {
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Open {
+    fn visible_in_book(&self, app: &App) -> bool {
+        !app.locked
+            && !app.prefs.hide_sensitive()
+            && !self.loading
+            && self.generation == Some(app.book_generation)
+            && self.scope.as_ref().is_some_and(|s| {
+                s == &app.expected_scope()
+                    && s["profile_id"].is_string()
+                    && s["workspace_id"].is_string()
+            })
+    }
+
     pub(crate) fn new(query: &str, tab: Tab, trail: Vec<String>) -> Open {
         let empty = draft::baseline(&Value::Null);
         Open {
@@ -233,6 +247,7 @@ impl Open {
             tab,
             record: None,
             proofs: Default::default(),
+            confirmation: None,
             hex: None,
             #[cfg(feature = "pro")]
             bump: Default::default(),
@@ -488,6 +503,7 @@ fn park_active(app: &mut App) {
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
+        o.confirmation = None;
         let d = &app.detail;
         o.split_text = [
             d.split_out.text.clone(),
@@ -680,6 +696,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         o.trail.push(from);
     }
     o.proofs = Default::default();
+    o.confirmation = None;
     o.hex = None;
     o.record = Some(record);
     if o.generation.is_none() {
@@ -849,6 +866,10 @@ pub(super) fn is_active(app: &App, to: &Target) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("txd.") {
+        return;
+    }
+    if tag == confirmation::TAG {
+        confirmation::reply(app, r);
         return;
     }
     #[cfg(feature = "pro")]
@@ -1059,6 +1080,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     // Nested dialogs take their own keys (Escape closes them via `.modal`).
     if o.links_open
+        || o.confirmation.is_some()
         || o.explorer_open
         || o.explain.is_some()
         || o.reuse.is_some()

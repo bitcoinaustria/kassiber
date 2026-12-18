@@ -511,6 +511,20 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
+Open a confirmed incoming or outgoing transaction and choose the document
+with a check mark in the top toolbar of any transaction tab. It opens
+an A4 transaction confirmation in the app
+language. **Save PDF…** writes that page to a new local file. The action
+requires visible amounts and a saved entry in the active book. The service
+checks the confirmation time and excludes pending, failed, quarantined,
+excluded and fee-only entries. A paired transaction uses the selected
+wallet entry. The sheet shows UTC times, the exact payment amount, any
+recorded fee and, for an outgoing payment, the total debit. Choose **BTC + EUR**
+to add the payment value before fees or **EUR only** to show just that value
+as the amount. The original asset is selected by default. Both euro options
+require a usable EUR price or value on that entry. The receipt reports the
+local confirmation without a network check. It cannot authorize a payment.
+
 Transaction detail shows a Transaction flow panel beside its tabs, above them
 in narrow windows; the review checklist sits in the header's timeline bar. The
 panel uses `ui.transactions.graph` to draw a local, read-only flow view: valued

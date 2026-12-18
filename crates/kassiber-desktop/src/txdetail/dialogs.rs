@@ -45,7 +45,7 @@ fn dialog(tk: &Tk, layer: &mut Vec<El>, key: &str, width: f32, content: El, clos
 
 /// `dialog` with its own `max-w` (`sm:max-w-lg` is 32 rem; `max-w-3xl!` 48 rem).
 #[allow(clippy::too_many_arguments)]
-fn dialog_capped(
+pub(super) fn dialog_capped(
     tk: &Tk,
     layer: &mut Vec<El>,
     key: &str,
@@ -164,6 +164,7 @@ pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     if o.explorer_open {
         explorer(app, tk, o, r, layer);
     }
+    super::confirmation::mount(app, tk, o, layer);
     if o.links_open {
         links(app, tk, o, layer);
     }

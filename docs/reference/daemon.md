@@ -1611,12 +1611,21 @@ Pro operations follow.
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.
-The reply contains document language, draft and provisional flags, the reasons
+The single-page `transaction_confirmation` variant requires page 1 and
+`workspace_id`, `profile_id`, `transaction_id` and `language` in
+`options`. The optional `amounts` field accepts `original` (default),
+`both` or `eur`. The service resolves the selected entry in the active book and
+returns `eur_available` based on its stored EUR valuation.
+Only this variant returns `pdf_hex` (up to 2 MiB decoded) alongside
+`language`, `pages` and the single SVG in `sheets`. The desktop can save
+these same bytes after the user picks a new file.
+
+Other report replies contain document language, draft and provisional flags, the reasons
 for provisional figures (`period_open` and `incomplete_coverage`), missing
 rate status, page count and generated
 page drawings (up to five pages within a 4 MiB drawing budget, otherwise
-only the requested page). The request cannot supply a document, template
-or file path. It creates no export and grants no disclosure. The assistant
+only the requested page). No preview request can supply a document, template
+or file path. It creates no managed export and grants no disclosure. The assistant
 has no preview tool.
 
 The wealth and exit-tax PDF export replies include a `missing_rates`

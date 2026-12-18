@@ -223,9 +223,8 @@ fn now_rate(app: &App) -> Option<f64> {
     app.snapshot().map(|sn| sn.rate()).filter(|x| *x > 0.0)
 }
 
-/// The record's actions: "Ask about this" (AI on) and the explorer button. `in_bar` sizes them
-/// for the panel's tab bar (ghost, beside Keep open and Maximize).
-pub fn record_actions(app: &App, tk: &Tk, r: &Value, in_bar: bool) -> Vec<El> {
+/// Shared record toolbar for the docked panel and the narrow sheet.
+pub fn record_actions(app: &App, tk: &Tk, o: &Open, r: &Value, in_bar: bool) -> Vec<El> {
     let mut out = Vec::new();
     if app.prefs.ai_features {
         out.push(
@@ -256,17 +255,18 @@ pub fn record_actions(app: &App, tk: &Tk, r: &Value, in_bar: bool) -> Vec<El> {
             }),
         );
     }
+    let (size, glyph) = if in_bar {
+        (tk.r(1.75), tk.r(0.875))
+    } else {
+        (tk.r(2.0), tk.r(1.0))
+    };
+    out.extend(super::confirmation::action(app, tk, o, size, glyph));
     if super::dialogs::explorer_target(app, r).is_some() {
-        let (variant, size, glyph) = if in_bar {
-            (super::widgets::Variant::Ghost, tk.r(1.75), tk.r(0.875))
-        } else {
-            (super::widgets::Variant::Ghost, tk.r(2.0), tk.r(1.0))
-        };
         out.push(
             super::widgets::icon_button(
                 tk,
                 "txd-explorer",
-                variant,
+                super::widgets::Variant::Ghost,
                 size,
                 &I::EXTERNAL_LINK,
                 glyph,
@@ -585,7 +585,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 .mb(tk.r(0.75))
                 .children(back_button(tk, o))
                 .child(row().grow(1.0))
-                .children(record_actions(app, tk, r, false))
+                .children(record_actions(app, tk, o, r, false))
                 .child(
                     super::widgets::icon_button(
                         tk,

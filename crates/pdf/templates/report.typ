@@ -599,7 +599,7 @@
 
 #let report(data) = {
   let m = data.meta
-  let statement = "source_funds" in m.keywords
+  let statement = "source_funds" in m.keywords or "transaction_confirmation" in m.keywords
   let compact = m.at("compact_statement",default:false)
   let disclaimer = m.at("disclaimer", default: none)
   let watermark = m.at("watermark", default: none)

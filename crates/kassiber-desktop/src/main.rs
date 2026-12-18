@@ -295,6 +295,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= reports::poll(app, tx);
     changed |= assistant::poll(app, tx);
     changed |= txdetail::follow_generation(app);
+    changed |= txdetail::confirmation::poll(app, tx);
     changed |= txdetail::collateral::poll(app);
     changed |= txdetail::graph::poll(app, tx);
     changed |= custody::poll(app, tx);

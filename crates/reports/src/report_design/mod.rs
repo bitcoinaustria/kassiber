@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 mod austrian;
 mod ch;
+pub(super) mod confirmation;
 pub mod countries;
 mod cross_check;
 mod de;
@@ -1047,7 +1048,7 @@ fn pdf_block(block: &Block, doc: &Document) -> Value {
                                     "tone",
                                     s(if f.accent {
                                         "accent"
-                                    } else if f.key == "purchase_total" {
+                                    } else if matches!(f.key, "purchase_total" | "wallet_debit") {
                                         "total"
                                     } else {
                                         "ink"
@@ -1206,7 +1207,8 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
     let lang = doc.lang;
     // The tax profile selects the language, but is not part of a holder's disclosure.
     let mut keywords = vec![s("kassiber"), s(doc.kind)];
-    if doc.kind != "source_funds" {
+    let statement = matches!(doc.kind, "source_funds" | "transaction_confirmation");
+    if !statement {
         keywords.push(s(doc.country.as_str()));
     }
     let mut meta = obj([
@@ -1214,7 +1216,7 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
         ("kicker", s(doc.kicker.as_str())),
         (
             "running_title",
-            s(if doc.kind == "source_funds" {
+            s(if statement {
                 doc.title.clone()
             } else {
                 format!("Kassiber  ·  {}", doc.title)
@@ -1259,13 +1261,13 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             ),
         ),
     ]);
-    if doc.kind == "source_funds" {
+    if statement {
         kassiber_envelope::set(
             &mut meta,
             "software_credit",
             s(lang.t("sof.software_credit")),
         );
-        if doc.privacy_mode {
+        if doc.privacy_mode || doc.kind == "transaction_confirmation" {
             kassiber_envelope::set(&mut meta, "compact_statement", Value::Bool(true));
         }
     } else {
@@ -1321,7 +1323,7 @@ fn print_document(doc: &Document) -> Result<kassiber_pdf::engine::Document<'stat
     Ok(kassiber_pdf::engine::Document {
         template: kassiber_pdf::engine::REPORT,
         data: pdf_data(doc, stamp),
-        files: if doc.kind == "source_funds" {
+        files: if matches!(doc.kind, "source_funds" | "transaction_confirmation") {
             source_funds::artwork()
         } else {
             Vec::new()
