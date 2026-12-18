@@ -285,6 +285,35 @@ fn scan_depth_gap_aliases_and_script_order_do_not_rotate_policy() {
     );
 }
 #[test]
+fn bark_edits_preserve_direct_and_native_history_until_the_source_changes() {
+    let conn = fixture();
+    let config = json!({"sync_source":"btcpay","backend":"shop","store_id":"S1","payment_method_id":"BTC-ARK"});
+    let id = create(&conn, "Bark", config.clone());
+    for (source, pending) in [("onchain_wallet", 1), ("btcpay_wallet", 0)] {
+        conn.execute(
+            "INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+             last_success_at,updated_at,checkpoint_json) VALUES('p',?1,?2,'Bark','2025','2025',json_object('pending',?3))",
+            params![format!("{source}:{id}"),source,pending],
+        ).unwrap();
+    }
+    // sync-btcpay saves the same route before attempting its network read.
+    update(&conn, &id, config).unwrap();
+    assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM freshness_source_states WHERE json_extract(checkpoint_json,'$.pending')=1"), 1);
+    update(&conn, &id, json!({"store_id":"S2"})).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT COUNT(*) FROM freshness_source_states WHERE checkpoint_json!='{}'"
+        ),
+        0
+    );
+    update(&conn, &id, json!({"deprecated":true})).unwrap();
+    assert_eq!(
+        scalar(&conn, "SELECT COUNT(*) FROM freshness_source_states"),
+        0
+    );
+}
+#[test]
 fn config_changes_reset_freshness_but_deprecation_and_scan_depth_preserve_checkpoint() {
     let conn = fixture();
     let id = create(&conn, "Vault", descriptor_config());

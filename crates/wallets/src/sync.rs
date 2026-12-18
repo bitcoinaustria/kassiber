@@ -957,6 +957,7 @@ fn sync_local(
                 &json_config,
                 btcpay::PAGE_SIZE,
                 &Value::Null,
+                None, // This writer lock covers the entire fetch and publication.
             )?
         }
     };

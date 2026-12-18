@@ -472,8 +472,12 @@ reduces that receipt's available balance. For Ark sends, exits and separate
 maintenance fees, Kassiber also checks the movement in that wallet's Bark
 sync and verifies the confirmed debit against the imported amount and fee.
 Kassiber uses the latest successful read across direct wallet imports,
-Bark conversions and book refreshes. If two reads have the same timestamp,
-only movements confirmed by both qualify.
+Bark conversions and book refreshes. If another sync updates the wallet's
+history while a read is in progress, Kassiber rejects the overlapping
+checkpoint and asks for a fresh sync. If two successful reads have the same
+timestamp, only movements confirmed by both qualify. After a direct read
+that ties or supersedes the last book refresh, the next book refresh reads
+the whole Bark history again.
 An excluded or file-imported row interrupts the path from that time onward.
 Earlier complete payments remain traceable. A verified wallet transfer can
 continue the path to another wallet or an exchange without another acquisition.

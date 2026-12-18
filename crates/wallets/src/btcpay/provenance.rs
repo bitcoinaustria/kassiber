@@ -7,6 +7,7 @@ use super::Result;
 use kassiber_chain::btcpay::{fetch, url};
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::{PyStr, Value};
+use kassiber_store::WriteLock;
 use kassiber_transactions::{btcpay_records as records, commercial, Scope};
 
 /// `redact_backend_text`: every URL in `text` reduced to its location.
@@ -55,27 +56,16 @@ pub struct Sync<'a> {
     pub checkpoint: &'a Value,
 }
 
-fn atomic<T>(env: &Env<'_>, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    let conn = env.conn;
-    kassiber_store::begin_write_savepoint(conn, "btcpay_provenance")
-        .map_err(|e| AppError::new("internal_error", e.to_string()))?;
-    match f() {
-        Ok(value) => {
-            conn.execute_batch("RELEASE SAVEPOINT btcpay_provenance")
-                .map_err(|e| AppError::new("internal_error", e.to_string()))?;
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch(
-                "ROLLBACK TO SAVEPOINT btcpay_provenance; RELEASE SAVEPOINT btcpay_provenance",
-            );
-            Err(error)
-        }
-    }
-}
-
 /// One store's refresh; `Ok` carries the reference's result payload.
 pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
+    sync_guarded(env, request, |_| Ok(()))
+}
+
+pub(crate) fn sync_guarded(
+    env: &Env<'_>,
+    request: Sync<'_>,
+    check: impl FnOnce(&WriteLock<'_>) -> Result<()>,
+) -> Result<Value> {
     let backend = env
         .backends
         .resolve_configured(env.conn, Some(request.backend))?;
@@ -113,6 +103,8 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
         };
         Ok::<_, AppError>((invoices, meta, payouts))
     })();
+    let lock = WriteLock::begin(env.conn, "btcpay_provenance").map_err(crate::database_error)?;
+    check(&lock)?;
     let (invoices, meta, payouts) = match fetched {
         Ok(fetched) => fetched,
         // A bare Python exception escapes before the attempt is recorded.
@@ -132,6 +124,7 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
                 Some((code, &redact_backend_text(&error.message))),
                 (None, None),
             )?;
+            lock.commit().map_err(crate::database_error)?;
             return Err(error);
         }
     };
@@ -139,31 +132,28 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
         workspace_id: request.workspace_id,
         profile_id: request.profile_id,
     };
-    let (mut outcome, suggestions) = atomic(env, || {
-        let mut outcome = records::upsert_provenance(env.conn, &scope, &name, &invoices)?;
-        if let Some((rows, _)) = &payouts {
-            let payout_outcome = records::upsert_payouts(env.conn, &scope, &name, rows)?;
-            if let (Value::Dict(base), Value::Dict(extra)) = (&mut outcome, payout_outcome) {
-                base.extend(extra);
-            }
+    let mut outcome = records::upsert_provenance(&lock, &scope, &name, &invoices)?;
+    if let Some((rows, _)) = &payouts {
+        let payout_outcome = records::upsert_payouts(env.conn, &scope, &name, rows)?;
+        if let (Value::Dict(base), Value::Dict(extra)) = (&mut outcome, payout_outcome) {
+            base.extend(extra);
         }
-        records::record_store_sync(
-            env.conn,
-            request.profile_id,
-            &name,
-            &store,
-            None,
-            (
-                Some(invoices.len() as i64),
-                payouts.as_ref().and_then(|(rows, meta)| {
-                    (get(meta, "payouts_available") == Some(&Value::Bool(true)))
-                        .then_some(rows.len() as i64)
-                }),
-            ),
-        )?;
-        if !request.suggest {
-            return Ok((outcome, Value::Null));
-        }
+    }
+    records::record_store_sync(
+        env.conn,
+        request.profile_id,
+        &name,
+        &store,
+        None,
+        (
+            Some(invoices.len() as i64),
+            payouts.as_ref().and_then(|(rows, meta)| {
+                (get(meta, "payouts_available") == Some(&Value::Bool(true)))
+                    .then_some(rows.len() as i64)
+            }),
+        ),
+    )?;
+    let suggestions = if request.suggest {
         let suggested = commercial::execute(
             env.conn,
             &scope,
@@ -173,17 +163,17 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
             Some(Value::List(items)) => items.len(),
             _ => 0,
         };
-        Ok((
-            outcome,
-            dict([
-                (
-                    "created",
-                    get(&suggested, "created").cloned().unwrap_or(Value::Null),
-                ),
-                ("total", Value::Int(total.into())),
-            ]),
-        ))
-    })?;
+        dict([
+            (
+                "created",
+                get(&suggested, "created").cloned().unwrap_or(Value::Null),
+            ),
+            ("total", Value::Int(total.into())),
+        ])
+    } else {
+        Value::Null
+    };
+    lock.commit().map_err(crate::database_error)?;
     let field = |key: &str| get(&meta, key).cloned().unwrap_or(Value::Null);
     let payout_meta = payouts.as_ref().map(|(_, meta)| meta);
     // `checkpoint.update(...)`: earlier keys keep their place.
