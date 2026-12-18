@@ -206,6 +206,7 @@ fn drag_graph(a: &mut App, d: &mut rune::Drag, owner: Option<&Sel>) {
         s.graph.drag_from = Some((s.graph.view, owner.cloned()));
         return;
     }
+    // A replacement result or a resize clears the press. Ignore its late release.
     let Some((from, _)) = s.graph.drag_from else {
         return;
     };
@@ -228,6 +229,11 @@ fn drag_graph(a: &mut App, d: &mut rune::Drag, owner: Option<&Sel>) {
     if d.data != 0. {
         s.graph.view = from;
         pan(a, d.dx, d.dy);
+    } else if d.phase == rune::Phase::Up
+        && owner.is_none()
+        && let Some(id) = pick_edge(a, [d.x, d.y])
+    {
+        super::select(a, Sel { edge: true, id });
     }
 }
 
@@ -584,16 +590,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             s.graph.drag_from = None;
             s.graph.vp = Some(next);
         })
-        .on_drag(|a: &mut App, d: &mut rune::Drag, _: &mut Tx| {
-            drag_graph(a, d, None);
-            if d.phase == rune::Phase::Up
-                && !d.cancelled()
-                && d.data == 0.
-                && let Some(id) = pick_edge(a, [d.x, d.y])
-            {
-                super::select(a, Sel { edge: true, id });
-            }
-        })
+        .on_drag(|a: &mut App, d: &mut rune::Drag, _: &mut Tx| drag_graph(a, d, None))
         .on_wheel(|a: &mut App, e: rune::WheelEvent, _tx: &mut Tx| {
             if e.precise || e.touch || e.dx != 0. {
                 pan(a, e.dx, e.dy);

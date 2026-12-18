@@ -204,6 +204,36 @@ fn dragging_from_a_card_moves_the_graph_without_selecting() {
 }
 
 #[test]
+fn releasing_over_a_replacement_graph_does_not_select_its_edge() {
+    let mut rt = runtime(1000.);
+    let [x, y, _, _] = rect(&rt, KEY);
+    rt.pointer_down(x + 40., y + 40.);
+    frames(&mut rt);
+    rt.update(|a, _| {
+        let mut result = st(a).result.as_ref().unwrap().raw.clone();
+        result["edges"][0]["id"] = json!("replacement");
+        super::super::load_case(a, &json!({ "result": result }));
+    });
+    frames(&mut rt);
+    // Click the line outside the edge's midpoint button.
+    let [x, y, w, h] = rect(&rt, "ca-edge-replacement");
+    let (x, y) = (x + w + 6., y + h / 2.);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert!(rt.state.provenance.chain.sel.is_none());
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert_eq!(
+        rt.state.provenance.chain.sel,
+        Some(Sel {
+            edge: true,
+            id: "replacement".into(),
+        })
+    );
+}
+
+#[test]
 fn small_diagonal_click_does_not_pan_before_selecting() {
     let mut rt = runtime(1000.);
     let [x, y, w, h] = rect(&rt, "ca-node-b");
