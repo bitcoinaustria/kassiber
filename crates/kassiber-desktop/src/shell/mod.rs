@@ -1131,28 +1131,22 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             } else {
                 crate::assistant::closed::below_page(app, cx, tk, layer)
             };
-            let main = if below.is_empty() {
-                main
-            } else {
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h_full()
-                    .child(main.h(0.0).min_h(0.0))
-                    .children(below)
-            };
+            // Keep the scroll view in the same slot when the closed chat bar
+            // gives way to the dock (and back).
+            let main = col()
+                .grow(1.0)
+                .w(0.)
+                .min_w(0.0)
+                .h_full()
+                .child(main.h(0.0).min_h(0.0).w_full())
+                .children(below);
             let dock = if app.locked {
                 None
             } else {
                 crate::assistant::dock(app, cx, tk, layer)
                     .or_else(|| crate::txdetail::dock(app, cx, tk, layer))
             };
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(main)
-                .children(dock)
+            row().w_full().grow(1.).min_h(0.).child(main).children(dock)
         });
     // The card shows for a running or failed book refresh until "Continue in background"
     // (running) or "Close" (failed); while it is closed the progress seam shows the job, and

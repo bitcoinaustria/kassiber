@@ -129,6 +129,71 @@ pub fn open_transaction_detail(app: &mut App, id: &str) {
     crate::txdetail::open(app, id, "details");
 }
 
+#[test]
+fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
+    let size = (2000., 1255.);
+    let spec = rune::AppSpec {
+        poll: Some(|a, _, tx| crate::assistant::poll(a, tx)),
+        ..rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view)
+    };
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Test".into(),
+            ..Default::default()
+        });
+        a.route = crate::app::Route("/overview".into());
+        a.prefs.scale = 1.1;
+        a.prefs.ai_features = true;
+        crate::assistant::hide_panel(a);
+        a.detail.width = 900.;
+        let data = serde_json::json!({"portfolioSeries": [
+            {"date":"2026-03-02","balanceBtc":1},
+            {"date":"2026-04-04","balanceBtc":2}
+        ]});
+        a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
+    });
+    rt.frame(1. / 60.);
+    rt.update(|a, tx| {
+        tx.animated();
+        open_transaction_detail(a, "test");
+    });
+    rt.frame(1. / 60.);
+    for (button, open) in [
+        (None, true),
+        (Some("sh-side-panel"), false),
+        (Some("sh-side-panel"), true),
+        (Some("txd-tab-close-0"), false),
+    ] {
+        if let Some(key) = button {
+            rt.click(key);
+        }
+        assert_eq!(crate::assistant::detail_in_view(&rt.state), open);
+        let cards = |rt: &rune::Runtime<App>| {
+            let els = rt.elements();
+            [
+                "ov-cell-stats",
+                "ov-cell-taxYear",
+                "ov-cell-chart",
+                "chart-plot",
+                "ov-tile-taxYear",
+            ]
+            .map(|key| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .rect
+            })
+        };
+        let first = cards(&rt);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        let last = cards(&rt);
+        assert_eq!(first, last, "{button:?}");
+        assert_eq!(last[1][1] > last[0][1], open);
+    }
+}
+
 /// Opens the Add connection dialog (WelcomeSection button, chart empty state).
 pub fn open_add_connection(app: &mut App) {
     app.ov.add_open = true;
