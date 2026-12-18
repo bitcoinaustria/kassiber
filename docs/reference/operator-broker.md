@@ -159,6 +159,14 @@ neither be replaced nor ended, nor lose its mode. The desktop ends its
 session on lock, quit, book switch (`ui.profiles.switch`), project switch, or
 expiry; see [MCP](mcp.md#books-and-encrypted-databases).
 
+When desktop agent access starts a new broker, that broker exits after
+the last client disconnects and a quiet interval passes. It checks every
+two seconds and needs two consecutive idle checks with no connections
+between them. The same check as `operator stop` protects terminal leases,
+running and queued operations, project transitions and pending cleanup.
+If the desktop connects to a broker already running for the terminal,
+the terminal retains control of its lifetime.
+
 On macOS, an enrolled operator-specific Keychain item may authorize an unlock
 after Touch ID through the signed desktop app's native LocalAuthentication
 path. The broker starts the helper with a broker-created inherited output pipe.

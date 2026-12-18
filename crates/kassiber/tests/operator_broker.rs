@@ -1382,6 +1382,52 @@ fn plaintext_book(broker: &Broker) -> (tempfile::TempDir, String, String, String
 }
 
 #[test]
+fn desktop_quit_retires_its_broker_and_bridge_even_with_host_stdin_open() {
+    let broker = Broker {
+        runtime_dir: private_dir("kb-rt-"),
+        owners: private_dir("kb-own-"),
+        process: None,
+    };
+    let (book, ..) = plaintext_book(&broker);
+    let access = broker.agent_access_file();
+    let mut daemon = DesktopDaemon::start(&broker, &root(&book), &access);
+    daemon.data("status", "{}");
+    daemon.data("ui.agent_access.configure", r#"{"mcp_enabled": true}"#);
+    assert!(broker.runtime().existing_endpoint().unwrap().is_none());
+    daemon.data("ui.agent_access.unlock", "{}");
+    let client = broker.client();
+    let mut bridge = McpServer::start_desktop(&broker, &access);
+    assert_eq!(reason(&bridge.call("status")), "agent_pairing_required");
+    daemon.data("daemon.shutdown", "{}");
+    assert!(daemon.child.wait().unwrap().success());
+
+    // Keep the host pipe open and ping the bridge without polling the broker.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let broker_running = broker.runtime().existing_endpoint().unwrap().is_some();
+        let exit = bridge.child.try_wait().unwrap();
+        if let (false, Some(status)) = (broker_running, exit) {
+            assert!(status.success());
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = client.stop();
+            let _ = bridge.finish();
+            panic!("after quit: broker running={broker_running}, bridge exit={exit:?}");
+        }
+        if exit.is_none() {
+            // A broken pipe is expected if the bridge just exited.
+            let _ = bridge
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[test]
 fn mcp_serve_desktop_governs_plaintext_books_ends_on_book_switch_and_isolates_demo_preferences() {
     let broker = Broker::start();
     let (plain_dir, _workspace, _profile_a, profile_b) = plaintext_book(&broker);

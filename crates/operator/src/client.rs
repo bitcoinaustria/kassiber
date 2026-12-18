@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 pub const AGENT_SESSION_HEARTBEAT: Duration = Duration::from_secs(10);
+// The forward-only bridge uses this same connection to notice desktop exit.
+// One beat lets the broker end the watch and the next detects its closed pipe.
+const DESKTOP_BRIDGE_HEARTBEAT: Duration = Duration::from_secs(2);
 pub const SOURCE_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 pub const FROZEN_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 pub const WINDOWS_FROZEN_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
@@ -63,6 +66,10 @@ pub trait Host: Send + Sync {
     ) -> Result<Box<dyn FrameChannel>>;
     /// Start a detached broker (`broker_server_command()`).
     fn launch_broker(&self) -> Result<()>;
+    /// Only a new broker launched for watched desktop access retires when idle.
+    fn launch_desktop_broker(&self) -> Result<()> {
+        self.launch_broker()
+    }
     fn startup_timeout(&self) -> Duration;
     /// `build_identity()` of this process.
     fn build_identity(&self) -> Value;
@@ -174,6 +181,10 @@ impl<H: Host> BrokerClient<H> {
 
     /// `ensure_running`: ping, or launch a broker and wait for its ping.
     pub fn ensure_running(&self) -> Result<Value> {
+        self.ensure_running_for(false)
+    }
+
+    fn ensure_running_for(&self, desktop: bool) -> Result<Value> {
         match self.ping() {
             Ok(broker) => return Ok(broker),
             // Another build's broker holds the endpoint: launching ours
@@ -182,7 +193,11 @@ impl<H: Host> BrokerClient<H> {
             Err(error) if error.is_connection() => {}
             Err(error) => return Err(error),
         }
-        self.host.launch_broker()?;
+        if desktop {
+            self.host.launch_desktop_broker()?;
+        } else {
+            self.host.launch_broker()?;
+        }
         let deadline = self.host.now() + self.host.startup_timeout();
         let mut last_error: Option<Error> = None;
         while self.host.now() < deadline {
@@ -405,7 +420,7 @@ impl<H: Host> BrokerClient<H> {
         options: &DesktopAgentUnlockOptions<'_>,
         watch: bool,
     ) -> Result<(Value, Option<DesktopLeaseWatch>)> {
-        self.require_same_build(&self.ensure_running()?)?;
+        self.require_same_build(&self.ensure_running_for(watch)?)?;
         let method = if passphrase.is_some() {
             "password"
         } else {
@@ -525,11 +540,12 @@ impl<H: Host> BrokerClient<H> {
             as_str(get(&opened, "session_id")),
             as_str(get(&opened, "token")),
         ) {
-            (Some(session_id), Some(token)) => Ok(AgentSessionHandle::start(
+            (Some(session_id), Some(token)) => AgentSessionHandle::start(
                 channel,
                 session_id.clone(),
                 token.clone(),
-            )),
+                DESKTOP_BRIDGE_HEARTBEAT,
+            ),
             _ => {
                 channel.close();
                 Err(protocol("broker did not return an agent session"))
@@ -660,11 +676,12 @@ impl<H: Host> BrokerClient<H> {
             as_str(get(&opened, "session_id")),
             as_str(get(&opened, "token")),
         ) {
-            (Some(session_id), Some(token)) => Ok(AgentSessionHandle::start(
+            (Some(session_id), Some(token)) => AgentSessionHandle::start(
                 channel,
                 session_id.clone(),
                 token.clone(),
-            )),
+                AGENT_SESSION_HEARTBEAT,
+            ),
             _ => {
                 channel.close();
                 Err(protocol("broker did not return an agent session"))
@@ -1329,19 +1346,24 @@ pub struct AgentSessionHandle {
 }
 
 impl AgentSessionHandle {
-    fn start(channel: Box<dyn FrameChannel>, session_id: PyStr, token: PyStr) -> Self {
+    fn start(
+        channel: Box<dyn FrameChannel>,
+        session_id: PyStr,
+        token: PyStr,
+        interval: Duration,
+    ) -> Result<Self> {
         let state = Arc::new((Mutex::new(SessionState { closed: false }), Condvar::new()));
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
             .name("kassiber-agent-session".into())
-            .spawn(move || beat(channel, shared, "agent_session_heartbeat"))
-            .ok();
-        AgentSessionHandle {
+            .spawn(move || beat(channel, shared, "agent_session_heartbeat", interval))
+            .map_err(Error::Io)?;
+        Ok(AgentSessionHandle {
             session_id,
             token,
             state,
-            thread,
-        }
+            thread: Some(thread),
+        })
     }
 
     pub fn alive(&self) -> bool {
@@ -1388,7 +1410,14 @@ impl DesktopLeaseWatch {
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
             .name("kassiber-desktop-lease".into())
-            .spawn(move || beat(channel, shared, "desktop_owner_heartbeat"))
+            .spawn(move || {
+                beat(
+                    channel,
+                    shared,
+                    "desktop_owner_heartbeat",
+                    AGENT_SESSION_HEARTBEAT,
+                )
+            })
             .ok();
         DesktopLeaseWatch { state, thread }
     }
@@ -1423,13 +1452,12 @@ fn beat(
     mut channel: Box<dyn FrameChannel>,
     state: Arc<(Mutex<SessionState>, Condvar)>,
     action: &'static str,
+    interval: Duration,
 ) {
     let (lock, wake) = &*state;
     loop {
         let Ok(guard) = lock.lock() else { break };
-        let Ok((guard, timeout)) =
-            wake.wait_timeout_while(guard, AGENT_SESSION_HEARTBEAT, |s| !s.closed)
-        else {
+        let Ok((guard, timeout)) = wake.wait_timeout_while(guard, interval, |s| !s.closed) else {
             break;
         };
         if guard.closed || !timeout.timed_out() {
@@ -1462,22 +1490,8 @@ impl SystemHost {
             executable: std::env::current_exe().unwrap_or_default(),
         }
     }
-}
 
-impl Host for SystemHost {
-    fn endpoint_exists(&self) -> bool {
-        matches!(self.runtime.existing_endpoint(), Ok(Some(_)))
-    }
-
-    fn connect(
-        &self,
-        timeout: Duration,
-        io_timeout: Option<Duration>,
-    ) -> Result<Box<dyn FrameChannel>> {
-        crate::runtime::connect(&self.runtime, timeout, io_timeout)
-    }
-
-    fn launch_broker(&self) -> Result<()> {
+    fn spawn_broker(&self, desktop: bool) -> Result<()> {
         // Never the first client's directory: start beside the executable.
         let directory = self
             .executable
@@ -1487,6 +1501,10 @@ impl Host for SystemHost {
         let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
         command
             .arg("--operator-broker-server")
+            .env(
+                crate::server::DESKTOP_BROKER,
+                if desktop { "1" } else { "0" },
+            )
             .env_remove("KASSIBER_OPERATOR_DIRECT")
             .current_dir(directory)
             .stdin(kassiber_ipc::process::Stdio::Null)
@@ -1503,6 +1521,28 @@ impl Host for SystemHost {
         }
         command.spawn()?;
         Ok(())
+    }
+}
+
+impl Host for SystemHost {
+    fn endpoint_exists(&self) -> bool {
+        matches!(self.runtime.existing_endpoint(), Ok(Some(_)))
+    }
+
+    fn connect(
+        &self,
+        timeout: Duration,
+        io_timeout: Option<Duration>,
+    ) -> Result<Box<dyn FrameChannel>> {
+        crate::runtime::connect(&self.runtime, timeout, io_timeout)
+    }
+
+    fn launch_broker(&self) -> Result<()> {
+        self.spawn_broker(false)
+    }
+
+    fn launch_desktop_broker(&self) -> Result<()> {
+        self.spawn_broker(true)
     }
 
     fn startup_timeout(&self) -> Duration {

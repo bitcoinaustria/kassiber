@@ -1202,6 +1202,26 @@ fn session_list(service: &OperatorService, data_root: &str) -> Vec<Value> {
 }
 
 #[test]
+fn idle_retirement_respects_terminal_leases_and_recent_connections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let (server, service) = agent_broker(&fake);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    assert!(!server.retire_if_idle(0));
+    assert_eq!(server.inner.clients.load(Ordering::SeqCst), 0);
+    service.lock(&path, None, false).unwrap();
+    server.inner.clients.store(1, Ordering::SeqCst);
+    assert!(!server.retire_if_idle(0));
+    server.inner.clients.store(0, Ordering::SeqCst);
+    server.inner.admissions.store(1, Ordering::SeqCst);
+    assert!(!server.retire_if_idle(0));
+    assert!(!server.is_stopped());
+    assert!(server.retire_if_idle(1));
+    assert!(server.is_stopped());
+}
+
+#[test]
 fn test_a_session_lives_while_heartbeats_arrive_and_ends_with_the_process() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();

@@ -357,6 +357,17 @@ neither is ever created.
       refuses `--data-root`, `--project`, `--env-file`, `--workspace`, and
       `--profile`.
 
+  The host starts the stdio bridge and can restart it with the same setup
+  command. Once registered, the bridge uses its existing local heartbeat
+  every two seconds to notice when access ends. It exits after ten idle
+  seconds without a live registration, even if the host keeps stdin open.
+  This gives the host time to request a fresh pairing after a book switch
+  or encryption. Book access ends immediately. An active registration
+  keeps the bridge alive. A bridge that has never registered exits after
+  five minutes. Host pings do not extend either timeout, and in-flight calls
+  can finish. Reconnect in the host if it does not restart
+  the bridge automatically. These timeouts apply only to `--desktop`.
+
   The row shows each allowed agent's call count. While the session exists
   the desktop asks the broker for waiting agents and activity (every few
   seconds while the row is on screen, every 30 seconds otherwise); without a
@@ -384,8 +395,8 @@ until the user restarts the broker. Pinned `kassiber mcp serve` calls go only
 to a broker of the server's own build (`operator_broker_build_mismatch`; see
 [several builds](operator-broker.md#several-builds-on-one-machine));
 `kassiber mcp serve --desktop` is a forward-only bridge over the versioned
-broker protocol so an already-running MCP host keeps working across upgrades
-once the new desktop app starts its session.
+broker protocol. The host can reconnect across upgrades once the new
+desktop app starts its session.
 Arguments are validated against the tool's schema before anything is queued,
 and a brokered result is redacted again in the server process. At most 32 tool calls may be in flight; more are
 refused with a retryable `-32000` error rather than queued without bound, and

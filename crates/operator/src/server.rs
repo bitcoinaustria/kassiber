@@ -30,6 +30,7 @@ pub const MAX_CLIENT_THREADS: usize = 64;
 pub const LOGIN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// How long the accept loop waits before re-checking for a stop.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
+pub(crate) const DESKTOP_BROKER: &str = "KASSIBER_DESKTOP_AGENT_BROKER";
 
 fn s(text: &str) -> Value {
     kassiber_envelope::s(text)
@@ -173,6 +174,7 @@ struct Inner {
     close_lock: Mutex<()>,
     listener_closed: AtomicBool,
     clients: AtomicUsize,
+    admissions: AtomicUsize,
     guard: SessionGuard,
     session_runtime: Option<LoginRuntime>,
     logind_observed: bool,
@@ -229,11 +231,12 @@ impl BrokerServer {
             session_runtime,
             logind_alive.is_some(),
         );
-        if server.inner.session_runtime.is_some() || server.inner.logind_observed {
+        let retire_idle = std::env::var(DESKTOP_BROKER).as_deref() == Ok("1");
+        if retire_idle || server.inner.session_runtime.is_some() || server.inner.logind_observed {
             let monitor = server.clone();
             std::thread::Builder::new()
-                .name("operator-login-session".into())
-                .spawn(move || monitor.monitor_login_session())
+                .name("operator-lifetime".into())
+                .spawn(move || monitor.monitor_lifetime(retire_idle))
                 .map_err(Error::Io)?;
         }
         Ok(server)
@@ -256,6 +259,7 @@ impl BrokerServer {
                 close_lock: Mutex::new(()),
                 listener_closed: AtomicBool::new(false),
                 clients: AtomicUsize::new(0),
+                admissions: AtomicUsize::new(0),
                 guard: parts.guard,
                 session_runtime,
                 logind_observed,
@@ -361,6 +365,7 @@ impl BrokerServer {
             channel.close();
             return;
         }
+        self.inner.admissions.fetch_add(1, Ordering::SeqCst);
         let server = self.clone();
         let spawned = std::thread::Builder::new()
             .name("operator-client".into())
@@ -449,8 +454,29 @@ impl BrokerServer {
         }
     }
 
-    /// `_monitor_login_session`.
-    fn monitor_login_session(&self) {
+    /// Require a quiet interval, including short requests between samples.
+    /// Reserve admission while the service atomically checks leases, work and cleanup.
+    fn retire_if_idle(&self, previous: usize) -> bool {
+        if self
+            .inner
+            .clients
+            .compare_exchange(0, MAX_CLIENT_THREADS, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return false;
+        }
+        if self.inner.admissions.load(Ordering::SeqCst) == previous
+            && self.inner.service.prepare_idle_restart().is_ok()
+        {
+            self.request_stop();
+            return true;
+        }
+        self.inner.clients.store(0, Ordering::SeqCst);
+        false
+    }
+
+    fn monitor_lifetime(&self, retire_idle: bool) {
+        let mut quiet = None;
         loop {
             let deadline = std::time::Instant::now() + LOGIN_CHECK_INTERVAL;
             while std::time::Instant::now() < deadline {
@@ -458,6 +484,16 @@ impl BrokerServer {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(100));
+            }
+            if retire_idle {
+                if quiet.is_some_and(|previous| self.retire_if_idle(previous)) {
+                    return;
+                }
+                quiet = (self.inner.clients.load(Ordering::SeqCst) == 0)
+                    .then(|| self.inner.admissions.load(Ordering::SeqCst));
+            }
+            if !self.inner.logind_observed && self.inner.session_runtime.is_none() {
+                continue;
             }
             let logind_alive = if self.inner.logind_observed {
                 (self.inner.guard.logind)()
