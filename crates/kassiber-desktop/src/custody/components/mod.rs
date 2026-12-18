@@ -929,15 +929,8 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
 pub fn resolver(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = st(app);
     let page_w = kit::page_w(app, cx, tk);
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    // `xl:grid-cols-3` and `sm:flex-row` are viewport breakpoints (80 rem and 40 rem).
-    let xl = win_w >= tk.r(80.0);
-    let sm = win_w >= tk.r(40.0);
-    let _ = page_w;
+    let xl = page_w >= tk.r(62.);
+    let sm = page_w >= tk.r(36.);
     let new_btn = btn::button(
         tk,
         "cc-new",

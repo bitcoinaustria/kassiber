@@ -8,16 +8,6 @@ use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Variant};
 use crate::ui::{ic, surface};
 
-/// The window width the web's media queries test (`sm` 640, `lg` 1024, `xl` 1280, `2xl` 1536;
-/// CSS media queries take rem at the initial 16 px, not the scaled root).
-pub fn win_w(app: &App, cx: &Cx<App>) -> f32 {
-    let w = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .unwrap_or(app.shell.window_w);
-    if w > 0.0 { w } else { 1440.0 }
-}
-
 /// `screenShellClassName` on the app's spacing scale (`Tk::page_pad`, `Tk::section_gap`).
 pub fn shell(tk: &Tk) -> El {
     col()
@@ -134,16 +124,7 @@ pub fn avail(cx: &Cx<App>, key: &str, fallback: f32) -> f32 {
         .unwrap_or(fallback)
 }
 
-/// The page's content width before the first layout: the window, less the sidebar (16 rem),
-/// the panel's inset and border, and the page gutters.
-pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
-    let nav = if crate::shell::nav_folded(app, cx) {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    win_w(app, cx) - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad()
-}
+pub(crate) use crate::shell::content_width as page_w;
 
 /// `Skeleton`: `animate-pulse rounded-md bg-accent`.
 pub fn bone(tk: &Tk, w: f32, h: f32) -> El {

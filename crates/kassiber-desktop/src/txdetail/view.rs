@@ -75,9 +75,10 @@ fn resize_handle(tk: &Tk) -> El {
         .label(t("assistant:panel.resize"))
         .focusable(true)
         .cursor(rune::Cursor::ResizeColumn)
-        .on_drag(|a: &mut App, d: &mut Drag, _tx: &mut Tx| match d.phase {
+        .on_drag(|a: &mut App, d: &mut Drag, tx: &mut Tx| match d.phase {
             Phase::Down => a.detail.drag_from = Some((a.detail.width, 0.0)),
             Phase::Move | Phase::Up => {
+                tx.instant();
                 if let Some((start, _)) = a.detail.drag_from {
                     a.detail.width = clamp(start - d.dx, a.shell.window_w);
                 }
@@ -86,8 +87,11 @@ fn resize_handle(tk: &Tk) -> El {
                 }
             }
         })
-        .on_double_press(|a: &mut App, _: &mut Tx| a.detail.width = DEFAULT_WIDTH)
-        .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        .on_double_press(|a: &mut App, tx: &mut Tx| {
+            tx.instant();
+            a.detail.width = DEFAULT_WIDTH
+        })
+        .on_key(|a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             use rune::Key;
             let w = a.detail.width;
             let next = match ev.key {
@@ -98,6 +102,7 @@ fn resize_handle(tk: &Tk) -> El {
                 Key::Enter => DEFAULT_WIDTH,
                 _ => return false,
             };
+            tx.instant();
             a.detail.width = clamp(next, a.shell.window_w);
             true
         })

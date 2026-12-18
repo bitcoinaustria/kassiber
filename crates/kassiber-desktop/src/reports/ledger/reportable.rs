@@ -380,7 +380,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let _ = layer;
     let data = match &app.reports.ledger.journals.events {
         Load::Idle | Load::Loading => {
-            return c::screen_skeleton(tk, tk.r(13.0), c::win_w(app, cx) >= 1536.0).padding(0.0);
+            return c::screen_skeleton(tk, tk.r(13.0), c::page_w(app, cx, tk) >= tk.r(78.))
+                .padding(0.0);
         }
         Load::Failed(e) => {
             let msg = if e.is_empty() {
@@ -414,7 +415,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or_default();
     let ui = &app.reports.ledger.journals.table;
     let shown = filtered(&rows, ui, &owner);
-    let wide = c::win_w(app, cx) >= 1024.0;
+    let wide = c::page_w(app, cx, tk) >= tk.r(54.);
     let needs = summary["needsJournals"].as_bool().unwrap_or(false);
 
     // What the tab lists (Process journals sits in the page header, on both tabs).

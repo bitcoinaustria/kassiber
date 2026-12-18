@@ -522,7 +522,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .wrap(),
         );
     }
-    let ww = crate::reports::ledger::common::win_w(app, cx);
+    let width = crate::shell::content_width(app, cx, tk);
     for (group, offset, label) in [
         (&blockers, 0, "sourceFunds:journey.reportBlocked"),
         (&warnings, blockers.len(), "sourceFunds:journey.advisory"),
@@ -611,7 +611,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         ],
     );
     let body = if c.show_advanced {
-        advanced(app, cx, tk, layer, ww)
+        advanced(app, cx, tk, layer, width)
     } else {
         el()
     };
@@ -631,7 +631,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     )
 }
 
-fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, ww: f32) -> El {
+fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, width: f32) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
     let assembling = sof.busy.contains("assemble");
@@ -691,7 +691,7 @@ fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, ww: f32) 
         d = d.child(col().w_full().pt(tk.r(0.75)).child(case_brief(app, cx, tk)));
     }
     out = out.child(d);
-    let wide = ww >= 1536.0;
+    let wide = width >= tk.r(78.);
     let queue = review_queue(app, tk);
     let review = link_review(app, tk, layer);
     out = out.child(if wide {
@@ -1799,9 +1799,9 @@ fn case_brief(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 ),
         );
     }
-    let ww = crate::reports::ledger::common::win_w(app, cx);
+    let width = crate::shell::content_width(app, cx, tk);
     let side = col().gap(tk.r(0.5)).child(mix).child(chips);
-    let lower = if ww >= 1280.0 {
+    let lower = if width >= tk.r(64.) {
         row()
             .w_full()
             .gap(tk.r(1.0))
@@ -1826,7 +1826,7 @@ fn case_brief(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .child(head)
         .child(kit::grid(
             tk,
-            if ww >= 768.0 { 5 } else { 1 },
+            if width >= tk.r(42.) { 5 } else { 1 },
             tk.r(0.75),
             metrics,
         ))

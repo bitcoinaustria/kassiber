@@ -373,11 +373,13 @@
       "moveCount_other": "{{count}} moves",
       "inflow": "inflow",
       "outflow": "outflow",
-      "unpairedUnknown": "unpaired unknown",
+      "unpairedUnknown": "Unpaired count unavailable",
       "unpairedAndPaired": "{{unpaired}} unpaired · {{paired}} paired",
       "unpaired": "{{count}} unpaired",
       "paired": "{{count}} paired",
-      "reviewAndPending": "{{review}} review · {{pending}} pending"
+      "toReview": "{{count}} to review",
+      "pending": "{{count}} pending",
+      "failed": "{{count}} failed"
     },
     "aria": {
       "showIncoming": "Show incoming transactions",

@@ -635,7 +635,7 @@ fn filters_button(tk: &Tk, open: bool, count: usize) -> El {
 
 /// The toolbar: the transaction search, Filters, the period; on the right the stale-edits
 /// signal with Process, only while edits wait for a journal run.
-fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+fn toolbar(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.reports.diag.act;
     let popup = app.reports.diag.popup;
     if popup == Some(Popup::ActDate) {
@@ -704,15 +704,7 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or(0) as usize;
     // The stale-edits line beside Process where the toolbar leaves room for it; in a narrow
     // page its glyph alone carries it (the line as its tooltip and accessible name).
-    let win = rune::memo::layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        });
-    let roomy = win >= 1280.0;
+    let roomy = crate::shell::content_width(app, cx, tk) >= tk.r(62.);
     let right = (stale > 0).then(|| {
         let ink = hex(if tk.dark { "#fcd34d" } else { "#b45309" });
         let busy = app.busy.processing;
@@ -1098,7 +1090,7 @@ fn loading(tk: &Tk) -> El {
     c
 }
 
-pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::ui::table as tb;
     let st = &app.reports.diag.act;
     if versions::activity_open(app) {
@@ -1275,7 +1267,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     } else {
-        page = page.child(toolbar(app, tk, layer));
+        page = page.child(toolbar(app, cx, tk, layer));
     }
     page.child(card)
 }

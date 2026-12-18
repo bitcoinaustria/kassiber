@@ -28,8 +28,8 @@ const W_NETWORK: f32 = 150.0;
 /// Room for the longest taxable label ("Nicht steuerpflichtig") in the macOS system font.
 const W_STATUS: f32 = 150.0;
 const W_ACTIONS: f32 = 48.0;
-/// `min-w-[1080px]`: the table's least width; narrower cards scroll it sideways.
-const W_TABLE: f32 = 1080.0;
+/// Leave space for the icon, date and transaction identity before adding columns.
+const W_LEAD: f32 = 236.;
 /// A row with a pricing summary: p-2, a 1.5 rem chip, 0.25 rem, two 1 rem lines, p-2, the border.
 const ROW_EST: f32 = 69.3;
 /// `MISSING_FIAT_LABEL` (lib/currency.ts), translated.
@@ -37,15 +37,13 @@ fn unpriced() -> String {
     t("common:state.unpriced")
 }
 
-/// Which optional columns the viewport shows (`md:` / `lg:` / `xl:` on the web).
+/// Optional columns that fit beside the always visible amount, status and actions.
 #[derive(Clone, Copy)]
 struct Cols {
+    stacked: bool,
     accounting: bool,
     pricing: bool,
     network: bool,
-    /// The Transaction column's `w-[34%]` while the table sits at its least width (scrolling
-    /// sideways) with room to spare; otherwise it takes what the fixed columns leave.
-    lead: Option<f32>,
     /// The Transaction column's inner text width, for a route row's "From → To" line.
     route_w: f32,
     /// The UI scale (`Tk::rem / 16`): the fixed columns grow with the text they hold.
@@ -55,6 +53,9 @@ struct Cols {
 impl Cols {
     /// The fixed columns' widths together.
     fn fixed(self) -> f32 {
+        if self.stacked {
+            return W_ACTIONS * self.scale;
+        }
         (W_AMOUNT
             + W_STATUS
             + W_ACTIONS
@@ -71,29 +72,16 @@ impl Cols {
     }
 }
 
-fn cols(app: &App, cx: &Cx<App>, tk: &Tk) -> Cols {
-    let scale = tk.rem / 16.;
-    let w = cols_w(app, cx) / scale;
+fn cols(width: f32, scale: f32) -> Cols {
+    let extra = width / scale - (W_LEAD + W_AMOUNT + W_STATUS + W_ACTIONS);
     Cols {
-        accounting: w >= 768.0,
-        pricing: w >= 1024.0,
-        network: w >= 1280.0,
-        lead: None,
-        route_w: 0.0,
+        stacked: extra < 0.,
+        accounting: extra >= W_ACCOUNTING,
+        pricing: extra >= W_ACCOUNTING + W_PRICING,
+        network: extra >= W_ACCOUNTING + W_PRICING + W_NETWORK,
+        route_w: 0.,
         scale,
     }
-}
-
-/// The window's width, which the web's `md:`/`lg:`/`xl:` breakpoints read.
-fn cols_w(app: &App, cx: &Cx<App>) -> f32 {
-    cx.layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        })
 }
 
 /// A status or pricing label in its style's ink (`crate::ui::tag`).
@@ -174,10 +162,10 @@ fn row_el(app: &App, tk: &Tk, i: usize, c: Cols) -> El {
         matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id),
         ui.loans.get(&r.id),
         (
+            c.stacked,
             c.accounting,
             c.pricing,
             c.network,
-            c.lead.map(f32::to_bits),
             c.route_w.to_bits(),
         ),
     );
@@ -490,116 +478,6 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             fee_line
                 .map(|f| sensitive(f, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125))),
         );
-    let mut cells = row()
-        .w_full()
-        .center_y()
-        .child(cell(tk, c.lead, cell1))
-        .child(cell(tk, Some(W_AMOUNT), cell2));
-    // Cell 3: accounting: up to two outline tag badges (+N), then the tax label.
-    if c.accounting {
-        let mut tags = row().gap(tk.r(0.25)).flex_wrap().min_w(0.0);
-        let extra: Vec<&String> = r.tags.iter().filter(|x| **x != r.label).collect();
-        for tg in extra.iter().take(2) {
-            tags = tags.child(badge(tk, (*tg).clone(), true, hide));
-        }
-        if extra.len() > 2 {
-            tags = tags.child(badge(tk, format!("+{}", extra.len() - 2), true, false));
-        }
-        let acc = loan
-            .map(|l| loan_accounting(l))
-            .unwrap_or_else(|| r.tax_short(flow));
-        let mut ac = col().w_full().min_w(0.0);
-        if !extra.is_empty() {
-            ac = ac.child(tags);
-        }
-        cells = cells.child(cell(
-            tk,
-            Some(W_ACCOUNTING),
-            ac.child(
-                text(acc)
-                    .font(xs)
-                    .color(tk.muted_fg)
-                    .truncate()
-                    .mt(tk.r(0.25)),
-            ),
-        ));
-    }
-    // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
-    // muted provider summary.
-    if c.pricing {
-        let (style, label) = r.pricing_pill();
-        // The coarse badge drops under the source chip when a language or font leaves no room
-        // beside it, instead of running into the next column.
-        let mut top = row()
-            .gaps(tk.r(0.125), tk.r(0.375))
-            .center_y()
-            .min_w(0.0)
-            .flex_wrap()
-            .child(ring_chip(tk, pricing_chip(tk, style), None, label));
-        if r.pricing_quality.as_deref() == Some("coarse_fallback") {
-            let cc = coarse_chip(tk);
-            top = top.child(
-                row()
-                    .gap(tk.r(0.25))
-                    .center_y()
-                    .help(t("transactions:table.coarse.title"))
-                    .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), cc.fg))
-                    .child(
-                        text(t("transactions:table.coarse.badge"))
-                            .font(tk.t2xs(500.0))
-                            .color(cc.fg),
-                    ),
-            );
-        }
-        let rate_line = match r.rate {
-            Some(rate) => tr(
-                "transactions:table.value.perBtc",
-                &[("value", &format::fiat(rate, &cur))],
-            ),
-            None => t("transactions:table.value.awaitingPrice"),
-        };
-        let mut pc = col().w_full().min_w(0.0).items_start().child(top).child(
-            sensitive(rate_line, xs, tk.muted_fg, hide)
-                .truncate()
-                .mt(tk.r(0.25)),
-        );
-        let detail = r.pricing_detail();
-        if !detail.is_empty() {
-            pc = pc.child(
-                text(detail.clone())
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg.alpha(0.8))
-                    .truncate()
-                    .help(detail),
-            );
-        }
-        cells = cells.child(cell(tk, Some(W_PRICING), pc));
-    }
-    // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
-    if c.network {
-        let label = if matches!(flow, Flow::Swap | Flow::Layer) {
-            arrows(&r.rail_label())
-        } else {
-            r.payment_method.clone()
-        };
-        // The rail's logo in the leading slot, then its name (a lucide glyph for a non-rail).
-        use crate::ui::table as tb;
-        let lead = match tb::rail_of(&label) {
-            Some(rail) => tb::lead(tk, tb::rail_logo(app, tk, rail, &label)),
-            None => tb::lead_glyph(tk, &I::LANDMARK, tk.muted_fg),
-        };
-        cells = cells.child(cell(
-            tk,
-            Some(W_NETWORK),
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(tk.r(tb::LEAD_GAP))
-                .center_y()
-                .child(lead)
-                .child(tb::cell_text(label, xs, tk.muted_fg)),
-        ));
-    }
     // Cell 6: status chip, then taxable/excluded.
     let sg = match r.status {
         Status::Completed => &I::CIRCLE_CHECK,
@@ -616,27 +494,23 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     } else {
         t("transactions:table.row.notTaxable")
     };
-    cells = cells.child(cell(
-        tk,
-        Some(W_STATUS),
-        // The status chip only when it needs a look: a completed row shows no badge.
-        {
-            let mut c = col().w_full().items_start();
-            if r.status != Status::Completed {
-                c = c
-                    .child(ring_chip(
-                        tk,
-                        status_chip(tk, r.status),
-                        Some(sg),
-                        r.status.label(),
-                    ))
-                    .child(tb_sub(sub, xs, tk).mt(tk.r(0.25)));
-            } else {
-                c = c.child(tb_sub(sub, xs, tk));
-            }
-            c
-        },
-    ));
+    // Completed transactions need no status chip.
+    let status = {
+        let mut c = col().w_full().items_start();
+        if r.status != Status::Completed {
+            c = c
+                .child(ring_chip(
+                    tk,
+                    status_chip(tk, r.status),
+                    Some(sg),
+                    r.status.label(),
+                ))
+                .child(tb_sub(sub, xs, tk).mt(tk.r(0.25)));
+        } else {
+            c = c.child(tb_sub(sub, xs, tk));
+        }
+        c
+    };
     // Cell 7: the "⋯" ghost icon button (`size-8`).
     let id = r.id.clone();
     let menu_open = matches!(&ui.popup, Some(Popup::RowMenu(id)) if *id == r.id);
@@ -658,11 +532,137 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         };
     });
 
-    cells = cells.child(cell(
-        tk,
-        Some(W_ACTIONS),
-        col().items_start().child(trigger),
-    ));
+    let actions = cell(tk, Some(W_ACTIONS), col().items_start().child(trigger));
+    let mut cells = row().w_full().center_y();
+    if c.stacked {
+        // Keep status and both currencies in view beside a wide dock.
+        // The Filters menu also offers the status and payment filters.
+        let details = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(status.w(0.).grow(1.).min_w(0.))
+            .child(cell2.w(sc(tk, W_AMOUNT)));
+        let top = row()
+            .w_full()
+            .center_y()
+            .child(cell(tk, None, cell1))
+            .child(actions);
+        cells = col()
+            .w_full()
+            .child(top)
+            .child(details.px(tk.r(0.5)).pb(tk.r(0.5)));
+    } else {
+        cells = cells
+            .child(cell(tk, None, cell1))
+            .child(cell(tk, Some(W_AMOUNT), cell2));
+        // Cell 3: accounting: up to two outline tag badges (+N), then the tax label.
+        if c.accounting {
+            let mut tags = row().gap(tk.r(0.25)).flex_wrap().min_w(0.0);
+            let extra: Vec<&String> = r.tags.iter().filter(|x| **x != r.label).collect();
+            for tg in extra.iter().take(2) {
+                tags = tags.child(badge(tk, (*tg).clone(), true, hide));
+            }
+            if extra.len() > 2 {
+                tags = tags.child(badge(tk, format!("+{}", extra.len() - 2), true, false));
+            }
+            let acc = loan
+                .map(|l| loan_accounting(l))
+                .unwrap_or_else(|| r.tax_short(flow));
+            let mut ac = col().w_full().min_w(0.0);
+            if !extra.is_empty() {
+                ac = ac.child(tags);
+            }
+            cells = cells.child(cell(
+                tk,
+                Some(W_ACCOUNTING),
+                ac.child(
+                    text(acc)
+                        .font(xs)
+                        .color(tk.muted_fg)
+                        .truncate()
+                        .mt(tk.r(0.25)),
+                ),
+            ));
+        }
+        // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
+        // muted provider summary.
+        if c.pricing {
+            let (style, label) = r.pricing_pill();
+            // The coarse badge drops under the source chip when a language or font leaves no room
+            // beside it, instead of running into the next column.
+            let mut top = row()
+                .gaps(tk.r(0.125), tk.r(0.375))
+                .center_y()
+                .min_w(0.0)
+                .flex_wrap()
+                .child(ring_chip(tk, pricing_chip(tk, style), None, label));
+            if r.pricing_quality.as_deref() == Some("coarse_fallback") {
+                let cc = coarse_chip(tk);
+                top = top.child(
+                    row()
+                        .gap(tk.r(0.25))
+                        .center_y()
+                        .help(t("transactions:table.coarse.title"))
+                        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), cc.fg))
+                        .child(
+                            text(t("transactions:table.coarse.badge"))
+                                .font(tk.t2xs(500.0))
+                                .color(cc.fg),
+                        ),
+                );
+            }
+            let rate_line = match r.rate {
+                Some(rate) => tr(
+                    "transactions:table.value.perBtc",
+                    &[("value", &format::fiat(rate, &cur))],
+                ),
+                None => t("transactions:table.value.awaitingPrice"),
+            };
+            let mut pc = col().w_full().min_w(0.0).items_start().child(top).child(
+                sensitive(rate_line, xs, tk.muted_fg, hide)
+                    .truncate()
+                    .mt(tk.r(0.25)),
+            );
+            let detail = r.pricing_detail();
+            if !detail.is_empty() {
+                pc = pc.child(
+                    text(detail.clone())
+                        .font(tk.t2xs(400.0))
+                        .color(tk.muted_fg.alpha(0.8))
+                        .truncate()
+                        .help(detail),
+                );
+            }
+            cells = cells.child(cell(tk, Some(W_PRICING), pc));
+        }
+        // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
+        if c.network {
+            let label = if matches!(flow, Flow::Swap | Flow::Layer) {
+                arrows(&r.rail_label())
+            } else {
+                r.payment_method.clone()
+            };
+            // The rail's logo in the leading slot, then its name (a lucide glyph for a non-rail).
+            use crate::ui::table as tb;
+            let lead = match tb::rail_of(&label) {
+                Some(rail) => tb::lead(tk, tb::rail_logo(app, tk, rail, &label)),
+                None => tb::lead_glyph(tk, &I::LANDMARK, tk.muted_fg),
+            };
+            cells = cells.child(cell(
+                tk,
+                Some(W_NETWORK),
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(tk.r(tb::LEAD_GAP))
+                    .center_y()
+                    .child(lead)
+                    .child(tb::cell_text(label, xs, tk.muted_fg)),
+            ));
+        }
+        cells = cells.child(cell(tk, Some(W_STATUS), status)).child(actions);
+    }
     let open_id = r.id.clone();
     let highlighted = ui.highlighted.contains(&r.id);
     // `<tr onClick>`: a plain row (no accessible control), hover `bg-muted/35`.
@@ -1539,7 +1539,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
     };
     let plain = |k: &str| text(t(k)).font(tk.tsm(500.0)).color(tk.muted_fg);
     let mut r = crate::ui::table::transaction_head(tk)
-        .child(th(c.lead, sort_button(app, tk, SortKey::Date)).key("txs-th-lead"))
+        .child(th(None, sort_button(app, tk, SortKey::Date)).key("txs-th-lead"))
         .child(th(
             Some(W_AMOUNT),
             row()
@@ -1562,8 +1562,12 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
     if c.network {
         r = r.child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)));
     }
-    r.child(th(Some(W_STATUS), header_filter(app, tk, layer, true)))
-        .child(th(Some(W_ACTIONS), el()))
+    if c.stacked {
+        r
+    } else {
+        r.child(th(Some(W_STATUS), header_filter(app, tk, layer, true)))
+            .child(th(Some(W_ACTIONS), el()))
+    }
 }
 
 // ---- Card ---------------------------------------------------------------------------------
@@ -1645,24 +1649,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
 
     let tk2 = tk.clone();
-    let mut c = cols(app, cx, tk);
-    let pad = 2.0 * inset;
-    let overflow = crate::ui::table::overflows("txs-scroll", sc(tk, W_TABLE) + pad);
-    // The viewport's inner width (before its first layout: the window less the rail, the page
-    // padding and the card's), never less than the table's minimum.
-    let table_w =
-        crate::ui::table::width("txs-scroll", sc(tk, W_TABLE) + pad, cols_w(app, cx) - 140.0) - pad;
-    if overflow && table_w - c.fixed() >= 0.34 * table_w {
-        // Unscaled, like the other widths: `cell` and the header scale it.
-        c.lead = Some((0.34 * table_w / c.scale).floor());
-    }
-    // The cell less its padding, the leading tile and the gap after it.
-    let lead_w = cx
-        .layout_size("txs-th-lead")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(c.lead.map_or(table_w - c.fixed(), |l| sc(tk, l)));
-    c.route_w = (lead_w
+    let width = crate::ui::table::viewport_w("txs-scroll")
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk))
+        - 2. * inset;
+    let mut c = cols(width, tk.rem / 16.);
+    let min = if c.stacked {
+        // Two insets and one gap around the status and amount.
+        sc(tk, W_STATUS + W_AMOUNT + 24.)
+    } else {
+        c.fixed() + sc(tk, W_LEAD)
+    };
+    let (table_w, overflow) = crate::ui::table::fit(width, min);
+    // Give the leading cell all remaining space, even on the first frame after a resize.
+    c.route_w = (table_w
+        - c.fixed()
         - 2.0 * tk.r(0.5)
         - tk.r(crate::ui::table::LEAD)
         - tk.r(crate::ui::table::LEAD_GAP))

@@ -469,7 +469,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.reports.ledger.journals;
     let snap = match &ui.snapshot {
         Load::Idle | Load::Loading => {
-            return c::screen_skeleton(tk, tk.r(8.0), c::win_w(app, cx) >= 1536.0);
+            return c::screen_skeleton(tk, tk.r(8.0), c::page_w(app, cx, tk) >= tk.r(78.));
         }
         Load::Failed(e) => {
             let msg = if e.is_empty() {

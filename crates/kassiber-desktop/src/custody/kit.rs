@@ -831,25 +831,7 @@ pub fn dialog_footer(tk: &Tk) -> El {
     row().w_full().justify_end().gap(tk.r(0.5))
 }
 
-/// The page's content width before the first layout: the window less the sidebar, the panel's
-/// inset and border, and the page gutters (`reports::ledger::common::page_w`).
-pub fn page_w(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
-    let nav = if crate::shell::nav_folded(app, cx) {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    let win = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        });
-    win - nav - tk.r(0.375) - 2.0 - 2.0 * tk.page_pad()
-}
+pub(crate) use crate::shell::content_width as page_w;
 
 /// `CurrencyToggleText`: the amount names the control; pressing it switches the display
 /// currency, which its tooltip says.

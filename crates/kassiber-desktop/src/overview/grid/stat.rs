@@ -24,9 +24,9 @@ pub enum Figure {
         ink: Option<Color>,
         sensitive: bool,
     },
-    /// Built in the row's figure style; `chars` is its text's length (for the row's sizing).
+    /// Built in the row's figure style; `shown` is measured using the same font.
     Custom {
-        chars: usize,
+        shown: String,
         build: Box<dyn FnOnce(TextStyle) -> El>,
     },
 }
@@ -97,7 +97,7 @@ impl Stat {
     ) -> Stat {
         let mut s = Stat::new(key, glyph, label, "");
         s.figure = Figure::Custom {
-            chars: shown.chars().count(),
+            shown: shown.to_owned(),
             build: Box::new(f),
         };
         s
@@ -114,8 +114,16 @@ impl Stat {
     pub fn primary(mut self, app: &App, tk: &Tk, width: f32) -> El {
         let inner = width - 2. * frame::pad(tk);
         self.trend_height = Some(tk.r(3.2));
-        let style = frame::figure(tk, if inner >= tk.r(25.) { 2.25 } else { 1.8 });
+        let style = figure_style(tk, self.figure_width(tk), inner, 2.25);
         tile(app, tk, self, style, inner, false).w(width)
+    }
+
+    fn figure_width(&self, tk: &Tk) -> f32 {
+        let value = match &self.figure {
+            Figure::Text { text, .. } => text,
+            Figure::Custom { shown, .. } => shown,
+        };
+        rune::text::measure(value, &[], frame::figure(tk, 1.75), None).0
     }
 
     /// One secondary fact beside the primary balance. Mask the caption detail
@@ -130,15 +138,13 @@ impl Stat {
         );
         if let Some(l) = self.line {
             info = info.child(
-                revealed_sensitive(
+                sensitive(
                     l.text,
-                    l.cut,
                     tk.txs(400.),
                     l.ink.unwrap_or(tk.muted_fg),
                     hide && l.sensitive,
                 )
-                .single_line()
-                .min_w(0.),
+                .wrap(),
             );
         }
         let style = tk.tbase(600.).features("'tnum' 1");
@@ -147,13 +153,15 @@ impl Stat {
                 text,
                 ink,
                 sensitive: mask,
-            } => sensitive(text, style, ink.unwrap_or(tk.fg), hide && mask).wrap_anywhere(),
+            } => {
+                let v = sensitive(text, style, ink.unwrap_or(tk.fg), hide && mask);
+                if mask { v.single_line() } else { v.wrap() }
+            }
             Figure::Custom { build, .. } => build(style),
         };
         let r = row()
             .key(self.key)
             .w_full()
-            .grow(1.)
             .center_y()
             .gap(tk.r(0.7))
             .px(tk.r(0.6))
@@ -223,8 +231,7 @@ impl Stat {
     }
 
     /// Parts of the muted line that are never cut, such as the amounts in "Includes € 1.234,56
-    /// income": only the prose around them is cut at its end, and the whole line shows on
-    /// hover while it is cut. Parts not in the line are ignored.
+    /// income": wrap the prose around them and show the whole line on hover. Parts not in the line are ignored.
     pub fn line_keep_whole(mut self, parts: Vec<String>) -> Stat {
         if let Some(l) = &mut self.line {
             l.keep = parts;
@@ -274,7 +281,7 @@ impl Stat {
 }
 
 /// The narrowest a stat tile gets, in rem.
-const MIN_TILE: f32 = 10.5;
+const MIN_TILE: f32 = 12.;
 
 /// Tiles per row for `n` tiles at `width`: all in one row when each keeps `MIN_TILE`, else the
 /// fewest even rows.
@@ -287,63 +294,50 @@ pub fn per_row(n: usize, width: f32, min: f32, gap: f32) -> usize {
     n.div_ceil(rows)
 }
 
-/// The figure size (rem) for the longest figure in `width`: 1.75 rem where it fits, down to
-/// 1.25 rem (tabular digits are about 0.6 em wide).
-pub fn figure_rem(chars: usize, inner_w: f32, rem: f32) -> f32 {
-    if chars == 0 {
-        return 1.75;
-    }
-    (inner_w / (chars as f32 * 0.6) / rem).clamp(1.25, 1.75)
+/// Fit the measured figure, allowing for rounding and the font's fixed tracking.
+fn figure_style(tk: &Tk, measured: f32, inner: f32, max: f32) -> TextStyle {
+    let rem = (1.75 * (inner - tk.r(0.25)) / measured.max(1.)).clamp(1., max);
+    frame::figure(tk, rem)
 }
 
-/// The stats as a row of tiles under `key`; `label` names the group. The row measures itself
-/// (one frame behind, as the home screen does).
+/// Balance rows without reserving blank tiles. Measure tabular amounts in the
+/// actual font so long currencies can move a tile to the next row.
 pub fn row_of(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats: Vec<Stat>) -> El {
     let gap = tk.card_gap();
-    let width = cx.layout_size(key).map(|[w, _]| w).unwrap_or_else(|| {
-        let win = if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        };
-        (win - tk.r(18.0)).max(tk.r(30.0))
-    });
-    let n = stats.len();
-    let per = per_row(n, width, tk.r(MIN_TILE), gap);
-    let tile_w = (width - (per as f32 - 1.0) * gap) / per as f32;
-    let chars = stats
-        .iter()
-        .filter_map(|s| match &s.figure {
-            _ if s.loading => None,
-            Figure::Text { text, .. } => Some(text.chars().count()),
-            Figure::Custom { chars, .. } => Some(*chars),
-        })
-        .max()
-        .unwrap_or(10)
-        .max(4);
-    let style = frame::figure(
-        tk,
-        figure_rem(chars, tile_w - 2.0 * frame::pad(tk), tk.r(1.0)),
-    );
-    let any_spark = stats.iter().any(|s| s.spark.is_some());
+    let width = cx
+        .layout_size(key)
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
+    let padding = 2. * frame::pad(tk);
+    let measured = stats.iter().map(|s| s.figure_width(tk)).fold(0., f32::max);
+    let min = tk
+        .r(MIN_TILE)
+        .max(measured * (1.25 / 1.75) + padding + tk.r(0.25));
+    let per = per_row(stats.len(), width, min, gap);
+    let inner = |count: usize| ((width + gap) / count as f32 - gap - padding).max(0.);
+    let style = figure_style(tk, measured, inner(per), 1.75);
     let mut grid = col()
         .key(key.to_owned())
         .w_full()
         .gap(gap)
         .role("region")
         .label(label);
-    let mut it = stats.into_iter().peekable();
-    while it.peek().is_some() {
-        let mut r = row().w_full().gap(gap).items_stretch();
-        for _ in 0..per {
-            r = match it.next() {
-                Some(s) => r.child(
-                    tile(app, tk, s, style, tile_w - 2.0 * frame::pad(tk), any_spark)
-                        .grow(1.0)
-                        .w(0.0),
-                ),
-                None => r.child(el().grow(1.0).w(0.0)),
-            };
+    let mut it = stats.into_iter();
+    while it.len() > 0 {
+        let count = it.len().min(per);
+        let any_spark = it.as_slice()[..count].iter().any(|s| s.spark.is_some());
+        let mut r = row()
+            .key(format!("{key}-row-{}", it.as_slice()[0].key))
+            .w_full()
+            .gap(gap)
+            .items_stretch();
+        for s in it.by_ref().take(count) {
+            r = r.child(
+                tile(app, tk, s, style, inner(count), any_spark)
+                    .grow(1.)
+                    .w(0.),
+            );
         }
         grid = grid.child(r);
     }
@@ -403,6 +397,7 @@ fn caption(
                 .font(style)
                 .color(tk.muted_fg)
                 .truncate()
+                .help_when_truncated(label.to_owned())
                 .min_w(0.0),
         ),
     }
@@ -444,18 +439,22 @@ fn line_segments(text: &str, keep: &[String]) -> Vec<Segment> {
     out
 }
 
-/// A muted line whose kept parts stay whole: the prose between them is cut at its end, and
-/// each cut run shows the whole line on hover.
+/// Wrap the explanatory text and move each amount as one unit.
 fn kept_line(tk: &Tk, whole: &str, segs: &[Segment], ink: Color) -> El {
     let style = tk.txs(400.0);
     let space = tk.r(0.25);
-    let mut r = row().w_full().min_w(0.0).center_y();
+    let mut r = row()
+        .w_full()
+        .min_w(0.0)
+        .center_y()
+        .flex_wrap()
+        .help(whole.to_owned());
     for (i, s) in segs.iter().enumerate() {
         let t = text(s.text.clone()).font(style).color(ink);
         let t = if s.whole {
             t.single_line()
         } else {
-            t.truncate().shrink().help_when_truncated(whole.to_owned())
+            t.wrap().min_w(0.)
         };
         r = r.child(if i > 0 && s.space_before {
             t.ml(space)
@@ -586,6 +585,58 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
 mod tests {
     use super::*;
 
+    #[test]
+    fn large_figures_and_a_partial_last_row_fit_at_larger_text_sizes() {
+        let size = (920., 720.);
+        let spec = rune::AppSpec::new(
+            "five tiles",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx| {
+                let tk = Tk::new(true, 1.15);
+                let stats = (0..5)
+                    .map(|i| {
+                        Stat::new(
+                            format!("tile-{i}"),
+                            &crate::icons::WALLET,
+                            "Guthaben",
+                            format!("€ 1.234.56{i},89"),
+                        )
+                    })
+                    .collect();
+                col()
+                    .w_full()
+                    .child(row_of(app, cx, &tk, "stats", "Wallets".to_owned(), stats))
+            },
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        for width in [920., 520., 920.] {
+            rt.set_viewport((width, size.1), 1.);
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            for i in 0..5 {
+                let key = format!("tile-{i}");
+                let amount = format!("€ 1.234.56{i},89");
+                let tile = els
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(&key))
+                    .unwrap()
+                    .rect;
+                let figure = els
+                    .iter()
+                    .find(|e| e.text.as_deref() == Some(&amount))
+                    .unwrap()
+                    .rect;
+                assert!(figure[0] >= tile[0] && figure[0] + figure[2] <= tile[0] + tile[2] + 0.5);
+                if i == 4 {
+                    assert!((tile[0] + tile[2] - width).abs() < 1.);
+                }
+            }
+        }
+    }
+
     const DETAIL: &str = "0.12345678 BTC taxable · 0.87654321 BTC tax-free since 2024";
 
     fn narrow_tile(app: &App, _: &mut Cx<App>) -> El {
@@ -650,7 +701,7 @@ mod tests {
         )
     }
 
-    /// In a narrow tile the "Includes …" line cuts its prose and keeps each amount whole and
+    /// In a narrow tile the "Includes …" line wraps its prose and keeps each amount whole and
     /// inside the tile; the whole line shows on hover.
     #[test]
     fn a_narrow_gain_line_keeps_its_amounts_whole() {

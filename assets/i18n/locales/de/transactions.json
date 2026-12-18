@@ -373,11 +373,13 @@
       "moveCount_other": "{{count}} Bewegungen",
       "inflow": "Zufluss",
       "outflow": "Abfluss",
-      "unpairedUnknown": "unverknüpft unbekannt",
+      "unpairedUnknown": "Anzahl offener Zuordnungen unbekannt",
       "unpairedAndPaired": "{{unpaired}} unverknüpft · {{paired}} verknüpft",
       "unpaired": "{{count}} unverknüpft",
       "paired": "{{count}} verknüpft",
-      "reviewAndPending": "{{review}} Prüfung · {{pending}} ausstehend"
+      "toReview": "{{count}} zu prüfen",
+      "pending": "{{count}} ausstehend",
+      "failed": "{{count}} fehlgeschlagen"
     },
     "aria": {
       "showIncoming": "Eingehende Transaktionen anzeigen",

@@ -520,13 +520,33 @@ pub fn narrow_now(app: &App) -> bool {
     narrow_at(app, app.shell.window_w)
 }
 
-fn narrow_at(app: &App, w: f32) -> bool {
-    let panel = if crate::wallets::focused(app) {
+fn dock_width(app: &App) -> f32 {
+    if crate::wallets::focused(app) {
         0.
     } else {
         crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
-    };
-    w > 0.0 && w < 1100.0 + panel
+    }
+}
+
+fn narrow_at(app: &App, w: f32) -> bool {
+    w > 0.0 && w < 1100.0 + dock_width(app)
+}
+
+/// Width inside the scrolling page's gutters. The dock shares page-panel with
+/// app-main. Only estimate the sidebar and dock before the first layout.
+pub(crate) fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
+    let width = cx
+        .layout_size("app-main")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| {
+            let win = cx
+                .layout_size("sh-root")
+                .map_or(app.shell.window_w, |[w, _]| w);
+            let win = if win > 0. { win } else { 1440. };
+            win - sidebar::width(tk, nav_folded(app, cx)) - dock_width(app) - tk.r(0.375) - 2.
+        });
+    (width - 2. * tk.page_pad()).max(0.)
 }
 
 /// The toggle: in a narrow window it opens the rail only for now.
@@ -1235,28 +1255,22 @@ fn page_body(
             } else {
                 crate::assistant::closed::below_page(app, cx, tk, layer)
             };
-            let main = if below.is_empty() {
-                main
-            } else {
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h_full()
-                    .child(main.h(0.0).min_h(0.0))
-                    .children(below)
-            };
+            // Keep the scroll view in the same slot when the closed chat bar
+            // gives way to the dock (and back).
+            let main = col()
+                .grow(1.0)
+                .w(0.)
+                .min_w(0.0)
+                .h_full()
+                .child(main.h(0.0).min_h(0.0).w_full())
+                .children(below);
             let dock = if app.locked {
                 None
             } else {
                 crate::assistant::dock(app, cx, tk, layer)
                     .or_else(|| crate::txdetail::dock(app, cx, tk, layer))
             };
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(main)
-                .children(dock)
+            row().w_full().grow(1.).min_h(0.).child(main).children(dock)
         });
     // The card shows for a running or failed book refresh until "Continue in background"
     // (running) or "Close" (failed); while it is closed the progress seam shows the job, and

@@ -417,13 +417,18 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
             )
             .ink(amber)
             .glyph_ink(amber)
-            .line(tr(
-                "transactions:workbench.meta.reviewAndPending",
-                &[
-                    ("review", &format::count(review)),
-                    ("pending", &format::count(pending)),
-                ],
-            ))
+            .line(
+                [
+                    (review, "transactions:workbench.meta.toReview"),
+                    (pending, "transactions:workbench.meta.pending"),
+                    (failed, "transactions:workbench.meta.failed"),
+                ]
+                .into_iter()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, key)| tc(key, count, &[]))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            )
             .fade(fade)
             .link(
                 t("transactions:workbench.aria.showReviewQueue"),

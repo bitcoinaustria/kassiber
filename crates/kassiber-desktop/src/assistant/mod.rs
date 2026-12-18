@@ -561,9 +561,14 @@ pub fn toggle_available(app: &App) -> bool {
 /// assistant-only toggle): hide the whole panel when it is shown; otherwise show it again with
 /// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
 /// assistant page the panel holds only other tabs, so there it shows them or does nothing.
-pub fn toggle_side_panel(app: &mut App) {
+pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
     if !toggle_available(app) {
         return;
+    }
+    // Reflow the dock and page in one step. Interpolating the old and new
+    // columns independently causes overlaps. Sheets keep their animation.
+    if app.shell.window_w >= crate::txdetail::SHEET_BELOW {
+        tx.instant();
     }
     // While a page holds the column the panel is out of view, so the toggle shows it (the
     // page gives the column back) rather than closing something unseen.
@@ -1247,7 +1252,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // ⌘I / Ctrl+I shows and hides the whole side panel in its last state.
     if ev.is_command('i') && !ev.mods.shift && !ev.mods.alt && hosts_panel(app) {
-        toggle_side_panel(app);
+        toggle_side_panel(app, tx);
         return true;
     }
     false

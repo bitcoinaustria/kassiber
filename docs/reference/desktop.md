@@ -389,6 +389,18 @@ Screens share one spacing scale in `src/theme.rs` (page inset, gap between
 cards, gap between blocks, card padding). Page titles with a chevron open
 choices for that page. Select **Transactions** to choose a year when available,
 **Reports** to change the tax year or **Assistant** to open saved chats.
+When the assistant or transaction details dock beside the page, the cards
+use the space left for the page. Widening the dock can move cards onto
+another row. Closing it restores the wider layout. A sheet over the page
+leaves the layout underneath unchanged.
+
+On narrow pages, **Wallets & sources** shows the wallet name and balance
+side by side, with the other details under the name. Use **Sort** to choose
+a field and press the current field to reverse the order. **Transactions**
+keeps amounts, status and row actions visible. Accounting, pricing and
+network columns return as space permits. Status and payment filters remain
+available under **Filters**.
+
 Settings takes over the window while keeping the current route and navigation
 history. **Back to app** returns to that route. The sidebar and content scroll
 independently. Categories and nested forms share the same title position and
