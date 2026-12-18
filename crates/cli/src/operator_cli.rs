@@ -508,9 +508,8 @@ fn interrupted<H: Host>(
     Ok(130)
 }
 
-/// `client.wait(operation_id)` that gives up when Ctrl-C arrives (`None`):
-/// Python's `KeyboardInterrupt` cancels instead of reporting a state the
-/// caller never saw.
+/// Ctrl-C cancels pending work. A terminal reply already delivered by the
+/// broker wins the race, since it may be the caller's last copy of the result.
 fn wait<H: Host>(
     client: &BrokerClient<H>,
     waiting: &dyn Waiting,
@@ -522,15 +521,15 @@ fn wait<H: Host>(
             return Ok(None);
         }
         let status = client.operation_status(operation_id).map_err(app_error)?;
-        if waiting.interrupted() {
-            return Ok(None);
-        }
         if as_str(get(&status, "state")).is_some_and(|state| {
             kassiber_operator::client::TERMINAL_OPERATION_STATES
                 .iter()
                 .any(|terminal| state.is(terminal))
         }) {
             return Ok(Some(status));
+        }
+        if waiting.interrupted() {
+            return Ok(None);
         }
         waiting.sleep(std::time::Duration::from_secs_f64(delay));
         delay = (delay * 1.4).min(0.5);
@@ -977,6 +976,36 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(get(&sent[0], "action"), Some(&s("ping")));
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn ctrl_c_during_a_final_poll_preserves_the_result() {
+        struct DuringPoll(std::cell::Cell<bool>);
+        impl Waiting for DuringPoll {
+            fn interrupted(&self) -> bool {
+                self.0.replace(true)
+            }
+            fn sleep(&self, _: std::time::Duration) {
+                panic!("unexpected second poll")
+            }
+        }
+        let endpoint = Endpoint::default();
+        let reply =
+            kassiber_pytext::loads(r#"{"ok":true,"data":{"state":"completed","stdout":"saved"}}"#)
+                .unwrap();
+        endpoint
+            .connections
+            .lock()
+            .unwrap()
+            .push_back(Some(vec![reply]));
+        let status = wait(
+            &BrokerClient::new(endpoint),
+            &DuringPoll(std::cell::Cell::new(false)),
+            &PyStr::from("g.client.x"),
+        )
+        .unwrap()
+        .expect("completed result");
+        assert_eq!(get(&status, "stdout"), Some(&s("saved")));
     }
 
     #[test]

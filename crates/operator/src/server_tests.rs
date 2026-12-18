@@ -1214,7 +1214,7 @@ fn idle_retirement_respects_terminal_leases_and_recent_connections() {
     server.inner.clients.store(1, Ordering::SeqCst);
     assert!(!server.retire_if_idle(0));
     server.inner.clients.store(0, Ordering::SeqCst);
-    server.inner.admissions.store(1, Ordering::SeqCst);
+    *server.inner.admissions.lock().unwrap() = 1;
     assert!(!server.retire_if_idle(0));
     assert!(!server.is_stopped());
     assert!(server.retire_if_idle(1));

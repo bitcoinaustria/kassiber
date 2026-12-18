@@ -17052,8 +17052,9 @@ interaction check until [R6-4](#operator-touch-id-r6-4); `mcp ...` is R6-8.
   until R6-4; a machine or piped caller gets Python's `interaction_required`.
 - A secret descriptor that cannot be read reports the Rust CLI's existing
   `invalid_passphrase` wording, as `--db-passphrase-fd` does elsewhere.
-- Ctrl-C is noticed between status polls: a poll already in flight (at most
-  2 s) finishes first, then the operation is cancelled as in Python. A
+- Ctrl-C is noticed between status polls. A poll already in flight (at most
+  2 s) finishes first. The CLI delivers a final result if one arrived and
+  otherwise requests cancellation. A
   Ctrl-C before the operation is accepted ends the process by signal, as an
   uncaught `KeyboardInterrupt` does.
 - On Windows a negative exit code exits 1; `sys.exit(-9)` would exit

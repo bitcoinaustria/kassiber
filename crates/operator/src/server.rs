@@ -174,7 +174,8 @@ struct Inner {
     close_lock: Mutex<()>,
     listener_closed: AtomicBool,
     clients: AtomicUsize,
-    admissions: AtomicUsize,
+    /// Serializes new admissions with the final idle decision. No I/O under this lock.
+    admissions: Mutex<usize>,
     guard: SessionGuard,
     session_runtime: Option<LoginRuntime>,
     logind_observed: bool,
@@ -259,7 +260,7 @@ impl BrokerServer {
                 close_lock: Mutex::new(()),
                 listener_closed: AtomicBool::new(false),
                 clients: AtomicUsize::new(0),
-                admissions: AtomicUsize::new(0),
+                admissions: Mutex::new(0),
                 guard: parts.guard,
                 session_runtime,
                 logind_observed,
@@ -341,6 +342,16 @@ impl BrokerServer {
     /// Serve one accepted client on its own thread, or refuse it with
     /// `operator_client_limit`.
     pub fn admit(&self, mut channel: Box<dyn FrameChannel>) {
+        let mut admissions = self
+            .inner
+            .admissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.is_stopped() {
+            drop(admissions);
+            channel.close();
+            return;
+        }
         let admitted = self
             .inner
             .clients
@@ -348,6 +359,10 @@ impl BrokerServer {
                 (count < MAX_CLIENT_THREADS).then_some(count + 1)
             })
             .is_ok();
+        if admitted {
+            *admissions = admissions.wrapping_add(1);
+        }
+        drop(admissions);
         if !admitted {
             let refusal = error_response(
                 &AppError::new(
@@ -365,7 +380,6 @@ impl BrokerServer {
             channel.close();
             return;
         }
-        self.inner.admissions.fetch_add(1, Ordering::SeqCst);
         let server = self.clone();
         let spawned = std::thread::Builder::new()
             .name("operator-client".into())
@@ -455,24 +469,25 @@ impl BrokerServer {
     }
 
     /// Require a quiet interval, including short requests between samples.
-    /// Reserve admission while the service atomically checks leases, work and cleanup.
+    /// Let a competing client wait for the decision without manufacturing a
+    /// client-limit refusal when the service still has work.
     fn retire_if_idle(&self, previous: usize) -> bool {
-        if self
+        let admissions = self
             .inner
-            .clients
-            .compare_exchange(0, MAX_CLIENT_THREADS, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
+            .admissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *admissions != previous
+            || self.inner.clients.load(Ordering::SeqCst) != 0
+            || self.inner.service.prepare_desktop_retirement().is_err()
         {
             return false;
         }
-        if self.inner.admissions.load(Ordering::SeqCst) == previous
-            && self.inner.service.prepare_desktop_retirement().is_ok()
-        {
-            self.request_stop();
-            return true;
-        }
-        self.inner.clients.store(0, Ordering::SeqCst);
-        false
+        self.inner.stopped.store(true, Ordering::SeqCst);
+        // Closing the listener can wait for an accept in progress.
+        drop(admissions);
+        self.request_stop();
+        true
     }
 
     fn monitor_lifetime(&self, retire_idle: bool) {
@@ -489,8 +504,12 @@ impl BrokerServer {
                 if quiet.is_some_and(|previous| self.retire_if_idle(previous)) {
                     return;
                 }
-                quiet = (self.inner.clients.load(Ordering::SeqCst) == 0)
-                    .then(|| self.inner.admissions.load(Ordering::SeqCst));
+                let admissions = self
+                    .inner
+                    .admissions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                quiet = (self.inner.clients.load(Ordering::SeqCst) == 0).then_some(*admissions);
             }
             if !self.inner.logind_observed && self.inner.session_runtime.is_none() {
                 continue;

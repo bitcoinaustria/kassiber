@@ -463,6 +463,8 @@ mutation before retrying it.
 A client disconnect does not cancel accepted work. Running cancellation is
 advertised only where a command has a cooperative cancellation contract;
 otherwise cancel returns an accurate `not_cancellable` result.
+If Ctrl-C arrives during a CLI status poll, the CLI delivers any final
+result that poll returns. It requests cancellation if work is still pending.
 
 Lock or expiry immediately drains and cancels queued work, wipes its staged
 secrets, and releases queue capacity. A running child is allowed to finish or
