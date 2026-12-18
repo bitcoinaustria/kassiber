@@ -71,6 +71,13 @@ fn write_files(root: &Path, files: &Value) {
     }
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn tree(root: &Path, skip: &[String]) -> Vec<(String, String, String, Option<String>)> {
     let mut out = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -100,10 +107,7 @@ fn tree(root: &Path, skip: &[String]) -> Vec<(String, String, String, Option<Str
             };
             #[cfg(not(unix))]
             let mode = String::new();
-            let digest: String = Sha256::digest(&raw)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect();
+            let digest = sha256(&raw);
             let shown = String::from_utf8(raw).ok().filter(|t| t.len() <= 16384);
             out.push((name, digest, mode, shown));
         }
@@ -177,12 +181,27 @@ fn release_tool_matches_the_python_scripts() {
         let mut expected: Vec<(String, String, String, Option<String>)> = pairs(field("files"))
             .into_iter()
             .map(|(file, record)| {
-                (
-                    file,
-                    text(get(record, "sha256").unwrap()),
-                    text(get(record, "mode").unwrap()),
-                    get(record, "text").map(text),
-                )
+                let mut digest = text(get(record, "sha256").unwrap());
+                let mut body = get(record, "text").map(text);
+                // Both packages include the Metal desktop binary. Keep the frozen
+                // Python fixtures and require exactly this addition to their output.
+                let minimum = match file.as_str() {
+                    "Casks/kassiber.rb" => Some((
+                        "  depends_on arch: :arm64\n",
+                        "  depends_on macos: \">= :ventura\"\n",
+                    )),
+                    "Formula/kassiber-cli.rb" => {
+                        Some(("  on_macos do\n", "    depends_on macos: :ventura\n"))
+                    }
+                    _ => None,
+                };
+                if let Some((anchor, requirement)) = minimum {
+                    let ruby = body.as_mut().unwrap();
+                    let at = ruby.find(anchor).unwrap() + anchor.len();
+                    ruby.insert_str(at, requirement);
+                    digest = sha256(ruby.as_bytes());
+                }
+                (file, digest, text(get(record, "mode").unwrap()), body)
             })
             .collect();
         expected.sort();

@@ -2183,6 +2183,9 @@ fn build_display_row(
                     a.wallets.list.archive_open = !a.wallets.list.archive_open;
                     // Expanding a narrow table can move the toggle into a new scroll viewport.
                     tx.scroll_into_view("wallets-archive");
+                    if tx.focus_visible() {
+                        tx.focus_when_shown("wallets-archive", true);
+                    }
                 });
             if set_key {
                 r = r.key("wallets-archive");

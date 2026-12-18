@@ -65,29 +65,38 @@ pub fn data_rows(app: &App, tk: &Tk) -> Vec<El> {
     let Some(book) = &v.book else { return vec![] };
     let mut rows = vec![];
     if cfg!(target_os = "macos") {
-        let on = app.settings.prefs.exclude_unencrypted_backups;
+        let saved = backup::follows_saved_policy();
+        let on = v.enabled == Some(true);
         let label = t("settings:data.osBackupLabel");
-        let note = if !on {
+        let failed = v.outcome.is_some_and(|o| o.failed > 0);
+        let note = if failed {
+            "settings:data.osBackupFailed"
+        } else if v.enabled.is_none() {
+            "settings:data.osBackupUnavailable"
+        } else if !on {
             "settings:data.osBackupOff"
         } else if book.encrypted {
             "settings:data.osBackupEncrypted"
         } else {
             "settings:data.osBackupExcluded"
         };
-        let toggle = switch(tk, "set-os-backup", on, &label, true, |a, v| {
-            a.settings.prefs.exclude_unencrypted_backups = v
-        });
-        rows.push(srow_a(
-            app,
-            tk,
-            label,
-            desc(tk, t(note)),
-            vec![toggle],
-            Some("osBackup"),
-        ));
-        if on && !book.encrypted && v.outcome.is_some_and(|o| o.failed > 0) {
-            rows.push(para(tk, t("settings:data.osBackupFailed"), tk.destructive).role("alert"));
+        let mut description = t(note);
+        if saved && v.enabled.is_some() {
+            description.push(' ');
+            description.push_str(&t("settings:data.osBackupInspector"));
         }
+        let mut controls = vec![];
+        if v.enabled.is_some() {
+            controls.push(switch(tk, "set-os-backup", on, &label, !saved, |a, v| {
+                a.settings.prefs.exclude_unencrypted_backups = v
+            }));
+        }
+        let details = if failed || v.enabled.is_none() {
+            Some(para(tk, description, tk.destructive).role("alert"))
+        } else {
+            desc(tk, description)
+        };
+        rows.push(srow_a(app, tk, label, details, controls, Some("osBackup")));
     } else if !book.encrypted {
         rows.push(para(tk, t("settings:data.osBackupOther"), tk.muted_fg));
     }

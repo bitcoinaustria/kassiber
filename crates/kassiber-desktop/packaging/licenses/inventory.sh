@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Third-party inventory of the Rune desktop's Cargo.lock, from local data only (never the
 # network): `cargo metadata --offline` for the host platform, then the registry's unpacked
-# sources and cached .crate files, then Rune's git checkout for its patched forks.
+# sources and cached .crate files, then Rune's git checkout for platform-specific Rune crates.
 #
 # Usage: packaging/licenses/inventory.sh > inventory.md
 # Output: one Markdown table row per locked package (name, version, license, source, flags)

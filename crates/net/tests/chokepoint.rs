@@ -353,48 +353,20 @@ fn forwarded_feature(value: &str) -> bool {
 }
 
 /// The Rune desktop app's own manifest (its own Cargo workspace). It alone may
-/// take Rune from git and patch crates with Rune's forks.
+/// take Rune from git.
 const DESKTOP_MANIFEST: &str = "crates/kassiber-desktop/Cargo.toml";
 /// The one reviewed git source: Rune, pinned to a full commit, never a branch or tag.
 const RUNE_GIT: &str = "https://github.com/anomalyco/rune";
-/// The crates.io crates the desktop replaces with Rune's forks at a pinned commit.
-const RUNE_PATCHED: &[&str] = &[
-    "winit",
-    "sctk-adwaita",
-    "parley_engine",
-    "wgpu-hal",
-    "naga",
-    "accesskit_windows",
-    "accesskit_macos",
-    "accesskit_atspi_common",
-    "accesskit_unix",
-];
+const RUNE_REV: &str = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b";
 
-/// `git` is exactly Rune's repository and `rev` a full 40-hex commit; any key
-/// beyond `extra` (branch, tag, path, version, package, registry...) refuses it.
-fn pinned_rune(table: &dyn TableLike, extra: &[&str]) -> bool {
-    table.get("git").and_then(Item::as_str) == Some(RUNE_GIT)
-        && table.get("rev").and_then(Item::as_str).is_some_and(|rev| {
-            rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
+/// All three crates must come from the same reviewed revision.
+fn pinned_rune(name: &str, table: &dyn TableLike) -> bool {
+    matches!(name, "rune" | "rune-kit" | "rune-notify")
+        && table.get("git").and_then(Item::as_str) == Some(RUNE_GIT)
+        && table.get("rev").and_then(Item::as_str) == Some(RUNE_REV)
         && table
             .iter()
-            .all(|(key, _)| matches!(key, "git" | "rev") || extra.contains(&key))
-}
-
-/// `[patch.crates-io]` naming only reviewed Rune forks, each a pinned Rune commit.
-fn reviewed_rune_patch(item: &Item) -> bool {
-    item.as_table_like().is_some_and(|patch| {
-        patch.iter().all(|(registry, crates)| {
-            registry == "crates-io"
-                && crates.as_table_like().is_some_and(|crates| {
-                    crates.iter().all(|(name, dep)| {
-                        RUNE_PATCHED.contains(&name)
-                            && dep.as_table_like().is_some_and(|dep| pinned_rune(dep, &[]))
-                    })
-                })
-        })
-    })
+            .all(|(key, _)| matches!(key, "git" | "rev" | "default-features" | "features"))
 }
 
 fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool {
@@ -412,8 +384,7 @@ fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool
     if let Some(table) = item.as_table_like() {
         if table.get("package").is_some()
             || table.get("registry").is_some()
-            || (table.get("git").is_some()
-                && !(desktop && pinned_rune(table, &["default-features", "features"])))
+            || (table.get("git").is_some() && !(desktop && pinned_rune(name, table)))
         {
             return true;
         }
@@ -434,12 +405,9 @@ fn dependency_invalid(name: &str, item: &Item, own: bool, desktop: bool) -> bool
 }
 
 /// `desktop` is true only for the desktop manifest's top-level tables: its
-/// target-specific and other nested tables get no Rune git or patch allowance.
+/// target-specific and other nested tables get no Rune git allowance.
 fn tables_invalid(table: &dyn TableLike, own: bool, desktop: bool) -> bool {
     table.iter().any(|(key, item)| {
-        if key == "patch" && desktop {
-            return !reviewed_rune_patch(item);
-        }
         if matches!(key, "patch" | "replace" | "source") {
             return true;
         }
@@ -717,7 +685,7 @@ fn walk(
                 && !manifest
                 && !cargo_config =>
         {
-            return
+            return;
         }
         Err(_) => {
             failures.push(format!(
@@ -865,7 +833,9 @@ fn scanner_catches_common_import_and_dependency_forms() {
     assert!(!bypass("address.parse::<std::net::Ipv4Addr>().is_ok()"));
     assert!(!bypass("address.parse::<std::net::Ipv6Addr>().is_ok()"));
     assert!(!bypass("address.parse::<std::net::IpAddr>().is_ok()"));
-    assert!(!bypass("match ip {std::net::IpAddr::V4(v)=>v.is_private(),std::net::IpAddr::V6(v)=>v.is_loopback()}"));
+    assert!(!bypass(
+        "match ip {std::net::IpAddr::V4(v)=>v.is_private(),std::net::IpAddr::V6(v)=>v.is_loopback()}"
+    ));
     assert!(bypass(
         "std::net::IpAddr::V4(ip); std::net::TcpStream::connect(addr)"
     ));
@@ -972,52 +942,52 @@ fn instance_allowance_covers_only_the_desktop_instance_file() {
     assert!(failures[1].ends_with("src/native/other.rs"), "{failures:?}");
 }
 
-const RUNE_REV: &str = "29f50f3dbe7c48793ef6bd0e01200bf243e7f0f7";
-
 #[test]
-fn desktop_manifest_admits_only_pinned_rune_git_sources_and_patches() {
+fn desktop_manifest_admits_only_pinned_rune_git_sources() {
     let rune = format!(
         "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", default-features = false, features = [\"svg\", \"metal-backend\"] }}\nrune-kit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
     );
-    let patch = format!(
-        "[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\nwgpu-hal = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
-    );
-    let reviewed = format!("{rune}{patch}");
-    assert!(!unreviewed_desktop_manifest(&reviewed), "{reviewed}");
-    // The same reviewed sources in any other manifest still fail.
+    assert!(!unreviewed_desktop_manifest(&rune), "{rune}");
     assert!(unreviewed_dependencies(&rune));
-    assert!(unreviewed_dependencies(&patch));
     let short = &RUNE_REV[..7];
     let upper = RUNE_REV.to_uppercase();
     for source in [
         // Another repository, or Rune's URL respelled.
-        format!("[dependencies]\nrune = {{ git = \"https://github.com/someone/rune\", rev = \"{RUNE_REV}\" }}"),
+        format!(
+            "[dependencies]\nrune = {{ git = \"https://github.com/someone/rune\", rev = \"{RUNE_REV}\" }}"
+        ),
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}.git\", rev = \"{RUNE_REV}\" }}"),
-        format!("[dependencies]\nrune = {{ git = \"http://github.com/anomalyco/rune\", rev = \"{RUNE_REV}\" }}"),
+        format!(
+            "[dependencies]\nrune = {{ git = \"http://github.com/anomalyco/rune\", rev = \"{RUNE_REV}\" }}"
+        ),
         // A moving or abbreviated reference.
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", branch = \"main\" }}"),
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", tag = \"v1\" }}"),
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\" }}"),
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{short}\" }}"),
         format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{upper}\" }}"),
-        format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", branch = \"main\" }}"),
+        format!(
+            "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", branch = \"main\" }}"
+        ),
         // A reviewed source smuggling another package or an unreviewed feature.
-        format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", package = \"reqwest\" }}"),
-        format!("[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", features = [\"hot\"] }}"),
+        format!(
+            "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", package = \"reqwest\" }}"
+        ),
+        format!(
+            "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", features = [\"hot\"] }}"
+        ),
         format!("[dependencies]\nreqwest = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
         // Git sources only at the manifest's top level.
-        format!("[target.'cfg(unix)'.dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
-        // Patches: path, other URLs, moving references, unreviewed crates, other registries.
-        "[patch.crates-io]\nwinit = { path = \"vendor/winit\" }".to_owned(),
-        format!("[patch.crates-io]\nwinit = {{ git = \"https://github.com/someone/rune\", rev = \"{RUNE_REV}\" }}"),
-        format!("[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", branch = \"main\" }}"),
-        format!("[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{short}\" }}"),
-        format!("[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", path = \"vendor\" }}"),
-        format!("[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\", package = \"tokio\" }}"),
-        format!("[patch.crates-io]\nlibc = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
-        format!("[patch.crates-io]\nwinit = \"{RUNE_REV}\""),
-        format!("[patch.\"{RUNE_GIT}\"]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
-        "[patch]\ncrates-io = \"vendor\"".to_owned(),
+        format!(
+            "[target.'cfg(unix)'.dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"
+        ),
+        // No other crate or revision may use the Rune exception, even a former patch.
+        format!("[dependencies]\nserde = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
+        format!(
+            "[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{0:040x}\" }}",
+            1
+        ),
+        format!("[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}"),
         // Still refused outright.
         "[replace]\n\"winit:0.30.0\" = { path = \"vendor/winit\" }".to_owned(),
         "[source.crates-io]\nreplace-with = \"vendor\"".to_owned(),
@@ -1029,7 +999,7 @@ fn desktop_manifest_admits_only_pinned_rune_git_sources_and_patches() {
 #[test]
 fn rune_git_exception_applies_only_to_the_desktop_manifest_in_the_tree_walk() {
     let manifest = format!(
-        "[package]\nname = \"example\"\nversion = \"0.0.0\"\n[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n[patch.crates-io]\nwinit = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
+        "[package]\nname = \"example\"\nversion = \"0.0.0\"\n[dependencies]\nrune = {{ git = \"{RUNE_GIT}\", rev = \"{RUNE_REV}\" }}\n"
     );
     let mut found = Vec::new();
     for at in [
@@ -1084,7 +1054,11 @@ fn scanner_rejects_reviewed_evasion_forms() {
         "[patch.crates-io]\nlibc = { path = \"vendor/libc\" }",
         "[replace]\n\"libc:0.2.0\" = { path = \"vendor/libc\" }",
         "[source.crates-io]\nreplace-with = \"alternate\"",
-    ] { if !unreviewed_dependencies(source) { missed.push(source); } }
+    ] {
+        if !unreviewed_dependencies(source) {
+            missed.push(source);
+        }
+    }
     assert!(missed.is_empty(), "missed bypasses: {missed:?}");
 }
 

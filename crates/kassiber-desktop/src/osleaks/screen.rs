@@ -19,7 +19,7 @@
 //! A background thread asks once a second while the setting is on (about 20 µs a call) and wakes
 //! the event loop only when the answer changes. So that no frame shows amounts before the first
 //! answer, the poll that turns the setting on (the first poll after launch included, which runs
-//! before the first frame is drawn) asks once itself. Tooling runs never start it; scenes simulate.
+//! before the first frame is drawn) asks once itself. Simulated runs never start it.
 
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -114,7 +114,7 @@ pub fn available() -> bool {
     }
     SIMULATED.with(Cell::get).is_some()
         || DETECTOR.load(Ordering::Relaxed)
-        || (cfg!(target_os = "macos") && crate::persist::file::tooling_run())
+        || (cfg!(target_os = "macos") && super::simulate_protections())
 }
 
 /// Scenes: pretend the screen is (or is not) being captured.
@@ -171,11 +171,11 @@ fn probe_into(seen: &AtomicU8, probe: Option<fn() -> bool>) {
     }
 }
 
-/// Starts the detector thread (from `setup`, with the event loop's waker). Tooling runs and
+/// Starts the detector thread (from `setup`, with the event loop's waker). Simulated runs and
 /// systems without a detector start nothing. The thread asks only while the setting is on and
 /// leaves the last answer alone while it is off (`poll` asks afresh when it turns on).
 pub fn start(wake: rune::Waker) {
-    if crate::persist::file::tooling_run() {
+    if super::simulate_protections() {
         return;
     }
     let Some(watching) = detector() else { return };

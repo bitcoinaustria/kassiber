@@ -12,7 +12,7 @@ BuildArch:      %{kassiber_arch}
 
 Requires:       glibc >= 2.35
 # The libraries the desktop app (crates/kassiber-desktop, Rune) loads, by soname so Fedora and
-# openSUSE resolve them alike: fontconfig (linked), and the display stack winit and wgpu open at
+# openSUSE resolve them alike: fontconfig and the display stack Rune opens at
 # run time. Keep in step with crates/kassiber-desktop/packaging/linux/debian/control.in.
 Requires:       libfontconfig.so.1()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
@@ -25,7 +25,7 @@ Requires:       libXrandr.so.2()(64bit)
 Requires:       libXi.so.6()(64bit)
 Requires:       libvulkan.so.1()(64bit)
 %if !0%{?suse_version}
-# A Vulkan driver (wgpu has no OpenGL fallback here).
+# A Vulkan driver (Rune uses Vulkan on Linux).
 Recommends:     mesa-vulkan-drivers
 %endif
 Recommends:     xdg-desktop-portal

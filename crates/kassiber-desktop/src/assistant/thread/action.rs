@@ -1664,7 +1664,7 @@ mod tests {
     fn the_cards_are_labelled_and_translated() {
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             let rt = cards(lang);
-            let found = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+            let found = crate::checks::a11y_findings(&rt, &rt.elements());
             assert!(found.is_empty(), "{lang:?}: {found:?}");
             let missing: Vec<String> = crate::i18n::missing()
                 .into_iter()

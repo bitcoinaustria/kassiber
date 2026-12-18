@@ -484,9 +484,12 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
-Transaction detail shows a Transaction flow panel beside its tabs, above them
-in narrow windows; the review checklist sits in the header's timeline bar. The
-panel uses `ui.transactions.graph` to draw a local, read-only flow view: valued
+Transaction detail shows Transaction flow beside the tabs when the panel has
+room for both, and above them in a narrow panel. Maximizing the panel
+updates the layout immediately. Expanding the graph uses the available page
+width even after dragging the divider. The review checklist sits in the
+header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
+read-only flow view. Valued
 Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
@@ -1418,10 +1421,16 @@ privacy rules are in
   synced-folder warning appears there while an unencrypted book is in a
   cloud-synced folder. On Windows and Linux the row is replaced by a note for
   unencrypted books.
-- Tooling runs (`persist::file::tooling_run()`: tests, `--scene`, `--snap`,
+- Simulated runs (tests, `--scene`, `--snap`,
   `--script`, `--tree`, the click-through) never write the clipboard or set
   file attributes. They record the plan instead (`osleaks::clipboard::recorded`,
   `osleaks::backup::recorded`). Scenes: `osleaks-privacy*`, `osleaks-data*`.
+  A live macOS window with the Rune inspector alone keeps the clipboard
+  isolated and screen-share detection active. Set `KASSIBER_DESKTOP_PREFS_FILE`
+  to the absolute path of the regular desktop's preferences file to follow
+  its saved Time Machine setting, shown read-only in Settings → Data. Without
+  an explicit file and a readable setting, the inspector warns and leaves
+  exclusions unchanged. New files may be backed up.
 
 Settings -> Desktop -> Terminal command can install a user-local `kassiber`
 launcher without administrator privileges. It writes a small managed launcher

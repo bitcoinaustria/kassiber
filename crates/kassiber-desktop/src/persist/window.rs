@@ -61,7 +61,7 @@ impl Frame {
 thread_local! {
     /// The main window's handle (set on the UI thread each time the native window is created).
     static HANDLE: RefCell<Option<rune::WindowHandle>> = const { RefCell::new(None) };
-    /// App clock of the last sample (sampling asks AppKit/winit several things; twice a second
+    /// App clock of the last sample (sampling asks the window system several things; twice a second
     /// is plenty to follow moves and resizes).
     static SAMPLED_AT: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
 }

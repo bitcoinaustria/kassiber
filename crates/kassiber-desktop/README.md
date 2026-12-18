@@ -7,7 +7,7 @@ stays in the backend crates. The UI is in English and Austrian German.
 
 This crate is its own Cargo workspace with its own `Cargo.lock`. The root workspace excludes it,
 so Rune and its graphics stack never enter the backend's dependency tree. Rune is pinned by git
-revision (`Cargo.toml`), with the `[patch.crates-io]` entries Rune asks apps to copy. It builds
+revision (`Cargo.toml`) and supplies the graph compositor's GPU API directly. It builds
 with the repository's toolchain (`rust-toolchain.toml` at the root).
 
 Read from the repository root:
@@ -39,9 +39,16 @@ own Kassiber state root is neither read nor written. The daemon opens the book y
 buttons act on it: use a copy. Turn offline mode on (`kassiber offline on` with the same
 preference file) or set `KASSIBER_NO_EGRESS=1` when you want no network at all.
 
+With `--inspect-socket`, the launcher skips the automatic desktop preferences file.
+On macOS, set `KASSIBER_DESKTOP_PREFS_FILE` explicitly to the absolute path of a
+saved preview preferences file to test Time Machine exclusions on the disposable
+book. Otherwise the inspector leaves exclusions unchanged.
+
 On launch the app makes only local reads. Network actions (book refresh, rate refresh,
 connection tests, graph lookups) run when you press them, or under the narrowly scoped
 exceptions in [privacy and security](../../docs/reference/privacy-and-security.md).
+
+macOS builds require macOS 13 (Ventura) or later for Rune's native Metal renderer.
 
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
 (`libfontconfig1-dev libwayland-dev`), and Vulkan at run time.
@@ -73,7 +80,7 @@ limits it to named scenes, and each render is logged as `scene check: <name> (<l
 
 ## Headless tooling
 
-Builds with the `tooling` feature (the default, and every debug build) take Rune's agent
+Builds with the `tooling` feature (the default) take Rune's agent
 arguments; shipped builds (`--no-default-features`) refuse them.
 
 ```bash

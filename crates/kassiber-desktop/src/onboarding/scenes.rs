@@ -735,7 +735,7 @@ fn short_windows_keep_navigation_visible_and_named_in_both_languages() {
                     "{key} clipped on step {step}"
                 );
             }
-            let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &elements);
+            let findings = crate::checks::a11y_findings(&rt, &elements);
             assert!(findings.is_empty(), "step {step}: {findings:?}");
         }
     }
@@ -865,7 +865,7 @@ fn randomized_setup_controls_and_interruptions() {
             rt.frame(1. / 60.);
         }
         let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
-        for f in crate::checks::a11y_findings(&rt.accessibility_json(), &elements) {
+        for f in crate::checks::a11y_findings(&rt, &elements) {
             issues.insert(format!("{stage}: {f}"));
         }
         let visible = |key: &str| elements.iter().any(|e| e.key.as_deref() == Some(key));

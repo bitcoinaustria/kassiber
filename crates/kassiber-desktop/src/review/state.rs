@@ -263,7 +263,7 @@ pub struct Bulk {
 
 #[derive(Default)]
 pub struct Review {
-    /// Stable across row reorders, fresh on remount. Rune exposes widget keys to AccessKit.
+    /// Stable across row reorders, fresh on remount. Rune exposes widget keys to assistive technology.
     pub row_keys: std::hash::RandomState,
     pub q: Quarantine,
     pub tr: Transfers,

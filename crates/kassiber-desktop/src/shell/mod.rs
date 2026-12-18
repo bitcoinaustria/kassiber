@@ -1146,7 +1146,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 crate::assistant::dock(app, cx, tk, layer)
                     .or_else(|| crate::txdetail::dock(app, cx, tk, layer))
             };
-            row().w_full().grow(1.).min_h(0.).child(main).children(dock)
+            row()
+                .key("page-dock-row")
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .child(main)
+                .children(dock)
         });
     // The card shows for a running or failed book refresh until "Continue in background"
     // (running) or "Close" (failed); while it is closed the progress seam shows the job, and

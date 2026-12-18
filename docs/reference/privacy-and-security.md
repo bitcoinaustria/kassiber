@@ -1230,6 +1230,17 @@ The desktop app hands some data to the operating system. These rules keep book
 data from spreading through those channels. None of them make a network
 request; all are local system calls, and tooling runs (tests, headless scenes,
 scripted runs) record what they would do instead of doing it.
+A live window opened with the Rune inspector alone still runs the macOS
+screen-share detector. To follow the desktop's Time Machine setting, start
+the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
+the same saved preferences file the regular desktop uses. The inspector
+cannot discover another launch's override. It reads the setting when a book
+opens or changes and once a minute while open, even when exclusions are off.
+Without an explicit file and a readable saved choice it leaves existing marks
+alone and warns in Settings → Data. New files can then be backed up, including
+recreated SQLite sidecars. The inspector cannot change the setting. Its
+clipboard and other desktop preferences stay isolated. Use a disposable book
+for inspection, since an inspector can read the window's contents.
 
 The app itself has no network code; every request goes through its daemon.
 `crates/net/tests/chokepoint.rs` scans `crates/kassiber-desktop` like any other
@@ -1237,9 +1248,10 @@ crate: each program it starts (the bundled `kassiber`, and fixed local tools
 such as `open`, `osascript` or `codesign`) is a reviewed entry, its one socket
 is the macOS single-instance handoff (a `0600` Unix socket in the user's
 private `$TMPDIR`), and Rune, pinned to one full commit, is the only git
-source the scan admits. Rune's own interaction timing posts to a loopback
-OpenTelemetry collector only when `RUNE_PERF=1` or
-`OTEL_EXPORTER_OTLP_ENDPOINT` names a loopback address.
+source the scan admits. Kassiber clears Rune's ambient inspector settings at startup.
+Only an explicit `--inspect-socket` argument in a tooling build starts the inspector.
+Interaction timing also requires a tooling build and an explicit `RUNE_PERF=1`.
+An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
 
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment
   hashes, amounts, labels, CSV, revealed wallet material, diagnostics) goes
@@ -1281,9 +1293,16 @@ OpenTelemetry collector only when `RUNE_PERF=1` or
   minute while an unencrypted book is open, because SQLite recreates its
   `-wal`/`-shm` files. Only existing items are marked. The data root itself,
   anything outside the state root, and export destinations the user picks are
-  never marked. Each mark carries a Kassiber marker attribute
-  (`at.bitcoinaustria.kassiber.backup-excluded`), so turning the setting off,
-  or encrypting the book, removes Kassiber's marks and never one the user set.
+  never marked. When you turn the setting off or encrypt the book, Kassiber
+  only attempts to remove exclusions carrying its own marker attribute
+  (`at.bitcoinaustria.kassiber.backup-excluded`). It updates the marker before
+  attempting removal so a failure or interruption cannot cause it to remove
+  a replacement exclusion on the next pass. If the marker itself cannot be
+  read or updated, only the running app remembers that cleanup was attempted.
+  Settings → Data warns when cleanup is incomplete. While the book stays
+  open, Kassiber checks again every minute without removing exclusions.
+  Check Time Machine before relying on backups and remove an unwanted
+  exclusion manually. Once the exclusion is gone, Kassiber clears its marker.
   An excluded unencrypted book is not in any Time Machine backup; keep a copy
   with an encrypted `.kassiber` backup. Windows and Linux backup tools have no
   per-file attribute Kassiber can set; the Data page asks the user to exclude

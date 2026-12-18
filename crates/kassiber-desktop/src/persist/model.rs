@@ -19,6 +19,7 @@ use crate::i18n::Lang;
 use crate::overview::holdings_model::HoldingsView;
 
 pub const SCHEMA_VERSION: u64 = 1;
+pub(super) const BACKUP_SETTING: &str = "excludeUnencryptedFromBackups";
 
 /// `appLockPolicy`.
 #[derive(Clone, Debug, PartialEq)]
@@ -360,10 +361,7 @@ impl UiPrefs {
             // Added without a version bump in the web: only an explicit `true` opts in.
             desktop_notifications: ui["desktopNotifications"].as_bool() == Some(true),
             hide_on_screen_share: bool_or("hideAmountsWhileScreenShared", d.hide_on_screen_share),
-            exclude_unencrypted_backups: bool_or(
-                "excludeUnencryptedFromBackups",
-                d.exclude_unencrypted_backups,
-            ),
+            exclude_unencrypted_backups: bool_or(BACKUP_SETTING, d.exclude_unencrypted_backups),
             scale: normalize_scale(&ui["appScale"]).unwrap_or(d.scale),
             explorer_fallbacks_allowed: ui["explorerSettings"]["publicFallbacksAllowed"].as_bool()
                 != Some(false),
@@ -469,7 +467,7 @@ impl UiPrefs {
             self.hide_on_screen_share.into(),
         );
         ui.insert(
-            "excludeUnencryptedFromBackups".into(),
+            BACKUP_SETTING.into(),
             self.exclude_unencrypted_backups.into(),
         );
         ui.insert(

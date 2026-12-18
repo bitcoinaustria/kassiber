@@ -24,7 +24,7 @@
 //! exclusion attribute Kassiber can set; there the Data page says to exclude the folder in the
 //! backup tool, or encrypt the book.
 //!
-//! Tooling runs never touch files: `poll` records the selection instead ([`recorded`]).
+//! Simulated runs never touch files. `poll` records the selection instead ([`recorded`]).
 
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
@@ -45,6 +45,8 @@ pub const EXCLUDE_VALUE: [u8; 61] = [
 ];
 /// Kassiber's own note that it set [`EXCLUDE`] on an item.
 pub const MARKER: &str = "at.bitcoinaustria.kassiber.backup-excluded";
+const OWNED: u8 = b'1';
+const RELEASING: u8 = b'0';
 /// The plaintext database `secrets init` keeps as a rollback (privacy-and-security.md).
 pub const ROLLBACK: &str = "kassiber.pre-encryption.sqlite3.bak";
 const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -86,6 +88,8 @@ impl Book {
 pub struct Selection {
     pub exclude: Vec<PathBuf>,
     pub release: Vec<PathBuf>,
+    /// The same paths were already selected for release on an earlier pass.
+    recheck: Vec<PathBuf>,
 }
 
 /// `path` lies strictly inside `root`, with no `..` that could climb out.
@@ -136,13 +140,39 @@ pub fn selection(book: &Book, enabled: bool) -> Selection {
 pub struct Outcome {
     /// Items now carrying Kassiber's exclusion (or one the user set).
     pub excluded: usize,
-    /// Items that should have it and could not be marked.
+    /// Items that could not be marked or released.
     pub failed: usize,
     pub released: usize,
 }
 
+impl Outcome {
+    fn release(
+        &mut self,
+        marker: u8,
+        recheck: bool,
+        retire: impl FnOnce() -> bool,
+        exclusion_absent: impl FnOnce() -> bool,
+        mut remove: impl FnMut(&str) -> bool,
+    ) {
+        // An exclusion has no instance ID. Retire ownership before the single
+        // removal attempt, even if it fails. After a crash or failure, an
+        // exclusion still present could be a replacement set by the user.
+        let cleared = match marker {
+            OWNED if !retire() => false,
+            OWNED if !recheck => remove(EXCLUDE),
+            OWNED | RELEASING => exclusion_absent(),
+            _ => return,
+        };
+        if cleared && remove(MARKER) {
+            self.released += 1;
+        } else {
+            self.failed += 1;
+        }
+    }
+}
+
 /// Marks and releases the selection's existing items. Never call it on real paths from a
-/// tooling run (`poll` guards that; tests use temporary folders).
+/// simulated run (`poll` guards that; tests use temporary folders).
 pub fn apply(sel: &Selection) -> Outcome {
     let mut out = Outcome::default();
     for p in &sel.exclude {
@@ -150,18 +180,24 @@ pub fn apply(sel: &Selection) -> Outcome {
             continue;
         }
         if xattr::has(p, EXCLUDE)
-            || (xattr::set(p, EXCLUDE, &EXCLUDE_VALUE) && xattr::set(p, MARKER, b"1"))
+            || (xattr::set(p, EXCLUDE, &EXCLUDE_VALUE) && xattr::set(p, MARKER, &[OWNED]))
         {
             out.excluded += 1;
         } else {
             out.failed += 1;
         }
     }
-    for p in &sel.release {
-        if std::fs::symlink_metadata(p).is_ok() && xattr::has(p, MARKER) {
-            xattr::remove(p, EXCLUDE);
-            xattr::remove(p, MARKER);
-            out.released += 1;
+    for p in sel.release.iter().chain(&sel.recheck) {
+        match xattr::marker(p) {
+            Ok(Some(marker)) => out.release(
+                marker,
+                sel.recheck.contains(p),
+                || xattr::retire(p),
+                || xattr::exclusion_absent(p),
+                |name| xattr::remove(p, name),
+            ),
+            Ok(None) => {}
+            Err(_) => out.failed += 1,
         }
     }
     out
@@ -176,6 +212,9 @@ mod xattr {
     use std::path::Path;
 
     const NOFOLLOW: c_int = 0x0001;
+    const CREATE: c_int = 0x0002;
+    const REPLACE: c_int = 0x0004;
+    const ENOATTR: i32 = 93; // Darwin <sys/errno.h>
 
     unsafe extern "C" {
         fn getxattr(
@@ -208,27 +247,95 @@ mod xattr {
         c(path, name).is_some_and(|(p, n)| unsafe { getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0, 0, NOFOLLOW) } >= 0)
     }
 
-    pub fn set(path: &Path, name: &str, value: &[u8]) -> bool {
-        c(path, name).is_some_and(|(p, n)| unsafe { setxattr(p.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0, NOFOLLOW) } == 0)
+    pub fn marker(path: &Path) -> std::io::Result<Option<u8>> {
+        let (p, n) = c(path, super::MARKER).ok_or(std::io::ErrorKind::InvalidInput)?;
+        let mut byte = 0u8;
+        let len = unsafe {
+            getxattr(
+                p.as_ptr(),
+                n.as_ptr(),
+                (&raw mut byte).cast(),
+                1,
+                0,
+                NOFOLLOW,
+            )
+        };
+        if len < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(ENOATTR) {
+                return Ok(None);
+            }
+            return Err(err);
+        }
+        Ok((len == 1).then_some(byte))
     }
 
-    pub fn remove(path: &Path, name: &str) {
-        if let Some((p, n)) = c(path, name) {
-            unsafe { removexattr(p.as_ptr(), n.as_ptr(), NOFOLLOW) };
-        }
+    pub fn set(path: &Path, name: &str, value: &[u8]) -> bool {
+        // Never overwrite an exclusion that appeared after the initial check.
+        let flags = if name == super::EXCLUDE { CREATE } else { 0 };
+        write(path, name, value, flags)
+    }
+
+    pub fn retire(path: &Path) -> bool {
+        write(path, super::MARKER, &[super::RELEASING], REPLACE)
+    }
+
+    // A failed read is not proof of absence. Keep the warning and marker
+    // until Darwin confirms that the exclusion is gone.
+    pub fn exclusion_absent(path: &Path) -> bool {
+        c(path, super::EXCLUDE).is_some_and(|(p, n)| {
+            let len =
+                unsafe { getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0, 0, NOFOLLOW) };
+            len < 0 && std::io::Error::last_os_error().raw_os_error() == Some(ENOATTR)
+        })
+    }
+
+    fn write(path: &Path, name: &str, value: &[u8], flags: c_int) -> bool {
+        c(path, name).is_some_and(|(p, n)| {
+            let result = unsafe {
+                setxattr(
+                    p.as_ptr(),
+                    n.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    NOFOLLOW | flags,
+                )
+            };
+            result == 0
+        })
+    }
+
+    /// Only a successful removal or Darwin's ENOATTR proves the attribute is gone.
+    pub fn remove(path: &Path, name: &str) -> bool {
+        c(path, name).is_some_and(|(p, n)| {
+            let result = unsafe { removexattr(p.as_ptr(), n.as_ptr(), NOFOLLOW) };
+            result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(ENOATTR)
+        })
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod xattr {
     use std::path::Path;
+    pub fn marker(_: &Path) -> std::io::Result<Option<u8>> {
+        Ok(None)
+    }
+    pub fn retire(_: &Path) -> bool {
+        false
+    }
+    pub fn exclusion_absent(_: &Path) -> bool {
+        false
+    }
     pub fn has(_: &Path, _: &str) -> bool {
         false
     }
     pub fn set(_: &Path, _: &str, _: &[u8]) -> bool {
         false
     }
-    pub fn remove(_: &Path, _: &str) {}
+    pub fn remove(_: &Path, _: &str) -> bool {
+        false
+    }
 }
 
 // ---- Synced folders -----------------------------------------------------------------------------
@@ -312,16 +419,17 @@ fn provider_name(dir: &str) -> &'static str {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     pub book: Option<Book>,
+    /// None when the inspector could not establish the desktop's saved policy.
+    pub enabled: Option<bool>,
     pub outcome: Option<Outcome>,
     pub synced: Option<&'static str>,
 }
 
 #[derive(Default)]
 struct State {
-    /// The status and setting the marks were last applied for.
-    key: Option<(Book, bool)>,
     checked_at: f64,
     view: View,
+    releasing: Vec<PathBuf>,
     recorded: Vec<Selection>,
 }
 
@@ -336,7 +444,7 @@ pub fn view() -> View {
     STATE.with(|s| s.borrow().view.clone())
 }
 
-/// The selections a tooling run would have applied.
+/// The selections a simulated run would have applied.
 #[allow(dead_code)]
 pub fn recorded() -> Vec<Selection> {
     STATE.with(|s| s.borrow().recorded.clone())
@@ -367,38 +475,69 @@ fn sync_service(book: &Book) -> Option<&'static str> {
     })
 }
 
-/// Every frame: (re)applies the marks when the open book or the setting changes, and every
-/// minute while there is something to mark. True when the Data page's view changed.
+/// A live tooling window has temporary preferences but can change real file attributes.
+pub fn follows_saved_policy() -> bool {
+    static SAVED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(target_os = "macos")
+            && !super::simulate_protections()
+            && crate::persist::file::tooling_run()
+    });
+    *SAVED
+}
+
+/// Every frame: recheck on a book or setting change, and once a minute while marking
+/// files or following the regular desktop's setting (even when it was last off).
 pub fn poll(app: &App, tx: &mut Tx) -> bool {
+    let saved = follows_saved_policy().then_some(crate::persist::file::saved_backup_policy);
+    poll_with(app, tx, saved)
+}
+
+fn poll_with(app: &App, tx: &mut Tx, saved: Option<impl FnOnce(&Path) -> Option<bool>>) -> bool {
     let book = app.read("status").and_then(Book::from_status);
-    let enabled = app.settings.prefs.exclude_unencrypted_backups;
-    let tooling = crate::persist::file::tooling_run();
+    let simulated = super::simulate_protections();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let Some(book) = book else {
             let changed = s.view.book.is_some();
-            s.key = None;
             s.view = View::default();
             return changed;
         };
-        let key = Some((book.clone(), enabled));
-        let due = app.clock - s.checked_at >= RECHECK_SECS && !book.encrypted && enabled;
-        if s.key == key && !due {
+        let local = app.settings.prefs.exclude_unencrypted_backups;
+        let fresh = s.view.book.as_ref() != Some(&book)
+            || (saved.is_none() && s.view.enabled != Some(local));
+        let recheck = saved.is_some() || (!book.encrypted && local);
+        let retry = s.view.outcome.is_some_and(|o| o.failed > 0);
+        let due = (recheck || retry) && app.clock - s.checked_at >= RECHECK_SECS;
+        if !fresh && !due {
             return false;
         }
-        let fresh = s.key != key;
-        s.key = key;
         s.checked_at = app.clock;
-        let sel = selection(&book, enabled);
-        let outcome = if tooling {
-            s.recorded.push(sel);
-            None
-        } else if cfg!(target_os = "macos") {
-            Some(apply(&sel))
-        } else {
-            None
+        let enabled = match saved {
+            Some(read) => book
+                .data_root
+                .as_deref()
+                .or_else(|| book.database.parent())
+                .and_then(read),
+            None => Some(local),
         };
-        if !tooling && enabled && !book.encrypted {
+        let outcome = enabled.and_then(|enabled| {
+            let mut sel = selection(&book, enabled);
+            // Even the first marker read or retirement can fail. A timer must
+            // never turn that failure into permission to delete a later mark.
+            // Keep the last known selection across unreadable inspector settings.
+            let previous = std::mem::replace(&mut s.releasing, sel.release.clone());
+            (sel.recheck, sel.release) =
+                sel.release.into_iter().partition(|p| previous.contains(p));
+            if simulated {
+                s.recorded.push(sel);
+                None
+            } else if cfg!(target_os = "macos") {
+                Some(apply(&sel))
+            } else {
+                None
+            }
+        });
+        if !simulated && (recheck || outcome.is_some_and(|o| o.failed > 0)) {
             tx.wake_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
         }
         let synced = if fresh {
@@ -408,6 +547,7 @@ pub fn poll(app: &App, tx: &mut Tx) -> bool {
         };
         let next = View {
             book: Some(book),
+            enabled,
             outcome,
             synced,
         };
@@ -446,6 +586,171 @@ mod tests {
         } else {
             p.to_owned()
         }
+    }
+
+    #[test]
+    fn failed_cleanup_never_retries_removing_a_possible_replacement() {
+        for failure in [EXCLUDE, MARKER] {
+            let mut out = Outcome::default();
+            let marker = Cell::new(OWNED);
+            out.release(
+                marker.get(),
+                false,
+                || {
+                    marker.set(RELEASING);
+                    true
+                },
+                || unreachable!(),
+                |name| {
+                    assert_eq!(marker.get(), RELEASING);
+                    name != failure
+                },
+            );
+            assert_eq!((out.failed, out.released), (1, 0));
+            // Either removal may have failed. A user exclusion added since
+            // then must survive, and the warning must remain visible.
+            let mut retry = Outcome::default();
+            retry.release(
+                marker.get(),
+                true,
+                || unreachable!(),
+                || false,
+                |_| unreachable!(),
+            );
+            assert_eq!((retry.failed, retry.released), (1, 0));
+        }
+    }
+
+    #[test]
+    fn interrupted_release_clears_the_marker_only_after_the_exclusion_is_gone() {
+        let mut out = Outcome::default();
+        out.release(
+            RELEASING,
+            false,
+            || unreachable!(),
+            || false,
+            |_| unreachable!(),
+        );
+        assert_eq!((out.failed, out.released), (1, 0));
+        let mut retry = Outcome::default();
+        retry.release(
+            RELEASING,
+            true,
+            || unreachable!(),
+            || true,
+            |name| name == MARKER,
+        );
+        assert_eq!((retry.failed, retry.released), (0, 1));
+    }
+
+    #[test]
+    fn failed_retirement_cannot_authorize_removal_on_a_timer() {
+        let mut out = Outcome::default();
+        out.release(
+            OWNED,
+            false,
+            || false,
+            || unreachable!(),
+            |_| unreachable!(),
+        );
+        assert_eq!((out.failed, out.released), (1, 0));
+        // The user replaced the exclusion. The next check can retire our
+        // marker but must not remove either attribute while the exclusion exists.
+        let mut retry = Outcome::default();
+        retry.release(OWNED, true, || true, || false, |_| unreachable!());
+        assert_eq!((retry.failed, retry.released), (1, 0));
+    }
+
+    #[test]
+    fn a_failed_release_is_rechecked_even_with_exclusions_off() {
+        let dir = crate::persist::file::temp_dir("release");
+        let mut app = crate::app::tests::quiet_app();
+        app.settings.prefs.exclude_unencrypted_backups = false;
+        app.reads.insert(
+            "status".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "database": dir.join("kassiber.sqlite3"), "database_encrypted": false,
+                }),
+                None,
+            ),
+        );
+        let mut tx = Tx::default();
+        poll(&app, &mut tx);
+        STATE.with(|s| {
+            s.borrow_mut().view.outcome = Some(Outcome {
+                failed: 1,
+                ..Outcome::default()
+            })
+        });
+        assert!(!poll(&app, &mut tx));
+        app.clock += RECHECK_SECS;
+        assert!(poll(&app, &mut tx));
+        assert_eq!(recorded().len(), 2);
+        assert!(recorded()[1].release.is_empty());
+        assert!(
+            recorded()[1]
+                .recheck
+                .contains(&dir.join("kassiber.sqlite3"))
+        );
+        app.clock += RECHECK_SECS;
+        poll(&app, &mut tx);
+        assert_eq!(recorded().len(), 2, "stop retrying after success");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspector_rechecks_saved_policy_and_never_uses_its_temporary_toggle() {
+        let dir = crate::persist::file::temp_dir("inspector");
+        let db = dir.join("kassiber.sqlite3");
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "status".into(),
+            crate::scene_reply(
+                serde_json::json!({
+                    "database": db, "data_root": dir, "database_encrypted": false,
+                }),
+                None,
+            ),
+        );
+        let mut tx = Tx::default();
+        let mut check = |app: &App, saved| {
+            poll_with(
+                app,
+                &mut tx,
+                Some(|root: &Path| {
+                    assert_eq!(root, dir);
+                    saved
+                }),
+            )
+        };
+        app.settings.prefs.exclude_unencrypted_backups = true;
+        assert!(check(&app, Some(false)));
+        assert_eq!(view().enabled, Some(false));
+        assert!(recorded()[0].exclude.is_empty());
+        app.settings.prefs.exclude_unencrypted_backups = false;
+        assert!(!check(&app, Some(true)));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(true)));
+        assert!(recorded()[1].exclude.contains(&db));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, None));
+        assert_eq!(view().enabled, None);
+        assert_eq!(
+            recorded().len(),
+            2,
+            "unknown policy neither marks nor releases"
+        );
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(false)));
+        assert!(recorded()[2].release.contains(&db));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, None));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(false)));
+        assert!(recorded()[3].release.is_empty());
+        assert!(recorded()[3].recheck.contains(&db));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -622,6 +927,9 @@ mod tests {
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&tm.stdout).contains("[Excluded]"));
+        // Time Machine or the user may have cleared an exclusion while our marker remains.
+        assert!(xattr::remove(&db, EXCLUDE));
+        assert!(xattr::has(&db, MARKER));
         // Encrypting the book (or turning the setting off) releases Kassiber's marks only.
         let out = apply(&selection(
             &Book {
@@ -633,6 +941,19 @@ mod tests {
         assert_eq!(out.released, 3);
         assert!(!xattr::has(&db, EXCLUDE) && !xattr::has(&db, MARKER));
         assert!(xattr::has(&mine, EXCLUDE), "the user's own exclusion stays");
+        // A failed cleanup left only a retired marker alongside a new user exclusion.
+        assert!(xattr::set(&mine, MARKER, &[RELEASING]));
+        let pending = apply(&selection(&b, false));
+        assert_eq!((pending.failed, pending.released), (1, 0));
+        assert!(xattr::has(&mine, EXCLUDE) && xattr::has(&mine, MARKER));
+        assert!(xattr::remove(&mine, EXCLUDE));
+        assert_eq!(apply(&selection(&b, false)).released, 1);
+        assert!(!xattr::has(&mine, MARKER));
+        // An oversized marker makes the one-byte read fail with ERANGE. Retry later.
+        assert!(xattr::set(&mine, EXCLUDE, &EXCLUDE_VALUE));
+        assert!(xattr::set(&mine, MARKER, b"11"));
+        assert_eq!(apply(&selection(&b, false)).failed, 1);
+        assert!(xattr::has(&mine, EXCLUDE) && xattr::has(&mine, MARKER));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

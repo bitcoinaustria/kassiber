@@ -1656,7 +1656,7 @@ mod tests {
             for _ in 0..3 {
                 rt.frame(1.0 / 60.0);
             }
-            let found = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+            let found = crate::checks::a11y_findings(&rt, &rt.elements());
             assert!(found.is_empty(), "{lang:?}: {found:?}");
             let missing: Vec<String> = crate::i18n::missing()
                 .into_iter()
