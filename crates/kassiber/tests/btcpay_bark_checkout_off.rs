@@ -561,25 +561,25 @@ fn reconcile_sweep(two_ledgers: bool) {
     let empty_history = empty.clone();
     let read = Arc::new(AtomicBool::new(false));
     let read_history = read.clone();
-    let correct_quote = Arc::new(AtomicBool::new(false));
+    let correct_quote = Arc::new(Mutex::new(None::<&'static str>));
     let correct_during_read = correct_quote.clone();
-    let corrected = AtomicBool::new(false);
+    let quote = Mutex::new("50000");
     let database = root.join("data/kassiber.sqlite3");
     let txid = "ab".repeat(32);
     let hash = "cd".repeat(32);
     let server = HandledProvider::start(move |request| {
         let target = request.target.as_str();
         if target.contains("wallet/transactions") {read_history.store(true,Ordering::Relaxed);}
-        if target.contains("BTC-ARK/wallet/transactions") && correct_during_read.swap(false, Ordering::Relaxed) {
+        if let Some(rate) = target.contains("/payouts?").then(|| correct_during_read.lock().unwrap().take()).flatten() {
             // A second writer corrects the quote after the invoice fetch,
             // without touching the plan or even the record timestamp.
             let conn = kassiber_store::rusqlite::Connection::open(&database).unwrap();
             assert_eq!(conn.execute(
-                "UPDATE btcpay_provenance_records SET fiat_rate_exact='52000',
-                 raw_json=json_set(raw_json,'$.rate','52000')
-                 WHERE store_id='shop' AND record_type='payment' AND invoice_id='inv-123'", []
+                "UPDATE btcpay_provenance_records SET fiat_rate_exact=?1,
+                 raw_json=json_set(raw_json,'$.rate',?1)
+                 WHERE store_id='shop' AND record_type='payment' AND invoice_id='inv-123'", [rate]
             ).unwrap(), 1);
-            corrected.store(true, Ordering::Relaxed);
+            *quote.lock().unwrap() = rate;
         }
         let body = match target {
             "/api/v1/server/info" => json!({"version":"2.4.7","supportedPaymentMethods":["BTC-ARK","BTC-CHAIN","BTC-LN"]}),
@@ -594,7 +594,7 @@ fn reconcile_sweep(two_ledgers: bool) {
             path if path.starts_with("/api/v1/stores/shop/invoices?") => json!([{
                 "id":"inv-123","metadata":{"orderId":"pretix-123"},"amount":"10","currency":"EUR",
                 "status":"Settled","createdTime":1737000000,
-                "paymentMethods":[{"paymentMethodId":"BTC-LN","rate":if corrected.load(Ordering::Relaxed) {"52000"} else {"50000"},"payments":[
+                "paymentMethods":[{"paymentMethodId":"BTC-LN","rate":*quote.lock().unwrap(),"payments":[
                     {"id":hash,"status":"Settled","value":"0.0002","receivedDate":1737000001}
                 ]}]
             }]),
@@ -721,20 +721,34 @@ fn reconcile_sweep(two_ledgers: bool) {
     }
     let plan = conversion();
     let converted = if two_ledgers {
-        correct_quote.store(true, Ordering::Relaxed);
+        let stored_rate = || {
+            let conn =
+                kassiber_store::rusqlite::Connection::open(root.join("data/kassiber.sqlite3"))
+                    .unwrap();
+            conn.query_row(
+                "SELECT fiat_rate_exact FROM btcpay_provenance_records WHERE record_type='payment' AND invoice_id='inv-123'",
+                [], |r| r.get::<_, String>(0),
+            ).unwrap()
+        };
+        *correct_quote.lock().unwrap() = Some("51000");
+        let stale_refresh = daemon_call(
+            root,
+            "ui.btcpay.provenance.sync",
+            json!({"backend":"shop","store_id":"shop"}),
+        );
+        assert_eq!(
+            stale_refresh["error"]["code"], "conflict",
+            "{stale_refresh}"
+        );
+        assert_eq!(stored_rate(), "51000");
+        *correct_quote.lock().unwrap() = Some("52000");
         let refused = apply(&plan);
         assert_eq!(
             refused["error"]["code"], "bark_migration_conflict",
             "{refused}"
         );
         assert_eq!(conversion(), plan);
-        let conn =
-            kassiber_store::rusqlite::Connection::open(root.join("data/kassiber.sqlite3")).unwrap();
-        let corrected: String = conn.query_row(
-            "SELECT fiat_rate_exact FROM btcpay_provenance_records WHERE record_type='payment' AND invoice_id='inv-123'",
-            [], |r| r.get(0),
-        ).unwrap();
-        assert_eq!(corrected, "52000");
+        assert_eq!(stored_rate(), "52000");
         apply(&plan)["data"].clone()
     } else {
         let route = format!("shop:BTC-ARK=convert_bark@{}", plan["id"].as_str().unwrap());

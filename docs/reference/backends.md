@@ -757,7 +757,9 @@ those first discovered during the switch. Missing, ambiguous or mismatched
 payments and changes that would invalidate
 bound evidence stop the switch. If a concurrent refresh changes stored
 invoices, payments, payouts or Bark history during the read, the switch
-stops and preserves that refresh. No ledgers change on failure. A changed
+stops and preserves that refresh. The same check prevents an older invoice
+refresh from overwriting records saved by the switch. No ledgers change
+on failure. A changed
 book or setup can require a new review. Recommended setup never performs
 this conversion.
 

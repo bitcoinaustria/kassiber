@@ -7,8 +7,40 @@ use super::Result;
 use kassiber_chain::btcpay::{fetch, url};
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::{PyStr, Value};
-use kassiber_store::WriteLock;
+use kassiber_store::{rusqlite::Connection, WriteLock};
 use kassiber_transactions::{btcpay_records as records, commercial, Scope};
+use sha2::{Digest, Sha256};
+
+// A standalone refresh can correct payment evidence without changing the
+// ledgers or the book's journal version. Compare the stored rows across
+// all keys for this store, even for two writes within the same second.
+pub(super) fn store_evidence(conn: &Connection, profile: &str, store: &str) -> Result<[u8; 32]> {
+    use kassiber_store::rusqlite::types::ValueRef;
+    let mut statement = conn
+        .prepare("SELECT * FROM btcpay_provenance_records WHERE profile_id=? AND store_id=? ORDER BY stable_key")
+        .map_err(crate::database_error)?;
+    let columns = statement.column_count();
+    let mut rows = statement
+        .query([profile, store])
+        .map_err(crate::database_error)?;
+    let mut digest = Sha256::new();
+    while let Some(row) = rows.next().map_err(crate::database_error)? {
+        for index in 0..columns {
+            let value = row.get_ref(index).map_err(crate::database_error)?;
+            digest.update([value.data_type() as u8]);
+            match value {
+                ValueRef::Null => {}
+                ValueRef::Integer(n) => digest.update(n.to_le_bytes()),
+                ValueRef::Real(f) => digest.update(f.to_le_bytes()),
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                    digest.update(bytes.len().to_le_bytes());
+                    digest.update(bytes);
+                }
+            }
+        }
+    }
+    Ok(digest.finalize().into())
+}
 
 /// `redact_backend_text`: every URL in `text` reduced to its location.
 pub fn redact_backend_text(text: &str) -> String {
@@ -82,6 +114,13 @@ pub(crate) fn sync_guarded(
         .with_hint("Create a BTCPay backend with `kassiber backends create --kind btcpay --url <server> --token-stdin` or `--token-fd FD`."));
     }
     let store = url::from_py(request.store_id);
+    // A wallet sync already holding a writer reservation excludes a
+    // competing commit. Standalone reads release the database during I/O.
+    let evidence = env
+        .conn
+        .is_autocommit()
+        .then(|| store_evidence(env.conn, request.profile_id, &store))
+        .transpose()?;
     let previous = match request.checkpoint {
         value @ Value::Dict(_) => value.clone(),
         _ => dict::<&str>([]),
@@ -105,6 +144,15 @@ pub(crate) fn sync_guarded(
     })();
     let lock = WriteLock::begin(env.conn, "btcpay_provenance").map_err(crate::database_error)?;
     check(&lock)?;
+    if let Some(before) = evidence {
+        if before != store_evidence(&lock, request.profile_id, &store)? {
+            return Err(AppError::new(
+                "conflict",
+                "BTCPay store records changed during the refresh.",
+            )
+            .with_hint("Refresh the store again to read the latest invoices and payouts."));
+        }
+    }
     let (invoices, meta, payouts) = match fetched {
         Ok(fetched) => fetched,
         // A bare Python exception escapes before the attempt is recorded.

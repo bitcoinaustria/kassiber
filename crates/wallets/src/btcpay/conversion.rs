@@ -1,7 +1,7 @@
 //! An explicit, single-store switch from payment ledgers to Bark history.
 //! Discovery reads local inputs only. The confirmation binds those inputs,
 //! then a fresh wallet read must account for every active ledger payment.
-use super::{bark, connect::Env, ledger, setup, Result};
+use super::{bark, connect::Env, ledger, provenance::store_evidence, setup, Result};
 use crate::file_import::{msat_to_btc, row_field};
 use crate::publication::row::{field, or_text, rows};
 use crate::sync::btcpay::{import_bark, Scope, PAGE_SIZE};
@@ -157,37 +157,6 @@ fn conflict() -> AppError {
         "The Bark conversion plan no longer matches this store",
     )
     .with_hint("Check the key and stores again and review the current ledgers.")
-}
-
-// A standalone refresh can correct payment evidence without changing the
-// ledgers or the book's journal version. Compare the stored rows across
-// all keys for this store, even for two writes within the same second.
-fn store_evidence(conn: &Connection, profile: &str, store: &str) -> Result<[u8; 32]> {
-    use kassiber_store::rusqlite::types::ValueRef;
-    let mut statement = conn
-        .prepare("SELECT * FROM btcpay_provenance_records WHERE profile_id=? AND store_id=? ORDER BY stable_key")
-        .map_err(crate::database_error)?;
-    let columns = statement.column_count();
-    let mut rows = statement
-        .query([profile, store])
-        .map_err(crate::database_error)?;
-    let mut digest = Sha256::new();
-    while let Some(row) = rows.next().map_err(crate::database_error)? {
-        for index in 0..columns {
-            let value = row.get_ref(index).map_err(crate::database_error)?;
-            digest.update([value.data_type() as u8]);
-            match value {
-                ValueRef::Null => {}
-                ValueRef::Integer(n) => digest.update(n.to_le_bytes()),
-                ValueRef::Real(f) => digest.update(f.to_le_bytes()),
-                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
-                    digest.update(bytes.len().to_le_bytes());
-                    digest.update(bytes);
-                }
-            }
-        }
-    }
-    Ok(digest.finalize().into())
 }
 
 // A ledger can be empty or stale. Include payments first seen in this
