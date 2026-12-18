@@ -257,6 +257,10 @@
     "broadcast": "Übermitteln"
   },
   "pro": {
+    "usbDevice": "USB-Gerät",
+    "pasteKey": "xpub einfügen",
+    "quorumLabel": "Benötigte Signaturen",
+    "of": "von",
     "simulationBadge": "Simulation",
     "simulateRead": "USB-Auslesen simulieren",
     "dropFile": "Datei hier ablegen oder Text unten einfügen",
@@ -370,8 +374,8 @@
     "pathInvalid": "Prüfe Netzwerk und Script-Typ. Verwende nur gehärtete Pfadschritte.",
     "watchScript": "Für diesen Script-Typ kannst du die Wallet beobachten. Zahlungen mit Kassiber Pro sind nicht verfügbar.",
     "simulationPath": "Die Simulation unterstützt zwei Geräte mit Standardpfad und Konto 0.",
-    "resetKey": "Ein Wechsel der Signaturregel oder des Script-Typs entfernt den Schlüssel.",
-    "resize": "Ein Wechsel der Signaturregel oder des Script-Typs entfernt alle Schlüssel. Bei weniger Signierern entfallen die letzten Schlüssel.",
+    "resetKey": "Diese Änderung entfernt die eingegebenen Schlüssel aus der Einrichtung. Fortfahren?",
+    "resize": "Den letzten Signierer und seine Angaben aus der Einrichtung entfernen?",
     "qrSource": "QR-Code",
     "fileSource": "Datei",
     "publicSource": "Öffentlicher Kontoschlüssel",

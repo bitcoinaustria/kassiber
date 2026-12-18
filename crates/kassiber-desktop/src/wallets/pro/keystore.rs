@@ -62,7 +62,7 @@ impl Summary {
         })
     }
 
-    pub(super) fn panel(&self, tk: &Tk, slot: &Slot) -> El {
+    pub(super) fn panel(&self, a: &App, tk: &Tk, layout: workspace::Layout, slot: &Slot) -> El {
         let bsms = slot.key.text.trim().starts_with("BSMS ");
         let method = match self.via {
             Via::Device => "USB".to_owned(),
@@ -75,18 +75,27 @@ impl Summary {
         } else {
             method
         };
+        let name = field(tk, "signerName", &slot.name, |a| {
+            &mut a.wallets.pro.signer().name
+        });
         let mut title = row()
             .w_full()
             .center_y()
             .gap(tk.r(0.55))
-            .child(ic(&I::KEY_ROUND, tk.r(1.05), tk.muted_fg))
+            .child(slot.model.map_or_else(
+                || ic(&I::KEY_ROUND, tk.r(1.05), tk.muted_fg),
+                |m| usb::logo(a, tk, m.source()),
+            ))
             .child(
-                text(source)
-                    .font(tk.tsm(600.))
-                    .color(tk.fg)
-                    .grow(1.)
-                    .w(0.)
-                    .wrap(),
+                text(slot.model.map_or_else(
+                    || source.clone(),
+                    |model| format!("{} · {source}", model.label()),
+                ))
+                .font(tk.tsm(600.))
+                .color(tk.fg)
+                .grow(1.)
+                .w(0.)
+                .wrap(),
             );
         if slot.source == Source::Public {
             title = title.child(
@@ -104,24 +113,30 @@ impl Summary {
                 }),
             );
         }
-        let line = |key: &str, value: &str, art: Option<El>| {
-            row()
-                .w_full()
-                .center_y()
-                .flex_wrap()
-                .gap(tk.r(0.45))
-                .child(ui::label(tk, &t(key)))
-                .child(rune::el().grow(1.))
-                .children(art)
-                .child(
-                    text(value.to_owned())
-                        .font(tk.tsm(500.).mono())
-                        .color(tk.fg)
-                        .wrap_anywhere()
-                        .min_w(0.)
-                        .shrink(),
-                )
+        let value = |v: &str| {
+            text(v.to_owned())
+                .font(tk.tsm(500.).mono())
+                .color(tk.fg)
+                .wrap_anywhere()
+                .min_w(0.)
+                .shrink()
         };
+        let fingerprint = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.65))
+            .children(slot.lifehash(tk, &self.fingerprint, tk.r(2.25)))
+            .child(
+                col()
+                    .gap(tk.r(0.3))
+                    .child(ui::label(tk, &t("connections:pro.fingerprint")))
+                    .child(value(&self.fingerprint)),
+            );
+        let path = col()
+            .w_full()
+            .gap(tk.r(0.3))
+            .child(ui::label(tk, &t("connections:pro.path")))
+            .child(value(&self.path));
         let account = if self.expanded {
             self.account.clone()
         } else {
@@ -132,38 +147,54 @@ impl Summary {
                 &self.account[self.account.len() - 8..]
             )
         };
-        let toggle = button(
+        let toggle = crate::ui::icon_button(
             tk,
             "pro-show-key",
-            Variant::Ghost,
-            Size::Sm,
-            Some(if self.expanded { &I::EYE_OFF } else { &I::EYE }),
+            if self.expanded { &I::EYE_OFF } else { &I::EYE },
             &t(if self.expanded {
                 "connections:pro.hideAccountKey"
             } else {
                 "connections:pro.showAccountKey"
             }),
-            true,
         )
         .on_press(|a: &mut App| {
             if let Some(summary) = &mut a.wallets.pro.signer().summary {
                 summary.expanded = !summary.expanded;
             }
         });
-        ui::card(tk)
+        let key = row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .gap(tk.r(0.3))
+                    .child(ui::label(tk, &t("connections:pro.xpub")))
+                    .child(value(&account).w_full()),
+            )
+            .child(toggle);
+        let source = ui::group(
+            tk,
+            vec![
+                ui::label(tk, &t("connections:pro.via")),
+                title.min_h(tk.r(2.25)),
+            ],
+        );
+        col()
             .key("pro-key-summary")
-            .padding(tk.r(0.85))
-            .gap(tk.r(0.65))
-            .child(title)
-            .child(workspace::divider(tk))
-            .child(line(
-                "connections:pro.fingerprint",
-                &self.fingerprint,
-                slot.lifehash(&self.fingerprint, tk.r(1.5)),
-            ))
-            .child(line("connections:pro.path", &self.path, None))
-            .child(line("connections:pro.xpub", &account, None))
-            .child(row().w_full().child(toggle))
+            .w_full()
+            .gap(tk.r(0.9))
+            .child(setup_columns(tk, layout, name, source))
+            .child(
+                ui::card(tk)
+                    .padding(tk.r(0.95))
+                    .gap(tk.r(0.85))
+                    .child(setup_columns(tk, layout, fingerprint, path))
+                    .child(workspace::divider(tk))
+                    .child(key),
+            )
             .children(bsms.then(|| ui::helper(tk, &t("connections:draft.bsmsPending"))))
     }
 }
@@ -183,7 +214,7 @@ impl Slot {
 
     // One cached image per slot, discarded with the setup. The input is the
     // four fingerprint bytes, not their hex spelling or the account xpub.
-    pub(super) fn lifehash(&self, value: &str, size: f32) -> Option<El> {
+    pub(super) fn lifehash(&self, tk: &Tk, value: &str, size: f32) -> Option<El> {
         let fp = value.parse::<Fingerprint>().ok()?;
         let mut cache = self.image.borrow_mut();
         if cache.as_ref().is_none_or(|(last, _)| *last != fp) {
@@ -198,7 +229,8 @@ impl Slot {
             rune::el()
                 .pixels(&cache.as_ref()?.1)
                 .size(size, size)
-                .radius(size * 0.2)
+                .radius(size * 0.15)
+                .border(1., tk.fg.alpha(0.16))
                 .inert()
                 .a11y_hidden(),
         )

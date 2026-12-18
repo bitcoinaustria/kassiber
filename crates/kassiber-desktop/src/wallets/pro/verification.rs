@@ -186,7 +186,7 @@ fn signers(tk: &Tk, s: &Setup, v: &Value) -> El {
                 .child(
                     s.slots
                         .get(i)
-                        .and_then(|slot| slot.lifehash(fp, tk.r(1.7)))
+                        .and_then(|slot| slot.lifehash(tk, fp, tk.r(1.7)))
                         .unwrap_or_else(|| view::avatar(tk, fp, &name, false)),
                 )
                 .child(

@@ -106,13 +106,14 @@ not use a sample wallet’s network to configure the book.
    The multisig preset is 2 of 3. Choose a threshold from 1 through the
    signer count. Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
    allows 2 to 15. Individual devices may support fewer keys.
-   Pick a signer in the list to edit its public key. With more than five
-   signers, search by number, name or fingerprint. The key count shows
-   how many keys you have entered. Review checks them all. Each signer accepts one
+   Pick a signer tab above the editor. Scroll the tabs horizontally, or
+   for more than five signers search by number, name or fingerprint.
+   Each signer accepts one
    public account and an optional local name, such as “Finance” or “Backup”. If you picked
    USB in the catalog, the first slot opens with that device selected.
-   The policy preview uses local names or numbered placeholders for each
-   key. For another slot, choose **Connect hardware wallet** to use USB.
+   The sliders button (**Advanced settings**) shows a script preview using
+   local names or slot numbers in place of public keys.
+   For another slot, choose **USB device** to use USB.
    Check the device's account path. The default is account 0
    with coin type 0 on mainnet and 1 on test networks. Set **Account index**
    to read another account. The standard path for a single key is
@@ -135,8 +136,8 @@ not use a sample wallet’s network to configure the book.
    device of the selected type and choose its USB button. Compare pairing
    codes if prompted. Never enter private keys, PINs, seed words or wallet
    passphrases in Kassiber.
-3. Alternatively, choose **Air-gapped hardware wallet** to scan a QR or open a file, or
-   **Public account key** to enter a public account key (xpub/tpub and matching
+3. Alternatively, choose **QR code or file** to scan a QR or open a file, or
+   **Paste xpub** to enter a public account key (xpub/tpub and matching
    zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit), its master fingerprint and path. An origin such
    as `[12345678/84'/1'/0']` may precede the key. Supported public JSON
    forms include Coldcard generic and multisig exports and records with
@@ -154,10 +155,10 @@ not use a sample wallet’s network to configure the book.
    four fingerprint bytes. It helps you recognise a signer but cannot
    authenticate a key. Confirm the full details on a trusted device.
    In multisig, import one public key per signer. **Next signer**
-   advances to the next empty slot. Select any signer in the list to edit
-   that slot. Changing the policy or script type clears the keys.
-   Reducing the count removes trailing
-   slots. Choose **Review wallet** to check all
+   advances to the next empty slot. Changing the threshold keeps your keys.
+   Switching between single signature and multisig or changing the script
+   type clears them. Reducing the signer count removes the last slot.
+   Kassiber asks before discarding entered keys. Choose **Review wallet** to check all
    the keys together. Name the wallet here. Check the threshold, every fingerprint and
    derivation, and compare the first receive and change addresses independently
    on trusted devices. **Compare address** accepts either address as

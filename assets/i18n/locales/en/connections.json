@@ -257,6 +257,10 @@
     "broadcast": "Broadcast"
   },
   "pro": {
+    "usbDevice": "USB device",
+    "pasteKey": "Paste xpub",
+    "quorumLabel": "Required signatures",
+    "of": "of",
     "simulationBadge": "Simulation",
     "simulateRead": "Simulate USB read",
     "dropFile": "Drop a file here or paste text below",
@@ -370,8 +374,8 @@
     "pathInvalid": "Check the network and script type. Use only hardened path components.",
     "watchScript": "This script type supports watch-only wallets. Payments in Kassiber Pro are unavailable.",
     "simulationPath": "The simulation supports two devices with default paths and account 0.",
-    "resetKey": "Changing the signature policy or script type removes this key.",
-    "resize": "Changing policy or script type removes all keys. Reducing the signer count drops the last keys.",
+    "resetKey": "This change clears the keys you entered during setup. Continue?",
+    "resize": "Remove the last signer and their details from setup?",
     "qrSource": "QR code",
     "fileSource": "File",
     "publicSource": "Public account key",
