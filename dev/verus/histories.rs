@@ -26,14 +26,69 @@ struct Unit {
     price: usize,
 }
 
-fn rank(units: &mut [Unit], method: &str) {
-    units.sort_unstable_by_key(|u| match method {
-        "fifo" | "moving_average" | "moving_average_at" => (0, u.lot),
-        "lifo" => (0, usize::MAX - u.lot),
-        "lofo" => (u.price, u.lot),
-        "hifo" => (usize::MAX - u.price, u.lot),
-        _ => unreachable!(),
-    });
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    Fifo,
+    Lifo,
+    Hifo,
+    Lofo,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Case {
+    Wallet(Order),
+    Global(Order),
+    Transition(Order),
+    WalletAverage,
+    GlobalAverage,
+    Austria,
+}
+
+impl Case {
+    fn all() -> impl Iterator<Item = Self> {
+        [Order::Fifo, Order::Lifo, Order::Hifo, Order::Lofo]
+            .into_iter()
+            .flat_map(|o| [Self::Wallet(o), Self::Global(o), Self::Transition(o)])
+            .chain([Self::WalletAverage, Self::GlobalAverage, Self::Austria])
+    }
+
+    fn rank(self, units: &mut [Unit]) {
+        let order = match self {
+            Self::Wallet(o) | Self::Global(o) | Self::Transition(o) => o,
+            Self::WalletAverage | Self::GlobalAverage | Self::Austria => Order::Fifo,
+        };
+        units.sort_unstable_by_key(|u| match order {
+            Order::Fifo => (0, u.lot),
+            Order::Lifo => (0, usize::MAX - u.lot),
+            Order::Lofo => (u.price, u.lot),
+            Order::Hifo => (usize::MAX - u.price, u.lot),
+        });
+    }
+
+    fn compute(self, order: [usize; 3], rows: Vec<Value>) -> Value {
+        let (country, scope) = match self {
+            Self::Austria => (json!({"kind":"at"}), "global"),
+            Self::Transition(_) => (json!({"kind":"us"}), "global_then_wallet"),
+            Self::Global(_) | Self::GlobalAverage => (generic(), "global"),
+            Self::Wallet(_) | Self::WalletAverage => (generic(), "wallet"),
+        };
+        let method = match self {
+            Self::Wallet(o) | Self::Global(o) | Self::Transition(o) => match o {
+                Order::Fifo => "fifo",
+                Order::Lifo => "lifo",
+                Order::Hifo => "hifo",
+                Order::Lofo => "lofo",
+            },
+            Self::WalletAverage | Self::GlobalAverage => "moving_average",
+            Self::Austria => "moving_average_at",
+        };
+        let request = json!({"schema_version":1, "operation":"compute", "method":method,
+            "country":country, "pool_scope":scope, "wallet_order":order.map(|i| WALLETS[i]),
+            "assets":[{"asset":"BTC", "entries":rows}]});
+        let response: Value = serde_json::from_str(&compute(&request.to_string())).unwrap();
+        assert_eq!(response["ok"], true, "{}", response["error"]);
+        response
+    }
 }
 
 // Maintain a shared denominator. A withdrawal of k of n units leaves
@@ -100,10 +155,15 @@ fn check(value: &Value, expected: &BigInt, denominator: &BigInt, average: bool) 
     }
 }
 
-fn history(seed: u64, method: &str, transition: bool) {
+fn history(seed: u64, case: Case) {
     let mut rng = Random(seed);
-    let at = method == "moving_average_at";
-    let average = at || method == "moving_average";
+    let at = matches!(case, Case::Austria);
+    let average = matches!(
+        case,
+        Case::Austria | Case::WalletAverage | Case::GlobalAverage
+    );
+    let transition = matches!(case, Case::Transition(_));
+    let universal = matches!(case, Case::Global(_) | Case::GlobalAverage);
     // Each unit represents between one msat and one BTC.
     let places = [11, 8, 3, 0][rng.below(4)];
     let quantity = |n: usize| format!("{n}E{}", -(places as i32));
@@ -123,12 +183,13 @@ fn history(seed: u64, method: &str, transition: bool) {
     };
     let one = BigInt::from(1);
 
-    // Every history crosses New Year. An Austrian history closes each
-    // independent Neu pool with a sale to expose all its remaining basis.
-    for step in 0..(2 * CHANGE + if at { 3 } else { 0 }) {
-        let global = transition && step < CHANGE;
+    // Global and Austrian outputs have no wallet basis. Sell every
+    // remaining unit to observe the full cost of these pools instead.
+    let liquidate = universal || at;
+    for step in 0..(2 * CHANGE + if liquidate { WALLETS.len() } else { 0 }) {
+        let global = universal || (transition && step < CHANGE);
         if transition && step == CHANGE {
-            rank(&mut pooled, method);
+            case.rank(&mut pooled);
             let mut units = pooled.drain(..);
             for w in order {
                 wallets[w].extend(units.by_ref().take(held[w]));
@@ -170,7 +231,7 @@ fn history(seed: u64, method: &str, transition: bool) {
                 count,
             ));
             if average {
-                pools.basis[from] += &pools.denominator * (count * price);
+                pools.basis[if global { 0 } else { from }] += &pools.denominator * (count * price);
             }
             let mut row = buy(
                 id,
@@ -183,7 +244,7 @@ fn history(seed: u64, method: &str, transition: bool) {
             row
         } else {
             let to = (from + 1 + rng.below(2)) % 3;
-            let transfer = !at && rng.below(2) == 0;
+            let transfer = !close && !at && rng.below(2) == 0;
             let spent = if close || rng.below(4) == 0 {
                 n
             } else {
@@ -196,16 +257,18 @@ fn history(seed: u64, method: &str, transition: bool) {
             };
             let moved = spent - taxable;
             let price = 1 + rng.below(20);
-            let unit_cost = if average {
+            let unit_cost = if average && global {
+                pools.withdraw(0, units.len(), taxable, 0, 0)
+            } else if average {
                 pools.withdraw(from, n, spent, moved, to)
             } else {
                 0.into()
             };
             held[from] -= spent;
             held[to] += moved;
-            rank(units, method);
-            // Before the US transition the physical move changes counts
-            // only. No acquisition tag leaves the global pool with it.
+            case.rank(units);
+            // A physical move between wallets in one global pool changes
+            // counts only. No acquisition tag leaves with the principal.
             let removed: Vec<_> = units
                 .drain(..if global { taxable } else { spent })
                 .collect();
@@ -253,18 +316,7 @@ fn history(seed: u64, method: &str, transition: bool) {
         }
         rows.push(row);
     }
-    let (country, scope) = if at {
-        (json!({"kind":"at"}), "global")
-    } else if transition {
-        (json!({"kind":"us"}), "global_then_wallet")
-    } else {
-        (generic(), "wallet")
-    };
-    let request = json!({"schema_version":1, "operation":"compute", "method":method,
-        "country":country, "pool_scope":scope, "wallet_order":order.map(|i| WALLETS[i]),
-        "assets":[{"asset":"BTC", "entries":rows}]});
-    let response: Value = serde_json::from_str(&compute(&request.to_string())).unwrap();
-    assert_eq!(response["ok"], true, "{}", response["error"]);
+    let response = case.compute(order, rows);
     let asset = &response["assets"][0];
     let fragments = asset["gain_losses"].as_array().unwrap();
     assert_eq!(fragments.len(), expected.len());
@@ -287,7 +339,11 @@ fn history(seed: u64, method: &str, transition: bool) {
             average,
         );
     }
-    if !at {
+    if liquidate {
+        assert_eq!(held, [0; 3]);
+        assert!(pooled.is_empty() && wallets.iter().all(Vec::is_empty));
+        assert!(pools.basis.iter().all(|cost| cost == &BigInt::from(0)));
+    } else {
         let actual = asset["wallet_holdings"].as_array().unwrap();
         assert_eq!(actual.len(), held.iter().filter(|&&n| n > 0).count());
         for (i, label) in WALLETS.iter().enumerate() {
@@ -313,27 +369,15 @@ fn generated_books() {
     let count = std::env::var("SEEDS").unwrap().parse::<u64>().unwrap();
     let end = first.checked_add(count).expect("seed range overflow");
     std::thread::scope(|scope| {
-        for method in [
-            "fifo",
-            "lifo",
-            "hifo",
-            "lofo",
-            "moving_average",
-            "moving_average_at",
-        ] {
-            for transition in [false, true] {
-                if transition && method.starts_with("moving_average") {
-                    continue;
-                }
-                scope.spawn(move || {
-                    for seed in first..end {
-                        if let Err(payload) = std::panic::catch_unwind(|| history(seed, method, transition)) {
-                            eprintln!("Replay {method} transition={transition} with ./dev/verus/production.sh 1 {seed}");
-                            std::panic::resume_unwind(payload);
-                        }
+        for case in Case::all() {
+            scope.spawn(move || {
+                for seed in first..end {
+                    if let Err(payload) = std::panic::catch_unwind(|| history(seed, case)) {
+                        eprintln!("Replay {case:?} with ./dev/verus/production.sh 1 {seed}");
+                        std::panic::resume_unwind(payload);
                     }
-                });
-            }
+                }
+            });
         }
     });
 }

@@ -258,13 +258,22 @@ fn revising_a_transfer_changes_the_later_sales_basis() {
             .unwrap()
             .iter()
             .filter(|e| e["entry_type"] == "disposal")
-            .map(|e| exact_amount(&e["cost_basis"]))
+            .map(|e| (exact_amount(&e["proceeds"]), exact_amount(&e["cost_basis"])))
             .collect::<Vec<_>>()
     };
     // Two unrelated transactions realize the first sale and start B at
     // 200. Review carries the original 100 instead. Undo must recompute.
     let separate = rebuild(&[]);
-    assert_eq!(separate, [Decimal::from(100i64), Decimal::from(200i64)]);
-    assert_eq!(rebuild(&[reviewed]), [Decimal::from(100i64)]);
+    let purchase = Decimal::from(100i64);
+    let transfer = Decimal::from(200i64);
+    let sale = Decimal::from(300i64);
+    assert_eq!(
+        separate,
+        [
+            (transfer.clone(), purchase.clone()),
+            (sale.clone(), transfer)
+        ]
+    );
+    assert_eq!(rebuild(&[reviewed]), [(sale, purchase)]);
     assert_eq!(rebuild(&[]), separate);
 }

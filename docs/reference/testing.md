@@ -117,20 +117,21 @@ toolchain and the locked Cargo dependencies in the local cache. It builds
 optimized libraries offline. It needs no Verus installation or stored book.
 
 ```bash
-./dev/verus/production.sh                 # 100 seeds, 1,000 books
-./dev/verus/production.sh 10000           # 100,000 books
+./dev/verus/production.sh                 # 100 seeds, 1,500 books
+./dev/verus/production.sh 10000           # 150,000 books
 ./dev/verus/production.sh 1 437           # replay seed 437
 ```
 
-Each seed exercises FIFO, LIFO, HIFO and LOFO both per wallet and across the
-US transition from the global pool. Two more books cover wallet moving
-averages and separate Austrian Neu pools. The [reference calculation](../../dev/verus/histories.rs)
+Each seed exercises FIFO, LIFO, HIFO and LOFO in three settings, with a
+global pool, separate wallets and the US transition from global to wallet
+accounting. Three more books cover global and per-wallet moving averages
+and separate Austrian Neu pools. The [reference calculation](../../dev/verus/histories.rs)
 sorts individual units carrying their acquisition ids. Each book uses one
 unit size from 1 msat to 1 BTC. An exact rational share of pool basis moves
 with the principal. Fees consume units first. The comparison checks the
 sequence of fragments, acquisition and event ids, holding period classification,
-quantities, proceeds, basis, gains and remaining wallet holdings. Austrian
-books sell all remaining units to expose their basis.
+quantities, proceeds, basis, gains and remaining wallet holdings. Global
+and Austrian books sell all remaining units to expose their basis.
 
 Quantities, proceeds and lot costs must match exactly. For these bounded
 examples the comparison allows an absolute difference of at most 10⁻²²

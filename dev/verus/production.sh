@@ -8,7 +8,7 @@ if (( $# > 2 )) || [[ ! ${1-100} =~ ^[1-9][0-9]*$ || ! ${2-0} =~ ^[0-9]+$ ]]; th
   exit 2
 fi
 export SEEDS=${1-100} FIRST_SEED=${2-0}
-echo "Checking $SEEDS seeds from $FIRST_SEED with ten books per seed"
+echo "Checking $SEEDS seeds from $FIRST_SEED with fifteen books per seed"
 work="$(mktemp -d "${TMPDIR:-/tmp}/kassiber-production.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" RUSTUP_AUTO_INSTALL=0
@@ -16,7 +16,7 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" RUSTUP_AUTO_INSTALL=0
 # builds of serde_json with different feature sets.
 cargo build --offline --locked --release -p kassiber-pyjson -p kassiber-custody -p kassiber-tax-core \
   --message-format=json-render-diagnostics |
-  sed -nE 's#.*"filenames":\["([^"]*/lib(serde_json|kassiber_pyjson|kassiber_custody|kassiber_tax_core)[^"]*\.rlib)".*#\2=\1#p' > "$work/libs"
+  sed -nE 's#.*"filenames":\["([^"]*/lib(serde_json|kassiber_pyjson|kassiber_custody|kassiber_tax_core)(-[[:xdigit:]]+)?\.rlib)".*#\2=\1#p' > "$work/libs"
 args=()
 for name in serde_json kassiber_pyjson kassiber_custody kassiber_tax_core; do
   path="$(sed -n "s/^$name=//p" "$work/libs")"
