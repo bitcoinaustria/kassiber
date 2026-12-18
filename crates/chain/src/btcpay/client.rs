@@ -4,9 +4,7 @@
 use super::normalize::{field, text};
 use super::permissions::permission_label;
 use super::url::normalize_server_url;
-use crate::{
-    config, details, http, AppError, Backend, Consent, HttpClient, Result, RESPONSE_LIMIT,
-};
+use crate::{config, details, http, AppError, Consent, HttpClient, Result, RESPONSE_LIMIT};
 use kassiber_envelope::{dict, get, py_str, s};
 use kassiber_net::{Gate, HttpRequest, Request};
 use kassiber_pyjson::Value;
@@ -242,7 +240,7 @@ impl Greenfield {
         let mut config = backend.clone();
         config["url"] = serde_json::Value::String(base.clone());
         let withheld = config::credential_forms_of(&config, &[&token]);
-        let mut backend = Backend::new(&config, false)?;
+        let mut backend = super::credentialed_backend(&config)?;
         backend.request = backend.request.clone().with_action_binding(binding);
         Ok(Self {
             http: HttpClient::new(backend, gate, version),
@@ -400,6 +398,37 @@ mod withhold_tests {
     use super::*;
 
     const KEY: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn setup_and_greenfield_refuse_remote_plain_http_before_contact() {
+        use kassiber_net::{Ledger, Offline};
+        use serde_json::json;
+        let gate = Gate::new(|| Offline::Offline, Ledger::default());
+        let client = |cfg: &serde_json::Value| {
+            Greenfield::from_backend(cfg, gate.clone(), "test", [1; 32], None)
+        };
+        for mut cfg in [
+            json!({"url":"http://192.0.2.1"}),
+            json!({"url":"http://127.shop.example"}),
+            json!({"url":"http://localhost", "config":{"proxy":"socks5h://proxy.example:9050"}}),
+            json!({"url":"http://shop.onion", "tor_proxy":"proxy.example:9050"}),
+        ] {
+            cfg["kind"] = json!("btcpay");
+            cfg["token"] = json!(KEY);
+            assert_eq!(client(&cfg).err().unwrap().code, "plain_http_refused");
+            let error = super::super::probe(&gate, "test", &json!({}), Some(cfg)).unwrap_err();
+            assert_eq!(error.code, "plain_http_refused");
+        }
+        assert!(gate.ledger().snapshot(0, 10).records.is_empty());
+        for cfg in [
+            json!({"url":"https://shop.example","token":KEY}),
+            json!({"url":"http://127.0.0.1:8080","token":KEY}),
+            json!({"url":"http://[::1]","token":KEY}),
+            json!({"url":"http://shop.onion","tor_proxy":"127.0.0.1:9050","token":KEY}),
+        ] {
+            assert!(client(&cfg).is_ok());
+        }
+    }
 
     /// The provenance sync's error body (`test_btcpay_store_sync`): the
     /// server repeats the request's `Authorization: token KEY` in every

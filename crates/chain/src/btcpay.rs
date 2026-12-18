@@ -11,6 +11,22 @@ use kassiber_net::{Gate, HttpRequest};
 use probes::optional;
 use serde_json::json;
 
+// Both the desktop connection test and the Greenfield client send a bearer
+// credential. Check the effective proxy too, before granting any request.
+fn credentialed_backend(config: &Value) -> Result<Backend> {
+    let backend = Backend::new(config, false)?;
+    if kassiber_net::plain_http_hop(&backend.url, backend.proxy_url().as_deref()).is_some() {
+        return Err(AppError::new(
+            "plain_http_refused",
+            "Kassiber refused to send the BTCPay key over plain HTTP to another computer.",
+        )
+        .with_hint(
+            "Use HTTPS, a loopback address, or a .onion address through Tor on this computer.",
+        ));
+    }
+    Ok(backend)
+}
+
 /// `re.sub(r"[^a-z0-9_.-]+", "-", label.strip().lower()).strip("-")`.
 pub fn slug_label(label: &str) -> String {
     let lowered = kassiber_pytext::lower(kassiber_pytext::strip(label));
@@ -92,7 +108,7 @@ pub(crate) fn probe(
         .to_owned();
     config["url"] = json!(base);
     config["timeout"] = json!(timeout);
-    let backend = Backend::new(&config, false)?;
+    let backend = credentialed_backend(&config)?;
     let consent = Consent::explicit_trigger(backend.request());
     let client = HttpClient::new(backend, gate.clone(), version);
     let url = format!("{base}/api/v1/stores");

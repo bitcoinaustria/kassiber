@@ -272,7 +272,8 @@ kassiber wallets identify --txid <64-hex> --verify-on-chain --verify-backend mem
 
 Import into an existing wallet when the file represents the same real wallet.
 
-BTCPay (Greenfield API):
+BTCPay (Greenfield API) requires HTTPS for remote servers, including LAN
+servers. HTTP is allowed for loopback and onion services through local Tor.
 
 ```bash
 # 1. Permissions and a pre-filled BTCPay link; no network request.

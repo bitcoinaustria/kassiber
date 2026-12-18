@@ -534,6 +534,12 @@ or slash is removed.
 
 #### 2. Inspect the key and stores
 
+Use HTTPS for a remote BTCPay server, including one on your LAN. For
+HTTP, Kassiber accepts loopback addresses and onion services reached
+through Tor on this computer. A remote HTTP server or remote proxy on
+an HTTP route is refused before sending the key, including for saved
+connections and wallet syncs.
+
 `kassiber btcpay inspect --backend NAME` (desktop: **Check key and stores**)
 reads the server version and sync state, the key's own permissions, every
 visible store, its enabled payment methods, and the first receive addresses of
@@ -548,7 +554,7 @@ each on-chain store wallet. It reports:
 - stores that pay into the same wallet (same address preview), existing
   wallets Kassiber already tracks for a store (local ownership match of the
   preview addresses), other saved keys for the same server, the detected
-  network, and transport warnings for plain `http://`.
+  network and transport.
 
 The preview addresses are only used in memory; the plan carries an opaque
 `wallet_fingerprint`.
