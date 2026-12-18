@@ -1851,7 +1851,11 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                         .center_y()
                         .justify_between()
                         .role("button")
-                        .label(format!("{} {}", model::row_meta(it), model::row_amount(it)))
+                        .label(if hidden {
+                            format!("{} · {}", t("common:state.hidden"), q.offset + n + 1)
+                        } else {
+                            format!("{} {}", model::row_meta(it), model::row_amount(it))
+                        })
                         .focusable(true)
                         .hover_group()
                         .on_press(move |a: &mut App| {

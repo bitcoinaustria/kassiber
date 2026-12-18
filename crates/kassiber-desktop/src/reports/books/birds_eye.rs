@@ -1343,18 +1343,14 @@ fn recent_row(
     } else {
         "chrome:currencyToggleText.showBitcoin"
     });
-    let amount = sensitive(
-        primary.clone(),
+    let amount = crate::ui::amount_button(
+        primary,
         tk.tsm(600.0).features("'tnum' 1"),
         ink,
         hide,
+        toggle,
     )
     .key(format!("be-recent-amount-{}", r.id))
-    .role("button")
-    .label(primary)
-    .description(toggle.clone())
-    .help(toggle)
-    .focusable(true)
     .on_press(|a: &mut App| {
         a.prefs.currency = if a.prefs.currency == Currency::Btc {
             Currency::Fiat
@@ -1362,7 +1358,11 @@ fn recent_row(
             Currency::Btc
         }
     });
-    let counterparty = crate::overview::counterparty_label(r);
+    let counterparty = if hide {
+        t("common:state.hidden")
+    } else {
+        crate::overview::counterparty_label(r)
+    };
     let (id, book) = (r.id.clone(), scope);
     row()
         .key(format!("be-recent-row-{i}"))

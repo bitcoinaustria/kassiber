@@ -310,7 +310,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         .filter(|_| amount_btc != 0.0)
         .map(|nr| nr * amount_btc * impact);
     let change = match (now_rate(app), rate) {
-        _ if now_currency != then_currency => None,
+        _ if app.prefs.hide_shares() || now_currency != then_currency => None,
         (Some(nr), Some(rt)) => Some((nr - rt) / rt * 100.0),
         _ => None,
     };
@@ -394,7 +394,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             };
             e = e
                 .role("button")
-                .label(s.clone())
+                .label(if hide { crate::ui::hidden_amount() } else { s })
                 .description(hint.clone())
                 .focusable(true)
                 .help(hint)
@@ -915,4 +915,34 @@ fn excluded_banner(tk: &Tk, o: &Open) -> El {
                 }
             }),
         )
+}
+
+#[test]
+fn priced_header_masks_both_currency_button_names() {
+    use crate::app::Privacy;
+    let size = (920., 360.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "header",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, _| {
+            let r = serde_json::json!({"amountSat":3456789, "eur":735.27, "fiatCurrency":"EUR"});
+            header(
+                app,
+                &app.tk(),
+                &Open::new("test", Tab::Details, vec![]),
+                &r,
+                true,
+            )
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    for privacy in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
+        rt.update(|a, _| a.prefs.privacy = privacy);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        for value in ["0.03456789", "735,27"] {
+            assert_eq!(tree.contains(value), privacy == Privacy::Normal);
+        }
+    }
 }

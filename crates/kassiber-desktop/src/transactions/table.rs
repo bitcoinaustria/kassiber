@@ -270,8 +270,13 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     let title = if row_title.is_empty() {
         sensitive(short_txid(&r.txn_id), tk.tsm(500.0).mono(), tk.fg, hide)
     } else {
-        sensitive(row_title.clone(), tk.tsm(500.0), tk.fg, hide)
-            .help_when_truncated(row_title.clone())
+        crate::ui::oneline::revealed_sensitive(
+            row_title.clone(),
+            crate::ui::Cut::End,
+            tk.tsm(500.0),
+            tk.fg,
+            hide,
+        )
     };
     // The kind chip only when it says something the title doesn't.
     let cls = r
@@ -452,16 +457,14 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         .w_full()
         .items_end()
         .child(
-            sensitive(
-                primary.clone(),
+            crate::ui::amount_button(
+                primary,
                 tk.tsm(600.0).features("'tnum' 1"),
                 amount_color(tk, flow),
                 hide,
+                toggle_label,
             )
             .key(format!("txs-amt-{}", r.id))
-            .role("button")
-            .label(primary)
-            .help(toggle_label)
             .cursor(rune::Cursor::Pointer)
             .on_press(|a: &mut App| {
                 a.prefs.currency = if a.prefs.currency == Currency::Fiat {
@@ -521,7 +524,10 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         tk.r(2.0),
         &I::ELLIPSIS,
         tk.r(1.0),
-        tr("transactions:table.row.actionsAria", &[("txid", &r.txn_id)]),
+        tr(
+            "transactions:table.row.actionsAria",
+            &[("txid", if hide { crate::theme::MASK } else { &r.txn_id })],
+        ),
     )
     .menu_trigger(menu_open, move |a: &mut App| {
         let p = Popup::RowMenu(id.clone());
@@ -1856,4 +1862,91 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .on_press(close)
             .child(dialog),
     );
+}
+
+#[test]
+fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
+    use crate::app::Privacy;
+    let size = (1800.0, 1200.0);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "transaction-privacy",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, cx| {
+            let tk = Tk::new(true, 1.0);
+            let mut layer = vec![];
+            col()
+                .w_full()
+                .child(super::workbench::view(app, cx, &tk, &mut layer))
+                .child(view(app, cx, &tk, &mut layer))
+                .children(layer)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.0));
+    rt.state.txs.dash = Some(super::Dash {
+        summary: json!({"incoming":{"count":1,"btc":30.91130771,"eur":987.65}}),
+        ..Default::default()
+    });
+    rt.state.txs.rows = vec![
+        Row::parse(
+            &json!({"id":"income","amountSat":12000,"eur":432.15,"counter":"Sensitive merchant"}),
+        ),
+        Row::parse(&json!({
+            "id":"swap","type":"Swap","amountSat":2400000,"eur":682.17,
+            "pair":{"type":"swap","outWallet":"Sensitive source","inWallet":"Sensitive target"}
+        })),
+    ];
+    rt.state.txs.filtered = vec![0, 1];
+    rt.state.txs.list = super::ListState::Ready;
+    for currency in [Currency::Btc, Currency::Fiat] {
+        let values = if currency == Currency::Btc {
+            ["30.91130771", "0.00012000", "0.02400000"]
+        } else {
+            ["987,65", "432,15", "682,17"]
+        };
+        for privacy in [
+            Privacy::Normal,
+            Privacy::HideAmounts,
+            Privacy::HideAll,
+            Privacy::Normal,
+        ] {
+            rt.update(|a, _| {
+                a.prefs.currency = currency;
+                a.prefs.privacy = privacy;
+            });
+            rt.frame(1.0 / 60.0);
+            let tree = rt.accessibility_json().to_string();
+            let els = rt.elements();
+            let visible = privacy == Privacy::Normal;
+            for value in values {
+                assert_eq!(
+                    tree.contains(value),
+                    visible,
+                    "accessibility {privacy:?} {value}"
+                );
+                assert_eq!(
+                    els.iter()
+                        .any(|e| e.text.as_deref().is_some_and(|s| s.contains(value))),
+                    visible,
+                    "paint {privacy:?} {value}"
+                );
+            }
+            if !visible {
+                assert!(tree.contains(&crate::ui::hidden_amount()));
+                assert!(!tree.contains("Sensitive "));
+                for value in ["0.00012000", "0.02400000", "432,15", "682,17"] {
+                    assert!(!tree.contains(value));
+                    assert!(
+                        !els.iter()
+                            .any(|e| e.text.as_deref().is_some_and(|s| s.contains(value)))
+                    );
+                }
+                assert!(
+                    crate::ui::oneline::probe::hovers(&els)
+                        .iter()
+                        .all(|h| !h.contains("Sensitive merchant"))
+                );
+            }
+        }
+    }
 }

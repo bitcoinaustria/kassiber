@@ -1617,9 +1617,14 @@ stays on the CPU renderer, which repaints only what changed, until a frame needs
 something only the GPU draws. On Linux that frame moves the window to lavapipe,
 which redraws the entire window every frame.
 
-On the CPU renderer, Kassiber masks hidden amounts with bullets or leaves them
-blank because the CPU painter can skip a blur and reveal the amount. Glass
-surfaces use a nearly opaque fill without backdrop blur, turns snap to quarter
+The shared sensitive-text component replaces hidden values with a fixed set of
+bullets before drawing. On a GPU the blur applies only to those bullets.
+Transaction currency switches announce a hidden amount while keeping their
+currency action available. The capital gain explanation hides the whole
+calculation, including its individual amounts and evidence.
+
+On the CPU renderer, glass surfaces use a nearly opaque fill without
+backdrop blur, turns snap to quarter
 turns and the transaction graph draws its 2.5D view. A window on a software GPU
 also gets reduced motion. `KASSIBER_REDUCED_EFFECTS=1` enables these changes on
 any renderer. With `=0`, a GPU uses full effects. The CPU painter always keeps

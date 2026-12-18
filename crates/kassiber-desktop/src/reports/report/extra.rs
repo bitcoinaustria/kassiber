@@ -5,7 +5,6 @@ use serde_json::Value;
 
 use super::model;
 use crate::app::{App, Load};
-use crate::gpu::Privacy;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -104,6 +103,10 @@ pub fn explanation_body(app: &App, tk: &Tk, d: &Value, reference: &Value) -> El 
         )
         .role("alert");
     }
+    // A blurred container would still expose each amount to assistive tools.
+    if app.prefs.hide_sensitive() {
+        return para(tk, crate::ui::hidden_amount(), true);
+    }
     let cur = s(&d["currency"]);
     let version = s(&reference["input_version"]);
     let totals = &d["totals"];
@@ -186,9 +189,7 @@ pub fn explanation_body(app: &App, tk: &Tk, d: &Value, reference: &Value) -> El 
     if d["custody_truncated"].as_bool() == Some(true) {
         custody = custody.child(para(tk, t("journals:explanation.custodyTruncated"), false));
     }
-    let hidden = app.prefs.hide_sensitive();
-    let out = out.child(custody);
-    out.privacy(hidden)
+    out.child(custody)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -523,4 +524,37 @@ fn source(app: &App, tk: &Tk, src: &Value, label: &str, reference: &Value, node:
             .child(dl);
     }
     d
+}
+
+#[test]
+fn concealed_calculation_omits_exact_operands_and_links() {
+    let size = (820., 600.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "gain",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, _| {
+            let data = serde_json::json!({"status":"available", "currency":"EUR",
+                "totals":{"proceeds_exact":"135.7531"},
+                "calculation":{"fragments":[{"quantity_msat_exact":"2345678123"}]}
+            });
+            explanation_body(app, &app.tk(), &data, &Value::Null)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    for privacy in [
+        crate::app::Privacy::Normal,
+        crate::app::Privacy::HideAmounts,
+    ] {
+        rt.update(|a, _| a.prefs.privacy = privacy);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        assert_eq!(
+            rt.find("rep-explain-link").is_some(),
+            !rt.state.prefs.hide_sensitive()
+        );
+        for v in ["135.7531", "2345678123"] {
+            assert_eq!(tree.contains(v), !rt.state.prefs.hide_sensitive());
+        }
+    }
 }
