@@ -170,7 +170,11 @@ pub(super) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String
 fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot) -> El {
     let hide = app.prefs.hide_sensitive();
     let chip = flow_chip(tk, r.flow);
-    let counterparty = counterparty_label(r);
+    let counterparty = if hide {
+        t("common:state.hidden")
+    } else {
+        counterparty_label(r)
+    };
     let type_label = super::l10n::type_label(&r.type_label, r.flow);
     // `leading-tight` (1.25) on both columns: 13 px lines are 16.25 pt, `text-2xs` 12.49 pt.
     let small = TextStyle::new(tk.r(0.694), 400.0).lh(tk.r(0.694) * 1.25);
@@ -216,22 +220,16 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
     } else {
         "chrome:currencyToggleText.showBitcoin"
     });
-    // CurrencyToggleText: the amount names the control; the switch is its description/title.
-    let amount = sensitive(
-        primary.clone(),
+    let amount = crate::ui::amount_button(
+        primary,
         TextStyle::new(13.0, 600.0)
             .lh(13.0 * 1.25)
             .features("'tnum' 1"),
         amount_ink(tk, r.flow),
         hide,
+        toggle_label,
     )
-    .key(slot.key(format!("recent-amount-{}", r.id)))
-    .role("button")
-    // Blurred, not masked: the name stays the amount, as the web's span text does.
-    .label(primary)
-    .description(toggle_label.clone())
-    .help(toggle_label)
-    .focusable(true);
+    .key(slot.key(format!("recent-amount-{}", r.id)));
     let amount = super::grid::press(amount, WidgetId::Recent, slot.pv, |a| {
         a.prefs.currency = if a.prefs.currency == Currency::Btc {
             Currency::Fiat

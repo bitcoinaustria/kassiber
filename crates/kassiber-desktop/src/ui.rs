@@ -51,29 +51,40 @@ pub fn ic(i: &'static Icon, size: f32, color: Color) -> El {
     icon(i, size).color(color)
 }
 
-/// Hidden text is announced as masked and drawn with bullets on the CPU or a blur on the GPU.
+/// Never give a renderer the original glyphs when hidden. Blur is decorative only:
+/// a fixed radius leaves large figures legible and the CPU painter can skip it entirely.
 pub fn sensitive(s: impl Into<String>, style: TextStyle, color: Color, hidden: bool) -> El {
     let s = s.into();
     if hidden {
-        let name = masked_name(&s);
-        // The CPU renderer draws a layer blur in the clear (`crate::gpu`): there the value is
-        // bullets, one per character, and never drawn.
-        let masked = if crate::gpu::cpu_safe() {
-            text(
-                s.chars()
-                    .map(|c| if c.is_whitespace() { c } else { '•' })
-                    .collect::<String>(),
-            )
-        } else {
-            text(s).privacy(true)
-        };
-        masked
+        text(crate::theme::MASK)
+            .privacy(!crate::gpu::cpu_safe())
             .font(style)
             .color(color.alpha(color.a * 0.85))
-            .label(name)
+            .label(masked_name(&s))
     } else {
         text(s).font(style).color(color)
     }
+}
+
+/// Currency switches need an explicit accessible name, including when nested in a row.
+pub fn amount_button(
+    amount: String,
+    style: TextStyle,
+    ink: Color,
+    hidden: bool,
+    hint: String,
+) -> El {
+    let label = if hidden {
+        hidden_amount()
+    } else {
+        amount.clone()
+    };
+    sensitive(amount, style, ink, hidden)
+        .role("button")
+        .label(label)
+        .description(hint.clone())
+        .help(hint)
+        .focusable(true)
 }
 
 /// Use Rune's password semantics for AccessKit (editable, no value or text runs).
