@@ -1,4 +1,5 @@
 // Appended to the existing book_settings test module by production.sh.
+mod histories;
 use kassiber_custody::quantity::allocation::allocate_msat_fifo;
 use kassiber_tax_core::decimal::Decimal;
 
@@ -189,4 +190,81 @@ fn suspended_residual_and_disputed_claims_stay_ineligible() {
         check(&[], &[])["eligible_decisions"][0]["state"],
         "external_presumed"
     );
+}
+
+#[test]
+fn revising_a_transfer_changes_the_later_sales_basis() {
+    use kassiber_custody::{finalized_projection, ledger_request, quantity};
+    const BTC: u64 = 100_000_000_000;
+    let profile = json!({"id":"p","label":"Owner","tax_country":"generic","fiat_currency":"EUR",
+        "gains_algorithm":"FIFO","cost_basis_pool_scope":"wallet","tax_long_term_days":365});
+    let wallets = ["A", "B"].map(|id| (json!(id), json!({"id":id,"label":id})));
+    let mut rows = json!({});
+    let mut observations = vec![];
+    let mut events = vec![];
+    for (i, (id, wallet, direction, price)) in [
+        ("buy", "A", "inbound", 100),
+        ("send", "A", "outbound", 200),
+        ("receive", "B", "inbound", 200),
+        ("sale", "B", "outbound", 300),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hash = format!("{i:064x}");
+        let date = format!("2025-01-0{}T12:00:00Z", i + 1);
+        let key = json!({"chain":"bitcoin","network":"main","native_namespace":"source","native_event_id":id});
+        let leg = json!({"transaction_id":id,"anchor_transaction_id":id,"wallet_id":wallet,
+            "profile_id":"p","asset":"BTC","direction":direction,"amount_msat":BTC,"fee_msat":0,
+            "occurred_at":date,"quantity_hash":hash,"evidence_detail_hash":"b".repeat(64),"event_key":key});
+        events.push(json!({"event_key":key,"observation_aliases":[[id,hash]],"legs":[leg]}));
+        observations.push(leg);
+        rows[id] = json!({"id":id,"wallet_id":wallet,"wallet_label":wallet,"asset":"BTC","amount":BTC,"fee":0,
+            "direction":direction,"occurred_at":date,"fiat_rate_exact":price.to_string(),"fiat_currency":"EUR",
+            "kind":if direction=="inbound" {"buy"} else {"sell"}});
+    }
+    let canonical = json!({"events":events});
+    let slice = |i: usize| json!({"observation_hash":observations[i]["quantity_hash"],"start_msat":0,"end_msat":BTC});
+    let reviewed = json!({"claim_id":"move","state":"internal_reviewed","reason":"reviewed",
+        "priority":{"value":10},"source":slice(1),"target":slice(2)});
+    let rebuild = |claims: &[Value]| {
+        let projection = quantity::project(&observations, claims).unwrap();
+        let eligibility =
+            quantity::runtime::tax_eligibility(&canonical, &projection, &[], &rows).unwrap();
+        let eligible: Vec<_> = eligibility["eligible_decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| &d["source"])
+            .collect();
+        let result = finalized_projection::primitive(&json!({"op":"finalize","profile":profile,
+            "rows":rows,"observations":observations,"events":events,"decisions":projection["decisions"],
+            "eligible":eligible,"pool_barriers":[],"payouts":[]}));
+        let finalized = &result["expected"];
+        assert!(finalized.is_object(), "{result}");
+        let ledger_request::Outcome::Request(request) =
+            ledger_request::build_request(&profile, finalized, &wallets, "ledger").unwrap()
+        else {
+            panic!("no finalized rows")
+        };
+        let report: Value = serde_json::from_str(&kassiber_tax_core::ledger(
+            &ledger_request::request_json(&request),
+        ))
+        .unwrap();
+        assert_eq!(report["ok"], true, "{report}");
+        assert_eq!(report["quarantines"], json!([]));
+        report["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["entry_type"] == "disposal")
+            .map(|e| exact_amount(&e["cost_basis"]))
+            .collect::<Vec<_>>()
+    };
+    // Two unrelated transactions realize the first sale and start B at
+    // 200. Review carries the original 100 instead. Undo must recompute.
+    let separate = rebuild(&[]);
+    assert_eq!(separate, [Decimal::from(100i64), Decimal::from(200i64)]);
+    assert_eq!(rebuild(&[reviewed]), [Decimal::from(100i64)]);
+    assert_eq!(rebuild(&[]), separate);
 }

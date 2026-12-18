@@ -95,10 +95,12 @@ different scopes.
 
 Two additional local checks run only when invoked explicitly.
 
-- `./dev/verus/production.sh` uses Cargo offline with the locked dependencies
-  already cached. It exercises the compiled public APIs with synthetic inputs,
-  including FIFO interval intersections, quantities above `u128`, repeated
-  transfers with fees, Austrian rounding and disputed custody claims.
+- `./dev/verus/production.sh` compares the compiled Rust APIs with an
+  independent calculation on synthetic books. It also checks FIFO interval
+  intersections, quantities above `u128`, repeated transfers with fees,
+  Austrian rounding and disputed claims. One scenario follows a change
+  in reviewed custody through projection, request construction and the
+  schema-2 ledger, then checks the result after undoing the change.
 - `./dev/verus/test.sh` injects mistakes into disposable source copies and
   requires specific proof failures or source mismatch errors. Run it after
   changing the harness or proofs.
@@ -107,6 +109,35 @@ If a source boundary moves, review the extraction with the implementation.
 For a failed proof, check the contract and the Rust change before changing
 either. When updating Rust, choose a matching Verus release
 and review the version in the script and the archive digests together.
+
+### Generated accounting histories
+
+The [local runner](../../dev/verus/production.sh) needs the pinned Rust
+toolchain and the locked Cargo dependencies in the local cache. It builds
+optimized libraries offline. It needs no Verus installation or stored book.
+
+```bash
+./dev/verus/production.sh                 # 100 seeds, 1,000 books
+./dev/verus/production.sh 10000           # 100,000 books
+./dev/verus/production.sh 1 437           # replay seed 437
+```
+
+Each seed exercises FIFO, LIFO, HIFO and LOFO both per wallet and across the
+US transition from the global pool. Two more books cover wallet moving
+averages and separate Austrian Neu pools. The [reference calculation](../../dev/verus/histories.rs)
+sorts individual units carrying their acquisition ids. Each book uses one
+unit size from 1 msat to 1 BTC. An exact rational share of pool basis moves
+with the principal. Fees consume units first. The comparison checks the
+sequence of fragments, acquisition and event ids, holding period classification,
+quantities, proceeds, basis, gains and remaining wallet holdings. Austrian
+books sell all remaining units to expose their basis.
+
+Quantities, proceeds and lot costs must match exactly. For these bounded
+examples the comparison allows an absolute difference of at most 10⁻²²
+fiat units in average costs and derived gains to accommodate RP2 rounding.
+This is a test threshold, not a general error bound. Failures print a replay
+command. Check the generated inputs, reference assumptions and engine
+output before treating a difference as a product defect.
 
 ## Tax engine backends
 

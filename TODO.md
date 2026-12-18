@@ -1937,6 +1937,9 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   withdrawal fee caps and shared payment ranges. Extend coverage to lot
   consumption, FIFO, wallet basis, Austrian pools, custody eligibility and
   report admission. Keep release CI unchanged.
+- [x] Compare [generated accounting histories](docs/reference/testing.md#generated-accounting-histories)
+  against a local unit-by-unit reference with exact rational pool costs,
+  including the US allocation change and separate Austrian Neu pools.
 - [x] Include the sending wallet's own network fee alongside the classified
   residual of a missing-wallet bridge. The gap story checks both the exact
   debit and the empty sending wallet.
