@@ -138,8 +138,10 @@ not use a sample wallet’s network to configure the book.
    passphrases in Kassiber.
 3. Alternatively, choose **QR code or file** to scan a QR or open a file, or
    **Paste xpub** to enter a public account key (xpub/tpub and matching
-   zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit), its master fingerprint and path. An origin such
-   as `[12345678/84'/1'/0']` may precede the key. Supported public JSON
+   zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit).
+   Pasting a bare key reveals the master fingerprint and account path fields.
+   An origin such as `[12345678/84'/1'/0']` before the key supplies both values.
+   Supported public JSON
    forms include Coldcard generic and multisig exports and records with
    `masterFingerprint`, `derivation` and `xpub`. Account text is limited to 32 KiB.
    For multisig, choose **Load BSMS key** for each signer’s signed plaintext

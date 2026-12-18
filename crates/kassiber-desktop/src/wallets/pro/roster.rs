@@ -94,12 +94,15 @@ fn tab(tk: &Tk, s: &Setup, i: usize, query: &str) -> Option<El> {
     }))
 }
 
-pub(super) fn with_editor(tk: &Tk, s: &Setup, editor: El) -> El {
+pub(super) fn with_editor(tk: &Tk, s: &Setup, editor: El, roomy: bool) -> El {
     if !s.adding || s.slots.len() == 1 {
         return editor;
     }
     let total = s.slots.len();
-    let mut body = col().key("pro-signers").w_full().gap(tk.r(1.25));
+    let mut body = col()
+        .key("pro-signers")
+        .w_full()
+        .gap(tk.r(if roomy { 2. } else { 1.25 }));
     if total > 5 {
         let find = t("connections:walletTask.findSigner");
         let input = crate::ui::fields::clearable_search(

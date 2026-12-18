@@ -10,7 +10,11 @@ use crate::{
 use rune::{Cx, El, ScrollSpec, col, el, row, text};
 
 const RAIL: f32 = 14.75;
-const SETUP_WIDTH: f32 = 55.;
+
+// Keep the modal, its centering offset and the editor's breakpoints in sync.
+pub(super) fn setup_width(tk: &Tk, window: f32) -> f32 {
+    (window - tk.r(2.)).clamp(0., tk.r(68.))
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
@@ -27,11 +31,14 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    pub fn roomy_setup(self, tk: &Tk) -> bool {
+        self.width >= tk.r(60.)
+    }
+
     pub fn setup(a: &App, cx: &Cx<App>, tk: &Tk, simulation: bool) -> Self {
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
         let dialog = super::pro::in_dialog(a);
-        // Both the full-page and modal variants use the same inset and frame.
-        let width = (width - tk.r(2.)).min(tk.r(SETUP_WIDTH));
+        let width = setup_width(tk, width);
         Self {
             dialog,
             embedded: false,
@@ -330,7 +337,14 @@ impl Page<'_> {
     }
 
     fn setup_frame(self, tk: &Tk, layout: Layout) -> El {
-        let inset = tk.r(if layout.split { 1.6 } else { 1.1 });
+        let roomy = layout.roomy_setup(tk);
+        let inset = tk.r(if roomy {
+            2.5
+        } else if layout.split {
+            1.6
+        } else {
+            1.1
+        });
         let mut meta = row().center_y().gap(tk.r(0.65)).flex_wrap().child(
             text(super::common::network_name(
                 Some("bitcoin"),
@@ -350,7 +364,7 @@ impl Page<'_> {
             .center_y()
             .gap(tk.r(0.85))
             .px(inset)
-            .py(tk.r(1.15))
+            .py(tk.r(if roomy { 1.45 } else { 1.15 }))
             .child(
                 col()
                     .w(0.)
@@ -374,7 +388,7 @@ impl Page<'_> {
         let mut frame = crate::ui::surface(tk)
             .key("wallet-task-viewport")
             .w_full()
-            .max_w(tk.r(SETUP_WIDTH))
+            .max_w(layout.width)
             .min_h(0.)
             .shrink()
             .clip_rounded(tk.r(1.))
@@ -389,11 +403,15 @@ impl Page<'_> {
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
-                    .child(self.content.px(inset).py(tk.r(1.5))),
+                    .child(
+                        self.content
+                            .px(inset)
+                            .py(tk.r(if roomy { 1.85 } else { 1.5 })),
+                    ),
             );
         let mut actions = self.actions.into_iter();
         if let Some(back) = actions.next() {
-            frame = frame.child(divider(tk)).child(
+            frame = frame.child(el().grow(1.)).child(divider(tk)).child(
                 row()
                     .key("wallet-task-actions")
                     .w_full()

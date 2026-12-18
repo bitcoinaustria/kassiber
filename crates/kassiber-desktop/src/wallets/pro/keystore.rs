@@ -125,17 +125,17 @@ impl Summary {
             .w_full()
             .center_y()
             .gap(tk.r(0.65))
-            .children(slot.lifehash(tk, &self.fingerprint, tk.r(2.25)))
+            .children(slot.lifehash(tk, &self.fingerprint, tk.r(2.5)))
             .child(
                 col()
-                    .gap(tk.r(0.3))
-                    .child(ui::label(tk, &t("connections:pro.fingerprint")))
+                    .gap(tk.r(0.45))
+                    .child(caption(tk, &t("connections:pro.fingerprint")))
                     .child(value(&self.fingerprint)),
             );
         let path = col()
             .w_full()
-            .gap(tk.r(0.3))
-            .child(ui::label(tk, &t("connections:pro.path")))
+            .gap(tk.r(0.45))
+            .child(caption(tk, &t("connections:pro.path")))
             .child(value(&self.path));
         let account = if self.expanded {
             self.account.clone()
@@ -162,39 +162,32 @@ impl Summary {
                 summary.expanded = !summary.expanded;
             }
         });
-        let key = row()
+        let key = col()
             .w_full()
-            .center_y()
-            .gap(tk.r(0.5))
+            .gap(tk.r(0.25))
+            .child(caption(tk, &t("connections:pro.xpub")))
             .child(
-                col()
-                    .w(0.)
-                    .grow(1.)
-                    .gap(tk.r(0.3))
-                    .child(ui::label(tk, &t("connections:pro.xpub")))
-                    .child(value(&account).w_full()),
-            )
-            .child(toggle);
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk.r(0.5))
+                    .child(value(&account))
+                    .child(toggle),
+            );
         let source = ui::group(
             tk,
             vec![
-                ui::label(tk, &t("connections:pro.via")),
+                caption(tk, &t("connections:pro.via")),
                 title.min_h(tk.r(2.25)),
             ],
         );
         col()
             .key("pro-key-summary")
             .w_full()
-            .gap(tk.r(0.9))
+            .gap(tk.r(if layout.split { 1.65 } else { 1.15 }))
             .child(setup_columns(tk, layout, name, source))
-            .child(
-                ui::card(tk)
-                    .padding(tk.r(0.95))
-                    .gap(tk.r(0.85))
-                    .child(setup_columns(tk, layout, fingerprint, path))
-                    .child(workspace::divider(tk))
-                    .child(key),
-            )
+            .child(setup_columns(tk, layout, fingerprint, path))
+            .child(key)
             .children(bsms.then(|| ui::helper(tk, &t("connections:draft.bsmsPending"))))
     }
 }
