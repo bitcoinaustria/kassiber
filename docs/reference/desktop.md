@@ -1379,7 +1379,8 @@ again at export and requires separate confirmation for extra disclosures.
 Privacy Mirror is the dedicated desktop page for local privacy linkage. It
 reads `ui.reports.privacy_mirror` and shows exposure summary, adversary cards,
 wallet/transaction/UTXO rows, timeline, coverage, unknowns, evidence
-drilldowns, and a PSBT/what-if panel. The page
+drilldowns, and a PSBT/what-if panel. Findings open directly with the metrics
+and coverage status. Empty or inconclusive results explain what is missing. The page
 is local-only, read-only, advisory-only, shows degraded states instead of
 standing reassurance badges, and uses the normal desktop daemon allowlist; it
 does not sync, sign, broadcast, select coins, or mutate accounting data.
@@ -1390,9 +1391,8 @@ keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
 urgent problem. A public key alone cannot spend coins today. The dashboard
 shows the assessed balance, the balance behind exposed keys and its share.
-The headline counts funded addresses with exposed keys across both kinds.
 Coverage gaps stay visible above the dashboard and in the full-page list.
-Select **Optional · Q-day prep** for an explanation of the check.
+Select the information icon beside refresh for an explanation of the check.
 **Coins by key exposure** shows one bar with amounts and counts below it.
 Hover over a group for guidance or select it to inspect just that group.
 In the card header, **Count Taproot from** offers

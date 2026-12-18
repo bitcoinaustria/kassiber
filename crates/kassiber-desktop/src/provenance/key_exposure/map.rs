@@ -548,15 +548,20 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let inner = (width - 2. * tk.card_pad() - 2.).max(0.);
     let caption = crate::overview::grid::frame::caption(tk, &I::KEY_ROUND, &title);
     let controls = taproot_choice(app, tk);
-    let head = if inner >= tk.r(35.) {
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.75))
-            .child(caption.w(0.).grow(1.))
-            .child(controls)
+    let head = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(caption.w(0.).grow(1.));
+    let actions = super::view::actions(app, tk);
+    let head = if inner >= tk.r(40.) {
+        head.child(controls).child(actions)
     } else {
-        col().w_full().gap(tk.r(0.5)).child(caption).child(controls)
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(head.child(actions))
+            .child(controls)
     };
     let mut card = crate::ui::surface(tk)
         .key("ke-summary")

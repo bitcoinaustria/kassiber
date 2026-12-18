@@ -65,103 +65,23 @@ fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     }
 }
 
-/// The page header: an "Optional" tag (what the page is for on hover), the answer in one line,
-/// coverage gaps as tags, the read in flight, and the refresh. The title bar names the page and
-/// is its heading, so the header does not repeat it (docs/reference/desktop.md).
-fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
-    let loading = app.provenance.key_exposure.loading;
-    let title = w::button(
+/// Keep report actions in the active view's toolbar.
+pub(super) fn actions(app: &App, tk: &Tk) -> El {
+    let info = crate::ui::button::icon_button(
         tk,
         "ke-why-summary",
         Variant::Ghost,
-        w::Size::Xs,
-        Some(&I::INFO),
-        &t("keyExposure:optional"),
-        p.is_some(),
+        tk.r(2.),
+        &I::INFO,
+        tk.r(1.),
+        t("keyExposure:optional"),
     )
     .help(t("keyExposure:intro"))
     .on_press(|app: &mut App| toggle(app, "why"));
-    let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.25));
-    if let Some(p) = p {
-        left = left.child(
-            text(headline(p))
-                .key("ke-headline")
-                .font(tk.tbase(600.0))
-                .color(tk.fg)
-                .wrap()
-                .min_w(0.0),
-        );
-        let tags = signals(tk, p);
-        if !tags.is_empty() {
-            left = left.child(
-                row()
-                    .key("ke-signals")
-                    .w_full()
-                    .mt(tk.r(0.25))
-                    .gap(tk.r(1.0))
-                    .flex_wrap()
-                    .center_y()
-                    .children(tags),
-            );
-        }
-    }
-    if loading {
-        let label = t("keyExposure:loading");
-        left = left.child(
-            row()
-                .key("ke-progress")
-                .gap(tk.r(0.375))
-                .center_y()
-                .role("status")
-                .label(label.clone())
-                .child(w::spinner(tk, tk.r(0.875)).a11y_hidden())
-                .child(
-                    text(label)
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .single_line(),
-                ),
-        );
-    }
     row()
-        .w_full()
-        .gap(tk.r(0.75))
-        .items_start()
-        .justify_between()
-        .child(left)
-        .child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(title)
-                .child(refresh_button(tk, loading)),
-        )
-}
-
-/// Count both kinds of funded exposure, keeping incomplete coverage visible.
-fn headline(p: &Value) -> String {
-    let summary = p.get("summary").cloned().unwrap_or(Value::Null);
-    let complete = p
-        .get("coverage")
-        .and_then(|c| c.get("complete"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    match s(&summary, "state").unwrap_or("no_addresses") {
-        "in_danger" => tc(
-            "keyExposure:headline.exposed",
-            n(&summary, "in_danger_count") as usize,
-            &[],
-        ),
-        "reused" => tc(
-            "keyExposure:headline.reused",
-            (n(&summary, "reused_count") + n(&summary, "reused_funded_count")) as usize,
-            &[],
-        ),
-        "clean" if complete => t("keyExposure:headline.clean"),
-        "clean" => t("keyExposure:headline.cleanPartial"),
-        _ if !complete => t("keyExposure:headline.noneAssessable"),
-        _ => t("keyExposure:headline.no_addresses"),
-    }
+        .center_y()
+        .child(info)
+        .child(refresh_button(tk, app.provenance.key_exposure.loading))
 }
 
 /// What the check could not cover, as tags: unchecked transactions, unreadable outputs and
@@ -221,6 +141,17 @@ fn signals(tk: &Tk, p: &Value) -> Vec<El> {
         );
     }
     let other = n(&coverage, "transactions_other_chain");
+    if !complete && out.is_empty() {
+        out.push(
+            crate::ui::tag(
+                tk,
+                crate::reports::books::kit::amber(tk),
+                Some(&I::TRIANGLE_ALERT),
+                t("keyExposure:explorer.partial"),
+            )
+            .role("alert"),
+        );
+    }
     if other > 0 {
         out.push(crate::ui::tag(
             tk,
@@ -237,7 +168,7 @@ fn bone(tk: &Tk, w: f32, h: f32) -> El {
 }
 
 /// The first read: the page's layout with bars where the answer will be.
-fn skeleton(app: &App, tk: &Tk) -> El {
+fn skeleton(tk: &Tk) -> El {
     let line = |w: f32| {
         row()
             .w_full()
@@ -248,7 +179,7 @@ fn skeleton(app: &App, tk: &Tk) -> El {
             .child(bone(tk, tk.r(5.0), tk.r(0.875)))
             .child(bone(tk, tk.r(w), tk.r(0.875)))
     };
-    shell(tk).child(header(app, tk, None)).child(
+    shell(tk).child(
         col()
             .key("ke-loading")
             .w_full()
@@ -283,7 +214,7 @@ fn skeleton(app: &App, tk: &Tk) -> El {
 /// A failed read with nothing to show: the daemon's message and a retry.
 fn notice(app: &App, tk: &Tk, body: String) -> El {
     let ink = tb::tone(tk, Tone::Warning).1;
-    shell(tk).child(header(app, tk, None)).child(
+    shell(tk).child(
         col()
             .key("ke-unavailable")
             .w_full()
@@ -342,7 +273,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.provenance.key_exposure;
     let Some(p) = st.payload.as_ref() else {
         if st.loading || st.mounted_for.is_none() {
-            return skeleton(app, tk);
+            return skeleton(tk);
         }
         return notice(
             app,
@@ -417,7 +348,35 @@ fn note(tk: &Tk, glyph: &'static rune::Icon, ink: Color, body: String) -> El {
 fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let st = &app.provenance.key_exposure;
     let summary = p.get("summary").cloned().unwrap_or(Value::Null);
-    let mut page = shell(tk).child(header(app, tk, Some(p)));
+    let mut page = shell(tk);
+    let mut tags = signals(tk, p);
+    if st.loading {
+        tags.push(
+            row()
+                .key("ke-progress")
+                .gap(tk.r(0.375))
+                .center_y()
+                .role("status")
+                .label(t("keyExposure:loading"))
+                .child(w::spinner(tk, tk.r(0.875)).a11y_hidden())
+                .child(
+                    text(t("keyExposure:loading"))
+                        .font(tk.tsm(400.))
+                        .color(tk.muted_fg),
+                ),
+        );
+    }
+    if !tags.is_empty() {
+        page = page.child(
+            row()
+                .key("ke-signals")
+                .w_full()
+                .gap(tk.r(0.75))
+                .flex_wrap()
+                .center_y()
+                .children(tags),
+        );
+    }
     if let Some(e) = &st.error {
         let (bg, ink, ring) = tb::tone(tk, Tone::Warning);
         page = page.child(
@@ -469,15 +428,23 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
                 .w_full()
                 .padding(tk.card_pad())
                 .child(
-                    // Missing or unreadable coverage counts as incomplete, as in the headline.
-                    text(t(if p["coverage"]["complete"] != true {
-                        "keyExposure:headlineBody.noneAssessable"
-                    } else {
-                        "keyExposure:headlineBody.no_addresses"
-                    }))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(tk.r(0.5))
+                        .child(
+                            text(t(if p["coverage"]["complete"] != true {
+                                "keyExposure:headlineBody.noneAssessable"
+                            } else {
+                                "keyExposure:headlineBody.no_addresses"
+                            }))
+                            .font(tk.tsm(400.0))
+                            .color(tk.muted_fg)
+                            .wrap()
+                            .grow(1.)
+                            .min_w(0.),
+                        )
+                        .child(actions(app, tk)),
                 ),
         );
     }
@@ -540,7 +507,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
             );
         }
     }
-    heading = heading.child(
+    heading = heading.child(actions(app, tk)).child(
         w::button(
             tk,
             "ke-expand",

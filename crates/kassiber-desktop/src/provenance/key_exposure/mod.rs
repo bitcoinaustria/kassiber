@@ -531,6 +531,14 @@ mod tests {
             rt.frame(1. / 60.);
         }
         assert!(rt.find("ke-list").is_none() && rt.find("ke-share").is_some());
+        assert!(rt.find("ke-headline").is_none());
+        assert!(rt.find("ke-signals").is_some());
+        assert!(rt.find("ke-why-summary").is_some() && rt.find("ke-refresh").is_some());
+        rt.update(|a, _| {
+            st(a).payload.as_mut().unwrap()["coverage"] = serde_json::json!({"complete":true})
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("ke-signals").is_none());
         rt.click("ke-cell-0-0");
         rt.frame(1. / 60.);
         assert!(rt.find("ke-proof").is_some() && rt.find("ke-list").is_none());

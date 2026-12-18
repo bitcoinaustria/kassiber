@@ -10,16 +10,6 @@
   },
   "amountUnknown": "Amount unknown",
   "scriptOther": "Other script",
-  "headline": {
-    "exposed_one": "{{count}} funded address with an exposed key",
-    "exposed_other": "{{count}} funded addresses with exposed keys",
-    "reused_one": "{{count}} address received more than once",
-    "reused_other": "{{count}} addresses received more than once",
-    "clean": "No address reuse and no funded exposed keys found",
-    "cleanPartial": "Nothing found in the transactions that could be checked",
-    "no_addresses": "No addresses to check yet",
-    "noneAssessable": "No addresses could be checked yet"
-  },
   "headlineBody": {
     "no_addresses": "Once a wallet has synced, the addresses it received to are checked here.",
     "noneAssessable": "The stored transactions carry no transaction graph or address list to check; a wallet sync adds them."

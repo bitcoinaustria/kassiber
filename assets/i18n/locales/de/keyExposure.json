@@ -10,16 +10,6 @@
   },
   "amountUnknown": "Betrag unbekannt",
   "scriptOther": "Anderes Skript",
-  "headline": {
-    "exposed_one": "{{count}} Adresse mit Guthaben und öffentlichem Key",
-    "exposed_other": "{{count}} Adressen mit Guthaben und öffentlichem Key",
-    "reused_one": "{{count}} Adresse hat mehr als einmal empfangen",
-    "reused_other": "{{count}} Adressen haben mehr als einmal empfangen",
-    "clean": "Keine Adress-Wiederverwendung und keine offengelegten Keys mit Guthaben gefunden",
-    "cleanPartial": "In den prüfbaren Transaktionen wurde nichts gefunden",
-    "no_addresses": "Noch keine Adressen zum Prüfen",
-    "noneAssessable": "Noch keine Adressen prüfbar"
-  },
   "headlineBody": {
     "no_addresses": "Nach dem Sync einer Wallet werden die Adressen, auf die sie empfangen hat, hier geprüft.",
     "noneAssessable": "Die gespeicherten Transaktionen haben keinen Transaktionsgraphen und keine Adressliste zum Prüfen; ein Wallet-Sync ergänzt sie."

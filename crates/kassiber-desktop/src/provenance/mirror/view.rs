@@ -452,7 +452,7 @@ fn shell(tk: &Tk) -> El {
 }
 
 /// The page header: whose view this is, what the read is doing, and the page's actions.
-fn header(app: &App, tk: &Tk, investigation: Option<&Value>) -> El {
+fn header(app: &App, tk: &Tk, investigation: Option<&Value>, coverage: Option<&str>) -> El {
     let s = &app.provenance.mirror;
     let mut left = row()
         .min_w(0.0)
@@ -465,6 +465,21 @@ fn header(app: &App, tk: &Tk, investigation: Option<&Value>) -> El {
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg),
         );
+    if let Some(status) = coverage {
+        left = left.child(
+            tb::chip(
+                tk,
+                if status == "complete" {
+                    Tone::Neutral
+                } else {
+                    Tone::Warning
+                },
+                None,
+                t(&format!("privacyMirror:coverage.status.{status}")),
+            )
+            .key("pm-coverage-status"),
+        );
+    }
     if s.loading {
         left = left.child(progress(app, tk).ml(tk.r(0.5)));
     }
@@ -550,46 +565,49 @@ fn notice(app: &App, tk: &Tk, body: String) -> El {
     };
     let free = (win_h - crate::shell::window_top_inset() - tk.r(10.0)).max(tk.r(14.0));
     let ink = warn_ink(tk);
-    shell(tk).key("pm-page").child(header(app, tk, None)).child(
-        col()
-            .key("pm-unavailable")
-            .w_full()
-            .min_h(free)
-            .center()
-            .role("alert")
-            .child(
-                col()
-                    .w_full()
-                    .max_w(tk.r(32.0))
-                    .items_center()
-                    .gap(tk.r(0.5))
-                    .child(
-                        row()
-                            .size(tk.r(3.0), tk.r(3.0))
-                            .radius(tk.r(1.5))
-                            .center()
-                            .fill(ink.alpha(0.12))
-                            .mb(tk.r(0.5))
-                            .child(ic(&I::TRIANGLE_ALERT, tk.r(1.5), ink))
-                            .a11y_hidden(),
-                    )
-                    .child(
-                        text(t("privacyMirror:unavailable.title"))
-                            .font(tk.tbase(600.0))
-                            .color(tk.fg)
-                            .align(rune::Align::Center)
-                            .role("heading")
-                            .level(2),
-                    )
-                    .child(
-                        text(body)
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap()
-                            .align(rune::Align::Center),
-                    ),
-            ),
-    )
+    shell(tk)
+        .key("pm-page")
+        .child(header(app, tk, None, None))
+        .child(
+            col()
+                .key("pm-unavailable")
+                .w_full()
+                .min_h(free)
+                .center()
+                .role("alert")
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(tk.r(32.0))
+                        .items_center()
+                        .gap(tk.r(0.5))
+                        .child(
+                            row()
+                                .size(tk.r(3.0), tk.r(3.0))
+                                .radius(tk.r(1.5))
+                                .center()
+                                .fill(ink.alpha(0.12))
+                                .mb(tk.r(0.5))
+                                .child(ic(&I::TRIANGLE_ALERT, tk.r(1.5), ink))
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            text(t("privacyMirror:unavailable.title"))
+                                .font(tk.tbase(600.0))
+                                .color(tk.fg)
+                                .align(rune::Align::Center)
+                                .role("heading")
+                                .level(2),
+                        )
+                        .child(
+                            text(body)
+                                .font(tk.tsm(400.0))
+                                .color(tk.muted_fg)
+                                .wrap()
+                                .align(rune::Align::Center),
+                        ),
+                ),
+        )
 }
 
 /// A skeleton bar.
@@ -597,8 +615,7 @@ fn bone(tk: &Tk, w: f32, h: f32) -> El {
     el().w(w).h(h).radius(tk.r(0.375)).fill(tk.muted.alpha(0.7))
 }
 
-/// The first read: the page's own layout with bars where the answer will be (the headline
-/// card, the count tiles, the findings, the folded sections), under the live header.
+/// The first read mirrors the findings layout.
 fn skeleton(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let folded = |w: f32| {
         surface(tk).w_full().px(tk.r(1.0)).py(tk.r(0.875)).child(
@@ -651,34 +668,23 @@ fn skeleton(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             ),
         ],
     );
-    shell(tk).key("pm-page").child(header(app, tk, None)).child(
-        col()
-            .key("pm-loading")
-            .w_full()
-            .gap(tk.r(0.75))
-            .busy(true)
-            .label(t("chainAnalysis:running"))
-            .child(
-                surface(tk)
-                    .w_full()
-                    .padding(tk.card_pad())
-                    .gap(tk.r(0.625))
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_between()
-                            .child(bone(tk, tk.r(16.0), tk.r(1.25)))
-                            .child(bone(tk, tk.r(8.0), tk.r(1.25))),
-                    )
-                    .child(bone(tk, tk.r(22.0), tk.r(0.75))),
-            )
-            .child(tiles)
-            .child(bone(tk, tk.r(7.0), tk.r(0.875)).mt(tk.r(0.5)))
-            .child(finding(13.0))
-            .child(finding(10.0))
-            .child(folded(12.0))
-            .child(folded(9.0)),
-    )
+    shell(tk)
+        .key("pm-page")
+        .child(header(app, tk, None, None))
+        .child(
+            col()
+                .key("pm-loading")
+                .w_full()
+                .gap(tk.r(0.75))
+                .busy(true)
+                .label(t("chainAnalysis:running"))
+                .child(tiles)
+                .child(bone(tk, tk.r(7.0), tk.r(0.875)).mt(tk.r(0.5)))
+                .child(finding(13.0))
+                .child(finding(10.0))
+                .child(folded(12.0))
+                .child(folded(9.0)),
+        )
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
@@ -741,9 +747,11 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     let small = tk.txs(400.0);
     let investigation = p.get("investigation").cloned().unwrap_or(Value::Null);
 
-    let mut page = shell(tk)
-        .key("pm-page")
-        .child(header(app, tk, Some(&investigation)));
+    let status = coverage["status"].as_str().unwrap_or("unavailable");
+    let mut page =
+        shell(tk)
+            .key("pm-page")
+            .child(header(app, tk, Some(&investigation), Some(status)));
     if let Some(e) = &s.error {
         let (bg, _, ring) = tb::tone(tk, Tone::Warning);
         page = page.child(
@@ -792,51 +800,9 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
         );
     }
 
-    // The answer: one headline, how far the local evidence reaches, and what limits it.
-    let status = coverage
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("unavailable");
+    // The findings tiles already identify personal and surrounding activity.
+    // Keep an explanation for empty, unavailable and inconclusive reports.
     let title = t(&format!("privacyMirror:headline.{head}"));
-    let status_tone = if status == "complete" {
-        Tone::Neutral
-    } else {
-        Tone::Warning
-    };
-    let mut card = surface(tk).w_full().padding(tk.card_pad()).child(
-        row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .center_y()
-            .justify_between()
-            .flex_wrap()
-            .child(
-                text(title.clone())
-                    .font(tk.tlg(600.0))
-                    .color(tk.fg)
-                    .wrap()
-                    .role("heading")
-                    .level(2)
-                    .min_w(0.0),
-            )
-            .child(tb::chip(
-                tk,
-                status_tone,
-                None,
-                t(&format!("privacyMirror:coverage.status.{status}")),
-            )),
-    );
-    // Only headlines that need a caveat get a body; the others would repeat themselves.
-    if head == "nothing_found" || head == "unavailable" {
-        card = card.child(
-            text(t(&format!("privacyMirror:headlineBody.{head}")))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .mt(tk.r(0.25))
-                .max_w(tk.r(48.0)),
-        );
-    }
     let outputs = n(&summary, "owned_output_count");
     let (examined, available) = (
         n(&summary, "analyzed_transaction_count"),
@@ -849,16 +815,57 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     );
     // Keep coverage visible without a second row of zero counts.
     let show_stats = available > 0 && (outputs > 0 || !findings.is_empty());
-    if !show_stats {
-        card = card.child(
-            text(format!("{outputs_line} · {examined_line}"))
-                .font(small.features("'tnum' 1"))
-                .color(tk.muted_fg)
-                .mt(tk.r(0.5))
-                .wrap(),
+    let compact =
+        show_stats && !findings.is_empty() && matches!(head, "personal_findings" | "context_only");
+    if !compact {
+        let mut card = surface(tk).w_full().padding(tk.card_pad()).child(
+            text(title.clone())
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .wrap()
+                .role("heading")
+                .level(2),
         );
+        if head == "nothing_found" || head == "unavailable" {
+            card = card.child(
+                text(t(&format!("privacyMirror:headlineBody.{head}")))
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .mt(tk.r(0.25))
+                    .max_w(tk.r(48.)),
+            );
+        }
+        if !show_stats {
+            card = card.child(
+                text(format!("{outputs_line} · {examined_line}"))
+                    .font(small.features("'tnum' 1"))
+                    .color(tk.muted_fg)
+                    .mt(tk.r(0.5))
+                    .wrap(),
+            );
+        }
+        if head == "no_local_evidence" || head == "no_owned_outputs" {
+            card = card.child(
+                row().mt(tk.r(0.75)).child(
+                    button::button_trailing(
+                        tk,
+                        "pm-connect",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("privacyMirror:connect"),
+                        &I::ARROW_UP_RIGHT,
+                        true,
+                    )
+                    .on_press(|a: &mut App| crate::shell::go(a, "/connections")),
+                ),
+            );
+        }
+        page = page.child(card.key("pm-summary").role("region").label(title.clone()));
     }
-    let gaps = n(&coverage, "missing_nodes") > 0
+    // A missing-only gap already has a visible tile with a link to coverage.
+    let gaps = (!show_stats && n(&coverage, "missing_nodes") > 0)
         || n(&coverage, "stale_nodes") > 0
         || n(&coverage, "conflicting_nodes") > 0;
     let truncated = coverage
@@ -886,10 +893,11 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
             }
             limits.push_str(&t("privacyMirror:coverage.truncated"));
         }
-        card = card.child(
+        page = page.child(
             row()
+                .key("pm-limits")
+                .role("alert")
                 .w_full()
-                .mt(tk.r(0.5))
                 .gap(tk.r(0.375))
                 .items_start()
                 .child(
@@ -907,25 +915,6 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
                 ),
         );
     }
-    if head == "no_local_evidence" || head == "no_owned_outputs" {
-        card = card.child(
-            row().mt(tk.r(0.75)).child(
-                button::button_trailing(
-                    tk,
-                    "pm-connect",
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &t("privacyMirror:connect"),
-                    &I::ARROW_UP_RIGHT,
-                    true,
-                )
-                .on_press(|a: &mut App| crate::shell::go(a, "/connections")),
-            ),
-        );
-    }
-    page = page.child(card.key("pm-summary").role("region").label(title));
-
     // The counts at a glance. A tile is drawn for what the report holds; a risk tile only
     // when there is one.
     if show_stats {
@@ -1005,7 +994,6 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
                 )
                 .ink(warn_ink(tk))
                 .glyph_ink(warn_ink(tk))
-                .line(t(&format!("privacyMirror:coverage.status.{status}")))
                 .button(t("chainAnalysis:coverageMissing"), |a: &mut App| {
                     open_section(a, "coverage", "pm-coverage")
                 }),
@@ -1016,7 +1004,11 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
             cx,
             tk,
             "pm-stats",
-            t("privacyMirror:coverage.title"),
+            if compact {
+                title
+            } else {
+                t("privacyMirror:coverage.title")
+            },
             tiles,
         ));
     }

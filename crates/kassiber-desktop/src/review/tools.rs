@@ -961,7 +961,9 @@ fn comparison(
     );
     let mut main = col().min_w(0.0).grow(1.0).w(0.0).child(top);
     let limit = if s.limit == 0 { PAGE } else { s.limit };
-    let empty = if view == "attention" && needle.is_empty() {
+    let empty = if selected.is_none() && scoped.is_empty() && !rows.is_empty() {
+        t("review:reconcile.tools.selectWallet")
+    } else if view == "attention" && needle.is_empty() {
         t("review:reconcile.tools.nothingToReview")
     } else {
         t("review:reconcile.tools.noRows")
@@ -1230,17 +1232,8 @@ fn headline(
         .collect();
     let unpaired = pair.filter(|p| s(p, "state") != "paired");
     let nothing = result["rows"].as_array().is_none_or(Vec::is_empty);
-    let tone = if nothing || unpaired.is_some() {
-        "gap"
-    } else if !attention.is_empty() {
-        "attention"
-    } else if !detail.is_empty() {
-        "gap"
-    } else {
-        "agrees"
-    };
-    let title = if nothing {
-        t("review:reconcile.tools.headline.nothingCompared")
+    let message = if nothing {
+        t("review:reconcile.tools.headline.nothingComparedDetail")
     } else if let Some(p) = unpaired {
         if s(p, "state") == "kassiber_only" {
             tr(
@@ -1262,81 +1255,39 @@ fn headline(
                 &[("wallet", &names), ("tool", tool)],
             )
         }
-    } else if !attention.is_empty() {
-        tc(
-            "review:reconcile.tools.headline.attention",
-            attention.len(),
-            &[],
-        )
     } else if !detail.is_empty() {
-        t("review:reconcile.tools.headline.rowsAgree")
+        detail.join(" · ")
+    } else if !attention.is_empty() {
+        t("review:reconcile.tools.views.attention")
     } else {
         tr("review:reconcile.tools.headline.agrees", &[("tool", tool)])
     };
-    let sub = if nothing {
-        tr(
-            "review:reconcile.tools.headline.nothingComparedDetail",
-            &[("tool", tool)],
-        )
-    } else if let Some(p) = unpaired {
-        tc(
-            "review:reconcile.tools.headline.walletRows",
-            num(p, "rows") as usize,
-            &[],
-        )
-    } else if !detail.is_empty() {
-        detail.join(" · ")
+    let (glyph, ink) = if nothing || unpaired.is_some() {
+        (&I::INFO, tk.muted_fg)
+    } else if !attention.is_empty() || !detail.is_empty() {
+        (&I::TRIANGLE_ALERT, tk.warn.text)
     } else {
-        tc(
-            "review:reconcile.tools.headline.compared",
-            num(&result["counts"], "matched") as usize,
-            &[],
-        )
+        (&I::CIRCLE_CHECK, tk.good.text)
     };
-    let amber = rune::color::hex("#f59e0b").unwrap();
-    let (border, fill, glyph, ink): (Color, Color, &'static rune::Icon, Color) = match tone {
-        "agrees" => (
-            tk.border,
-            tk.muted.alpha(0.4),
-            &I::CIRCLE_CHECK,
-            tk.muted_fg,
-        ),
-        "attention" => (
-            amber.alpha(0.4),
-            amber.alpha(0.1),
-            &I::TRIANGLE_ALERT,
-            rune::color::hex("#d97706").unwrap(),
-        ),
-        _ => (tk.border, tk.muted.alpha(0.4), &I::INFO, tk.muted_fg),
-    };
-    let mut box_ = row()
-        .key("rc-tools-headline")
+    let mut status = row()
+        .key("rc-tools-status")
         .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .gap(tk.r(0.75))
-        .items_start()
-        .radius(tk.r(0.5))
-        .border(1.0, border)
-        .fill(fill)
+        .center_y()
+        .gap(tk.r(0.5))
         .role("status")
-        .child(ic(glyph, tk.r(1.25), ink).mt(tk.r(0.125)))
+        .child(ic(glyph, tk.r(1.), ink).a11y_hidden())
         .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                .child(
-                    text(sub)
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                ),
+            text(message)
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap()
+                .min_w(0.)
+                .grow(1.),
         );
     if loading {
-        box_ = box_.child(kit::spinner(tk, tk.r(1.0)));
+        status = status.child(kit::spinner(tk, tk.r(1.)));
     }
-    let mut c = col().w_full().gap(tk.r(0.375)).child(box_);
+    let mut c = col().w_full().gap(tk.r(0.375)).child(status);
     if pair.is_none() {
         for ins in result["insights"].as_array().into_iter().flatten() {
             let code = s(ins, "code");

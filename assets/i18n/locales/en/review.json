@@ -719,16 +719,8 @@
       "notInKassiber": "Not in Kassiber",
       "headline": {
         "agrees": "{{tool}} and Kassiber agree",
-        "attention_one": "{{count}} transaction needs a look",
-        "attention_other": "{{count}} transactions need a look",
-        "rowsAgree": "All paired transactions agree",
-        "compared_one": "{{count}} transaction compared",
-        "compared_other": "{{count}} transactions compared",
         "walletNotInTool": "{{wallet}} is not in the {{tool}} file",
         "walletNotInKassiber": "{{wallet}} from {{tool}} is not in Kassiber",
-        "walletRows_one": "{{count}} transaction, listed below",
-        "walletRows_other": "{{count}} transactions, listed below",
-        "nothingCompared": "Nothing to compare",
         "nothingComparedDetail": "There are no transactions to compare for the selected assets and period."
       },
       "parts": {
@@ -799,6 +791,7 @@
       "probable": "Paired by amount & time",
       "excludedBadge": "excluded",
       "openTransaction": "Open",
+      "selectWallet": "Select a wallet to review its transactions.",
       "nothingToReview": "Nothing to review here.",
       "noRows": "No transactions match.",
       "export": "Export comparison",
