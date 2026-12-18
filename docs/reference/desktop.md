@@ -477,9 +477,12 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
-Transaction detail shows a Transaction flow panel beside its tabs, above them
-in narrow windows; the review checklist sits in the header's timeline bar. The
-panel uses `ui.transactions.graph` to draw a local, read-only flow view: valued
+Transaction detail shows Transaction flow beside the tabs when the panel has
+room for both, and above them in a narrow panel. Maximizing the panel
+updates the layout immediately. Expanding the graph uses the available page
+width even after dragging the divider. The review checklist sits in the
+header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
+read-only flow view. Valued
 Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
