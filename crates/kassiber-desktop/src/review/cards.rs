@@ -4,7 +4,7 @@
 //! transactions or pairs, and on request the rows that only wait on a cause.
 
 use crate::gpu::Privacy;
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Color, El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::Value;
 use std::hash::BuildHasher;
@@ -44,13 +44,7 @@ fn info_open(app: &App, key: &str) -> bool {
 }
 
 /// The section: loading, unavailable, or the dashboard.
-pub fn section(
-    app: &App,
-    cx: &mut Cx<App>,
-    tk: &Tk,
-    layer: &mut Vec<El>,
-    snap: Option<&Snap>,
-) -> El {
+pub fn section(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: Option<&Snap>) -> El {
     let q = &app.review.rv.q;
     if q.pages.is_empty() && q.error.is_none() {
         // `isLoading`: the skeleton (`space-y-2`, `h-4 w-48`, `h-28 w-full rounded-lg`).
@@ -65,7 +59,7 @@ pub fn section(
         return unavailable(tk, q.error.clone());
     };
     let mut c = col().w_full().gap(tk.r(0.75));
-    if let Some(p) = cause_panel(app, cx, tk, att, layer) {
+    if let Some(p) = cause_panel(app, tk, att, layer) {
         c = c.child(p);
     }
     if att.count() > 0 && q.waiting_shown {
@@ -98,9 +92,17 @@ fn unavailable(tk: &Tk, message: Option<String>) -> El {
         )
 }
 
+/// Only the compact status goes in the page header. Keep any detailed
+/// explanations or recovery actions on their own full-width line.
+#[derive(Default)]
+pub(super) struct ReportStatus {
+    pub header: Option<El>,
+    pub details: Option<El>,
+}
+
 /// Combine routine report and journal notices. Failures and blockers with
 /// a direct repair stay visible, even with the explanation folded.
-pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<El> {
+pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> ReportStatus {
     use crate::reports::report::{blockers, model::CoreReadiness};
     let rv = &app.review.rv;
     let error = snap.and_then(Snap::last_error);
@@ -125,13 +127,14 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<E
         _ => None,
     };
     if !stale && reasons.is_none() {
-        return blockers::inbox(tk, &rv.readiness);
+        return ReportStatus {
+            header: None,
+            details: blockers::inbox(tk, &rv.readiness),
+        };
     }
     let mut line = row()
         .key("rv-freshness")
-        .w_full()
         .center_y()
-        .justify_between()
         .flex_wrap()
         .gap(tk.r(0.5))
         .role("status");
@@ -142,50 +145,34 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<E
     } else {
         t("reports:readiness.coreBlocked.title")
     };
-    let mut status = row()
-        .min_w(0.)
-        .shrink()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(ic(&I::CLOCK, tk.r(1.), tk.warn.text))
-        .child(
-            text(title)
-                .font(tk.tsm(500.))
-                .color(tk.muted_fg)
-                .wrap()
-                .min_w(0.)
-                .shrink(),
-        );
-    if reasons.is_some() {
+    let status = if reasons.is_some() && error.is_none() {
         let open = rv.report_details;
-        status = status
+        let toggle = row()
             .key("rv-report-toggle")
+            .size(tk.r(1.9), tk.r(1.9))
+            .center()
+            .radius(tk.r(1.))
+            .hover(tk.row_hover)
             .focusable(true)
             .role("button")
-            .label(t("review:checks.reportDetails"))
             .expanded(open)
-            .py(tk.r(0.35))
-            .radius(tk.r(0.35))
-            .hover(tk.row_hover)
-            .child(ic(
-                if open {
-                    &I::CHEVRON_UP
-                } else {
-                    &I::CHEVRON_DOWN
-                },
-                tk.r(0.95),
-                tk.muted_fg,
-            ))
+            .label(title.clone())
+            .child(ic(&I::CLOCK, tk.r(1.05), tk.warn.text))
             .on_press(|a: &mut App| a.review.rv.report_details = !a.review.rv.report_details);
-    }
+        if open { toggle } else { toggle.help(title) }
+    } else {
+        text(title).font(tk.tsm(500.)).color(tk.warn.text).wrap()
+    };
     line = line.child(status);
-    if stale {
+    let mut details = Vec::new();
+    let show_details = reasons.is_none() || rv.report_details || error.is_some();
+    if stale && show_details {
         let busy = app.busy.processing;
         let mut b = btn::button_busy(
             tk,
             "rv-fresh-process",
             Variant::Ghost,
-            Size::Sm,
+            Size::Xs,
             busy,
             Some(&I::REFRESH_CW),
             &t("journals:quarantine.cta.processJournals"),
@@ -194,15 +181,10 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<E
         if !busy {
             b = b.on_press(|a: &mut App| a.process_journals());
         }
-        line = line.child(b);
+        details.push(row().child(b));
     }
-    let mut section = col()
-        .key("rv-report-status")
-        .w_full()
-        .gap(tk.r(0.4))
-        .child(line);
     if let Some(message) = error {
-        section = section.child(
+        details.push(
             text(tr(
                 "journals:quarantine.freshness.failedBody",
                 &[("message", &message)],
@@ -214,11 +196,11 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<E
         );
     }
     if let Some(items) = reasons {
-        if rv.report_details {
-            let details = col()
+        if show_details {
+            let list = col()
                 .key("rv-report")
                 .w_full()
-                .pl(tk.r(1.5))
+                .pl(tk.r(0.75))
                 .gap(tk.r(0.3))
                 .children(items.iter().map(|b| {
                     text(b.message())
@@ -226,21 +208,24 @@ pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<E
                         .color(tk.muted_fg)
                         .wrap()
                 }));
-            section = section.child(details);
+            details.push(list);
         }
     } else {
-        section = section.children(blockers::inbox(tk, &rv.readiness));
+        details.extend(blockers::inbox(tk, &rv.readiness));
     }
-    Some(section)
+    ReportStatus {
+        header: Some(line),
+        details: (!details.is_empty()).then(|| {
+            col()
+                .key("rv-report-status")
+                .w_full()
+                .gap(tk.r(0.4))
+                .children(details)
+        }),
+    }
 }
 
-fn cause_panel(
-    app: &App,
-    cx: &mut Cx<App>,
-    tk: &Tk,
-    snap: &Snap,
-    layer: &mut Vec<El>,
-) -> Option<El> {
+fn cause_panel(app: &App, tk: &Tk, snap: &Snap, layer: &mut Vec<El>) -> Option<El> {
     let rv = &app.review.rv;
     let groups = model::with_loaded_causes(snap.groups(), &snap.items);
     let unlisted = snap
@@ -259,107 +244,108 @@ fn cause_panel(
         .gap(tk.section_gap())
         .role("region")
         .label(t("journals:quarantine.section.title"));
-    if count > 0 {
-        let att_count = snap.attention_count();
-        // A stale journal can still list payments that have since confirmed.
-        let pending = if warning {
-            0
-        } else {
-            snap.summary["by_reason"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|r| r["reason"] == "pending_onchain_confirmation")
-                .map_or(0, |r| model::num(r, "count") as usize)
-                .min(att_count)
-        };
-        let actionable = att_count - pending;
-        let waiting = snap.waiting_count();
-        // Count causes from the entire book, even when only one page of
-        // transactions has loaded. Pending confirmations need no decision.
-        let group_title = snap
-            .group_count()
-            .filter(|n| pending == 0 && *n > 0 && *n < actionable);
-        let title = group_title.map_or_else(
-            || t("journals:quarantine.section.title"),
-            |n| tc("review:checks.issues", n, &[]),
+    let att_count = snap.attention_count();
+    // A stale journal can still list payments that have since confirmed.
+    let pending = if warning {
+        0
+    } else {
+        snap.summary["by_reason"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["reason"] == "pending_onchain_confirmation")
+            .map_or(0, |r| model::num(r, "count") as usize)
+            .min(att_count)
+    };
+    let actionable = att_count - pending;
+    let waiting = snap.waiting_count();
+    // Count causes from the entire book, even when only one page of
+    // transactions has loaded. Pending confirmations need no decision.
+    let group_title = snap
+        .group_count()
+        .filter(|n| pending == 0 && *n > 0 && *n < actionable);
+    let title = group_title.map_or_else(
+        || t("journals:quarantine.section.title"),
+        |n| tc("review:checks.issues", n, &[]),
+    );
+    let affected = if group_title.is_some() {
+        "journals:quarantine.causes.count"
+    } else {
+        "journals:quarantine.summary.needsYou"
+    };
+
+    let mut counts = row().center_y().flex_wrap().gap(tk.r(0.65)).children(
+        [
+            (affected, actionable),
+            ("journals:quarantine.summary.pending", pending),
+        ]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(key, n)| {
+            text(tc(key, n, &[]))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap()
+        }),
+    );
+    if waiting > 0 {
+        let open = rv.q.waiting_shown;
+        counts = counts.child(
+            btn::button_trailing(
+                tk,
+                "rv-show-waiting",
+                Variant::Link,
+                Size::Xs,
+                None,
+                &tc("review:checks.dependent", waiting, &[]),
+                if open {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                true,
+            )
+            .expanded(open)
+            .on_press(move |a: &mut App| state::set_waiting_shown(a, !open)),
         );
-        let affected = if group_title.is_some() {
-            "journals:quarantine.causes.count"
+    }
+    let warn_reports = snap.summary["reports_blocked"].as_bool() == Some(true)
+        && !matches!(
+            &rv.readiness,
+            crate::reports::report::model::CoreReadiness::Blocked(_)
+        );
+    // A single, known cause is already a useful heading. Do not lose
+    // pending confirmations, unloaded groups or an independent warning.
+    let mut single_counts =
+        if groups.len() == 1 && snap.group_count() == Some(1) && pending == 0 && !warn_reports {
+            Some(counts)
         } else {
-            "journals:quarantine.summary.needsYou"
-        };
-        let mut left = col()
-            .w(0.0)
-            .min_w(tk.r(16.))
-            .grow(1.0)
-            .gap(tk.r(0.125))
-            .child(
+            sec = sec.child(
                 row()
-                    .gap(tk.r(0.5))
-                    .items_end()
+                    .key("rv-quarantine-summary")
+                    .w_full()
+                    .center_y()
                     .flex_wrap()
-                    .role("heading")
-                    .level(2)
-                    .child(text(title).font(tk.tsm(600.0)).color(tk.fg))
-                    .children(
-                        [
-                            (affected, actionable),
-                            ("journals:quarantine.summary.pending", pending),
-                        ]
-                        .into_iter()
-                        .filter(|(_, n)| *n > 0)
-                        .map(|(key, n)| {
-                            text(tc(key, n, &[])).font(tk.txs(400.0)).color(tk.muted_fg)
-                        }),
-                    ),
-            );
-        if waiting > 0 {
-            let mut w = row().gap(tk.r(0.25)).center_y().flex_wrap().child(
-                text(tc("journals:quarantine.summary.waiting", waiting, &[]))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            );
-            if !app.review.rv.q.waiting_shown {
-                w = w.child(
-                    btn::button(
-                        tk,
-                        "rv-show-waiting",
-                        Variant::Link,
-                        Size::Xs,
-                        None,
-                        &t("journals:quarantine.summary.showWaiting"),
-                        true,
+                    .gap(tk.r(0.65))
+                    .child(
+                        text(title)
+                            .font(tk.tsm(600.))
+                            .color(tk.fg)
+                            .role("heading")
+                            .level(2),
                     )
-                    .on_press(|a: &mut App| state::set_waiting_shown(a, true)),
+                    .child(counts),
+            );
+            if warn_reports {
+                sec = sec.child(
+                    text(t("journals:quarantine.summary.reportsBlocked"))
+                        .font(tk.txs(400.))
+                        .color(kit::red_text(tk))
+                        .wrap(),
                 );
             }
-            left = left.child(w);
-        }
-        if snap.summary["reports_blocked"].as_bool() == Some(true)
-            && !matches!(
-                &rv.readiness,
-                crate::reports::report::model::CoreReadiness::Blocked(_)
-            )
-        {
-            left = left.child(
-                text(t("journals:quarantine.summary.reportsBlocked"))
-                    .font(tk.txs(400.0))
-                    .color(kit::red_text(tk))
-                    .wrap(),
-            );
-        }
-        let summary = row()
-            .key("rv-quarantine-summary")
-            .w_full()
-            .gaps(tk.r(0.5), tk.r(0.5))
-            .items_start()
-            .justify_between()
-            .flex_wrap()
-            .child(left);
-        sec = sec.child(summary);
-    }
+            None
+        };
     let shown: Vec<&Group> = if rv.all_causes {
         groups.iter().collect()
     } else {
@@ -371,7 +357,7 @@ fn cause_panel(
     if !groups.is_empty() {
         let mut ol = col().w_full().gap(tk.card_gap()).role("list");
         for g in &shown {
-            ol = ol.child(card(app, cx, tk, snap, g, layer));
+            ol = ol.child(card(app, tk, snap, g, layer, single_counts.take()));
         }
         let mut block = col().w_full().gap(tk.r(0.5)).child(ol);
         if groups.len() > SHOWN_CAUSES {
@@ -545,8 +531,14 @@ fn run_action(app: &mut App, g: &Group, a: &model::Action) {
     }
 }
 
-fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mut Vec<El>) -> El {
-    let _ = cx;
+fn card(
+    app: &App,
+    tk: &Tk,
+    snap: &Snap,
+    g: &Group,
+    layer: &mut Vec<El>,
+    single_counts: Option<El>,
+) -> El {
     let hidden = app.prefs.hide_sensitive();
     let st = app.review.rv.card(&g.key);
     let unlinked = model::unlinked_automatic_pair(&g.reason, &g.actions);
@@ -601,12 +593,14 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
     let key_id = format!("rv-cause-{}", sanitize(&g.key));
 
     // Header: title, Blocks reports, counts, the instruction behind an info button.
-    let mut head = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .child(text(copy.title.clone()).font(tk.tsm(600.0)).color(tk.fg));
+    let mut head = row().min_w(0.).gap(tk.r(0.5)).center_y().flex_wrap().child(
+        text(copy.title.clone())
+            .font(tk.tsm(600.0))
+            .color(tk.fg)
+            .wrap()
+            .role("heading")
+            .level(if single_counts.is_some() { 2 } else { 3 }),
+    );
     if g.blocks_reports {
         head = head.child(
             row().child(
@@ -658,6 +652,18 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             info_toggle,
         ));
     }
+    let head = if let Some(counts) = single_counts {
+        row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .flex_wrap()
+            .gap(tk.r(0.5))
+            .child(head)
+            .child(counts)
+    } else {
+        head.w_full()
+    };
     let mut li = surface(tk)
         .key(key_id.clone())
         .w_full()
@@ -1263,7 +1269,7 @@ fn transaction_list(
 fn private_price_row_exposes_an_edit_action_without_transaction_data() {
     use rune::{AppSpec, Env, accesskit::Action};
     use serde_json::json;
-    fn view(app: &App, _: &mut Cx<App>) -> El {
+    fn view(app: &App, _: &mut rune::Cx<App>) -> El {
         let group = Group::parse(&json!({"key": "missing_price"}));
         let item = Item::parse(&json!({
             "transaction_id": "private-id", "wallet": "private-wallet",

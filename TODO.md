@@ -2601,8 +2601,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [x] Prototype a smaller Pro sidebar. Group Transfers under Transactions,
   accounting under Reports and privacy and chain tools under Analysis.
   Open payment, address and export checks from Review → Tools or Search.
-  Show exact transfers as one wallet route with editable bulk selection.
-  Keep exceptions and report blockers visible alongside the preview.
+  Show exact transfers as one wallet route. Keep bulk selection, pagination
+  and preview in one toolbar. Show dependent counts on the issue card and
+  open routine report blockers from the clock.
 - [ ] Test discovery with new and returning users. Evaluate moving paired
   history into a Transactions filter and matching rules into book settings.
   Transfers still opens its own page.

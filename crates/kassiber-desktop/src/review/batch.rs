@@ -245,7 +245,7 @@ pub(super) fn summary(
         row()
             .w_full()
             .center_y()
-            .py(tk.r(2.45))
+            .py(tk.r(1.2))
             .child(from.w(0.).grow(1.))
             .child(connector(tk, (width * 0.3).min(tk.r(18.))))
             .child(to.w(0.).grow(1.))
@@ -267,13 +267,13 @@ pub(super) fn summary(
     );
     panel
         .px(tk.r(1.35))
-        .py(tk.r(1.15))
+        .py(tk.r(0.85))
         .child(top)
         .child(flow)
         .child(crate::custody::kit::rule(tk))
         .child(
             line()
-                .mt(tk.r(1.))
+                .mt(tk.r(0.6))
                 .child(text(reason).font(tk.tsm(400.)).color(tk.muted_fg).wrap())
                 .child(actions),
         )

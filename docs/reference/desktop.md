@@ -1065,7 +1065,7 @@ and Chain Analysis. Developer tools enable Exit Tax and show Network Monitor
 next to Logs. Open the Assistant from the side panel or search for the full
 page. The existing page shortcuts and direct links still work.
 
-**Review → Tools** opens manual linking or a payment, address or tax export check,
+**Review → Tools** (the **…** menu) opens manual linking or a payment, address or tax export check,
 even with an empty inbox. Search also recognizes Reconcile. **Review with AI**
 asks the assistant to group related evidence and prepare a batch for approval.
 When several exact transfers qualify, Review folds them together. With no
@@ -1074,11 +1074,11 @@ range when available. It totals each side only when all its amounts are
 known and share one asset. With exceptions, a shorter summary leaves room
 for the first question with both wallets and amounts.
 **Later** moves it to the back of this visit’s queue without saving a decision.
-The report status row expands to show routine blockers. Processing failures
-and transaction-specific fixes remain visible.
-When several transactions share a cause, Review shows the number of issues
-alongside the affected transactions. It counts dependent transactions
-separately. See [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
+The yellow clock opens routine report blockers and **Recalculate journals**
+when needed. Processing failures and transaction-specific fixes remain visible.
+For a single issue the card itself shows the affected transaction count.
+Select the separate dependent transaction count to see what else is waiting.
+See [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
 for how the book groups these causes. Each cause card
 keeps the full instruction behind its info button where its buttons already
 say what to do. Each card lists its
@@ -1099,22 +1099,24 @@ transaction's history.
 **Suggested links** lists transfer and swap candidates from
 `ui.transfers.suggest`. When all the transfers have the same matching
 method, no rule or fee, and identical sent and received amounts in the
-same asset, the wide list shows each amount once and the reason above
-the list. Mixed rows show both wallets, network icons, the amount sent,
+same asset, the wide list shows each amount once. The info button beside
+the selection count explains the match. Mixed rows show both wallets, network icons, the amount sent,
 the fee or amount received, and the evidence for the match. Swaps show
 the default tax treatment when known. A competing receipt takes priority
 over an exact-match badge. Narrow lists stack the details. Hover over a
 shortened wallet name to see the full name.
 The decision status masks wallet names while sensitive details are hidden.
-An exact match without competitors has Link, which links it with its default
+Outside bulk selection, an exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
 receipt. Exact candidates with carrying-value policy, no competing
 match and no ownership proof can be linked in groups of up to 250.
 Use **Preview transfers** to see the effect on holds and taxes, or **Edit
-selection** to untick individual matches across pages of 20. Clearing the
-selection leaves nothing selected. Closing the list resets the preview to
+selection** to untick individual matches across pages of 20. The toolbar
+checkbox clears the selection or selects eligible exact matches across pages.
+**Preview** applies to the selected group. **…** holds **Review with AI**
+and **Set aside**. Closing the list with **×** resets the preview to
 the whole eligible group. If there are more than 250 eligible matches, the
 remainder stay in the queue.
 `ui.review.plan` binds their exact transaction IDs, policies, input version and

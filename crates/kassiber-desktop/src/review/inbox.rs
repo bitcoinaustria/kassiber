@@ -32,13 +32,29 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 && !b.journals_needs_processing
         })
         && rv.tr.live.as_ref().is_some_and(Vec::is_empty);
+    let report = if clear {
+        cards::ReportStatus::default()
+    } else {
+        cards::report_status(app, tk, snap.as_ref())
+    };
+    let mut selection = None;
+    let moves = transfers(app, cx, tk, layer, &mut selection);
     let mut page = col()
         .key("review")
         .w_full()
         .padding(tk.page_pad())
-        .gap(tk.section_gap())
+        .gap(tk.r(0.65))
         .fill(tk.background)
-        .child(checks(app, tk, layer, clear, attention));
+        .child(checks(
+            app,
+            tk,
+            layer,
+            clear,
+            attention,
+            report.header,
+            selection,
+        ))
+        .children(report.details);
     if updating {
         page = page.child(
             row()
@@ -55,7 +71,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     if clear {
-        if let Some(status) = transfers(app, cx, tk, layer) {
+        if let Some(status) = moves {
             page = page.child(status);
         }
         // An owner request over the web's edge-to-edge card, which was easy to miss: the empty
@@ -66,7 +82,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("review:inbox.clear.title"),
             t("review:inbox.clear.body"),
             None,
-            crate::ui::feedback::free_height(app, tk, tk.r(2.0) + tk.section_gap()),
+            crate::ui::feedback::free_height(app, tk, tk.r(2.65)),
         ));
         dialogs::mount(app, tk, layer);
         if crate::wallets::add::showing(app) {
@@ -74,22 +90,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         return page;
     }
-    // Quick yes-or-no decisions first, wider apart than the rows inside them (`space-y-6`).
-    // Keyed, so the "Updating" line above it does not remount it (focus stays in the list).
-    let mut sections = col()
+    let compact = moves.is_some() && !rv.tr.expanded;
+    let sections = col()
         .key("rv-sections")
         .w_full()
-        .max_w(tk.r(if rv.tr.expanded { 76. } else { 54. }))
-        .gap(tk.section_gap());
-    let notice = cards::report_status(app, tk, snap.as_ref());
-    let moves = transfers(app, cx, tk, layer);
-    if rv.tr.expanded || failed_run {
-        sections = sections.children(notice).children(moves);
-    } else {
-        sections = sections.children(moves).children(notice);
-    }
-    sections = sections.child(cards::section(app, cx, tk, layer, snap.as_ref()).key("rv-causes"));
-    page = page.child(col().w_full().items_center().mt(tk.r(0.75)).child(sections));
+        .max_w(tk.r(if compact { 54. } else { 76. }))
+        .gap(tk.section_gap())
+        .children(moves)
+        .child(cards::section(app, tk, layer, snap.as_ref()).key("rv-causes"));
+    page = page.child(col().w_full().items_center().child(sections));
     dialogs::mount(app, tk, layer);
     if crate::wallets::add::showing(app) {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
@@ -97,22 +106,92 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page
 }
 
-fn checks(app: &App, tk: &Tk, layer: &mut Vec<El>, clear: bool, attention: usize) -> El {
+/// Editing replaces the page toolbar so the same action never appears twice.
+struct Selection {
+    left: El,
+    preview: Option<El>,
+    chosen: usize,
+}
+
+fn checks(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    clear: bool,
+    attention: usize,
+    report: Option<El>,
+    selection: Option<Selection>,
+) -> El {
+    let ai = !clear
+        && app.prefs.ai_features
+        && !app.prefs.hide_sensitive()
+        && (attention > 0
+            || app
+                .review
+                .rv
+                .tr
+                .live
+                .as_ref()
+                .is_some_and(|cs| !cs.is_empty()));
     let open = matches!(app.review.popup, Some(Popup::Checks));
-    let trigger = btn::button_trailing(
+    let trigger = btn::icon_button(
         tk,
         "rv-checks",
-        Variant::Outline,
-        Size::Sm,
-        None,
-        &t("review:checks.run"),
-        &I::CHEVRON_DOWN,
-        true,
+        Variant::Ghost,
+        tk.r(2.),
+        &I::ELLIPSIS,
+        tk.r(1.15),
+        t("review:checks.run"),
     )
     .menu_trigger(open, |a: &mut App| toggle(a, Popup::Checks));
     if open {
         let mut menu =
             crate::ui::popup::Popup::menu("rv-checks", |a: &mut App| a.review.popup = None);
+        if let Some(edit) = &selection {
+            if ai && !app.assistant.streaming {
+                let name = t("review:checks.ai");
+                menu.item(
+                    menu_item(
+                        tk,
+                        "rv-fix-assistant".into(),
+                        &I::SPARKLES,
+                        name.clone(),
+                        name.clone(),
+                    )
+                    .on_press(move |a: &mut App| {
+                        a.review.popup = None;
+                        crate::assistant::fix_quarantine(a, attention);
+                    }),
+                    "rv-fix-assistant",
+                    name,
+                    true,
+                    false,
+                );
+            }
+            if edit.chosen > 0 && app.review.rv.tr.saving == 0 && app.review.rv.bulk.is_none() {
+                let name = tc("review:inbox.transfers.dismissSelected", edit.chosen, &[]);
+                menu.item(
+                    menu_item(
+                        tk,
+                        "rv-dismiss-selected".into(),
+                        &I::MINUS,
+                        name.clone(),
+                        name.clone(),
+                    )
+                    .on_press(|a: &mut App| {
+                        a.review.popup = None;
+                        state::dismiss_selected(a);
+                    }),
+                    "rv-dismiss-selected",
+                    name,
+                    true,
+                    false,
+                );
+            }
+            if (ai && !app.assistant.streaming) || edit.chosen > 0 {
+                menu.add(el().h(1.).w_full().my(tk.r(0.25)).fill(tk.border));
+            }
+        }
         for (key, glyph, label, href) in [
             (
                 "rv-link-manually",
@@ -162,19 +241,35 @@ fn checks(app: &App, tk: &Tk, layer: &mut Vec<El>, clear: bool, attention: usize
             4.,
         );
     }
-    let mut actions = row().center_y().gap(tk.r(0.5)).flex_wrap();
-    if !clear
-        && app.prefs.ai_features
-        && !app.prefs.hide_sensitive()
-        && (attention > 0
-            || app
-                .review
-                .rv
-                .tr
-                .live
-                .as_ref()
-                .is_some_and(|cs| !cs.is_empty()))
-    {
+    let bar = row()
+        .key("rv-toolbar")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .gap(tk.r(0.5));
+    let mut actions = row().center_y().gap(tk.r(0.45)).flex_wrap();
+    if let Some(edit) = selection {
+        return bar.child(edit.left).child(decision_status(app, tk)).child(
+            actions
+                .children(report)
+                .child(trigger)
+                .children(edit.preview)
+                .child(
+                    btn::icon_button(
+                        tk,
+                        "rv-close-list",
+                        Variant::Ghost,
+                        tk.r(2.),
+                        &I::X,
+                        tk.r(1.1),
+                        t("review:inbox.transfers.showFewer"),
+                    )
+                    .on_press(toggle_list),
+                ),
+        );
+    }
+    if ai {
         let idle = !app.assistant.streaming;
         let mut b = btn::button(
             tk,
@@ -190,12 +285,10 @@ fn checks(app: &App, tk: &Tk, layer: &mut Vec<El>, clear: bool, attention: usize
         }
         actions = actions.child(b);
     }
-    row()
-        .w_full()
-        .justify_between()
+    let title = row()
         .center_y()
         .flex_wrap()
-        .gap(tk.r(0.5))
+        .gap(tk.r(0.4))
         .child(
             text(t("nav:book.review"))
                 .font(tk.txl(600.))
@@ -203,7 +296,59 @@ fn checks(app: &App, tk: &Tk, layer: &mut Vec<El>, clear: bool, attention: usize
                 .role("heading")
                 .level(1),
         )
+        .children(report);
+    bar.child(title)
+        .child(decision_status(app, tk))
         .child(actions.child(trigger))
+}
+
+fn decision_status(app: &App, tk: &Tk) -> El {
+    let trs = &app.review.rv.tr;
+    let hidden = app.prefs.hide_sensitive();
+    let mut status = row()
+        .key("rv-transfers-status")
+        .min_w(0.)
+        .shrink()
+        .gap(tk.r(0.5))
+        .center_y()
+        .flex_wrap()
+        .role("status")
+        .live_region(rune::LiveRegion::Polite);
+    if trs.saving > 0 {
+        status = status.child(
+            row()
+                .gap(tk.r(0.375))
+                .center_y()
+                .child(kit::spinner(tk, tk.r(0.75)))
+                .child(
+                    text(t("review:inbox.transfers.saving"))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg),
+                ),
+        );
+    } else if let Some(u) = &trs.undo {
+        status = status
+            .child(ic(&I::CIRCLE_CHECK, tk.r(1.0), tk.good.text))
+            .child(
+                sensitive(u.label.clone(), tk.tsm(500.0), tk.fg, hidden)
+                    .wrap()
+                    .min_w(0.)
+                    .shrink(),
+            )
+            .child(
+                btn::button(
+                    tk,
+                    "rv-undo",
+                    Variant::Link,
+                    Size::Xs,
+                    None,
+                    &t("review:inbox.transfers.undo"),
+                    true,
+                )
+                .on_press(state::run_undo),
+            );
+    }
+    status
 }
 
 fn info_toggle(a: &mut App, key: &str) {
@@ -221,7 +366,13 @@ fn toggle_list(a: &mut App) {
     }
 }
 
-fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
+fn transfers(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    selection: &mut Option<Selection>,
+) -> Option<El> {
     let trs = &app.review.rv.tr;
     let title = t("review:inbox.transfers.title");
     if trs.live.is_none() && trs.loading {
@@ -266,7 +417,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         );
     }
     let cands = trs.candidates();
-    if cands.is_empty() && trs.undo.is_none() && trs.error.is_none() {
+    if cands.is_empty() && trs.error.is_none() {
         return None;
     }
     let hidden = app.prefs.hide_sensitive();
@@ -302,100 +453,32 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     let bulk_busy = app.review.rv.bulk.as_ref().is_some_and(|b| b.busy);
     let ik = "rv-transfers-about";
     let mut info = || {
+        let mut notes = Vec::new();
+        if uniform {
+            notes.push(super::batch::method_label(&s(&cands[0], "method")));
+        }
+        notes.extend([
+            t("review:inbox.transfers.why"),
+            t("review:inbox.transfers.policyNote"),
+        ]);
         kit::info_note(
             tk,
             ik,
             t("review:inbox.transfers.aboutLabel"),
-            &[
-                t("review:inbox.transfers.why"),
-                t("review:inbox.transfers.policyNote"),
-            ],
+            &notes,
             app.review.popup == Some(Popup::Info(ik.into())),
             layer,
             info_toggle,
         )
     };
-    let mut right = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .min_w(0.0)
-        .shrink();
-    // Several ticked suggestions are set aside in one step.
     let chosen = cands
         .iter()
         .filter(|c| trs.selected.contains(&model::candidate_key(c)))
         .count();
-    if trs.expanded && eligible > 0 && chosen == 0 {
-        right = right.child(
-            btn::button(
-                tk,
-                "rv-select-exact",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::CHECK),
-                &tc(
-                    "review:checks.select",
-                    eligible.min(model::MAX_EXACT_PAIRS),
-                    &[],
-                ),
-                true,
-            )
-            .on_press(state::select_exact),
-        );
-    }
-    if !trs.selected.is_empty() {
-        right = right.child(
-            btn::button(
-                tk,
-                "rv-clear-selection",
-                Variant::Ghost,
-                Size::Sm,
-                None,
-                &t("review:checks.clear"),
-                true,
-            )
-            .on_press(|a: &mut App| a.review.rv.tr.selected.clear()),
-        );
-    }
-    if chosen > 0 {
-        let enabled = trs.saving == 0 && !bulk_busy;
-        let mut b = btn::button(
-            tk,
-            "rv-dismiss-selected",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &tc("review:inbox.transfers.dismissSelected", chosen, &[]),
-            enabled,
-        );
-        if enabled {
-            b = b.on_press(state::dismiss_selected);
-        }
-        right = right.child(b);
-    }
-    // While the journals recalculate the daemon could link more than the list shows, so the bulk
-    // step waits for the fresh list.
-    if !exact.is_empty() && trs.expanded {
-        let enabled = !refreshing && trs.saving == 0 && !bulk_busy;
-        let mut b = btn::button(
-            tk,
-            "rv-pair-exact",
-            Variant::Default,
-            Size::Sm,
-            None,
-            &tc("review:inbox.transfers.pairExact", exact.len(), &[]),
-            enabled,
-        );
-        if enabled {
-            b = b.on_press(state::prepare_bulk);
-        }
-        right = right.child(b);
-    }
     let mut sec = col()
         .key("rv-transfers")
         .w_full()
-        .gap(tk.r(0.85))
+        .gap(tk.r(0.6))
         .role("region")
         .label(title.clone());
     if grouped {
@@ -418,83 +501,132 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
             );
         }
     } else if trs.expanded && !cands.is_empty() {
-        let left = row()
-            .gap(tk.r(0.5))
+        let has_selection = !trs.selected.is_empty();
+        let select = tc(
+            "review:checks.select",
+            eligible.min(model::MAX_EXACT_PAIRS),
+            &[],
+        );
+        let mut left = row()
+            .pl(tk.r(0.75) + 1.)
             .center_y()
+            .flex_wrap()
+            .gap(tk.r(0.625));
+        if has_selection || eligible > 0 {
+            let label = if has_selection {
+                t("review:checks.clear")
+            } else {
+                select.clone()
+            };
+            let key = if has_selection {
+                "rv-clear-selection"
+            } else {
+                "rv-select-exact"
+            };
+            let partial = has_selection && chosen != cands.len();
+            let mut tick = kit::checkbox(tk, key, has_selection && !partial, true, label.clone());
+            if has_selection {
+                tick = tick.help(label);
+            }
+            if partial {
+                tick = tick
+                    .checked_mixed()
+                    .fill(tk.primary)
+                    .border(1., tk.primary)
+                    .child(ic(&I::MINUS, tk.r(0.875), tk.primary_fg));
+            }
+            left = left.child(if has_selection {
+                tick.on_press(|a: &mut App| a.review.rv.tr.selected.clear())
+            } else {
+                tick.on_press(state::select_exact)
+            });
+        }
+        let caption = if has_selection {
+            tc("review:checks.selected", chosen, &[])
+        } else if eligible > 0 {
+            select
+        } else {
+            title
+        };
+        left = left
             .child(
-                btn::icon_button(
-                    tk,
-                    "rv-close-list",
-                    Variant::Ghost,
-                    tk.r(1.75),
-                    &I::CHEVRON_LEFT,
-                    tk.r(1.),
-                    t("review:inbox.transfers.showFewer"),
-                )
-                .on_press(toggle_list),
-            )
-            .child(
-                text(title)
-                    .font(tk.tbase(600.))
+                text(caption)
+                    .font(tk.tsm(600.))
                     .color(tk.fg)
                     .role("heading")
-                    .level(2),
+                    .level(1)
+                    .wrap(),
             )
             .child(info());
-        sec = sec.child(
-            row()
-                .key("rv-transfers-header")
-                .w_full()
-                .gaps(tk.r(0.5), tk.r(0.5))
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .child(left)
-                .child(right),
-        );
-    }
-    // Both live regions stay mounted, so a screen reader announces what appears in them.
-    let mut status = row()
-        .key("rv-transfers-status")
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .role("status")
-        .live_region(rune::LiveRegion::Polite);
-    if trs.saving > 0 {
-        status = status.child(
-            row()
-                .gap(tk.r(0.375))
-                .center_y()
-                .child(kit::spinner(tk, tk.r(0.75)))
-                .child(
-                    text(t("review:inbox.transfers.saving"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
-        );
-    } else if let Some(u) = &trs.undo {
-        status = status
-            .child(ic(&I::CIRCLE_CHECK, tk.r(1.0), tk.good.text))
-            .child(sensitive(u.label.clone(), tk.tsm(500.0), tk.fg, hidden))
-            .child(
-                btn::button(
-                    tk,
-                    "rv-undo",
-                    Variant::Link,
-                    Size::Xs,
-                    None,
-                    &t("review:inbox.transfers.undo"),
-                    true,
-                )
-                .on_press(state::run_undo),
+        if pages > 1 {
+            let start = page * page_size;
+            let mut pager = row().ml(tk.r(0.6)).gap(tk.r(0.15)).center_y().child(
+                text(format!(
+                    "{}–{} / {}",
+                    start + 1,
+                    (start + page_size).min(cands.len()),
+                    cands.len()
+                ))
+                .font(tk.txs(500.))
+                .mr(tk.r(0.25))
+                .color(tk.muted_fg),
             );
+            for (next, glyph, key, label) in [
+                (
+                    page.checked_sub(1),
+                    &I::CHEVRON_LEFT,
+                    "rv-prev-page",
+                    "common:actions.back",
+                ),
+                (
+                    ((page + 1) < pages).then_some(page + 1),
+                    &I::CHEVRON_RIGHT,
+                    "rv-next-page",
+                    "common:actions.next",
+                ),
+            ] {
+                let b = btn::icon_button(
+                    tk,
+                    key,
+                    Variant::Ghost,
+                    tk.r(1.75),
+                    glyph,
+                    tk.r(1.),
+                    t(label),
+                );
+                pager = pager.child(if let Some(n) = next {
+                    b.on_press(move |a: &mut App| a.review.rv.tr.page = n)
+                } else {
+                    b.disabled(true).focusable(false).opacity(0.4)
+                });
+            }
+            left = left.child(pager);
+        }
+        let preview = (!exact.is_empty()).then(|| {
+            let enabled = !refreshing && trs.saving == 0 && !bulk_busy;
+            let b = btn::button_trailing(
+                tk,
+                "rv-pair-exact",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &t("review:checks.previewSelection"),
+                &I::ARROW_RIGHT,
+                enabled,
+            )
+            .label(tc("review:inbox.transfers.pairExact", exact.len(), &[]));
+            if enabled {
+                b.on_press(state::prepare_bulk)
+            } else {
+                b
+            }
+        });
+        *selection = Some(Selection {
+            left,
+            preview,
+            chosen,
+        });
     }
-    // `empty:hidden`: an empty live region takes no room (nor the gap above it).
-    if trs.saving == 0 && trs.undo.is_none() {
-        status = status.h(0.0).mt(-tk.r(0.75));
-    }
-    sec = sec.child(status);
     if let Some(e) = &trs.error {
         sec = sec.child(
             text(e.clone())
@@ -515,56 +647,6 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
             .color(tk.warn.text)
             .wrap(),
         );
-    }
-    if uniform {
-        sec = sec.child(
-            text(super::batch::method_label(&s(&cands[0], "method")))
-                .font(tk.tsm(400.))
-                .color(tk.muted_fg)
-                .wrap(),
-        );
-    }
-    if trs.expanded && pages > 1 {
-        let start = page * page_size;
-        let mut pager = row().w_full().gap(tk.r(0.5)).center_y().flex_wrap().child(
-            text(format!(
-                "{}–{} / {}",
-                start + 1,
-                (start + page_size).min(cands.len()),
-                cands.len()
-            ))
-            .font(tk.tsm(500.))
-            .color(tk.muted_fg),
-        );
-        for (next, glyph, key, label) in [
-            (
-                page.checked_sub(1),
-                &I::CHEVRON_LEFT,
-                "rv-prev-page",
-                "common:actions.back",
-            ),
-            (
-                ((page + 1) < pages).then_some(page + 1),
-                &I::CHEVRON_RIGHT,
-                "rv-next-page",
-                "common:actions.next",
-            ),
-        ] {
-            let mut b = btn::button(
-                tk,
-                key,
-                Variant::Outline,
-                Size::Xs,
-                Some(glyph),
-                &t(label),
-                next.is_some(),
-            );
-            if let Some(n) = next {
-                b = b.on_press(move |a: &mut App| a.review.rv.tr.page = n);
-            }
-            pager = pager.child(b);
-        }
-        sec = sec.child(pager);
     }
     if !cands.is_empty() && (!grouped || exceptions > 0) {
         let width = cx.layout_size("rv-moves").map(|[w, _]| w).unwrap_or(1100.0);
@@ -1246,8 +1328,10 @@ fn candidate_row(
     }
     // One width for every row, whichever button it shows, so the amount and kind columns line
     // up down the list.
+    let show_action = app.review.rv.tr.selected.is_empty()
+        && !(app.review.rv.tr.expanded && model::exact_candidate(c));
     let buttons = row()
-        .w(if app.review.rv.tr.selected.is_empty() {
+        .w(if show_action {
             buttons_w(tk)
         } else {
             tk.r(1.75)
@@ -1255,7 +1339,7 @@ fn candidate_row(
         .gap(tk.r(0.125))
         .center_y()
         .justify_end()
-        .children(app.review.rv.tr.selected.is_empty().then_some(first))
+        .children(show_action.then_some(first))
         .child(more);
     if inline {
         let wallet = |name: &str, asset: &str, kind: &str| {
@@ -1367,7 +1451,7 @@ fn private_batch_keeps_wallet_names_and_amounts_out_of_accessible_labels() {
     for setup in [init::<false> as fn() -> App, init::<true>] {
         let size = (980., 600.);
         let mut rt = rune::App::new(AppSpec::new("private transfers", size, setup, |a, cx| {
-            transfers(a, cx, &a.tk(), &mut vec![]).unwrap()
+            transfers(a, cx, &a.tk(), &mut vec![], &mut None).unwrap()
         }))
         .headless_runtime(size, Env::new(true, 1.));
         rt.frame(1. / 60.);
@@ -1393,4 +1477,79 @@ fn folding_clears_the_explicit_selection_and_resets_pagination() {
     let list = &app.review.rv.tr;
     assert!(!list.expanded && list.selected.is_empty());
     assert_eq!(list.page, 0);
+}
+
+#[test]
+fn selection_and_saved_results_use_one_toolbar_in_both_languages() {
+    use crate::i18n::{self, Lang};
+    use crate::reports::report::model::{CoreBlocker, CoreReadiness};
+    use rune::{AppSpec, Env};
+    use serde_json::json;
+    for lang in [Lang::En, Lang::De] {
+        let size = (814., 740.);
+        let spec = AppSpec::new("review", size, crate::app::tests::quiet_app, |app, cx| {
+            i18n::set_lang(app.prefs.lang);
+            let mut layer = vec![];
+            let body = view(app, cx, &app.tk(), &mut layer);
+            rune_kit::root(body, layer)
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.));
+        rt.update(|app, _| {
+            app.prefs.lang = lang;
+            app.prefs.ai_features = true;
+            app.review.rv.readiness = CoreReadiness::Blocked(vec![CoreBlocker {
+                id: "journal_quarantine".into(),
+                title: String::new(),
+                detail: String::new(),
+                transaction_id: None,
+                group_count: 1,
+                blocking: true,
+            }]);
+            app.review.rv.q.pages =
+                vec![json!({"summary":{"count":0,"freshness":{"needs_processing":true}}})];
+            app.review.rv.tr.live=Some((0..120).map(|i|json!({
+                "confidence":"exact","conflict_size":1,"default_policy":"carrying-value",
+                "method":"provider_swap_id","default_kind":"chain-swap",
+                "out_id":format!("s{i}"),"in_id":format!("r{i}"),
+                "out_wallet_label":"Exchange","in_wallet_label":"Cold storage",
+                "out_asset":"BTC","in_asset":"BTC","out_amount_msat":1000,"in_amount_msat":1000
+            })).collect());
+            state::select_exact(app);
+            state::toggle_selected(app, "s0->r0");
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let [_, top, _, height] = rt.presented("rv-toolbar").unwrap().0;
+        assert!(height <= 34.);
+        assert!(rt.presented("rv-moves").unwrap().0[1] - top < 48.);
+        for key in [
+            "rv-clear-selection",
+            "rv-next-page",
+            "rv-pair-exact",
+            "rv-checks",
+            "rv-report-toggle",
+        ] {
+            let (_, y) = rt.find(key).unwrap();
+            assert!((top..=top + height).contains(&y), "{key}");
+        }
+        assert!(rt.find("rv-dismiss-selected").is_none());
+        rt.update(|app,_|{
+            let rv=&mut app.review.rv;
+            rv.tr=state::Transfers::default();
+            rv.tr.live=Some(vec![]);
+            rv.tr.undo=Some(state::Undo{decisions:vec![],label:"Linked 120 transfers.".into(),deadline:20.});
+            rv.q.pages=vec![json!({"summary":{
+                "count":240,"attention_count":120,"waiting_count":120,"group_count":1,
+                "groups":[{"key":"history","reason":"insufficient_lots","root_count":120,"downstream_count":120}]
+            }})];
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.presented("rv-cause-history").unwrap().0[1] - top < 48.);
+        assert!(rt.find("rv-quarantine-summary").is_none());
+        assert!(rt.find("rv-show-waiting").is_some());
+        assert!(rt.find("rv-undo").is_some());
+    }
 }

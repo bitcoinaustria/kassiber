@@ -670,11 +670,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.route.path() != "/review" {
         return changed;
     }
-    // Focus goes to the row now in the decided one's place (its first button, not its tick).
+    // In selection mode the checkbox stays mounted across changes to the selection.
     if let Some(i) = rv(app).tr.focus_row.take() {
         let cands = app.review.rv.tr.candidates();
         if let Some(c) = cands.get(i.min(cands.len().saturating_sub(1))) {
-            tx.focus(super::inbox::primary_key(c), true);
+            let key = if app.review.rv.tr.expanded {
+                format!("rv-select-{}", model::candidate_key(c))
+            } else {
+                super::inbox::primary_key(c)
+            };
+            tx.focus(key, true);
         }
         changed = true;
     }
