@@ -178,12 +178,17 @@ pub fn pair_names(
     let fit = |s: &str, w: f32| {
         crate::custody::kit::wallet_name_fit(s, style, color, hidden, w.max(style.size * 2.5))
     };
+    let label = if hidden {
+        t("common:state.hidden")
+    } else {
+        format!("{from} → {to}")
+    };
     if wf + wt + arrow + 2.0 * gap <= avail {
         return row()
             .min_w(0.0)
             .gap(gap)
             .center_y()
-            .label(format!("{from} → {to}"))
+            .label(label)
             .child(fit(from, wf))
             .child(ic(&I::ARROW_RIGHT, arrow, color.alpha(0.8)).a11y_hidden())
             .child(fit(to, wt));
@@ -191,7 +196,7 @@ pub fn pair_names(
     col()
         .w_full()
         .min_w(0.0)
-        .label(format!("{from} → {to}"))
+        .label(label)
         .child(row().w_full().min_w(0.0).child(fit(from, avail)))
         .child(
             row()

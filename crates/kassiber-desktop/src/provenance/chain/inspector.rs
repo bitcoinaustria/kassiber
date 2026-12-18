@@ -356,11 +356,15 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
             item = item.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
         }
         if open {
-            let mut body = col().px(12.0).pb(12.0).gap(8.0).child(kit::structured(
-                tk,
-                f.get("value").unwrap_or(&Value::Null),
-                0,
-            ));
+            // Feature payloads can contain exact amounts and fees at any depth.
+            let value = if app.prefs.hide_sensitive() {
+                text(t("common:state.hidden"))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+            } else {
+                kit::structured(tk, f.get("value").unwrap_or(&Value::Null), 0)
+            };
+            let mut body = col().px(12.0).pb(12.0).gap(8.0).child(value);
             if let Some(l) = kit::code_list(
                 tk,
                 &t("chainAnalysis:entropyPanel.assumptions"),
@@ -396,4 +400,52 @@ pub fn features(app: &App, tk: &Tk, k: &str, snapshot: &Value) -> El {
         c = c.child(l);
     }
     c
+}
+
+#[test]
+fn expanded_chain_details_follow_privacy_changes() {
+    use crate::app::Privacy;
+    let size = (620., 800.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "chain-details",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, _| {
+            let tk = app.tk();
+            let data = json!({"features":[{"code":"fee_rate","value":{"fee_sats":914237}}]});
+            col()
+                .w_full()
+                .child(features(app, &tk, "feat", &data))
+                .child(kit::evidence(
+                    &tk,
+                    app,
+                    "ev",
+                    &json!({"amount_msat":"125963021"}),
+                    None,
+                ))
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    rt.click("feat-fee_rate-summary");
+    rt.click("ev-summary");
+    for mode in [
+        Privacy::Normal,
+        Privacy::HideAmounts,
+        Privacy::HideAll,
+        Privacy::Normal,
+    ] {
+        rt.update(|a, _| a.prefs.privacy = mode);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        let els = rt.elements();
+        for value in ["914237", "125963021"] {
+            assert_eq!(tree.contains(value), mode == Privacy::Normal);
+            assert_eq!(
+                els.iter()
+                    .any(|e| e.text.as_deref().is_some_and(|s| s.contains(value))),
+                mode == Privacy::Normal
+            );
+        }
+    }
 }
