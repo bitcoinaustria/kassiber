@@ -432,11 +432,10 @@ fn refresh(conn: &Connection, w: &Wallet, new: &Value) -> Result<(), AppError> {
                     && r["payment_method_id"] == route["payment_method_id"]
             });
             if !retained {
-                kassiber_transactions::commercial::clear_store_quotes(
+                kassiber_transactions::commercial::revalidate_store_quotes(
                     conn,
                     &w.profile_id,
                     &w.id,
-                    route["backend"].as_str().expect("normalized backend"),
                     route["store_id"].as_str().expect("normalized store"),
                 )?;
             }

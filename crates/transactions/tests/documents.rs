@@ -1423,7 +1423,7 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
         .unwrap();
     review(conn, &id, "reviewed", Some("income")).unwrap();
     assert_eq!(
-        commercial::clear_store_quotes(conn, "p", "wallet", "merchant", "store").unwrap(),
+        commercial::revalidate_store_quotes(conn, "p", "wallet", "store").unwrap(),
         0
     );
     assert_eq!(
@@ -1457,13 +1457,36 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
     conn.execute_batch("ROLLBACK TO excluded_sync; RELEASE excluded_sync")
         .unwrap();
     assert_eq!(
-        commercial::clear_store_quotes(conn, "p", "wallet", "merchant", "other").unwrap(),
+        commercial::revalidate_store_quotes(conn, "p", "wallet", "other").unwrap(),
         0
     );
+    // Evidence from another key can retain the existing quote only while
+    // that key still has a live route. It cannot supply a new price here.
+    conn.execute(
+        "UPDATE btcpay_provenance_records SET backend_name='alternate'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE wallets SET config_json=json_set(config_json,'$.backend','alternate')",
+        [],
+    )
+    .unwrap();
     assert_eq!(
-        commercial::clear_store_quotes(conn, "p", "wallet", "merchant", "store").unwrap(),
+        commercial::revalidate_store_quotes(conn, "p", "wallet", "store").unwrap(),
+        0
+    );
+    assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
+    conn.execute(
+        "UPDATE wallets SET config_json=json_set(config_json,'$.backend','merchant')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        commercial::revalidate_store_quotes(conn, "p", "wallet", "store").unwrap(),
         1
     );
+    capture("50000", "EUR");
     conn.execute("UPDATE transactions SET excluded=0", [])
         .unwrap();
     conn.execute_batch("SAVEPOINT detached; UPDATE wallets SET config_json='{}'")
@@ -1482,7 +1505,7 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
         pricing_method='desktop_transaction_detail', fiat_rate_exact='42500',description='Customer note'",[]).unwrap();
     assert_eq!(sync(), 0);
     assert_eq!(
-        commercial::clear_store_quotes(conn, "p", "wallet", "merchant", "store").unwrap(),
+        commercial::revalidate_store_quotes(conn, "p", "wallet", "store").unwrap(),
         0
     );
     assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("42500"));

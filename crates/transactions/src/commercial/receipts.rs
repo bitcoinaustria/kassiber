@@ -85,7 +85,7 @@ SELECT t.id AS receipt, t.excluded, t.pricing_source_kind AS price_kind,
        t.pricing_timestamp AS current_timestamp,
        t.fiat_rate IS NOT NULL OR t.fiat_value IS NOT NULL OR
          t.fiat_rate_exact IS NOT NULL OR t.fiat_value_exact IS NOT NULL AS priced,
-       p.id,p.stable_key,p.amount,p.raw_json,p.fiat_currency,p.fiat_value_exact,
+       p.id,p.backend_name,p.stable_key,p.amount,p.raw_json,p.fiat_currency,p.fiat_value_exact,
        p.pricing_timestamp,p.updated_at,f.fiat_currency AS book_currency,
        EXISTS (SELECT 1 FROM transaction_edit_events e JOIN transaction_edit_fields d ON d.event_id=e.id
                WHERE e.transaction_id=t.id AND (d.field IN ('fiat_rate','fiat_value','fiat_currency')
@@ -158,15 +158,14 @@ fn automatic_quotes(
     conn: &Connection,
     profile: &str,
     wallet: &str,
-    backend: &str,
     store: &str,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let rows = rows(conn,"SELECT t.id,t.pricing_external_ref FROM transactions t
         JOIN btcpay_provenance_records p ON p.profile_id=t.profile_id AND p.stable_key=t.pricing_external_ref
-        WHERE t.profile_id=? AND t.wallet_id=? AND p.backend_name=lower(?) AND p.store_id=?
+        WHERE t.profile_id=? AND t.wallet_id=? AND p.store_id=?
           AND t.pricing_source_kind='btcpay_payment' AND t.pricing_method='btcpay_payment_rate'
           AND t.commercial_applied_link_id IS NULL",
-        [profile,wallet,backend,store])?;
+        [profile,wallet,store])?;
     Ok(rows
         .iter()
         .map(|row| {
@@ -178,21 +177,17 @@ fn automatic_quotes(
         .collect())
 }
 
-/// Removing a store mapping also removes its automatic prices, including
-/// those on excluded receipts that the user could later include again.
+/// A payment's stable key survives a refresh through another API key.
+/// Recheck all its store's automatic prices against the remaining routes,
+/// including excluded receipts that the user could later include again.
 /// The wallet update owns the write transaction and journal invalidation.
-pub fn clear_store_quotes(
+pub fn revalidate_store_quotes(
     conn: &Connection,
     profile: &str,
     wallet: &str,
-    backend: &str,
     store: &str,
 ) -> Result<usize> {
-    let mut changes = 0;
-    for (tx, key) in automatic_quotes(conn, profile, wallet, backend, store)? {
-        changes += usize::from(clear_quote(conn, profile, &tx, &key)?);
-    }
-    Ok(changes)
+    reconcile_receipts(conn, profile, wallet, store, None)
 }
 
 /// A review freezes its own price, but its previous automatic quote may
@@ -440,92 +435,110 @@ pub fn sync_receipts(
 ) -> Result<usize> {
     let profile = scope.profile_id;
     atomic(conn, || {
-        let mut stale = automatic_quotes(conn, profile, wallet, backend, store)?;
-        if mode == ReceiptSync::RevalidateOnly && stale.is_empty() {
-            return Ok(0);
-        }
-        let mut changes = 0;
-        let now = now(conn)?;
-        for record in rows(
-            conn,
-            &format!("{}{RECEIPTS}{LIVE_RECEIPT} AND t.wallet_id=?2 AND p.backend_name=lower(?3) AND p.store_id=?4", claims()),
-            [profile, wallet, backend, store],
-        )? {
-            let tx = text(&record, "receipt");
-            // Cached invoices and excluded receipts can justify keeping
-            // an existing quote, never applying a new price or suggestion.
-            if mode == ReceiptSync::RevalidateOnly || truthy(&value(&record, "excluded")) {
-                if stale.get(tx).map(String::as_str) == Some(text(&record, "stable_key"))
-                    && quote_is_current(&record)?
-                {
-                    stale.remove(tx);
-                }
-                continue;
-            }
-            let id = value(&record, "receipt");
-            if review::custody_review(conn, profile, &id)?.is_some() {
-                stale.remove(tx);
-                continue;
-            }
-            // General suggestions are capped. Older receipts still need the
-            // review link and invoice details when the first sync is large.
-            if !truthy(&value(&record, "linked")) {
-                upsert(
-                    conn,
-                    scope,
-                    Suggestion {
-                        record: text(&record, "id"),
-                        document: None,
-                        transaction: Some(tx),
-                        kind: "btcpay_payment_transaction",
-                        confidence: "exact",
-                        method: "txid_or_payment_hash",
-                        amount: value(&record, "amount"),
-                        fiat: value(&record, "fiat_value_exact"),
-                    },
-                    &now,
-                )?;
-            }
-            let mut updates = Vec::new();
-            if let Some((rate, fiat)) = quote(&record)? {
-                let prior = stale.remove(tx);
-                let timestamp = value(&record, "pricing_timestamp");
-                if prior.as_deref() != Some(text(&record, "stable_key"))
-                    || rate != value(&record, "current_rate")
-                    || fiat != value(&record, "current_value")
-                    || timestamp != value(&record, "current_timestamp")
-                {
-                    let currency = text(&record, "fiat_currency");
-                    updates.extend([
-                        ("fiat_currency", s(currency)),
-                        ("fiat_rate", review::float(&rate)),
-                        ("fiat_value", review::float(&fiat)),
-                        ("fiat_rate_exact", rate),
-                        ("fiat_value_exact", fiat),
-                        ("fiat_price_source", s("import")),
-                        ("pricing_source_kind", s("btcpay_payment")),
-                        ("pricing_provider", s("btcpay")),
-                        ("pricing_pair", s(format!("BTC-{currency}"))),
-                        ("pricing_timestamp", timestamp),
-                        ("pricing_fetched_at", value(&record, "updated_at")),
-                        ("pricing_granularity", s("invoice_payment")),
-                        ("pricing_method", s("btcpay_payment_rate")),
-                        ("pricing_external_ref", value(&record, "stable_key")),
-                        ("pricing_quality", s("exact")),
-                    ]);
-                    changes += 1;
-                }
-            }
-            if !updates.is_empty() {
-                review::update_transaction(conn, profile, &id, &updates)?;
-            }
-        }
-        for (tx, key) in stale {
-            changes += usize::from(clear_quote(conn, profile, &tx, &key)?);
-        }
+        let fetched = (mode == ReceiptSync::Fetched).then_some((scope, backend));
+        let changes = reconcile_receipts(conn, profile, wallet, store, fetched)?;
         if changes > 0 {
             crate::sql::invalidate(conn, profile)?;
         }
         Ok(changes)
     })
+}
+
+fn reconcile_receipts(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    store: &str,
+    fetched: Option<(&Scope<'_>, &str)>,
+) -> Result<usize> {
+    let mut stale = automatic_quotes(conn, profile, wallet, store)?;
+    if fetched.is_none() && stale.is_empty() {
+        return Ok(0);
+    }
+    let mut changes = 0;
+    let now = now(conn)?;
+    for record in rows(
+        conn,
+        &format!(
+            "{}{RECEIPTS}{LIVE_RECEIPT} AND t.wallet_id=?2 AND p.store_id=?3",
+            claims()
+        ),
+        [profile, wallet, store],
+    )? {
+        let tx = text(&record, "receipt");
+        // Cached invoices and excluded receipts can justify keeping
+        // an existing quote, never applying a new price or suggestion.
+        let Some((scope, _)) = fetched.filter(|(_, backend)| {
+            text(&record, "backend_name").eq_ignore_ascii_case(backend)
+                && !truthy(&value(&record, "excluded"))
+        }) else {
+            if stale.get(tx).map(String::as_str) == Some(text(&record, "stable_key"))
+                && quote_is_current(&record)?
+            {
+                stale.remove(tx);
+            }
+            continue;
+        };
+        let id = value(&record, "receipt");
+        if review::custody_review(conn, profile, &id)?.is_some() {
+            stale.remove(tx);
+            continue;
+        }
+        // General suggestions are capped. Older receipts still need the
+        // review link and invoice details when the first sync is large.
+        if !truthy(&value(&record, "linked")) {
+            upsert(
+                conn,
+                scope,
+                Suggestion {
+                    record: text(&record, "id"),
+                    document: None,
+                    transaction: Some(tx),
+                    kind: "btcpay_payment_transaction",
+                    confidence: "exact",
+                    method: "txid_or_payment_hash",
+                    amount: value(&record, "amount"),
+                    fiat: value(&record, "fiat_value_exact"),
+                },
+                &now,
+            )?;
+        }
+        let mut updates = Vec::new();
+        if let Some((rate, fiat)) = quote(&record)? {
+            let prior = stale.remove(tx);
+            let timestamp = value(&record, "pricing_timestamp");
+            if prior.as_deref() != Some(text(&record, "stable_key"))
+                || rate != value(&record, "current_rate")
+                || fiat != value(&record, "current_value")
+                || timestamp != value(&record, "current_timestamp")
+            {
+                let currency = text(&record, "fiat_currency");
+                updates.extend([
+                    ("fiat_currency", s(currency)),
+                    ("fiat_rate", review::float(&rate)),
+                    ("fiat_value", review::float(&fiat)),
+                    ("fiat_rate_exact", rate),
+                    ("fiat_value_exact", fiat),
+                    ("fiat_price_source", s("import")),
+                    ("pricing_source_kind", s("btcpay_payment")),
+                    ("pricing_provider", s("btcpay")),
+                    ("pricing_pair", s(format!("BTC-{currency}"))),
+                    ("pricing_timestamp", timestamp),
+                    ("pricing_fetched_at", value(&record, "updated_at")),
+                    ("pricing_granularity", s("invoice_payment")),
+                    ("pricing_method", s("btcpay_payment_rate")),
+                    ("pricing_external_ref", value(&record, "stable_key")),
+                    ("pricing_quality", s("exact")),
+                ]);
+                changes += 1;
+            }
+        }
+        if !updates.is_empty() {
+            review::update_transaction(conn, profile, &id, &updates)?;
+        }
+    }
+    for (tx, key) in stale {
+        changes += usize::from(clear_quote(conn, profile, &tx, &key)?);
+    }
+    Ok(changes)
 }

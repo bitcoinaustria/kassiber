@@ -94,6 +94,13 @@ fn removing_the_store_retires_only_its_automatic_prices() {
     )
     .unwrap();
     assert_eq!(prices(), 4);
+    // A standalone invoice refresh through a second key updates the same
+    // payment record without changing the route or the stored price.
+    conn.execute(
+        "UPDATE btcpay_provenance_records SET backend_name='alternate' WHERE id='pay'",
+        [],
+    )
+    .unwrap();
     update(&conn, &id, json!({"btcpay_provenance":null})).unwrap();
     assert_eq!(prices(), 2);
     assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM transactions WHERE id IN ('automatic','hidden') AND pricing_external_ref IS NULL AND fiat_rate_exact IS NULL"), 2);
