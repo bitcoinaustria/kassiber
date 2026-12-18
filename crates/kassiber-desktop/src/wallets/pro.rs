@@ -32,6 +32,11 @@ enum Source {
     Airgap,
     Public,
 }
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum NetworkIssue {
+    Unbound,
+    Unavailable,
+}
 #[derive(Default)]
 struct Slot {
     name: TextEdit,
@@ -70,6 +75,7 @@ pub(super) struct Setup {
     generation: u64,
     name: TextEdit,
     network: String,
+    network_issue: Option<NetworkIssue>,
     slots: Vec<Slot>,
     search: TextEdit,
     k: usize,
@@ -298,13 +304,51 @@ fn open(a: &mut App) {
         return;
     }
     close(a);
-    let ticket = a.send_ticket(CONFIG, json!({"action":"network"}), "wallets.pro.network");
-    a.send("ui.backends.options", Value::Null, "wallets.add.backends");
     let s = &mut a.wallets.pro;
     s.open = true;
     s.generation = a.book_generation;
-    s.busy = Some(ticket);
+    request_network(a);
+    a.send("ui.backends.options", Value::Null, "wallets.add.backends");
 }
+
+fn request_network(a: &mut App) {
+    let s = &mut a.wallets.pro;
+    if !s.open
+        || a.locked
+        || a.prefs.hide_sensitive()
+        || s.busy.is_some()
+        || !s.slots.is_empty()
+        || s.generation != a.book_generation
+    {
+        return;
+    }
+    s.network_issue = None;
+    a.wallets.pro.busy =
+        Some(a.send_ticket(CONFIG, json!({"action":"network"}), "wallets.pro.network"));
+}
+
+fn review_network(a: &mut App) {
+    if visible(a)
+        && a.wallets.pro.network_issue == Some(NetworkIssue::Unbound)
+        && a.demo.active.is_none()
+    {
+        close(a);
+        a.navigate("/settings/bitcoin#bookNetwork");
+    }
+}
+
+fn leave_demo(a: &mut App) {
+    if visible(a)
+        && a.wallets.pro.network_issue == Some(NetworkIssue::Unbound)
+        && a.demo.active.is_some()
+        && !a.demo.busy()
+        && !a.switching()
+    {
+        close(a);
+        crate::demo::leave(a);
+    }
+}
+
 pub(super) fn scene_connect(a: &mut App) {
     super::scene_route(a, "/connections");
     super::add::open(a, None);
@@ -779,6 +823,14 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         return;
     }
     if r.error.is_some() {
+        if tag == "wallets.pro.network" {
+            s.network_issue = Some(if r.error_detail["code"] == "book_network_unbound" {
+                NetworkIssue::Unbound
+            } else {
+                NetworkIssue::Unavailable
+            });
+            return;
+        }
         if tag == "wallets.pro.review"
             && let Some(n) = r.error_detail["details"]["slot"].as_u64()
             && (1..=s.slots.len() as u64).contains(&n)
@@ -786,7 +838,6 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
             s.select(n as usize - 1);
         }
         s.error = Some(t(match (tag, r.error_detail["code"].as_str()) {
-            ("wallets.pro.network", _) => "connections:pro.unbound",
             (_, Some("signer_name")) => "connections:pro.nameError",
             (_, Some("wallet_accounts_duplicate")) => "connections:accounts.duplicate",
             (_, Some("wallet_accounts_changed")) => "connections:accounts.changed",
@@ -799,7 +850,13 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "wallets.pro.network" => {
-            s.network = r.data["network"].as_str().unwrap_or_default().into();
+            let Some(network @ ("main" | "test" | "testnet4" | "signet" | "regtest")) =
+                r.data["network"].as_str()
+            else {
+                s.network_issue = Some(NetworkIssue::Unavailable);
+                return;
+            };
+            s.network = network.into();
             if let Some(parent) = &s.parent {
                 let (total, required) = (parent.total, parent.required);
                 s.resize(total);
@@ -1640,7 +1697,50 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
     if let Some(error) = &s.error {
         content = content.child(crate::ui::error_line(tk, error));
     }
-    if let Some(scan) = &s.discovery {
+    if let Some(issue) = s.network_issue {
+        actions
+            .push(choice(tk, "back", &t("common:actions.back"), false).on_press(back_to_catalog));
+        match issue {
+            NetworkIssue::Unbound => {
+                let demo = a.demo.active.is_some();
+                content = content.child(
+                    text(t(if demo {
+                        "connections:pro.demoUnbound"
+                    } else {
+                        "connections:pro.unbound"
+                    }))
+                    .font(tk.tsm(400.))
+                    .color(tk.fg)
+                    .role("status")
+                    .wrap()
+                    .w_full(),
+                );
+                actions.push(if demo {
+                    choice(tk, "leave-demo", &t("chrome:demo.leave"), true)
+                        .disabled(a.demo.busy() || a.switching())
+                        .on_press(leave_demo)
+                } else {
+                    choice(
+                        tk,
+                        "network-settings",
+                        &t("connections:pro.reviewNetwork"),
+                        true,
+                    )
+                    .on_press(review_network)
+                });
+            }
+            NetworkIssue::Unavailable => {
+                content = content.child(crate::ui::error_line(
+                    tk,
+                    t("settings:bookNetwork.loadError"),
+                ));
+                actions.push(
+                    choice(tk, "network-retry", &t("common:actions.retry"), true)
+                        .on_press(request_network),
+                );
+            }
+        }
+    } else if let Some(scan) = &s.discovery {
         content = content.child(discovery::panel(a, tk, scan, &mut actions));
     } else if s.busy.is_some() {
         content = content.child(
@@ -1724,16 +1824,17 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
             }
         }
     }
+    let steps = [
+        ("connections:pro.keys", &I::KEY_ROUND),
+        ("connections:walletTask.review", &I::SHIELD_CHECK),
+    ];
     workspace::Page {
         key,
         title,
         wallet: None,
         network: &s.network,
         script: None,
-        steps: &[
-            ("connections:pro.keys", &I::KEY_ROUND),
-            ("connections:walletTask.review", &I::SHIELD_CHECK),
-        ],
+        steps: if s.slots.is_empty() { &[] } else { &steps },
         step,
         content,
         actions,
@@ -1744,6 +1845,107 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bitbox_setup() -> App {
+        let mut a = crate::app::tests::quiet_app();
+        a.locked = false;
+        a.navigate("/connections");
+        super::super::add::open(&mut a, None);
+        a.ov.add_search = TextEdit::new("BitBox02");
+        from_catalog(&mut a, "bitbox", Method::Usb(usb::Device::BitBox));
+        assert!(in_dialog(&a));
+        a
+    }
+
+    fn network_answer(a: &mut App, result: Result<Value, &str>) {
+        use crate::app::tests::{answer, answer_error, drop_answers};
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "wallets.pro.network")
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(a);
+        match result {
+            Ok(data) => answer(a, &id, CONFIG, data),
+            Err(code) => answer_error(
+                a,
+                &id,
+                json!({"code":code,"message":"Network lookup failed"}),
+            ),
+        }
+        a.pump();
+    }
+
+    #[test]
+    fn public_keys_in_the_unbound_demo_offer_a_way_out_before_key_entry() {
+        let size = (1280., 800.);
+        let spec = rune::AppSpec::new(
+            "demo-setup",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.locked = false;
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Demo".into(),
+                ..Default::default()
+            });
+            a.demo.active = Some(crate::demo::Session {
+                example: crate::demo::Example::Business,
+                data_root: Default::default(),
+                state_root: Default::default(),
+                env: vec![],
+                providers_lost: false,
+            });
+            a.navigate("/connections");
+            super::super::add::open(a, None);
+        });
+        rt.frame(1. / 60.);
+        rt.click("add-method-keys");
+        rt.update(|a, _| network_answer(a, Err("book_network_unbound")));
+        rt.frame(1. / 60.);
+        assert!(rt.find("pro-leave-demo").is_some());
+        assert!(rt.find("pro-network-settings").is_none());
+        assert!(rt.state.wallets.pro.slots.is_empty());
+        rt.click("pro-back");
+        assert!(rt.state.ov.add_open && rt.state.demo.active.is_some());
+        assert!(rt.state.sent.iter().all(|(k, _)| k != "ui.networks.bind"));
+    }
+
+    #[test]
+    fn bitbox_unbound_book_links_to_its_own_network_settings() {
+        let mut a = bitbox_setup();
+        network_answer(&mut a, Err("book_network_unbound"));
+        assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unbound));
+        assert!(a.wallets.pro.slots.is_empty() && a.wallets.pro.usb.is_none());
+        review_network(&mut a);
+        assert!(!a.wallets.pro.open);
+        assert_eq!(a.settings.pending_anchor.map(|p| p.0), Some("bookNetwork"));
+        assert!(a.sent.iter().all(|(k, _)| k != "ui.networks.bind"));
+    }
+
+    #[test]
+    fn bitbox_failed_network_read_can_retry_without_opening_usb() {
+        let mut a = bitbox_setup();
+        network_answer(&mut a, Err("stale_context"));
+        assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unavailable));
+        request_network(&mut a);
+        network_answer(&mut a, Ok(json!({})));
+        assert_eq!(a.wallets.pro.network_issue, Some(NetworkIssue::Unavailable));
+        assert!(a.wallets.pro.slots.is_empty());
+        request_network(&mut a);
+        network_answer(&mut a, Ok(json!({"network":"main"})));
+        let s = &a.wallets.pro;
+        assert_eq!(s.network_issue, None);
+        assert_eq!(s.slots[0].model, Some(usb::Device::BitBox));
+        assert_eq!(s.slots[0].path.text, "m/84'/0'/0'");
+        assert!(s.usb.is_none());
+    }
+
     #[cfg(feature = "tooling")]
     #[test]
     fn simulated_devices_only_supply_the_selected_public_account_and_never_save() {

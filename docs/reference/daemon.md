@@ -1271,6 +1271,10 @@ Electrum lookup for `transaction_hex` can contact a server.
 - `rename` and `verify` use the signer contract below. Only these two
   actions and `verify_transaction` can write local evidence.
 
+The `network` action of `ui.wallets.configuration` reads the active book's
+binding locally. A missing binding returns `book_network_unbound`. A stale
+book scope or a failed read leaves the binding unknown to the caller.
+
 `ui.wallets.configuration` accepts `network`, `accounts` (up to 512 Core
 descriptor rows), `import_preview` (public Bitcoin wallet material),
 `preview` (public accounts, network, threshold and optional `script_type`),

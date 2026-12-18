@@ -5,6 +5,25 @@ use serde_json::{json, Value};
 use support::Desk;
 
 #[test]
+fn setup_distinguishes_unbound_books_from_stale_scope_without_changing_history() {
+    let desk = Desk::with_seed("setup-network", None);
+    // An existing wallet and its observed chain do not bind an older book.
+    kassiber_wallets::draft::fixture::seed(&desk.connection(), false, None);
+    desk.change("");
+    let before = desk.tables();
+    let lookup = |profile: &str| {
+        let args =
+            json!({"action":"network","expected_scope":{"workspace_id":"ws","profile_id":profile}});
+        let reply = desk.ask("ui.wallets.configuration", &args.to_string());
+        serde_json::from_str::<Value>(&kassiber_pyjson::dumps(&reply, &Default::default()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(lookup("p")["error"]["code"], "book_network_unbound");
+    assert_eq!(lookup("other")["error"]["code"], "stale_context");
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
 fn existing_wallet_import_reviews_and_saves_offline_in_the_selected_book() {
     let desk = Desk::with_seed("public-import", None);
     kassiber_wallets::draft::fixture::seed(&desk.connection(), true, Some("signet"));

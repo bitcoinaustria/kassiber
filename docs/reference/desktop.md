@@ -621,7 +621,7 @@ Choose a category on the left or, in narrow windows, next to search.
 Search across categories by name or format. Each result opens its own form.
 For example, Ledger USB setup and Ledger Live CSV import are separate results.
 Under **Wallets**, choose **Import wallet**, **Connect hardware wallet** or
-**Set up from public keys**. The [hardware picker](kassiber-pro.md#add-a-wallet)
+**Set up with account keys (xpub)**. The [hardware picker](kassiber-pro.md#add-a-wallet)
 lets you filter devices, choose a logo or use QR or a file. Device access and
 saving each require a separate action. Both editions
 can read public accounts and share [wallet configurations](kassiber-pro.md#offline-devices-and-recovery)
@@ -1948,7 +1948,7 @@ addresses and origins, name the wallet and optionally select a server.
 The scan window and birthday are under **Advanced settings**. Saving without
 opting into a scan makes no network request.
 
-In both editions, **Set up from public keys** opens the signer editor in the dialog.
+In both editions, **Set up with account keys (xpub)** opens the signer editor in the dialog.
 Pick a signature policy
 and a compatible **Script type** at the top. The same editor accepts each
 public key. Multisig adds a scrollable signer list beside the editor or

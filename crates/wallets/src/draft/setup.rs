@@ -162,7 +162,18 @@ pub fn preview(conn: &Connection, args: &Value) -> Result<Value> {
 fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
     let context = kassiber_setup::context::snapshot(conn)?;
     let profile = py_str(get(&context, "profile_id").ok_or_else(stale)?);
-    let (network_id, instance) = network::binding(conn, &profile)?.ok_or_else(unsupported)?;
+    let Some((network_id, instance)) = network::binding(conn, &profile)? else {
+        // Only the initial lookup can tell setup to offer a book binding.
+        // Other operations keep their existing wallet-policy refusal.
+        return Err(if args == &json!({}) {
+            AppError::new(
+                "book_network_unbound",
+                "This book has no Bitcoin network binding.",
+            )
+        } else {
+            unsupported()
+        });
+    };
     let network = bdk_state::network(&network_id)?;
     if network_id == "regtest" && instance.as_deref().is_none_or(str::is_empty) {
         return Err(unsupported());

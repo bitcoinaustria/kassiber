@@ -368,7 +368,7 @@ impl Page<'_> {
                     )
                     .child(meta),
             )
-            .child(self.progress(tk, false))
+            .children((!self.steps.is_empty()).then(|| self.progress(tk, false)))
             .child(
                 icon_button(tk, "wallet-task-close", &I::X, &t("common:actions.close"))
                     .on_press(self.close),

@@ -77,10 +77,20 @@ start a camera or sync. Pick a category on the left and a method on the right,
 or search across all categories by source or format.
 In narrow windows the category menu sits next to search.
 
+An older book can have synced wallets without a network set for the book.
+If setup offers **Review book network**, it opens **Settings → Bitcoin →
+Book network** for this book. Review the existing connections before
+confirming the permanent binding. Then reopen wallet setup. If the local
+network read fails, **Retry** keeps the selected device and repeats only
+that read. In a demo book without a network binding, **Back** returns to the
+catalog and **Leave demo** returns to your own books or Welcome. Setup does
+not use a sample wallet’s network to configure the book.
+
 1. In a book bound to a Bitcoin network, open **Wallets & sources → + Add**.
    In **Wallets**, choose **Import wallet** for an existing descriptor or
-   plaintext BSMS configuration. Choose **Set up from public keys** for
-   individual public keys. Under **Connect hardware wallet**, filter by
+   plaintext BSMS configuration. Choose **Set up with account keys (xpub)**
+   to use one extended public key for a single signer or combine several
+   for multisig. Under **Connect hardware wallet**, filter by
    name and select a device logo, or choose the offline QR or file option.
    **Find USB devices** lists possible matches once, locally. If several
    devices of one type appear, disconnect the others and search again.
