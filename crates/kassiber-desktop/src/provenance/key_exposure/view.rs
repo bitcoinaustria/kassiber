@@ -1,14 +1,12 @@
-//! The Key exposure page: what the read is doing, one card with the headline and the coin map
-//! (whose legend filters the list), the address list of funded addresses with expandable rows,
-//! and what it is about. Spacing follows Privacy Mirror's page (`super::super::mirror::view`).
+//! The dashboard opens evidence in place and the book-wide address list on demand.
 
 use rune::{Color, Cx, El, col, el, row, text};
 use serde_json::Value;
 
 use super::map::{ink, risk_label, swatch};
 use super::{
-    PAGE, btc, filtered, is_open, middle, refresh, risk, row_id, script_label, toggle,
-    toggle_empty, toggle_filter,
+    Filter, PAGE, btc, clear_filter, filtered, is_open, middle, refresh, risk, row_id,
+    script_label, toggle, toggle_empty,
 };
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
@@ -20,6 +18,7 @@ use crate::ui::{
     address::explorer::{self, address_text},
     ic, sensitive, surface,
 };
+use crate::wallets::detail::ui as wallet_ui;
 
 fn num(n: u64) -> String {
     crate::format::count_in(n as usize, crate::i18n::lang())
@@ -71,10 +70,17 @@ fn refresh_button(tk: &Tk, refreshing: bool) -> El {
 /// is its heading, so the header does not repeat it (docs/reference/desktop.md).
 fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
     let loading = app.provenance.key_exposure.loading;
-    let title = row().center_y().min_w(0.0).child(
-        crate::ui::tag(tk, tk.muted_fg, Some(&I::INFO), t("keyExposure:optional"))
-            .help(t("keyExposure:intro")),
-    );
+    let title = w::button(
+        tk,
+        "ke-why-summary",
+        Variant::Ghost,
+        w::Size::Xs,
+        Some(&I::INFO),
+        &t("keyExposure:optional"),
+        p.is_some(),
+    )
+    .help(t("keyExposure:intro"))
+    .on_press(|app: &mut App| toggle(app, "why"));
     let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.25));
     if let Some(p) = p {
         left = left.child(
@@ -132,8 +138,7 @@ fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
         )
 }
 
-/// The answer in one line, by the report's state; never reassuring over incomplete coverage. A
-/// key a spend revealed leads (moving the coins helps); keys public by script type follow.
+/// Count both kinds of funded exposure, keeping incomplete coverage visible.
 fn headline(p: &Value) -> String {
     let summary = p.get("summary").cloned().unwrap_or(Value::Null);
     let complete = p
@@ -141,11 +146,12 @@ fn headline(p: &Value) -> String {
         .and_then(|c| c.get("complete"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let revealed = n(&summary, "in_danger_spent_count") as usize;
-    let by_type = n(&summary, "in_danger_on_receive_count") as usize;
     match s(&summary, "state").unwrap_or("no_addresses") {
-        "in_danger" if revealed > 0 => tc("keyExposure:headline.revealed", revealed, &[]),
-        "in_danger" => tc("keyExposure:headline.byType", by_type, &[]),
+        "in_danger" => tc(
+            "keyExposure:headline.exposed",
+            n(&summary, "in_danger_count") as usize,
+            &[],
+        ),
         "reused" => tc(
             "keyExposure:headline.reused",
             (n(&summary, "reused_count") + n(&summary, "reused_funded_count")) as usize,
@@ -332,7 +338,7 @@ fn notice(app: &App, tk: &Tk, body: String) -> El {
     )
 }
 
-pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let st = &app.provenance.key_exposure;
     let Some(p) = st.payload.as_ref() else {
         if st.loading || st.mounted_for.is_none() {
@@ -348,6 +354,45 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     };
     if p.get("schema_version").and_then(Value::as_u64) != Some(1) {
         return notice(app, tk, t("keyExposure:unavailable.body"));
+    }
+    if !app.locked {
+        if is_open(app, "why") {
+            wallet_ui::dialog(
+                app,
+                tk,
+                layer,
+                "ke-why",
+                tk.r(42.),
+                &t("keyExposure:why.title"),
+                why(tk, p),
+                super::dismiss,
+            );
+        } else if !app.prefs.hide_sensitive()
+            && !app.shell.table_expanded
+            && let Some(id) = &st.selected
+            && let Some(item) = p["addresses"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| row_id(r) == *id))
+        {
+            let complete = p["coverage"]["complete"] == true;
+            let title = if item["script_type"] == "p2tr" && item["exposure"] == "hidden" {
+                t("keyExposure:explorer.excluded")
+            } else if !complete && item["exposure"] == "hidden" {
+                t("keyExposure:explorer.unknown")
+            } else {
+                risk_label(risk(item))
+            };
+            wallet_ui::dialog(
+                app,
+                tk,
+                layer,
+                "ke-proof",
+                tk.r(44.),
+                &title,
+                proof_body(app, tk, item, &title, complete),
+                super::dismiss,
+            );
+        }
     }
     payload_view(app, tk, p, crate::shell::content_width(app, cx, tk))
 }
@@ -417,7 +462,6 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
             return page.child(address_list(app, tk, p, width));
         }
         page = page.child(super::map::coins_card(app, tk, p, width));
-        page = page.child(address_list(app, tk, p, width));
     } else {
         page = page.child(
             surface(tk)
@@ -437,7 +481,7 @@ fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
                 ),
         );
     }
-    page.child(why(app, tk, p))
+    page
 }
 
 /// The address list under its heading: the filter in force, whether empty addresses show, the
@@ -456,7 +500,10 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     );
     heading = heading.child(el().grow(1.));
     if let Some(f) = st.filter {
-        let label = risk_label(f);
+        let label = match f {
+            Filter::Exposed => t("keyExposure:map.exposed"),
+            Filter::Kind(r) => risk_label(r),
+        };
         heading = heading.child(
             crate::ui::button::button_trailing(
                 tk,
@@ -469,7 +516,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
                 true,
             )
             .label(tr("keyExposure:filter.clear", &[("kind", &label)]))
-            .on_press(move |a: &mut App| toggle_filter(a, f)),
+            .on_press(clear_filter),
         );
     } else {
         let empty = filtered(p, None, true).len() - filtered(p, None, false).len();
@@ -493,7 +540,18 @@ fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
             );
         }
     }
-    heading = heading.child(tb::expand_button(app, tk, "ke-expand"));
+    heading = heading.child(
+        w::button(
+            tk,
+            "ke-expand",
+            Variant::Outline,
+            w::Size::Xs,
+            Some(&I::ARROW_LEFT),
+            &t("keyExposure:map.overview"),
+            true,
+        )
+        .on_press(tb::toggle_expanded),
+    );
     let mut list = col()
         .key("ke-list")
         .w_full()
@@ -578,6 +636,47 @@ fn wallet_labels(a: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn metadata(a: &Value) -> String {
+    let kind = script_label(s(a, "script_type").unwrap_or(""));
+    let counts = tr(
+        "keyExposure:row.counts",
+        &[
+            ("received", &num(n(a, "receive_count"))),
+            ("spent", &num(n(a, "spend_count"))),
+        ],
+    );
+    let wallets = wallet_labels(a);
+    if wallets.is_empty() {
+        tr(
+            "keyExposure:row.meta",
+            &[("type", &kind), ("counts", &counts)],
+        )
+    } else {
+        tr(
+            "keyExposure:row.metaWallets",
+            &[("type", &kind), ("counts", &counts), ("wallets", &wallets)],
+        )
+    }
+}
+
+/// The wallet explorer and the map use the same local evidence.
+pub(crate) fn proof_body(app: &App, tk: &Tk, item: &Value, title: &str, complete: bool) -> El {
+    let mut body = col()
+        .w_full()
+        .gap(tk.r(0.5))
+        .child(wallet_ui::dialog_header(tk, title, &metadata(item)));
+    if item["script_type"] == "p2tr" && item["exposure"] == "hidden" {
+        body = body.child(wallet_ui::helper(
+            tk,
+            &t("keyExposure:row.noKey.taprootUncounted"),
+        ));
+    }
+    if !complete {
+        body = body.child(wallet_ui::helper(tk, &t("keyExposure:explorer.partial")));
+    }
+    body.child(details(app, tk, item, None, complete))
+}
+
 /// One address: its status, address, why, counts, funded amount and wallets; pressing it opens
 /// the public key and the outputs.
 fn address_row(app: &App, tk: &Tk, a: &Value, i: usize, wide: bool) -> El {
@@ -585,37 +684,13 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize, wide: bool) -> El {
     let id = row_id(a);
     let open = is_open(app, &id);
     let r = risk(a);
-    let kind = s(a, "script_type").unwrap_or("");
     let address = s(a, "address");
     let raw = address.or_else(|| s(a, "script_pubkey")).unwrap_or("");
     let shown = address
         .map(crate::ui::address::grouped)
         .unwrap_or_else(|| raw.to_owned());
     let small = tk.txs(400.0);
-    let received = n(a, "receive_count");
-    let counts = tr(
-        "keyExposure:row.counts",
-        &[
-            ("received", &num(received)),
-            ("spent", &num(n(a, "spend_count"))),
-        ],
-    );
-    let wallets = wallet_labels(a);
-    let meta = if wallets.is_empty() {
-        tr(
-            "keyExposure:row.meta",
-            &[("type", &script_label(kind)), ("counts", &counts)],
-        )
-    } else {
-        tr(
-            "keyExposure:row.metaWallets",
-            &[
-                ("type", &script_label(kind)),
-                ("counts", &counts),
-                ("wallets", &wallets),
-            ],
-        )
-    };
+    let meta = metadata(a);
     // Empty by its msat, not its display: a sub-satoshi balance still shows as an amount.
     let funded_msat = a
         .get("funded_msat")
@@ -727,7 +802,7 @@ fn mono_wrap(tk: &Tk, s: &str) -> El {
 
 /// The open row: its outputs, unspent first with the outpoint to copy (what a wallet's coin
 /// control selects), the full address (or script), and the public key folded away.
-pub(crate) fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, complete: bool) -> El {
+fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, complete: bool) -> El {
     let i = index.unwrap_or_default();
     let hide = app.prefs.hide_sensitive();
     let small = tk.txs(400.0);
@@ -880,12 +955,12 @@ pub(crate) fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, compl
 /// The public key behind the address, folded: evidence, nothing to act on.
 fn public_key(app: &App, tk: &Tk, a: &Value, index: Option<usize>) -> El {
     let i = index.unwrap_or_default();
-    // The wallet shows one modal at a time. Never retain a wallet script
+    // Only one evidence dialog is open at a time. Never retain a wallet script
     // in the analysis page's set of expanded rows.
     let fold = if index.is_some() {
         format!("key-{}", row_id(a))
     } else {
-        "wa-public-key".to_owned()
+        "proof-key".to_owned()
     };
     let open = is_open(app, &fold);
     let label = match s(a, "public_key_encoding") {
@@ -961,8 +1036,7 @@ fn public_key(app: &App, tk: &Tk, a: &Value, index: Option<usize>) -> El {
 
 /// "Why this matters": which script types put the key on chain when, what each status means,
 /// and that the check is local.
-fn why(app: &App, tk: &Tk, p: &Value) -> El {
-    let open = is_open(app, "why");
+fn why(tk: &Tk, p: &Value) -> El {
     let label = t("keyExposure:why.title");
     let checked = p
         .get("coverage")
@@ -973,45 +1047,6 @@ fn why(app: &App, tk: &Tk, p: &Value) -> El {
         t("keyExposure:why.local")
     };
     let small = tk.txs(400.0);
-    let summary = row()
-        .key("ke-why-summary")
-        .w_full()
-        .px(tk.card_pad())
-        .py(tk.r(0.875))
-        .gap(tk.r(0.75))
-        .center_y()
-        .role("button")
-        .label(label.clone())
-        .expanded(open)
-        .focusable(true)
-        .hover(tk.muted.alpha(0.35))
-        .focus_highlight(tk.muted.alpha(0.35))
-        .on_press(|a: &mut App| toggle(a, "why"))
-        .child(
-            crate::overview::grid::frame::caption(tk, &I::INFO, &label)
-                .w(0.0)
-                .grow(1.0),
-        )
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
-                } else {
-                    &I::CHEVRON_RIGHT
-                },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        );
-    let mut d = surface(tk)
-        .key("ke-why")
-        .w_full()
-        .clip_rounded(tk.r(0.75))
-        .child(summary);
-    if !open {
-        return d;
-    }
     let para = |k: &str| {
         text(t(k))
             .font(tk.tsm(400.0))
@@ -1087,18 +1122,16 @@ fn why(app: &App, tk: &Tk, p: &Value) -> El {
             "P2PKH, P2SH, P2SH-P2WPKH, P2WPKH, P2WSH",
             false,
         ));
-    d = d.child(
-        col()
-            .w_full()
-            .padding(tk.r(1.0))
-            .gap(tk.r(0.75))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout()
-            .child(para("keyExposure:why.body"))
-            .child(table)
-            .child(para("keyExposure:why.move"))
-            .child(para("keyExposure:why.reuse"))
-            .child(note(tk, &I::LOCK_KEYHOLE, tk.muted_fg, local)),
-    );
-    d
+    col()
+        .w_full()
+        .gap(tk.r(0.75))
+        .child(wallet_ui::dialog_header(
+            tk,
+            &label,
+            &t("keyExposure:why.body"),
+        ))
+        .child(table)
+        .child(para("keyExposure:why.move"))
+        .child(para("keyExposure:why.reuse"))
+        .child(note(tk, &I::LOCK_KEYHOLE, tk.muted_fg, local))
 }

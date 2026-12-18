@@ -89,7 +89,11 @@ pub fn empty(a: &mut App) {
 /// The "Reused, key still hidden" legend entry pressed: the list narrowed to that kind.
 pub fn filtered(a: &mut App) {
     with_rows(a);
-    super::toggle_filter(a, super::Risk::ReusedHidden);
+    super::open_list(
+        a,
+        &mut rune::Tx::default(),
+        Some(super::Filter::Kind(super::Risk::ReusedHidden)),
+    );
 }
 
 /// Count Taproot from the first spend, including in the synthetic example.
@@ -101,54 +105,98 @@ pub fn taproot_hidden(a: &mut App) {
 /// The list with the empty addresses shown too.
 pub fn with_empty(a: &mut App) {
     with_rows(a);
-    super::toggle_empty(a);
+    super::open_list(a, &mut rune::Tx::default(), None);
 }
 
-/// SYNTHETIC: 900 more funded addresses in one wallet, mixed kinds: the map row stops after
-/// its first squares with "+N more".
+/// SYNTHETIC: the same totals distributed across wallets. Splitting each
+/// template's outputs preserves exact amounts while exercising the map cap.
+pub fn portfolio(a: &mut App) {
+    portfolio_scene(a, [20, 10, 10, 25]);
+}
+
 pub fn many(a: &mut App) {
-    with_rows(a);
-    let Some(p) = a.provenance.key_exposure.payload.as_mut() else {
-        return;
-    };
-    let Some(list) = p.get_mut("addresses").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let kinds = [
-        ("in_danger", "spent"),
-        ("clean", "hidden"),
-        ("reused_funded", "hidden"),
-    ];
-    for i in 0..900usize {
-        let (status, exposure) = kinds[i % kinds.len()];
-        list.push(json!({
-            "network": "regtest",
-            "address": format!("bcrt1qsynthetic{i:04}"),
-            "script_pubkey": format!("0014{i:040}"),
-            "script_type": "p2wpkh",
-            "status": status,
-            "exposure": exposure,
-            "receive_count": 1,
-            "spend_count": 0,
-            "funded_output_count": 1,
-            "received_msat": "100000000",
-            "funded_msat": format!("{}", 100_000_000 + i),
-            "wallets": [{"id": "w-merchant-synthetic", "label": "Busy merchant"}],
-            "outputs": [],
-        }));
-    }
+    portfolio_scene(a, [20, 10, 10, 1000]);
 }
 
-/// A short filtered list with "Why this matters" open under it.
+fn portfolio_scene(a: &mut App, counts: [usize; 4]) {
+    open(a);
+    let mut p = sample(false);
+    let templates = p["addresses"].take();
+    let mut rows = vec![];
+    for (group, (&index, &count)) in [0usize, 1, 2, 4].iter().zip(&counts).enumerate() {
+        let template: &Value = &templates[index];
+        for i in 0..count {
+            let mut item = template.clone();
+            let id = rows.len() + 1;
+            let wallet = (i + group) % (group + 2);
+            let name = ["Cold Storage", "Treasury", "Spending", "BTCPay", "Savings"][wallet];
+            item["wallets"] = json!([{"id":format!("demo-{wallet}"),"label":name}]);
+            let prefix = if group == 0 { "bcrt1p" } else { "bcrt1q" };
+            item["address"] = json!(format!("{prefix}example{id:04}"));
+            if group == 0 {
+                item["script_pubkey"] = json!(format!("5120{id:064x}"));
+                item["public_key"] = json!(format!("{id:064x}"));
+            } else {
+                item["script_pubkey"] = json!(format!("0014{id:040x}"));
+                if group == 1 {
+                    item["public_key"] = json!(format!("02{id:064x}"));
+                }
+            }
+            item["funded_msat"] = json!(
+                (template["funded_msat"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+                    / count as u64)
+                    .to_string()
+            );
+            let mut received = 0;
+            for (j, out) in item["outputs"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                let msat =
+                    out["amount_msat"].as_str().unwrap().parse::<u64>().unwrap() / count as u64;
+                received += msat;
+                out["amount_msat"] = json!(msat.to_string());
+                out["outpoint"] = json!(format!("{id:064x}:{j}"));
+            }
+            item["received_msat"] = json!(received.to_string());
+            rows.push(item);
+        }
+    }
+    rows.push(templates[3].clone());
+    let [receipt, spent, reused, clean] = counts;
+    p["summary"]["address_count"] = json!(rows.len());
+    p["summary"]["in_danger_count"] = json!(spent + receipt);
+    p["summary"]["in_danger_spent_count"] = json!(spent);
+    p["summary"]["in_danger_on_receive_count"] = json!(receipt);
+    p["summary"]["reused_funded_count"] = json!(reused);
+    p["summary"]["clean_funded_count"] = json!(clean);
+    p["summary"]["clean_count"] = json!(clean);
+    p["addresses"] = Value::Array(rows);
+    p["coverage"]["complete"] = json!(true);
+    p["coverage"]["transactions_without_graph"] = json!(0);
+    let s = &mut a.provenance.key_exposure;
+    s.payload = Some(p);
+    s.taproot_hidden = false;
+    s.loading = false;
+    s.error = None;
+}
+
+/// The optional explanation above the dashboard.
 pub fn why(a: &mut App) {
-    filtered(a);
+    with_rows(a);
     a.provenance.key_exposure.open.insert("why".into());
 }
 
-/// The first address with a public key open (its key, copy button and outputs), with the
-/// "Why this matters" section open at the end of the page.
+/// Expanded evidence for the first row with a recorded key.
 pub fn expanded(a: &mut App) {
     with_rows(a);
+    super::open_list(a, &mut rune::Tx::default(), None);
     let first = a
         .provenance
         .key_exposure
@@ -158,13 +206,13 @@ pub fn expanded(a: &mut App) {
         .and_then(Value::as_array)
         .and_then(|v| v.iter().find(|x| x["public_key"].is_string()).cloned());
     if let Some(x) = first {
-        a.provenance.key_exposure.open.insert(super::row_id(&x));
+        let id = super::row_id(&x);
+        a.provenance.key_exposure.open.insert(format!("key-{id}"));
+        a.provenance.key_exposure.open.insert(id);
     }
-    a.provenance.key_exposure.open.insert("why".into());
 }
 
-/// A square of the coin map pressed: the first address whose key a spend revealed, opened in
-/// the list and outlined on the map.
+/// A square opens its evidence over the map.
 pub fn picked(a: &mut App) {
     with_rows(a);
     let id = a

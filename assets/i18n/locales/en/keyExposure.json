@@ -11,10 +11,8 @@
   "amountUnknown": "Amount unknown",
   "scriptOther": "Other script",
   "headline": {
-    "revealed_one": "{{count}} funded address has a key revealed by a previous spend",
-    "revealed_other": "{{count}} funded addresses have keys revealed by previous spends",
-    "byType_one": "{{count}} funded address has a key public since first receipt",
-    "byType_other": "{{count}} funded addresses have keys public since first receipt",
+    "exposed_one": "{{count}} funded address with an exposed key",
+    "exposed_other": "{{count}} funded addresses with exposed keys",
     "reused_one": "{{count}} address received more than once",
     "reused_other": "{{count}} addresses received more than once",
     "clean": "No address reuse and no funded exposed keys found",
@@ -107,6 +105,12 @@
     "move": "If you want to prepare, move coins whose key is public to fresh native SegWit (P2WPKH) addresses, in batches, if at all: merging many addresses into one links them on chain, and every move costs fees."
   },
   "map": {
+    "total": "Assessed balance",
+    "exposed": "Exposed balance",
+    "share": "Exposed share",
+    "openExposed": "Show all exposed addresses",
+    "openAll": "Show all addresses",
+    "overview": "Overview",
     "barLabel": "Coins by key exposure",
     "grid": "Addresses by wallet",
     "noWallet": "No wallet",

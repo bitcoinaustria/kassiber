@@ -11,10 +11,8 @@
   "amountUnknown": "Betrag unbekannt",
   "scriptOther": "Anderes Skript",
   "headline": {
-    "revealed_one": "Bei {{count}} Adresse mit Guthaben hat eine frühere Ausgabe den Key offengelegt",
-    "revealed_other": "Bei {{count}} Adressen mit Guthaben haben frühere Ausgaben die Keys offengelegt",
-    "byType_one": "Bei {{count}} Adresse mit Guthaben ist der Key seit dem ersten Empfang öffentlich",
-    "byType_other": "Bei {{count}} Adressen mit Guthaben sind die Keys seit dem ersten Empfang öffentlich",
+    "exposed_one": "{{count}} Adresse mit Guthaben und öffentlichem Key",
+    "exposed_other": "{{count}} Adressen mit Guthaben und öffentlichem Key",
     "reused_one": "{{count}} Adresse hat mehr als einmal empfangen",
     "reused_other": "{{count}} Adressen haben mehr als einmal empfangen",
     "clean": "Keine Adress-Wiederverwendung und keine offengelegten Keys mit Guthaben gefunden",
@@ -107,6 +105,12 @@
     "move": "Wenn du vorsorgen willst, verschiebe Guthaben hinter öffentlichen Keys auf neue Native-SegWit-Adressen (P2WPKH), in Etappen, wenn überhaupt: Viele Adressen zusammenzulegen verknüpft sie on-chain, und jede Verschiebung kostet Gebühren."
   },
   "map": {
+    "total": "Geprüftes Guthaben",
+    "exposed": "Mit öffentlichem Key",
+    "share": "Anteil",
+    "openExposed": "Alle exponierten Adressen anzeigen",
+    "openAll": "Alle Adressen anzeigen",
+    "overview": "Übersicht",
     "barLabel": "Guthaben nach Key-Offenlegung",
     "grid": "Adressen nach Wallet",
     "noWallet": "Keine Wallet",

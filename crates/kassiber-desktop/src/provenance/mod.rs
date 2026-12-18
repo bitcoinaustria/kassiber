@@ -198,6 +198,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         key_exposure::scenes::taproot_hidden,
     ),
     ("key-exposure-with-empty", key_exposure::scenes::with_empty),
+    ("key-exposure-portfolio", key_exposure::scenes::portfolio),
     ("key-exposure-many", key_exposure::scenes::many),
 ];
 

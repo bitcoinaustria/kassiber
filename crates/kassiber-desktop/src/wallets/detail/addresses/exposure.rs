@@ -1,8 +1,7 @@
 //! Optional, wallet-scoped projection of the existing local Key Exposure report.
 //! Never derive a finding from the BDK output count or a shortened address.
 use super::{
-    App, BranchPage, El, I, Reply, Ticket, Tk, Value, Variant, active, col, json, row, t, text, tr,
-    ui,
+    App, BranchPage, El, I, Reply, Ticket, Tk, Value, Variant, active, json, row, t, text, tr, ui,
 };
 use crate::{
     provenance::key_exposure::{self as ke, Risk},
@@ -348,7 +347,7 @@ pub(super) fn indicator(
                 && let Some(s) = &mut pages.exposure
             {
                 s.selected = Some((branch, i));
-                a.provenance.key_exposure.open.remove("wa-public-key");
+                a.provenance.key_exposure.open.remove("proof-key");
             }
         });
     let color = if item["funded_output_count"] == 0 {
@@ -442,33 +441,6 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         return;
     };
     let title = s.presentation(item).1;
-    let counts = tr(
-        "keyExposure:row.counts",
-        &[
-            ("received", &item["receive_count"].to_string()),
-            ("spent", &item["spend_count"].to_string()),
-        ],
-    );
-    let meta = tr(
-        "keyExposure:row.meta",
-        &[
-            (
-                "type",
-                &ke::script_label(item["script_type"].as_str().unwrap_or_default()),
-            ),
-            ("counts", &counts),
-        ],
-    );
-    let mut body = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(ui::dialog_header(tk, &title, &meta));
-    if item["script_type"] == "p2tr" && s.taproot_hidden {
-        body = body.child(ui::helper(tk, &t("keyExposure:row.noKey.taprootUncounted")));
-    }
-    if !s.complete {
-        body = body.child(ui::helper(tk, &t("keyExposure:explorer.partial")));
-    }
     ui::dialog(
         a,
         tk,
@@ -476,7 +448,7 @@ pub(in crate::wallets::detail) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         "wa-proof",
         tk.r(44.),
         &title,
-        body.child(ke::details(a, tk, item, None, s.complete)),
+        ke::proof_body(a, tk, item, &title, s.complete),
         |a| {
             dismiss(&mut a.wallets.detail.addresses);
         },
@@ -728,7 +700,7 @@ mod tests {
             let mut layer = vec![];
             let tk = a.tk();
             mount(a, &tk, &mut layer);
-            col()
+            rune::col()
                 .w_full()
                 .child(super::super::panel(a, &tk, 1120.))
                 .children(layer)
