@@ -28,7 +28,7 @@ coordinate update-check consent revocation with an owner-only advisory lock.
 Kassiber's own tax engine is a Rust crate (`tax-engine/core`, MIT);
 the rows below list the direct Rust dependencies, and the root `Cargo.lock` is
 the transitive inventory.
-The optional local proof tool [Verus](https://github.com/verus-lang/verus)
+The development and CI proof tool [Verus](https://github.com/verus-lang/verus)
 (MIT) uses [Z3](https://github.com/Z3Prover/z3) (MIT) to prove arithmetic
 properties that Rust's type system alone cannot express. The
 [pinned archives](dev/verus/releases.sha256) are installed separately for

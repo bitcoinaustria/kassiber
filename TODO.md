@@ -1940,6 +1940,9 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 - [x] Compare [generated accounting histories](docs/reference/testing.md#generated-accounting-histories)
   against a local unit-by-unit reference with exact rational pool costs,
   including the US allocation change and separate Austrian Neu pools.
+- [x] Require proofs and short comparisons on `ci-full` pull requests.
+  Run [weekly accounting verification](docs/reference/testing.md#accounting-verification-in-ci)
+  with rotating seeds, longer histories, mutation checks and replay commands.
 - [x] Include the sending wallet's own network fee alongside the classified
   residual of a missing-wallet bridge. The gap story checks both the exact
   debit and the empty sending wallet.

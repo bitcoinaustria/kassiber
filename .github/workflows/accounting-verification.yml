@@ -1,0 +1,53 @@
+name: Accounting verification
+
+on:
+  # ci.yml calls the short version only for pull requests labelled ci-full.
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+
+      - name: Install pinned Verus and prove the accounting rules
+        run: ./scripts/verify.sh --install
+
+      # The local runner uses Cargo offline. Populate just its dependencies.
+      - name: Build the locked accounting libraries
+        run: cargo build --locked --release -p kassiber-pyjson -p kassiber-custody -p kassiber-tax-core
+
+      - name: Compare generated books with the independent reference
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            ./dev/verus/production.sh 2>&1 | tee "$RUNNER_TEMP/books.log"
+          else
+            # A new run gets a disjoint range. Re-running it keeps the same seeds.
+            first=$((GITHUB_RUN_NUMBER * 100000))
+            echo "First seed: $first" >> "$GITHUB_STEP_SUMMARY"
+            ./dev/verus/production.sh 100000 "$first" 2>&1 | tee "$RUNNER_TEMP/books.log"
+            ./dev/verus/production.sh --extended 1000 "$first" 2>&1 | tee -a "$RUNNER_TEMP/books.log"
+          fi
+
+      - name: Record failing seeds and replay commands
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/books.log" ]]; then
+            sed -n '/^Replay /s/^/    /p' "$RUNNER_TEMP/books.log" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Verify that injected mistakes are rejected
+        if: github.event_name != 'pull_request'
+        run: ./dev/verus/test.sh

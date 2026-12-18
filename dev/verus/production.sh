@@ -3,8 +3,13 @@
 # these outside Cargo's test discovery and the local proof gate.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+export EXTENDED=0
+if [[ ${1-} == --extended ]]; then
+  export EXTENDED=1
+  shift
+fi
 if (( $# > 2 )) || [[ ! ${1-100} =~ ^[1-9][0-9]*$ || ! ${2-0} =~ ^[0-9]+$ ]]; then
-  echo "Usage: dev/verus/production.sh [number-of-seeds [first-seed]]" >&2
+  echo "Usage: dev/verus/production.sh [--extended] [number-of-seeds [first-seed]]" >&2
   exit 2
 fi
 export SEEDS=${1-100} FIRST_SEED=${2-0}

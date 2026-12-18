@@ -64,7 +64,8 @@ pass the downloaded ZIP path after `--install`.
 Verification runs offline. The local quality gate runs all suites once
 installed and reports a skip on machines without a Verus installation.
 Running the check directly requires the pinned tool. After a pin change,
-rerun `--install`. CI, packaging and releases have no Verus step.
+rerun `--install`. [Accounting verification in CI](#accounting-verification-in-ci)
+installs Verus separately. Packaging and release workflows do not run it.
 
 | Suite | What the proof checks |
 | --- | --- |
@@ -93,7 +94,7 @@ evidence, SQL results, export routing, serialization and legal policy still
 need review and tests. The snapshot and individual export guards have
 different scopes.
 
-Two additional local checks run only when invoked explicitly.
+Two additional checks can be run separately from the local gate.
 
 - `./dev/verus/production.sh` compares the compiled Rust APIs with an
   independent calculation on synthetic books. It also checks FIFO interval
@@ -117,9 +118,10 @@ toolchain and the locked Cargo dependencies in the local cache. It builds
 optimized libraries offline. It needs no Verus installation or stored book.
 
 ```bash
-./dev/verus/production.sh                 # 100 seeds, 1,500 books
-./dev/verus/production.sh 10000           # 150,000 books
-./dev/verus/production.sh 1 437           # replay seed 437
+./dev/verus/production.sh                   # 100 seeds, 1,500 books
+./dev/verus/production.sh 10000             # 150,000 books
+./dev/verus/production.sh 1 437             # replay seed 437
+./dev/verus/production.sh --extended 1 437  # replay the longer history
 ```
 
 Each seed exercises FIFO, LIFO, HIFO and LOFO in three settings, with a
@@ -139,6 +141,24 @@ fiat units in average costs and derived gains to accommodate RP2 rounding.
 This is a test threshold, not a general error bound. Failures print a replay
 command. Check the generated inputs, reference assumptions and engine
 output before treating a difference as a product defect.
+
+### Accounting verification in CI
+
+The [accounting workflow](../../.github/workflows/accounting-verification.yml)
+uses synthetic inputs and runs independently of packaging and releases.
+
+- On a `ci-full` pull request, the required check runs the proofs and compares
+  1,500 books using fixed seeds 0–99. Fast `ci` and pushes to `main` skip it.
+- Every Sunday at 05:23 UTC on `main`, and when started manually from the
+  Actions tab, the workflow runs the proofs, compares 1,500,000 books, adds
+  15,000 extended books and runs the mutation checks. Extended books have
+  110 generated operations instead of 22, before any closing sales.
+
+Each long run starts at its GitHub run number multiplied by 100,000. It uses
+100,000 consecutive seeds and extends the first 1,000. Re-running a failed
+workflow keeps the same range. The run summary records the first seed and
+any failing history's replay command. Run that command locally at the
+tested commit to reproduce the comparison.
 
 ## Tax engine backends
 
@@ -457,7 +477,8 @@ labels on the pull request's head at that moment:
 
 - `ci` is the fast lane: `ci.yml`'s Rust crates, tooling and Linux desktop
   jobs.
-- `ci-full` adds the full lane: the chain-observer harness, the macOS and
+- `ci-full` adds [accounting verification](#accounting-verification-in-ci),
+  the chain-observer harness, the macOS and
   Windows desktop builds, and `credential-platforms.yml`,
   `linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
   filter). The Windows credential job also tests write-through file creation,
@@ -470,8 +491,8 @@ no checks for its head. Another label starts a run whose jobs skip and whose
 `required` fails with "CI was not requested for this head" (a skipped
 `required` would read as passing), even on a head an earlier requested run
 passed; add a CI label again then. Pushes to `main` run the full lane of
-`ci.yml`, and `.github/workflows/integration.yml` runs the fast replay lane
-nightly on `main` (or on demand for any branch with
+`ci.yml` except the PR accounting job. `.github/workflows/integration.yml`
+runs the fast replay lane nightly on `main` (or on demand for any branch with
 `gh workflow run integration.yml --ref <branch> -f lane=fast`).
 On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
 Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
@@ -509,20 +530,16 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    and, when needed, fetches the test data and runs the
    [chain-observer](#dependency-chain-observer-oracle) and
    [chain-analysis](#local-chain-analysis-oracle) regtest lanes.
-5. The stable `required` aggregate succeeds only when every required job
+5. `Accounting verification` runs the short comparison and proofs only on
+   `ci-full` pull requests.
+6. The stable `required` aggregate succeeds only when every required job
    passes. Platform credential jobs keep their separate credential/packaging
    path filter. `prerelease-binaries.yml` builds the CLI and desktop packages
    (unpublished, `dev` channel) on pull requests that touch Rust, packaging or
    release paths.
 
-A requested run on a pull request whose base is another pull request's branch
-(a stacked layer) is a fast lane: `Chain observers` and the macOS and
-Windows desktop builds are skipped, and `required` accepts those skips. Pull
-requests into `main` and pushes to `main` run every job. A stack pays the full
-lane on the layer that targets `main`, and each later layer pays it once it is
-retargeted there, so stacked layers must target the branch below them, not
-`main`. `prerelease-binaries.yml` skips its package builds on stacked layers
-the same way.
+The label determines the PR lane for every base branch, including stacked
+pull requests.
 
 Starting `ci` by hand (workflow_dispatch, on any branch) runs only the desktop
 app checks on the chosen OS (`windows-latest` by default). Use it for the
@@ -531,7 +548,8 @@ without the full cloud lane:
 `gh workflow run ci.yml --ref <branch> -f desktop_os=windows-latest`.
 
 Every job that compiles Rust first installs the toolchain `rust-toolchain.toml`
-pins and restores a Cargo cache of the registry and the dependency builds (the
+pins. The accounting job builds only the libraries its offline runner needs.
+The other Rust checks restore a Cargo cache of the registry and dependency builds (the
 workspace's own crates rebuild after every checkout). Each job keeps its own
 key, and only pushes to `main` save, so pull requests restore `main`'s cache.
 Release builds take no cache. PR pushes use a concurrency group and cancel

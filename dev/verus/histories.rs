@@ -6,7 +6,6 @@ use kassiber_pyjson::BigInt;
 use serde_json::{json, Value};
 
 const WALLETS: [&str; 3] = ["A", "B", "C"];
-const CHANGE: usize = 11;
 
 struct Random(u64);
 impl Random {
@@ -155,7 +154,8 @@ fn check(value: &Value, expected: &BigInt, denominator: &BigInt, average: bool) 
     }
 }
 
-fn history(seed: u64, case: Case) {
+fn history(seed: u64, case: Case, extended: bool) {
+    let change = if extended { 55 } else { 11 };
     let mut rng = Random(seed);
     let at = matches!(case, Case::Austria);
     let average = matches!(
@@ -186,9 +186,9 @@ fn history(seed: u64, case: Case) {
     // Global and Austrian outputs have no wallet basis. Sell every
     // remaining unit to observe the full cost of these pools instead.
     let liquidate = universal || at;
-    for step in 0..(2 * CHANGE + if liquidate { WALLETS.len() } else { 0 }) {
-        let global = universal || (transition && step < CHANGE);
-        if transition && step == CHANGE {
+    for step in 0..(2 * change + if liquidate { WALLETS.len() } else { 0 }) {
+        let global = universal || (transition && step < change);
+        if transition && step == change {
             case.rank(&mut pooled);
             let mut units = pooled.drain(..);
             for w in order {
@@ -197,9 +197,9 @@ fn history(seed: u64, case: Case) {
             }
             assert!(units.next().is_none());
         }
-        let close = step >= 2 * CHANGE;
+        let close = step >= 2 * change;
         let from = if close {
-            step - 2 * CHANGE
+            step - 2 * change
         } else {
             rng.below(3)
         };
@@ -210,9 +210,10 @@ fn history(seed: u64, case: Case) {
         let label = WALLETS[from];
         let id = (step + 1) as i64;
         let date = format!(
-            "{}-01-{:02}",
-            if step < CHANGE { 2023 } else { 2025 },
-            step + 1
+            "{}-{:02}-{:02}",
+            if step < change { 2023 } else { 2025 },
+            step / 28 + 1,
+            step % 28 + 1
         );
         let units = if global {
             &mut pooled
@@ -326,7 +327,7 @@ fn history(seed: u64, case: Case) {
         assert_eq!(gl["lot"], f.lot, "{f:?}");
         assert_eq!(
             gl["long_term"],
-            !at && f.lot <= CHANGE && f.event > CHANGE,
+            !at && f.lot <= change && f.event > change,
             "{f:?}"
         );
         check(&gl["crypto_amount"], &f.units.into(), &scale, false);
@@ -365,6 +366,8 @@ fn history(seed: u64, case: Case) {
 
 #[test]
 fn generated_books() {
+    let extended = std::env::var("EXTENDED").unwrap() == "1";
+    let flag = if extended { " --extended" } else { "" };
     let first = std::env::var("FIRST_SEED").unwrap().parse::<u64>().unwrap();
     let count = std::env::var("SEEDS").unwrap().parse::<u64>().unwrap();
     let end = first.checked_add(count).expect("seed range overflow");
@@ -372,8 +375,9 @@ fn generated_books() {
         for case in Case::all() {
             scope.spawn(move || {
                 for seed in first..end {
-                    if let Err(payload) = std::panic::catch_unwind(|| history(seed, case)) {
-                        eprintln!("Replay {case:?} with ./dev/verus/production.sh 1 {seed}");
+                    if let Err(payload) = std::panic::catch_unwind(|| history(seed, case, extended))
+                    {
+                        eprintln!("Replay {case:?} with ./dev/verus/production.sh{flag} 1 {seed}");
                         std::panic::resume_unwind(payload);
                     }
                 }

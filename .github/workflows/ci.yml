@@ -28,8 +28,8 @@ concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}-{1}', inputs.desktop_os, github.ref) || (github.event_name == 'pull_request' && !contains(fromJSON('["ci","ci-full"]'), github.event.label.name) && format('other-label-{0}', github.run_id)) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Pushes to main run every job. A pull request runs only when someone adds a
-# CI label: one run per label, on the head at that moment. The `ci-label` job
+# Pushes to main skip the PR-only accounting check. Adding a CI label to
+# a pull request starts one run on its current head. The `ci-label` job
 # takes the label off again, so adding it once more requests the next run (for
 # example after new commits). Any other label starts a run whose jobs skip and
 # whose `required` fails ("not requested"): a skipped required job would count
@@ -42,6 +42,7 @@ concurrency:
 # are spelled out per job because job-level `if:` cannot read workflow `env`:
 #   fast lane:  github.event_name == 'push' || label is `ci` or `ci-full`
 #   full lane:  github.event_name == 'push' || label is `ci-full`
+#   accounting: ci-full pull requests only, with a separate weekly run on main
 # A manual run (workflow_dispatch) runs only the desktop job, on the chosen OS.
 
 jobs:
@@ -185,6 +186,13 @@ jobs:
           python3 -I -m unittest discover -s tests/tooling -t . -v
           python3 -I -m unittest discover -s tests/integration -t . -p test_product_free.py -v
 
+  accounting:
+    name: Accounting verification
+    if: github.event_name == 'pull_request' && github.event.label.name == 'ci-full'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/accounting-verification.yml
+
   chain-observers:
     name: Chain observers (Linux Docker)
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
@@ -319,6 +327,7 @@ jobs:
     needs:
       - tax-engine
       - tooling
+      - accounting
       - chain-observers
       - desktop
     runs-on: ubuntu-latest
@@ -336,11 +345,11 @@ jobs:
           echo "### Required CI" >> "$GITHUB_STEP_SUMMARY"
           echo "- Rust crates: ${{ needs.tax-engine.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tooling scripts: ${{ needs.tooling.result }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Accounting verification: ${{ needs.accounting.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Chain observers: ${{ needs.chain-observers.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Desktop app: ${{ needs.desktop.result }}" >> "$GITHUB_STEP_SUMMARY"
 
-      # The full-lane jobs are skipped, not failed, under `ci`; there a skip
-      # counts as passing. Under `ci-full` and on main every job must succeed.
+      # Require the short accounting check only on ci-full pull requests.
       - name: Enforce required checks
         env:
           FULL_LANE: ${{ github.event_name == 'push' || github.event.label.name == 'ci-full' }}
@@ -348,11 +357,18 @@ jobs:
             ${{ needs.tax-engine.result }}
             ${{ needs.tooling.result }} ${{ needs.desktop.result }}
           OBSERVERS_RESULT: ${{ needs.chain-observers.result }}
+          ACCOUNTING_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci-full' }}
+          ACCOUNTING_RESULT: ${{ needs.accounting.result }}
         shell: bash
         run: |
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
+          if [ "$ACCOUNTING_REQUIRED" = true ]; then
+            [ "$ACCOUNTING_RESULT" = success ] || exit 1
+          else
+            [ "$ACCOUNTING_RESULT" = skipped ] || exit 1
+          fi
           if [ "$FULL_LANE" != true ]; then
             # The fast lane skips the full-lane jobs; a skip counts as passing.
             [ "$OBSERVERS_RESULT" = success ] || [ "$OBSERVERS_RESULT" = skipped ] || exit 1
