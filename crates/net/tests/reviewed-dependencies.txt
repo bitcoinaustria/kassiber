@@ -187,6 +187,8 @@ dispatch2
 # Native USB account reads in both editions, signing in Pro only. No polling service, emulators or online PIN unlock.
 async-hwi bitbox coldcard jade rustls-no-provider ledger specter
 trezor-client bitcoin
+# Local signer fingerprint images. LifeHash v2 uses only sha2 and in-memory pixel buffers.
+bc-lifehash
 # Pro PSBT conversion. Both editions use UR transport, QR decoding and Linux camera.
 psbt-v2
 ur
