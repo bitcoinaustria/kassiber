@@ -1313,24 +1313,28 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
                 .label(label),
         ],
     );
-    let script = script_field(tk, s, layer);
-    let quorum = || {
-        ui::group(
-            tk,
-            vec![
-                caption(tk, &t("connections:pro.quorumLabel")),
-                row()
-                    .key("pro-quorum")
-                    .center_y()
-                    .min_h(tk.r(2.25))
-                    .gap(tk.r(0.5))
-                    .label(view::signing_rule(s.k, n))
-                    .child(counter(tk, true, s.k, n))
-                    .child(caption(tk, &t("connections:pro.of")))
-                    .child(counter(tk, false, n, s.script.max_signers())),
-            ],
-        )
-    };
+    let script = script_field(tk, s, layer).key("pro-script-group");
+    let mut controls = setup_columns(tk, layout, rule.key("pro-rule"), script).key("pro-types");
+    let mut policy = col().w_full().gap(tk.r(1.));
+    if n > 1 {
+        policy = policy.child(controls);
+        let label = caption(tk, &t("connections:pro.quorumLabel"));
+        let quorum = row()
+            .key("pro-quorum")
+            .center_y()
+            .min_h(tk.r(2.25))
+            .gap(tk.r(0.5))
+            .label(view::signing_rule(s.k, n))
+            .child(counter(tk, true, s.k, n))
+            .child(caption(tk, &t("connections:pro.of")))
+            .child(counter(tk, false, n, s.script.max_signers()));
+        controls = if layout.width >= tk.r(35.) {
+            row().center_y().gap(tk.r(1.)).child(label).child(quorum)
+        } else {
+            ui::group(tk, vec![label, quorum])
+        }
+        .key("pro-count");
+    }
     let advanced = || {
         crate::ui::icon_button(
             tk,
@@ -1341,24 +1345,6 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
         .expanded(s.advanced)
         .on_press(|a: &mut App| a.wallets.pro.advanced = !a.wallets.pro.advanced)
     };
-    let inline = layout.split && n > 1;
-    let rule = rule.key("pro-rule");
-    let script = script.key("pro-script-group");
-    let mut controls = setup_columns(tk, layout, rule, script).key("pro-types");
-    if inline {
-        controls = row()
-            .w_full()
-            .items_end()
-            .gap(tk.r(if layout.roomy_setup(tk) { 2. } else { 1. }))
-            .key("pro-policy-row")
-            .child(controls.w(0.).grow(1.))
-            .child(quorum().w(tk.r(14.)).key("pro-count"));
-    }
-    let mut policy = col().w_full().gap(tk.r(1.));
-    if n > 1 && !inline {
-        policy = policy.child(controls);
-        controls = quorum().key("pro-count");
-    }
     policy = policy.child(
         row()
             .w_full()
@@ -2235,6 +2221,14 @@ mod tests {
             settle(&mut rt);
             rt.click("pro-multi");
             settle(&mut rt);
+            let quorum = rect(&rt, "pro-quorum");
+            for key in ["pro-multi", "pro-script"] {
+                let field = rect(&rt, key);
+                assert!(
+                    quorum[1] >= field[1] + field[3],
+                    "quorum must be below {key}"
+                );
+            }
             let footer = rect(&rt, "wallet-task-actions");
             assert!(footer[1] + footer[3] <= size.1);
             for key in ["pro-slot-1", "pro-manual"] {
