@@ -9,6 +9,7 @@
 //! `retryDaemonQuery` does before it shows an error, and never lets an answer for another book
 //! or an older mount replace what the page shows.
 
+mod origins;
 pub mod scenes;
 mod view;
 
@@ -27,6 +28,8 @@ pub const ROUTE: &str = "/privacy-mirror";
 
 #[derive(Default)]
 pub struct State {
+    /// Sensitive watch-only comparison, never part of the public Mirror payload.
+    origins: Option<origins::Session>,
     /// The book scope the page is mounted for (`None` while away from the route).
     pub mounted_for: Option<String>,
     /// The book scope the cached report and reads belong to (kept while away).
@@ -72,6 +75,7 @@ fn scope_key(app: &App) -> String {
 /// Starts a fresh read of the report (a mount, a refresh press, a refresh cycle). An older read
 /// still in flight is superseded (`cancelRefetch`): its answer is dropped when it comes.
 fn load(app: &mut App) {
+    st(app).origins = None;
     if app.locked {
         return;
     }
@@ -246,6 +250,7 @@ fn ask(app: &mut App, investigation: Option<&Value>) {
 /// Mounts on arrival (`refetchOnMount: "always"`), on a book change, and refetches on every
 /// book refresh cycle; fires a pending retry.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    origins::discard_if_stale(app);
     if app.route.path() != ROUTE {
         if app.provenance.mirror.mounted_for.is_some() {
             // Leaving keeps the cached report (the query cache), but a return reads again; the
@@ -326,6 +331,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        origins::TAG => origins::on_reply(app, r),
         "provenance.mirror.report" => {
             let clock = app.clock;
             let s = st(app);

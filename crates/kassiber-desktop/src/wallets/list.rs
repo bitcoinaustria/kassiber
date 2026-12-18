@@ -1019,6 +1019,7 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
     r
 }
 
+/// Wallets dashboard header with the file inbox and manual setup.
 fn header(app: &App, tk: &Tk) -> El {
     use crate::ui::button::{Size, Variant, button};
     row()
@@ -1041,16 +1042,33 @@ fn header(app: &App, tk: &Tk) -> El {
                 .child(sync_line(app, tk)),
         )
         .child(
-            button(
-                tk,
-                "wallets-add",
-                Variant::Default,
-                Size::Sm,
-                Some(&I::PLUS),
-                &t("common:actions.add"),
-                true,
-            )
-            .on_press(|a: &mut App| super::add::open(a, None)),
+            row()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .child(
+                    button(
+                        tk,
+                        "wallets-smart-import",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::FILE_INPUT),
+                        &t("connections:inbox.title"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.navigate("/imports")),
+                )
+                .child(
+                    button(
+                        tk,
+                        "wallets-add",
+                        Variant::Default,
+                        Size::Sm,
+                        Some(&I::PLUS),
+                        &t("common:actions.add"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| super::add::open(a, None)),
+                ),
         )
 }
 

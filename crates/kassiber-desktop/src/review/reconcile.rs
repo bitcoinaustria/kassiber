@@ -3,8 +3,8 @@
 //! (`ui.wallets.identify_onchain`, network egress) and a CSV import; and, in `?mode=tools`,
 //! another tax tool's export checked against the book (`tools.rs`).
 //!
-//! Both modes stay in state while the other shows, so switching keeps a pasted list, a loaded
-//! CSV and their results.
+//! Address and tax export results survive switching modes. Payment comparisons are private to
+//! their tab and are discarded on exit.
 
 use std::collections::HashSet;
 
@@ -63,6 +63,7 @@ fn mode_tools(app: &App) -> bool {
 
 /// `setMode`: the mode lives in the URL, replacing the entry.
 fn set_mode(app: &mut App, tools: bool) {
+    app.review.payments = None;
     app.route = Route(if tools {
         "/reconcile?mode=tools".into()
     } else {
@@ -477,9 +478,18 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::reports::ledger::common as c;
     let tools = mode_tools(app);
+    let payments = super::payments::active(app);
     // The page header (as Transfers and Journals): the modes on the left, the checked list's
     // on-chain verify on the right.
-    let modes = c::seg_tabs(
+    let tabs = if cx
+        .layout_size("reconcile")
+        .is_some_and(|s| s[0] >= tk.r(68.))
+    {
+        c::seg_tabs
+    } else {
+        c::seg_tabs_wrap
+    };
+    let modes = tabs(
         tk,
         "rc-modes",
         t("review:reconcile.modes.label"),
@@ -488,7 +498,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             c::Seg::new(
                 "rc-mode-addresses",
                 t("review:reconcile.modes.addresses"),
-                !tools,
+                !tools && !payments,
                 |a: &mut App| set_mode(a, false),
             )
             .glyph(&I::SEARCH),
@@ -499,9 +509,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 |a: &mut App| set_mode(a, true),
             )
             .glyph(&I::ARROW_LEFT_RIGHT),
+            c::Seg::new(
+                "rc-mode-payments",
+                t("review:reconcile.modes.payments"),
+                payments,
+                |a: &mut App| {
+                    if !super::payments::active(a) {
+                        a.route = Route(super::payments::ROUTE.into());
+                    }
+                },
+            )
+            .glyph(&I::LANDMARK),
         ],
     );
-    let actions = if tools {
+    let actions = if tools || payments {
         None
     } else {
         verify_actions(app, tk, layer)
@@ -514,7 +535,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .max_w(tk.r(48.0))
             .wrap()
     };
-    let content = if tools {
+    let content = if payments {
+        super::payments::view(app, cx, tk)
+    } else if tools {
         col()
             .key("rc-tools-panel")
             .w_full()

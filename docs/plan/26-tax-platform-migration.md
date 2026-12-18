@@ -13,7 +13,9 @@ already import transaction CSVs into historical wallets, retain provider rows,
 support other assets by choice and reconcile some overlap with observed
 Bitcoin wallets. A prior tax report is managed evidence. The existing
 [cross-check](../reference/imports.md#checking-cointracking-or-blockpit-against-the-book)
-compares BTC and L-BTC, counting other assets separately. Reuse
+compares BTC and L-BTC by default. The opt-in multi-asset mode compares
+supported trade legs and separate fees. Each export row contributes at most
+one observation to the clock offset estimate. Reuse
 `wallets/src/file_import/tax_platform.rs` and `reports/src/cross_check.rs`
 under `crates/`. Keep the inbound formats distinct from Kassiber's outbound
 templates. Do not equate transaction exports, remaining inventory reports,

@@ -8,6 +8,11 @@ selected inputs. No dependency on Pro or a model.
 
 ## Questions to keep separate
 
+[Private origins](../reference/private-origins.md) currently replays
+snapshot-bound assertions from an owner-controlled review and traces
+observed Bitcoin inputs. A file supplied by the owner stays outside the
+encrypted book. Book-managed claims and off-chain attribution remain open.
+
 | Question | Authority |
 | --- | --- |
 | What moved? | Observations and their coverage on the correct network |

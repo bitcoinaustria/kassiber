@@ -1,0 +1,292 @@
+use super::*;
+use std::fs;
+
+struct Folder(PathBuf);
+impl Folder {
+    fn new() -> Self {
+        let root = kassiber_paths::canonicalize(&std::env::temp_dir())
+            .unwrap()
+            .join(format!("inbox-test-{}", getrandom::u64().unwrap()));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+    fn put(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const STAMP:&str="ID,Account,Type,Subtype,Datetime,Amount,Amount currency,Value,Value currency,Rate,Rate currency,Fee,Fee currency,Order ID\n1,private-account,Market,Buy,2024-01-02T10:00:00Z,0.02,BTC,600.00,EUR,30000.00,EUR,,,9001\n";
+const CT:&str="Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Fee,Fee Currency,Date,Tx-ID,Comment\nTrade,0.01,BTC,200,EUR,,,2023-04-04,,private-comment\n";
+const BP:&str="Date (UTC),Integration Name,Label,Outgoing Asset,Outgoing Amount,Incoming Asset,Incoming Amount,Fee Asset,Fee Amount,Comments,Trx. ID\n2024-01-02,Bitstamp,Trade,EUR,600,BTC,0.02,,,,1\n2023-04-04,Manual,Trade,EUR,200,BTC,0.01,,,,\n";
+const PUBLIC:&str="wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+const WORDS: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+#[test]
+fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
+    let folder = Folder::new();
+    folder.put("c-tax.pdf", BP);
+    folder.put("b-copy", STAMP);
+    folder.put("d-backup.csv", [255, 0, 9]);
+    let first = folder.put("a-private.csv", STAMP);
+    folder.put("e-other", CT);
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    let rows = &result["files"];
+    assert_eq!(rows[0]["format"], "bitstamp_csv");
+    assert_eq!(rows[0]["status"], "ready");
+    assert_eq!(
+        rows[1],
+        json!({"index":2,"status":"duplicate","reason":"identical","duplicate_of":1,"format":"bitstamp_csv","rows":1})
+    );
+    assert_eq!(rows[2]["format"], "blockpit_csv");
+    assert_eq!(rows[2]["status"], "ready");
+    assert_eq!(rows[2]["rows"], 2);
+    assert_eq!(rows[3]["reason"], "opaque_backup");
+    assert_eq!(rows[4]["format"], "cointracking_csv");
+    assert_eq!(rows[4]["status"], "ready");
+    assert_eq!(result["truncated"], false);
+    assert!(!result.to_string().contains("private"));
+    assert!(!result.to_string().contains("inbox-test"));
+    let digest = rows[0]["digest"].as_str().unwrap();
+    let (format, path, bytes) = reviewed_selection(paths, 1, digest).unwrap();
+    assert_eq!(format, "bitstamp_csv");
+    assert_eq!(path, first);
+    assert_eq!(bytes, STAMP.as_bytes());
+    assert!(reviewed_selection(paths, 2, digest).is_err());
+    fs::write(first, STAMP.replace("600", "601")).unwrap();
+    assert!(reviewed_selection(paths, 1, digest).is_err());
+}
+
+#[test]
+fn ties_and_partially_overlapping_exports_keep_all_choices_open() {
+    let folder = Folder::new();
+    let a = folder.put("first.csv", CT);
+    let b = folder.put(
+        "second.csv",
+        CT.replace("private-comment", "different note"),
+    );
+    let tied = preview(&[a.clone(), b]);
+    assert_eq!(tied["files"][0]["overlaps"][0]["matches"], 1);
+    let c = folder.put("more.csv", BP);
+    let d = folder.put("partial.csv", BP.replace("2023-04-04", "2022-01-01"));
+    let partial = preview(&[a, c, d]);
+    assert_eq!(partial["files"][1]["overlaps"].as_array().unwrap().len(), 2);
+    for result in [tied, partial] {
+        assert_eq!(result["truncated"], false);
+        for item in result["files"].as_array().unwrap() {
+            assert_eq!(item["status"], "ready");
+            assert!(item.get("suggested_source").is_none());
+        }
+    }
+}
+
+#[test]
+fn signing_material_is_never_an_import_candidate() {
+    for secret in [
+        WORDS,
+        "xprv-test",
+        "{\"mnemonic\":\"private\"}",
+        "API_KEY=SENSITIVE",
+    ] {
+        let value = CT.replace("private-comment", secret);
+        assert_eq!(
+            detect::classify(value.as_bytes()).reason,
+            "private_material"
+        );
+    }
+    let folder = Folder::new();
+    folder.put("public", PUBLIC);
+    folder.put("secret", format!("{PUBLIC}\n{WORDS}"));
+    let paths = std::slice::from_ref(&folder.0);
+    let result = preview(paths);
+    assert_eq!(result["files"][0]["reason"], "setup_wallet");
+    assert_eq!(result["files"][1]["status"], "blocked");
+    for marker in ["xpub", "abandon", "digest"] {
+        assert!(!result.to_string().contains(marker));
+    }
+    assert!(reviewed_selection(paths, 1, &super::super::sha256_hex(PUBLIC.as_bytes())).is_err());
+}
+
+#[test]
+fn evidence_and_unfamiliar_sheets_are_only_routing_hints() {
+    for (input,format) in [
+        ("{\"type\":\"tx\",\"ref\":\"example\",\"label\":\"private\"}","bip329"),
+        ("Booking Date;Amount;Description\n2024-01-01;50;example","bank_csv"),
+        ("<Document xmlns=\"urn:iso:std:iso:20022:tech:xsd:camt.053.001.02\"><BkToCstmrStmt/></Document>","camt053"),
+        ("%PDF-1.6","document"),
+        ("Date,Amount,Custom\n2025-01-01,2,example","generic_ledger"),
+        ("Handels-ID,Datum/Zeit,Käufer-Kaution,Verkäufer-Kaution\n1,2,3,4","bisq_csv"),
+    ] {
+        let item=detect::classify(input.as_bytes());
+        assert_eq!((item.format,item.status),(format,"needs_input"));
+    }
+    assert_eq!(
+        detect::classify(b"PK\x03\x04garbage").reason,
+        "unsupported_archive"
+    );
+    assert_eq!(detect::classify(b"random").status, "unsupported");
+    let book = kassiber_test_support::xlsx::journal_workbook();
+    assert_eq!(detect::classify(&book).reason, "map_columns");
+    let book = kassiber_test_support::xlsx::workbook(&[("Sheet", &[&[WORDS]])]);
+    assert_eq!(detect::classify(&book).status, "blocked");
+}
+
+#[test]
+fn mixed_assets_infer_crypto_history_and_unconfirmed_rows_are_never_ready() {
+    let mixed = CT.replace("BTC", "ETH");
+    assert_eq!(detect::classify(mixed.as_bytes()).reason, "crypto_history");
+    for value in [
+        CT.lines().next().unwrap().to_string(),
+        CT.replace("Comment", "Type"),
+        CT.replace("private-comment", "a,b"),
+        CT.replace("private-comment", "\"unfinished"),
+        CT.replace("private-comment", "\"quoted\"trailing"),
+        CT.replace("0.01", "invalid"),
+        STAMP.replace("private-account", ""),
+        STAMP.replace(",,,9001", ""),
+        STAMP.replace(',', ";"),
+    ] {
+        assert_ne!(
+            detect::classify(value.as_bytes()).status,
+            "ready",
+            "{value}"
+        );
+    }
+    assert_eq!(
+        detect::classify("a,".repeat(130).as_bytes()).reason,
+        "limit"
+    );
+}
+
+#[test]
+fn out_of_range_bitcoin_cannot_be_selected_even_with_the_correct_digest() {
+    let folder = Folder::new();
+    let csv = "Type,Buy Amount,Buy Currency,Sell Amount,Sell Currency,Date\nDeposit,100000000,BTC,,,2024-01-01\n";
+    let paths = [folder.put("history.csv", csv)];
+    let result = preview(&paths);
+    let row = &result["files"][0];
+    assert_eq!(row["format"], "cointracking_csv");
+    assert_eq!(row["status"], "needs_input");
+    assert_eq!(row["reason"], "review_rows");
+    assert!(row.get("digest").is_none());
+    assert_eq!(result["truncated"], false);
+    assert!(reviewed_selection(&paths, 1, &super::super::sha256_hex(csv.as_bytes())).is_err());
+}
+
+#[test]
+fn paths_and_walk_are_bounded() {
+    let folder = Folder::new();
+    let large = folder.put("huge", []);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&large)
+        .unwrap()
+        .set_len(MAX_FILE + 1)
+        .unwrap();
+    assert_eq!(preview(&[large])["files"][0]["reason"], "limit");
+    let mut nested = folder.0.clone();
+    for _ in 0..MAX_DEPTH {
+        nested.push("nested");
+        fs::create_dir(&nested).unwrap();
+    }
+    let result = preview(std::slice::from_ref(&folder.0));
+    assert_eq!(result["truncated"], true);
+    assert_eq!(
+        preview(&vec![PathBuf::new(); MAX_ENTRIES + 1])["files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        MAX_ENTRIES
+    );
+    #[cfg(unix)]
+    {
+        let other = Folder::new();
+        other.put("outside", STAMP);
+        let link = folder.0.join("link");
+        std::os::unix::fs::symlink(&other.0, &link).unwrap();
+        for path in [
+            link.clone(),
+            link.join("outside"),
+            folder.0.join("../outside"),
+        ] {
+            assert_eq!(preview(&[path])["files"][0]["reason"], "unsafe_path");
+        }
+    }
+}
+
+#[test]
+fn ready_capture_rechecks_profile_format_and_bytes_then_reads_the_snapshot() {
+    let dir = Folder::new();
+    for (format, input) in [
+        (Format::Bitstamp, STAMP),
+        (Format::CoinTracking, CT),
+        (Format::Blockpit, BP),
+    ] {
+        let path = dir.put(format.name(), input);
+        let path = path.to_str().unwrap();
+        let expected = token("first", format, input.as_bytes());
+        let stale = |profile, format| {
+            assert!(matches!(
+                Reviewed::capture(profile, format, path, &expected),
+                Err(error) if error.code == super::super::PREVIEW_STALE
+            ));
+        };
+        stale("other", format);
+        stale("first", Format::Csv);
+        let reviewed = Reviewed::capture("first", format, path, &expected).unwrap();
+        let original = format.load(path).unwrap();
+        fs::write(path, WORDS).unwrap();
+        stale("first", format);
+        let (captured, _) = reviewed
+            .load(tax_platform::Target {
+                scope: assets::Scope::Bitcoin,
+                wallet: "test",
+            })
+            .unwrap();
+        assert_eq!(captured.len(), original.len());
+        for (captured, original) in captured.iter().zip(original) {
+            assert_eq!(captured.data, original.data);
+        }
+        reviewed.preview("test").unwrap();
+    }
+}
+
+#[test]
+fn provider_csv_hints_dont_authorize_imports_and_ambiguous_headers_stay_unresolved() {
+    for (format, csv) in [
+        (
+            "bitfinex_csv",
+            include_str!("../../../../docs/exchanges/samples/bitfinex/ledgers.csv"),
+        ),
+        (
+            "bitfinex_csv",
+            include_str!("../../../../docs/exchanges/samples/bitfinex/movements.csv"),
+        ),
+        (
+            "bitfinex_csv",
+            include_str!("../../../../docs/exchanges/samples/bitfinex/trades.csv"),
+        ),
+        (
+            "binance_supplemental_csv",
+            "id,amount,asset,divTime\n1,0.2,BTC,2025-01-01",
+        ),
+        ("bank_csv", "Buchungsdatum;Betrag (EUR)\n2024-01-01;25"),
+    ] {
+        let candidate = detect::classify(csv.as_bytes());
+        assert_eq!(
+            (candidate.format, candidate.status),
+            (format, "needs_input")
+        );
+        assert!(candidate.parsed.is_empty());
+    }
+    let ambiguous = CT.replace("Comment", "Comment,Booking Date,Amount");
+    assert_eq!(detect::classify(ambiguous.as_bytes()).reason, "ambiguous");
+}

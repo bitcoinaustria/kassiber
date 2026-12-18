@@ -1,0 +1,300 @@
+use super::*;
+use crate::app::{Privacy, Reply, Route};
+use crate::i18n::{self, Lang};
+use crate::transactions;
+use rune::{AppSpec, Env, Key, KeyEvent, Runtime};
+use serde_json::{Value, json};
+
+fn page(app: &mut App, rows: Value, more: bool) {
+    app.txs
+        .queue
+        .push_back((Some(app.txs.list_key.clone()), more));
+    transactions::on_reply(
+        app,
+        "txs.list",
+        &Reply {
+            kind: "ui.transactions.list".into(),
+            data: json!({"txs":rows}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
+}
+
+#[test]
+fn filtered_lanes_keep_real_legs_and_unknown_time_across_pages_and_replacements() {
+    let mut a = crate::app::tests::quiet_app();
+    page(
+        &mut a,
+        json!([
+            {"id":"pending","account":"A -> B","date":"1970-01-01 00:00"},
+            {"id":"paired","type":"Transfer","date":"2026-03-15 05:12","account":"A -> B -> C",
+                "pair":{"type":"transfer","outWallet":"A -> B","inWallet":"C"}},
+            {"id":"same","date":"2026-03-15 05:10","pair":{"outWallet":"C","inWallet":"C"}},
+            {"id":"missing","date":"2025-02-29","account":"C"}
+        ]),
+        false,
+    );
+    let ui = &a.txs;
+    let index = ui.timeline.index(ui);
+    assert_eq!(index.wallets, ["A -> B", "C"]);
+    assert_eq!(index.columns.len(), 2);
+    assert_eq!(index.columns[0].lanes[&0].rows, [1]);
+    assert_eq!(index.columns[0].lanes[&1].rows, [2, 1]);
+    assert_eq!(index.columns[1].slot, Slot::Unknown);
+    assert_eq!(index.columns[1].lanes[&0].rows, [0]);
+    assert_eq!(index.columns[1].lanes[&1].rows, [3]);
+    page(
+        &mut a,
+        json!([
+            {"id":"paired","account":"duplicate"},
+            {"id":"late","date":"2016-01-01 09:00","account":"C","queueStatus":"review"}
+        ]),
+        true,
+    );
+    let ui = &mut a.txs;
+    let i = ui.timeline.index(ui);
+    assert_eq!(i.columns.len(), 3);
+    assert!(
+        i.columns[1]
+            .slot
+            .follows_gap(i.columns[0].slot, Scale::Month)
+    );
+    assert!(i.columns[0].lanes[&1].review);
+    assert_eq!(i.wallets.len(), 2);
+    ui.filters.txids = vec!["late".into()];
+    ui.refilter(false);
+    assert_eq!(ui.timeline.index(ui).wallets, ["C"]);
+    page(
+        &mut a,
+        json!([{"id":"late","date":"2025-03-01","account":"Renamed"}]),
+        false,
+    );
+    assert_eq!(a.txs.timeline.index(&a.txs).wallets, ["Renamed"]);
+}
+
+fn scene(width: f32, lang: Lang) -> Runtime<App> {
+    let size = (width, 850.);
+    let spec = AppSpec::new("timeline", size, crate::app::tests::quiet_app, |a, cx| {
+        i18n::set_lang(a.prefs.lang);
+        let mut layer = vec![];
+        let body = transactions::view(a, cx, &a.tk(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.route = Route("/transactions".into());
+        a.prefs.lang = lang;
+        a.prefs.privacy = Privacy::Normal;
+        a.prefs.ai_features = false;
+        a.sent.clear();
+        a.txs.timeline.open = true;
+        let rows: Vec<_> = (0..200)
+            .rev()
+            .map(|i| {
+                json!({
+                    "id":format!("private-id-{i}"),"account":"private-wallet",
+                    "counter":"private-counter","date":"2016-12-24 13:15",
+                    "paymentMethod":"Lightning","asset":"BTC","amountSat":1990000,
+                    "queueStatus":"review"
+                })
+            })
+            .collect();
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..4 {
+        rt.frame(1. / 60.);
+    }
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    assert!(
+        rt.accessibility_action(key, rune::accesskit::Action::Focus, None),
+        "{key} {:?}",
+        rt.elements()
+            .iter()
+            .filter_map(|e| e.key.as_ref())
+            .collect::<Vec<_>>()
+    );
+    settle(rt);
+    rt.key(KeyEvent {
+        key: Key::Text(" ".into()),
+        mods: Default::default(),
+    });
+    settle(rt);
+}
+
+#[test]
+fn keyboard_drilldown_is_bounded_and_reveals_the_selected_virtual_row_without_a_detail_read() {
+    let mut rt = scene(1150., Lang::En);
+    press(&mut rt, "history-day");
+    assert!(rt.state.txs.timeline.scale == Scale::Day);
+    press(&mut rt, "history-cell-0-0");
+    assert!(rt.find("history-show-0").is_some());
+    assert!(rt.find("history-show-4").is_none());
+    press(&mut rt, "history-events-next");
+    assert!(rt.find("history-show-4").is_some());
+    let id = rt.state.txs.rows
+        [rt.state.txs.timeline.index(&rt.state.txs).columns[0].lanes[&0].rows[4]]
+        .id
+        .clone();
+    press(&mut rt, "history-show-4");
+    assert!(rt.state.txs.expanded);
+    assert!(rt.state.txs.highlighted.contains(&id));
+    assert!(rt.find(&format!("txs-rowmenu-{id}")).is_some());
+    assert!(rt.state.pending.is_empty());
+    assert!(rt.state.sent.is_empty());
+    assert_eq!(rt.state.route.0, "/transactions");
+    press(&mut rt, "txs-expand");
+    assert!(rt.find("history-show-4").is_some());
+}
+
+#[test]
+fn narrow_scene_has_named_controls_and_no_private_text_or_tooltips_after_masking() {
+    let mut rt = scene(420., Lang::De);
+    press(&mut rt, "history-cell-0-0");
+    let tree = rt.accessibility_json();
+    let els = rt.elements();
+    let findings = crate::checks::a11y_findings(&tree, &els);
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(tree.to_string().contains("private-counter"));
+    let show = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("history-show-0"))
+        .unwrap();
+    assert!(show.rect[0] >= 0. && show.rect[0] + show.rect[2] <= 420.5);
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        rt.update(|a, _| a.prefs.privacy = privacy);
+        settle(&mut rt);
+        let mut shown = rt.accessibility_json().to_string();
+        for e in rt.elements() {
+            for s in [e.key, e.label, e.text, e.help].into_iter().flatten() {
+                shown.push_str(&s);
+            }
+        }
+        for secret in ["private-", "2016", "13:15", "1990000", "Lightning"] {
+            assert!(!shown.contains(secret), "{privacy:?} reveals {secret}");
+        }
+        assert_eq!(
+            rt.find("history-cell-0-0").is_some(),
+            privacy == Privacy::HideAmounts
+        );
+    }
+    assert!(i18n::missing().is_empty(), "{:?}", i18n::missing());
+}
+
+#[test]
+fn older_pages_and_scale_changes_follow_the_selected_date_and_failed_reloads_hide_old_rows() {
+    let mut rt = scene(520., Lang::En);
+    rt.update(|a, _| {
+        let rows: Vec<_> = (2011..=2026).map(|year| json!({
+            "id":format!("tx-{year}"), "date":format!("{year}-05-04 10:45"),"account":"Savings"
+        })).collect();
+        page(a, json!(rows), false);
+        a.txs.has_more = true;
+        a.txs.next_cursor = Some("old-cursor".into());
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-more").is_some());
+    assert!(rt.find("history-cell-0-15").is_some());
+    press(&mut rt, "history-time-prev");
+    assert!(rt.find("history-cell-0-15").is_none());
+    let key = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.key.clone())
+        .find(|k| k.starts_with("history-cell-"))
+        .unwrap();
+    press(&mut rt, &key);
+    let anchor = rt.state.txs.timeline.selected.clone().unwrap().0;
+    press(&mut rt, "history-year");
+    assert_eq!(
+        rt.state.txs.timeline.start,
+        Some(anchor.at_scale(Scale::Year))
+    );
+    assert!(rt.find(&key).is_some());
+    assert!(rt.state.sent.is_empty());
+    rt.update(|a, _| {
+        a.txs.queue.push_back((Some(a.txs.list_key.clone()), false));
+        transactions::on_reply(
+            a,
+            "txs.list",
+            &Reply {
+                kind: "ui.transactions.list".into(),
+                data: Value::Null,
+                error: Some("read failed".into()),
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-retry").is_some());
+    assert!(rt.find(&key).is_none());
+    assert!(rt.state.txs.next_cursor.is_none());
+}
+
+#[test]
+fn amounts_keep_leg_units_separate_and_do_not_show_the_pair_fee_as_principal() {
+    let move_row = Row::parse(
+        &json!({"id":"paired","type":"Transfer","asset":"BTC","amountSat":-22,
+      "pair":{"type":"transfer","outWallet":"Savings","inWallet":"Vault","outAmountSat":1000022,
+              "outAsset":"BTC","inAmountSat":1000000,"inAsset":"BTC"}}),
+    );
+    assert_eq!(board::amount(&move_row, Some("Savings")), "0.01000022 BTC");
+    assert_eq!(board::amount(&move_row, Some("Vault")), "0.01 BTC");
+    let swap = Row::parse(
+        &json!({"type":"Swap","asset":"USDT","amountSat":-210000000000_i64,
+      "pair":{"type":"swap","outWallet":"Exchange","inWallet":"Exchange","outAmountSat":210000000000_i64,
+              "outAsset":"USDT","inAmountSat":5000000,"inAsset":"BTC"}}),
+    );
+    assert_eq!(
+        board::amount(&swap, Some("Exchange")),
+        "2100 USDT → 0.05 BTC"
+    );
+    let fee = Row::parse(&json!({"type":"Fee","amountSat":-0.001,"asset":"BNB"}));
+    assert_eq!(board::amount(&fee, None), "0.00000000001 BNB");
+}
+
+#[test]
+fn keyboard_zoom_and_review_visit_dense_pages_without_loading_a_detail() {
+    let mut rt = scene(1150., Lang::En);
+    press(&mut rt, "history-zoom-in");
+    assert_eq!(rt.state.txs.timeline.zoom, 1);
+    press(&mut rt, "history-fit");
+    assert_eq!(rt.state.txs.timeline.zoom, -1);
+    press(&mut rt, "history-review-next");
+    assert!(rt.find("history-classify-0").is_some());
+    press(&mut rt, "history-review-next");
+    assert!(rt.find("history-classify-4").is_some());
+    assert!(rt.state.sent.is_empty());
+    assert!(rt.state.pending.is_empty());
+}
+
+#[test]
+fn unknown_source_opens_the_local_event_and_pairs_visit_only_one_review_destination() {
+    let mut rt = scene(1150., Lang::En);
+    rt.update(|a,_| page(a,json!([
+        {"id":"unknown","account":"Vault","amountSat":10000,"asset":"BTC","date":"2025-01-03 08:15"},
+        {"id":"move","type":"Transfer","date":"2025-01-06 13:15","queueStatus":"review",
+         "pair":{"type":"transfer","outWallet":"Vault","inWallet":"Watch",
+             "outAmountSat":9000,"outAsset":"BTC","inAmountSat":8900,"inAsset":"BTC"}}
+    ]),false));
+    settle(&mut rt);
+    press(&mut rt, "history-day");
+    press(&mut rt, "history-end-0-0");
+    assert!(rt.find("history-classify-0").is_some());
+    press(&mut rt, "history-review-next");
+    let sel = rt.state.txs.timeline.selected.clone().unwrap();
+    assert_eq!(sel.1, "Vault");
+    press(&mut rt, "history-review-next");
+    assert_eq!(rt.state.txs.timeline.selected.as_ref(), Some(&sel));
+    assert!(rt.state.sent.is_empty());
+    assert!(rt.state.pending.is_empty());
+}

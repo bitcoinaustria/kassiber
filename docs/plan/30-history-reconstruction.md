@@ -7,6 +7,13 @@ E private claims. Keep manual investigation available without any model.
 
 ## Current boundary
 
+The [read-only P2P comparison](../reference/bank-statements.md#compare-a-missing-p2p-trade)
+implements the initial F0–F2 investigation. It includes manual entry,
+transient CLI and desktop row selection, existing bank lines, local premium previews
+and conservative exclusions across rails. Durable minimal evidence, trade
+confirmation, comparable annual summaries and intermediary path discovery
+remain separate work. The preview cannot change accounting.
+
 [Bank statement matching](../reference/bank-statements.md#matching-and-review)
 already supports a unique outgoing payment and an existing inbound BTC buy
 with a known matching fiat value. A user who lost the trade export may have

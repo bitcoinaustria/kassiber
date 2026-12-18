@@ -8,6 +8,11 @@ this plan.
 
 ## Start with a question
 
+The [current comparison](../reference/private-origins.md) accepts two
+selected outputs in Privacy Mirror or 2–32 in a local report request.
+It distinguishes observed public linkage from the owner's history. The
+standalone comparison never constructs a payment.
+
 If I combine these inputs, which previously separate histories might I link?
 Use [Privacy Mirror](../reference/privacy-mirror.md) for public exposure,
 the existing [PSBT preflight](../reference/local-chain-analysis.md#psbt-preflight-and-payjoin-proposals)

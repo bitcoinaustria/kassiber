@@ -46,88 +46,89 @@ lasting contract in its owning reference. Git history retains prior checkpoints.
 
 ## Smart Import and history
 
-Start from main. [Plan 25](docs/plan/25-smart-import.md) owns the shared
-example, interfaces, integration order and delivery checks for plans 25–32.
-The IDs below identify work packages, each of which can span focused PRs.
-Claim one package at a time and name its ID in the handoff. Use fixture
-responses until the producer lands. Each owner updates its own tasks and
-references. Existing detailed backlog items marked with the same ID belong
-to that package.
+[Plan 25](docs/plan/25-smart-import.md) defines the shared example, interfaces
+and delivery checks for plans 25–32. Each issue below can span focused PRs.
+Keep the issue open until the complete acceptance cases pass. Test current
+behavior against the [mixed exports](crates/kassiber/tests/fixtures/smart_import)
+and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 
-### Start in parallel
+| Issue | Package | Outcome |
+| --- | --- | --- |
+| [#1056](https://github.com/bitcoinaustria/kassiber/issues/1056) | A0–A2 | Preview a mixed folder of financial exports safely and offline |
+| [#1057](https://github.com/bitcoinaustria/kassiber/issues/1057) | A desktop | Offer Smart Import during setup and from an existing book |
+| [#1058](https://github.com/bitcoinaustria/kassiber/issues/1058) | A3–A4 | Review and resume multi-source imports without duplicate activity |
+| [#1059](https://github.com/bitcoinaustria/kassiber/issues/1059) | B0 | Verify CoinTracking and Blockpit fee conventions against representative exports |
+| [#1060](https://github.com/bitcoinaustria/kassiber/issues/1060) | B1–B2 | Compare and combine tax-platform histories across assets |
+| [#1061](https://github.com/bitcoinaustria/kassiber/issues/1061) | B3 | Import a verified Koinly transaction export |
+| [#1062](https://github.com/bitcoinaustria/kassiber/issues/1062) | B4 | Compare prior tax reports and inventory with a reconstructed year |
+| [#1063](https://github.com/bitcoinaustria/kassiber/issues/1063) | C0–C2 | Import static multi-asset wallet histories with exact quantities |
+| [#1064](https://github.com/bitcoinaustria/kassiber/issues/1064) | C3–C4 | Show historical asset valuations and incomplete coverage accurately |
+| [#1065](https://github.com/bitcoinaustria/kassiber/issues/1065) | D0–D1 | Benchmark book investigations and close demonstrated AI query gaps |
+| [#1066](https://github.com/bitcoinaustria/kassiber/issues/1066) | D2–D4 | Resume investigations and review evidence-backed suggestions in groups |
+| [#1067](https://github.com/bitcoinaustria/kassiber/issues/1067) | E0–E3 | Track private acquisition origins and explain the first identity link |
+| [#1068](https://github.com/bitcoinaustria/kassiber/issues/1068) | F0–F2 | Reconstruct missing P2P trades from selected bank payments |
+| [#1069](https://github.com/bitcoinaustria/kassiber/issues/1069) | F3–F4 | Investigate missing wallets and movements across payment rails |
+| [#1070](https://github.com/bitcoinaustria/kassiber/issues/1070) | G0–G3 | Review unresolved history in a chronological wallet timeline |
+| [#1071](https://github.com/bitcoinaustria/kassiber/issues/1071) | H0–H2 | Explain privacy links before combining selected Bitcoin outputs |
+| [#278](https://github.com/bitcoinaustria/kassiber/issues/278) | E4 | BIP-329 interoperability |
+| [#279](https://github.com/bitcoinaustria/kassiber/issues/279) | B2 | Provider reconciliation |
+| [#292](https://github.com/bitcoinaustria/kassiber/issues/292) | E2 | Reviewed source proximity |
 
-- [ ] **A0 · Import core** — Inventory readers, preview and recovery support.
-  Publish the [mixed folder](docs/plan/25-smart-import.md#first-shared-example),
-  independent expected totals and example responses for ready, ambiguous,
-  unsafe and stale files. Own the shared registry and wire types.
-- [ ] **A desktop · Inbox** — Render the A0 example from fixture responses
-  for first launch and repeat imports. Show every disposition, safe Sparrow
-  export guidance, retention, questions and cancel. Exercise keyboard,
-  privacy modes and English/German scenes without a backend connection.
-- [ ] **B0 · Migration** — First give A, D and E staged, durable and stale
-  reference examples. Independently resolve the [tax export fee task](#rust-backend-r5-wallets-and-imports)
-  below with per-format evidence. Add competing and repeated ID-less rows
-  to the [migration](docs/plan/26-tax-platform-migration.md) test cases.
-  Start B3 Koinly format research independently.
-- [ ] **C0–C1 · Assets** — Pin [static history](docs/plan/27-historical-assets.md)
-  precision, alias, fee and scope cases against plan 24. Return exact
-  quantities or explicit refusals. Document the scale decision separately.
-- [ ] **D0 · AI evaluation** — Build the [synthetic benchmark](docs/plan/28-ai-investigation.md#d0-benchmark-first)
-  using existing tools. Publish ground truth, reproducible offline checks
-  and a failure table separating missing evidence from missing capabilities.
-- [ ] **E0 · Provenance** — Define and test [private claim semantics](docs/plan/29-private-provenance.md)
-  on a synthetic graph. Show exact economic contributions, observed linkage
-  and partial coverage independently. Hand sample reads to G and H.
+### Import and history
 
-### Integrate the inbox
-
-- [ ] **A1–A2** after A0 — Implement bounded local detection and read-only
-  preview, starting with Bitstamp, Blockpit, a renamed duplicate and a backup.
-  Wire the desktop fixture to CLI/daemon-equivalent results. Prove zero
-  book writes or network requests and no secret fallback into generic parsing or AI.
-- [ ] **B1** after B0 and C0–C1 — Extend compare-only reads to supported assets.
-  Return row-level reasons, unchecked assets and conflicts to A. Test the
-  same account represented in two tools and an original exchange export.
-- [ ] **C2–C4** after C0–C1 — Deliver static accounts, historical pricing
-  and asset views separately. Run the ETH → USDT → BTC example, including
-  a missing price and duplicate year. Keep history separate from live balances.
-- [ ] **A3 + B2** after A2 and B1 — B owns overlap decisions, A owns the
-  version-bound plan, apply and receipt. Confirm the full example yields
-  two buys totaling 3,000,000,000 msat and EUR 800. Retry after interruption,
-  reverse file order and prove a changed input requires fresh review.
-- [ ] **A4** after A3 — Reuse the inbox for newer exports. Retain owner
-  decisions, expose supported recovery and show remaining coverage gaps.
-  Offer investigation separately. Verify a second drop adds no duplicates.
-- [ ] **B3–B4** — Add verified tax-tool formats through A2 one by one,
-  starting with Koinly. Build prior-year comparisons on B1. Keep filings,
-  manual claims and observed transactions distinguishable.
+- [ ] **A0–A2 and desktop** — Extend [Smart Import](docs/reference/smart-import.md)
+  past the three validated provider handoffs. Add paired files, extend date and
+  asset coverage to more readers and offer mapping, retention and watch-only setup
+  from verified public exports. Check the right book network before setup.
+  Preserve refusal paths and privacy modes. Keep file access local.
+- [ ] **A3–A4 + B2** — The inbox suggests a source for fully overlapping
+  exports and infers supported crypto scope for mixed histories.
+  Add explicit row-group decisions across sources, revision-bound apply,
+  combined receipts, resumable interruption and supported undo. Test all six
+  input orders, conflicting fees and amounts, and distinct ID-less repeats.
+  Preserve source references even when a confirmed observation overlaps.
+- [ ] **B0–B1** — Verify the [tax export fee task](#rust-backend-r5-wallets-and-imports)
+  per format. Extend [multi-asset comparison](docs/plan/26-tax-platform-migration.md)
+  with account suggestions, time and tax-year differences, and references
+  that expire when the corresponding observations or source rows change.
+- [ ] **B3–B4** — Verify a permitted full Koinly transaction export before
+  adding a reader. Compare prior-year inventory and summaries only when
+  period, methods and jurisdiction agree. Preserve the filing boundary.
+- [ ] **C0–C2** — Extend [static history](docs/plan/27-historical-assets.md)
+  to additional dated self-custody exports. Preserve provider IDs, check
+  aliases and refuse ambiguous networks, unsupported amounts or partial
+  swaps. Keep scale changes behind the separate owner decision below.
+- [ ] **C3–C4** — Support additional confirmed historical quotes offline,
+  show missing values and partial basis by asset and add historical filters.
+  Verify ETH → USDT → BTC with a missing wallet and unpriced leg under both
+  Austrian and German rules. Keep live holdings separate from history.
 
 ### Investigation, private history and review
 
-- [ ] **D1** after D0 — Close the first demonstrated query gap with a bounded
-  read. Test completeness, paging, redaction and grants in chat and MCP.
-- [ ] **D2–D4** after D1 and B's reference contract — Deliver findings,
-  grouped decisions and resumable investigations in separate changes.
-  Prove cancellation, stale evidence and restart cannot replay a write.
-- [ ] **F0–F1** can start on fixtures — Add [P2P candidates](docs/plan/30-history-reconstruction.md)
-  and minimal bank intake alongside exact matching. Test a plausible decoy,
-  a second equal payment and exclusion of unselected personal records.
-- [ ] **F2–F4** after F0–F1 — Use C3 for premium estimates, D2 for optional
-  grouping and E1 for optional private assertions. Test Bisq deposit returns,
-  missing-wallet bridges and a cross-rail history with an unresolved leg.
-- [ ] **E1–E2** after E0 and B's reference contract — Ship reviewed private
-  assertions and derived origin reads. Editing a claim changes only the
-  intended private analysis. Recheck after retraction and undo.
-- [ ] **E3–E4** after E2 — Explain first observed linkage and current UTXO
-  exposure. Verify opt-in BIP-329 round trips and no default disclosure.
-- [ ] **G0** can start on fixtures — Prototype the [timeline](docs/plan/31-history-timeline.md)
-  on sparse and dense histories. Record navigation, render and memory results.
-- [ ] **G1–G3** — Wire bounded reads after G0, then E and F review actions.
-  Verify totals across zoom levels, next unknown, batch undo and redaction.
-- [ ] **H0–H2** — Specify [coin selection scenarios](docs/plan/32-privacy-coin-control.md)
-  now, then integrate the read-only comparison after E2 and label handoff
-  after E4. Test no spending effects. H3 is conditional on a future accepted
-  Pro interface and does not block the standalone comparison.
+- [ ] **D0–D1** — Use the [offline benchmark](docs/reference/investigation-benchmark.md)
+  for further query gaps. Run comparable model trials only with an explicitly
+  selected provider and approval of the projected synthetic data.
+- [ ] **D2–D4** — Extend the [grouped review read](docs/plan/28-ai-investigation.md)
+  with persistent findings, owner rejection or supersession and user-started
+  budgeted investigation. Recheck scope and consent on resume and prove
+  cancellation or restart cannot replay writes.
+- [ ] **E0–E3** — Extend [private origins](docs/reference/private-origins.md)
+  with book-protected append-only claims, off-chain transfers and supported
+  economic contributions. Keep reviewed linkage, inferred history and
+  allocation separate. Provide reduced, permission-bound agent reads.
+- [ ] **E4 + H0–H2** — Add a reviewed opt-in BIP-329 round trip for selected
+  labels. Expand [watch-only comparison](docs/plan/32-privacy-coin-control.md)
+  scenarios with omitted and unknown inputs. Preserve the no-spending boundary.
+- [ ] **F0–F2** — Add minimal durable evidence, separate economic confirmation
+  and annual premium summaries after Reconcile’s [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
+  Test competing payments, decoys and exclusion of unselected personal records.
+- [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
+  with Bisq return exclusions, ambiguous intermediaries and an unresolved leg.
+- [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
+  navigation, rendering and memory. Extend loaded transaction pages with
+  bounded whole-history summaries, inline answers for unknowns and undo.
+  The loaded-page board already links paired legs and steps through review.
+  Test matching totals across zoom levels and privacy modes.
 
 ## Python removal
 
@@ -2768,9 +2769,6 @@ See [tax countries](docs/reference/tax-countries.md) and
   row holds at most about 92 million units at 10^-11, so one such row stops a
   sync. Designed, not built, in [plan 24](docs/plan/24-crypto-assets.md#per-asset-scale-design-not-implemented);
   needs the owner's decision on the released-Python exception.
-- [ ] **C4** · Keep historical valuations of an unpriced asset unknown: the balance
-  history (`crates/reports/src/history.rs`) still falls back to a zero rate
-  where the portfolio and summary now report `null`.
 - [ ] Describe per-asset quantities in the AI catalog's amount fields
   (`crates/ai/src/data/catalog.json`), keeping sat/msat labels to Bitcoin.
 

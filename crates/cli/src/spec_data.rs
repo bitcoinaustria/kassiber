@@ -10,7 +10,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 446] = [
+pub(crate) static PARSERS: [Parser; 449] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -1490,10 +1490,11 @@ pub(crate) static PARSERS: [Parser; 446] = [
         Action { kind: ActionKind::Store, option_strings: &["--cursor"], dest: Some("cursor"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("next_cursor returned by the preceding page"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--investigate"], dest: Some("investigate"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Group live review cases using a JSON object with optional asset, direction, reason, from_date, through_date and finding_id"), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4), ("--investigate", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {
@@ -2053,7 +2054,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("wallets_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 143), ("create", 144), ("kinds", 145), ("get", 146), ("update", 147), ("delete", 148), ("reveal-descriptor", 149), ("import-json", 150), ("import-csv", 151), ("import-btcpay", 152), ("import-phoenix", 153), ("import-coinosv3", 428), ("import-wasabi", 154), ("import-river", 155), ("import-binance-history", 401), ("import-bull", 156), ("import-bullbitcoin", 156), ("import-coinfinity", 157), ("import-21bitcoin", 158), ("import-pocket", 159), ("import-pocketbitcoin", 159), ("import-strike", 160), ("import-bisq", 389), ("import-bitvavo", 403), ("import-bitstamp", 405), ("import-bitfinex", 407), ("import-bitcoinde", 409), ("import-ledger-live", 161), ("import-cointracking", 162), ("import-blockpit", 163), ("import-binance-supplemental", 164), ("sync-kraken", 165), ("sync-coinbase", 166), ("sync-binance", 167), ("sync-bitpanda", 383), ("coverage", 410), ("attest-coverage", 411), ("sync-bitvavo", 402), ("sync-bitstamp", 404), ("sync-bitfinex", 406), ("sync-bitcoinde", 408), ("sync-coinos", 427), ("merchant-evidence", 429), ("import-ledger", 168), ("analyze-file", 169), ("inbox-preview", 446), ("ledger-template", 170), ("preview-document", 171), ("import-document", 172), ("import-samourai", 173), ("sync-btcpay", 174), ("attach-btcpay", 175), ("attach-bullbitcoin-wallet", 176), ("sync", 177), ("derive", 178), ("identify", 179), ("checkpoints", 416)], choice_help: &[ChoiceHelp { dest: "reveal-descriptor", metavar: "reveal-descriptor", help: Help::Text("Print the raw descriptor / change descriptor / blinding key (requires database unlock)") }, ChoiceHelp { dest: "import-ledger", metavar: "import-ledger", help: Help::Text("Import a filled-in generic ledger (.xlsx or CSV/TSV) into a wallet") }, ChoiceHelp { dest: "inbox-preview", metavar: "inbox-preview", help: Help::Text("Inspect selected local files or folders for Smart Import without writing a book") }, ChoiceHelp { dest: "analyze-file", metavar: "analyze-file", help: Help::Text("Report what an arbitrary exchange/broker export contains and whether it can be imported") }, ChoiceHelp { dest: "ledger-template", metavar: "ledger-template", help: Help::Text("Write a blank generic-ledger import template (.xlsx, or .csv by extension)") }, ChoiceHelp { dest: "preview-document", metavar: "preview-document", help: Help::Text("Use a local vision model to draft transaction rows from an image/PDF") }, ChoiceHelp { dest: "import-document", metavar: "import-document", help: Help::Text("Import ready local-OCR draft rows into a wallet and attach the source document") }, ChoiceHelp { dest: "attach-btcpay", metavar: "attach-btcpay", help: Help::Text("Record a BTCPay provenance route on an existing settlement wallet") }, ChoiceHelp { dest: "attach-bullbitcoin-wallet", metavar: "attach-bullbitcoin-wallet", help: Help::Text("Record a Bull Bitcoin unified wallet export route on an existing wallet") }, ChoiceHelp { dest: "identify", metavar: "identify", help: Help::Text("Check whether addresses / txids belong to any wallet (reconciliation)") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -4958,7 +4959,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("key-exposure", 422), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("key-exposure", 422), ("private-origins", 447), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -5306,10 +5307,11 @@ pub(crate) static PARSERS: [Parser; 446] = [
         Action { kind: ActionKind::Append, option_strings: &["--source"], dest: Some("tool_sources"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Only the tool's rows from this exchange/integration name (repeatable)"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::StoreTrue, option_strings: &["--include-tool-wallets"], dest: Some("include_tool_wallets"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Also compare wallets that were imported from the same tool"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--xlsx"], dest: Some("xlsx"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Write the comparison to this XLSX file"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::StoreTrue, option_strings: &["--include-other-assets"], dest: Some("include_other_assets"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Compare other historical crypto assets, including swaps and separate fees"), metavar: None, choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--tool", 3), ("--file", 4), ("--wallet", 5), ("--year", 6), ("--source", 7), ("--include-tool-wallets", 8), ("--xlsx", 9)],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--tool", 3), ("--file", 4), ("--wallet", 5), ("--year", 6), ("--source", 7), ("--include-tool-wallets", 8), ("--xlsx", 9), ("--include-other-assets", 10)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }],
         defaults: &[],
     },
     Parser {
@@ -6021,7 +6023,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400)], choice_help: &[] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400), ("p2p", 448)], choice_help: &[] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6622,6 +6624,46 @@ pub(crate) static PARSERS: [Parser; 446] = [
     ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
     ext_parser!("prompt", &[EXT_HELP, ext_option(&["--request"],"request","Plain requirements, or - for stdin. Omit private data.",true)], &[("-h",0),("--help",0),("--request",1)], &[0,1]),
+    Parser {
+        prog: "kassiber wallets inbox-preview",
+        description: Some("Recognize local exports and duplicate files without importing, contacting a service or sending data to AI."),
+        actions: &[EXT_HELP, Action { kind: ActionKind::Append, ..ext_option(&["--path"],"paths","Local file or folder to inspect (repeatable)",true) }],
+        options: &[("-h",0),("--help",0),("--path",1)],
+        mutex_groups: &[],
+        sections: &[Section { title:"options", description:None, actions:&[0,1] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber reports private-origins",
+        description: Some("Review local Bitcoin history and compare selected inputs. Sensitive output. No sync, coin selection or signing."),
+        actions: &[EXT_HELP, ext_option(&["--workspace"],"workspace","Workspace",false),
+            ext_option(&["--profile"],"profile","Profile",false),
+            ext_option(&["--review-file"],"review_file","Private JSON review and optional selected outpoints for this snapshot (up to 1 MiB)",false)],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--review-file",3)],
+        mutex_groups: &[],
+        sections: &[Section { title: "options", description: None, actions: &[0,1,2,3] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber source-funds bank-lines p2p",
+        description: Some("Compare one signed manual payment, stored bank line or local statement row with Bitcoin movements. Read only. No statement is saved."),
+        actions: &[
+            EXT_HELP,
+            ext_option(&["--workspace"], "workspace", "Workspace", false),
+            ext_option(&["--profile"], "profile", "Book", false),
+            ext_option(&["--line"], "line_id", "Stored bank line ID", false),
+            ext_option(&["--amount"], "amount", "Signed exact fiat amount (negative for a purchase)", false),
+            ext_option(&["--currency"], "currency", "Fiat currency of the manual payment", false),
+            ext_option(&["--booking-date"], "booking_date", "Manual payment booking date (YYYY-MM-DD)", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--days"], "days", "Days either side of booking (0–31, default 3)", false) },
+            ext_option(&["--file"], "file", "Local CSV or CAMT.053 statement to read once", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--row"], "row", "Booked CSV row or CAMT entry number, starting at 1", false) },
+        ],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--line",3),("--amount",4),("--currency",5),("--booking-date",6),("--days",7),("--file",8),("--row",9)],
+        mutex_groups: &[],
+        sections: &[Section { title: "options", description: None, actions: &[0,1,2,3,4,5,6,7,8,9] }],
+        defaults: &[],
+    },
 ];
 
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);

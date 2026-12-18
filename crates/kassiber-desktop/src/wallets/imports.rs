@@ -1,4 +1,4 @@
-//! The Imports page: every connection source the catalog knows, by category. The page header
+//! The Imports page: local file inspection and manual connection sources by category. The page header
 //! (heading, the watch-only note, back to Wallets & sources), the category tabs, and a grid of
 //! source tiles. A whole tile is the action: choosing a ready source opens the Add connection
 //! dialog on its setup step; a planned one is shown dimmed with its "Planned" tag.
@@ -19,10 +19,14 @@ use crate::overview::catalog::{CATEGORIES, SOURCES};
 use crate::theme::Tk;
 use crate::ui::ic;
 
+mod inbox;
+pub(super) use inbox::completed;
+
 #[derive(Default)]
 pub struct State {
     /// The chosen category tab (None: the first category).
     pub category: Option<&'static str>,
+    inbox: inbox::State,
 }
 
 /// The visible sources (dev-only ones need developer tools).
@@ -189,13 +193,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         .max_w(tk.r(48.0))
         .gap(tk.r(0.25))
         .child(
-            text(t("review:imports.sourcesHeading"))
+            text(t("connections:inbox.title"))
                 .font(tk.tbase(600.0))
                 .color(tk.fg)
                 .role("heading"),
         )
         .child(
-            text(t("review:imports.sourcesSubHeading"))
+            text(t("connections:inbox.intro"))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
                 .wrap(),
@@ -215,6 +219,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             .child(intro)
             .child(row().child(back))
     };
+    let page = col()
+        .key("imports-page")
+        .w_full()
+        .padding(tk.page_pad())
+        .gap(tk.section_gap())
+        .fill(tk.background)
+        .child(header.key("imports-header"))
+        .child(inbox::view(app, cx, tk));
+    if app.wallets.imports.inbox.previewing() {
+        return page;
+    }
     let act = active(app);
     // The category tabs: the shared segmented control, keeping the tab roles.
     let tabs = crate::ui::segmented(
@@ -244,7 +259,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         .collect();
     let mut grid = col().key("imports-grid").w_full().gap(gap);
     for chunk in shown.chunks(cols) {
-        let mut line = row().w_full().gap(gap).items_stretch();
+        let mut line = row()
+            .key(format!("imports-row-{}", chunk[0].id))
+            .w_full()
+            .gap(gap)
+            .items_stretch();
         for s in chunk {
             line = line.child(tile(app, cx, tk, s).w(cell));
         }
@@ -253,30 +272,44 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         }
         grid = grid.child(line);
     }
-    col()
-        .key("imports-page")
-        .w_full()
-        .padding(tk.page_pad())
-        .gap(tk.section_gap())
-        .fill(tk.background)
-        .child(header)
-        .child(row().child(tabs))
-        .child(grid)
+    page.child(
+        col()
+            .key("imports-manual")
+            .w_full()
+            .gap(tk.r(0.25))
+            .child(
+                text(t("review:imports.sourcesHeading"))
+                    .font(tk.tbase(600.0))
+                    .color(tk.fg)
+                    .role("heading"),
+            )
+            .child(
+                text(t("review:imports.sourcesSubHeading"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            ),
+    )
+    .child(row().key("imports-tabs").child(tabs))
+    .child(grid)
 }
 
 pub fn poll(_app: &mut App, _tx: &mut Tx) -> bool {
     false
 }
 
-pub fn on_reply(_app: &mut App, _tag: &str, _r: &Reply) {}
+pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    inbox::reply(app, tag, r);
+}
 
-pub fn on_key(_app: &mut App, _ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    false
+pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    matches!(ev.key, rune::Key::Escape) && inbox::dismiss(app)
 }
 
 pub fn prime(_app: &mut App) {}
 
 pub const SCENES: &[crate::app::Scene] = &[
+    ("wallets-smart-import", inbox::scene),
     ("wallets-imports", |a| super::scene_route(a, "/imports")),
     ("wallets-imports-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;

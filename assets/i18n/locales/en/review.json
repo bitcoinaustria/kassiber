@@ -702,6 +702,7 @@
       "unsupported": "Unsupported format"
     },
     "tools": {
+      "includeOtherAssets": "Include other crypto assets",
       "chooseFile": "Choose export file (CSV)…",
       "changeFile": "Change",
       "whichTool": "Which tool exported this file?",
@@ -728,7 +729,7 @@
         "walletRows_one": "{{count}} transaction, listed below",
         "walletRows_other": "{{count}} transactions, listed below",
         "nothingCompared": "Nothing to compare",
-        "nothingComparedDetail": "The file and the book have no Bitcoin or L-BTC transactions in common scope."
+        "nothingComparedDetail": "There are no transactions to compare for the selected assets and period."
       },
       "parts": {
         "differ_one": "{{count}} differs",
@@ -750,6 +751,8 @@
         "clock_offset": "{{tool}} times are {{hours}} h from Kassiber's (UTC); the comparison allows for that.",
         "journals_stale": "Journals are not current, so transaction types were not compared.",
         "tool_other_assets_one": "{{count}} {{tool}} row in another asset was not compared.",
+        "crypto_legs_one": "Each side of a swap and each separate fee counts individually. Kassiber skipped {{count}} file row without a supported crypto asset.",
+        "crypto_legs_other": "Each side of a swap and each separate fee counts individually. Kassiber skipped {{count}} file rows without a supported crypto asset.",
         "tool_other_assets_other": "{{count}} {{tool}} rows in other assets were not compared.",
         "kassiber_other_assets_one": "{{count}} Kassiber transaction in {{assets}} was not compared.",
         "kassiber_other_assets_other": "{{count}} Kassiber transactions in {{assets}} were not compared."
@@ -784,6 +787,7 @@
         "no_journal_entry": "Not booked"
       },
       "diff": {
+        "currency": "Currency",
         "type": "Type",
         "amount": "Amount",
         "fee": "Fee",
@@ -809,7 +813,8 @@
     "modes": {
       "label": "Reconcile",
       "addresses": "Addresses & txids",
-      "tools": "CoinTracking & Blockpit"
+      "tools": "CoinTracking & Blockpit",
+      "payments": "P2P payments"
     }
   },
   "versions": {
@@ -1752,5 +1757,72 @@
       "refusedFitIntoReceipt": "These sends don't fit into this receipt: once the first ones fill it, nothing is left for the rest. Untick the sends that didn't go into it.",
       "refusedFitFromSend": "These receipts don't fit into this send: together they are more than was sent. Untick the receipts that didn't come from it."
     }
+  },
+  "payments": {
+    "stale": "The original purchase is missing or excluded. Review the existing evidence first.",
+    "valueDate": "Bank value date {{date}}",
+    "booking": "Booking date (YYYY-MM-DD)",
+    "amount": "Signed amount",
+    "currency": "Currency",
+    "compare": "Find possible trades",
+    "line": "#{{index}} · {{date}} · {{amount}} {{currency}}",
+    "possible": "Possible trade",
+    "excluded": "Excluded",
+    "benchmark": "Benchmark {{rate}} · {{source}} · {{time}} · {{quality}}",
+    "error": "Could not compare the payment. Check the booking date, amount and currency, or refresh the book.",
+    "quality": {
+      "minute": "Minute",
+      "hour": "Hourly",
+      "day": "Daily",
+      "unknown": "Unknown interval"
+    },
+    "reason": {
+      "payment_used": "This payment may already be in use.",
+      "rejected": "Previously rejected pairing",
+      "allocated": "Already allocated or linked",
+      "custody_link": "Custody link or allocation",
+      "possible_own_transfer": "Possible transfer between your wallets",
+      "shared_or_private": "Shared payout or privacy boundary",
+      "repeated_payment_hash": "Repeated payment hash",
+      "platform": "Exchange or broker account",
+      "bisq_escrow": "Check the Bisq trade and returned deposit separately.",
+      "classified": "Already classified",
+      "unsupported_network": "Unverified or unsupported network",
+      "unknown_amount": "Amount or fee unknown",
+      "unknown_time": "Time unknown",
+      "extreme_price": "Check the decimal point. The price differs by a factor of more than five.",
+      "no_benchmark": "No recent local benchmark. Premium unknown."
+    },
+    "title": "Find a P2P trade",
+    "sign": "Use − for money you paid and + for money you received.",
+    "premium": "Premium {{percent}}%",
+    "fee": "Fee {{fee}}",
+    "confirmed": "Confirmed {{time}}",
+    "open": "View transaction",
+    "paid": "You paid",
+    "credited": "You received",
+    "received": "Possible receipt",
+    "sent": "Possible send",
+    "found_zero": "No possible trades in this window",
+    "found_one": "{{count}} possible trade",
+    "found_other": "{{count}} possible trades",
+    "competitors_one": "{{count}} other payment has this amount in the book.",
+    "competitors_other": "{{count}} other payments have this amount in the book.",
+    "source": "Payment source",
+    "manual": "Enter payment",
+    "file": "Statement",
+    "saved": "Saved lines",
+    "preview": "Preview up to 20 lines from a CSV or CAMT.053 file. Select a line to compare only its date, amount and currency.",
+    "pick": "Preview statement",
+    "account": "Account label for CSV without account",
+    "recent": "Select one of the 20 most recent saved lines.",
+    "empty": "No bank lines found.",
+    "emptyTitle": "Which Bitcoin movement fits?",
+    "window": "Search up to three days before and after the payment.",
+    "hidden": "Payment comparisons are hidden in privacy mode.",
+    "local": "Local preview only. Nothing is saved or matched automatically.",
+    "savedError": "Could not load saved lines. Select Saved lines to try again.",
+    "fileError": "Could not preview this file. Check the format and account label or enter the payment directly.",
+    "accountRequired": "Enter a label for this account, then select the CSV again."
   }
 }

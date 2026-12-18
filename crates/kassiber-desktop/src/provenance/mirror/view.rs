@@ -1020,6 +1020,14 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
         ));
     }
 
+    let wide = cx
+        .layout_size("pm-page")
+        .map_or(app.shell.window_w - tk.r(18.), |size| size[0])
+        >= tk.r(54.);
+    if let Some(panel) = super::origins::panel(app, tk, wide) {
+        page = page.child(panel);
+    }
+
     if !attention.is_empty() {
         let heading = row()
             .mt(tk.r(0.5))

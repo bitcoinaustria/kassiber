@@ -165,6 +165,19 @@ Mitigations, in order of effect:
    you only care about a fixed set of addresses.
 5. Skip `rates sync` and use `rates set` for manual rate upserts.
 
+## Local import inspection
+
+[Smart Import](smart-import.md) inspects only selected files and bounded
+folder contents. Keep private keys, seeds and wallet backups elsewhere.
+The mixed-file preview reports numbered results, counts and fingerprints of
+validated exports and recognized statements. Treat fingerprints as private
+because they identify identical files across runs. Only the local setup
+form receives a selected path.
+Inspection starts no model, document extraction, network service or sync.
+The native selection interfaces are unavailable to chat and MCP. A confirmed
+connection can store the source path and an actual import retains provider
+records under its normal rules.
+
 ## Local source-of-funds evidence
 
 [Inspecting one managed record](source-of-funds-review.md#records-and-holder-statements)
@@ -982,6 +995,13 @@ personal financial data:
 - The statement file is a managed attachment in the attachments directory,
   outside SQLCipher like every attachment; protect it as you would the
   statements. Its original file name is never stored or echoed.
+- The [P2P comparison](bank-statements.md#compare-a-missing-p2p-trade)
+  reads a signed manual payment, an existing bank line or a selected
+  local row without saving a payment or attachment. Smart Import checks
+  the statement again on selection and passes only position, booking date,
+  signed amount and currency to Reconcile for up to 20 rows. Its agent tool accepts
+  no file and returns only normalized payment facts, local movement
+  references, amounts, dates, comparison prices and review warnings.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.
@@ -1544,6 +1564,14 @@ before using a remote provider.
   puts a secret there. `lnd` and `nwc` remain declared but inactive.
 
 ## AI provider configuration
+
+The optional [review investigation](ai.md#investigate-current-review-cases)
+shares wallet IDs, reason codes, assets, directions, date ranges, counts,
+exact amounts and fees. Inspecting a group also shares its case and
+transaction IDs and individual dates and amounts. Both agent access modes
+use the same fields. The grouped read omits notes, imported text, wallet
+configuration, bank details, custody links and raw graphs. A saved chat
+can include the visible checkpoint with filters, IDs and cursor.
 
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.
@@ -2263,6 +2291,12 @@ confirmation leaves the file in place. Deleting a book cannot remove
 unmigrated device files or previous backups.
 
 ## Native reduced PSBT privacy reads
+
+The separate [private origins read](private-origins.md) accepts an explicit
+local review file on the CLI or a bounded object in the daemon. The file
+stays outside book encryption. The response includes sensitive outpoints,
+amounts and verification categories. Keep both private. Neither the file
+nor the analysis enters ordinary exports or agent tools.
 
 `reports psbt-privacy --psbt …` / `--psbt-file …` and
 `ui.reports.psbt_privacy` analyze the supplied proposal against a single local

@@ -951,7 +951,7 @@ fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) 
 }
 
 /// The active-filter chips ("Filters:" … "Clear all"), or None.
-fn chips(app: &App, tk: &Tk) -> Option<El> {
+pub(super) fn chips(app: &App, tk: &Tk) -> Option<El> {
     let f = &app.txs.filters;
     if !f.any_chip() {
         return None;
@@ -1237,7 +1237,7 @@ fn fee_entries(f: &Filters) -> Vec<Entry> {
     ]
 }
 
-fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.txs.filters;
     let n = f.active_count();
     let open = matches!(app.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_)));

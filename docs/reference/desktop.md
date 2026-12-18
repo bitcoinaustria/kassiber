@@ -537,6 +537,36 @@ as the amount. The original asset is selected by default. Both euro options
 require a usable EUR price or value on that entry. The receipt reports the
 local confirmation without a network check. It cannot authorize a payment.
 
+**Wallets & sources → [Smart Import](smart-import.md)** checks files and
+folders locally. **Start with files** leads there after initial book setup.
+Review the date ranges and suggested sources. Smart Import includes
+supported crypto automatically when setting up a mixed export. Open
+**Reconcile → P2P payments** to check a possible trade against a bank payment. Clear the preview to discard the selection.
+
+**Transactions → Timeline** arranges the filtered transaction pages already
+loaded in this book by wallet and UTC year, month or day. Time runs left to
+right. Page through time and wallets with the arrows. An ellipsis skips
+periods without matching loaded rows. Undated rows, including placeholder
+timestamps, have a separate column. **Load next page** follows the same local
+cursor as the table. The table sort affects which pages have arrived. Neither
+an empty interval nor the end of the list establishes wallet coverage.
+
+Select a card or an individual incoming or outgoing label to inspect the
+events in chronological order. Each card previews the first event and
+counts any others. Arrows connect visible wallet legs of the same pair.
+Fit and zoom change date density. **Next review** moves to events needing
+attention. The pencil opens classification. A paired transaction
+can appear in both wallet lanes and counts once in the overall selection.
+The timeline shows observed activity without adding amounts across assets
+or inferring ownership, balances or spend status. **Show in table** highlights
+the selected row. Restore the table or press Escape to return. Opening the
+transaction itself remains a separate action with the usual graph settings.
+
+Browsing and paging require no network or AI provider. **Hide amounts** uses
+numbered wallets and periods and omits identifying details from the timeline,
+including tooltips and accessible names. Counts and activity patterns remain
+visible. **Hide all** conceals the timeline.
+
 Transaction detail shows a Transaction flow panel beside its tabs, above them
 in narrow windows; the review checklist sits in the header's timeline bar. The
 panel uses `ui.transactions.graph` to draw a local, read-only flow view: valued

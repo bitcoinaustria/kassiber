@@ -228,8 +228,36 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         )
         .on_press(crate::settings::devices::begin_welcome),
     );
-    actions =
-        actions.child(buttons.child(crate::demo::chooser(app, tk, layer, ui.importing, false)));
+    let buttons = buttons.child(crate::demo::chooser(app, tk, layer, ui.importing, false));
+    let files = button(
+        tk,
+        "onb-start-with-files",
+        Variant::Outline,
+        Size::Lg,
+        Some(&I::FILE_INPUT),
+        &t("connections:inbox.start"),
+        !ui.importing,
+    )
+    .on_press(|a: &mut App| {
+        if !a.onboarding.importing {
+            super::begin_setup(a);
+            a.onboarding.start_with_files = true;
+        }
+    });
+    actions = actions.child(buttons).child(
+        row()
+            .w_full()
+            .flex_wrap()
+            .gaps(tk.r(0.75), tk.r(0.5))
+            .center_y()
+            .child(files)
+            .child(
+                text(t("connections:inbox.startHint"))
+                    .font(tk.tsm(400.))
+                    .color(i.ink2)
+                    .wrap(),
+            ),
+    );
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");
     let shown = if lg { balance(&words) } else { words.clone() };

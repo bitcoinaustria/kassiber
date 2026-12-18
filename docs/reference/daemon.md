@@ -63,6 +63,15 @@ year. It rejects wallet filters. Its optional `include_snapshot` flag defaults
 to false and adds a dated appendix of today's holdings. The year's movements
 are always separate. PDF preview accepts the same options.
 
+In `ui.reports.balance_history` and `reports balance-history`, a nonzero
+holding in an asset other than Bitcoin has `market_value: null` until a
+local quote in the book currency is available. The summary keeps the asset's
+quantity in `asset_quantities` and includes only BTC and L-BTC in its BTC
+columns and acquisition-weighted `holding_age`. Per-asset tables leave the
+msat column blank for other tickers. A missing valuation also leaves the period's total value and
+dependent unrealized gain unknown. Full and summary reports keep the table
+and omit a balance chart that would plot incomplete values.
+
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
 accepts an integer `year`, plus optional `draft` (explicit watermarked draft
@@ -156,11 +165,15 @@ The default list order still uses signed amounts.
 
 `ui.reports.cross_check` compares a CoinTracking or Blockpit CSV with the
 book (`kassiber reports cross-check`). The renderer sends `tool`, `filename`
-and `source_bytes_base64` from the native picker, never a path; the daemon
-writes the bytes to a private temporary directory that is removed after the
-read. Optional `wallets`/`wallet`, integer `year`, `tool_sources` (a list) and
-`include_tool_wallets` narrow it. It is a read: stale journals and
-quarantines do not block it, and nothing is stored or sent anywhere.
+and `source_bytes_base64` from the native picker. The daemon reads the decoded
+bytes in memory. Optional `wallets`/`wallet`, integer `year`, `tool_sources`
+(a list) and boolean `include_tool_wallets` control the selection. Boolean
+`include_other_assets` defaults to false. When true, the comparison includes
+other historical crypto assets and counts swap legs and third-asset fees
+separately, retaining each leg's source row. See
+[comparison scope](imports.md#checking-cointracking-or-blockpit-against-the-book).
+Stale journals and quarantines do not block this read. Nothing is imported
+or sent over the network.
 `ui.reports.export_cross_check` takes the same arguments and writes the
 comparison workbook into the managed exports directory.
 
@@ -1631,6 +1644,21 @@ Pro operations follow.
   daemon also checks the original transaction and its mempool status
   and, when applicable, the tracked output on that Electrum session.
   Recheck failure stops submission. Never retry a lost response automatically.
+
+The [Smart Import inbox](smart-import.md) uses two local desktop reads.
+`ui.wallets.inbox_preview` accepts `paths`, a list of selected local files or
+folders, and returns numbered results. A `suggested_source` index identifies
+one export covering the other files in its group. A ready export with reason
+`crypto_history` uses all supported crypto in new wallet setup.
+`ui.wallets.inbox_select` accepts the same list, a one-based `index` and an
+eligible item's `digest`. For a bank statement it returns `source_format`
+and up to 20 `payment_rows` with position, booking date, amount and currency
+only. A parse refusal sets `payment_rows` to null. For a ready export it
+returns a `source_file`, `source_format` and `preview_token` to the native form.
+Neither response belongs in the shared cache or the agent tool catalog.
+Keep that token through `ui.wallets.import_preview`, `ui.wallets.create` and
+`ui.wallets.import_file`. Each step rechecks the selection. A changed file
+requires another inspection. Creation and import remain separate operations.
 
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.

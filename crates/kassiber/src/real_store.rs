@@ -3678,6 +3678,14 @@ impl Book for RealBook {
         use kassiber_wallets::file_import::DesktopImport;
         let profile_id = self.context()?.profile_id;
         let payload = match import {
+            DesktopImport::Reviewed { request, reviewed } => {
+                kassiber_wallets::file_import::execute_reviewed(
+                    self.conn()?,
+                    request,
+                    reviewed,
+                    import_identity().as_ref(),
+                )?
+            }
             DesktopImport::File {
                 request,
                 column_map,

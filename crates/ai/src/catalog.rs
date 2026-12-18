@@ -160,6 +160,7 @@ fn catalog() -> &'static Catalog {
 /// to the catalog so every Python tool keeps its position.
 pub const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.profiles.settings",

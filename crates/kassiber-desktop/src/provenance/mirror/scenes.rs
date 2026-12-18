@@ -170,3 +170,15 @@ pub fn drill(a: &mut App) {
     );
     crate::provenance::chain::prime(a);
 }
+
+/// Only synthetic, session-local owner answers appear in comparison scenes.
+pub fn origins(app: &mut App) {
+    app.settle(std::time::Duration::from_secs(10));
+    open(app);
+    super::origins::scene(app);
+}
+
+pub fn origins_de(app: &mut App) {
+    app.prefs.lang = Lang::De;
+    origins(app);
+}

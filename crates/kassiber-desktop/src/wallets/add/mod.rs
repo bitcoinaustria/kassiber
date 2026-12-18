@@ -50,6 +50,14 @@ pub enum Step {
     Setup,
 }
 
+/// A checked Smart Import selection. Its path stays behind a numbered, read-only field.
+#[derive(Clone)]
+pub struct InboxFile {
+    pub index: usize,
+    pub crypto_history: bool,
+    pub token: String,
+}
+
 /// `SetupFormState`.
 #[derive(Clone)]
 pub struct Form {
@@ -87,6 +95,7 @@ pub struct Form {
     pub gap_limit: TextEdit,
     pub target_wallet: String,
     pub source_file: TextEdit,
+    pub inbox_file: Option<InboxFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -202,6 +211,7 @@ impl Form {
             gap_limit: te("40"),
             target_wallet: String::new(),
             source_file: te(""),
+            inbox_file: None,
             companion_file: te(""),
             source_timezone: te(&local_time_zone()),
             amount_includes_fee: None,
@@ -690,6 +700,12 @@ pub fn close(app: &mut App) {
     s.preview_req = None;
     s.preview_pending = false;
     s.preview_gen += 1;
+    if s.form.inbox_file.take().is_some() {
+        s.form.source_file = TextEdit::new("");
+        s.asset_ask = None;
+        s.asset_ask_pending = None;
+        s.refused = None;
+    }
     s.select = None;
     s.date_picker = None;
     s.required_hint = None;
@@ -884,7 +900,14 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         });
     let win_h = crate::shell::window_h(app);
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
-    let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
+    let inbox = st(app).step == Step::Setup && st(app).form.inbox_file.is_some();
+    let max_w: f32 = if inbox {
+        tk.r(38.)
+    } else if win_w >= 1024.0 {
+        1040.0
+    } else {
+        960.0
+    };
     let width = max_w.min(win_w - tk.r(2.0));
     if super::pro::in_dialog(app) {
         let mut menus = Vec::new();
@@ -912,7 +935,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         width
     };
-    let height = (if picking {
+    let height = (if inbox {
+        tk.r(if history_import(app) { 34. } else { 26. })
+    } else if picking {
         tk.r(39.)
     } else if compact_import && !st(app).advanced {
         tk.r(35.)
@@ -958,7 +983,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .role("heading"),
         )
         .children(setup_step.then(|| {
-            text(t(if btcpay_setup && btcpay::converting(app) {
+            text(t(if inbox {
+                "connections:inbox.confirmSource"
+            } else if btcpay_setup && btcpay::converting(app) {
                 "connections:add.btcpay.reviewBark"
             } else if btcpay_setup && btcpay::reviewing(app) {
                 "connections:add.btcpay.reviewDescription"
@@ -1001,7 +1028,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .border_layout();
-    if setup_step || devices {
+    if (setup_step && !inbox) || devices {
         let b = button(
             tk,
             "add-back",

@@ -43,6 +43,7 @@ pub const COMMANDS: &[&str] = &[
     "reports.privacy-hygiene",
     "reports.privacy-mirror",
     "reports.key-exposure",
+    "reports.private-origins",
     "reports.source-funds",
     "source-funds.sources.list",
     "source-funds.links.list",
@@ -72,6 +73,50 @@ pub fn kind(command: &str) -> Option<&'static str> {
     }
 }
 pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<Value, AppError> {
+    if command == "reports.private-origins" {
+        use std::io::Read;
+        let review = if let Some(path) = args.text("review_file") {
+            let invalid = || {
+                AppError::new(
+                    "validation",
+                    "Expected a local private review JSON object up to 1 MiB",
+                )
+            };
+            let path = std::path::Path::new(path);
+            let absolute = std::env::current_dir().map_err(|_| invalid())?.join(path);
+            if !kassiber_paths::core_storage::local_path(&absolute) {
+                return Err(invalid());
+            }
+            let file = kassiber_paths::open_regular_nofollow(&absolute).map_err(|_| invalid())?;
+            let mut raw = String::new();
+            file.take(1_048_577)
+                .read_to_string(&mut raw)
+                .map_err(|_| invalid())?;
+            if raw.len() > 1_048_576 {
+                return Err(invalid());
+            }
+            match kassiber_pytext::loads(&raw).map_err(|_| invalid())? {
+                v @ Value::Dict(_) => v,
+                _ => return Err(invalid()),
+            }
+        } else {
+            Value::Null
+        };
+        return book.reports(
+            command,
+            &dict([
+                (
+                    "workspace",
+                    args.get("workspace").cloned().unwrap_or(Value::Null),
+                ),
+                (
+                    "profile",
+                    args.get("profile").cloned().unwrap_or(Value::Null),
+                ),
+                ("review", review),
+            ]),
+        );
+    }
     if command == "reports.psbt-privacy" {
         return book.reports(command, &psbt_request(args)?);
     }
@@ -337,6 +382,7 @@ fn cross_check_request(args: &Namespace) -> Value {
             "year",
             "tool_sources",
             "include_tool_wallets",
+            "include_other_assets",
             "xlsx",
         ]
         .map(|k| (k, args.get(k).cloned().unwrap_or(Value::Null))),
@@ -1080,6 +1126,7 @@ mod tests {
                 "--source",
                 "Exchange",
                 "--include-tool-wallets",
+                "--include-other-assets",
                 "--xlsx",
                 "out.xlsx",
                 "--workspace",
@@ -1104,6 +1151,7 @@ mod tests {
             "year",
             "tool_sources",
             "include_tool_wallets",
+            "include_other_assets",
             "xlsx",
         ] {
             assert_eq!(get(&payload, k), args.get(k));

@@ -507,9 +507,11 @@ fn wallet_holdings(
             let asset = text(row, "asset");
             asset_set.insert(asset.clone());
             let q = dec(row, "quantity")?;
+            if kassiber_store::assets::is_bitcoin(&asset) {
+                quantity = add(&quantity, &q)?;
+            }
             let slot = assets.entry(asset).or_insert_with(Decimal::zero);
             *slot = add(slot, &q)?;
-            quantity = add(&quantity, &q)?;
             basis = add(&basis, &dec(row, "cost_basis")?)?;
             market = add(&market, &dec(row, "market_value")?)?;
             unvalued |= matches!(value(row, "market_value"), Value::Null);
@@ -559,6 +561,17 @@ fn wallet_holdings(
 fn total(rows: &[Value], key: &str) -> Result<Value> {
     let mut sum = Decimal::zero();
     for row in rows {
+        // A wallet subtotal already counts only BTC/L-BTC. A portfolio
+        // row also names its asset, so filter the Bitcoin column here.
+        if key == "quantity"
+            && get(row, "asset").is_some()
+            && !kassiber_store::assets::is_bitcoin(&text(row, "asset"))
+        {
+            continue;
+        }
+        if key == "market_value" && matches!(value(row, key), Value::Null) {
+            return Ok(Value::Null);
+        }
         sum = add(&sum, &dec(row, key)?)?;
     }
     float(&sum)
@@ -590,18 +603,7 @@ fn holdings_totals(rows: &[Value]) -> Result<Value> {
     Ok(dict([
         ("total_quantity", total(rows, "quantity")?),
         ("asset_quantities", total_assets(rows)?),
-        // Unknown (`null`) when a holding has no value in the book.
-        (
-            "total_market_value",
-            if rows
-                .iter()
-                .any(|row| matches!(value(row, "market_value"), Value::Null))
-            {
-                Value::Null
-            } else {
-                total(rows, "market_value")?
-            },
-        ),
+        ("total_market_value", total(rows, "market_value")?),
     ]))
 }
 
@@ -631,6 +633,7 @@ fn balance_history(
         rows
     };
     let mut buckets: BTreeMap<String, [Decimal; 3]> = BTreeMap::new();
+    let mut unvalued = BTreeSet::new();
     let mut ends: BTreeMap<String, Value> = BTreeMap::new();
     for row in &rows {
         let key = text(row, "period_start");
@@ -641,6 +644,13 @@ fn balance_history(
             .iter()
             .enumerate()
         {
+            if *field == "quantity" && !kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+                continue;
+            }
+            if *field == "market_value" && matches!(value(row, field), Value::Null) {
+                unvalued.insert(key.clone());
+                continue;
+            }
             bucket[i] = add(&bucket[i], &dec(row, field)?)?;
         }
         ends.insert(key, value(row, "period_end").clone());
@@ -657,7 +667,14 @@ fn balance_history(
             ("period_partial", Value::Bool(end < period_end_at)),
             ("quantity", float(&bucket[0])?),
             ("cumulative_cost_basis", float(&bucket[1])?),
-            ("market_value", float(&bucket[2])?),
+            (
+                "market_value",
+                if unvalued.contains(&start_key) {
+                    Value::Null
+                } else {
+                    float(&bucket[2])?
+                },
+            ),
         ]));
     }
     Ok(results)
@@ -1043,7 +1060,9 @@ fn holding_age(conn: &Connection, profile: &Value, wallets: &[Wallet], end: i64)
     let mut params = vec![Sql::Text(text(profile, "id"))];
     params.extend(ids);
     params.push(Sql::Text(stamp(end)?));
-    let rows = query(conn, &format!("SELECT je.occurred_at,je.quantity FROM journal_entries je WHERE je.profile_id=? AND {filter} AND je.entry_type='acquisition' AND je.occurred_at<=? ORDER BY je.occurred_at ASC"), params)?;
+    let mut rows = query(conn, &format!("SELECT je.occurred_at,je.quantity,je.asset FROM journal_entries je WHERE je.profile_id=? AND {filter} AND je.entry_type='acquisition' AND je.occurred_at<=? ORDER BY je.occurred_at ASC"), params)?;
+    // This weighted age accompanies the Bitcoin balance in the summary.
+    rows.retain(|row| kassiber_store::assets::is_bitcoin(&text(row, "asset")));
     if rows.is_empty() {
         return Ok(dict([
             ("weighted_days", Value::Null),
@@ -1144,8 +1163,11 @@ pub fn model(
     let end_value = total(&portfolio_rows, "market_value")?;
     let end_basis = total(&portfolio_rows, "cost_basis")?;
     let end_quantity = total(&portfolio_rows, "quantity")?;
-    let unrealized =
-        Value::Float(full_pdf::py_float(&end_value)? - full_pdf::py_float(&end_basis)?);
+    let unrealized = if matches!(end_value, Value::Null) {
+        Value::Null
+    } else {
+        Value::Float(full_pdf::py_float(&end_value)? - full_pdf::py_float(&end_basis)?)
+    };
     let integrity = data_integrity(conn, profile, &wallets, start, end)?;
     let benchmark = benchmark(conn, profile, start, end)?;
     let movements = top_movements(conn, profile, &wallets, start, end)?;
@@ -1289,7 +1311,7 @@ mod tax_year_tests {
         conn
     }
 
-    fn summary(conn: &Connection, args: Value) -> Result<Value> {
+    pub(super) fn summary(conn: &Connection, args: Value) -> Result<Value> {
         let workspace = rows(conn, "SELECT * FROM workspaces WHERE id='ws'", [])?.remove(0);
         let profile = rows(conn, "SELECT * FROM profiles WHERE id='p'", [])?.remove(0);
         model(conn, &workspace, &profile, &args, &Fixed)
@@ -1486,6 +1508,64 @@ mod unpriced_asset_tests {
         assert_eq!(value(&eth, "market_value"), &Value::Null);
         assert_eq!(value(&eth, "unrealized_pnl"), &Value::Null);
         assert_eq!(value(&totals(&rows), "total_market_value"), &Value::Null);
+    }
+
+    #[test]
+    fn missing_history_prices_stay_unknown_until_a_quote_and_do_not_inflate_bitcoin() {
+        let (conn, profile) = book();
+        let args = dict([("start", s("2024-06-01")), ("end", s("2024-07-31"))]);
+        let history = history::report(&conn, &profile, &args).unwrap();
+        let eth = row(&history, "ETH");
+        assert_eq!(value(&eth, "market_value"), &Value::Null);
+        assert_eq!(value(&eth, "quantity"), &Value::Float(2.0));
+        let desktop = desktop::history(history.clone(), &dict([("limit", Value::Int(10.into()))]));
+        assert_eq!(value(&desktop, "rows"), &Value::List(history));
+
+        let summary = super::tax_year_tests::summary(&conn, args.clone()).unwrap();
+        let metrics = value(&summary, "metrics");
+        assert_eq!(value(metrics, "btc_stack_end"), &Value::Float(1.0));
+        assert_eq!(int(value(&summary, "holding_age"), "acquisition_count"), 1);
+        assert_eq!(value(metrics, "period_end_value"), &Value::Null);
+        assert_eq!(value(metrics, "unrealized_pnl"), &Value::Null);
+        let totals = value(&summary, "holdings_totals");
+        assert_eq!(value(totals, "total_quantity"), &Value::Float(1.0));
+        assert_eq!(
+            artifact_csv::list(value(totals, "asset_quantities")).len(),
+            2
+        );
+        let months = artifact_csv::list(value(&summary, "balance_history"));
+        assert_eq!(months.len(), 2);
+        for month in months {
+            assert_eq!(value(month, "market_value"), &Value::Null);
+            assert_eq!(value(month, "quantity"), &Value::Float(1.0));
+        }
+        let doc =
+            report_design::summary(&dict([("summary", summary), ("profile", profile.clone())]));
+        let activity = doc
+            .sections
+            .iter()
+            .find(|section| section.id == "activity")
+            .unwrap();
+        let charts: Vec<_> = activity
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                report_design::Block::Chart(chart) => Some(chart.title.as_str()),
+                _ => None,
+            })
+            .collect();
+        let lang = report_design::Lang::for_country(&text(&profile, "tax_country"));
+        assert_eq!(charts, [lang.t("activity.flow_chart")]);
+
+        // A later quote cannot backfill June. A zero holding needs no quote.
+        conn.execute_batch("UPDATE transactions SET asset='ETH',occurred_at='2024-07-02T00:00:00Z',fiat_rate=150 WHERE id='y'").unwrap();
+        let mut eth_args = args;
+        replace(&mut eth_args, "asset", s("ETH"));
+        replace(&mut eth_args, "start", s("2024-05-01"));
+        let history = history::report(&conn, &profile, &eth_args).unwrap();
+        assert_eq!(value(&history[0], "market_value"), &Value::Float(0.0));
+        assert_eq!(value(&history[1], "market_value"), &Value::Null);
+        assert_eq!(value(&history[2], "market_value"), &Value::Float(300.0));
     }
 
     /// A mixed book: the BTC fee total and the internal transfers' BTC

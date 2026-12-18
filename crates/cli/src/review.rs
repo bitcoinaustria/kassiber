@@ -55,6 +55,18 @@ pub fn execute(book: &mut dyn Book, operation: &str, args: &Namespace) -> Result
         "review.cases" => {
             put("limit", arg(args, "limit"));
             put("cursor", arg(args, "cursor"));
+            if let Value::Str(raw) = arg(args, "investigate") {
+                let invalid =
+                    || AppError::new("validation", "Expected a bounded investigation JSON object");
+                let raw = raw
+                    .as_str()
+                    .filter(|v| v.len() <= 2048)
+                    .ok_or_else(invalid)?;
+                put(
+                    "investigation",
+                    kassiber_pytext::loads(raw).map_err(|_| invalid())?,
+                );
+            }
         }
         "review.plan" => {
             let mut operations =

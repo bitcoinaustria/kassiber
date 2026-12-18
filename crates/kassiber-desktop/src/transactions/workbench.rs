@@ -166,11 +166,16 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("transactions:dashboard.export.label"),
             !busy,
         );
-        if busy {
+        let export = if busy {
             b
         } else {
             b.on_press(super::export::open)
-        }
+        };
+        row()
+            .gap(tk.r(0.5))
+            .center_y()
+            .child(super::timeline::toggle(app, tk))
+            .child(export)
     };
 
     row()

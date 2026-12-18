@@ -213,17 +213,18 @@ pub fn summary(model: &Value) -> Document {
     // 2. Summary
     let start = from_float(value(metrics, "period_start_value"));
     let end = from_float(value(metrics, "period_end_value"));
-    let change = if start > Decimal::zero() {
-        let pct = end
-            .sub(&start, &DECIMAL)
-            .and_then(|d| d.div(&start, &DECIMAL))
-            .and_then(|d| d.mul(&Decimal::from(100), &DECIMAL))
-            .ok();
-        pct.map(|p| lang.tf("kpi.vs_start", &[("change", &lang.percent(&p))]))
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let change =
+        if start > Decimal::zero() && !matches!(value(metrics, "period_end_value"), Value::Null) {
+            let pct = end
+                .sub(&start, &DECIMAL)
+                .and_then(|d| d.div(&start, &DECIMAL))
+                .and_then(|d| d.mul(&Decimal::from(100), &DECIMAL))
+                .ok();
+            pct.map(|p| lang.tf("kpi.vs_start", &[("change", &lang.percent(&p))]))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
     let benchmark = value(report, "benchmark");
     let spot = match value(benchmark, "change_pct") {
         Value::Null => String::new(),
@@ -450,7 +451,11 @@ pub fn summary(model: &Value) -> Document {
     };
     let mut blocks = Vec::new();
     // A single month has a table value but no line segment.
-    if history.len() > 1 {
+    if history.len() > 1
+        && history
+            .iter()
+            .all(|r| !matches!(value(r, "market_value"), Value::Null))
+    {
         let months: Vec<String> = history.iter().map(|r| text(r, "period")).collect();
         let series = |key: &str| history.iter().map(|r| float(r, key)).collect::<Vec<_>>();
         blocks.push(Block::Chart(balance_chart(
@@ -530,6 +535,16 @@ pub fn summary(model: &Value) -> Document {
     // 5. Largest disposals and movements
     let disposals = list(report, "top_disposals");
     let movements = list(report, "top_movements");
+    let quantity_column = |rows: &[Value]| {
+        if rows
+            .iter()
+            .all(|row| kassiber_store::assets::is_bitcoin(&text(row, "asset")))
+        {
+            col("quantity_btc", t("col.quantity_btc"), Kind::Btc, 1.2)
+        } else {
+            col("quantity", t("col.quantity"), Kind::Btc, 1.2)
+        }
+    };
     let largest = vec![
         Block::Table(Table {
             id: "largest_disposals",
@@ -538,7 +553,7 @@ pub fn summary(model: &Value) -> Document {
                 col("date", t("col.date"), Kind::Date, 0.9),
                 col("wallet", t("col.wallet"), Kind::Text, 1.1),
                 col("asset", t("col.asset"), Kind::Text, 0.6),
-                col("quantity_btc", t("col.quantity_btc"), Kind::Btc, 1.2),
+                quantity_column(disposals),
                 col("quantity_msat", t("col.quantity_msat"), Kind::Msat, 1.0),
                 col("proceeds", tf("col.proceeds"), Kind::Fiat, 1.2),
                 col("cost_basis", tf("col.cost_basis"), Kind::Fiat, 1.2),
@@ -548,16 +563,19 @@ pub fn summary(model: &Value) -> Document {
                 .iter()
                 .map(|row| {
                     // The model keeps the journal's signed disposal quantity.
-                    let quantity = match btc(row, "quantity") {
-                        Cell::Btc(d) => Cell::Btc(d.neg(&DECIMAL).unwrap_or(d)),
-                        other => other,
-                    };
+                    let [quantity, quantity_msat] = super::asset_pair(
+                        row,
+                        match btc(row, "quantity") {
+                            Cell::Btc(d) => Cell::Btc(d.neg(&DECIMAL).unwrap_or(d)),
+                            other => other,
+                        },
+                    );
                     vec![
                         day(row, "occurred_at"),
                         txt(row, "wallet"),
                         txt(row, "asset"),
-                        quantity.clone(),
-                        msat(&quantity),
+                        quantity,
+                        quantity_msat,
                         fiat(row, "proceeds"),
                         fiat(row, "cost_basis"),
                         fiat(row, "gain_loss"),
@@ -580,7 +598,7 @@ pub fn summary(model: &Value) -> Document {
                 col("wallet", t("col.wallet"), Kind::Text, 1.0),
                 col("direction", t("col.direction"), Kind::Text, 0.8),
                 col("asset", t("col.asset"), Kind::Text, 0.6),
-                col("quantity_btc", t("col.quantity_btc"), Kind::Btc, 1.2),
+                quantity_column(movements),
                 col("quantity_msat", t("col.quantity_msat"), Kind::Msat, 1.0),
                 col("value", tf("col.value"), Kind::Fiat, 1.1),
                 col("counterparty", t("col.counterparty"), Kind::Text, 1.6),
@@ -588,7 +606,7 @@ pub fn summary(model: &Value) -> Document {
             rows: movements
                 .iter()
                 .map(|row| {
-                    let quantity = btc(row, "quantity");
+                    let [quantity, quantity_msat] = super::asset_pair(row, btc(row, "quantity"));
                     let direction = text(row, "direction");
                     vec![
                         day(row, "occurred_at"),
@@ -598,8 +616,8 @@ pub fn summary(model: &Value) -> Document {
                             None => txt(row, "direction"),
                         },
                         txt(row, "asset"),
-                        quantity.clone(),
-                        msat(&quantity),
+                        quantity,
+                        quantity_msat,
                         fiat(row, "fiat_value"),
                         txt(row, "counterparty"),
                     ]

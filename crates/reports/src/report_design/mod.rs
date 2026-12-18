@@ -778,6 +778,18 @@ fn msat(cell: &Cell) -> Cell {
         _ => Cell::Empty,
     }
 }
+/// In the per-asset tables the companion integer column is Bitcoin only.
+/// A textual decimal keeps sub-satoshi precision visible for other assets.
+fn asset_pair(row: &Value, cell: Cell) -> [Cell; 2] {
+    if kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+        let units = msat(&cell);
+        [cell, units]
+    } else if let Cell::Btc(amount) = cell {
+        [Cell::Text(plain(&amount)), Cell::Empty]
+    } else {
+        [cell, Cell::Empty]
+    }
+}
 fn txt(v: &Value, key: &str) -> Cell {
     match value(v, key) {
         Value::Null => Cell::Empty,

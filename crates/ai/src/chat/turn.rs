@@ -438,6 +438,27 @@ fn update_review_checkpoint(checkpoint: &mut Value, name: &str, result: &Value) 
     };
     match name {
         "ui.review.cases" => {
+            // A grouped page needs its typed filters as well as the cursor.
+            // Never checkpoint explanations, evidence or a proposed action.
+            crate::pyval::pop(checkpoint, "investigation");
+            crate::pyval::pop(checkpoint, "finding_ids");
+            if let Some(query @ Value::Dict(_)) = get(data, "investigation") {
+                set(checkpoint, "investigation", query.clone());
+                if let Some(Value::List(findings)) = get(data, "findings") {
+                    let ids = findings
+                        .iter()
+                        .take(100)
+                        .filter_map(|row| {
+                            let Value::Str(id) = get(row, "finding_id")? else {
+                                return None;
+                            };
+                            kassiber_store::valid_hex(id.as_str()?, 64)
+                                .then(|| Value::Str(id.clone()))
+                        })
+                        .collect();
+                    set(checkpoint, "finding_ids", Value::List(ids));
+                }
+            }
             for key in ["workspace_id", "profile_id", "input_version", "next_cursor"] {
                 if let Some(value) = get(data, key) {
                     set(checkpoint, key, value.clone());
@@ -485,6 +506,8 @@ fn update_review_checkpoint(checkpoint: &mut Value, name: &str, result: &Value) 
                 crate::pyval::pop(checkpoint, "unapplied_plan_digest");
             }
             if name == "ui.review.apply" {
+                crate::pyval::pop(checkpoint, "investigation");
+                crate::pyval::pop(checkpoint, "finding_ids");
                 crate::pyval::pop(checkpoint, "next_cursor");
                 crate::pyval::pop(checkpoint, "last_page_transaction_ids");
                 set(
@@ -1659,6 +1682,54 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_checkpoint_keeps_only_investigation_references_until_apply() {
+        let mut checkpoint = dict::<&str>([]);
+        let query = dict([("asset", s("BTC"))]);
+        let id = s("a".repeat(64));
+        let result = |data| {
+            dict([
+                ("ok", Value::Bool(true)),
+                ("envelope", dict([("data", data)])),
+            ])
+        };
+        update_review_checkpoint(
+            &mut checkpoint,
+            "ui.review.cases",
+            &result(dict([
+                ("investigation", query.clone()),
+                ("next_cursor", s("continued")),
+                (
+                    "findings",
+                    Value::List(vec![dict([
+                        ("finding_id", id.clone()),
+                        ("description", s("PRIVATE")),
+                    ])]),
+                ),
+            ])),
+        );
+        assert_eq!(get(&checkpoint, "investigation"), Some(&query));
+        assert_eq!(
+            get(&checkpoint, "finding_ids"),
+            Some(&Value::List(vec![id]))
+        );
+        assert!(!dumps(&checkpoint, &Options::new())
+            .unwrap()
+            .contains("PRIVATE"));
+        update_review_checkpoint(
+            &mut checkpoint,
+            "ui.review.apply",
+            &result(dict([("id", s("receipt"))])),
+        );
+        for key in ["investigation", "finding_ids", "next_cursor"] {
+            assert!(get(&checkpoint, key).is_none());
+        }
+        assert_eq!(
+            get(&checkpoint, "receipt_ids"),
+            Some(&Value::List(vec![s("receipt")]))
+        );
+    }
 
     #[test]
     fn cut_off_answers_drop_their_calls() {

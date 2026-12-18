@@ -116,6 +116,68 @@ the case and detailed layouts. The [Minimal PDF](source-of-funds-review.md#pdf-l
 shows only how many purchases have a matching bank entry. It omits individual
 lines even when the target transaction ID is included.
 
+## Compare a missing P2P trade
+
+Use one signed payment to investigate a missing trade export. A debit looks
+for receipts and a credit looks for sends. Choose one input per search.
+
+```sh
+kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03 --days 3
+kassiber --machine source-funds bank-lines p2p --line LINE_ID
+kassiber --machine source-funds bank-lines p2p --file statement.csv --row 2
+```
+
+The last form reads an auto-detected CSV or CAMT.053 once. Choose the
+one-based CSV row (including headers) or CAMT entry. A CSV needs no account
+for this comparison. The preview keeps no file, statement lines, account,
+banking text, decision or payment in the book. Nothing enters a backup or
+undo history from this read. **Import statement** separately retains the
+entire file outside SQLCipher. Use manual entry to avoid providing a file.
+
+On the desktop open **Extras → Reconcile → P2P payments**. Enter a signed
+amount without grouping, currency and booking date, select a stored line or
+preview a statement locally. **Find payments** in Smart Import opens up to
+20 booked lines directly, even for a CSV without an account label.
+Choose a line to compare its date, signed amount and currency with Bitcoin
+activity. This works without opening a
+source-of-funds case. The separate statement attachment in Source of Funds
+retains the file as evidence. Privacy mode hides the comparison.
+The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts
+`line_id` or the three strings `amount`, `currency` and `booking_date`.
+Only the CLI accepts a file directly on this comparison operation.
+Each search reads the current book, decisions
+and local cache in a single snapshot. Run it again after changing inputs.
+
+- `days` is the radius around the booking day, from 0 to 31, default 3.
+  The comparison uses the UTC confirmation day when known, otherwise the
+  observation day. A bank value date does not establish settlement time.
+  Narrow a window with more than 200 movements. Rows without a usable date
+  cannot be placed in the window.
+- Inspect each entry in `movements`, including excluded alternatives.
+  Counts show competing movements and equal signed payments in the window.
+  Rejected pairs, used payments, existing allocations, classified trades,
+  platform rows, repeated payment hashes, shared identifiers, privacy
+  boundaries, Bisq holds and escrow returns need separate review. An
+  acceptance still reserves the payment if the linked transaction disappears
+  or returns with changed facts after a reset. Check `stale_support`.
+  An unknown or zero principal supplies no price. A hash or identifier
+  overlap is a warning and cannot establish an ownership edge.
+- Divide the absolute payment by principal BTC after separating any
+  identified network fee. No separate fiat fee is assumed. The preview
+  compares BTC and known LBTC amounts with the latest positive exact local
+  BTC quote in the same currency at or before that time, up to 24 hours old.
+  Check the source, timestamp, quality and granularity. Without a benchmark the
+  premium stays null. EUR 1,000 for 0.020 BTC implies EUR 50,000/BTC and
+  a 6.38% premium over EUR 47,000/BTC. The display rounds to two places,
+  half even. A price above five times or below one fifth of the benchmark
+  is shown as a counterexample to check for decimal errors.
+
+These are one-to-one hypotheses. Review the economic event and any fees
+in the book before linking evidence separately. For a possible own transfer
+inspect [missing wallets and allocations](custody-components.md#missing-historical-wallets).
+The preview creates no exact suggestion ID, trade, basis, ownership,
+identity verification or review override.
+
 ## Privacy
 
 Outputs show bank free text (names, remittance, references, bank name) with

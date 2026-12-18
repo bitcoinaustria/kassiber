@@ -1,0 +1,152 @@
+# Smart Import
+
+Use the import inbox to inspect a mix of local files before choosing a
+connection. Choose **Start with files** during setup and finish creating
+the book, or open **Wallets & sources → Smart Import** in an existing book.
+Drop files or a folder there, use the picker, or run the same read-only
+inspection from the CLI.
+
+```sh
+kassiber wallets inbox-preview --path ./exports --path ./older-statement.csv
+```
+
+Select a folder containing **exports**. Keep signing keys, recovery words,
+wallet backups and unrelated private files outside it. For Sparrow, export a
+public output descriptor and, separately, any BIP329 labels. An encrypted or
+hot wallet database is unsuitable. Kassiber never asks for its password.
+
+Inspection uses the Rust readers on this computer. It creates no wallet,
+imports no transaction, stores no attachment and sends nothing to a model.
+It starts no OCR, network lookup, price fetch or wallet sync. The result is a
+list of proposals. Each import still needs its own review in the chosen book.
+
+## Try it with sample exports
+
+Drop the [sample folder](../../crates/kassiber/tests/fixtures/smart_import)
+into a disposable book. The four files illustrate two separate decisions.
+
+1. The Bitstamp purchase also appears in Blockpit. The older cash purchase
+   appears in both Blockpit and CoinTracking. Compare the dates, counts and
+   overlap warnings. In this example **Blockpit** contains both purchases.
+   Smart Import suggests Blockpit and groups the two smaller files under
+   **Show overlapping files**. Choose a new historical wallet and confirm the
+   import. You should see two purchases totaling 0.03 BTC for EUR 800.
+   Importing that file into the same wallet again adds no purchases.
+   Importing the competing files into other wallets could double count them.
+2. The other CoinTracking export has four assets. Review it in a separate
+   historical wallet. Smart Import keeps all supported crypto. Follow the
+   ETH → USDT → BTC trades and BNB fee. The swap prices are missing. Check the original
+   records before using that history for tax reporting.
+
+In your own book, check which accounts and dates each file actually covers.
+If no single export covers the period, review remaining activity using
+[Reconcile](imports.md#moving-from-cointracking-or-blockpit). Smart Import
+cannot yet combine selected rows from different files.
+
+## Reading the result
+
+The CLI and `ui.wallets.inbox_preview` return `files` and `truncated`.
+Each file has a one-based `index`, `format`, `status` and `reason`. Where
+available, `rows` counts the data records inspected. The index refers to
+the current selection, in input order with each directory visited in sorted
+order. File names, paths, raw rows, descriptor text and parser messages stay
+out of this result.
+
+For validated exports, `coverage` gives the earliest and latest observed UTC
+dates and the number of distinct crypto assets represented in the parsed
+records, including separate fee assets. These bounds cannot establish that
+the export includes all activity in the interval.
+
+| Status | Meaning | Next step |
+| --- | --- | --- |
+| `ready` | A provider reader validated the export. A mixed history uses the full supported crypto scope, including swap legs and fees. | Review the proposed connection, account, coverage, scope and possible overlaps before importing. |
+| `needs_input` | A likely source needs a choice, has a conflicting layout, requires the dedicated reader or serves as evidence. | Use the appropriate route below. A recognized heading alone cannot validate a transaction. |
+| `duplicate` | The same bytes already appeared in a ready or needs-input item in this selection. | Refer to `duplicate_of`. Different exports can still describe the same movement. |
+| `unsupported` | The content could not be identified. | Check the original export and use a dedicated reader when available. |
+| `blocked` | The file was unreadable, unsafe, over a limit, an unsupported archive, opaque, or flagged by local key or secret screening. | Obtain a smaller, readable public export. A blocked item has no handoff to mapping, attachments or chat. |
+
+For separate validated exports, `overlaps` identifies other file indices with
+the same timestamp, asset and direction. A single record on each side with
+equal kind, amount, fee, fee inclusion, currency and execution value counts
+as a possible match. Differences in those terms or multiple records in that
+group count as a conflict. For each file pair, `reasons` lists the differences
+found across its conflicting groups. These can be `kind`, `amount`, `fee`
+(including how it was applied), `currency`, `execution_value` or
+`multiple_records`. Repeated entries
+at the same time require review before comparing individual values.
+Two legitimate purchases can look identical. No suggestion merges,
+excludes or changes a row. Check the original records and account identities.
+
+When one file has strictly more normalized entries and matches every entry
+in every other file in its overlap group, `suggested_source` identifies that
+file by number. A tie, conflicting or repeated movements, or an incomplete
+scan prevents this recommendation. The desktop initially folds the smaller
+exports together. Expand them to inspect each alternative. These comparisons
+cover the current selection only. Matching terms cannot prove identity.
+
+Ready exports and recognized statements include a SHA-256 `digest` of the
+selected bytes. Treat these fingerprints as private. On explicit desktop selection, the native
+`ui.wallets.inbox_select` route scans the supplied selection again and requires
+the same index, eligible status and digest. For a ready export it returns a
+local path and an import preview token bound to the profile, format and file
+contents. The provider reader uses the verified in-memory bytes. A stale
+selection needs a new inspection. A digest alone authorizes no book change.
+The path-based routes are unavailable to AI tools.
+
+## Reader inventory
+
+The [imports reference](imports.md) owns each provider's validation, fee
+interpretation, currency support, wallet compatibility and re-import rules.
+These are the entry points from a mixed selection.
+
+| Source | Inbox treatment | Review and authority |
+| --- | --- | --- |
+| [Bitstamp](bitstamp.md) transaction history | Native validation of the RFC 4180 transaction export. A legacy layout, missing account, invalid row or skipped record requires review. | Use a separate export per account. The reader checks UTC times, transaction IDs and fee currency. Fiat fees adjust trade execution values. |
+| [CoinTracking and Blockpit](imports.md#moving-from-cointracking-or-blockpit) | Native validation of complete transaction CSVs, including delimited variants. | Use an unfiltered export in its dedicated historical wallet. Confirm the export clock, fee conventions and the source account. A platform name in a row cannot assign it to a particular exchange account. |
+| Binance transaction history and supplemental CSVs, Bitvavo, Bitfinex Reports and Bitcoin.de | Recognizable headings lead to provider review. | Use the corresponding [exchange reader](exchange-contract.md) to check account, export variant, time and fees. No API connection is attempted. |
+| [Bisq](imports.md#bisq) | Recognizes English and German headings for either file. | Supply Portfolio history and the Funds transactions companion, plus the export's IANA time zone. The dedicated importer checks escrow and the book. |
+| Phoenix, coinos v3, River, Bull Bitcoin orders and wallet export, Coinfinity, 21bitcoin, Pocket Bitcoin, Strike, Ledger Live and BTCPay CSV | Recognizable headings lead to review. | Choose the dedicated source and check its units, network, fee rules and supported assets. |
+| [Generic ledger](imports.md#generic-ledger-import) | Likely date and amount columns or a readable spreadsheet lead to mapping review. | Check sheets, columns, time zone, currency, direction and whether outgoing amounts include fees. No formula runs and no external reference is followed. |
+| Public descriptor or supported public wallet export | The local watch-only validator must accept the material before setup is suggested. | Confirm wallet policy and [book network](book-networks.md) during setup. A sync is a separate action. |
+| [BIP329](imports.md#bip329) | Recognizes common line-delimited label records. | Match labels against the intended wallet separately. Labels grant no ownership. |
+| [Bank statement](bank-statements.md), earlier tax report, photo or PDF | CAMT.053 markers, common bank CSV headings, PDF, PNG and JPEG signatures suggest evidence review. | Select the appropriate evidence workflow separately. A statement line or report total cannot establish a purchase, basis or filed-year fact. OCR requires a separate explicit action. |
+| Other inputs such as generic JSON, BTCPay JSON, Wasabi bundles, Samourai account sets or Silent Payments sources | Use the [individual import routes](imports.md#supported-import-paths). | The inbox does not open a wallet database or configure a backend. |
+
+A ready `crypto_history` export opens new wallet setup. Confirming the source
+automatically includes supported crypto assets after a fresh check of the
+same bytes. Both sides of a swap stay together. The asset question remains
+available in manual provider setup. Existing wallets keep their own scope.
+The reader checks amounts at 10⁻¹¹ precision, preserves exact values and
+leaves missing prices for review.
+An import creates no new blockchain observer for those assets.
+
+For a recognized statement, **Find payments** opens the first 20 booked
+lines in Reconcile after checking the same bytes. Each line shows only its
+position, booking date, amount and currency. Choose a line to look for
+possible trades. No statement or matching decision is saved.
+
+## Limits and recovery
+
+- Select 1–512 paths. The walk counts selected roots, folders and children
+  toward a shared budget of 512 entries. It descends at most eight directory
+  levels. It checks a 30-second budget between entries, so a filesystem read
+  or parser already in progress can finish later.
+- The intake reads regular files of up to 8 MiB each and 32 MiB in total.
+  Links, special files, parent traversal and network path syntax are rejected.
+  Use locally stored files. An operating system can present a mounted share
+  as a local path.
+- Delimited text uses UTF-8 with an optional BOM, up to 20,000 data records,
+  128 columns and 250,000 cells. Oversized headers and expanded header copies
+  are refused. Spreadsheet candidates use the bounded ZIP and XML reader.
+  Secret screening is conservative and cannot prove an arbitrary file safe.
+  Image and PDF signatures only route an item to review.
+- If `truncated` is true, file discovery or overlap comparison is incomplete.
+  The comparison considers up to 40,000 records, 40,000 pair comparisons
+  and 2,048 file pairs. Split the folder and inspect smaller groups. A
+  per-file limit can also block an individual item without stopping the walk.
+
+Discarding a preview requires no rollback. After a confirmed import, use
+[import runs and rollback](imports.md#import-runs-and-rolling-one-back) for
+readers that support it. A rollback removes eligible rows created by that run.
+It cannot undo every enrichment of pre-existing rows. Exchange syncs, Wasabi
+bundles and document OCR imports have no such batch rollback.

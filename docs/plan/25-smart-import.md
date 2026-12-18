@@ -2,8 +2,11 @@
 
 **Proposed delivery plan A.** Start here for plans 25–32. Use the
 [parallel backlog](../../TODO.md#smart-import-and-history) to pick up work.
-These plans describe intended behavior. The [imports reference](../reference/imports.md)
-describes the product today.
+These plans describe intended behavior. The [Smart Import reference](../reference/smart-import.md)
+lists the supported routes. The inbox validates Bitstamp, CoinTracking and
+Blockpit exports, recommends a single source when it covers smaller exports
+and keeps mixed crypto history together. It hands one selected file to an
+existing workflow. Row-level combination and grouped recovery remain open.
 
 A new user should be able to drop a folder, recognize their accounts, answer
 a few meaningful questions and understand what is missing. A returning user
@@ -25,8 +28,14 @@ after each step. Use the actual provider schemas, starting with the
 | CoinTracking CSV | A second export of the same manual purchase. Show the competing records and retain both references. |
 | Public Sparrow descriptor and BIP-329 labels | Offer a watch-only setup and separate label matches. No sync. Unmatched labels can wait. |
 | Synthetic opaque wallet backup and a secret-bearing test input | Skip safely, give public-export guidance and keep both out of evidence, chat and diagnostics. |
-| Bank statement and earlier tax report | Offer evidence review. Neither creates a purchase or a filed-year assertion. |
+| Bank statement | Preview payments directly in Reconcile without attaching the file. A possible match leaves accounting unchanged. |
+| Earlier tax report | Offer evidence review. A report alone cannot establish filed totals. |
 | Unfamiliar spreadsheet | Offer local mapping review if safe, otherwise leave unresolved. |
+
+The [synthetic exports](../../crates/kassiber/tests/fixtures/smart_import) and
+[binary tests](../../crates/kassiber/tests/smart_import.rs) exercise offline
+preview, stale files, conflicting records, mixed assets and a repeat import
+with Blockpit chosen as the only complete source in all six input orders.
 
 For the first read-only demo use just the Bitstamp file, renamed copy,
 Blockpit file and opaque backup. Include the other inputs for the first

@@ -74,6 +74,7 @@ fn tables_match_python() {
         ("wallets.sync-coinos", "wallets.sync-binance"),
         // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
         ("wallets.merchant-evidence", "btcpay.provenance.list"),
+        ("wallets.inbox-preview", "wallets.analyze-file"),
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
@@ -95,6 +96,7 @@ fn tables_match_python() {
         ("documents.statement-imports", "documents.list"),
         ("documents.rollback-statement", "imports.rollback"),
         ("source-funds.bank-lines.list", "source-funds.links.list"),
+        ("source-funds.bank-lines.p2p", "source-funds.links.list"),
         ("source-funds.bank-lines.suggest", "source-funds.links.list"),
         (
             "source-funds.bank-lines.accept",
@@ -112,6 +114,7 @@ fn tables_match_python() {
         ("reports.export-wealth-csv", "reports.export-csv"),
         // Address reuse and key exposure: a local read beside the mirror.
         ("reports.key-exposure", "reports.privacy-mirror"),
+        ("reports.private-origins", "reports.psbt-privacy"),
         // Balance checkpoints (docs/reference/balance-checkpoints.md): listing is a
         // read beside the wallets list; the writes and the export are operator.
         ("wallets.checkpoints.list", "wallets.list"),
@@ -185,6 +188,8 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_select", "ui.wallets.ledger_preview"),
         (
             "ui.connections.exchange.create",
             "ui.connections.btcpay.create",
@@ -242,6 +247,10 @@ fn tables_match_python() {
             "ui.source_funds.links.list",
         ),
         (
+            "ui.source_funds.bank_lines.p2p",
+            "ui.source_funds.links.list",
+        ),
+        (
             "ui.source_funds.bank_lines.suggest",
             "ui.source_funds.links.list",
         ),
@@ -269,6 +278,7 @@ fn tables_match_python() {
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
         ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
+        ("ui.reports.private_origins", "ui.reports.psbt_privacy"),
         // A backend's network answers: an explicit probe like a connection test.
         ("ui.backends.query", "ui.backends.electrum.test"),
         // Project-wide recovery requires the same authority as backup preview and apply.

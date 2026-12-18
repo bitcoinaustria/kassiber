@@ -306,6 +306,16 @@ pub fn execute_with_sources(
         if matches!(command, "reports.key-exposure" | "ui.reports.key_exposure") {
             return key_exposure::execute(conn, &profile, args);
         }
+        if matches!(
+            command,
+            "reports.private-origins" | "ui.reports.private_origins"
+        ) {
+            return kassiber_wallets::psbt_privacy::origins::report(
+                conn,
+                &text(&profile, "id"),
+                value(args, "review"),
+            );
+        }
         if command == "reports.explain-capital-gain" {
             let reference = kassiber_pytext::loads(&text(args, "reference"))
                 .map_err(|_| AppError::new("validation", "Result reference must be JSON"))?;

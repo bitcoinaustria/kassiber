@@ -7,6 +7,12 @@ The user can investigate manually with AI disabled.
 
 ## Start with the existing assistant
 
+The [offline benchmark](../reference/investigation-benchmark.md) exercises
+grouping, totals, paging and owner questions. Run
+`kassiber --machine review cases --investigate '{}'` to inspect current
+groups. A finding identifies a live question. Durable decisions still go
+through the corresponding review workflow.
+
 Use [AI tools](../reference/ai.md#tool-use) for review worklists, transaction
 search, custody gaps and lineage, local graph queries, source-of-funds paths,
 bank purchase suggestions, tax impact previews and visuals. Use

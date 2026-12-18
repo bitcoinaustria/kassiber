@@ -353,17 +353,7 @@ impl Workbook {
         let extension = super::analysis::splitext(path).to_lowercase();
         if kind == "spreadsheet" {
             let bytes = xlsx::file_bytes(path).map_err(reworded)?;
-            let (size_bytes, sha256) = (bytes.len() as u64, digest(&bytes));
-            let (sheets, not_read) = spreadsheet(bytes).map_err(reworded)?;
-            return Ok(Self {
-                kind,
-                extension,
-                size_bytes,
-                sha256,
-                encoding: None,
-                sheets,
-                not_read,
-            });
+            return Self::spreadsheet_bytes(bytes, extension);
         }
         let bytes = delimited_bytes(path)?;
         let (text, encoding) = decoded(&bytes);
@@ -409,6 +399,21 @@ impl Workbook {
             }],
         })
     }
+    /// Also used by the inbox on an already-bounded local file. No path is reopened.
+    pub(super) fn spreadsheet_bytes(bytes: Vec<u8>, extension: String) -> Result<Self, AppError> {
+        let (size_bytes, sha256) = (bytes.len() as u64, digest(&bytes));
+        let (sheets, not_read) = spreadsheet(bytes).map_err(reworded)?;
+        Ok(Self {
+            kind: "spreadsheet",
+            extension,
+            size_bytes,
+            sha256,
+            encoding: None,
+            sheets,
+            not_read,
+        })
+    }
+
     /// A sheet by its 1-based index.
     pub fn sheet(&self, index: usize) -> Option<&Sheet> {
         self.sheets.get(index.checked_sub(1)?)

@@ -7,7 +7,7 @@
 //! - `state`: what the Review screen reads and decides (reads, refetches, decisions, dialogs).
 //! - `inbox` / `cards` / `dialogs`: the Review screen's view (Review.tsx, ReviewTransfers.tsx,
 //!   the quarantine cause panel, the waiting list, the fix and proposal dialogs).
-//! - `reconcile` / `tools`: Reconcile's two modes (Reconcile.tsx, ToolCrossCheck.tsx).
+//! - `reconcile` / `tools` / `payments`: ownership checks, tax exports and P2P payments.
 
 mod cards;
 mod dialogs;
@@ -16,6 +16,8 @@ pub(crate) mod kit;
 mod links;
 mod links_scenes;
 pub mod model;
+mod payments;
+pub(crate) use payments::open_statement;
 mod reconcile;
 mod scenes;
 mod state;
@@ -47,6 +49,7 @@ pub struct Ui {
     pub rv: state::Review,
     pub rc: reconcile::State,
     pub tools: tools::State,
+    payments: Option<payments::State>,
     pub popup: Option<Popup>,
     /// The route path the reads were last started for (a new visit re-reads, as a mount does).
     seen: String,
@@ -100,6 +103,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= state::poll(app, tx);
     changed |= tools::poll(app, tx);
+    changed |= payments::poll(app);
     changed
 }
 
@@ -115,6 +119,7 @@ pub fn on_leave(app: &mut App, from: &str) {
             app.review.rc = reconcile::State::default();
         }
         app.review.tools.file_error = None;
+        app.review.payments = None;
     }
 }
 
@@ -123,7 +128,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("review.") {
         return;
     }
-    if tag.starts_with("review.rc.") {
+    if tag.starts_with("review.payments.") {
+        payments::reply(app, tag, r);
+    } else if tag.starts_with("review.rc.") {
         reconcile::on_reply(app, tag, r);
     } else if tag.starts_with("review.tools.") {
         tools::on_reply(app, tag, r);

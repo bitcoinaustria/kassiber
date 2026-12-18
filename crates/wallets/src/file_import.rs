@@ -18,6 +18,8 @@ mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_convention;
 mod fee_reading;
+#[path = "inbox.rs"]
+pub mod inbox;
 pub use fee_reading::{
     quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
 };
@@ -38,6 +40,7 @@ mod synthetic;
 pub use changed::{ChangedRows, HINT as CHANGED_ROWS_HINT};
 pub use synthetic::synthetic_csv_identity;
 mod tax_platform;
+pub use tax_platform::{platform_comparison_legs, ComparisonLeg};
 mod twentyone;
 mod wasabi;
 pub mod workbook;
@@ -2117,7 +2120,25 @@ pub fn execute_ledger_table(
     table: &ledger::Table,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
-    run(conn, request, column_map, table, None, identity)
+    run(conn, request, column_map, table, None, None, identity)
+}
+
+pub fn execute_reviewed(
+    conn: &Connection,
+    request: Request,
+    reviewed: inbox::Reviewed,
+    identity: Option<&Identity>,
+) -> Result<Py, AppError> {
+    reviewed.check(&request)?;
+    run(
+        conn,
+        request,
+        None,
+        &ledger::Table::default(),
+        None,
+        Some(reviewed),
+        identity,
+    )
 }
 
 /// `import_wasabi_bundle_payload_into_wallet`: the desktop's inline Wasabi
@@ -2134,6 +2155,7 @@ pub fn execute_wasabi_payload(
         None,
         &ledger::Table::default(),
         Some(payload),
+        None,
         identity,
     )?;
     kassiber_envelope::set(&mut result, "source", s("inline:wasabi_bundle"));
@@ -2150,13 +2172,7 @@ pub fn execute_wasabi_payload(
 /// export the registry marks so, Bull Bitcoin), offers no choice. When neither scope can read the file the
 /// `bitcoin` scope's error is returned, as the import would.
 pub fn preview_assets(file: &str, format: Format, label: &str) -> Result<Py, AppError> {
-    let source = ("source_format", format.name());
-    let reads_bitcoin_only =
-        format == Format::Bull || exchange_api::file_reads_bitcoin_only(format);
-    if !format.scoped() {
-        return Ok(assets::Preview::default().envelope(source));
-    }
-    let load = |scope| {
+    asset_preview(format, |scope| {
         format.load_for(
             file,
             tax_platform::Target {
@@ -2164,7 +2180,19 @@ pub fn preview_assets(file: &str, format: Format, label: &str) -> Result<Py, App
                 wallet: label,
             },
         )
-    };
+    })
+}
+
+fn asset_preview(
+    format: Format,
+    load: impl Fn(assets::Scope) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError>,
+) -> Result<Py, AppError> {
+    let source = ("source_format", format.name());
+    let reads_bitcoin_only =
+        format == Format::Bull || exchange_api::file_reads_bitcoin_only(format);
+    if !format.scoped() {
+        return Ok(assets::Preview::default().envelope(source));
+    }
     let crypto = (!reads_bitcoin_only).then(|| load(assets::Scope::Crypto));
     // A file the `crypto` scope cannot read says why, so the other assets
     // are not dropped from the question silently.
@@ -2242,13 +2270,17 @@ pub fn file_preview_token(profile: &str, format: Format, file: &str) -> Result<S
         AppError::new("not_found", format!("Source file not found: {file}"))
             .with_hint("Choose an existing local export file.")
     })?;
+    Ok(bytes_preview_token(profile, format, &bytes))
+}
+
+pub(crate) fn bytes_preview_token(profile: &str, format: Format, bytes: &[u8]) -> String {
     let bound = json!([
         "kassiber.import_preview.file.v1",
         profile,
         format.name(),
-        sha256_hex(&bytes)
+        sha256_hex(bytes)
     ]);
-    Ok(sha256_hex(bound.to_string().as_bytes()))
+    sha256_hex(bound.to_string().as_bytes())
 }
 
 /// Refuses a file that is no longer the one `token` previewed.
@@ -2258,7 +2290,9 @@ pub fn check_file_preview(
     file: &str,
     token: &str,
 ) -> Result<(), AppError> {
-    if file_preview_token(profile, format, file)? == token {
+    if inbox::is_inbox_token(token) {
+        inbox::Reviewed::capture(profile, format, file, token).map(|_| ())
+    } else if file_preview_token(profile, format, file)? == token {
         Ok(())
     } else {
         Err(preview_stale("file"))
@@ -2268,6 +2302,10 @@ pub fn check_file_preview(
 /// What the desktop's `ui.wallets.import_file` and `ui.wallets.import_samourai`
 /// ask the book to import before the local journal step.
 pub enum DesktopImport {
+    Reviewed {
+        request: Request,
+        reviewed: inbox::Reviewed,
+    },
     File {
         request: Request,
         column_map: Option<ledger::ColumnMap>,
@@ -2285,6 +2323,7 @@ fn run(
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
     inline: Option<Py>,
+    reviewed: Option<inbox::Reviewed>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
     let mut ids = Ids { identity, at: 0 };
@@ -2341,7 +2380,11 @@ fn run(
     // The file as it was before its rows were read: the run records this
     // snapshot only if the file is unchanged once the rows are in (Codex
     // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file.then(|| file_snapshot(&request.file));
+    let parsed_file = from_file.then(|| {
+        reviewed
+            .as_ref()
+            .map_or_else(|| file_snapshot(&request.file), inbox::Reviewed::snapshot)
+    });
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
@@ -2393,9 +2436,13 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
-        voided = ids;
-        (rows, tally)
+        if let Some(reviewed) = &reviewed {
+            reviewed.load(target)?
+        } else {
+            let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+            voided = ids;
+            (rows, tally)
+        }
     } else {
         (request.format.load(&request.file)?, None)
     };

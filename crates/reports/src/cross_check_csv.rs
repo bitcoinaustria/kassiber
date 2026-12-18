@@ -419,14 +419,53 @@ fn normalize(
         fee: fee_btc.msat()?,
         kind,
         cash,
+        cash_currency: None,
         error: value_error,
     }))
 }
+fn crypto_legs(
+    record: &[(String, String)],
+    index: usize,
+    tool: &str,
+    book_currency: &str,
+) -> Result<Vec<Tool>> {
+    use kassiber_wallets::file_import::{platform_comparison_legs, Format};
+    let format = match tool {
+        "cointracking" => Format::CoinTracking,
+        "blockpit" => Format::Blockpit,
+        _ => return Err(AppError::new("validation", "Unknown tax platform")),
+    };
+    platform_comparison_legs(format, index, record)?
+        .into_iter()
+        .map(|leg| {
+            Ok(Tool {
+                index,
+                source: String::new(),
+                label: String::new(),
+                txid: leg.provider_id.unwrap_or_default(),
+                at: utc(&leg.occurred_at)?,
+                direction: leg.direction,
+                asset: asset(&leg.asset).0,
+                amount: leg.amount.into(),
+                fee: leg.fee.into(),
+                kind: leg.kind,
+                cash: leg
+                    .fiat_value
+                    .filter(|_| leg.fiat_currency.as_deref() == Some(book_currency))
+                    .map(Number::Finite),
+                cash_currency: leg.fiat_currency,
+                error: String::new(),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn tool_rows(
     bytes: &[u8],
     tool: &str,
     label: &str,
     book_currency: &str,
+    include_other_assets: bool,
 ) -> Result<(Vec<Tool>, usize)> {
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     let text = std::str::from_utf8(bytes).map_err(|e| {
@@ -488,15 +527,20 @@ pub(super) fn tool_rows(
                 record.push((h.clone(), v));
             }
         }
-        let parsed = normalize(&record, index, tool, label, book_currency);
-        let mut row = match parsed {
-            Ok(None) => {
+        let parsed = if include_other_assets {
+            crypto_legs(&record, index, tool, book_currency)
+        } else {
+            normalize(&record, index, tool, label, book_currency)
+                .map(|row| row.into_iter().collect())
+        };
+        let rows = match parsed {
+            Ok(rows) if rows.is_empty() => {
                 other += 1;
                 continue;
             }
-            Ok(Some(row)) => row,
+            Ok(rows) => rows,
             Err(e) if e.code == "internal_error" => return Err(e),
-            Err(e) => Tool {
+            Err(e) => vec![Tool {
                 index,
                 source: String::new(),
                 label: String::new(),
@@ -511,10 +555,11 @@ pub(super) fn tool_rows(
                 fee: 0.into(),
                 kind: None,
                 cash: None,
+                cash_currency: None,
                 error: e.message,
-            },
+            }],
         };
-        row.source = presentation_cell(
+        let source = presentation_cell(
             &record,
             if tool == "cointracking" {
                 &["Exchange"]
@@ -522,10 +567,7 @@ pub(super) fn tool_rows(
                 &["Integration Name"]
             },
         );
-        if row.source.is_empty() {
-            row.source = "—".into();
-        }
-        row.label = presentation_cell(
+        let label = presentation_cell(
             &record,
             if tool == "cointracking" {
                 &["Type"]
@@ -533,7 +575,15 @@ pub(super) fn tool_rows(
                 &["Label"]
             },
         );
-        result.push(row);
+        for mut row in rows {
+            row.source = if source.is_empty() {
+                "—".into()
+            } else {
+                source.clone()
+            };
+            row.label = label.clone();
+            result.push(row);
+        }
     }
     Ok((result, other))
 }

@@ -5875,6 +5875,19 @@
      "cursor": {
       "type": "string",
       "description": "Unchanged next_cursor from the preceding page; expired cursors require a fresh first page."
+     },
+     "investigation": {
+      "type": "object",
+      "description": "Pass {} to group live review roots by wallet, reason, asset and direction, largest first. Optional inclusive dates use the recorded calendar day. Repeat filters with a finding_id to inspect its individual cases before requesting owner input. Keep all filters unchanged when paging. A group never proves common ownership or treatment.",
+      "additionalProperties": false,
+      "properties": {
+       "asset": { "type": "string", "minLength": 1, "maxLength": 128 },
+       "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+       "reason": { "type": "string", "minLength": 1, "maxLength": 128 },
+       "from_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+       "through_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+       "finding_id": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
      }
     }
    },
@@ -9077,6 +9090,40 @@
    "kind_class": "read_only",
    "daemon_kind": "ui.source_funds.bank_lines.suggest",
    "summary_template": "Read bank-statement match suggestions",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.source_funds.bank_lines.p2p",
+   "wire_name": "ui_source_funds_bank_lines_p2p",
+   "description": "Preview possible P2P trades for one bank line by line_id or a signed manual amount, fiat currency and booking_date (YYYY-MM-DD). A debit is negative. Show competing payments, exclusions and unknowns. Read only. Never infer ownership, basis or a trade, or accept a preview as evidence.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "line_id": {
+      "type": "string"
+     },
+     "amount": {
+      "type": "string"
+     },
+     "currency": {
+      "type": "string"
+     },
+     "booking_date": {
+      "type": "string"
+     },
+     "days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 31,
+      "description": "Days either side of booking, default 3."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.source_funds.bank_lines.p2p",
+   "summary_template": "Compare a payment with local Bitcoin movements",
    "egresses": false,
    "reversible": false
   },

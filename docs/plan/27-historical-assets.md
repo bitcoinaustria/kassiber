@@ -7,6 +7,12 @@ same exact quantities and price provenance.
 
 ## Product boundary
 
+The [mixed history test](../../crates/kassiber/tests/smart_import.rs)
+exercises automatic CoinTracking scope detection, both swap pairs, a BNB fee, missing
+prices and a repeat. Balance history reports unknown values for nonzero
+holdings of other assets without a quote. Additional wallet adapters and
+offline price sources remain open.
+
 A former altcoin user should be able to explain a path from a fiat purchase
 through ETH and USDT into BTC using local records. Preserve existing exchange
 sync support. Additional chains enter through files only. No new node,

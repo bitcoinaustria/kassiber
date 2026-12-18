@@ -8,6 +8,10 @@ point. Coordinate navigation changes there.
 
 ## Three views of the same selection
 
+The [desktop timeline](../reference/desktop.md) uses loaded transaction
+pages for wallet lanes, paired flows, date zoom, review navigation and drilldown. Complete
+historical summaries and cross-domain edits remain open.
+
 - **Overview.** Aggregate reviewed flows between wallets, historical accounts
   and counterparties. Keep asset units separate. Selecting a flow opens the
   corresponding period, accounts and direction.

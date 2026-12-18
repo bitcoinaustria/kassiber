@@ -486,7 +486,9 @@ pub fn scope_args(kind: &str, args: Value, scope: &Value) -> Value {
     let Value::Object(mut map) = args else {
         return args;
     };
-    if map.contains_key("expected_scope") || !kinds::is_book_mutation(kind) {
+    if map.contains_key("expected_scope")
+        || !(kinds::is_book_mutation(kind) || kinds::is_private_read(kind))
+    {
         return Value::Object(map);
     }
     // Book management (`ui.profiles.*`) addresses its book by `profile_id`; other kinds act on the
@@ -1414,10 +1416,11 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep extension payloads and private page drawings in their owning screen only.
+        // Keep private results in the screen that requested them.
         if reply.error.is_none()
             && tag != "app.revision"
             && kind != "ui.reports.preview_layout"
+            && !kinds::is_private_read(&kind)
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {

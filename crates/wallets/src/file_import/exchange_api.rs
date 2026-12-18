@@ -471,7 +471,11 @@ pub(super) fn load_file(
     let (scope, wallet) = target.map_or((assets::Scope::Bitcoin, ""), |t| (t.scope, t.wallet));
     let mut mapper = Mapper::reading(exchange, export.reads, scope, wallet);
     (export.load)(file, &mut mapper)?;
-    let mapped = mapper.finish();
+    file_rows(mapper.finish()).map(Some)
+}
+
+/// Use the same projection for local previews and the actual file import.
+fn file_rows(mapped: contract::Mapped) -> Result<Loaded, AppError> {
     // Only the API sync checks an invoice's network against the book's
     // (`guard_networks`); an export that reads invoices must add that first.
     if !mapped.networks.is_empty() {
@@ -490,7 +494,7 @@ pub(super) fn load_file(
             original: Some(record),
         })
         .collect();
-    Ok(Some((rows, mapped.tally, mapped.voided)))
+    Ok((rows, mapped.tally, mapped.voided))
 }
 
 /// Refuses an exchange file export into a wallet that syncs the exchange's

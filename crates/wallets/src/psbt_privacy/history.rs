@@ -9,7 +9,7 @@ use kassiber_store::rusqlite::{Connection, Params};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn json_value(value: &Py) -> Result<Value> {
+pub(super) fn json_value(value: &Py) -> Result<Value> {
     let encoded = kassiber_pyjson::dumps(value, &Options::new().compact())
         .map_err(|_| super::inventory::unavailable())?;
     serde_json::from_str(&encoded).map_err(|_| super::inventory::unavailable())
@@ -29,7 +29,7 @@ fn array(value: &Value) -> &[Value] {
 fn map(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
     value.as_object().into_iter().flatten()
 }
-fn read(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
+pub(super) fn read(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Value>> {
     rows(conn, sql, params)?.iter().map(json_value).collect()
 }
 fn columns(conn: &Connection, table: &str) -> Result<BTreeSet<String>> {

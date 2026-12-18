@@ -702,6 +702,7 @@
       "unsupported": "Nicht unterstütztes Format"
     },
     "tools": {
+      "includeOtherAssets": "Andere Kryptowerte einbeziehen",
       "chooseFile": "Exportdatei (CSV) auswählen…",
       "changeFile": "Ändern",
       "whichTool": "Aus welchem Tool stammt diese Datei?",
@@ -728,7 +729,7 @@
         "walletRows_one": "{{count}} Transaktion, unten aufgelistet",
         "walletRows_other": "{{count}} Transaktionen, unten aufgelistet",
         "nothingCompared": "Nichts zu vergleichen",
-        "nothingComparedDetail": "Datei und Buch haben im gewählten Umfang keine gemeinsamen Bitcoin- oder L-BTC-Transaktionen."
+        "nothingComparedDetail": "Für die ausgewählten Assets und den Zeitraum gibt es keine Transaktionen zum Vergleichen."
       },
       "parts": {
         "differ_one": "{{count}} weicht ab",
@@ -750,6 +751,8 @@
         "clock_offset": "{{tool}}-Zeiten weichen um {{hours}} Std. von Kassibers UTC-Zeiten ab; der Abgleich berücksichtigt das.",
         "journals_stale": "Die Journale sind nicht aktuell, daher wurden die Transaktionsarten nicht verglichen.",
         "tool_other_assets_one": "{{count}} {{tool}}-Zeile in einem anderen Asset wurde nicht verglichen.",
+        "crypto_legs_one": "Beide Seiten eines Tauschs und separate Gebühren zählen einzeln. Kassiber hat {{count}} Dateizeile ohne unterstützten Kryptowert übersprungen.",
+        "crypto_legs_other": "Beide Seiten eines Tauschs und separate Gebühren zählen einzeln. Kassiber hat {{count}} Dateizeilen ohne unterstützten Kryptowert übersprungen.",
         "tool_other_assets_other": "{{count}} {{tool}}-Zeilen in anderen Assets wurden nicht verglichen.",
         "kassiber_other_assets_one": "{{count}} Kassiber-Transaktion in {{assets}} wurde nicht verglichen.",
         "kassiber_other_assets_other": "{{count}} Kassiber-Transaktionen in {{assets}} wurden nicht verglichen."
@@ -784,6 +787,7 @@
         "no_journal_entry": "Nicht verbucht"
       },
       "diff": {
+        "currency": "Währung",
         "type": "Art",
         "amount": "Betrag",
         "fee": "Gebühr",
@@ -809,7 +813,8 @@
     "modes": {
       "label": "Abgleich",
       "addresses": "Adressen & Txids",
-      "tools": "CoinTracking & Blockpit"
+      "tools": "CoinTracking & Blockpit",
+      "payments": "P2P-Zahlungen"
     }
   },
   "versions": {
@@ -1752,5 +1757,72 @@
       "refusedFitIntoReceipt": "Diese Ausgänge passen nicht zu diesem Eingang: Sobald die ersten ihn abdecken, bleibt für die übrigen nichts mehr übrig. Entferne das Häkchen bei den Ausgängen, die nicht dazugehören.",
       "refusedFitFromSend": "Diese Eingänge passen nicht zu diesem Ausgang: Zusammen sind sie mehr, als gesendet wurde. Entferne das Häkchen bei den Eingängen, die nicht daraus stammen."
     }
+  },
+  "payments": {
+    "stale": "Der ursprüngliche Kauf fehlt oder ist ausgeschlossen. Prüfe zuerst die vorhandenen Belege.",
+    "valueDate": "Valutadatum {{date}}",
+    "booking": "Buchungsdatum (JJJJ-MM-TT)",
+    "amount": "Betrag mit Vorzeichen",
+    "currency": "Währung",
+    "compare": "Mögliche Geschäfte suchen",
+    "line": "#{{index}} · {{date}} · {{amount}} {{currency}}",
+    "possible": "Mögliches Geschäft",
+    "excluded": "Ausgeschlossen",
+    "benchmark": "Vergleichskurs {{rate}} · {{source}} · {{time}} · {{quality}}",
+    "error": "Die Zahlung konnte nicht verglichen werden. Prüfe Buchungsdatum, Betrag und Währung oder aktualisiere das Buch.",
+    "quality": {
+      "minute": "Minutenkurs",
+      "hour": "Stundenkurs",
+      "day": "Tageskurs",
+      "unknown": "Unbekanntes Intervall"
+    },
+    "reason": {
+      "payment_used": "Diese Zahlung ist möglicherweise bereits zugeordnet.",
+      "rejected": "Zuvor abgelehnte Zuordnung",
+      "allocated": "Bereits zugeordnet oder verknüpft",
+      "custody_link": "Verknüpfung oder Zuordnung im Verwahrverlauf",
+      "possible_own_transfer": "Möglicher Transfer zwischen deinen Wallets",
+      "shared_or_private": "Gemeinsame Auszahlung oder Privatsphäregrenze",
+      "repeated_payment_hash": "Mehrfach erfasster Payment-Hash",
+      "platform": "Konto bei einer Börse oder einem Broker",
+      "bisq_escrow": "Prüfe das Bisq-Geschäft und die Rückzahlung der Kaution getrennt.",
+      "classified": "Bereits eingestuft",
+      "unsupported_network": "Ungeprüftes oder nicht unterstütztes Netzwerk",
+      "unknown_amount": "Betrag oder Gebühr unbekannt",
+      "unknown_time": "Zeitpunkt unbekannt",
+      "extreme_price": "Prüfe das Dezimaltrennzeichen. Der Kurs weicht um mehr als den Faktor fünf ab.",
+      "no_benchmark": "Kein aktueller lokaler Vergleichskurs. Aufschlag unbekannt."
+    },
+    "title": "P2P-Geschäft finden",
+    "sign": "Mit − für bezahlte und + für erhaltene Beträge.",
+    "premium": "Aufschlag {{percent}} %",
+    "fee": "Gebühr {{fee}}",
+    "confirmed": "Bestätigt am {{time}}",
+    "open": "Transaktion öffnen",
+    "paid": "Du hast bezahlt",
+    "credited": "Du hast erhalten",
+    "received": "Möglicher Eingang",
+    "sent": "Möglicher Ausgang",
+    "found_zero": "Keine möglichen Geschäfte in diesem Zeitraum",
+    "found_one": "{{count}} mögliches Geschäft",
+    "found_other": "{{count}} mögliche Geschäfte",
+    "competitors_one": "{{count}} weitere Zahlung im Buch hat diesen Betrag.",
+    "competitors_other": "{{count}} weitere Zahlungen im Buch haben diesen Betrag.",
+    "source": "Zahlungsquelle",
+    "manual": "Eingeben",
+    "file": "Kontoauszug",
+    "saved": "Gespeichert",
+    "preview": "Vorschau von bis zu 20 Buchungen aus CSV oder CAMT.053. Wähle eine Zeile aus, um nur Datum, Betrag und Währung zu vergleichen.",
+    "pick": "Kontoauszug ansehen",
+    "account": "Kontoname bei CSV ohne Kontoangabe",
+    "recent": "Wähle eine der letzten 20 gespeicherten Buchungen.",
+    "empty": "Keine Kontobuchungen gefunden.",
+    "emptyTitle": "Welche Bitcoin-Bewegung passt?",
+    "window": "Suche bis zu drei Tage vor und nach der Zahlung.",
+    "hidden": "Im Privatsphäremodus sind Zahlungsvergleiche ausgeblendet.",
+    "local": "Nur lokale Vorschau. Nichts wird automatisch gespeichert oder zugeordnet.",
+    "savedError": "Buchungen konnten nicht geladen werden. Wähle erneut „Gespeichert“.",
+    "fileError": "Vorschau nicht möglich. Prüfe Format und Kontoname oder gib die Zahlung direkt ein.",
+    "accountRequired": "Gib einen Kontonamen ein und wähle die CSV-Datei erneut aus."
   }
 }

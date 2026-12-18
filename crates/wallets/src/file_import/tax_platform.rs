@@ -517,8 +517,16 @@ fn parse(
     format: Format,
     target: Option<Target<'_>>,
 ) -> Result<(Vec<csv::Row>, Tally), AppError> {
+    parse_table(platform_csv::load(file)?, format, target)
+}
+
+/// Read the same captured rows for inspection and for a file import.
+pub(super) fn parse_table(
+    (header, rows): (Vec<String>, Vec<csv::Row>),
+    format: Format,
+    target: Option<Target<'_>>,
+) -> Result<(Vec<csv::Row>, Tally), AppError> {
     let provider = platform(format);
-    let (header, rows) = platform_csv::load(file)?;
     let missing: Vec<_> = provider
         .required
         .iter()
@@ -916,6 +924,100 @@ fn record(row: csv::Row, index: usize, p: &mut Parse<'_>) -> Result<Vec<csv::Row
         rows.push(shared.unpriced(format, &external, "outbound", &code, (&amount, &fee), "fee"));
     }
     Ok(rows)
+}
+
+/// Normalized quantities in 10^-11 units, as used by a historical wallet.
+/// Keep the provider reference distinct from synthetic wallet row identities.
+pub struct ComparisonLeg {
+    pub asset: String,
+    pub occurred_at: String,
+    pub direction: String,
+    pub amount: i64,
+    pub fee: i64,
+    pub kind: Option<String>,
+    pub provider_id: Option<String>,
+    pub fiat_value: Option<Decimal>,
+    pub fiat_currency: Option<String>,
+}
+
+/// Parse one export record independently so a diagnostic comparison can
+/// continue after a refused row. No storage, wallet or identity is created.
+pub fn platform_comparison_legs(
+    format: Format,
+    index: usize,
+    fields: &[(String, String)],
+) -> Result<Vec<ComparisonLeg>, AppError> {
+    if !matches!(format, Format::CoinTracking | Format::Blockpit) {
+        return Err(AppError::new("validation", "Unknown tax platform"));
+    }
+    let row = csv::Row {
+        headers: fields.iter().map(|(key, _)| key.clone()).collect(),
+        data: Json::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), json!(value)))
+                .collect(),
+        ),
+        rest: None,
+        original: None,
+    };
+    // Occurrence numbers affect only generated swap identities, which this
+    // projection discards. The comparison keeps the original row index.
+    let mut parse = Parse {
+        format,
+        target: Some(Target {
+            scope: Scope::Crypto,
+            wallet: "",
+        }),
+        tally: Tally::default(),
+        swaps: BTreeMap::new(),
+    };
+    record(row, index, &mut parse)?
+        .into_iter()
+        .map(|row| {
+            // The importer's legacy integer conversion reports an internal
+            // error on overflow. A diagnostic read can refuse just that row.
+            let invalid = || {
+                AppError::new(
+                    "validation",
+                    "The export row cannot be represented in the book's units.",
+                )
+            };
+            let normalized = normalize(&row).map_err(|error| {
+                if error.code == "internal_error" {
+                    invalid()
+                } else {
+                    error
+                }
+            })?;
+            if normalized.deferred.is_some() || !normalized.binding_errors.is_empty() {
+                return Err(invalid());
+            }
+            let data = &row.data;
+            let fields = &normalized.fields;
+            let units = |key: &str| match fields.get(key) {
+                Some(Sql::Integer(n)) => Ok(*n),
+                _ => Err(AppError::new(
+                    "internal_error",
+                    "Missing normalized quantity",
+                )),
+            };
+            Ok(ComparisonLeg {
+                amount: units("amount")?,
+                fee: units("fee")?,
+                asset: string(fields, "asset"),
+                occurred_at: string(fields, "occurred_at"),
+                direction: string(fields, "direction"),
+                kind: optional(data, "kind"),
+                provider_id: optional(data, "pricing_external_ref"),
+                fiat_value: optional(data, "fiat_value")
+                    .as_deref()
+                    .map(dec)
+                    .transpose()?,
+                fiat_currency: optional(data, "fiat_currency"),
+            })
+        })
+        .collect()
 }
 
 /// A third-asset fee's quantity, stored exactly or refused.

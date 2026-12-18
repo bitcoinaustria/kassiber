@@ -1,0 +1,296 @@
+//! Plan 25. Synthetic exports with two distinct purchases, two cross-source
+//! overlaps and one renamed copy. Only a reviewed import can write the book.
+#![cfg(feature = "test-harness")]
+
+mod support;
+
+use serde_json::{json, Value};
+use std::fs;
+use support::Desk;
+
+const BITSTAMP: &str = include_str!("fixtures/smart_import/bitstamp.csv");
+const BLOCKPIT: &str = include_str!("fixtures/smart_import/blockpit.csv");
+const COINTRACKING: &str = include_str!("fixtures/smart_import/cointracking.csv");
+const PREVIEW: &str = "ui.wallets.inbox_preview";
+const SELECT: &str = "ui.wallets.inbox_select";
+
+fn ask(desk: &Desk, kind: &str, args: &Value) -> Value {
+    let record = desk.ask(kind, &args.to_string());
+    serde_json::from_str(&kassiber_pyjson::dumps(&record, &Default::default()).unwrap()).unwrap()
+}
+
+#[test]
+fn same_offline_preview_on_both_surfaces_then_handoff_rejects_stale_bytes() {
+    let desk = Desk::new("smart_import_unrecorded");
+    let folder = desk.base_path().join("private-path-marker");
+    fs::create_dir(&folder).unwrap();
+    let original = folder.join("a");
+    fs::write(&original, BITSTAMP).unwrap();
+    fs::write(folder.join("b.renamed"), BITSTAMP).unwrap();
+    fs::write(folder.join("c"), BLOCKPIT).unwrap();
+    fs::write(folder.join("d"), COINTRACKING).unwrap();
+    fs::write(folder.join("e.csv"), b"\x00\xffopaque-marker").unwrap();
+    fs::write(folder.join("f"), "seed,private-content-marker").unwrap();
+    let before = desk.tables();
+    let result = desk
+        .command(&[
+            "wallets",
+            "inbox-preview",
+            "--path",
+            folder.to_str().unwrap(),
+        ])
+        .env("KASSIBER_NO_EGRESS", "1")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let cli: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let args = json!({"paths":[folder]});
+    let daemon = ask(&desk, PREVIEW, &args);
+    assert_eq!(daemon["kind"], PREVIEW, "{daemon}");
+    assert_eq!(cli["data"], daemon["data"]);
+    for response in [&cli, &daemon] {
+        assert!(!response.to_string().contains("marker"));
+    }
+    let files = daemon["data"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 6);
+    for (i, format, count) in [
+        (0, "bitstamp_csv", 1),
+        (2, "blockpit_csv", 2),
+        (3, "cointracking_csv", 1),
+    ] {
+        assert_eq!(files[i]["status"], "ready", "{files:?}");
+        assert_eq!(files[i]["format"], format);
+        assert_eq!(files[i]["rows"], count);
+    }
+    assert_eq!(files[1]["duplicate_of"], 1);
+    assert_eq!(
+        files[2]["coverage"],
+        json!({
+            "first_date":"2023-02-01","last_date":"2024-01-02","asset_count":1
+        })
+    );
+    assert_eq!(
+        files[2]["overlaps"],
+        json!([
+            {"index":1,"matches":1,"conflicts":0},
+            {"index":4,"matches":1,"conflicts":0}
+        ]),
+        "{files:?}"
+    );
+    assert!(files[1].get("overlaps").is_none());
+    for row in &files[4..] {
+        assert_eq!(row["status"], "blocked");
+        assert!(row.get("digest").is_none());
+    }
+    let select = json!({"paths":[folder],"index":1,"digest":files[0]["digest"]});
+    let selected = ask(&desk, SELECT, &select);
+    assert_eq!(selected["kind"], SELECT, "{selected}");
+    let handoff = &selected["data"];
+    assert_eq!(handoff["source_file"], json!(original));
+    assert_eq!(handoff["source_format"], "bitstamp_csv");
+    let preview = ask(&desk, "ui.wallets.import_preview", handoff);
+    assert_eq!(
+        preview["data"]["preview_token"], handoff["preview_token"],
+        "{preview}"
+    );
+    fs::write(original, BITSTAMP.replace("600.00", "610.00")).unwrap();
+    for response in [
+        ask(&desk, SELECT, &select),
+        ask(&desk, "ui.wallets.import_preview", handoff),
+    ] {
+        assert_eq!(
+            response["error"]["code"], "import_preview_stale",
+            "{response}"
+        );
+    }
+    assert_eq!(before, desk.tables());
+}
+
+fn fresh_book() -> Desk {
+    let desk = Desk::with_seed(
+        "smart_import_unrecorded",
+        Some(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025');
+         INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at)
+         VALUES('p','w','Book','EUR','at','2025');
+         INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');",
+        ),
+    );
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) SELECT 'treasury',workspace_id,id,'treasury','Treasury','asset','BTC','fixed' FROM profiles LIMIT 1");
+    desk
+}
+
+#[test]
+fn statement_selection_returns_only_transient_payments_and_rechecks_bytes() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let file = desk.base_path().join("private-path.csv");
+    let csv = "Booking Date;Amount;Currency;Reference\n2025-04-03;-395.00;EUR;private-text\n";
+    fs::write(&file, csv).unwrap();
+    let result = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+    let item = &result["data"]["files"][0];
+    assert_eq!(item["format"], "bank_csv", "{result}");
+    assert_eq!(item["status"], "needs_input");
+    assert!(!result.to_string().contains("private-"));
+    let args = json!({"paths":[file],"index":1,"digest":item["digest"]});
+    let selected = ask(&desk, SELECT, &args);
+    assert_eq!(
+        selected["data"],
+        json!({"source_format":"bank_csv","payment_rows":[
+            {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"}
+        ]}),
+        "{selected}"
+    );
+    fs::write(&file, csv.replace("395", "396")).unwrap();
+    assert_eq!(
+        ask(&desk, SELECT, &args)["error"]["code"],
+        "import_preview_stale"
+    );
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
+fn choose_one_complete_source_then_repeat_in_every_order() {
+    let desk = fresh_book();
+    let mut files = vec![];
+    for (name, body) in [("stamp", BITSTAMP), ("ct", COINTRACKING), ("bp", BLOCKPIT)] {
+        let file = desk.base_path().join(name);
+        fs::write(&file, body).unwrap();
+        files.push(file);
+    }
+    let orders = [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 0, 2],
+        [0, 2, 1],
+        [1, 2, 0],
+        [2, 0, 1],
+    ];
+    for (attempt, order) in orders.into_iter().enumerate() {
+        let index = order.iter().position(|&i| i == 2).unwrap() + 1;
+        let files = order.map(|i| &files[i]);
+        let response = ask(&desk, PREVIEW, &json!({"paths":files}));
+        let item = &response["data"]["files"][index - 1];
+        assert_eq!(item["format"], "blockpit_csv");
+        assert_eq!(item["overlaps"].as_array().unwrap().len(), 2);
+        for row in response["data"]["files"].as_array().unwrap() {
+            assert_eq!(row["suggested_source"], index, "{response}");
+        }
+        // The owner chooses Blockpit alone, deferring both competing exports.
+        let selected = ask(
+            &desk,
+            SELECT,
+            &json!({"paths":files,"index":index,"digest":item["digest"]}),
+        );
+        let mut args = selected["data"].clone();
+        if attempt == 0 {
+            let mut create = args.clone();
+            create["kind"] = json!("blockpit");
+            create["label"] = json!("Past purchases");
+            let result = ask(&desk, "ui.wallets.create", &create);
+            assert_eq!(result["kind"], "ui.wallets.create", "{result}");
+        }
+        args["wallet"] = json!("Past purchases");
+        // The import closes its daemon. Reopen for the repeat.
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+        let applied: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+        daemon.exit_cleanly();
+        assert_eq!(applied["kind"], "ui.wallets.import_file", "{applied}");
+        assert_eq!(
+            applied["data"]["imported"],
+            if attempt == 0 { 2 } else { 0 }
+        );
+        assert_ne!(applied["data"]["journals"]["status"], "failed", "{applied}");
+        let amounts: (i64, i64, i64) = desk.connection().query_row(
+            "SELECT count(*),sum(amount),sum(CAST(fiat_value_exact AS INTEGER))
+             FROM transactions WHERE wallet_id IN (SELECT id FROM wallets WHERE label='Past purchases')
+             AND asset='BTC' AND direction='inbound' AND fiat_currency='EUR' AND fee=0",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).unwrap();
+        assert_eq!(amounts, (2, 3_000_000_000, 800));
+    }
+}
+
+#[test]
+fn differences_and_repeated_idless_purchases_require_review() {
+    let desk = Desk::new("smart_import_unrecorded");
+    let a = desk.base_path().join("a");
+    let b = desk.base_path().join("b");
+    fs::write(&a, BLOCKPIT).unwrap();
+    let repeated = format!("{COINTRACKING}{}\n", COINTRACKING.lines().nth(1).unwrap());
+    for (variant, reason) in [
+        (COINTRACKING.replace(",200,", ",201,"), "execution_value"),
+        (COINTRACKING.replace("0.01,", "0.02,"), "amount"),
+        (COINTRACKING.replace("EUR,,,", "EUR,0.00001,BTC,"), "fee"),
+        (COINTRACKING.replace("EUR,", "USD,"), "currency"),
+        (repeated, "multiple_records"),
+    ] {
+        fs::write(&b, variant).unwrap();
+        let response = ask(&desk, PREVIEW, &json!({"paths":[a,b]}));
+        assert!(response["data"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("suggested_source").is_none()));
+        assert_eq!(
+            response["data"]["files"][0]["overlaps"],
+            json!([{"index":2,"matches":0,"conflicts":1,"reasons":[reason]}]),
+            "{response}"
+        );
+        assert_eq!(
+            response["data"]["files"][1]["overlaps"],
+            json!([{"index":1,"matches":0,"conflicts":1,"reasons":[reason]}]),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn historical_swaps_infer_scope_and_never_invent_prices() {
+    let desk = fresh_book();
+    let file = desk.base_path().join("mixed");
+    fs::write(&file, include_str!("fixtures/smart_import/mixed.csv")).unwrap();
+    let before = desk.tables();
+    let inspection = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+    let item = &inspection["data"]["files"][0];
+    assert_eq!(item["status"], "ready", "{inspection}");
+    assert_eq!(item["reason"], "crypto_history", "{inspection}");
+    assert_eq!(item["coverage"]["asset_count"], 4);
+    let selected = ask(
+        &desk,
+        SELECT,
+        &json!({"paths":[file],"index":1,"digest":item["digest"]}),
+    );
+    let mut args = selected["data"].clone();
+    let review = ask(&desk, "ui.wallets.import_preview", &args);
+    assert_eq!(review["data"]["choice"], true, "{review}");
+    assert_eq!(review["data"]["bitcoin_only"], false, "{review}");
+    assert_eq!(before, desk.tables());
+    let mut create = args.clone();
+    create["label"] = json!("Past trades");
+    create["kind"] = json!("cointracking");
+    create["asset_scope"] = json!("crypto");
+    let result = ask(&desk, "ui.wallets.create", &create);
+    assert_eq!(result["kind"], "ui.wallets.create", "{result}");
+    args["wallet"] = json!("Past trades");
+    for expected in [6, 0] {
+        let mut daemon = support::Daemon::spawn(&desk, &[]);
+        daemon.request("ui.wallets.import_file", "apply", Some(&args.to_string()));
+        let result: Value = serde_json::from_str(&daemon.terminal("apply")).unwrap();
+        daemon.exit_cleanly();
+        assert_eq!(result["data"]["imported"], expected, "{result}");
+        let conn = desk.connection();
+        let stats: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT count(*),sum(kind='swap' AND fiat_value_exact IS NULL),
+             sum(asset='BNB' AND kind='fee' AND amount=0 AND fee=1000000000),
+             sum(asset='BTC' AND amount=5000000000) FROM transactions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(stats, (6, 4, 1, 1));
+    }
+}

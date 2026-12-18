@@ -11,6 +11,7 @@ pub mod model;
 mod style;
 pub(crate) use style::{amount_color, flow_tile};
 mod table;
+mod timeline;
 mod workbench;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -62,6 +63,7 @@ pub struct Dash {
 }
 
 pub struct TxUi {
+    timeline: timeline::Timeline,
     pub period: Period,
     pub filters: Filters,
     pub rows: Vec<Row>,
@@ -120,6 +122,7 @@ pub struct TxUi {
 impl Default for TxUi {
     fn default() -> Self {
         TxUi {
+            timeline: Default::default(),
             period: Period::Auto,
             filters: Filters::default(),
             rows: vec![],
@@ -200,6 +203,7 @@ impl TxUi {
     }
 
     fn append_from(&mut self, start: usize, fiat: bool) {
+        self.timeline.invalidate();
         let started = Instant::now();
         let sorted = self.filtered.len();
         let matches = row_filter(&self.filters, &self.candidates);
@@ -224,11 +228,12 @@ impl TxUi {
 
     /// Detaches large transaction storage for off-thread retirement on reload / book switch.
     pub(crate) fn take_heavy(&mut self) -> (usize, impl Send + use<>) {
+        let timeline = std::mem::take(&mut self.timeline);
         let count = self.rows.len();
         let rows = std::mem::take(&mut self.rows);
         let row_ids = std::mem::take(&mut self.row_ids);
         let filtered = std::mem::take(&mut self.filtered);
-        (count, (rows, row_ids, filtered))
+        (count, (rows, row_ids, filtered, timeline))
     }
 
     /// Filter options of the Wallet submenu: the distinct legs of loaded rows' wallets.
@@ -521,6 +526,7 @@ fn dash_args(ui: &TxUi) -> Value {
 /// keeps its dialog until it answers.
 pub fn on_leave(app: &mut App) {
     let ui = &mut app.txs;
+    ui.timeline = Default::default();
     ui.popup = None;
     ui.confirm_exclude = None;
     ui.expanded = false;
@@ -831,9 +837,14 @@ fn on_list(app: &mut App, r: &Reply) {
         app.txs.refreshing = false;
     }
     if let Some(e) = &r.error {
-        if app.txs.rows.is_empty() {
+        if !more || app.txs.rows.is_empty() {
+            // A failed replacement leaves the old rows in memory. They cannot
+            // describe the newly selected period or supply its next cursor.
             app.txs.list = ListState::Failed(e.clone());
-        } else {
+            app.txs.has_more = false;
+            app.txs.next_cursor = None;
+        }
+        if !app.txs.rows.is_empty() {
             app.toast(
                 ToastTone::Error,
                 &t("transactions:route.unavailable.title"),
@@ -985,10 +996,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .children((0..8).map(|_| bar(0.0, tk.r(2.5)).w_full())),
         );
     }
-    if !ui.expanded {
-        page = page.child(workbench::view(app, cx, tk, layer));
+    if ui.timeline.open && !ui.expanded {
+        page = page.child(timeline::view(app, tk, layer));
+    } else {
+        if !ui.expanded {
+            page = page.child(workbench::view(app, cx, tk, layer));
+        }
+        page = page.child(table::view(app, cx, tk, layer));
     }
-    page = page.child(table::view(app, cx, tk, layer));
     if ui.confirm_exclude.is_some() {
         table::confirm_dialog(app, tk, layer);
     }

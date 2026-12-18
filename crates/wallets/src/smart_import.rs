@@ -1,0 +1,87 @@
+//! Native user selections only. Never register the path-based interface as an agent tool.
+use kassiber_envelope::{dict, get, s, AppError};
+use kassiber_pyjson::Value;
+use std::path::PathBuf;
+
+fn selected_paths(paths: Option<&Value>) -> Result<Vec<PathBuf>, AppError> {
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "Select between 1 and 512 local files or folders.",
+        )
+    };
+    let Some(Value::List(items)) = paths else {
+        return Err(invalid());
+    };
+    if !(1..=512).contains(&items.len()) {
+        return Err(invalid());
+    }
+    items
+        .iter()
+        .map(|item| {
+            let Value::Str(path) = item else {
+                return Err(invalid());
+            };
+            path.as_str()
+                .filter(|s| !s.trim().is_empty() && !s.contains('\0'))
+                .map(PathBuf::from)
+                .ok_or_else(invalid)
+        })
+        .collect()
+}
+
+pub fn preview(paths: Option<&Value>) -> Result<Value, AppError> {
+    let paths = selected_paths(paths)?;
+    kassiber_custody::codec::from_json(&crate::inbox::preview(&paths))
+        .map_err(|_| AppError::new("internal_error", "Could not prepare the import preview."))
+}
+
+/// Private handoff to the native picker. A fresh scan binds the reviewed
+/// ordinal to its exact bytes. No file path appears in ordinary preview data.
+pub fn select(profile: &str, args: &Value) -> Result<Value, AppError> {
+    use crate::file_import::Format;
+    let paths = selected_paths(get(args, "paths"))?;
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "Select a validated export from the current preview.",
+        )
+    };
+    let (Some(Value::Int(index)), Some(Value::Str(digest))) =
+        (get(args, "index"), get(args, "digest"))
+    else {
+        return Err(invalid());
+    };
+    let index = usize::try_from(index.clone())
+        .ok()
+        .filter(|n| (1..=512).contains(n))
+        .ok_or_else(invalid)?;
+    let digest = digest
+        .as_str()
+        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(invalid)?;
+    let (name, path, bytes) = crate::inbox::reviewed_selection(&paths, index, digest)?;
+    if matches!(name.as_str(), "bank_csv" | "camt053") {
+        // A recognized header alone cannot validate a statement. A parse
+        // refusal opens manual recovery without echoing any banking text.
+        let rows = kassiber_transactions::bank_statements::p2p::payment_rows(&bytes)
+            .unwrap_or(Value::Null);
+        return Ok(dict([("source_format", s(name)), ("payment_rows", rows)]));
+    }
+    let format = Format::from_source_format(&name)
+        .filter(|f| {
+            matches!(
+                f,
+                Format::Bitstamp | Format::Blockpit | Format::CoinTracking
+            )
+        })
+        .ok_or_else(invalid)?;
+    Ok(dict([
+        ("source_file", s(path.to_str().ok_or_else(invalid)?)),
+        ("source_format", s(name)),
+        (
+            "preview_token",
+            s(crate::inbox::token(profile, format, &bytes)),
+        ),
+    ]))
+}

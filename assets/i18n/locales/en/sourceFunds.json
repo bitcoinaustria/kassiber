@@ -1004,8 +1004,9 @@
     "configureTechnical": "Configure appendix"
   },
   "bank": {
-    "title": "Bank statements",
-    "description": "Import statements you downloaded from your own bank (CAMT.053 or CSV). Kassiber suggests a transfer for a Bitcoin purchase only when its amount matches exactly and nothing else could fit; accepted lines become evidence on the purchase's fiat source. Nothing connects to your bank, and bank lines never become transactions or balances.",
+    "retention": "Import saves the entire statement file outside the encrypted database. Use Reconcile → P2P payments for a local preview.",
+    "title": "Bank evidence",
+    "description": "Attach a bank line to a purchase as evidence. Only unambiguous exact matches are suggested.",
     "import": "Import statement",
     "pickTitle": "Choose a bank statement",
     "fileFilter": "Bank statements",

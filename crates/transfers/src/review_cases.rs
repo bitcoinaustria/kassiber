@@ -7,6 +7,8 @@ use kassiber_envelope::{s, set, truthy};
 use kassiber_pyjson::{dumps, Options, PyStr};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod investigation;
+
 fn validation(message: &str) -> AppError {
     AppError::new("validation", message)
 }
@@ -519,6 +521,10 @@ pub fn inspect_with_error<E: From<AppError>>(
             return Err(validation("Review limit must be between 1 and 100").into());
         }
         let limit = usize::try_from(integer(&limit)?).expect("bounded limit");
+        let query = get(args, "investigation");
+        if let Some(query) = query {
+            investigation::validate(query)?;
+        }
         let profile = rows(
             conn,
             "SELECT * FROM profiles WHERE id=? AND workspace_id=?",
@@ -535,6 +541,7 @@ pub fn inspect_with_error<E: From<AppError>>(
         ]);
         let cursor = get(args, "cursor").filter(|value| !matches!(value, Value::Null));
         let after = cursor
+            .filter(|_| query.is_none())
             .map(|cursor| after(cursor, &cursor_scope))
             .transpose()?
             .unwrap_or_default();
@@ -552,13 +559,22 @@ pub fn inspect_with_error<E: From<AppError>>(
                 )
             })
             .collect();
-        let pairs = pair_records(conn, scope)?;
-        let transactions = rows(
-            conn,
-            "SELECT id AS transaction_id,direction,asset,occurred_at
+        let transactions = if query.is_some() {
+            rows(
+                conn,
+                "SELECT t.id AS transaction_id,t.wallet_id,t.direction,t.asset,t.occurred_at,t.amount,t.fee
+                 FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
+                 AND w.workspace_id=t.workspace_id WHERE t.workspace_id=? AND t.profile_id=?",
+                [scope.workspace_id, scope.profile_id],
+            )?
+        } else {
+            rows(
+                conn,
+                "SELECT id AS transaction_id,direction,asset,occurred_at
              FROM transactions WHERE profile_id=?",
-            [scope.profile_id],
-        )?;
+                [scope.profile_id],
+            )?
+        };
         let held: Rows = transactions
             .iter()
             .filter_map(|row| {
@@ -593,6 +609,15 @@ pub fn inspect_with_error<E: From<AppError>>(
             }
         }
         waiting.extend(duplicates);
+        if let Some(query) = query {
+            if held.len() != reasons.len() {
+                return Err(validation("Review evidence is missing from the active book").into());
+            }
+            return Ok(investigation::inspect(
+                conn, &profile, query, cursor, limit, &held, &waiting,
+            )?);
+        }
+        let pairs = pair_records(conn, scope)?;
         // Transactions whose own stored price is coarse.
         let coarse: BTreeSet<String> = rows(
             conn,

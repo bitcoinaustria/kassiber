@@ -259,6 +259,10 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic_unlinked(a);
     }),
     ("review-reconcile", |a| reconcile(a, false)),
+    ("review-reconcile-payments", |a| {
+        a.navigate(super::payments::ROUTE);
+        super::prime(a);
+    }),
     ("review-reconcile-tools", |a| reconcile(a, true)),
     ("review-reconcile-light", |a| {
         a.prefs.theme = ThemeMode::Light;

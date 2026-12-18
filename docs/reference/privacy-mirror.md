@@ -9,6 +9,10 @@ catalog. Settings → Privacy retains the separate configuration-posture report.
 
 ## Surfaces and boundaries
 
+For private owner assertions and a watch-only comparison of selected Bitcoin
+inputs, use [Private origins](private-origins.md). It reuses the public
+observer without feeding answers back into Mirror.
+
 - Desktop: Privacy Mirror (Extras, no developer gate) opens with one headline
   without counts. Any finding whose relevance is your spend or your output wins
   (severity plays no role); otherwise the backend summary decides between no

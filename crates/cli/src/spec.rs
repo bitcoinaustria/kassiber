@@ -116,6 +116,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.import-bitcoinde",
     "wallets.sync-coinos",
     "wallets.merchant-evidence",
+    "wallets.inbox-preview",
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",
@@ -142,6 +143,7 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "reports.export-wealth-csv",
     "wallets.checkpoints.",
     "reports.key-exposure",
+    "reports.private-origins",
     "backends.query",
 ];
 
