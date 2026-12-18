@@ -417,11 +417,15 @@ pub fn evidence(tk: &Tk, app: &App, k: &str, value: &Value, label: Option<String
                 .mt(8.0)
                 .max_h(tk.r(18.0))
                 .child(
-                    text(readable(value))
-                        .font(tk.px(11.0, 400.0).mono())
-                        .color(tk.fg)
-                        .wrap_anywhere()
-                        .selectable(true),
+                    text(if app.prefs.hide_sensitive() {
+                        t("common:state.hidden")
+                    } else {
+                        readable(value)
+                    })
+                    .font(tk.px(11.0, 400.0).mono())
+                    .color(tk.fg)
+                    .wrap_anywhere()
+                    .selectable(true),
                 )
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,

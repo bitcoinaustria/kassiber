@@ -125,8 +125,10 @@ Start with an overview or enter a transaction ID, outpoint, address, wallet ID
 (`wallet:<id>`), local transaction record or canonical graph node ID. Choose
 Bitcoin or Liquid and the network when an identifier is ambiguous. Trace forward
 to destinations, backward to sources, or find paths between two subjects. Select
-a node to highlight its direct connections. Follow a link in the inspector to
-move within the same result. Only an explicit trace starts a new query.
+a node to highlight its direct connections. Follow a connection in the
+inspector to move within the current result. Choose **Run** to start a new
+query, or **Sources** or **Destinations** in the inspector to trace from the
+selected node.
 
 The overview fits the graph. For large results the graph focuses on the selected
 node or unique starting point and includes its direct neighbors when they fit

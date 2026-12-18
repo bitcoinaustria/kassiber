@@ -27,7 +27,7 @@ enum View {
 pub struct GraphState {
     view: View,
     vp: Option<[f32; 2]>,
-    drag_from: Option<View>,
+    drag_from: Option<(View, Option<Sel>)>,
 }
 
 pub const HEIGHT: f32 = 520.0;
@@ -44,6 +44,12 @@ fn viewport(app: &App) -> [f32; 2] {
 }
 
 impl GraphState {
+    // Rune cancels a held drag if its owner disappears. Keep just that
+    // button mounted after it crosses the clip, until release or cancel.
+    fn held(&self, id: &str, edge: bool) -> bool {
+        matches!(&self.drag_from, Some((_, Some(owner))) if owner.edge == edge && owner.id == id)
+    }
+
     // Use the same transform for layout, drawing and input. Fit is a mode:
     // opening an inspector or resizing the window must fit the new viewport.
     fn camera(&self, r: &AResult, sel: Option<&Sel>, vp: [f32; 2]) -> Camera {
@@ -154,11 +160,11 @@ fn zoom(app: &mut App, factor: f32, point: Option<Pos>) {
         return;
     };
     let vp = viewport(app);
-    let p = point.unwrap_or(Pos {
-        x: vp[0] / 2.,
-        y: vp[1] / 2.,
-    });
-    set_cam(app, c.zoom(factor, p, &r.layout, vp));
+    let next = c.zoom(factor, point, &r.layout, vp);
+    // A zoom stopped by the limits must leave automatic fitting active.
+    if next != c {
+        set_cam(app, next);
+    }
 }
 
 fn fit(app: &mut App) {
@@ -194,13 +200,14 @@ fn pan(app: &mut App, dx: f32, dy: f32) {
 
 /// A press can start anywhere, including over a node or edge button. Rune
 /// suppresses the button's activation once the pointer has dragged.
-fn drag_graph(a: &mut App, d: &mut rune::Drag, _tx: &mut Tx) {
+fn drag_graph(a: &mut App, d: &mut rune::Drag, owner: Option<&Sel>) {
     let s = st(a);
     if d.phase == rune::Phase::Down {
-        s.graph.drag_from = Some(s.graph.view);
+        s.graph.drag_from = Some((s.graph.view, owner.cloned()));
         return;
     }
-    let Some(from) = s.graph.drag_from else {
+    // A replacement result or a resize clears the press. Ignore its late release.
+    let Some((from, _)) = s.graph.drag_from else {
         return;
     };
     if d.phase == rune::Phase::Up {
@@ -210,13 +217,34 @@ fn drag_graph(a: &mut App, d: &mut rune::Drag, _tx: &mut Tx) {
         s.graph.view = from;
         return;
     }
-    if d.dx.hypot(d.dy) >= 4. {
+    // Match Rune's within_drag_slop_of for mouse/pen and touch.
+    let moved = if d.touch() {
+        d.dx.hypot(d.dy) > 8.
+    } else {
+        d.dx.abs().max(d.dy.abs()) > 4.
+    };
+    if moved {
         d.data = 1.;
     }
     if d.data != 0. {
         s.graph.view = from;
         pan(a, d.dx, d.dy);
+    } else if d.phase == rune::Phase::Up
+        && owner.is_none()
+        && let Some(id) = pick_edge(a, [d.x, d.y])
+    {
+        super::select(a, Sel { edge: true, id });
     }
+}
+
+fn graph_button(el: El, target: Sel, visible: bool) -> El {
+    let owner = target.clone();
+    let el = if visible { el } else { el.a11y_hidden() };
+    el.role("button")
+        .focusable(visible)
+        .cursor(rune::Cursor::Pointer)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, _: &mut Tx| drag_graph(a, d, Some(&owner)))
+        .on_press(move |a: &mut App| super::select(a, target.clone()))
 }
 
 /// `edgeColor` of an appearance.
@@ -562,16 +590,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             s.graph.drag_from = None;
             s.graph.vp = Some(next);
         })
-        .on_drag(|a: &mut App, d: &mut rune::Drag, tx: &mut Tx| {
-            drag_graph(a, d, tx);
-            if d.phase == rune::Phase::Up
-                && !d.cancelled()
-                && d.data == 0.
-                && let Some(id) = pick_edge(a, [d.x, d.y])
-            {
-                super::select(a, Sel { edge: true, id });
-            }
-        })
+        .on_drag(|a: &mut App, d: &mut rune::Drag, _: &mut Tx| drag_graph(a, d, None))
         .on_wheel(|a: &mut App, e: rune::WheelEvent, _tx: &mut Tx| {
             if e.precise || e.touch || e.dx != 0. {
                 pan(a, e.dx, e.dy);
@@ -618,7 +637,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         };
         let pts = edge_points(*a, *b);
         let [mx, my] = to_screen(pts[pts.len() / 2], c);
-        if mx < 0.0 || mx > w || my < 0.0 || my > h {
+        let visible = (0.0..=w).contains(&mx) && (0.0..=h).contains(&my);
+        if !visible && !s.graph.held(&e.id, true) {
             continue;
         }
         let status = e
@@ -638,28 +658,19 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-        let id = e.id.clone();
-        container = container.child(
+        container = container.child(graph_button(
             el().key(format!("ca-edge-{}", e.id))
                 .absolute(mx - 5.0, my - 5.0)
                 .size(10.0, 10.0)
                 .radius(5.0)
-                .role("button")
                 .label(label.clone())
-                .help(format!("{label} · {}", e.evidence_level))
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_drag(drag_graph)
-                .on_press(move |a: &mut App| {
-                    super::select(
-                        a,
-                        Sel {
-                            edge: true,
-                            id: id.clone(),
-                        },
-                    )
-                }),
-        );
+                .help(format!("{label} · {}", e.evidence_level)),
+            Sel {
+                edge: true,
+                id: e.id.clone(),
+            },
+            visible,
+        ));
     }
     // Keep off-screen nodes out of the keyboard focus order.
     let mut visible = 0usize;
@@ -667,11 +678,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         let Some(p) = r.layout.positions.get(&n.id).copied() else {
             continue;
         };
-        if !in_view(p) {
+        let shown = in_view(p);
+        if !shown && !s.graph.held(&n.id, false) {
             continue;
         }
-        visible += 1;
-        container = container.child(node_el(
+        visible += usize::from(shown);
+        let card = node_el(
             tk,
             n,
             p,
@@ -679,7 +691,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             s.sel.as_ref(),
             highlighted.contains(n.id.as_str()) || neighbors.contains(n.id.as_str()),
             hide,
-        ));
+        );
+        container = container.child(graph_button(card, Sel::node(n.id.clone()), shown));
     }
     let count = tr(
         "chainAnalysis:graph.inView",
@@ -745,7 +758,6 @@ fn node_el(
     } else {
         (tk.card, tk.fg.alpha(0.18), 1.0)
     };
-    let id = n.id.clone();
     let mut e = el()
         .key(format!("ca-node-{}", n.id))
         .absolute(x - 99.0 * s - sw * s / 2.0, y - 29.0 * s - sw * s / 2.0)
@@ -753,14 +765,9 @@ fn node_el(
         .radius((if capsule { 26.0 } else { 8.0 }) * s + sw * s / 2.0)
         .fill(fill)
         .border(sw * s, stroke)
-        .role("button")
         .label(title.clone())
         .help(title)
-        .checked(selected)
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_drag(drag_graph)
-        .on_press(move |a: &mut App| super::select(a, Sel::node(id.clone())));
+        .checked(selected);
     let dot = if n.wallet_ids.is_empty() {
         ca::muted()
     } else {
@@ -896,8 +903,8 @@ fn minimap(tk: &Tk, l: &model::Layout, c: Camera, vp: [f32; 2], sel: Option<&Sel
         .fill(tk.muted.alpha(0.35))
         .border(1., tk.border)
         .role("button")
-        .label(t("chainAnalysis:graph.overview"))
-        .help(t("chainAnalysis:graph.overview"))
+        .label(t("chainAnalysis:graph.draggableOverview"))
+        .help(t("chainAnalysis:graph.draggableOverview"))
         .focusable(true)
         .cursor(rune::Cursor::Crosshair)
         .on_drag(move |a: &mut App, d: &mut rune::Drag, _tx: &mut Tx| {

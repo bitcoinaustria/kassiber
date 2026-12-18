@@ -2,7 +2,9 @@
 //! only. The daemon builds both branches and derives the verification addresses.
 pub(super) use super::signer_view as view;
 mod discovery;
+mod keystore;
 mod roster;
+use keystore::{Summary, Via};
 #[cfg(feature = "tooling")]
 mod simulation;
 mod verification;
@@ -39,6 +41,8 @@ enum NetworkIssue {
 }
 #[derive(Default)]
 struct Slot {
+    summary: Option<Summary>,
+    image: std::cell::RefCell<Option<(bitcoin::bip32::Fingerprint, rune::Pixels)>>,
     name: TextEdit,
     source: Source,
     model: Option<usb::Device>,
@@ -59,11 +63,19 @@ pub(super) struct Parent {
     pub required: usize,
     pub index: Option<u32>,
 }
+#[derive(Clone, Copy)]
+enum PolicyChange {
+    Count(usize),
+    Script(Script),
+}
+
 #[derive(Default)]
 pub(super) struct Setup {
     simulation: bool,
     script: Script,
     menu: bool,
+    advanced: bool,
+    pending_change: Option<PolicyChange>,
     parent: Option<Parent>,
     shared_index: TextEdit,
     pub open: bool,
@@ -92,6 +104,20 @@ pub(super) struct Setup {
 }
 impl Setup {
     fn select(&mut self, index: usize) {
+        if let Some(slot) = self.slots.get(self.index)
+            && slot.source == Source::Public
+            && slot.summary.is_none()
+            && !slot.key.text.trim().is_empty()
+        {
+            self.slots[self.index].summary = Summary::read(self, Via::Paste);
+        }
+        if let Some(summary) = self
+            .slots
+            .get_mut(self.index)
+            .and_then(|slot| slot.summary.as_mut())
+        {
+            summary.collapse();
+        }
         self.serial += 1;
         self.index = index;
         self.search = TextEdit::default();
@@ -139,6 +165,42 @@ impl Setup {
         let index = value.parse::<u32>().ok().filter(|n| *n < 1 << 31)?;
         Some(path_text(self.script, self.network == "main", index))
     }
+    // Changing the threshold keeps all signers. A smaller roster only
+    // discards trailing slots, while a different script invalidates every key.
+    fn request_change(&mut self, change: PolicyChange) {
+        self.menu = false;
+        let start = match change {
+            PolicyChange::Script(script) if self.script == script => return,
+            PolicyChange::Count(n) if (n == 1) == (self.slots.len() == 1) => {
+                n.min(self.slots.len())
+            }
+            _ => 0,
+        };
+        if self.slots[start..].iter().any(|slot| {
+            !slot.key.text.trim().is_empty()
+                || !slot.fp.text.trim().is_empty()
+                || !slot.name.text.trim().is_empty()
+                || slot.custom
+        }) {
+            self.pending_change = Some(change);
+        } else {
+            self.apply_change(change);
+        }
+    }
+
+    fn apply_change(&mut self, change: PolicyChange) {
+        match change {
+            PolicyChange::Count(n) => {
+                let single = self.slots.len() == 1;
+                self.resize(n);
+                if single && n > 1 {
+                    self.k = 2;
+                }
+            }
+            PolicyChange::Script(script) => self.switch_script(script),
+        }
+    }
+
     fn switch_script(&mut self, script: Script) {
         self.menu = false;
         if script == self.script
@@ -159,6 +221,7 @@ impl Setup {
         self.scan = None;
         self.error = None;
         for slot in &mut self.slots {
+            slot.summary = None;
             slot.key = TextEdit::default();
             slot.fp = TextEdit::default();
             slot.custom = false;
@@ -425,6 +488,16 @@ fn accept_account(s: &mut Setup, fp: bitcoin::bip32::Fingerprint, key: bitcoin::
     let signer = s.signer();
     signer.key = TextEdit::new(key.to_string());
     signer.fp = TextEdit::new(fp.to_string());
+    s.slots[s.index].summary = Summary::read(s, Via::Device);
+}
+
+fn reveal_summary(s: &Setup, tx: &mut Tx) {
+    if s.slots
+        .get(s.index)
+        .is_some_and(|slot| slot.summary.is_some())
+    {
+        tx.scroll_into_view("pro-key-summary");
+    }
 }
 
 #[cfg(feature = "tooling")]
@@ -550,7 +623,8 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         let (changed, bytes) = scan.poll(super::airgap::Purpose::Signer(s.script));
         if let Some(raw) = bytes {
             s.scan = None;
-            accept(s, String::from_utf8(raw).ok());
+            accept(s, String::from_utf8(raw).ok(), Via::Scan);
+            reveal_summary(s, tx);
         }
         return changed;
     }
@@ -559,12 +633,17 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     };
     let (changed, out) = job.poll(tx);
     if let Some(result) = out {
+        let model = job.model;
         s.usb = None;
         match result {
             usb::Output::Accounts(fp, keys) if s.discovery.is_some() => {
                 discovery::accept(s, fp, keys)
             }
-            usb::Output::Accounts(fp, keys) if keys.len() == 1 => accept_account(s, fp, keys[0]),
+            usb::Output::Accounts(fp, keys) if keys.len() == 1 => {
+                s.signer().model = Some(model);
+                accept_account(s, fp, keys[0]);
+                reveal_summary(s, tx);
+            }
             _ => s.error = Some(t("connections:pro.usbError")),
         }
     }
@@ -598,7 +677,7 @@ fn pick_record(a: &mut App, tx: &mut Tx, bsms: bool) {
     let token = (s.serial, s.index, s.generation);
     tx.open_file(
         rune::FileDialogOptions::default(),
-        move |a: &mut App, result, _: &mut Tx| {
+        move |a: &mut App, result, tx: &mut Tx| {
             if !visible(a) {
                 return;
             }
@@ -632,11 +711,12 @@ fn pick_record(a: &mut App, tx: &mut Tx, bsms: bool) {
                 s.error = Some(t("connections:draft.bsmsKeyError"));
                 return;
             }
-            accept(s, data);
+            accept(s, data, Via::File);
+            reveal_summary(s, tx);
         },
     );
 }
-fn accept(s: &mut Setup, data: Option<String>) {
+fn accept(s: &mut Setup, data: Option<String>, via: Via) {
     if let Some(key) = data.and_then(|d| public_input(&d)) {
         if key.starts_with("BSMS ") {
             if s.slots.len() < 2 {
@@ -653,6 +733,7 @@ fn accept(s: &mut Setup, data: Option<String>) {
         s.signer().model = None;
         s.signer().key = TextEdit::new(key);
         s.signer().fp = TextEdit::default();
+        s.slots[s.index].summary = Summary::read(s, via);
         s.error = None;
     } else {
         s.error = Some(t("connections:pro.invalid"));
@@ -897,12 +978,19 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
         _ => s.error = Some(t("connections:pro.invalid")),
     }
 }
+fn caption(tk: &Tk, label: &str) -> El {
+    text(label.to_owned())
+        .font(tk.tsm(450.))
+        .color(tk.muted_fg)
+        .wrap()
+}
+
 fn field(tk: &Tk, id: &str, value: &TextEdit, edit: ui::EditFn) -> El {
     let label = t(&format!("connections:pro.{id}"));
     ui::group(
         tk,
         vec![
-            ui::label(tk, &label),
+            caption(tk, &label),
             ui::input(tk, &format!("pro-{id}"), value, &label, "", edit, false),
         ],
     )
@@ -925,31 +1013,42 @@ fn choice(tk: &Tk, key: &str, label: &str, selected: bool) -> El {
 fn counter(tk: &Tk, threshold: bool, value: usize, max: usize) -> El {
     let k = if threshold { "required" } else { "total" };
     let min = if threshold { 1 } else { 2 };
-    let mut line = row()
+    let title = t(&format!("connections:pro.{k}"));
+    let mut line = crate::ui::fields::frame(tk, row())
+        .h(tk.r(2.25))
+        .px(tk.r(0.2))
         .center_y()
-        .gap(tk.r(0.5))
-        .child(ui::label(tk, &t(&format!("connections:pro.{k}"))));
+        .gap(tk.r(0.15))
+        .role("group")
+        .label(title.clone());
     for (delta, label) in [(-1, "−"), (1, "+")] {
         if delta > 0 {
-            line = line.child(ui::label(tk, &value.to_string()));
+            line = line.child(
+                row()
+                    .w(tk.r(1.25))
+                    .center()
+                    .child(ui::label(tk, &value.to_string())),
+            );
         }
         let n = value.saturating_add_signed(delta);
         let mut b = button(
             tk,
             format!("pro-{k}-{label}"),
-            Variant::Outline,
+            Variant::Ghost,
             Size::Xs,
             None,
             label,
             (min..=max).contains(&n),
-        );
+        )
+        .label(format!("{title} {label}"))
+        .help(title.clone());
         if (min..=max).contains(&n) {
             b = b.on_press(move |a: &mut App| {
                 let s = &mut a.wallets.pro;
                 if threshold {
                     s.k = n
                 } else {
-                    s.resize(n);
+                    s.request_change(PolicyChange::Count(n));
                 }
             });
         }
@@ -1041,7 +1140,13 @@ fn script_field(tk: &Tk, s: &Setup, layer: &mut Vec<El>) -> El {
     let label = t("connections:add.descriptor.scriptTypeLabel");
     let title = |script: Script| t(&format!("connections:pro.scripts.{}", script.id()));
     let key = "pro-script";
-    let select = select_trigger(tk, key, &label, &title(s.script), true, false).expanded(s.menu);
+    let full = title(s.script);
+    let shown = full
+        .rsplit_once(" · BIP")
+        .map_or(full.as_str(), |(name, _)| name);
+    let select = select_trigger(tk, key, &label, shown, true, false)
+        .help(full)
+        .expanded(s.menu);
     let select = trigger(select, Kind::Listbox, s.menu, |a: &mut App| {
         let s = &mut a.wallets.pro;
         s.menu = !s.menu;
@@ -1065,12 +1170,12 @@ fn script_field(tk: &Tk, s: &Setup, layer: &mut Vec<El>) -> El {
                     .iter()
                     .find(|v| v.id() == value)
                 {
-                    s.switch_script(*script);
+                    s.request_change(PolicyChange::Script(*script));
                 }
             },
         );
     }
-    ui::group(tk, vec![ui::label(tk, &label), select])
+    ui::group(tk, vec![caption(tk, &label), select])
 }
 
 fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
@@ -1104,7 +1209,7 @@ fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
         panel = panel.child(ui::group(
             tk,
             vec![
-                ui::label(tk, &label),
+                caption(tk, &label),
                 row()
                     .w_full()
                     .center_y()
@@ -1133,7 +1238,7 @@ fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
         let path_field = ui::group(
             tk,
             vec![
-                ui::label(tk, &label),
+                caption(tk, &label),
                 crate::ui::fields::field(
                     tk,
                     row()
@@ -1160,7 +1265,7 @@ fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
         let index = field(tk, "accountIndex", &slot.account, |a| {
             &mut a.wallets.pro.signer().account
         });
-        return layout.columns(tk, index, path_field);
+        return setup_columns(tk, layout, index, path_field);
     }
     panel
 }
@@ -1190,8 +1295,7 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
                 .on_press(move |a: &mut App| {
                     let s = &mut a.wallets.pro;
                     if multi != (s.slots.len() > 1) {
-                        s.resize(if multi { 3 } else { 1 });
-                        s.k = if multi { 2 } else { 1 };
+                        s.request_change(PolicyChange::Count(if multi { 3 } else { 1 }));
                     }
                 }),
         );
@@ -1200,7 +1304,7 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
     let rule = ui::group(
         tk,
         vec![
-            ui::label(tk, &label),
+            caption(tk, &label),
             crate::ui::segmented(tk, types)
                 .w_full()
                 .h(tk.r(2.25))
@@ -1209,28 +1313,61 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
                 .label(label),
         ],
     );
-    let mut policy =
-        col()
+    let script = script_field(tk, s, layer);
+    let quorum = || {
+        ui::group(
+            tk,
+            vec![
+                caption(tk, &t("connections:pro.quorumLabel")),
+                row()
+                    .key("pro-quorum")
+                    .center_y()
+                    .min_h(tk.r(2.25))
+                    .gap(tk.r(0.5))
+                    .label(view::signing_rule(s.k, n))
+                    .child(counter(tk, true, s.k, n))
+                    .child(caption(tk, &t("connections:pro.of")))
+                    .child(counter(tk, false, n, s.script.max_signers())),
+            ],
+        )
+    };
+    let advanced = || {
+        crate::ui::icon_button(
+            tk,
+            "pro-advanced",
+            &I::SLIDERS_HORIZONTAL,
+            &t("connections:pro.advanced"),
+        )
+        .expanded(s.advanced)
+        .on_press(|a: &mut App| a.wallets.pro.advanced = !a.wallets.pro.advanced)
+    };
+    let inline = layout.split && n > 1;
+    let rule = rule.key("pro-rule");
+    let script = script.key("pro-script-group");
+    let mut controls = setup_columns(tk, layout, rule, script).key("pro-types");
+    if inline {
+        controls = row()
             .w_full()
-            .gap(tk.r(0.85))
-            .child(layout.columns(tk, rule, script_field(tk, s, layer)));
-    if n > 1 {
-        policy = policy.child(
-            row()
-                .key("pro-quorum")
-                .w_full()
-                .center_y()
-                .gap(tk.r(1.3))
-                .flex_wrap()
-                .child(counter(tk, true, s.k, n))
-                .child(counter(tk, false, n, s.script.max_signers()))
-                .child(
-                    text(view::signing_rule(s.k, n))
-                        .font(tk.tsm(550.))
-                        .color(tk.muted_fg),
-                ),
-        );
+            .items_end()
+            .gap(tk.r(if layout.roomy_setup(tk) { 2. } else { 1. }))
+            .key("pro-policy-row")
+            .child(controls.w(0.).grow(1.))
+            .child(quorum().w(tk.r(14.)).key("pro-count"));
     }
+    let mut policy = col().w_full().gap(tk.r(1.));
+    if n > 1 && !inline {
+        policy = policy.child(controls);
+        controls = quorum().key("pro-count");
+    }
+    policy = policy.child(
+        row()
+            .w_full()
+            .items_end()
+            .gap(tk.r(0.8))
+            .key("pro-last-row")
+            .child(controls.w(0.).min_w(0.).grow(1.))
+            .children(s.adding.then(advanced)),
+    );
     if matches!(
         s.script,
         Script::Pkh | Script::ShWpkh | Script::ShWsh | Script::Sh
@@ -1238,24 +1375,31 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
         policy =
             policy.child(ui::helper(tk, &t("connections:pro.watchScript")).key("pro-watch-script"));
     }
-    if s.adding
-        && matches!(s.slots[s.index].source, Source::Choose | Source::Airgap)
-        && let Some(path) = account_path(s)
-    {
-        policy = policy.child(
-            ui::helper(tk, &format!("{}  ·  {path}", t("connections:pro.path")))
-                .key("pro-path-hint"),
-        );
-    }
-    if s.slots.iter().any(|slot| !slot.key.text.trim().is_empty()) {
-        let hint = if n > 1 {
-            "connections:pro.resize"
-        } else {
-            "connections:pro.resetKey"
-        };
-        policy = policy.child(ui::helper(tk, &t(hint)).key("pro-reset-hint"));
+    if s.adding && s.advanced {
+        policy = policy.child(keystore::policy(tk, s));
+        if let Some(path) = account_path(s)
+            && s.slots[s.index].summary.is_none()
+        {
+            policy = policy.child(
+                ui::helper(tk, &format!("{}  ·  {path}", t("connections:pro.path")))
+                    .key("pro-path-hint"),
+            );
+        }
     }
     policy
+}
+
+// A pair of short setup fields fits below the general workspace breakpoint.
+fn setup_columns(tk: &Tk, layout: workspace::Layout, left: El, right: El) -> El {
+    if layout.width >= tk.r(35.) {
+        row()
+            .w_full()
+            .gap(tk.r(if layout.roomy_setup(tk) { 2. } else { 1. }))
+            .child(left.w(0.).min_w(0.).grow(1.))
+            .child(right.w(0.).min_w(0.).grow(1.))
+    } else {
+        col().w_full().gap(tk.r(0.8)).child(left).child(right)
+    }
 }
 
 fn change_source(s: &mut Setup, source: Source) {
@@ -1264,6 +1408,7 @@ fn change_source(s: &mut Setup, source: Source) {
     s.scan = None;
     s.signer().model = None;
     s.signer().source = source;
+    s.signer().summary = None;
 }
 
 fn back_to_keys(a: &mut App) {
@@ -1311,7 +1456,7 @@ fn signer_panel(
     let model = slot.model;
     #[cfg(feature = "tooling")]
     let model = model.or_else(|| simulation::model(s));
-    if let Some(model) = model {
+    if let Some(model) = model.filter(|_| slot.summary.is_none()) {
         let head = row()
             .w_full()
             .min_h(tk.r(1.45))
@@ -1320,12 +1465,11 @@ fn signer_panel(
             .child(usb::logo(a, tk, model.source()))
             .child(workspace::heading(tk, model.label()));
         items.push(head);
-    } else if n > 1 {
-        items.push(workspace::heading(tk, &roster::number(s.index)));
-    } else if slot.source == Source::Choose {
+    } else if n == 1 && slot.source == Source::Choose {
         items.push(workspace::heading(tk, &t("connections:pro.addKeys")));
     }
     if slot.source != Source::Choose
+        && slot.summary.is_none()
         && s.scan.is_none()
         && (n > 1 || slot.source == Source::Public || !slot.key.text.is_empty())
     {
@@ -1357,43 +1501,68 @@ fn signer_panel(
         )
         .on_press(pick_bsms)
     };
-    match slot.source {
-        Source::Choose => {
-            let usb = view::tile(
-                tk,
-                "pro-connected",
-                &I::CABLE,
-                &t("connections:pro.connected"),
-                &t("connections:pro.usb"),
-                false,
-            )
-            .on_press(|a: &mut App| change_source(&mut a.wallets.pro, Source::Connected));
-            let file = view::tile(
-                tk,
-                "pro-file",
-                &I::FILE_INPUT,
-                &t("connections:pro.airgap"),
-                &t("connections:pro.fileHelp"),
-                false,
-            )
-            .on_press(|a: &mut App| change_source(&mut a.wallets.pro, Source::Airgap));
-            let manual = view::tile(
-                tk,
-                "pro-manual",
-                &I::CLIPBOARD_COPY,
-                &t("connections:pro.paste"),
-                &t("connections:pro.hint"),
-                false,
-            )
-            .on_press(|a: &mut App| change_source(&mut a.wallets.pro, Source::Public));
-            items.push(layout.columns(tk, usb, file));
-            items.push(if n > 1 {
-                layout.columns(tk, manual, bsms())
+    match (&slot.summary, slot.source) {
+        (Some(summary), _) => items.push(summary.panel(a, tk, layout, slot)),
+        (_, Source::Choose) => {
+            let wide = layout.width >= tk.r(33.);
+            let mut sources = if wide {
+                row()
+                    .min_h(tk.r(if layout.split { 14. } else { 10. }))
+                    .center_y()
             } else {
-                manual
-            });
+                col()
+            };
+            for (key, icon, title, hint, source) in [
+                (
+                    "pro-connected",
+                    &I::CABLE,
+                    "connections:pro.usbDevice",
+                    "connections:pro.usbHint",
+                    Source::Connected,
+                ),
+                (
+                    "pro-file",
+                    &I::SCAN_LINE,
+                    "connections:pro.offlineSource",
+                    "connections:pro.offlineHint",
+                    Source::Airgap,
+                ),
+                (
+                    "pro-manual",
+                    &I::KEY_ROUND,
+                    "connections:pro.pasteKey",
+                    if n > 1 {
+                        "connections:pro.publicMulti"
+                    } else {
+                        "connections:pro.publicSingle"
+                    },
+                    Source::Public,
+                ),
+            ] {
+                let label = t(title);
+                let action = if wide {
+                    col().w(0.).grow(1.).min_h(tk.r(6.5)).gap(tk.r(0.9))
+                } else {
+                    row().w_full().min_h(tk.r(3.25)).gap(tk.r(0.75))
+                };
+                sources = sources.child(
+                    action
+                        .key(key)
+                        .role("button")
+                        .focusable(true)
+                        .center()
+                        .radius(tk.r(0.6))
+                        .hover(tk.accent)
+                        .label(label.clone())
+                        .help(t(hint))
+                        .child(ic(icon, tk.r(if wide { 1.65 } else { 1.15 }), tk.fg))
+                        .child(text(label).font(tk.tsm(520.)).color(tk.fg))
+                        .on_press(move |a: &mut App| change_source(&mut a.wallets.pro, source)),
+                );
+            }
+            items.push(sources.w_full().gap(tk.r(0.6)));
         }
-        Source::Airgap => {
+        (_, Source::Airgap) => {
             let scan = view::tile(
                 tk,
                 "air-scan",
@@ -1433,7 +1602,7 @@ fn signer_panel(
             }
             items.push(ui::helper(tk, &t("connections:pro.airHelp")));
         }
-        Source::Connected if slot.key.text.is_empty() => {
+        (_, Source::Connected) if slot.key.text.is_empty() => {
             items.push(path_editor(tk, s, layout));
             #[cfg(feature = "tooling")]
             if s.simulation {
@@ -1447,7 +1616,14 @@ fn signer_panel(
                     &t("connections:pro.simulateRead"),
                     ready,
                 );
-                actions.push(if ready { b.on_press(simulate_read) } else { b });
+                actions.push(if ready {
+                    b.on_press(|a: &mut App, tx: &mut Tx| {
+                        simulate_read(a);
+                        reveal_summary(&a.wallets.pro, tx);
+                    })
+                } else {
+                    b
+                });
                 if !ready {
                     items.push(ui::helper(tk, &t("connections:pro.simulationPath")));
                 }
@@ -1488,76 +1664,60 @@ fn signer_panel(
                 ));
             }
         }
-        _ if slot.key.text.trim().starts_with("BSMS ")
-            && public_input(&slot.key.text).is_some() =>
-        {
-            let origin = slot
-                .key
-                .text
-                .lines()
-                .nth(2)
-                .and_then(|line| line.split_once(']'))
-                .map(|(origin, _)| origin.trim_start_matches('['))
-                .unwrap_or_default();
-            items.push(
-                ui::card(tk)
-                    .padding(tk.r(1.))
-                    .gap(tk.r(0.65))
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(tk.r(0.5))
-                            .child(ic(&I::FILE_CHECK, tk.r(1.15), tk.chart_btc))
-                            .child(workspace::heading(tk, "BSMS 1.0").w(0.).grow(1.)),
-                    )
-                    .child(
-                        text(origin.to_owned())
-                            .font(tk.tsm(500.).mono())
-                            .color(tk.fg)
-                            .wrap_anywhere()
-                            .w_full(),
-                    )
-                    .child(ui::helper(tk, &t("connections:draft.bsmsPending"))),
-            );
+        (_, Source::Connected) => {
+            items.push(crate::ui::error_line(tk, t("connections:pro.usbError")));
         }
-        _ => {
+        (_, Source::Public) => {
             let label = t("connections:pro.xpub");
-            if slot.source == Source::Connected {
-                let origin = |label: &str, value: &str| {
-                    ui::group(
+            let empty = slot.key.text.trim().is_empty();
+            let mut heading = row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .flex_wrap()
+                .child(caption(tk, &label));
+            if n > 1 && empty {
+                heading = heading.child(
+                    button(
                         tk,
-                        vec![
-                            ui::label(tk, &t(label)),
-                            text(value.to_owned())
-                                .font(tk.tsm(500.).mono())
-                                .color(tk.fg)
-                                .wrap_anywhere()
-                                .w_full(),
-                        ],
+                        "pro-bsms-key",
+                        Variant::Link,
+                        Size::Xs,
+                        Some(&I::FILE_CHECK),
+                        &t("connections:draft.bsmsKey"),
+                        true,
                     )
-                };
-                items.push(layout.columns(
-                    tk,
-                    origin("connections:pro.fingerprint", &slot.fp.text),
-                    origin("connections:pro.path", &slot.path.text),
-                ));
-                items.push(ui::group(
+                    .help(t("connections:draft.bsmsKeyHint"))
+                    .on_press(pick_bsms),
+                );
+            } else if !empty {
+                heading = heading.child(
+                    button(
+                        tk,
+                        "pro-summarize",
+                        Variant::Link,
+                        Size::Xs,
+                        Some(&I::KEY_ROUND),
+                        &t("connections:pro.summarize"),
+                        true,
+                    )
+                    .on_press(|a: &mut App, tx: &mut Tx| {
+                        let s = &mut a.wallets.pro;
+                        if let Some(summary) = Summary::read(s, Via::Paste) {
+                            s.slots[s.index].summary = Some(summary);
+                            s.error = None;
+                            reveal_summary(s, tx);
+                        } else {
+                            s.error = Some(t("connections:pro.invalid"));
+                        }
+                    }),
+                );
+            }
+            items.push(
+                ui::group(
                     tk,
                     vec![
-                        ui::label(tk, &label),
-                        text(slot.key.text.clone())
-                            .font(tk.txs(400.0).mono())
-                            .color(tk.fg)
-                            .wrap_anywhere()
-                            .w_full(),
-                    ],
-                ));
-            } else {
-                items.push(ui::group(
-                    tk,
-                    vec![
-                        ui::label(tk, &label),
+                        heading,
                         ui::textarea(
                             tk,
                             "pro-key",
@@ -1569,18 +1729,42 @@ fn signer_panel(
                             |a| &mut a.wallets.pro.signer().key,
                         ),
                     ],
-                ));
-                if slot.key.text.trim().starts_with(['[', '{'])
-                    || slot.key.text.trim().starts_with("BSMS ")
-                {
-                    items.push(ui::helper(tk, &t("connections:pro.embedded")));
-                } else {
-                    items.push(field(tk, "fingerprint", &slot.fp, |a| {
-                        &mut a.wallets.pro.signer().fp
-                    }));
-                    items.push(path_editor(tk, s, layout));
-                    items.push(ui::helper(tk, &t("connections:pro.origin")));
-                }
+                )
+                .key("pro-public-input"),
+            );
+            let embedded = slot.key.text.trim().starts_with(['[', '{'])
+                || slot.key.text.trim().starts_with("BSMS ");
+            // A pasted origin already supplies both values. Preserve access
+            // to any explicit overrides, even while replacing the key.
+            let bare = !empty && !embedded;
+            let fingerprint = (bare || !slot.fp.text.trim().is_empty()).then(|| {
+                field(tk, "fingerprint", &slot.fp, |a| {
+                    &mut a.wallets.pro.signer().fp
+                })
+            });
+            let path = (bare || slot.custom).then(|| path_editor(tk, s, layout));
+            match (fingerprint, path) {
+                (Some(fp), Some(path)) if layout.roomy_setup(tk) => items.push(
+                    row()
+                        .w_full()
+                        .gap(tk.r(2.))
+                        .child(fp.w(0.).grow(1.))
+                        .child(path.w(0.).grow(2.)),
+                ),
+                (fp, path) => items.extend(fp.into_iter().chain(path)),
+            }
+            if !empty {
+                items.push(
+                    ui::helper(
+                        tk,
+                        &t(if embedded {
+                            "connections:pro.embedded"
+                        } else {
+                            "connections:pro.origin"
+                        }),
+                    )
+                    .key("pro-origin-hint"),
+                );
             }
         }
     }
@@ -1636,7 +1820,9 @@ fn signer_panel(
 }
 pub(super) fn escape(a: &mut App) {
     let s = &a.wallets.pro;
-    if s.menu {
+    if s.pending_change.is_some() {
+        a.wallets.pro.pending_change = None;
+    } else if s.menu {
         a.wallets.pro.menu = false;
     } else if s.discovery.is_some() {
         discovery::back(a);
@@ -1670,7 +1856,8 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
             }),
         )
     };
-    let mut content = col().w_full().gap(tk.r(1.));
+    let roomy = layout.roomy_setup(tk) && step == 0;
+    let mut content = col().w_full().gap(tk.r(if roomy { 1.85 } else { 1. }));
     if let Some(parent) = &s.parent {
         let mut line = row()
             .w_full()
@@ -1694,7 +1881,9 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         content = content.child(line);
     }
     let mut actions = Vec::new();
-    if let Some(error) = &s.error {
+    if let Some(error) = &s.error
+        && s.pending_change.is_none()
+    {
         content = content.child(crate::ui::error_line(tk, error));
     }
     if let Some(issue) = s.network_issue {
@@ -1740,6 +1929,33 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                 );
             }
         }
+    } else if let Some(change) = s.pending_change {
+        let prompt = match change {
+            PolicyChange::Count(n) if n > 1 && s.slots.len() > 1 => "connections:pro.resize",
+            _ => "connections:pro.resetKey",
+        };
+        content = content.child(
+            text(t(prompt))
+                .role("alert")
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap()
+                .w_full(),
+        );
+        actions.push(
+            choice(tk, "cancel-change", &t("common:actions.cancel"), false)
+                .on_press(|a: &mut App| a.wallets.pro.pending_change = None),
+        );
+        actions.push(
+            choice(tk, "confirm-change", &t("common:actions.confirm"), true).on_press(
+                |a: &mut App| {
+                    let s = &mut a.wallets.pro;
+                    if let Some(change) = s.pending_change.take() {
+                        s.apply_change(change);
+                    }
+                },
+            ),
+        );
     } else if let Some(scan) = &s.discovery {
         content = content.child(discovery::panel(a, tk, scan, &mut actions));
     } else if s.busy.is_some() {
@@ -1790,11 +2006,12 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                 );
                 parent_panel(tk, s, &mut fields, &mut actions);
             }
-            // Keep the signer list mounted but give each signer's controls independent focus and edit state.
+            // Keep the signer tabs mounted but give each signer's controls independent focus and edit state.
             let slot = &s.slots[s.index];
             let stage = match slot.source {
                 _ if !s.adding => "parent",
                 _ if s.scan.is_some() => "scan",
+                _ if slot.summary.is_some() => "summary",
                 Source::Choose => "choose",
                 Source::Airgap => "file",
                 Source::Public => "paste",
@@ -1805,20 +2022,24 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                 .key(format!("pro-editor-{}-{}-{stage}", s.script.id(), s.index))
                 .w_full()
                 .min_w(0.)
-                .gap(tk.r(1.))
-                .children(
-                    fields
-                        .into_iter()
-                        .map(|field| row().w_full().child(field.w_full())),
-                );
+                .gap(tk.r(if roomy { 1.35 } else { 1. }))
+                .children(fields.into_iter().map(|field| {
+                    let mut wrapper = row().w_full();
+                    if let Some(key) = field.key_ref() {
+                        wrapper = wrapper.key(format!("row-{key}"));
+                    }
+                    wrapper.child(field.w_full())
+                }));
             if s.scan.is_some() {
                 content = content.child(editor);
             } else {
-                content = content
-                    .child(policy_panel(tk, s, layout, layer).key("pro-policy"))
-                    .child(workspace::divider(tk).key("pro-divider"));
-                content = content.child(roster::with_editor(tk, s, layout, editor));
-                if matches!(s.slots[s.index].source, Source::Public | Source::Airgap) {
+                content = content.child(policy_panel(tk, s, layout, layer).key("pro-policy"));
+                if !s.adding || s.slots.len() == 1 {
+                    content = content.child(workspace::divider(tk).key("pro-divider"));
+                }
+                content = content.child(roster::with_editor(tk, s, editor, roomy));
+                if slot.summary.is_none() && matches!(slot.source, Source::Public | Source::Airgap)
+                {
                     content = content.child(ui::helper(tk, &t("connections:pro.help")));
                 }
             }
@@ -1828,7 +2049,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         ("connections:pro.keys", &I::KEY_ROUND),
         ("connections:walletTask.review", &I::SHIELD_CHECK),
     ];
-    workspace::Page {
+    let page = workspace::Page {
         key,
         title,
         wallet: None,
@@ -1840,7 +2061,14 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         actions,
         close,
     }
-    .render_with_preview(tk, layout, None)
+    .render_with_preview(tk, layout, None);
+    // Keep the footer in place as the user switches between signer tabs.
+    // The dialog host caps the height and the body scrolls in short windows.
+    if in_dialog(a) && s.adding && s.slots.len() > 1 && step == 0 && s.pending_change.is_none() {
+        page.h(tk.r(43.))
+    } else {
+        page
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -1974,6 +2202,64 @@ mod tests {
     }
 
     #[test]
+    fn signer_dialog_keeps_actions_in_place_and_only_requests_missing_origins() {
+        for size in [(1360., 900.), (720., 620.)] {
+            let mut rt = rune::App::new(rune::AppSpec::new(
+                "wallet-setup-dialog",
+                size,
+                bitbox_setup,
+                crate::view_app,
+            ))
+            .headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.shell.window_w = size.0;
+                a.shell.window_h = size.1;
+                a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                    name: "Test".into(),
+                    ..Default::default()
+                });
+                network_answer(a, Ok(json!({"network":"signet"})));
+            });
+            let settle = |rt: &mut rune::Runtime<App>| {
+                rt.frame(1. / 60.);
+                rt.settle_all();
+                rt.frame(1. / 60.);
+            };
+            let rect = |rt: &rune::Runtime<App>, key: &str| {
+                rt.elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .rect
+            };
+            settle(&mut rt);
+            rt.click("pro-multi");
+            settle(&mut rt);
+            let footer = rect(&rt, "wallet-task-actions");
+            assert!(footer[1] + footer[3] <= size.1);
+            for key in ["pro-slot-1", "pro-manual"] {
+                rt.click(key);
+                settle(&mut rt);
+                assert!((rect(&rt, "wallet-task-actions")[1] - footer[1]).abs() < 1.);
+            }
+            assert!(rt.find("pro-key-field").is_some());
+            assert!(rt.find("pro-fingerprint-field").is_none());
+            rt.update(|a, _| a.wallets.pro.signer().key = TextEdit::new("tpub"));
+            settle(&mut rt);
+            assert!(rt.find("pro-fingerprint-field").is_some());
+            assert!(rt.find("pro-accountIndex-field").is_some());
+            rt.update(|a, _| {
+                let slot = a.wallets.pro.signer();
+                slot.fp = TextEdit::new("12345678");
+                slot.key = TextEdit::new("[abcdef01/48'/1'/0'/2']tpub");
+            });
+            settle(&mut rt);
+            assert!(rt.find("pro-fingerprint-field").is_some());
+            assert!(rt.find("pro-accountIndex-field").is_none());
+        }
+    }
+
+    #[test]
     fn large_setup_keeps_signers_reachable_without_replacing_the_editor() {
         for size in [(1200., 820.), (720., 820.)] {
             let mut rt = rune::App::new(rune::AppSpec::new(
@@ -2012,12 +2298,8 @@ mod tests {
             };
             let list = rect("pro-slots");
             let editor = rect("pro-connected");
-            assert!(list[3] <= rt.state.tk().r(15.5) + 1.);
-            if size.0 > 1000. {
-                assert!(list[0] + list[2] <= editor[0]);
-            } else {
-                assert!(list[1] + list[3] <= editor[1]);
-            }
+            assert!(list[1] + list[3] <= editor[1]);
+            assert!(rect("pro-slot-1")[0] > rect("pro-slot-0")[0]);
             for query in ["15", "VIEN", "C7D8"] {
                 rt.update(|a, _| a.wallets.pro.search = TextEdit::new(query));
                 rt.frame(1. / 60.);
@@ -2030,6 +2312,17 @@ mod tests {
             assert_eq!(rt.state.wallets.pro.index, 14);
             assert!(rt.state.wallets.pro.search.text.is_empty());
             assert!(rt.find("pro-key-field").is_some());
+            let selected = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("pro-slot-14"))
+                .unwrap();
+            assert!(selected.visible[2] >= selected.rect[2] - 1.);
+            rt.click("pro-total-−");
+            rt.settle_all();
+            assert_eq!(rt.state.wallets.pro.slots.len(), 15);
+            rt.click("pro-cancel-change");
+            rt.settle_all();
             rt.click("pro-next-key");
             rt.settle_all();
             let s = &rt.state.wallets.pro;
@@ -2037,12 +2330,17 @@ mod tests {
             assert_eq!(s.slots[14].key.text, "demo-public-account");
             assert_eq!(s.k, 12);
             assert!(s.usb.is_none() && s.review.is_none());
+            rt.click("pro-total-−");
+            rt.settle_all();
+            rt.click("pro-confirm-change");
+            rt.settle_all();
+            assert_eq!(rt.state.wallets.pro.slots.len(), 14);
         }
     }
 
     #[test]
     fn setup_keeps_usb_actions_together_when_fields_stack() {
-        for size in [(1260., 820.), (680., 520.)] {
+        for size in [(1260., 820.), (680., 520.), (520., 620.)] {
             let mut rt = rune::App::new(rune::AppSpec::new(
                 "wallet-setup",
                 size,
@@ -2078,6 +2376,7 @@ mod tests {
             assert!(back[0] + back[2] < read[0] && read[1] + read[3] <= size.1);
             let script = rect("pro-script");
             let edit = rect("pro-custom-path");
+            assert!(rt.find("pro-slots").is_none());
             if size.0 > 1000. {
                 let rule = rect("pro-single");
                 assert!(script[0] > rule[0] + rule[2]);
@@ -2087,7 +2386,11 @@ mod tests {
                 let gap = read[1] - (last[1] + last[3]);
                 assert!((0.0..rt.state.tk().r(3.)).contains(&gap), "gap {gap}");
             } else {
-                assert!(script[1] > rect("pro-single")[1]);
+                if size.0 > 600. {
+                    assert!(script[0] > rect("pro-single")[0]);
+                } else {
+                    assert!(script[1] > rect("pro-single")[1]);
+                }
                 assert!(edit[1] > script[1] + script[3]);
             }
             if size.0 > 1000. {

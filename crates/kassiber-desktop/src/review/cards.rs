@@ -1936,6 +1936,12 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                 );
             if let Some(root) = it.root() {
                 let rid = s(root, "transaction_id");
+                let root_name = if hidden {
+                    t("common:state.hidden")
+                } else {
+                    model::root_label(root)
+                };
+                let waits_on = tr("journals:quarantine.queue.waitsOn", &[("root", &root_name)]);
                 li = li.child(
                     row()
                         .key(format!("rv-wait-root-{}", it.id))
@@ -1943,23 +1949,12 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                         .center_y()
                         .radius(tk.r(0.125))
                         .role("button")
-                        .label(tr(
-                            "journals:quarantine.queue.waitsOn",
-                            &[("root", &model::root_label(root))],
-                        ))
+                        .label(waits_on.clone())
                         .focusable(true)
                         .on_press(move |a: &mut App| {
                             super::links::open_waiting_row(a, &rid, "details", None)
                         })
-                        .child(sensitive(
-                            tr(
-                                "journals:quarantine.queue.waitsOn",
-                                &[("root", &model::root_label(root))],
-                            ),
-                            tk.txs(400.0),
-                            tk.muted_fg,
-                            hidden,
-                        ))
+                        .child(sensitive(waits_on, tk.txs(400.0), tk.muted_fg, hidden))
                         .child(ic(&I::ARROW_RIGHT, tk.r(0.75), tk.muted_fg)),
                 );
             }

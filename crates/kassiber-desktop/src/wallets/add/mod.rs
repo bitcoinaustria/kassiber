@@ -899,6 +899,34 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             1440.
         });
     let win_h = crate::shell::window_h(app);
+    if super::pro::in_dialog(app) {
+        let mut menus = Vec::new();
+        let width = super::workspace::setup_width(tk, win_w);
+        // The catalog and the editor have different heights. Center the
+        // editor independently of the catalog's remembered opening position.
+        let max_h = crate::shell::dialog_max_h(tk, win_h);
+        let height = cx
+            .layout_size("add-connection-dialog")
+            .map_or(max_h, |s| s[1]);
+        let top = crate::shell::dialog_floor(tk) + (max_h - height).max(0.) * 0.5;
+        let panel = super::pro::page(app, cx, tk, &mut menus)
+            .key("add-connection-dialog")
+            .w(width)
+            .max_h(max_h)
+            .role("dialog")
+            .modal(true, super::pro::close);
+        layer.push(
+            crate::shell::window_backdrop(
+                "add-scrim",
+                tk.glass_backdrop.alpha(if tk.dark { 0.62 } else { 0.24 }),
+            )
+            .on_press(super::pro::close)
+            .role("none"),
+        );
+        layer.push(crate::shell::centered(panel, win_w, width, top));
+        layer.extend(menus);
+        return;
+    }
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
     let inbox = st(app).step == Step::Setup && st(app).form.inbox_file.is_some();
     let max_w: f32 = if inbox {
@@ -909,24 +937,6 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         960.0
     };
     let width = max_w.min(win_w - tk.r(2.0));
-    if super::pro::in_dialog(app) {
-        let mut menus = Vec::new();
-        let width = width.min(tk.r(55.));
-        let panel = super::pro::page(app, cx, tk, &mut menus)
-            .key("add-connection-dialog")
-            .w(width)
-            .max_h(crate::shell::dialog_max_h(tk, win_h))
-            .role("dialog")
-            .modal(true, super::pro::close);
-        layer.push(
-            crate::shell::window_backdrop("add-scrim", tk.glass_backdrop)
-                .on_press(super::pro::close)
-                .role("none"),
-        );
-        layer.push(crate::shell::centered(panel, win_w, width, top));
-        layer.extend(menus);
-        return;
-    }
     let picking = st(app).step == Step::Source;
     let devices = hardware::active(app);
     let compact_import = st(app).step == Step::Setup && selected(app).id == "descriptor";

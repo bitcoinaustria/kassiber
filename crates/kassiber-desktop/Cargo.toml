@@ -26,6 +26,8 @@ async-hwi = { version = "=0.0.35", default-features = false, features = ["bitbox
 trezor-client = { version = "=0.1.6", default-features = false, features = ["bitcoin"] }
 tokio = { version = "1", features = ["rt", "time"] }
 bitcoin = { version = "0.32", features = ["base64"] }
+# LifeHash v2 for local recognition of public master fingerprints.
+bc-lifehash = "=0.1.0"
 qr_code = { version = "=2.0.0", default-features = false }
 # Rust Bitcoin's BIP370 codec and the BC-UR transport. QR images can also be
 # opened locally on hosts without the native camera capture service.

@@ -42,6 +42,48 @@ impl Script {
             Sh => "p2sh",
         }
     }
+    /// Select the same public account for display and validation. These are
+    /// unverified input fields until the daemon checks the complete policy.
+    pub fn export_fields(self, data: &serde_json::Value) -> Option<(&str, &str, &str)> {
+        let section = match self {
+            Script::Wpkh => "bip84",
+            Script::ShWpkh => "bip49",
+            Script::Pkh => "bip44",
+            Script::Tr => "bip86",
+            Script::Wsh => "bip48_2",
+            Script::ShWsh => "bip48_1",
+            Script::Sh => "bip45",
+        };
+        let item = data.get(section).unwrap_or(data);
+        let field = |names: &[&str]| names.iter().find_map(|name| item[*name].as_str());
+        // Coldcard generic JSON, multisig JSON and standard keystore exports.
+        let origin = data["xfp"]
+            .as_str()
+            .or_else(|| field(&["masterFingerprint", "master_fingerprint", "xfp"]))?;
+        let (xpub, deriv) = if Script::choices(true).contains(&self) && data[self.id()].is_string()
+        {
+            let xpub = data[self.id()].as_str()?;
+            (xpub, data[format!("{}_deriv", self.id())].as_str()?)
+        } else {
+            let xpub = field(&["xpub", "extendedPublicKey"])?;
+            (xpub, field(&["deriv", "derivation", "path"])?)
+        };
+        Some((origin, deriv, xpub))
+    }
+
+    /// The desktop supplies display aliases, the daemon validated key origins.
+    pub fn policy_text(self, k: usize, keys: &str) -> String {
+        match self {
+            Script::Pkh => format!("pkh({keys})"),
+            Script::Wpkh => format!("wpkh({keys})"),
+            Script::ShWpkh => format!("sh(wpkh({keys}))"),
+            Script::Tr => format!("tr({keys})"),
+            Script::Sh => format!("sh(sortedmulti({k},{keys}))"),
+            Script::Wsh => format!("wsh(sortedmulti({k},{keys}))"),
+            Script::ShWsh => format!("sh(wsh(sortedmulti({k},{keys})))"),
+        }
+    }
+
     pub fn standard(self, coin: u32, account: u32) -> Vec<u32> {
         use Script::*;
         match self {
