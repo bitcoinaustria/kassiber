@@ -340,6 +340,33 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
                 "deemed disposal",
             ],
         ),
+        "/review/address" => (
+            "Check an address",
+            &["reconcile", "abgleich", "txid", "ownership", "adresse"],
+        ),
+        "/review/exports" => (
+            "Compare a tax export",
+            &[
+                "reconcile",
+                "abgleich",
+                "cointracking",
+                "blockpit",
+                "steuerexport",
+            ],
+        ),
+        "/review/payments" => (
+            "Find a P2P trade",
+            &[
+                "reconcile",
+                "abgleich",
+                "bank",
+                "statement",
+                "payment",
+                "kontoauszug",
+                "zahlung",
+                "revolut",
+            ],
+        ),
         "/review" => (
             "Review",
             &[
@@ -1351,6 +1378,9 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize) -> El {
 /// A page result's icon (`iconKey` in search/appSearch.ts through ShellSearch's icon map).
 fn page_icon(href: &str) -> &'static Icon {
     match href {
+        "/review/address" => &I::FINGERPRINT,
+        "/review/exports" => &I::ARROW_LEFT_RIGHT,
+        "/review/payments" => &I::LANDMARK,
         "/overview" => &I::GAUGE,
         "/transactions" | "/transfers" | "/chain-analysis" | "/custody-gaps" => {
             &I::ARROW_LEFT_RIGHT
@@ -1445,6 +1475,29 @@ mod tests {
         a.shell.toggle(Popup::Search);
         assert!(a.shell.resolved.is_none());
     }
+    #[test]
+    fn review_checks_are_searchable_by_task_and_legacy_name() {
+        let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        for (q, route) in [
+            ("bank", "/review/payments"),
+            ("blockpit", "/review/exports"),
+            ("txid", "/review/address"),
+            ("reconcile", "/review/payments"),
+        ] {
+            a.shell.search = rune::TextEdit::new(q);
+            assert!(has(&a, Group::Pages, route), "{q}");
+        }
+        for (old, new) in [
+            ("/reconcile", "/review/address"),
+            ("/reconcile?mode=tools", "/review/exports"),
+            ("/reconcile?mode=payments", "/review/payments"),
+        ] {
+            a.navigate(old);
+            assert_eq!(a.route.0, new);
+        }
+    }
+
     #[test]
     fn amounts_match_exact_whole_satoshis() {
         let idx = TransactionIndex(vec![(0, "12345".into(), 12345.), (1, "".into(), 123.)]);

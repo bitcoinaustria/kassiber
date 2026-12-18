@@ -541,7 +541,10 @@ local confirmation without a network check. It cannot authorize a payment.
 folders locally. **Start with files** leads there after initial book setup.
 Review the date ranges and suggested sources. Smart Import includes
 supported crypto automatically when setting up a mixed export. Open
-**Reconcile → P2P payments** to check a possible trade against a bank payment. Clear the preview to discard the selection.
+**Review → Run a check → Find a P2P trade** to compare a payment manually.
+**Find payments** on a recognized statement checks up to 20 preview lines
+locally and stops at the first possible trade or error. Leaving the check
+discards the selection. Saving a statement as evidence is a separate action.
 
 **Transactions → Timeline** arranges the filtered transaction pages already
 loaded in this book by wallet and UTC year, month or day. Time runs left to
@@ -845,7 +848,7 @@ deferred reporting-language policy in [i18n.md](i18n.md).
 
 **Trace these funds** in a transaction's context menu opens
 **Source of funds** directly on **Trace & resolve** for the full selected
-transaction. Under **Extras → Source of funds**, search for a transaction
+transaction. Under **Reports → Source of funds**, search for a transaction
 or use **Filters** to narrow the list by direction, period, status, network,
 asset or wallet. The filter count excludes the search text.
 Opening an incomplete route assembles local links once per target and book
@@ -1054,14 +1057,25 @@ coverage) are a secondary section of the same route; linking rules and saved
 views open in a sheet from the menu. A rule reads as one sentence (what it
 matches, then the kind and treatment it records), marks the suggestions it
 matches with a Rule chip and fills in its terms when they are linked; deleting
-one asks first. The
-pages with the remaining full tools (Journals, Reconcile and
-Source Funds) sit under Extras above the calculators; the fold opens and is
-marked whenever one of its pages is open, however you got there.
-**Moves between your wallets** comes first, because linking a move often
-clears a quarantine cause with it. **Can't be booked yet** holds the
-quarantine causes, as [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
-describes, with the journal freshness warning above them. Each cause card
+one asks first.
+
+**Transactions** reveals Transfers. **Reports** reveals Journals, Source of
+funds and Exit Tax. **Analysis** expands to Privacy Mirror, Key Exposure
+and Chain Analysis. Developer tools enable Exit Tax and show Network Monitor
+next to Logs. Open the Assistant from the side panel or search for the full
+page. The existing page shortcuts and direct links still work.
+
+**Review → Run a check** opens a payment, address or tax export check,
+even with an empty inbox. Search also recognizes Reconcile. **Review with AI**
+asks the assistant to group related evidence and prepare a batch for approval.
+When several exact transfers qualify, Review folds them together and shows
+the first exception with both amounts and wallets.
+**Later** moves it to the back of this visit’s queue without saving a decision.
+**Suggested links** comes first because linking a move often clears a hold.
+When several transactions share a cause, Review shows the number of issues
+alongside the affected transactions. It counts dependent transactions
+separately. See [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
+for how the book groups these causes. Each cause card
 keeps the full instruction behind its info button where its buttons already
 say what to do. Each card lists its
 transactions folded to three, with one Show more that shows the rest of the
@@ -1076,7 +1090,7 @@ was read. Rate fields and their confirmation name each transaction's own
 asset, including when a cause holds several assets. Up to 50 typed prices go
 through one previewed step as
 `price_override` operations, each saved as exact and revertible from the
-transaction's history. **Moves between your wallets** lists the transfer
+transaction's history. **Suggested links** lists the transfer
 and swap candidates from `ui.transfers.suggest` as table rows with the same
 edges in every row: the date, the route between the two wallets with their
 rails' logos (chain, Lightning, Liquid), one amount with the fee under it
@@ -1094,13 +1108,17 @@ kind and policy, or a matching rule's; a likely match or one with competitors
 has Review…, which opens Link manually on its send with the alternatives as the
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
 receipt. Exact candidates with carrying-value policy, no competing
-match and no ownership proof can be linked in groups of up to 50.
+match and no ownership proof can be linked in groups of up to 250.
+Preview the group directly, or select the exact matches and untick exceptions
+across pages of 20. Clearing the selection leaves nothing selected. If there are
+more than 250 eligible matches, the remainder stay in the queue.
 `ui.review.plan` binds their exact transaction IDs, policies, input version and
-book to the confirmation; `ui.review.apply` refuses stale confirmations and
+book to the confirmation. `ui.review.apply` refuses stale confirmations and
 applies the preview atomically. Taxable and ownership-graph candidates stay
 one at a time. A decision can be undone for 20 seconds
 (`ui.transfers.unpair`, or `ui.transfers.dismissals.delete` for a dismissal).
-Once the owner stops deciding, the journals recalculate. That is local and
+Bulk approval stores the rebuilt journals and a verified receipt together.
+Individual decisions trigger a recalculation once the owner stops deciding. That is local and
 makes no network request. The queued refresh survives navigation, including a
 decision response received after leaving Review. It carries the originating
 book scope and is abandoned after a book switch, leaving that book visibly
@@ -1349,7 +1367,7 @@ is local-only, read-only, advisory-only, shows degraded states instead of
 standing reassurance badges, and uses the normal desktop daemon allowlist; it
 does not sync, sign, broadcast, select coins, or mutate accounting data.
 
-Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
+Key exposure (Analysis, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
@@ -1381,7 +1399,7 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
-Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
+Exit tax (Reports, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview`.
 The daemon can rebuild journals before answering. If the estimate has journal
 entries and the title bar still shows stale journals, the desktop re-reads
 the local overview and review badges to confirm the book status. The page

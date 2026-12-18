@@ -40,7 +40,7 @@ into a disposable book. The four files illustrate two separate decisions.
 
 In your own book, check which accounts and dates each file actually covers.
 If no single export covers the period, review remaining activity using
-[Reconcile](imports.md#moving-from-cointracking-or-blockpit). Smart Import
+[Review → Run a check → Compare a tax export](imports.md#checking-cointracking-or-blockpit-against-the-book). Smart Import
 cannot yet combine selected rows from different files.
 
 ## Reading the result
@@ -120,10 +120,11 @@ The reader checks amounts at 10⁻¹¹ precision, preserves exact values and
 leaves missing prices for review.
 An import creates no new blockchain observer for those assets.
 
-For a recognized statement, **Find payments** opens the first 20 booked
-lines in Reconcile after checking the same bytes. Each line shows only its
-position, booking date, amount and currency. Choose a line to look for
-possible trades. No statement or matching decision is saved.
+For a recognized statement, **Find payments** rechecks the same bytes and
+opens a local comparison in Review. Kassiber checks the first 20 booked
+lines in order until it finds a possible trade, encounters an error or you
+stop it. Choose **Other payments** to inspect the preview by position,
+booking date, amount and currency. No statement or matching decision is saved.
 
 ## Limits and recovery
 

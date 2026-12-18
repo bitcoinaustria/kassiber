@@ -594,7 +594,7 @@
     }
   },
   "review": {
-    "seedPrompt": "Behebe die {{count}} Quarantäne-Ursachen in diesem Buch; Zeilen, die nur auf eine Ursache warten, lösen sich mit ihr. Geh alle Fälle seitenweise durch, sammle verfügbare Belege und fasse jede Korrektur, die die Belege stützen, in einem vom Server geprüften Plan mit Begründungen zusammen, damit ich einmal bestätige. Ändere nichts ohne Freigabe. Liste danach kurz auf, was noch Belege oder eine Entscheidung von mir braucht.",
+    "seedPrompt": "Prüfe dieses Buch in Gruppen. Beginne mit den zu prüfenden Transaktionen ({{count}}) und offenen Übertragungsvorschlägen. Gruppiere zusammenhängende Fälle, prüfe die Belege und erstelle je Gruppe einen geprüften Plan. Prüfe exakte Übertragungen gemeinsam. Bitte mich einmal pro Gruppe um Freigabe und frage nur nach fehlenden Fakten. Lass Konflikte offen. Prüfe danach den Beleg, aktualisiere die Liste und fasse die offenen Punkte zusammen.",
     "rawJson": "Technische Details",
     "computed": "Von Kassiber berechnet",
     "proposedInterpretation": "Vorgeschlagene Einordnung",

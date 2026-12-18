@@ -484,6 +484,10 @@ pair authoring and writes nothing; whether a leg is free is still decided when
 the pair is planned. It is not an AI tool: the assistant reads a refusal from
 its review plan.
 
+`ui.review.plan` accepts a single [exact transfer selector](custody-resolution.md#review-operations)
+or explicit operations. The returned artifact always identifies each chosen
+leg. `ui.review.apply` rechecks the exact matches while holding the writer lock.
+
 `ui.review.plan` answers on the request loop like any other kind. A desktop
 dry run sends it with `preview: true`: the daemon checks the arguments, the
 book's input version and the operations' shape, copies the book in memory
@@ -2169,7 +2173,7 @@ prefetch records (`discovery`, `backend_fetch`, `decode_enrich` without a
 `job_id`) keep their own order, but their interleaving between wallets is not
 fixed. The per-job records that follow arrive one job at a time.
 
-`ui.wallets.identify_onchain` (Reconcile's "Verify on chain") prepares the whole
+`ui.wallets.identify_onchain` (the address check’s "Verify on chain") prepares the whole
 reconciliation on the main thread, then looks up the transactions local history
 cannot settle one by one on a worker thread that never touches SQLite. It
 streams `ui.wallets.identify_onchain.progress` records (`checked`, `total`)

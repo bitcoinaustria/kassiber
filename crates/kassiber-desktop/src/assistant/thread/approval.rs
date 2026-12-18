@@ -79,8 +79,7 @@ pub fn review_artifact(v: &Value) -> Option<&Value> {
         && v["profile_id"].is_string()
         && count_ok(&v["base_input_version"])
         && digest_ok
-        && !ops.is_empty()
-        && ops.len() <= 50
+        && crate::review::model::bounded_review(ops)
         && ops
             .iter()
             .all(|o| o.is_object() && OPERATION_TYPES.contains(&o["type"].as_str().unwrap_or("")))

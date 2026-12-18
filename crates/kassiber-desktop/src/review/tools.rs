@@ -246,7 +246,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         });
         changed = true;
     }
-    if app.route.path() != "/reconcile" {
+    if app.route.path() != "/review/exports" {
         return changed;
     }
     let Some(a) = args(&app.review.tools) else {

@@ -954,13 +954,28 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     match &b.preview {
         Some((a, _)) => {
+            if !hidden {
+                let before = a["before"]["quarantine_count"].to_string();
+                let after = a["after"]["quarantine_count"].to_string();
+                c = c.child(
+                    text(tr(
+                        "review:checks.effects",
+                        &[("before", &before), ("after", &after)],
+                    ))
+                    .key("rv-bulk-effects")
+                    .font(tk.tsm(500.))
+                    .color(tk.fg)
+                    .wrap(),
+                );
+            }
             if let Some(d) = tax_delta(tk, a, hidden) {
                 c = c.child(d);
             }
         }
         None => {
             c = c.child(
-                text(t("review:inbox.transfers.saving"))
+                text(t("review:checks.preparing"))
+                    .key("rv-bulk-preparing")
                     .font(tk.tsm(400.0))
                     .color(tk.fg)
                     .role("status"),
@@ -995,6 +1010,7 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     c = c.child(
         kit::dialog_footer(tk)
+            .key("rv-bulk-footer")
             .child(
                 btn::button(
                     tk,

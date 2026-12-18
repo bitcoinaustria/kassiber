@@ -134,13 +134,13 @@ banking text, decision or payment in the book. Nothing enters a backup or
 undo history from this read. **Import statement** separately retains the
 entire file outside SQLCipher. Use manual entry to avoid providing a file.
 
-On the desktop open **Extras → Reconcile → P2P payments**. Enter a signed
+On the desktop open **Review → Run a check → Find a P2P trade**. Enter a signed
 amount without grouping, currency and booking date, select a stored line or
-preview a statement locally. **Find payments** in Smart Import opens up to
-20 booked lines directly, even for a CSV without an account label.
-Choose a line to compare its date, signed amount and currency with Bitcoin
-activity. This works without opening a
-source-of-funds case. The separate statement attachment in Source of Funds
+preview a statement locally. **Find payments** in Smart Import compares up to
+20 booked lines in order, even for a CSV without an account label. Each
+comparison uses only the booking date, signed amount and currency. It stops
+at the first possible trade or error. You can stop early and choose a line
+yourself. This works without opening a source-of-funds case. The separate statement attachment in Source of Funds
 retains the file as evidence. Privacy mode hides the comparison.
 The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts
 `line_id` or the three strings `amount`, `currency` and `booking_date`.

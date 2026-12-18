@@ -999,7 +999,8 @@ personal financial data:
   reads a signed manual payment, an existing bank line or a selected
   local row without saving a payment or attachment. Smart Import checks
   the statement again on selection and passes only position, booking date,
-  signed amount and currency to Reconcile for up to 20 rows. Its agent tool accepts
+  signed amount and currency to Review for up to 20 rows. **Find payments**
+  compares those rows locally until a possible trade, error or cancellation. Its agent tool accepts
   no file and returns only normalized payment facts, local movement
   references, amounts, dates, comparison prices and review warnings.
 - Counterparty IBANs are stored masked only; the own account is stored in

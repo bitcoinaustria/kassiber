@@ -1158,7 +1158,7 @@ mod tests {
                 {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"}
             ]}),
         );
-        assert_eq!(a.route.0, "/reconcile?mode=payments&source=file");
+        assert_eq!(a.route.0, "/review/payments?source=file");
         assert!(
             !a.sent
                 .iter()

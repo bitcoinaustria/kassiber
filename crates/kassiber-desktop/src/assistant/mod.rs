@@ -1223,7 +1223,7 @@ pub fn hand_off_captured(app: &mut App, prompt: &str, captured: Option<chat::Par
     chat::send_prompt(app, prompt, Some(parked));
 }
 
-/// The quarantine fix's prompt (`review.seedPrompt`), naming the causes that need the user.
+/// The quarantine fix's prompt (`review.seedPrompt`), counting the transactions needing attention.
 pub fn fix_quarantine(app: &mut App, attention_count: usize) {
     let prompt = crate::i18n::tr(
         "assistant:review.seedPrompt",

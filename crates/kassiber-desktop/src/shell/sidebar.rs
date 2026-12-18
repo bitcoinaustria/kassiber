@@ -5,7 +5,7 @@
 use rune::{Color, El, Icon, ScrollSpec, col, el, row, text};
 use rune_kit::Placement;
 
-use super::{DEV_HIDDEN, DEV_LOCKED, MAIN_NAV, Popup, go, wordmark};
+use super::{DEV_LOCKED, MAIN_NAV, Popup, go, wordmark};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -31,45 +31,39 @@ pub const SUPPORT_LINKS: &[(&str, &Icon, &str)] = &[
 /// ([`donate_dialog`]), then hands it to the system browser; Kassiber itself sends nothing.
 pub const DONATE_URL: &str = "https://pay.bitcoin-austria.at/apps/2tg3auteqZ4CmboH97o5AvUc1cMU/pos";
 
-/// Extras rows: (i18n key of the label, icon, route); `None` is the separator.
-pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
-    Some(("nav:book.ledger", &I::BOOK_OPEN, "/journals")),
-    Some(("nav:book.reconcile", &I::FINGERPRINT, "/reconcile")),
-    Some(("nav:book.sourceFunds", &I::BADGE_CHECK, "/source-of-funds")),
-    None,
-    Some((
-        "chrome:shell.extras.exitCalculator",
-        &I::LOG_OUT,
-        "/exit-tax",
-    )),
-    Some((
-        "chrome:shell.extras.privacyMirror",
-        &I::EYE,
-        "/privacy-mirror",
-    )),
-    Some((
-        "chrome:shell.extras.keyExposure",
-        &I::KEY_ROUND,
-        "/key-exposure",
-    )),
-    Some((
-        "chrome:shell.extras.chainAnalysis",
-        &I::NETWORK,
-        "/chain-analysis",
-    )),
-    Some(("chrome:shell.extras.egress", &I::PLANE, "/egress")),
+type Tool = (&'static str, &'static Icon, &'static str);
+
+const TRANSACTIONS: &[Tool] = &[("nav:book.swaps", &I::ARROW_LEFT_RIGHT, "/transfers")];
+const REPORTS: &[Tool] = &[
+    ("nav:book.ledger", &I::BOOK_OPEN, "/journals"),
+    ("nav:book.sourceFunds", &I::BADGE_CHECK, "/source-of-funds"),
+    ("nav:book.exitTax", &I::LOG_OUT, "/exit-tax"),
+];
+const ANALYSIS: &[Tool] = &[
+    ("nav:book.privacyMirror", &I::EYE, "/privacy-mirror"),
+    ("nav:book.keyExposure", &I::KEY_ROUND, "/key-exposure"),
+    ("nav:book.chainAnalysis", &I::NETWORK, "/chain-analysis"),
 ];
 
-/// `extrasActive`: arriving on a page that lives under Extras (a pill, a link on Reports, first
-/// load) opens the fold, so the current page shows in the nav. Called on every route change.
+fn contains(tools: &[Tool], path: &str) -> bool {
+    tools.iter().any(|(_, _, href)| is_active(path, href))
+}
+
+/// Search, history, and direct links reveal the same group as a sidebar click.
 pub fn reveal_route(app: &mut App) {
-    let path = app.route.path().to_owned();
-    let under_extras = EXTRAS
-        .iter()
-        .flatten()
-        .any(|(_, _, href)| path == *href || path.starts_with(&format!("{href}/")));
-    if under_extras {
-        app.shell.extras_open = true;
+    app.shell.analysis_open = contains(ANALYSIS, app.route.path());
+}
+
+fn contextual_tools(parent: &str, path: &str) -> &'static [Tool] {
+    let tools = match parent {
+        "/transactions" => TRANSACTIONS,
+        "/reports" => REPORTS,
+        _ => return &[],
+    };
+    if is_active(path, parent) || contains(tools, path) {
+        tools
+    } else {
+        &[]
     }
 }
 
@@ -241,45 +235,40 @@ fn action_row(
     }
 }
 
-/// A collapsible footer group header (Support, Extras) with its rotating chevron. Folded, a
-/// press unfolds the nav and opens the group.
-fn group_header(tk: &Tk, open: bool, folded: bool, support: bool, tree: bool) -> El {
+/// Support and Analysis open inline. The permanent wallet rail uses a flyout.
+fn group_header(tk: &Tk, open: bool, folded: bool, support: bool, flyout: bool) -> El {
     let (key, glyph, label) = if support {
         ("sh-support", &I::LIFE_BUOY, t("chrome:shell.support.title"))
     } else {
-        ("sh-extras", &I::PLUS, t("chrome:shell.extras.title"))
+        ("sh-analysis", &I::CHART_LINE, t("nav:book.analysis"))
     };
-    let label = &label;
-    if tree {
-        let popup = if support {
-            Popup::RailSupport
-        } else {
-            Popup::RailExtras
-        };
-        return nav_button(tk, key.to_owned(), glyph, label, open, true, false)
-            .role("button")
-            .menu_trigger(open, move |s: &mut App| s.shell.toggle(popup));
+    let button = nav_button(
+        tk,
+        key.to_owned(),
+        glyph,
+        &label,
+        folded && open,
+        folded,
+        false,
+    )
+    .role("button");
+    if flyout {
+        return button.menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::RailSupport));
     }
-    let mut r = nav_button(tk, key.to_owned(), glyph, label, false, folded, false)
-        .role("button")
-        .expanded(open)
-        .on_press(move |s: &mut App| {
-            let flag = if support {
-                &mut s.shell.support_open
+    let mut r = button.expanded(open).on_press(move |s: &mut App| {
+        if !support {
+            s.shell.analysis_open = !s.shell.analysis_open;
+        } else if folded {
+            s.shell.support_open = true;
+            if s.prefs.nav_collapsed {
+                s.prefs.nav_collapsed = false;
             } else {
-                &mut s.shell.extras_open
-            };
-            if folded {
-                *flag = true;
-                if s.prefs.nav_collapsed {
-                    s.prefs.nav_collapsed = false;
-                } else {
-                    s.shell.nav_peek = true;
-                }
-            } else {
-                *flag = !*flag;
+                s.shell.nav_peek = true;
             }
-        });
+        } else {
+            s.shell.support_open = !s.shell.support_open;
+        }
+    });
     if !folded {
         r = r.child(
             ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.sidebar_muted_fg).icon_rotation(if open {
@@ -290,6 +279,28 @@ fn group_header(tk: &Tk, open: bool, folded: bool, support: bool, tree: bool) ->
         );
     }
     r
+}
+
+fn tool_list(app: &App, tk: &Tk, folded: bool, tools: &[Tool]) -> El {
+    let rows = tools.iter().map(|&(label, glyph, href)| {
+        if folded {
+            action_row(app, tk, &t(label), glyph, href, true)
+        } else {
+            sub_row(
+                app,
+                tk,
+                format!("sh-act{href}"),
+                glyph,
+                &t(label),
+                Some(href),
+            )
+        }
+    });
+    if folded {
+        col().gap(tk.r(0.25)).children(rows)
+    } else {
+        sub_list(tk, rows.collect())
+    }
 }
 
 /// The indented sub-list (`mx-3.5 border-l px-2.5 py-0.5 gap-1`).
@@ -698,10 +709,21 @@ fn main_links(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> (El, El)
         nav = nav.items_center();
     }
     for item in MAIN_NAV {
-        if item.href == "/assistant" && !app.prefs.ai_features {
-            continue;
-        }
         nav = nav.child(main_row(app, tk, item, folded));
+        let tools = contextual_tools(item.href, app.route.path());
+        if !tools.is_empty() {
+            nav = nav.child(tool_list(app, tk, folded, tools));
+        }
+    }
+    nav = nav.child(group_header(
+        tk,
+        app.shell.analysis_open,
+        folded,
+        false,
+        false,
+    ));
+    if app.shell.analysis_open {
+        nav = nav.child(tool_list(app, tk, folded, ANALYSIS));
     }
     // Keep the links mounted when the section label disappears on the icon rail.
     let mut group = col().w_full().px(pad).py(tk.r(0.375)).gap(tk.r(0.375));
@@ -744,6 +766,14 @@ fn main_links(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> (El, El)
         actions = actions.child(action_row(
             app,
             tk,
+            &t("nav:book.egress"),
+            &I::PLANE,
+            "/egress",
+            folded,
+        ));
+        actions = actions.child(action_row(
+            app,
+            tk,
             &t("nav:book.logs"),
             &I::SQUARE_TERMINAL,
             "/logs",
@@ -755,11 +785,6 @@ fn main_links(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> (El, El)
         app.shell.popup == Some(Popup::RailSupport)
     } else {
         app.shell.support_open && !folded
-    };
-    let extras = if flyout {
-        app.shell.popup == Some(Popup::RailExtras)
-    } else {
-        app.shell.extras_open && !folded
     };
     actions = actions.child(group_header(tk, support, folded, true, flyout));
     if support {
@@ -784,36 +809,6 @@ fn main_links(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> (El, El)
             ))
             .collect();
         actions = footer_group(actions, tk, layer, flyout, "sh-support", rows);
-    }
-    actions = actions.child(group_header(tk, extras, folded, false, flyout));
-    if extras {
-        let mut rows = Vec::new();
-        for (i, e) in EXTRAS.iter().enumerate() {
-            match e {
-                None => rows.push(
-                    el().key(format!("sh-extras-sep{i}"))
-                        .h(1.0)
-                        .w_full()
-                        .mx(tk.r(0.5))
-                        .my(tk.r(0.25))
-                        .fill(tk.sidebar_border),
-                ),
-                Some((label, glyph, href)) => {
-                    if DEV_HIDDEN.contains(href) && !app.prefs.developer_tools {
-                        continue;
-                    }
-                    rows.push(sub_row(
-                        app,
-                        tk,
-                        format!("sh-extra{href}"),
-                        glyph,
-                        &t(label),
-                        Some(href),
-                    ));
-                }
-            }
-        }
-        actions = footer_group(actions, tk, layer, flyout, "sh-extras", rows);
     }
     let settings_active = app.shell.settings_open;
     // The web's Settings row has no shortcut hint (⌘, lives in the native menu only).
@@ -903,4 +898,37 @@ pub fn donate_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         }),
         close,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_follow_their_section_even_on_deep_links() {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        for &(parent, tools) in &[("/transactions", TRANSACTIONS), ("/reports", REPORTS)] {
+            assert_eq!(contextual_tools(parent, parent).len(), tools.len());
+            assert!(contextual_tools(parent, "/review").is_empty());
+            for &(_, _, href) in tools {
+                assert!(contains(contextual_tools(parent, href), href));
+            }
+        }
+        for &(_, _, href) in ANALYSIS {
+            app.navigate(href);
+            assert!(app.shell.analysis_open);
+            app.navigate("/review");
+            assert!(!app.shell.analysis_open);
+        }
+        assert!(
+            MAIN_NAV
+                .iter()
+                .all(|i| !matches!(i.href, "/transfers" | "/reconcile" | "/assistant"))
+        );
+        app.prefs.developer_tools = false;
+        for url in ["/egress", "/exit-tax"] {
+            assert!(super::super::route_guard(&app, url).is_some());
+        }
+    }
 }

@@ -218,6 +218,20 @@ fn cause_panel(
         };
         let actionable = att_count - pending;
         let waiting = snap.waiting_count();
+        // Count causes from the entire book, even when only one page of
+        // transactions has loaded. Pending confirmations need no decision.
+        let group_title = snap
+            .group_count()
+            .filter(|n| pending == 0 && *n > 0 && *n < actionable);
+        let title = group_title.map_or_else(
+            || t("journals:quarantine.section.title"),
+            |n| tc("review:checks.issues", n, &[]),
+        );
+        let affected = if group_title.is_some() {
+            "journals:quarantine.causes.count"
+        } else {
+            "journals:quarantine.summary.needsYou"
+        };
         let mut left = col()
             .w(0.0)
             .min_w(tk.r(16.))
@@ -230,14 +244,10 @@ fn cause_panel(
                     .flex_wrap()
                     .role("heading")
                     .level(2)
-                    .child(
-                        text(t("journals:quarantine.section.title"))
-                            .font(tk.tsm(600.0))
-                            .color(tk.fg),
-                    )
+                    .child(text(title).font(tk.tsm(600.0)).color(tk.fg))
                     .children(
                         [
-                            ("journals:quarantine.summary.needsYou", actionable),
+                            (affected, actionable),
                             ("journals:quarantine.summary.pending", pending),
                         ]
                         .into_iter()
@@ -278,9 +288,7 @@ fn cause_panel(
                     .wrap(),
             );
         }
-        // Wraps: in a narrow panel the Fix button drops under the summary instead of covering
-        // the title.
-        let mut summary = row()
+        let summary = row()
             .key("rv-quarantine-summary")
             .w_full()
             .gaps(tk.r(0.5), tk.r(0.5))
@@ -288,23 +296,6 @@ fn cause_panel(
             .justify_between()
             .flex_wrap()
             .child(left);
-        if app.prefs.ai_features && actionable > 0 {
-            // `FixWithAssistant`: disabled while an answer streams.
-            let idle = !app.assistant.streaming;
-            let mut b = btn::button(
-                tk,
-                "rv-fix-assistant",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::SPARKLES),
-                &t("journals:quarantine.actions.fixWithAssistant"),
-                idle,
-            );
-            if idle {
-                b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, actionable));
-            }
-            summary = summary.child(b);
-        }
         sec = sec.child(summary);
     }
     let shown: Vec<&Group> = if rv.all_causes {

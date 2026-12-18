@@ -19,8 +19,8 @@ use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(super) const ROUTE: &str = "/reconcile?mode=payments";
-const FILE_ROUTE: &str = "/reconcile?mode=payments&source=file";
+pub(super) const ROUTE: &str = "/review/payments";
+const FILE_ROUTE: &str = "/review/payments?source=file";
 const COMPARE: &str = "ui.source_funds.bank_lines.p2p";
 const SEARCH: &str = "review.payments.compare";
 const LINES: &str = "review.payments.lines";
@@ -50,6 +50,9 @@ pub(super) struct State {
     lines: Option<Vec<Line>>,
     selected: Option<usize>,
     result: Option<Value>,
+    scanning: bool,
+    checked: usize,
+    expanded: Option<usize>,
 }
 
 impl State {
@@ -79,6 +82,9 @@ impl State {
         }
         self.inputs = None;
         self.result = None;
+        self.scanning = false;
+        self.checked = 0;
+        self.expanded = None;
         self.lines = None;
         self.pending = None;
         self.error = None;
@@ -160,6 +166,7 @@ pub(crate) fn open_statement(app: &mut App, rows: &Value) {
                 .map(|v| Line::read(v, false))
                 .collect(),
         );
+        compare_line(app, 0, true);
     } else {
         p.error = Some("fileError");
     }
@@ -201,6 +208,38 @@ fn request(app: &mut App, kind: &str, mut args: Value, key: &'static str) {
     p.result = None;
     p.bind();
     p.pending = Some(ticket);
+}
+
+// Only Find payments starts a scan. Compare one row at a time, stopping
+// at the first possible trade or error. Dropping the ticket stops the scan.
+fn compare_line(app: &mut App, index: usize, scanning: bool) {
+    let Some(p) = current(app).filter(|p| ready(p) && !p.changed()) else {
+        return;
+    };
+    let Some(line) = p.lines.as_ref().and_then(|ls| ls.get(index)) else {
+        return;
+    };
+    let args = line.args();
+    let p = edit(app);
+    p.selected = Some(index);
+    p.scanning = scanning;
+    if !scanning || index == 0 {
+        p.checked = 0;
+    }
+    p.expanded = None;
+    request(app, COMPARE, args, SEARCH);
+}
+
+fn clear_result(app: &mut App) {
+    if let Some(p) = app.review.payments.as_mut() {
+        p.scanning = false;
+        p.checked = 0;
+        p.pending = None;
+        p.result = None;
+        p.expanded = None;
+        p.error = None;
+        p.selected = None;
+    }
 }
 
 fn choose(app: &mut App, source: Source) {
@@ -284,6 +323,7 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
         return;
     }
     p.pending = None;
+    let scanning = std::mem::take(&mut p.scanning);
     if r.error.is_some() {
         p.error = Some(match key {
             FILE if r.error_detail["details"]["reason"] == "bank_statement_account_required" => {
@@ -295,6 +335,23 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
         });
     } else if key == SEARCH {
         if r.data["advisory_only"] == true {
+            if scanning {
+                p.checked += 1;
+                if r.data["candidate_count"] == 0
+                    && p.lines.as_ref().is_some_and(|ls| p.checked == ls.len())
+                {
+                    p.selected = None;
+                    return;
+                }
+            }
+            if scanning
+                && r.data["candidate_count"] == 0
+                && let Some(next) = p.selected.map(|i| i + 1)
+                && p.lines.as_ref().is_some_and(|ls| next < ls.len())
+            {
+                compare_line(app, next, true);
+                return;
+            }
             p.result = Some(r.data.clone());
         } else {
             p.error = Some("error");
@@ -471,15 +528,7 @@ fn line_list(tk: &Tk, p: &State) -> El {
                             .grow(1.),
                     )
                     .child(ic(&I::ARROW_RIGHT, tk.r(1.), tk.muted_fg))
-                    .on_press(move |a: &mut App| {
-                        if let Some(p) = a.review.payments.as_mut()
-                            && let Some(l) = p.lines.as_ref().and_then(|ls| ls.get(i))
-                        {
-                            p.selected = Some(i);
-                            let args = l.args();
-                            request(a, COMPARE, args, SEARCH);
-                        }
-                    }),
+                    .on_press(move |a: &mut App| compare_line(a, i, false)),
             );
         }
     }
@@ -532,7 +581,7 @@ fn figure(tk: &Tk, coin: bool, title: String, value: String, date: &str) -> El {
         )
 }
 
-fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool) -> El {
+fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded: bool) -> El {
     let pay = &data["payment"];
     let buying = s(data, "side") == "buy";
     let candidate = m["candidate"] == true;
@@ -563,6 +612,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool) -> El {
         col().w_full().gap(tk.r(1.)).child(fiat).child(btc)
     };
     let id = s(m, "transaction_id").to_owned();
+    let classify = id.clone();
     let mut card = surface(tk)
         .w_full()
         .gap(tk.r(0.9))
@@ -594,6 +644,68 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool) -> El {
                 ),
         )
         .child(flow);
+    if candidate {
+        let review = button(
+            tk,
+            format!("rc-classify-{index}"),
+            Variant::Default,
+            Size::Sm,
+            Some(&I::PENCIL),
+            &t("transactions:table.row.classify"),
+            !classify.is_empty(),
+        )
+        .on_press(move |a: &mut App| {
+            if current(a).is_some_and(|p| {
+                p.result.as_ref().is_some_and(|data| {
+                    arr(data, "movements").get(index).is_some_and(|m| {
+                        m["candidate"] == true && s(m, "transaction_id") == classify
+                    })
+                })
+            }) {
+                crate::txdetail::open(a, &classify, "classify");
+            }
+        });
+        let detail = button(
+            tk,
+            format!("rc-evidence-{index}"),
+            Variant::Ghost,
+            Size::Sm,
+            Some(if expanded {
+                &I::CHEVRON_UP
+            } else {
+                &I::CHEVRON_DOWN
+            }),
+            &t(if expanded {
+                "review:checks.collapse"
+            } else {
+                "review:checks.evidence"
+            }),
+            true,
+        )
+        .expanded(expanded)
+        .on_press(move |a: &mut App| {
+            let p = edit(a);
+            p.expanded = if p.expanded == Some(index) {
+                None
+            } else {
+                Some(index)
+            };
+        });
+        card = card.child(
+            row()
+                .center_y()
+                .flex_wrap()
+                .gap(tk.r(0.6))
+                .child(review)
+                .child(detail),
+        );
+    }
+    for reason in arr(m, "reasons").iter().filter_map(Value::as_str) {
+        card = card.child(hint(tk, t(&format!("review:payments.reason.{reason}"))));
+    }
+    if candidate && !expanded {
+        return card;
+    }
     let mut facts = row()
         .w_full()
         .flex_wrap()
@@ -653,17 +765,32 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool) -> El {
             ),
         ));
     }
-    for reason in arr(m, "reasons").iter().filter_map(Value::as_str) {
-        card = card.child(hint(tk, t(&format!("review:payments.reason.{reason}"))));
-    }
     card
 }
 
-fn result(tk: &Tk, data: &Value, wide: bool) -> El {
+fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
     let count = data["candidate_count"].as_u64().unwrap_or_default() as usize;
+    let title = if count == 1 && data["stale_support"] != true && data["payment_used"] != true {
+        let pay = &data["payment"];
+        let fiat = format!(
+            "{} {}",
+            number(s(pay, "amount").trim_start_matches('-')),
+            s(pay, "currency")
+        );
+        tr(
+            if s(data, "side") == "buy" {
+                "review:checks.buy"
+            } else {
+                "review:checks.sell"
+            },
+            &[("fiat", &fiat)],
+        )
+    } else {
+        tc("review:payments.found", count, &[])
+    };
     let mut list = col().w_full().gap(tk.card_gap()).child(
-        text(tc("review:payments.found", count, &[]))
-            .font(tk.tbase(600.))
+        text(title)
+            .font(tk.txl(600.))
             .color(tk.fg)
             .role("status")
             .wrap(),
@@ -685,39 +812,33 @@ fn result(tk: &Tk, data: &Value, wide: bool) -> El {
             .enumerate()
             .filter(|(_, m)| (m["candidate"] == true) == candidate)
         {
-            list = list.child(movement(tk, data, m, i, wide));
+            list = list.child(movement(tk, data, m, i, wide, expanded == Some(i)));
         }
     }
     list
 }
 
-fn placeholder(tk: &Tk) -> El {
-    col()
-        .w_full()
-        .min_h(tk.r(15.))
-        .center()
-        .gap(tk.r(0.65))
-        .child(
-            row()
-                .center_y()
-                .gap(tk.r(0.8))
-                .child(icon(tk, false))
-                .child(ic(&I::ARROW_LEFT_RIGHT, tk.r(1.25), tk.muted_fg))
-                .child(icon(tk, true)),
-        )
-        .child(
-            text(label("emptyTitle"))
-                .font(tk.tbase(600.))
-                .color(tk.fg)
-                .wrap(),
-        )
-        .child(hint(tk, label("window")))
+fn source_link(tk: &Tk, source: Source) -> El {
+    let (key, icon, title) = match source {
+        Source::Manual => ("rc-payment-manual", &I::PLUS, "review:checks.manual"),
+        Source::File => ("rc-payment-file", &I::FILE_UP, "review:checks.statement"),
+        Source::Saved => ("rc-payment-saved", &I::LANDMARK, "review:checks.saved"),
+    };
+    button(
+        tk,
+        key,
+        Variant::Ghost,
+        Size::Sm,
+        Some(icon),
+        &t(title),
+        true,
+    )
+    .on_press(move |a: &mut App| choose(a, source))
 }
 
 pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let page = col()
         .key("rc-payments")
-        .role("tabpanel")
         .w_full()
         .min_w(0.)
         .gap(tk.card_gap());
@@ -727,91 +848,124 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let Some(p) = current(app) else {
         return page.child(c::inline_status(tk, t("sourceFunds:case.loading")));
     };
-    let width = cx
-        .layout_size("reconcile")
-        .map_or(app.shell.window_w - tk.r(16.), |size| size[0]);
-    let split = width >= tk.r(58.);
-    let controls = c::seg_tabs_wrap(
-        tk,
-        "rc-payment-source",
-        label("source"),
-        false,
-        vec![
-            c::Seg::new(
-                "rc-payment-manual",
-                label("manual"),
-                p.source == Source::Manual,
-                |a| choose(a, Source::Manual),
-            ),
-            c::Seg::new(
-                "rc-payment-file",
-                label("file"),
-                p.source == Source::File,
-                |a| choose(a, Source::File),
-            ),
-            c::Seg::new(
-                "rc-payment-saved",
-                label("saved"),
-                p.source == Source::Saved,
-                |a| choose(a, Source::Saved),
-            ),
-        ],
-    );
-    let mut entry = surface(tk)
-        .w_full()
-        .gap(tk.r(1.))
-        .padding(tk.card_pad())
-        .child(
-            text(label("title"))
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .role("heading")
-                .level(2)
-                .wrap(),
-        )
-        .child(controls)
-        .child(if p.source == Source::Manual {
-            manual(tk, p)
+    let width = crate::shell::content_width(app, cx, tk);
+    let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
+    if let Some(data) = &p.result {
+        body = body.child(result(tk, data, width >= tk.r(43.), p.expanded));
+        let mut actions = row().w_full().center_y().flex_wrap().gap(tk.r(0.5));
+        if let (Some(i), Some(lines)) = (p.selected, &p.lines)
+            && lines.len() > 1
+        {
+            let next = (i + 1) % lines.len();
+            actions = actions.child(
+                button(
+                    tk,
+                    "rc-payment-next",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::ARROW_RIGHT),
+                    &t("review:checks.next"),
+                    true,
+                )
+                .on_press(move |a: &mut App| compare_line(a, next, false)),
+            );
+        }
+        let title = if p.lines.is_some() {
+            "review:checks.more"
         } else {
-            line_list(tk, p)
-        })
-        .child(hint(tk, label("local")));
-    if let Some(key) = p.error {
-        entry = entry.child(
-            text(label(key))
-                .font(tk.tsm(400.))
-                .color(tk.destructive)
-                .role("alert")
-                .wrap(),
+            "review:checks.edit"
+        };
+        actions = actions.child(
+            button(
+                tk,
+                "rc-payment-back",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t(title),
+                true,
+            )
+            .on_press(clear_result),
         );
-    }
-    let results = if p.pending.is_some() {
-        c::inline_status(tk, t("sourceFunds:case.loading"))
-    } else if let Some(data) = &p.result {
-        result(
-            tk,
-            data,
-            if split {
-                width >= tk.r(65.)
+        body = body.child(actions);
+    } else if p.scanning {
+        body = body
+            .child(c::inline_status(tk, t("review:checks.scan")))
+            .child(
+                row().child(
+                    button(
+                        tk,
+                        "rc-payment-stop",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("review:checks.skip"),
+                        true,
+                    )
+                    .on_press(clear_result),
+                ),
+            );
+    } else {
+        let title = if p.lines.is_some() {
+            t("review:checks.choose")
+        } else {
+            label("title")
+        };
+        if p.checked > 0 && p.error.is_none() && p.pending.is_none() {
+            body = body.child(
+                text(tr(
+                    "review:checks.scanned",
+                    &[("count", &p.checked.to_string())],
+                ))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .role("status")
+                .wrap(),
+            );
+        }
+        let mut entry = surface(tk)
+            .w_full()
+            .gap(tk.r(1.))
+            .padding(tk.card_pad())
+            .child(
+                text(title)
+                    .font(tk.tlg(600.))
+                    .color(tk.fg)
+                    .role("heading")
+                    .level(2)
+                    .wrap(),
+            )
+            .child(if p.source == Source::Manual {
+                manual(tk, p)
             } else {
-                width >= tk.r(43.)
-            },
-        )
-    } else {
-        placeholder(tk)
-    };
-    if split {
-        page.child(
-            row()
-                .w_full()
-                .gap(tk.r(1.5))
-                .items_start()
-                .child(entry.w(tk.r(23.)))
-                .child(results.w(0.).min_w(0.).grow(1.)),
-        )
-    } else {
-        page.child(entry).child(results)
+                line_list(tk, p)
+            });
+        if let Some(key) = p.error {
+            entry = entry.child(
+                text(label(key))
+                    .font(tk.tsm(400.))
+                    .color(tk.destructive)
+                    .role("alert")
+                    .wrap(),
+            );
+        }
+        if p.pending.is_some() {
+            entry = entry.child(c::inline_status(tk, t("sourceFunds:case.loading")));
+        }
+        let links = row().w_full().flex_wrap().gap(tk.r(0.5)).children(
+            [Source::File, Source::Manual, Source::Saved]
+                .into_iter()
+                .filter(|s| *s != p.source || (*s == Source::Saved && p.error.is_some()))
+                .map(|s| source_link(tk, s)),
+        );
+        body = body.child(entry).child(links);
     }
+    page.child(
+        row()
+            .w_full()
+            .justify_center()
+            .child(body.child(hint(tk, label("local")))),
+    )
 }
 
 #[cfg(test)]
@@ -845,6 +999,67 @@ mod tests {
         p.result = None;
         id
     }
+    #[test]
+    fn smart_import_checks_rows_in_order_and_stops_at_the_first_candidate() {
+        let mut a = app();
+        a.onboarding.identity = Some(Default::default());
+        let rows = json!([
+            {"position":2,"booking_date":"2025-03-19","amount":"-28.00","currency":"EUR","remittance":"private"},
+            {"position":3,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"},
+            {"position":4,"booking_date":"2025-05-01","amount":"-19.00","currency":"EUR"}
+        ]);
+        open_statement(&mut a, &rows);
+        let payments = |a: &App| {
+            a.sent
+                .iter()
+                .filter(|(k, _)| k == COMPARE)
+                .map(|(_, args)| args.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(payments(&a)[0]["amount"], "-28.00");
+        assert!(!payments(&a)[0].to_string().contains("private"));
+        let respond = |a: &mut App, n: usize| {
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (_, kind, _))| kind == COMPARE)
+                .unwrap()
+                .0
+                .clone();
+            crate::app::tests::drop_answers(a);
+            answer(
+                a,
+                &id,
+                COMPARE,
+                json!({"advisory_only":true,"candidate_count":n}),
+            );
+            a.pump();
+        };
+        respond(&mut a, 0);
+        assert_eq!(payments(&a)[1]["amount"], "-395.00");
+        respond(&mut a, 1);
+        assert_eq!(payments(&a).len(), 2);
+        let p = current(&a).unwrap();
+        assert_eq!(p.selected, Some(1));
+        assert!(!p.scanning && p.result.is_some());
+        assert!(a.provenance.sof.case.is_none());
+        clear_result(&mut a);
+        assert_eq!(current(&a).unwrap().lines.as_ref().unwrap().len(), 3);
+        compare_line(&mut a, 0, true);
+        clear_result(&mut a);
+        respond(&mut a, 0);
+        assert_eq!(payments(&a).len(), 3);
+        assert!(current(&a).unwrap().result.is_none());
+        open_statement(&mut a, &rows);
+        for _ in 0..3 {
+            respond(&mut a, 0);
+        }
+        let p = current(&a).unwrap();
+        assert_eq!(p.checked, 3);
+        assert!(p.result.is_none() && p.selected.is_none() && !p.scanning);
+        assert_eq!(payments(&a).len(), 6);
+    }
+
     #[test]
     fn compares_without_a_source_of_funds_case_and_rejects_stale_answers() {
         let mut a = app();
@@ -913,7 +1128,7 @@ mod tests {
             a.prefs.privacy = Privacy::Normal;
             poll(&mut a);
         }
-        crate::review::on_leave(&mut a, "/reconcile");
+        crate::review::on_leave(&mut a, "/review/payments");
         assert!(a.review.payments.is_none());
     }
 }

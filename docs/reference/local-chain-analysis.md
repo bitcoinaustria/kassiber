@@ -30,7 +30,7 @@ full-chain capacity or production throughput estimate. It drove the Python
 implementation and went with Python
 ([plan 22](../plan/22-python-removal.md)); no Rust benchmark replaces it yet.
 
-Open **Extras → Chain analysis** (`/chain-analysis`). The investigation workspace
+Open **Analysis → Chain Analysis** (`/chain-analysis`). The investigation workspace
 is available without developer mode. It reads the active book and its local
 reference observations. Opening the graph runs one bounded local overview; a
 transaction or Privacy Mirror investigation link runs its selected local query.

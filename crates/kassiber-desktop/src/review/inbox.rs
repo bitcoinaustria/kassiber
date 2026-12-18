@@ -16,9 +16,6 @@ use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive, surface};
 
-/// Candidates listed before the rest fold away.
-const SHOWN: usize = 6;
-
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let rv = &app.review.rv;
     let updating = Review::refreshing(app);
@@ -36,7 +33,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .w_full()
         .padding(tk.page_pad())
         .gap(tk.section_gap())
-        .fill(tk.background);
+        .fill(tk.background)
+        .child(checks(app, tk, layer, clear));
     if updating {
         page = page.child(
             row()
@@ -61,7 +59,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("review:inbox.clear.title"),
             t("review:inbox.clear.body"),
             None,
-            crate::ui::feedback::free_height(app, tk, 0.0),
+            crate::ui::feedback::free_height(app, tk, tk.r(2.0) + tk.section_gap()),
         ));
         dialogs::mount(app, tk, layer);
         if crate::wallets::add::showing(app) {
@@ -86,6 +84,119 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     page
 }
+
+fn checks(app: &App, tk: &Tk, layer: &mut Vec<El>, clear: bool) -> El {
+    let open = matches!(app.review.popup, Some(Popup::Checks));
+    let trigger = btn::button(
+        tk,
+        "rv-checks",
+        Variant::Outline,
+        Size::Sm,
+        Some(&I::CHEVRON_DOWN),
+        &t("review:checks.run"),
+        true,
+    )
+    .menu_trigger(open, |a: &mut App| toggle(a, Popup::Checks));
+    if open {
+        let mut menu =
+            crate::ui::popup::Popup::menu("rv-checks", |a: &mut App| a.review.popup = None);
+        for (key, glyph, label, href) in [
+            (
+                "rv-payment",
+                &I::LANDMARK,
+                "review:payments.title",
+                super::payments::ROUTE,
+            ),
+            (
+                "rv-address",
+                &I::FINGERPRINT,
+                "review:checks.address",
+                "/review/address",
+            ),
+            (
+                "rv-export",
+                &I::ARROW_LEFT_RIGHT,
+                "review:checks.exports",
+                "/review/exports",
+            ),
+        ] {
+            let name = t(label);
+            menu.item(
+                menu_item(tk, key.into(), glyph, name.clone(), name.clone()).on_press(
+                    move |a: &mut App| {
+                        a.review.popup = None;
+                        a.navigate(href);
+                    },
+                ),
+                key,
+                name,
+                true,
+                false,
+            );
+        }
+        menu.mount(
+            tk,
+            layer,
+            col().padding(tk.r(0.35)),
+            |l| l.radius(tk.r(0.6)).fill(tk.popover).border(1., tk.border),
+            rune_kit::Placement::BottomEnd,
+            4.,
+        );
+    }
+    let mut actions = row().center_y().gap(tk.r(0.5)).flex_wrap();
+    let attention = app
+        .review
+        .rv
+        .q
+        .attention()
+        .map_or(0, |s| s.attention_count());
+    if !clear
+        && app.prefs.ai_features
+        && !app.prefs.hide_sensitive()
+        && (attention > 0
+            || app
+                .review
+                .rv
+                .tr
+                .live
+                .as_ref()
+                .is_some_and(|cs| !cs.is_empty()))
+    {
+        let idle = !app.assistant.streaming;
+        let mut b = btn::button(
+            tk,
+            "rv-fix-assistant",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::SPARKLES),
+            &t("review:checks.ai"),
+            idle,
+        );
+        if idle {
+            b = b.on_press(move |a: &mut App| crate::assistant::fix_quarantine(a, attention));
+        }
+        actions = actions.child(b);
+    }
+    row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .flex_wrap()
+        .gap(tk.r(0.5))
+        .child(
+            text(t(if clear {
+                "nav:book.review"
+            } else {
+                "review:checks.inbox"
+            }))
+            .font(tk.tlg(600.))
+            .color(tk.fg)
+            .role("heading")
+            .level(1),
+        )
+        .child(actions.child(trigger))
+}
+
 fn info_toggle(a: &mut App, key: &str) {
     toggle(a, Popup::Info(key.to_owned()));
 }
@@ -140,7 +251,13 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         return None;
     }
     let hidden = app.prefs.hide_sensitive();
-    let exact = model::bulk_pairable(&cands);
+    let exact = state::exact_selection(trs, &cands);
+    let eligible = cands.iter().filter(|c| model::exact_candidate(c)).count();
+    let exceptions = cands.len() - eligible;
+    let grouped = eligible > 1 && !trs.expanded;
+    let page_size = 20;
+    let pages = cands.len().div_ceil(page_size);
+    let page = trs.page.min(pages.saturating_sub(1));
     let refreshing = Review::refreshing(app);
     let bulk_busy = app.review.rv.bulk.as_ref().is_some_and(|b| b.busy);
     let mut heading = row()
@@ -185,7 +302,42 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         .min_w(0.0)
         .shrink();
     // Several ticked suggestions are set aside in one step.
-    let chosen = state::chosen(trs).len();
+    let chosen = cands
+        .iter()
+        .filter(|c| trs.selected.contains(&model::candidate_key(c)))
+        .count();
+    if eligible > 0 && chosen == 0 && cands.len() > 1 {
+        right = right.child(
+            btn::button(
+                tk,
+                "rv-select-exact",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::CHECK),
+                &tc(
+                    "review:checks.select",
+                    eligible.min(model::MAX_EXACT_PAIRS),
+                    &[],
+                ),
+                true,
+            )
+            .on_press(state::select_exact),
+        );
+    }
+    if !trs.selected.is_empty() {
+        right = right.child(
+            btn::button(
+                tk,
+                "rv-clear-selection",
+                Variant::Ghost,
+                Size::Sm,
+                None,
+                &t("review:checks.clear"),
+                true,
+            )
+            .on_press(|a: &mut App| a.review.rv.tr.selected.clear()),
+        );
+    }
     if chosen > 0 {
         let enabled = trs.saving == 0 && !bulk_busy;
         let mut b = btn::button(
@@ -204,7 +356,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     }
     // While the journals recalculate the daemon could link more than the list shows, so the bulk
     // step waits for the fresh list.
-    if !exact.is_empty() {
+    if !exact.is_empty() && (trs.expanded || grouped || exceptions > 0) {
         let enabled = !refreshing && trs.saving == 0 && !bulk_busy;
         let mut b = btn::button(
             tk,
@@ -221,19 +373,21 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         right = right.child(b);
     }
     // "Link manually" on Transfers, on a new link.
-    right = right.child(
-        btn::button(
-            tk,
-            "rv-link-manually",
-            Variant::Outline,
-            Size::Sm,
-            Some(&I::LINK_2),
-            &t("review:inbox.transfers.linkManually"),
-            true,
-        )
-        .role("link")
-        .on_press(|a: &mut App| a.navigate("/transfers?link=new")),
-    );
+    if !trs.expanded {
+        right = right.child(
+            btn::button(
+                tk,
+                "rv-link-manually",
+                Variant::Outline,
+                Size::Sm,
+                Some(&I::LINK_2),
+                &t("review:inbox.transfers.linkManually"),
+                true,
+            )
+            .role("link")
+            .on_press(|a: &mut App| a.navigate("/transfers?link=new")),
+        );
+    }
     let mut sec = col()
         .key("rv-transfers")
         .w_full()
@@ -242,6 +396,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         .label(title)
         .child(
             row()
+                .key("rv-transfers-header")
                 .w_full()
                 .gaps(tk.r(0.5), tk.r(0.5))
                 .center_y()
@@ -252,6 +407,7 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         );
     // Both live regions stay mounted, so a screen reader announces what appears in them.
     let mut status = row()
+        .key("rv-transfers-status")
         .gap(tk.r(0.5))
         .center_y()
         .flex_wrap()
@@ -304,21 +460,109 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
                 .wrap(),
         );
     }
-    if !cands.is_empty() {
+    if chosen > 0 && exact.is_empty() {
+        sec = sec.child(
+            text(t(if chosen > model::MAX_EXACT_PAIRS {
+                "review:checks.limit"
+            } else {
+                "review:checks.mixed"
+            }))
+            .font(tk.tsm(400.))
+            .color(tk.warn.text)
+            .wrap(),
+        );
+    }
+    if grouped {
+        sec = sec.child(
+            surface(tk)
+                .w_full()
+                .padding(tk.card_pad())
+                .gap(tk.r(0.35))
+                .child(
+                    row()
+                        .center_y()
+                        .gap(tk.r(0.625))
+                        .child(ic(&I::CHECK, tk.r(1.25), tk.good.text))
+                        .child(
+                            text(tc("review:checks.ready", eligible, &[]))
+                                .font(tk.tlg(600.))
+                                .color(tk.fg)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    text(if eligible > model::MAX_EXACT_PAIRS {
+                        t("review:checks.limit")
+                    } else {
+                        t("review:checks.eligible")
+                    })
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .wrap(),
+                ),
+        );
+    }
+    if trs.expanded && pages > 1 {
+        let start = page * page_size;
+        let mut pager = row().w_full().gap(tk.r(0.5)).center_y().flex_wrap().child(
+            text(format!(
+                "{}–{} / {}",
+                start + 1,
+                (start + page_size).min(cands.len()),
+                cands.len()
+            ))
+            .font(tk.tsm(500.))
+            .color(tk.muted_fg),
+        );
+        for (next, glyph, key, label) in [
+            (
+                page.checked_sub(1),
+                &I::CHEVRON_LEFT,
+                "rv-prev-page",
+                "common:actions.back",
+            ),
+            (
+                ((page + 1) < pages).then_some(page + 1),
+                &I::CHEVRON_RIGHT,
+                "rv-next-page",
+                "common:actions.next",
+            ),
+        ] {
+            let mut b = btn::button(
+                tk,
+                key,
+                Variant::Outline,
+                Size::Xs,
+                Some(glyph),
+                &t(label),
+                next.is_some(),
+            );
+            if let Some(n) = next {
+                b = b.on_press(move |a: &mut App| a.review.rv.tr.page = n);
+            }
+            pager = pager.child(b);
+        }
+        sec = sec.child(pager);
+    }
+    if !cands.is_empty() && (!grouped || exceptions > 0) {
         let width = cx.layout_size("rv-moves").map(|[w, _]| w).unwrap_or(1100.0);
-        let wide = width >= tk.r(60.0);
-        let shown: Vec<&Value> = if trs.expanded {
-            cands.iter().collect()
-        } else {
-            cands.iter().take(SHOWN).collect()
-        };
+        let wide = width >= tk.r(55.0);
+        let shown = if trs.expanded { page_size } else { 1 };
         let mut ul = surface(tk)
             .key("rv-moves")
             .w_full()
             .role("list")
             .clip_rounded(tk.r(0.75));
-        for (i, c) in shown.iter().enumerate() {
-            let mut r = candidate_row(app, cx, tk, c, wide, hidden, layer);
+        let visible = cands
+            .iter()
+            .filter(|c| !grouped || !model::exact_candidate(c));
+        for (i, c) in visible
+            .skip(if trs.expanded { page * page_size } else { 0 })
+            .take(shown)
+            .enumerate()
+        {
+            let lead = (!trs.expanded).then_some(if grouped { exceptions } else { cands.len() });
+            let mut r = candidate_row(app, cx, tk, c, wide, lead, layer);
             if i > 0 {
                 r = r.border_sides([1.0, 0.0, 0.0, 0.0], tk.border);
             }
@@ -326,11 +570,11 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         }
         sec = sec.child(ul);
     }
-    if cands.len() > SHOWN {
+    if cands.len() > 1 {
         let label = if trs.expanded {
             t("review:inbox.transfers.showFewer")
         } else {
-            tc("review:inbox.transfers.showMore", cands.len() - SHOWN, &[])
+            tc("review:checks.show", cands.len(), &[])
         };
         sec = sec.child(
             btn::button(
@@ -338,12 +582,24 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
                 "rv-moves-more",
                 Variant::Ghost,
                 Size::Sm,
-                None,
+                Some(if trs.expanded {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                }),
                 &label,
                 true,
             )
             .expanded(trs.expanded)
-            .on_press(|a: &mut App| a.review.rv.tr.expanded = !a.review.rv.tr.expanded),
+            .on_press(|a: &mut App| {
+                let tr = &mut a.review.rv.tr;
+                tr.expanded = !tr.expanded;
+                tr.page = 0;
+                // Bulk actions must never include a choice hidden by a folded list.
+                if !tr.expanded {
+                    tr.selected.clear();
+                }
+            }),
         );
     }
     Some(sec)
@@ -551,17 +807,22 @@ fn candidate_row(
     tk: &Tk,
     c: &Value,
     wide: bool,
-    hidden: bool,
+    lead: Option<usize>,
     layer: &mut Vec<El>,
 ) -> El {
+    let hidden = app.prefs.hide_sensitive();
     let key = model::candidate_key(c);
-    let route = tr(
-        "review:inbox.transfers.route",
-        &[
-            ("from", &s(c, "out_wallet_label")),
-            ("to", &s(c, "in_wallet_label")),
-        ],
-    );
+    let route = if hidden {
+        t("review:inbox.transfers.title")
+    } else {
+        tr(
+            "review:inbox.transfers.route",
+            &[
+                ("from", &s(c, "out_wallet_label")),
+                ("to", &s(c, "in_wallet_label")),
+            ],
+        )
+    };
     let ty = model::move_type(c);
     // Only a known treatment gets a chip; an unknown one is never shown as tax-neutral.
     let (_, terms_policy) = model::candidate_terms(c);
@@ -598,7 +859,11 @@ fn candidate_row(
         tr("review:inbox.transfers.selectLabel", &[("route", &route)]),
     )
     .on_press(move |a: &mut App| state::toggle_selected(a, &k0));
-    let date = row().gap(tk.r(0.625)).center_y().child(tick).child(date);
+    let date = row()
+        .gap(tk.r(0.625))
+        .center_y()
+        .children(app.review.rv.tr.expanded.then_some(tick))
+        .child(date);
     // From over to (the table kit's stacked route), fitted to the cell's last laid-out width.
     let route_key = format!("rv-route-{key}");
     let route_w = cx
@@ -625,12 +890,33 @@ fn candidate_row(
                 route_w,
             ));
     use crate::ui::table as tb;
-    let mut amount = col().items_end().child(tb::num(
-        tk,
-        model::leg_amount(model::num(c, "out_amount_msat"), &oa),
-        tk.fg,
-        hidden,
-    ));
+    let leg_quantity = |side: &str, asset: &str| {
+        let amount = &c[format!("{side}_amount_msat")];
+        amount
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| amount.as_str()?.parse::<i128>().ok())
+            .map(|n| {
+                let qty = crate::custody::model::msat_asset(n, asset, false);
+                if crate::i18n::lang().is_german() {
+                    qty.replacen('.', ",", 1)
+                } else {
+                    qty
+                }
+            })
+            .unwrap_or_else(|| "—".into())
+    };
+    let mut amount = col()
+        .items_end()
+        .child(tb::num(tk, leg_quantity("out", &oa), tk.fg, hidden));
+    let fee_label = || {
+        let f = if model::is_bitcoin(&oa) {
+            model::msat(fee)
+        } else {
+            model::leg_amount(fee, &oa)
+        };
+        tr("review:inbox.transfers.fee", &[("amount", &f)])
+    };
     amount = if show_received {
         amount.child(
             row()
@@ -641,23 +927,10 @@ fn candidate_row(
                         .color(tk.muted_fg)
                         .a11y_hidden(),
                 )
-                .child(tb::num_sub(
-                    tk,
-                    model::leg_amount(model::num(c, "in_amount_msat"), &ia),
-                    hidden,
-                )),
+                .child(tb::num_sub(tk, leg_quantity("in", &ia), hidden)),
         )
     } else {
-        let f = if model::is_bitcoin(&oa) {
-            model::msat(fee)
-        } else {
-            model::leg_amount(fee, &oa)
-        };
-        amount.child(tb::num_sub(
-            tk,
-            tr("review:inbox.transfers.fee", &[("amount", &f)]),
-            hidden,
-        ))
+        amount.child(tb::num_sub(tk, fee_label(), hidden))
     };
     let amount = amount.min_w(tk.r(9.0));
     // `flex-wrap gap-x-2 gap-y-0.5`.
@@ -762,13 +1035,20 @@ fn candidate_row(
     }
     // An exact match without competitors links in one click; anything less opens the receipt
     // picker on Transfers, where the alternatives are the choice.
+    let featured = lead.is_some() && !hidden;
+    let variant = if featured {
+        Variant::Default
+    } else {
+        Variant::Outline
+    };
+    let size = if featured { Size::Sm } else { Size::Xs };
     let first = if review {
         let href = format!("/transfers?link={}", s(c, "out_id"));
         btn::button(
             tk,
             primary_key(c),
-            Variant::Outline,
-            Size::Xs,
+            variant,
+            size,
             None,
             &t("review:inbox.transfers.review"),
             true,
@@ -784,8 +1064,8 @@ fn candidate_row(
         btn::button(
             tk,
             primary_key(c),
-            Variant::Outline,
-            Size::Xs,
+            variant,
+            size,
             Some(&I::CHECK),
             &t("review:inbox.transfers.pair"),
             true,
@@ -810,6 +1090,114 @@ fn candidate_row(
     });
     if open {
         move_menu(tk, layer, &anchor, c, &route);
+    }
+    if let Some(total) = lead.filter(|_| !hidden) {
+        if !show_received {
+            kind = kind.child(text(fee_label()).font(tk.txs(500.)).color(tk.muted_fg));
+        }
+        let leg = |side: &str, asset: &str, wallet_kind: &str| {
+            let name = s(c, &format!("{side}_wallet_label"));
+            let rail = crate::custody::model::rail_for_leg(Some(asset), Some(wallet_kind));
+            let qty = leg_quantity(side, asset);
+            row()
+                .center_y()
+                .min_w(0.)
+                .gap(tk.r(0.7))
+                .child(crate::custody::kit::rail_icon(app, cx, tk, rail))
+                .child(
+                    col()
+                        .min_w(0.)
+                        .shrink()
+                        .gap(tk.r(0.2))
+                        .child(crate::custody::kit::wallet_name(
+                            tk,
+                            &name,
+                            tk.tsm(500.),
+                            tk.muted_fg,
+                            false,
+                        ))
+                        .child(
+                            text(qty)
+                                .font(tk.tlg(600.).features("'tnum' 1"))
+                                .color(tk.fg)
+                                .wrap(),
+                        ),
+                )
+        };
+        let from = leg("out", &oa, &out_kind);
+        let to = leg("in", &ia, &in_kind);
+        let flow = if crate::shell::content_width(app, cx, tk) > tk.r(41.) {
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(1.25))
+                .child(from.w(0.).grow(1.))
+                .child(ic(&I::ARROW_RIGHT, tk.r(1.3), tk.muted_fg))
+                .child(to.w(0.).grow(1.))
+        } else {
+            col()
+                .w_full()
+                .gap(tk.r(0.5))
+                .child(from)
+                .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg))
+                .child(to)
+        };
+        let mut actions = row().center_y().flex_wrap().gap(tk.r(0.45)).child(first);
+        if total > 1 && app.review.rv.tr.selected.is_empty() {
+            let id = key.clone();
+            actions = actions.child(
+                btn::button(
+                    tk,
+                    "rv-later",
+                    Variant::Ghost,
+                    Size::Sm,
+                    None,
+                    &t("review:checks.later"),
+                    true,
+                )
+                .on_press(move |a: &mut App| a.review.rv.tr.postpone(&id)),
+            );
+        }
+        let title = t(if ty == "transfer" {
+            "review:checks.transfer"
+        } else {
+            "review:checks.swap"
+        });
+        return col()
+            .key(format!("rv-question-{key}"))
+            .w_full()
+            .role("listitem")
+            .padding(tk.card_pad())
+            .gap(tk.r(1.))
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(tk.r(0.5))
+                    .child(
+                        text(title)
+                            .font(tk.tlg(600.))
+                            .color(tk.fg)
+                            .wrap()
+                            .role("heading")
+                            .level(3),
+                    )
+                    .child(date),
+            )
+            .child(flow)
+            .child(kind)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(tk.r(0.5))
+                    .child(actions)
+                    .child(more),
+            );
     }
     // One width for every row, whichever button it shows, so the amount and kind columns line
     // up down the list.

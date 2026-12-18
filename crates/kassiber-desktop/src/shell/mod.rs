@@ -59,7 +59,6 @@ pub enum Popup {
     Tools,
     RefreshMenu,
     RailSupport,
-    RailExtras,
     Notifications,
     Network,
     NetworkStatus,
@@ -109,7 +108,7 @@ pub struct ShellUi {
     pub support_open: bool,
     /// Support's "Donate sats" asks before it hands the donation page to the browser.
     pub donate_confirm: bool,
-    pub extras_open: bool,
+    pub analysis_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
     pub search: TextEdit,
@@ -158,7 +157,7 @@ impl Default for ShellUi {
             skip_focused: false,
             support_open: false,
             donate_confirm: false,
-            extras_open: false,
+            analysis_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
             search_cache: Default::default(),
@@ -300,11 +299,6 @@ pub const MAIN_NAV: &[NavItem] = &[
         href: "/connections",
     },
     NavItem {
-        label: "nav:book.swaps",
-        icon: &I::ARROW_LEFT_RIGHT,
-        href: "/transfers",
-    },
-    NavItem {
         label: "nav:book.review",
         icon: &I::INBOX,
         href: "/review",
@@ -313,11 +307,6 @@ pub const MAIN_NAV: &[NavItem] = &[
         label: "nav:book.reports",
         icon: &I::CHART_COLUMN,
         href: "/reports",
-    },
-    NavItem {
-        label: "nav:book.assistant",
-        icon: &I::MESSAGE_SQUARE_TEXT,
-        href: "/assistant",
     },
 ];
 
@@ -334,7 +323,9 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/logs", "nav:book.logs"),
     ("/transfers", "nav:book.swaps"),
     ("/journals", "nav:book.ledger"),
-    ("/reconcile", "nav:book.reconcile"),
+    ("/review/address", "review:checks.address"),
+    ("/review/payments", "review:payments.title"),
+    ("/review/exports", "review:checks.exports"),
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
     ("/privacy-mirror", "nav:book.privacyMirror"),
@@ -381,6 +372,15 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
     }
     match path {
         "/quarantine" => Some(format!("/review{query}")),
+        "/reconcile" => Some(
+            match query {
+                "?mode=tools" => "/review/exports",
+                "?mode=payments" => "/review/payments",
+                "?mode=payments&source=file" => "/review/payments?source=file",
+                _ => "/review/address",
+            }
+            .into(),
+        ),
         "/tax-events" => Some("/journals".into()),
         "/transfers" | "/swaps" | "/custody-gaps" => crate::custody::redirect(app, path, query),
         "/profiles" => Some("/books".into()),

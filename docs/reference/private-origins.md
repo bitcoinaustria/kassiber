@@ -9,7 +9,7 @@ signs or broadcasts. For an actual proposal use the separate
 
 ## Compare two outputs on desktop
 
-Open **Extras → Privacy Mirror → Show local outputs**. Select two unspent
+Open **Analysis → Privacy Mirror → Show local outputs**. Select two unspent
 Bitcoin outputs, even across different pages, then choose **Compare selected
 outputs**. The panel shows what an observer could infer above the two
 selected coins. Expand a coin to inspect its wallet ID and outpoint.

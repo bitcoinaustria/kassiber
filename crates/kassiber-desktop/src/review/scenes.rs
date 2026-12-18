@@ -25,9 +25,9 @@ fn clear(a: &mut App) {
 
 fn reconcile(a: &mut App, tools: bool) {
     a.navigate(if tools {
-        "/reconcile?mode=tools"
+        "/review/exports"
     } else {
-        "/reconcile"
+        "/review/address"
     });
     super::prime(a);
 }
@@ -226,24 +226,34 @@ pub const SCENES: &[crate::app::Scene] = &[
         if first_candidates(a, 2).is_empty() {
             synthetic_links(a);
         }
+        a.review.rv.tr.expanded = true;
         for k in first_candidates(a, 2) {
             super::state::toggle_selected(a, &k);
         }
     }),
-    // The same list on any book: one-click links, a likely match, a rule's terms, a swap.
+    // Exercise the focused row alongside the active book's real readiness state.
+    ("review-inbox-synthetic", |a| {
+        a.navigate("/review");
+        super::prime(a);
+        synthetic_links(a);
+    }),
+    // The expanded list includes one-click links, a likely match, a rule and a swap.
     ("review-links-synthetic", |a| {
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-de", |a| {
         a.prefs.lang = Lang::De;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-light", |a| {
         a.prefs.theme = ThemeMode::Light;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
         if let Some(k) = first_candidates(a, 1).pop() {
             a.review.popup = Some(super::Popup::MoveMenu(k));
         }

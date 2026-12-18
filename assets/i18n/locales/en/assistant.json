@@ -594,7 +594,7 @@
     }
   },
   "review": {
-    "seedPrompt": "Fix the {{count}} quarantine causes in this book; rows that only wait on a cause clear with it. Page through all cases, gather the available evidence, and put every correction the evidence supports into one server-verified plan with reasons, so I confirm once. Make no unapproved changes. Afterwards, briefly list what still needs evidence or a decision from me.",
+    "seedPrompt": "Review this book in batches. Start with the transactions needing attention ({{count}}) and the open transfer suggestions. Group related cases, follow the evidence and prepare one verified plan per compatible group. Preview exact transfers together. Ask me once per batch and only ask about facts you cannot establish. Leave conflicts open. After applying, check the receipt, refresh the queue and summarize what remains.",
     "rawJson": "Technical details",
     "computed": "Computed by Kassiber",
     "proposedInterpretation": "Proposed interpretation",

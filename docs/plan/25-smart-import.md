@@ -28,7 +28,7 @@ after each step. Use the actual provider schemas, starting with the
 | CoinTracking CSV | A second export of the same manual purchase. Show the competing records and retain both references. |
 | Public Sparrow descriptor and BIP-329 labels | Offer a watch-only setup and separate label matches. No sync. Unmatched labels can wait. |
 | Synthetic opaque wallet backup and a secret-bearing test input | Skip safely, give public-export guidance and keep both out of evidence, chat and diagnostics. |
-| Bank statement | Preview payments directly in Reconcile without attaching the file. A possible match leaves accounting unchanged. |
+| Bank statement | Check payments directly in Review without attaching the file. A possible match leaves accounting unchanged. |
 | Earlier tax report | Offer evidence review. A report alone cannot establish filed totals. |
 | Unfamiliar spreadsheet | Offer local mapping review if safe, otherwise leave unresolved. |
 

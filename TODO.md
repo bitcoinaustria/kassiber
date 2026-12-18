@@ -105,6 +105,10 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 
 ### Investigation, private history and review
 
+- [x] Group exact transfers into one preview and approval. Support a
+  selection across pages, a plan-only selector for AI and revalidation
+  under the writer lock. Exercise 120 pairs on 240 synthetic observations.
+
 - [ ] **D0–D1** — Use the [offline benchmark](docs/reference/investigation-benchmark.md)
   for further query gaps. Run comparable model trials only with an explicitly
   selected provider and approval of the projected synthetic data.
@@ -120,7 +124,7 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
   labels. Expand [watch-only comparison](docs/plan/32-privacy-coin-control.md)
   scenarios with omitted and unknown inputs. Preserve the no-spending boundary.
 - [ ] **F0–F2** — Add minimal durable evidence, separate economic confirmation
-  and annual premium summaries after Reconcile’s [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
+  and annual premium summaries after Review’s [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
   Test competing payments, decoys and exclusion of unselected personal records.
 - [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
   with Bisq return exclusions, ambiguous intermediaries and an unresolved leg.
@@ -2594,11 +2598,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   "Recalculate", "Process ledger"), and a book with any quarantine shows the
   first-sync card on every refresh. Done when the bell carries events only and
   one verb is used everywhere.
-- [ ] Finish folding the old review pages into Review and its neighbours: the
-  sidebar's Tools group is gone (its pages sit under Extras), but paired-transfer
-  history still lives on Transfers rather than as a Transactions
-  filter, matching rules are not in book settings yet, and the address/txid
-  ownership lookup is not reachable from Search.
+- [x] Prototype a smaller Pro sidebar. Group Transfers under Transactions,
+  accounting under Reports and privacy and chain tools under Analysis.
+  Open payment, address and export checks from Review or Search.
+  Fold exact transfers into one preview and show exceptions first.
+- [ ] Test discovery with new and returning users. Evaluate moving paired
+  history into a Transactions filter and matching rules into book settings.
+  Transfers still opens its own page.
 - [x] Give held own-wallet sends a next step that can fix them on Review. The
   quarantine catalog files `recorded_transfer_authority_conflict` and the
   `ownership_transfer_{amount,conservation}_mismatch` reasons under
@@ -3115,7 +3121,7 @@ Remaining:
   the mempool backend labels (`settings/model.rs`), "No imported rows"
   (`settings/market.rs`) and the overview's no-data message (`app.rs`). Route
   each surface through `i18n.rs` with en + de together.
-- [ ] Desktop file picks read the whole file: the Reconcile comparison CSV
+- [ ] Desktop file picks read the whole file: the tax export comparison CSV
   (`review/tools.rs`) and the generic-ledger import preview
   (`wallets/add/setup.rs`) load a picked file into memory on the UI thread with
   no size cap. The assistant's attachments are bounded (`read_bounded`); these

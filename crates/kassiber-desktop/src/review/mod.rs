@@ -1,4 +1,4 @@
-//! Review (`/review`, the quarantine cases) and Reconcile (`/reconcile`).
+//! Review inbox and focused, local checks launched from it or from an import.
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies) through the
 //! functions below; everything else for this area lives under `src/review/`.
@@ -31,6 +31,7 @@ use crate::theme::Tk;
 /// An open popover or menu of this area (one at a time).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Checks,
     /// An `InfoNote` by its button key.
     Info(String),
     /// A cause card's unit select (by cause key).
@@ -59,14 +60,17 @@ pub struct Ui {
 
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
-    matches!(path, "/review" | "/reconcile")
+    matches!(
+        path,
+        "/review" | "/review/payments" | "/review/address" | "/review/exports"
+    )
 }
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.path() {
-        "/reconcile" => reconcile::view(app, cx, tk, layer),
-        _ => inbox::view(app, cx, tk, layer),
+        "/review" => inbox::view(app, cx, tk, layer),
+        _ => reconcile::view(app, cx, tk, layer),
     }
 }
 
@@ -107,14 +111,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Leaving `/review` or `/reconcile` (`crate::shell::on_leave`). The inbox remounts on its own
-/// (`state::mount` on the next visit). Reconcile's entries, filter, results, expanded rows and
-/// CSV are `Reconcile`'s `useState`s: they start over unless a check or verify is in flight
-/// (its answer fills them as before). The cross-check keeps what the web keeps per session
-/// (`keptCrossCheck`); its file error is the component's own.
+/// Keep an active verification alive. Discard transient payment data whenever the check closes.
 pub fn on_leave(app: &mut App, from: &str) {
     app.review.popup = None;
-    if from == "/reconcile" {
+    if from != "/review" {
         if !app.review.rc.checking && !app.review.rc.verifying {
             app.review.rc = reconcile::State::default();
         }
@@ -160,7 +160,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if app.route.path() == "/reconcile" {
+    if app.route.path() != "/review" {
         return reconcile::on_key(app, ev, tx);
     }
     false
