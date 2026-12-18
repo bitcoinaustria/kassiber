@@ -88,6 +88,8 @@ impl Book {
 pub struct Selection {
     pub exclude: Vec<PathBuf>,
     pub release: Vec<PathBuf>,
+    /// The same paths were already selected for release on an earlier pass.
+    recheck: Vec<PathBuf>,
 }
 
 /// `path` lies strictly inside `root`, with no `..` that could climb out.
@@ -147,27 +149,21 @@ impl Outcome {
     fn release(
         &mut self,
         marker: u8,
-        mut set_marker: impl FnMut(u8) -> bool,
+        recheck: bool,
+        retire: impl FnOnce() -> bool,
+        exclusion_absent: impl FnOnce() -> bool,
         mut remove: impl FnMut(&str) -> bool,
     ) {
-        // Retire ownership first. If marker cleanup fails or the app exits, the next
-        // pass must leave any exclusion the user added since then alone.
-        if marker == OWNED {
-            if !set_marker(RELEASING) {
-                self.failed += 1;
-                return;
-            }
-            if !remove(EXCLUDE) {
-                // Only a failed removal can restore ownership for another attempt.
-                // If this write also fails, err on the side of keeping the exclusion.
-                set_marker(OWNED);
-                self.failed += 1;
-                return;
-            }
-        } else if marker != RELEASING {
-            return;
-        }
-        if remove(MARKER) {
+        // An exclusion has no instance ID. Retire ownership before the single
+        // removal attempt, even if it fails. After a crash or failure, an
+        // exclusion still present could be a replacement set by the user.
+        let cleared = match marker {
+            OWNED if !retire() => false,
+            OWNED if !recheck => remove(EXCLUDE),
+            OWNED | RELEASING => exclusion_absent(),
+            _ => return,
+        };
+        if cleared && remove(MARKER) {
             self.released += 1;
         } else {
             self.failed += 1;
@@ -191,11 +187,13 @@ pub fn apply(sel: &Selection) -> Outcome {
             out.failed += 1;
         }
     }
-    for p in &sel.release {
+    for p in sel.release.iter().chain(&sel.recheck) {
         match xattr::marker(p) {
             Ok(Some(marker)) => out.release(
                 marker,
-                |value| xattr::replace_marker(p, value),
+                sel.recheck.contains(p),
+                || xattr::retire(p),
+                || xattr::exclusion_absent(p),
                 |name| xattr::remove(p, name),
             ),
             Ok(None) => {}
@@ -278,8 +276,18 @@ mod xattr {
         write(path, name, value, flags)
     }
 
-    pub fn replace_marker(path: &Path, value: u8) -> bool {
-        write(path, super::MARKER, &[value], REPLACE)
+    pub fn retire(path: &Path) -> bool {
+        write(path, super::MARKER, &[super::RELEASING], REPLACE)
+    }
+
+    // A failed read is not proof of absence. Keep the warning and marker
+    // until Darwin confirms that the exclusion is gone.
+    pub fn exclusion_absent(path: &Path) -> bool {
+        c(path, super::EXCLUDE).is_some_and(|(p, n)| {
+            let len =
+                unsafe { getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0, 0, NOFOLLOW) };
+            len < 0 && std::io::Error::last_os_error().raw_os_error() == Some(ENOATTR)
+        })
     }
 
     fn write(path: &Path, name: &str, value: &[u8], flags: c_int) -> bool {
@@ -313,7 +321,10 @@ mod xattr {
     pub fn marker(_: &Path) -> std::io::Result<Option<u8>> {
         Ok(None)
     }
-    pub fn replace_marker(_: &Path, _: u8) -> bool {
+    pub fn retire(_: &Path) -> bool {
+        false
+    }
+    pub fn exclusion_absent(_: &Path) -> bool {
         false
     }
     pub fn has(_: &Path, _: &str) -> bool {
@@ -418,6 +429,7 @@ pub struct View {
 struct State {
     checked_at: f64,
     view: View,
+    releasing: Vec<PathBuf>,
     recorded: Vec<Selection>,
 }
 
@@ -509,7 +521,13 @@ fn poll_with(app: &App, tx: &mut Tx, saved: Option<impl FnOnce(&Path) -> Option<
             None => Some(local),
         };
         let outcome = enabled.and_then(|enabled| {
-            let sel = selection(&book, enabled);
+            let mut sel = selection(&book, enabled);
+            // Even the first marker read or retirement can fail. A timer must
+            // never turn that failure into permission to delete a later mark.
+            // Keep the last known selection across unreadable inspector settings.
+            let previous = std::mem::replace(&mut s.releasing, sel.release.clone());
+            (sel.recheck, sel.release) =
+                sel.release.into_iter().partition(|p| previous.contains(p));
             if simulated {
                 s.recorded.push(sel);
                 None
@@ -571,51 +589,80 @@ mod tests {
     }
 
     #[test]
-    fn failed_release_preserves_ownership_for_retry() {
-        let mut out = Outcome::default();
-        let marker = Cell::new(OWNED);
-        let set = |value| {
-            marker.set(value);
-            true
-        };
-        out.release(marker.get(), set, |name| {
-            assert_eq!(name, EXCLUDE, "must not remove the marker after a failure");
-            false
-        });
-        assert_eq!(marker.get(), OWNED);
-        assert_eq!((out.failed, out.released), (1, 0));
-        out.release(marker.get(), set, |_| true);
-        assert_eq!((out.failed, out.released), (1, 1));
+    fn failed_cleanup_never_retries_removing_a_possible_replacement() {
+        for failure in [EXCLUDE, MARKER] {
+            let mut out = Outcome::default();
+            let marker = Cell::new(OWNED);
+            out.release(
+                marker.get(),
+                false,
+                || {
+                    marker.set(RELEASING);
+                    true
+                },
+                || unreachable!(),
+                |name| {
+                    assert_eq!(marker.get(), RELEASING);
+                    name != failure
+                },
+            );
+            assert_eq!((out.failed, out.released), (1, 0));
+            // Either removal may have failed. A user exclusion added since
+            // then must survive, and the warning must remain visible.
+            let mut retry = Outcome::default();
+            retry.release(
+                marker.get(),
+                true,
+                || unreachable!(),
+                || false,
+                |_| unreachable!(),
+            );
+            assert_eq!((retry.failed, retry.released), (1, 0));
+        }
     }
 
     #[test]
-    fn leftover_marker_cannot_release_a_replacement_exclusion() {
+    fn interrupted_release_clears_the_marker_only_after_the_exclusion_is_gone() {
         let mut out = Outcome::default();
-        let marker = Cell::new(OWNED);
         out.release(
-            marker.get(),
-            |value| {
-                marker.set(value);
-                true
-            },
-            |name| name != MARKER,
+            RELEASING,
+            false,
+            || unreachable!(),
+            || false,
+            |_| unreachable!(),
         );
         assert_eq!((out.failed, out.released), (1, 0));
-        // The user adds an exclusion before the next pass. Only the marker is ours.
         let mut retry = Outcome::default();
         retry.release(
-            marker.get(),
-            |_| unreachable!(),
-            |name| {
-                assert_eq!(name, MARKER);
-                true
-            },
+            RELEASING,
+            true,
+            || unreachable!(),
+            || true,
+            |name| name == MARKER,
         );
         assert_eq!((retry.failed, retry.released), (0, 1));
     }
 
     #[test]
-    fn a_failed_release_is_retried_even_with_exclusions_off() {
+    fn failed_retirement_cannot_authorize_removal_on_a_timer() {
+        let mut out = Outcome::default();
+        out.release(
+            OWNED,
+            false,
+            || false,
+            || unreachable!(),
+            |_| unreachable!(),
+        );
+        assert_eq!((out.failed, out.released), (1, 0));
+        // The user replaced the exclusion. The next check can retire our
+        // marker but must not remove either attribute while the exclusion exists.
+        let mut retry = Outcome::default();
+        retry.release(OWNED, true, || true, || false, |_| unreachable!());
+        assert_eq!((retry.failed, retry.released), (1, 0));
+    }
+
+    #[test]
+    fn a_failed_release_is_rechecked_even_with_exclusions_off() {
         let dir = crate::persist::file::temp_dir("release");
         let mut app = crate::app::tests::quiet_app();
         app.settings.prefs.exclude_unencrypted_backups = false;
@@ -640,9 +687,10 @@ mod tests {
         app.clock += RECHECK_SECS;
         assert!(poll(&app, &mut tx));
         assert_eq!(recorded().len(), 2);
+        assert!(recorded()[1].release.is_empty());
         assert!(
             recorded()[1]
-                .release
+                .recheck
                 .contains(&dir.join("kassiber.sqlite3"))
         );
         app.clock += RECHECK_SECS;
@@ -693,6 +741,15 @@ mod tests {
             2,
             "unknown policy neither marks nor releases"
         );
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(false)));
+        assert!(recorded()[2].release.contains(&db));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, None));
+        app.clock += RECHECK_SECS;
+        assert!(check(&app, Some(false)));
+        assert!(recorded()[3].release.is_empty());
+        assert!(recorded()[3].recheck.contains(&db));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -886,9 +943,14 @@ mod tests {
         assert!(xattr::has(&mine, EXCLUDE), "the user's own exclusion stays");
         // A failed cleanup left only a retired marker alongside a new user exclusion.
         assert!(xattr::set(&mine, MARKER, &[RELEASING]));
+        let pending = apply(&selection(&b, false));
+        assert_eq!((pending.failed, pending.released), (1, 0));
+        assert!(xattr::has(&mine, EXCLUDE) && xattr::has(&mine, MARKER));
+        assert!(xattr::remove(&mine, EXCLUDE));
         assert_eq!(apply(&selection(&b, false)).released, 1);
-        assert!(xattr::has(&mine, EXCLUDE) && !xattr::has(&mine, MARKER));
+        assert!(!xattr::has(&mine, MARKER));
         // An oversized marker makes the one-byte read fail with ERANGE. Retry later.
+        assert!(xattr::set(&mine, EXCLUDE, &EXCLUDE_VALUE));
         assert!(xattr::set(&mine, MARKER, b"11"));
         assert_eq!(apply(&selection(&b, false)).failed, 1);
         assert!(xattr::has(&mine, EXCLUDE) && xattr::has(&mine, MARKER));

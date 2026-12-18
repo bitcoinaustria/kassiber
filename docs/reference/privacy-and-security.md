@@ -1290,16 +1290,16 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   minute while an unencrypted book is open, because SQLite recreates its
   `-wal`/`-shm` files. Only existing items are marked. The data root itself,
   anything outside the state root, and export destinations the user picks are
-  never marked. Each mark carries a Kassiber marker attribute
-  (`at.bitcoinaustria.kassiber.backup-excluded`), so turning the setting off,
-  or encrypting the book, removes Kassiber's marks and never one the user set.
-  Before removing an exclusion, Kassiber changes its marker to record that
-  cleanup has started. If the exclusion is removed but the marker remains,
-  a retry removes only the marker. A new exclusion set by the user stays in
-  place. If removing the exclusion fails, Kassiber tries to restore the
-  ownership marker for a retry. If that write also fails, it leaves the
-  exclusion in place. Failures appear in Settings → Data and are rechecked
-  after a minute while the book remains open.
+  never marked. When you turn the setting off or encrypt the book, Kassiber
+  only attempts to remove exclusions carrying its own marker attribute
+  (`at.bitcoinaustria.kassiber.backup-excluded`). It updates the marker before
+  attempting removal so a failure or interruption cannot cause it to remove
+  a replacement exclusion on the next pass. If the marker itself cannot be
+  read or updated, only the running app remembers that cleanup was attempted.
+  Settings → Data warns when cleanup is incomplete. While the book stays
+  open, Kassiber checks again every minute without removing exclusions.
+  Check Time Machine before relying on backups and remove an unwanted
+  exclusion manually. Once the exclusion is gone, Kassiber clears its marker.
   An excluded unencrypted book is not in any Time Machine backup; keep a copy
   with an encrypted `.kassiber` backup. Windows and Linux backup tools have no
   per-file attribute Kassiber can set; the Data page asks the user to exclude
