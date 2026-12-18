@@ -712,7 +712,10 @@ through older transactions. Sources without a coin inventory omit the UTXO
 count from their balance summary.
 
 On **Addresses**, type an index in the shared search field to start both the
-receive and change lists there. Each list scrolls independently. **Export CSV** lets you
+receive and change lists there. Each list scrolls independently. Switch on
+**Key exposure** to see a key icon beside the activity of each assessed
+address. Select it to inspect the local evidence. The desktop remembers the
+switch across wallets. It starts off. **Export CSV** lets you
 set both endpoints regardless of how far you scrolled. After saving, the
 notification shows the path and offers to open or reveal the file.
 See [address exports and optional signatures](kassiber-pro.md#explore-wallet-addresses).
@@ -1395,10 +1398,13 @@ Hover over it for guidance. In the card header, **Count Taproot from** offers
 refreshes the local report. The choice lasts for the session across pages
 and books. Below the bar, each wallet has one square per funded address,
 most exposed kind and then largest amount first, at most 120 per wallet before
-a "+N more" toggle. Pressing a square opens and
+a "+N more" toggle. Select a supported Bitcoin descriptor wallet's name
+to open its **Addresses** view with exposure visible for this visit.
+This shortcut leaves the saved switch unchanged. Pressing a square opens and
 scrolls to its row, clearing a filter that hides it. The list shares its
 toolbar and address rows with **Wallets → Addresses**. Its colours describe
-key exposure. The wallet view uses the same position for local activity.
+key exposure. The wallet view keeps local activity and the optional
+exposure column separate.
 The address list shows
 funded addresses, most exposed first, 100 rows at a time, each as its colour,
 address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy

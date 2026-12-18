@@ -70,6 +70,7 @@ pub struct Prefs {
     pub privacy: Privacy,
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
+    pub wallet_key_exposure: bool,
     pub developer_tools: bool,
     pub experimental_pro: bool,
     pub experimental_sync: bool,
@@ -96,6 +97,7 @@ impl Default for Prefs {
             privacy: Privacy::Normal,
             hide_on_unlock: false,
             nav_collapsed: false,
+            wallet_key_exposure: false,
             developer_tools: false,
             experimental_pro: false,
             experimental_sync: false,
@@ -1447,6 +1449,7 @@ impl App {
                         | "wallets.detail.mempool"
                         | "wallets.detail.history"
                         | "wallets.detail.addresses"
+                        | "wallets.detail.addresses.exposure"
                         | "wallets.detail.signers"
                         | "wallets.detail.policy"
                         | "wallets.detail.page"

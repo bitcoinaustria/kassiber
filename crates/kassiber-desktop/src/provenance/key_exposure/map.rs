@@ -368,13 +368,9 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
             .on_press(move |a: &mut App| toggle(a, &more_key)),
         );
     }
-    row()
-        .key(format!("ke-map-wallet-{i}"))
-        .w_full()
-        .gap(tk.r(0.75))
+    let mut name = row()
+        .gap(tk.r(0.5))
         .center_y()
-        .role("group")
-        .label(label.clone())
         .child(crate::ui::ic(&I::WALLET, tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
             text(label.clone())
@@ -384,8 +380,32 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
                 .single_line()
                 .truncate()
                 .min_w(0.)
-                .help_when_truncated(label),
-        )
+                .help_when_truncated(label.clone()),
+        );
+    if crate::wallets::detail::exposure_target(app, id) {
+        let wallet = id.to_owned();
+        let action = tr("keyExposure:explorer.open", &[("wallet", &label)]);
+        name = name
+            .key(format!("ke-wallet-open-{i}"))
+            .role("button")
+            .label(action.clone())
+            .help(action)
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .hover(tk.accent)
+            .focus_highlight(tk.accent)
+            .radius(tk.r(0.25))
+            .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(0.85), tk.muted_fg).a11y_hidden())
+            .on_press(move |a: &mut App| crate::wallets::detail::open_exposure(a, &wallet));
+    }
+    row()
+        .key(format!("ke-map-wallet-{i}"))
+        .w_full()
+        .gap(tk.r(0.75))
+        .center_y()
+        .role("group")
+        .label(label.clone())
+        .child(name)
         .child(cells)
         .child(
             text(tc("keyExposure:map.addresses", addresses.len(), &[]))

@@ -73,6 +73,13 @@ key not on chain). Each has a `_count` of addresses and a `_msat` total.
   `taproot_hidden` (boolean). **Count Taproot from** sets it to false for
   **First receipt** and true for **First spend**. This changes how the report
   counts keys. The output key is public from the first receipt in either case.
+- **Wallets → Addresses** uses one local report for the selected wallet
+  when **Key exposure** is on. Receive and change share the session's Taproot
+  rule with Analysis. The explorer matches the network and full address,
+  even for spent outputs. A dash means no matching assessment. Incomplete
+  coverage still shows observed exposure and leaves otherwise hidden keys
+  unassessed. Under **First spend**, an unspent Taproot key is **Not counted**.
+  See [explorer filters](kassiber-pro.md#explore-wallet-addresses).
 - The report is a read with capability `read`, beside Privacy Mirror.
 - Assistant and MCP: `ui_reports_key_exposure` (MCP `reports_key_exposure`),
   redacted; see [below](#assistant-and-mcp).

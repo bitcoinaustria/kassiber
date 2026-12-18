@@ -1,5 +1,6 @@
 //! Private, bounded BDK address pages. An address page is never a payment authorization.
 pub(super) mod export;
+pub(super) mod exposure;
 use super::{
     App, El, I, INSPECTION, Reply, Tab, TextEdit, Tk, Tx, Value, col, json, row, signers, t, text,
     tr, ui,
@@ -19,6 +20,7 @@ const LIMIT: u32 = 1 << 31;
 pub(super) struct State {
     pages: [BranchPage; 2],
     focused_branch: usize,
+    exposure: Option<exposure::State>,
     input: TextEdit,
     due: Option<Instant>,
     pub(super) export: Option<Box<export::State>>,
@@ -68,6 +70,9 @@ pub(super) fn open_at(a: &mut App, index: Option<u32>) {
     }
     load(a, 0, index.unwrap_or(0));
     load(a, 1, index.unwrap_or(0));
+    if a.prefs.wallet_key_exposure {
+        exposure::request(a);
+    }
 }
 
 fn load(a: &mut App, branch: usize, start: u32) {
@@ -78,6 +83,7 @@ fn load(a: &mut App, branch: usize, start: u32) {
     let ticket = a.send_ticket(INSPECTION, args, TAG);
     let d = &mut a.wallets.detail;
     d.dialogs += 1;
+    exposure::dismiss(&mut d.addresses);
     d.addresses.pages[branch] = BranchPage {
         start,
         pending: Some(ticket),
@@ -273,15 +279,29 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
     };
     let ready =
         s.due.is_none() && target(s).is_some() && s.pages.iter().any(|page| page.page.is_some());
-    let mut b = crate::ui::button::button(
-        tk,
-        "wa-csv",
-        Variant::Outline,
-        crate::ui::button::Size::Sm,
-        Some(&I::FILE_DOWN),
-        &t("connections:explorer.export"),
-        ready,
-    );
+    let compact = s.exposure.is_some() && width < tk.r(43.);
+    let mut b = if compact {
+        crate::ui::button::icon_button(
+            tk,
+            "wa-csv",
+            Variant::Outline,
+            tk.r(2.),
+            &I::FILE_DOWN,
+            tk.r(1.),
+            t("connections:explorer.export"),
+        )
+        .disabled(!ready)
+    } else {
+        crate::ui::button::button(
+            tk,
+            "wa-csv",
+            Variant::Outline,
+            crate::ui::button::Size::Sm,
+            Some(&I::FILE_DOWN),
+            &t("connections:explorer.export"),
+            ready,
+        )
+    };
     if ready {
         b = b.on_press(export::open);
     }
@@ -297,13 +317,17 @@ pub(super) fn panel(a: &App, tk: &Tk, width: f32) -> El {
             .label(t("connections:explorer.search")),
         )
         .key("wa-index")
-        .w(tk.r(11.)),
+        .w(tk.r(if compact { 8.5 } else { 11. })),
     );
     if target(s).is_none() {
         tools = tools.child(crate::ui::error_line(tk, t("connections:explorer.invalid")));
     }
-    let tools = tools.child(rune::el().grow(1.)).child(b);
-    let mut panel = col().w_full().gap(tk.r(0.75)).child(tools);
+    let tools = exposure::tools(a, tk, tools.child(rune::el().grow(1.))).child(b);
+    let mut panel = col()
+        .w_full()
+        .gap(tk.r(0.75))
+        .child(tools)
+        .children(exposure::notice(a, tk));
     for branch in 0..2 {
         if !expanded || s.focused_branch == branch {
             panel = panel.child(branch_panel(a, tk, width, height, branch));
@@ -380,6 +404,30 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize) -> El 
     } else {
         header = header.child(rune::el().grow(1.));
     }
+    let report = a.wallets.detail.addresses.exposure.as_ref();
+    let filter = report.map(|s| s.filter).unwrap_or_default();
+    if filter != exposure::Filter::All
+        && s.pending.is_none()
+        && s.error.is_none()
+        && end < LIMIT
+        && rows.is_some()
+    {
+        header = header.child(
+            crate::ui::button::button(
+                tk,
+                format!("wa-more-{branch}"),
+                Variant::Ghost,
+                crate::ui::button::Size::Xs,
+                Some(&I::PLUS),
+                &tr(
+                    "keyExposure:explorer.more",
+                    &[("n", &SIZE.min(LIMIT - end).to_string())],
+                ),
+                true,
+            )
+            .on_press(move |a: &mut App| more(a, branch)),
+        );
+    }
     let expand = table::expand_control(tk, &format!("wa-expand-{branch}"), expanded).on_press(
         move |a: &mut App, tx: &mut Tx| {
             if active(a) {
@@ -407,52 +455,78 @@ fn branch_panel(a: &App, tk: &Tk, width: f32, height: f32, branch: usize) -> El 
         return card.child(placeholder);
     };
     let serial = s.serial;
-    let wide = explorer::wide(tk, width);
+    let wide = if report.is_some_and(|s| s.ready()) {
+        width >= tk.r(51.)
+    } else {
+        explorer::wide(tk, width)
+    };
     let theme = tk.clone();
-    let count = rows.len();
+    let offsets = report.and_then(|report| report.offsets(s, rows));
+    let count = offsets.as_ref().map_or(rows.len(), Vec::len);
+    if count == 0 {
+        return card.child(
+            col().w_full().h(height.min(tk.r(4.))).center().child(
+                text(t("keyExposure:explorer.none"))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg),
+            ),
+        );
+    }
+    let revision = report.map(|s| s.revision);
     let list = col()
-        .key(format!("wa-list-{serial}"))
+        .key(format!("wa-list-{serial}-{filter:?}"))
         .role("list")
         .label(label)
         .border_sides([1., 0., 0., 0.], tk.border)
         .w_full()
-        .h(height)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
-        })
-        .child(
-            col()
-                .key(format!("wa-addresses-{branch}"))
-                .w_full()
-                .growth(rune::GrowthSpec::default())
-                .virtual_rows(
-                    count,
-                    tk.r(if wide { 2.55 } else { 3.75 }),
-                    move |_: &App, i| std::borrow::Cow::Owned(format!("wa-{serial}-{i}")),
-                    move |a: &App, i| {
-                        let Some(r) = a.wallets.detail.addresses.pages[branch]
-                            .page
-                            .as_ref()
-                            .and_then(|v| v["rows"].get(i))
-                        else {
-                            return rune::el();
-                        };
-                        address_row(a, &theme, width, branch, serial, i, r)
-                    },
-                )
-                .virtual_rows_version((serial, count, width.to_bits()))
-                .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
-                    if range.end + 5 < count
-                        || a.wallets.detail.addresses.pages[branch].serial != serial
-                        || end >= LIMIT
-                        || a.wallets.detail.addresses.pages[branch].pending.is_some()
-                    {
-                        return false;
-                    }
-                    more(a, branch);
-                    a.wallets.detail.addresses.pages[branch].pending.is_some()
-                }),
+        });
+    // A few filtered matches need only their actual height, including labels.
+    if filter != exposure::Filter::All && count <= 12 {
+        let list = list.max_h(height).children(
+            offsets
+                .unwrap_or_default()
+                .into_iter()
+                .map(|i| address_row(a, tk, width, branch, serial, i, &rows[i])),
         );
+        return card.child(list);
+    }
+    let list = list.h(height).child(
+        col()
+            .key(format!("wa-addresses-{branch}"))
+            .w_full()
+            .growth(rune::GrowthSpec::default())
+            .virtual_rows(
+                count,
+                tk.r(if wide { 2.55 } else { 3.75 }),
+                move |_: &App, i| std::borrow::Cow::Owned(format!("wa-{serial}-{filter:?}-{i}")),
+                move |a: &App, i| {
+                    let i = offsets.as_ref().map_or(i, |indices| indices[i]);
+                    let Some(r) = a.wallets.detail.addresses.pages[branch]
+                        .page
+                        .as_ref()
+                        .and_then(|v| v["rows"].get(i))
+                    else {
+                        return rune::el();
+                    };
+                    address_row(a, &theme, width, branch, serial, i, r)
+                },
+            )
+            .virtual_rows_version((serial, count, width.to_bits(), revision, filter))
+            .on_visible_rows(move |a: &mut App, range: std::ops::Range<usize>| {
+                if filter != exposure::Filter::All
+                    || range.end + 5 < count
+                    || a.wallets.detail.addresses.pages[branch].serial != serial
+                    || end >= LIMIT
+                    || a.wallets.detail.addresses.pages[branch].pending.is_some()
+                {
+                    return false;
+                }
+                more(a, branch);
+                a.wallets.detail.addresses.pages[branch].pending.is_some()
+            }),
+    );
     card.child(list)
 }
 
@@ -497,7 +571,12 @@ fn address_row(
         .map(str::to_owned);
     #[cfg(not(feature = "pro"))]
     let meta = None;
-    let wide = explorer::wide(tk, width);
+    let extra = exposure::indicator(a, tk, branch, serial, i, r, width);
+    let wide = if extra.is_some() {
+        width >= tk.r(51.)
+    } else {
+        explorer::wide(tk, width)
+    };
     let ink = if r["outputs"] == 0 {
         tk.muted_fg
     } else {
@@ -506,7 +585,9 @@ fn address_row(
     // Full grouped addresses where they fit. In compact rows keep the full
     // value on hover and always pass the original bytes to the row action.
     let grouped = crate::ui::address::grouped(addr);
-    let address = if wide && width >= tk.r(34. + grouped.len() as f32 * 0.54) {
+    let address = if wide
+        && width >= tk.r(if extra.is_some() { 44. } else { 34. } + grouped.len() as f32 * 0.54)
+    {
         crate::ui::address::text(addr)
             .font(tk.tsm(500.).mono())
             .color(ink)
@@ -538,18 +619,18 @@ fn address_row(
             .single_line(),
         disclosure: inspectable.then_some(false),
     }
-    .view(tk, wide)
-    .key(format!("wa-row-{branch}-{index}"));
-    #[cfg(feature = "pro")]
-    let summary = if inspectable {
+    .with_column(tk, wide, extra, |summary| {
+        let summary = summary.key(format!("wa-row-{branch}-{index}"));
+        #[cfg(feature = "pro")]
+        if inspectable {
+            return summary
+                .label(format!(
+                    "{branch} / {index} · {grouped} · {status} · {amount}"
+                ))
+                .on_press(move |a: &mut App| inspect(a, branch, serial, i));
+        }
         summary
-            .label(format!(
-                "{branch} / {index} · {grouped} · {status} · {amount}"
-            ))
-            .on_press(move |a: &mut App| inspect(a, branch, serial, i))
-    } else {
-        summary
-    };
+    });
     let copy = (!inspectable).then(|| {
         let key = format!("wa-copy-{serial}-{i}");
         ui::copy_button(
@@ -576,6 +657,21 @@ fn address_row(
 
 pub(super) fn scene(a: &mut App) {
     let d = &mut a.wallets.detail;
+    // Match the synthetic branch balances and bcrt addresses below.
+    if let Some(c) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|rows| rows.iter_mut().find(|c| c["id"] == d.wallet))
+    {
+        c["network"] = json!("regtest");
+        c["balance"] = json!(0.03753389);
+    }
+    if let super::Read::Ready(wallets) = &mut d.wallets
+        && let Some(w) = wallets.iter_mut().find(|w| w["id"] == d.wallet)
+    {
+        w["network"] = json!("regtest");
+    }
     d.tab = Tab::Addresses;
     if let super::Read::Ready(inv) = &mut d.utxos {
         inv["freshness"]["active_count"] = json!(5);

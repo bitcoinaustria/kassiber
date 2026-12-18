@@ -36,6 +36,20 @@
     "amountConflicts_one": "{{count}} stored output has amounts that disagree between wallets; its amount is left out.",
     "amountConflicts_other": "{{count}} stored outputs have amounts that disagree between wallets; their amounts are left out."
   },
+  "explorer": {
+    "title": "Key exposure",
+    "open": "Open {{wallet}} with key exposure",
+    "all": "All addresses",
+    "hidden": "Not exposed",
+    "reused": "Reused",
+    "unknown": "Not assessed",
+    "excluded": "Not counted",
+    "inspect": "Address #{{index}} · {{kind}} · Show evidence",
+    "range": "Filter loaded addresses",
+    "none": "No matches in this range",
+    "more": "Load {{n}} more",
+    "partial": "Incomplete history. Some addresses could not be assessed."
+  },
   "list": {
     "title": "Addresses",
     "emptyFilter": "No addresses of this kind.",

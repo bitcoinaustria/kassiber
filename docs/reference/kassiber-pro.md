@@ -458,6 +458,14 @@ outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
 
+In either edition, turn on [Key exposure](key-exposure.md) to inspect
+the outputs and any recorded public key. Select the key icon for evidence.
+Filter by exposure or choose **Reused** for addresses with multiple
+receipts, including those later spent. Filters cover the loaded range of
+each list. With a filter active, choose **Load 50 more** on either list
+to extend that range. The header counts still describe the entire loaded
+range. The filter and column leave CSV contents unchanged.
+
 In either mode, **Export CSV** offers 250 addresses starting at the search
 index, capped at the last unhardened index. Choose receive or change and set inclusive
 endpoints for 1 to 1,000 addresses. The new unencrypted file

@@ -2003,7 +2003,11 @@ and prompt for registration. Manual address comparison stays in the dialog.
 Closing it discards the entered text. No address verification is logged.
 
 The address explorer shows local BDK observations in independently scrollable
-receive and change lists. Exporting a CSV links
+receive and change lists. The optional **Key exposure** column reads the
+book locally without contacting a backend. Desktop preferences store only
+the display switch (`walletKeyExposure`) for this feature. The report,
+addresses and current filter stay out of preferences. Both privacy modes
+hide the explorer and its evidence. Exporting a CSV links
 all addresses and balances in the selected range in an unencrypted file,
 including addresses outside the current view. Signing an export in Pro
 shares the file digest, branch, range and network with the selected signer.

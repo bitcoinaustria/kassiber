@@ -695,7 +695,13 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize, wide: bool) -> El {
     }
     c = c.child(line);
     if open {
-        c = c.child(details(app, tk, a, i));
+        let complete = app
+            .provenance
+            .key_exposure
+            .payload
+            .as_ref()
+            .is_some_and(|p| p["coverage"]["complete"] == true);
+        c = c.child(details(app, tk, a, Some(i), complete));
     }
     c
 }
@@ -721,14 +727,15 @@ fn mono_wrap(tk: &Tk, s: &str) -> El {
 
 /// The open row: its outputs, unspent first with the outpoint to copy (what a wallet's coin
 /// control selects), the full address (or script), and the public key folded away.
-fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
+pub(crate) fn details(app: &App, tk: &Tk, a: &Value, index: Option<usize>, complete: bool) -> El {
+    let i = index.unwrap_or_default();
     let hide = app.prefs.hide_sensitive();
     let small = tk.txs(400.0);
     let r = risk(a);
     let mut body = col()
         .w_full()
-        .pl(tk.r(2.375))
-        .pr(tk.r(1.0))
+        .pl(if index.is_some() { tk.r(2.375) } else { 0. })
+        .pr(if index.is_some() { tk.r(1.) } else { 0. })
         .pt(tk.r(0.25))
         .pb(tk.r(0.875))
         .gap(tk.r(0.75));
@@ -863,12 +870,23 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             ));
         }
     }
-    body.child(public_key(app, tk, a, i))
+    // Missing history cannot support the disclosure's "not on chain" claim.
+    if !complete && a["exposure"] == "hidden" && a["script_type"] != "p2tr" {
+        return body;
+    }
+    body.child(public_key(app, tk, a, index))
 }
 
 /// The public key behind the address, folded: evidence, nothing to act on.
-fn public_key(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
-    let fold = format!("key-{}", row_id(a));
+fn public_key(app: &App, tk: &Tk, a: &Value, index: Option<usize>) -> El {
+    let i = index.unwrap_or_default();
+    // The wallet shows one modal at a time. Never retain a wallet script
+    // in the analysis page's set of expanded rows.
+    let fold = if index.is_some() {
+        format!("key-{}", row_id(a))
+    } else {
+        "wa-public-key".to_owned()
+    };
     let open = is_open(app, &fold);
     let label = match s(a, "public_key_encoding") {
         Some(enc) => tr(

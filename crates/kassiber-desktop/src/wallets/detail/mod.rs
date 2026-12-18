@@ -472,6 +472,7 @@ pub fn editing_or_reviewing(a: &App) -> bool {
         || d.reveal.is_some()
         || d.output.is_some()
         || d.addresses.export.is_some()
+        || addresses::exposure::modal(&d.addresses)
         || !d.selected.is_empty()
         || d.signers.is_some()
 }
@@ -717,6 +718,28 @@ pub(crate) fn review_import(app: &mut App, id: &str, batch: Value) {
     }
     actions::open_rollback(app, batch);
 }
+/// A link from the report opens the same watch-only explorer as a wallet
+/// search. It does not change the default for later wallet visits.
+pub(crate) fn exposure_target(a: &App, id: &str) -> bool {
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && !id.is_empty()
+        && !id.contains(['/', '?', '#'])
+        && super::conn::find(a, id).is_some_and(|c| {
+            c.kind == "descriptor" && c.chain.as_deref().is_none_or(|v| v == "bitcoin")
+        })
+}
+
+pub(crate) fn open_exposure(a: &mut App, id: &str) {
+    if !exposure_target(a, id) || a.route.path() != crate::provenance::key_exposure::ROUTE {
+        return;
+    }
+    search_hit(a, id, Some(0), None);
+    if super::route_id(a).as_deref() == Some(id) && a.wallets.detail.wallet == id {
+        addresses::exposure::enable_for_visit(a);
+    }
+}
+
 /// A palette result changes the view only. It never picks coins for a payment.
 pub(crate) fn search_hit(app: &mut App, id: &str, index: Option<u32>, point: Option<String>) {
     if app.locked
@@ -963,6 +986,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         descriptor::TAG => descriptor::reply(app, r),
         proofs::TAG => proofs::reply(app, r),
         addresses::TAG => addresses::reply(app, r),
+        addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
@@ -1072,6 +1096,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         #[cfg(feature = "pro")]
         if d.draft.take().is_some() {
+            return true;
+        }
+        if addresses::exposure::dismiss(&mut d.addresses) {
             return true;
         }
         if d.addresses.export.take().is_some() || d.output.take().is_some() {
@@ -1254,6 +1281,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     };
     page = page.child(section);
     dialogs::mount(app, tk, layer, c);
+    addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
     #[cfg(feature = "pro")]
     {
@@ -1431,6 +1459,7 @@ pub fn scene_wallet(scene: &str) -> Option<&'static str> {
         || matches!(
             scene,
             "wallets-pro-addresses"
+                | "wallets-address-exposure"
                 | "wallets-pro-change"
                 | "wallets-pro-address-export"
                 | "wallets-workspace-addresses"
@@ -1864,6 +1893,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-workspace-history", |a| {
         scene_policy(a);
         signers::scene(a);
+    }),
+    ("wallets-address-exposure", |a| {
+        scene_policy(a);
+        addresses::exposure::scene(a);
     }),
     ("wallets-workspace-addresses", |a| {
         scene_policy(a);

@@ -68,6 +68,18 @@ pub struct Row {
 
 impl Row {
     pub fn view(self, tk: &Tk, wide: bool) -> El {
+        self.with_column(tk, wide, None, |el| el)
+    }
+
+    /// The extra column has its own action. Keep it outside the address
+    /// button so opening evidence can never start wallet inspection.
+    pub fn with_column(
+        self,
+        tk: &Tk,
+        wide: bool,
+        column: Option<El>,
+        action: impl FnOnce(El) -> El,
+    ) -> El {
         let status = row()
             .center_y()
             .min_w(0.)
@@ -83,7 +95,13 @@ impl Row {
         let (below, beside) = if wide {
             (
                 None,
-                Some(status.w(tk.r(if self.index.is_some() { 10. } else { 13. }))),
+                Some(status.w(tk.r(if column.is_some() {
+                    7.
+                } else if self.index.is_some() {
+                    10.
+                } else {
+                    13.
+                }))),
             )
         } else {
             (Some(status), None)
@@ -121,20 +139,26 @@ impl Row {
                     .min_w(0.),
             );
         }
-        content = content.child(identity).children(beside).child(
-            row()
-                .w(tk.r(9.))
-                .min_w(tk.r(6.))
-                .justify_end()
-                .child(self.amount),
-        );
+        content = content.child(identity).children(beside);
+        let amount = row()
+            .w(tk.r(9.))
+            .min_w(tk.r(6.))
+            .justify_end()
+            .child(self.amount);
+        let mut trailing = None;
+        if let Some(extra) = column {
+            trailing = Some((extra, amount));
+        } else {
+            content = content.child(amount);
+        }
         if let Some(open) = self.disclosure {
             content = content
                 .role("button")
                 .focusable(true)
                 .hover(tk.muted.alpha(0.35))
+                .cursor(rune::Cursor::Pointer)
                 .focus_highlight(tk.muted.alpha(0.35))
-                .child(
+                .children(trailing.is_none().then(|| {
                     ic(
                         if open {
                             &I::CHEVRON_DOWN
@@ -144,10 +168,23 @@ impl Row {
                         tk.r(1.),
                         tk.muted_fg,
                     )
-                    .a11y_hidden(),
-                );
+                    .a11y_hidden()
+                }));
         }
-        content
+        let content = action(content);
+        if let Some((extra, amount)) = trailing {
+            row()
+                .grow(1.)
+                .min_w(0.)
+                .center_y()
+                .gap(tk.r(0.5))
+                .pr(tk.r(0.5))
+                .child(content)
+                .child(extra)
+                .child(amount)
+        } else {
+            content
+        }
     }
 }
 

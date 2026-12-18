@@ -36,6 +36,20 @@
     "amountConflicts_one": "Bei {{count}} gespeichertem Output widersprechen sich die Beträge zwischen Wallets; der Betrag wird ausgelassen.",
     "amountConflicts_other": "Bei {{count}} gespeicherten Outputs widersprechen sich die Beträge zwischen Wallets; die Beträge werden ausgelassen."
   },
+  "explorer": {
+    "title": "Key-Offenlegung",
+    "open": "{{wallet}} mit Key-Offenlegung öffnen",
+    "all": "Alle Adressen",
+    "hidden": "Nicht offengelegt",
+    "reused": "Erneut genutzt",
+    "unknown": "Nicht geprüft",
+    "excluded": "Nicht mitgezählt",
+    "inspect": "Adresse #{{index}} · {{kind}} · Nachweise anzeigen",
+    "range": "Geladene Adressen filtern",
+    "none": "Keine Treffer in diesem Bereich",
+    "more": "{{n}} weitere laden",
+    "partial": "Der Verlauf ist unvollständig. Einige Adressen konnten nicht geprüft werden."
+  },
   "list": {
     "title": "Adressen",
     "emptyFilter": "Keine Adressen dieser Art.",
