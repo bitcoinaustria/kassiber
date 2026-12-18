@@ -535,6 +535,13 @@ fn wait<H: Host>(
         }
         let status = client.operation_status(operation_id).map_err(app_error)?;
         if terminal_status(&status) {
+            // A lost poll says nothing about whether the work is still queued.
+            if get(&status, "state") == Some(&s("result_unknown"))
+                && get(&status, "reason") == Some(&s("broker_unreachable"))
+                && waiting.interrupted()
+            {
+                return Ok(None);
+            }
             return Ok(Some(status));
         }
         if waiting.interrupted() {
@@ -1016,17 +1023,35 @@ mod tests {
         );
     }
 
+    struct DuringPoll(std::cell::Cell<bool>);
+    impl Waiting for DuringPoll {
+        fn interrupted(&self) -> bool {
+            self.0.replace(true)
+        }
+        fn sleep(&self, _: std::time::Duration) {
+            panic!("unexpected second poll")
+        }
+    }
+
+    #[test]
+    fn ctrl_c_during_a_failed_poll_requests_cancellation() {
+        let endpoint = Endpoint::default();
+        endpoint
+            .connections
+            .lock()
+            .unwrap()
+            .extend([Some(vec![]), Some(vec![])]);
+        let client = BrokerClient::new(endpoint);
+        let id = PyStr::from("g.client.x");
+        let status = wait(&client, &Never, &id).unwrap().unwrap();
+        assert_eq!(get(&status, "reason"), Some(&s("broker_unreachable")));
+        assert!(wait(&client, &DuringPoll(std::cell::Cell::new(false)), &id)
+            .unwrap()
+            .is_none());
+    }
+
     #[test]
     fn ctrl_c_during_a_final_poll_preserves_the_result() {
-        struct DuringPoll(std::cell::Cell<bool>);
-        impl Waiting for DuringPoll {
-            fn interrupted(&self) -> bool {
-                self.0.replace(true)
-            }
-            fn sleep(&self, _: std::time::Duration) {
-                panic!("unexpected second poll")
-            }
-        }
         let endpoint = Endpoint::default();
         let reply =
             kassiber_pytext::loads(r#"{"ok":true,"data":{"state":"completed","stdout":"saved"}}"#)

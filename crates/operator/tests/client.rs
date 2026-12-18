@@ -114,6 +114,36 @@ fn signed_cli_restarts_an_idle_mismatched_helper_broker() {
 }
 
 #[test]
+fn native_handoff_skips_a_retired_broker_but_never_replays_a_restart() {
+    let signed = || Ok("signed".to_owned());
+    let replacement =
+        r#"{"generation":"new","native_auth_available":true,"native_auth_identity":"signed"}"#;
+    let host = ScriptedHost::new(vec![generation_ping("old", true), Connection::Refused])
+        .launching(vec![status_connection(replacement)]);
+    let client = BrokerClient::new(host);
+    assert_eq!(
+        client.ensure_native_auth_running(Some(&signed)).unwrap(),
+        parse(replacement)
+    );
+    assert_eq!(client.host().log().actions(), ["ping", "ping"]);
+
+    let client = BrokerClient::new(ScriptedHost::new(vec![
+        generation_ping("old", true),
+        Connection::Replies(vec![Reply::Eof]),
+        status_connection(replacement),
+    ]));
+    assert!(client
+        .ensure_native_auth_running(Some(&signed))
+        .unwrap_err()
+        .is_connection());
+    assert_eq!(
+        client.host().log().actions(),
+        ["ping", "restart_for_native_auth"]
+    );
+    assert_eq!(client.host().remaining(), 1);
+}
+
+#[test]
 fn native_auth_handoff_is_skipped_without_a_signed_helper() {
     let host = ScriptedHost::new(vec![ping_connection(&this_build())]);
     let client = BrokerClient::new(host);
@@ -705,6 +735,64 @@ fn connection_timeouts_follow_each_action() {
             (Duration::from_secs(2), Some(Duration::from_secs(5))),
         ]
     );
+}
+
+#[test]
+fn unlock_reconnects_only_before_sending_the_request() {
+    let unlock = |client: &BrokerClient<ScriptedHost>| {
+        client.unlock(
+            "/project", b"pass", None, "read", "password", false, None, None,
+        )
+    };
+    let mut challenge = parse(r#"{"ok":true,"continue":"secret","challenge":"pw"}"#);
+    kassiber_envelope::set(&mut challenge, "build", this_build());
+    let host = ScriptedHost::new(vec![ping_connection(&this_build()), Connection::Refused])
+        .launching(vec![
+            ping_connection(&this_build()),
+            Connection::Replies(vec![
+                Reply::Json(challenge.clone()),
+                ok(r#"{"lease":"active"}"#),
+            ]),
+        ]);
+    let client = BrokerClient::new(host);
+    assert_eq!(unlock(&client).unwrap(), parse(r#"{"lease":"active"}"#));
+    assert_eq!(client.host().log().actions(), ["ping", "ping", "unlock"]);
+    assert_eq!(client.host().log().secrets.len(), 1);
+
+    // A lost reply after sending the secret leaves an uncertain outcome.
+    let client = BrokerClient::new(ScriptedHost::new(vec![
+        ping_connection(&this_build()),
+        Connection::Replies(vec![Reply::Json(challenge), Reply::Eof]),
+        ping_connection(&this_build()),
+    ]));
+    assert!(unlock(&client).unwrap_err().is_connection());
+    assert_eq!(client.host().remaining(), 1);
+    assert_eq!(client.host().log().secrets.len(), 1);
+}
+
+#[test]
+fn desktop_unlock_checks_the_replacement_build_before_sending_anything() {
+    let client = BrokerClient::new(ScriptedHost::new(vec![
+        ping_connection(&this_build()),
+        Connection::Refused,
+        ping_connection(&other_build()),
+    ]));
+    let result = client.unlock_desktop_agent_watched(
+        "/project",
+        None,
+        None,
+        "read",
+        true,
+        b"control",
+        None,
+        &Default::default(),
+    );
+    assert_eq!(
+        code(&result.err().unwrap()),
+        "operator_broker_build_mismatch"
+    );
+    assert_eq!(client.host().log().actions(), ["ping", "ping"]);
+    assert!(client.host().log().secrets.is_empty());
 }
 
 #[test]

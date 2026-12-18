@@ -213,7 +213,10 @@ failure cleanup.
 The first CLI invocation in a login session may have started a broker without
 the signed app's native helper environment. A later signed-app Touch ID command
 atomically requests an idle broker handoff and starts a replacement that
-inherits the helper. The handoff is refused while any lease, operation,
+inherits the helper. If the broker has already exited when the CLI tries
+to connect for handoff, the CLI skips the restart request and verifies
+the replacement's helper identity as usual.
+The handoff is refused while any lease, operation,
 project transition, or ownership cleanup is active; lock active leases and
 wait for work to finish before retrying. No accepted operation is interrupted
 and terminal result caches are the only state discarded with the old broker
@@ -289,6 +292,10 @@ non-blocking startup lock across stale probing, bind, and listen. On both
 platforms the client tries to connect to the winner. If its candidate lost
 the election and the endpoint is absent, the client retries startup with
 backoff within the original deadline, before sending an unlock or command.
+If the endpoint disappears after a successful ping, an unlock, mode change
+or Touch ID configuration can repeat startup and the build check once before
+connecting again. This retry only covers an absent endpoint before the first
+request frame. It never repeats a request after a lost reply.
 The launcher waits for each detached child on a separate thread so the OS
 can release its process entry if the desktop stays open after a lock.
 Stale Unix socket files are removed only by
@@ -473,7 +480,9 @@ A client disconnect does not cancel accepted work. Running cancellation is
 advertised only where a command has a cooperative cancellation contract;
 otherwise cancel returns an accurate `not_cancellable` result.
 If Ctrl-C arrives during a CLI status poll, the CLI delivers any final
-result that poll returns. It requests cancellation if work is still pending.
+result that poll returns. It requests cancellation if work is still pending
+or the connection drops during the poll. Without Ctrl-C, a lost connection
+still reports `result_unknown` with reason `broker_unreachable`.
 If the submission reply is lost, the CLI uses a final result recovered
 during reconciliation directly. When reconciliation can only report an
 unknown outcome, it leaves the retained status for explicit inspection.

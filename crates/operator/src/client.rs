@@ -269,9 +269,9 @@ impl<H: Host> BrokerClient<H> {
             return Ok(broker);
         }
         let old_generation = get_or_null(&broker, "generation");
-        self.simple_request("restart_for_native_auth", vec![])?;
+        let restarting = self.request_native_restart()?;
         let deadline = self.host.now() + NATIVE_AUTH_RESTART_WAIT;
-        while self.host.now() < deadline {
+        while restarting && self.host.now() < deadline {
             let running = match self.ping() {
                 Ok(running) => running,
                 Err(error) if error.is_connection() || error.app().is_some() => break,
@@ -296,6 +296,23 @@ impl<H: Host> BrokerClient<H> {
             ));
         }
         Ok(replacement)
+    }
+
+    fn request_native_restart(&self) -> Result<bool> {
+        // If the previous broker retired during identity verification, go
+        // straight to replacement startup without retrying the restart request.
+        let channel = match self
+            .host
+            .connect(CONNECT_TIMEOUT, Some(SIMPLE_REQUEST_IO_TIMEOUT))
+        {
+            Err(error) if error.is_broker_absent() => return Ok(false),
+            result => result?,
+        };
+        Self::on_channel(channel, |channel| {
+            channel.send_json(&request("restart_for_native_auth", vec![]))?;
+            receive_data(channel)?;
+            Ok(true)
+        })
     }
 
     /// `status`: a stopped broker is a locked lease.
@@ -342,7 +359,7 @@ impl<H: Host> BrokerClient<H> {
             fields.push(("agent_scope", Value::Bool(true)));
             fields.push(("idle_timeout_seconds", optional_int(idle_timeout_seconds)));
         }
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request("unlock", fields))?;
             let continuation = receive(channel)?;
             let challenge = secret_challenge(&continuation, "invalid broker unlock challenge")?;
@@ -479,7 +496,7 @@ impl<H: Host> BrokerClient<H> {
             ));
         }
         let io_timeout = watch.then_some(AGENT_IO_TIMEOUT);
-        let mut channel = self.host.connect(CONNECT_TIMEOUT, io_timeout)?;
+        let mut channel = self.connect_after_ping(watch, io_timeout)?;
         let outcome = (|| -> Result<Value> {
             channel.send_json(&request("unlock", fields))?;
             let continuation = receive(channel.as_mut())?;
@@ -713,7 +730,7 @@ impl<H: Host> BrokerClient<H> {
         let broker = self.ensure_native_auth_running(caller_identity)?;
         self.require_same_build(&broker)?;
         let identity = broker_native_auth_identity(&broker)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "unlock_touch_id",
                 vec![
@@ -795,7 +812,7 @@ impl<H: Host> BrokerClient<H> {
     /// `set_mode` with fresh authentication.
     pub fn set_mode(&self, data_root: &str, mode: &str, authentication: &[u8]) -> Result<Value> {
         self.require_same_build(&self.ensure_running()?)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "set_mode",
                 vec![("data_root", s(data_root)), ("mode", s(mode))],
@@ -819,7 +836,7 @@ impl<H: Host> BrokerClient<H> {
         let broker = self.ensure_native_auth_running(caller_identity)?;
         self.require_same_build(&broker)?;
         let identity = broker_native_auth_identity(&broker)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "touch_id_configure",
                 vec![
@@ -1145,13 +1162,44 @@ impl<H: Host> BrokerClient<H> {
         )
     }
 
+    /// An idle broker can retire between the readiness ping and admission.
+    /// Retry the connection once on a missing endpoint, before any request
+    /// frame. Never replay a handshake, a secret or a native auth prompt.
+    fn connect_after_ping(
+        &self,
+        desktop: bool,
+        io_timeout: Option<Duration>,
+    ) -> Result<Box<dyn FrameChannel>> {
+        match self.host.connect(CONNECT_TIMEOUT, io_timeout) {
+            Err(error) if error.is_broker_absent() => {
+                self.require_same_build(&self.ensure_running_for(desktop)?)?;
+                self.host.connect(CONNECT_TIMEOUT, io_timeout)
+            }
+            result => result,
+        }
+    }
+
+    fn with_auth_channel<T>(
+        &self,
+        body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
+    ) -> Result<T> {
+        let channel = self.connect_after_ping(false, None)?;
+        Self::on_channel(channel, body)
+    }
+
     fn with_channel<T>(
         &self,
         timeout: Duration,
         io_timeout: Option<Duration>,
         body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
     ) -> Result<T> {
-        let mut channel = self.host.connect(timeout, io_timeout)?;
+        Self::on_channel(self.host.connect(timeout, io_timeout)?, body)
+    }
+
+    fn on_channel<T>(
+        mut channel: Box<dyn FrameChannel>,
+        body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
+    ) -> Result<T> {
         let result = body(channel.as_mut());
         channel.close();
         result
