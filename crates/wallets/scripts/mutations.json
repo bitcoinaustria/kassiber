@@ -9463,8 +9463,8 @@
   {
     "id": "W-sync-bark-writer-reserved",
     "file": "crates/wallets/src/sync/btcpay.rs",
-    "find": "    kassiber_store::begin_write_savepoint(conn, \"btcpay_wallet_sync\").map_err(fail)?;",
-    "replace": "    conn.execute_batch(\"SAVEPOINT btcpay_wallet_sync\").map_err(fail)?;",
+    "find": "    BarkRead::write(conn, \"btcpay_wallet_sync\", read, f)",
+    "replace": "    let _ = read;\n    conn.execute_batch(\"SAVEPOINT btcpay_wallet_sync\").map_err(crate::database_error)?;\n    let value = f()?;\n    conn.execute_batch(\"RELEASE btcpay_wallet_sync\").map_err(crate::database_error)?;\n    Ok(value)",
     "expect_failing": [
       "the_bark_import_savepoint_waits_for_another_writer"
     ],

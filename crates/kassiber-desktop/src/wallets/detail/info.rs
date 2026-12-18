@@ -88,7 +88,7 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
     }
     let routes = super::actions::provenance_routes(app, c);
     if !routes.is_empty() {
-        out.push(provenance(tk, &routes));
+        out.push(provenance(app, tk, &routes));
     }
     out
 }
@@ -654,21 +654,28 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
     )
 }
 
-fn provenance(tk: &Tk, routes: &[Value]) -> El {
+fn provenance(app: &App, tk: &Tk, routes: &[Value]) -> El {
     // A header is a label (cut at the end); a route's backend, store id and payment method id
     // are names (cut in the middle, whole on hover), so two routes whose store ids differ only
     // at the end stay told apart.
-    let cell = |s: &str, head: bool| {
+    let cell = |s: &str, head: bool, logo: Option<El>| {
         let value = if head {
             line(s, Cut::End)
         } else {
             revealed(s, Cut::Middle)
         };
-        row().grow(1.0).shrink().px(tk.r(0.5)).child(
-            value
-                .font(tk.tsm(if head { 500.0 } else { 400.0 }))
-                .color(tk.fg),
-        )
+        row()
+            .grow(1.0)
+            .shrink()
+            .px(tk.r(0.5))
+            .center_y()
+            .gap(tk.r(0.375))
+            .children(logo)
+            .child(
+                value
+                    .font(tk.tsm(if head { 500.0 } else { 400.0 }))
+                    .color(tk.fg),
+            )
     };
     let mut table = col().w_full();
     table = table.child(
@@ -681,22 +688,31 @@ fn provenance(tk: &Tk, routes: &[Value]) -> El {
             .child(cell(
                 &t("connections:detail.btcpayProvenance.instance"),
                 true,
+                None,
             ))
-            .child(cell(&t("connections:detail.btcpayProvenance.store"), true))
+            .child(cell(
+                &t("connections:detail.btcpayProvenance.store"),
+                true,
+                None,
+            ))
             .child(cell(
                 &t("connections:detail.btcpayProvenance.paymentMethod"),
                 true,
+                None,
             )),
     );
     for (i, r) in routes.iter().enumerate() {
+        let method = s(r, "payment_method_id").unwrap_or("");
+        let logo = crate::wallets::common::btcpay_rail(method, "")
+            .map(|rail| crate::ui::table::rail_logo(app, tk, rail, method));
         let mut tr_ = row()
             .w_full()
             .min_h(tk.r(2.3))
             .center_y()
             .hover(tk.muted.alpha(0.5))
-            .child(cell(s(r, "backend").unwrap_or(""), false))
-            .child(cell(s(r, "store_id").unwrap_or(""), false))
-            .child(cell(s(r, "payment_method_id").unwrap_or(""), false));
+            .child(cell(s(r, "backend").unwrap_or(""), false, None))
+            .child(cell(s(r, "store_id").unwrap_or(""), false, None))
+            .child(cell(method, false, logo));
         if i + 1 < routes.len() {
             tr_ = tr_
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)

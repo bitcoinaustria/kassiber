@@ -128,13 +128,8 @@ pub(super) fn load_inputs_with_active<'a>(
             }
         }
     }
-    let history = if current {
-        super::source_funds_history::load(conn, &profile_id, &active)?
-    } else {
-        Default::default()
-    };
-    Ok(Inputs {
-        history,
+    let mut inputs = Inputs {
+        history: Default::default(),
         connection: conn,
         profile_id,
         active,
@@ -142,7 +137,11 @@ pub(super) fn load_inputs_with_active<'a>(
         allocation_details,
         allocation_grades,
         current,
-    })
+    };
+    if current {
+        inputs.history = super::source_funds_history::load(conn, &inputs.profile_id, &inputs)?;
+    }
+    Ok(inputs)
 }
 
 /// The grade of one stored custody relation row (see `source_funds_grades`).
@@ -882,12 +881,31 @@ pub fn build(
                     replace(
                         &mut node,
                         "data_provenance",
-                        s(if source_type == "fiat_purchase" {
+                        s(if source_type == "btcpay_payment" {
+                            "btcpay_record"
+                        } else if source_type == "fiat_purchase" {
                             "platform_export"
                         } else {
                             "owner_confirmed"
                         }),
                     );
+                }
+                if derived
+                    && source_type == "btcpay_payment"
+                    && matches!(mode.as_str(), "standard" | "full")
+                    && text(overrides, &id) != "hide"
+                    && !list(&options, "omit_sections").contains(&s("graph_nodes"))
+                {
+                    if let Some(record) = inputs.history.receipts.get(&id) {
+                        replace(
+                            &mut node,
+                            "btcpay_reference",
+                            dict(
+                                ["invoice_id", "order_id", "payment_method_id"]
+                                    .map(|k| (k, value(record, k).clone())),
+                            ),
+                        );
+                    }
                 }
                 // Accepted bank-statement lines; absent when there are none.
                 let bank_lines = super::source_funds_bank::evidence(conn, &source_id, &mode)?;
@@ -1024,8 +1042,10 @@ pub fn build(
                 }
             }
             let grade = if derived {
-                if text(link, "method") == "exchange_purchase"
-                    || text(&endpoint, "source_type") == "fiat_purchase"
+                if matches!(
+                    text(link, "method").as_str(),
+                    "exchange_purchase" | "btcpay_payment" | "btcpay_spend" | "custody_component"
+                ) || text(&endpoint, "source_type") == "fiat_purchase"
                 {
                     Grade::Proven
                 } else {
@@ -1127,7 +1147,9 @@ pub fn build(
                     replace(
                         edge,
                         "source_backing",
-                        s(if derived && grade == Grade::Proven {
+                        s(if derived && text(link, "method") == "btcpay_payment" {
+                            "btcpay_record"
+                        } else if derived && grade == Grade::Proven {
                             "exchange_record"
                         } else {
                             *backing
@@ -1306,6 +1328,19 @@ pub fn build(
         ("source_mix",Value::List(mix)),("gaps",Value::List(findings.iter().filter(|r|["missing_history","unknown_origin","ambiguous_allocation","privacy_hop_unresolved","path_truncated"].contains(&text(r,"code").as_str())).cloned().collect())),("findings",Value::List(findings)),("explain_gates",dict([("exportable",Value::Bool(blockers.is_empty())),("blockers",Value::List(blockers)),("warnings",Value::List(warnings))])),
         ("disclosure_preview",dict([("txids",Value::List(txids.into_iter().map(s).collect())),("explorer_links",Value::List(explorers.into_values().collect())),("attachments",Value::List(evidence.into_values().collect())),("wallets_named",Value::List(wallets.iter().cloned().map(s).collect())),("privacy_note",s("Txids disclose on-chain neighbors to the recipient. Chain observations are context, not proof of ownership.")),("ownership_note",s(if wallets.len()>1{"Sharing this report demonstrates to the recipient that the wallets named above are under common ownership or control, and links their disclosed transactions to your identity."}else{""})),("excluded",Value::List(["descriptors","xpubs","wallet files","seeds","backend tokens","unrelated wallet history"].into_iter().map(s).collect()))]))
     ]);
+    let disclosed_receipts: Vec<_> = list(value(&report, "graph"), "nodes")
+        .iter()
+        .filter_map(|node| get(node, "btcpay_reference").cloned())
+        .collect();
+    if !disclosed_receipts.is_empty() {
+        let mut preview = value(&report, "disclosure_preview").clone();
+        replace(
+            &mut preview,
+            "btcpay_receipts",
+            Value::List(disclosed_receipts),
+        );
+        replace(&mut report, "disclosure_preview", preview);
+    }
     if let Some(recipient) = recipient {
         replace(
             &mut report,

@@ -447,6 +447,62 @@ link exposes the transaction ID to that explorer. Check
 the destination before following any external link. Exporting the PDF or
 bundle makes no explorer request.
 
+### BTCPay orders and spends
+
+After importing the store and processing journals, choose **All flows** to
+open a supplier payment. For an exchange deposit, choose the receiving
+transaction. **Review payment path** shows the BTCPay origin when the
+records account for the money. Select the receipt to inspect its invoice
+and order number locally. A receipt can pay just part of an order. Each
+payment contributes only its own bitcoin amount and valuation.
+
+Kassiber checks a settled payment against its current settled invoice,
+the store, the unique confirmed wallet receipt and a matching BTC acquisition
+in the current journal. The order number alone cannot match a payment.
+When a Lightning or LNURL payment has no hash, its original payment ledger
+can identify the receipt by the store, invoice and exact payment key.
+If BTCPay supplied a hash, the wallet must confirm it.
+An invoice is evidence of a receipt. It does not classify the sale for
+taxes, establish a customer's identity or prove delivery of goods.
+
+For full Bark or BTCPay on-chain history, a spend can draw from a single
+remaining receipt or exhaust a known pool of receipts. The latter allocates
+fees proportionally in whole millisatoshis. A separate Bark receipt fee
+reduces that receipt's available balance. For Ark sends, exits and separate
+maintenance fees, Kassiber requires a confirmed movement in the wallet's
+Bark sync and verifies the debit against the imported amount and fee.
+Once a successful wallet read is on file, it must also confirm Lightning
+and on-chain sends, even if an earlier import marked them as confirmed.
+Older books without a saved read can use the original Bark import marker
+for those two types of sends.
+
+Kassiber uses the latest successful read across direct wallet imports,
+Bark conversions and book refreshes. If another sync updates the wallet's
+history while a read is in progress, Kassiber rejects the overlapping
+checkpoint and asks for a fresh sync. A background job superseded by a
+successful direct read of the same Bark wallet remains visible in the job
+history without blocking exports. Pausing the direct source preserves
+its successful read and any separate report block. If two successful reads have the same
+timestamp, only movements confirmed by both qualify. After a direct read
+that ties or supersedes the last book refresh, the next book refresh reads
+the whole Bark movement history again. It keeps the independent invoice
+pagination so unchanged invoice pages need no extra payment lookups.
+An excluded or file-imported row interrupts the path from that time onward.
+Earlier complete payments remain traceable. A verified wallet transfer can
+continue the path to another wallet or an exchange without another acquisition.
+Descriptor wallets use the existing wallet input checks. A payment ledger can
+document a receipt but cannot establish how funds left the underlying wallet.
+Partial spends with several possible sources, unknown fees, rejected matches,
+missing history and conflicting evidence need review. The report never writes
+a source declaration or changes a custody decision.
+
+Summary and payment-path PDFs omit order and invoice numbers. The technical
+appendix can include them in the graph details with standard or full disclosure.
+Review the references before sharing. Hiding the receipt's reference or
+omitting the graph nodes withholds those numbers. The local review fingerprint
+includes the reachable payment references even when withheld from the PDF.
+The assistant receives the evidence category without the merchant references.
+
 ### Shared transactions and exchange records
 
 Start from the transfer out of an owned wallet or the matching credit on
@@ -546,11 +602,12 @@ and link labels. Each graded graph edge and simplified-flow edge carries
 - `owner_declared_gap`: a bridge from the custody-gap review, a missing-history
   attestation or opening balance, and any evidence the report cannot place.
 - `declared_source`: a root source; its edge also names `source_backing`
-  (`bank_statement`, `document`, `exchange_record` or `owner_statement`).
+  (`bank_statement`, `document`, `exchange_record`, `btcpay_record` or `owner_statement`).
   A document backing requires a managed file attached to that source. A URL or an attachment to a transfer alone cannot supply it.
   An imported purchase is a declared economic origin backed by the exchange
   record. Its documented movement counts in the wallet or exchange records
-  bucket. A manually declared source can count at most as owner-confirmed.
+  bucket. A settled BTCPay receipt uses the same distinction between the
+  recorded movement and a declared economic origin. A manually declared source can count at most as owner-confirmed.
 - `untraced` covers an unknown economic origin or demand with no reviewed link.
 
 `evidence_grades` splits the target amount by the weakest grade on its route
@@ -709,7 +766,9 @@ Current deterministic bulk eligibility is computed outside that fingerprint.
 Only an explicitly selected, bounded CLI recipe file is read; evidence files
 remain unopened. See the [review checkpoint](rust-shell.md#source-funds-review-and-input-checkpoint-r5-partial).
 Native CLI and daemon coverage classify historical inbound observations through
-those report gates. Totals retain each inbound hop and already-spent inflows;
+those report gates, including journal-backed receipts and verified transfers
+without a manually saved source link. Rejected links still prevent automatic
+attribution. Totals retain each inbound hop and already-spent inflows;
 they are not a current-holdings calculation. The six buckets remain exhaustive,
 and capped rows stay visible as `not_classified`. Shared report inputs live
 only for that request. The truncated text includes skipped rows in its

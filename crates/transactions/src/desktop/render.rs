@@ -230,6 +230,13 @@ pub(super) fn row_with(
         .map(|t| val(t, "label"))
         .filter(truthy)
         .collect();
+    if pair.is_none() {
+        if let Some(description) = crate::commercial::receipt_description(conn, row)? {
+            let mut shown = row.clone();
+            kassiber_envelope::set(&mut shown, "description", description);
+            return Ok(present(&shown, pair, tags));
+        }
+    }
     Ok(present(row, pair, tags))
 }
 /// Activity chart rows skip metadata tags, as Python's uncapped overview does.

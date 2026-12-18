@@ -148,7 +148,8 @@ pub fn context(
         "target_transaction",
         value(&target, "id").clone(),
     );
-    let mut report = report::build(conn, workspace, &current, &options, None)?;
+    let inputs = report::load_inputs(conn, &current)?;
+    let mut report = report::build(conn, workspace, &current, &options, Some(&inputs))?;
     let msat: Decimal = super::source_funds_projection::integer(value(
         value(&report, "allocations"),
         "target_amount_msat",
@@ -337,6 +338,15 @@ pub fn context(
     ]);
     if let Some(requirements) = requirements {
         replace(&mut packet, "requirements", requirements);
+    }
+    // Identifiers stay in the local inspection even when withheld from the
+    // recipient. A changed order invalidates that inspection in every mode.
+    let receipts: Vec<_> = transaction_ids
+        .iter()
+        .filter_map(|id| inputs.history.receipts.get(id).cloned())
+        .collect();
+    if !receipts.is_empty() {
+        replace(&mut packet, "btcpay_receipts", Value::List(receipts));
     }
     let fingerprint = s(digest(&packet)?);
     replace(&mut packet, "review_fingerprint", fingerprint);

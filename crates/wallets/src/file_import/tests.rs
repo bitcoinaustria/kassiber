@@ -6697,6 +6697,65 @@ fn bitstamp_csv_tags_same_second_rows_across_imports() {
 }
 
 #[test]
+fn bark_sync_distinguishes_movements_and_refuses_revised_amounts_before_booking() {
+    use crate::sync::btcpay::{import_bark, Scope};
+
+    let conn = fixture();
+    let wallet = dict([("id", s("wallet")), ("label", s("Source"))]);
+    let scope = Scope {
+        workspace_id: "ws",
+        profile_id: "p",
+        wallet: &wallet,
+    };
+    let sync = |rows: Vec<Json>| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|row| kassiber_pytext::loads(&row.to_string()).unwrap())
+            .collect();
+        let mut batch = crate::btcpay::bark::Batch::from_rows(&rows, "shop").unwrap();
+        import_bark(&conn, &scope, "store", "shop", &mut batch, None)
+    };
+    let send = |id: &str, amount: &str, fee: &str| {
+        json!({"id":id, "kind":"send-onchain", "amount":amount, "fee":fee,
+               "timestamp":1794391200, "transactionHash":"a".repeat(64)})
+    };
+    let first = send("a", "-0.00031", "0.00001");
+    let revised = send("a", "-0.00032", "0.00001");
+    let count = || scalar(&conn, "SELECT count(*) FROM transactions");
+    let error = sync(vec![first.clone(), revised.clone()]).unwrap_err();
+    assert_eq!(error.code, "bark_migration_conflict");
+    assert_eq!(count(), 0);
+
+    // Two sends can share a chain transaction, and a receipt can have
+    // both a principal and a separate debit under the same Bark row ID.
+    let receipt = |amount: &str, fee: &str| {
+        json!({"id":"c", "kind":"lightning-receive", "amount":amount, "fee":fee,
+               "timestamp":1794391100, "paymentHash":"b".repeat(64)})
+    };
+    let history = vec![
+        first,
+        send("b", "-0.00031", "0.00001"),
+        receipt("0.00099", "0.00001"),
+    ];
+    sync(history.clone()).unwrap();
+    sync(history).unwrap();
+    sync(vec![send("new", "0", "0")]).unwrap();
+    assert_eq!(count(), 4);
+    for changed in [
+        revised,
+        send("a", "-0.00032", "0.00002"),
+        send("a", "0", "0"),
+        receipt("0", "0"),
+        receipt("0.00098", "0.00002"),
+        receipt("0.001", "0"),
+    ] {
+        let error = sync(vec![send("new", "-0.00031", "0.00001"), changed]).unwrap_err();
+        assert_eq!(error.code, "bark_migration_conflict");
+        assert_eq!(count(), 4);
+    }
+}
+
+#[test]
 fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
     let conn = fixture();
     let txid = "a".repeat(64);

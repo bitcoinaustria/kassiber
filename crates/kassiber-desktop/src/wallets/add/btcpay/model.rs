@@ -5,7 +5,7 @@
 //! user's choices into the `ui.connections.btcpay.create` payload; the core re-validates every
 //! route when the setup is created.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -70,6 +70,15 @@ pub struct LightningWallet {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct BarkConversion {
+    pub id: String,
+    pub lightning_wallet: String,
+    pub target_wallet: String,
+    pub archive_lightning: bool,
+    pub payments: usize,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Method {
     pub store_id: String,
@@ -85,7 +94,9 @@ pub struct Method {
     pub settlement_hint: Option<String>,
     pub ledger_group: Option<String>,
     pub wallet_history_available: Option<bool>,
+    pub bark_conversion: Option<BarkConversion>,
     pub wallet_fingerprint: Option<String>,
+    pub shared_source_priority: Option<usize>,
     pub network: Option<String>,
     pub preview_error: Option<String>,
     pub network_compatible: Option<bool>,
@@ -414,6 +425,9 @@ pub fn default_route_choice(m: &Method, wallets: &[WalletOption]) -> Choice {
 pub fn default_route_choices(plan: &Plan, wallets: &[WalletOption]) -> HashMap<String, Choice> {
     plan.payment_methods
         .iter()
+        // The default for an alternate source depends on the checked stores.
+        // Only explicit edits to those methods belong in the choices map.
+        .filter(|m| m.shared_source_priority.is_none())
         .map(|m| {
             (
                 route_key(&m.store_id, &m.payment_method_id),
@@ -421,6 +435,50 @@ pub fn default_route_choices(plan: &Plan, wallets: &[WalletOption]) -> HashMap<S
             )
         })
         .collect()
+}
+
+/// Apply the core's ordered alternatives to the current checklist. Render
+/// and submit the same routes, including stores hidden by a search or page.
+pub fn checked_routes<'a>(
+    plan: &'a Plan,
+    choices: &HashMap<String, Choice>,
+    wallets: &[WalletOption],
+    checked: &HashSet<String>,
+) -> Vec<Entry<'a>> {
+    let mut entries = plan_routes(plan, choices, wallets);
+    let mut covered = HashSet::new();
+    let mut candidates = HashMap::new();
+    for (index, e) in entries.iter().enumerate() {
+        let Some(fp) = e
+            .method
+            .wallet_fingerprint
+            .as_deref()
+            .filter(|fp| !fp.is_empty())
+        else {
+            continue;
+        };
+        if !checked.contains(&e.method.store_id) {
+            continue;
+        }
+        if matches!(
+            e.choice.action.as_str(),
+            "wallet_source" | "existing_wallet"
+        ) {
+            covered.insert(fp);
+        } else if let Some(priority) = e.method.shared_source_priority
+            && !choices.contains_key(&e.key)
+            && action_available(e.method, "wallet_source")
+        {
+            let candidate = candidates.entry(fp).or_insert((priority, index));
+            *candidate = (*candidate).min((priority, index));
+        }
+    }
+    for (fp, (_, index)) in candidates {
+        if !covered.contains(fp) {
+            entries[index].choice.action = "wallet_source".into();
+        }
+    }
+    entries
 }
 
 pub fn choice_for_method(
@@ -512,6 +570,17 @@ pub fn validate(
     }
     let mut sources = std::collections::HashSet::new();
     for e in &active {
+        if e.choice.action == "wallet_source"
+            && e.method.payment_method_id == "BTC-ARK"
+            && !e.method.has_balance_source()
+            && active.iter().any(|other| {
+                other.method.store_id == e.method.store_id
+                    && other.method.ledger_group.as_deref() == Some("lightning")
+                    && other.choice.action == "payment_ledger"
+            })
+        {
+            return Some("bark_overlap");
+        }
         if e.choice.action == "wallet_source"
             && let Some(fp) = e
                 .method
@@ -1000,6 +1069,51 @@ mod tests {
             w("Liquid Hot", "descriptor", "liquid", ""),
             w("Old BTCPay Source", "custom", "bitcoin", "btcpay"),
         ]
+    }
+
+    #[test]
+    fn shared_wallet_history_follows_checked_stores_and_keeps_explicit_edits() {
+        let shared = |store: &str, priority: Option<usize>| Method {
+            store_id: store.into(),
+            wallet_fingerprint: Some("shared".into()),
+            shared_source_priority: priority,
+            recommendation: if priority.is_some() {
+                rec("provenance_only", None, "shared_wallet")
+            } else {
+                rec("wallet_source", None, "import_btcpay_wallet_history")
+            },
+            ..method()
+        };
+        let plan = Plan {
+            payment_methods: vec![
+                shared(CAFE, Some(2)),
+                shared(MAIN, None),
+                shared(POPUP, Some(1)),
+            ],
+            ..Plan::default()
+        };
+        let mut choices = default_route_choices(&plan, &[]);
+        let history = |stores: &[&str], edits: &HashMap<String, Choice>| {
+            let checked = stores.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+            let selected = checked_routes(&plan, edits, &[], &checked)
+                .into_iter()
+                .filter(|e| checked.contains(&e.method.store_id))
+                .collect::<Vec<_>>();
+            build_create_routes(&plan, &selected, None, "Shop")
+                .into_iter()
+                .filter(|r| r["action"] == "wallet_source")
+                .map(|r| r["store_id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(history(&[CAFE], &choices), [CAFE]);
+        assert_eq!(history(&[CAFE, POPUP], &choices), [POPUP]);
+        assert_eq!(history(&[CAFE, POPUP, MAIN], &choices), [MAIN]);
+        let key = route_key(POPUP, "BTC-CHAIN");
+        choices.insert(key.clone(), Choice::new("provenance_only", ""));
+        assert!(history(&[POPUP], &choices).is_empty());
+        assert_eq!(history(&[CAFE, POPUP], &choices), [CAFE]);
+        choices.insert(key, Choice::new("existing_wallet", "Shop Trezor"));
+        assert!(history(&[CAFE, POPUP], &choices).is_empty());
     }
 
     #[test]

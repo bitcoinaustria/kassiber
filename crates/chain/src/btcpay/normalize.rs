@@ -714,6 +714,65 @@ pub fn invoice_metadata(invoice: &Value) -> Value {
     }
 }
 
+// Greenfield can repeat BOLT11 in the prompt, its payments and the
+// flattened payment list. Keep the two stored copies identical.
+fn lightning_evidence(row: &mut Value) {
+    let Value::Dict(fields) = row else { return };
+    fields.retain_mut(|(key, value)| {
+        let Key::Str(k) = key else { return false };
+        match (k.as_str(), value) {
+            (Some("payments"), Value::List(items)) => {
+                items.retain(is_dict);
+                for payment in items {
+                    lightning_evidence(payment);
+                }
+            }
+            (Some("details"), details @ Value::Dict(_)) => lightning_evidence(details),
+            (
+                Some(
+                    "id" | "paymentId" | "accountedPaymentId" | "paymentMethodId" | "paymentMethod"
+                    | "paymentMethodData" | "status" | "paymentHash" | "preimageHash" | "value"
+                    | "cryptoAmount" | "amount" | "fee" | "rate" | "currency" | "receivedDate"
+                    | "receivedTime" | "createdTime" | "activated" | "due" | "totalPaid"
+                    | "paymentMethodPaid" | "paymentMethodFee",
+                ),
+                scalar,
+            ) => {
+                return !matches!(scalar, Value::List(_) | Value::Dict(_));
+            }
+            _ => return false,
+        }
+        true
+    });
+}
+
+fn invoice_evidence(invoice: &Value) -> Value {
+    let mut copy = invoice.clone();
+    let Value::Dict(fields) = &mut copy else {
+        return copy;
+    };
+    for (key, methods) in fields {
+        if !matches!(key, Key::Str(k) if k.is("paymentMethods") || k.is("payments")) {
+            continue;
+        }
+        let Value::List(methods) = methods else {
+            continue;
+        };
+        for method in methods {
+            let id = canonical_value(either(&[
+                field(method, "paymentMethodId"),
+                field(method, "paymentMethod"),
+                field(method, "paymentMethodData"),
+                field(field(method, "details"), "paymentMethod"),
+            ]));
+            if matches!(id.as_deref(), Some("BTC-LN" | "BTC-LNURL")) {
+                lightning_evidence(method);
+            }
+        }
+    }
+    copy
+}
+
 /// `_normalize_invoice_provenance`.
 pub fn normalize_invoice(
     store_id: &PyStr,
@@ -725,13 +784,15 @@ pub fn normalize_invoice(
             "BTCPay invoice record was not a JSON object".into(),
         ));
     }
+    let evidence = invoice_evidence(invoice);
+    let invoice = &evidence;
     let invoice_id = either(&[field(invoice, "id"), field(invoice, "invoiceId")]);
     if !truthy(invoice_id) {
         return Err(protocol("BTCPay invoice record is missing 'id'".into()));
     }
-    let payments = match either(&[field(invoice, "payments"), &Value::List(Vec::new())]) {
-        Value::List(items) => items.clone(),
-        _ => Vec::new(),
+    let payments: &[Value] = match field(invoice, "payments") {
+        Value::List(items) => items,
+        _ => &[],
     };
     let metadata = invoice_metadata(invoice);
     let order_id = str_or_none(either(&[
@@ -743,9 +804,9 @@ pub fn normalize_invoice(
     for payment in payments.iter().filter(|p| is_dict(p)) {
         normalized.push(normalize_payment(invoice, payment)?);
     }
-    Ok(dict([
+    let mut record = dict([
         ("store_id", Value::Str(store_id.clone())),
-        ("invoice", invoice.clone()),
+        ("invoice", Value::Null),
         ("invoice_id", Value::Str(text(invoice_id))),
         ("order_id", opt(order_id.clone())),
         (
@@ -781,7 +842,9 @@ pub fn normalize_invoice(
         ("currency", opt(str_or_none(field(invoice, "currency")))),
         ("amount", opt(str_or_none(field(invoice, "amount")))),
         ("payments", Value::List(normalized)),
-    ]))
+    ]);
+    kassiber_envelope::set(&mut record, "invoice", evidence);
+    Ok(record)
 }
 
 // --- Page checkpoints -------------------------------------------------------------------

@@ -183,7 +183,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         match &r.error {
             // The scope is stored; only the import after it failed.
             Some(_) => notice_mut(app, s).error = Some(failure(r, "")),
-            None => app.wallets.add.last_import = Some(r.data.clone()),
+            None => {
+                crate::shell::maint::record_journal_step(app, &r.data["journals"]);
+                app.wallets.add.last_import = Some(r.data.clone());
+            }
         }
         app.refresh_reads();
         return;

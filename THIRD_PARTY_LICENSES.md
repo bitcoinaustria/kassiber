@@ -740,6 +740,21 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Ark, Arkade and Bark artwork
+
+- [Ark protocol mark](https://second.tech/images/ark-logo.svg) from Second,
+  bundled as `assets/logos/integrations/ark.svg`. The desktop renders the
+  monochrome mark in white on dark surfaces. The mark belongs to its owner.
+- [Arkade brand kit](https://arkadeos.com/arkade-brand-kit.zip) from Ark Labs,
+  edition 1, November 2026. The original purple and white marks in
+  `assets/logos/integrations/arkade-{purple,white}.svg` identify Arkade.
+- [Second's Bark plugin mark](https://gitlab.com/ark-bitcoin/bark-btcpay/-/blob/3afb4258b100791e61c1b57afd6ec4a43e597542/BTCPayServer.Plugins.Bark/Resources/img/bark.svg)
+  from the BTCPay Server plugin, bundled as `assets/logos/integrations/bark.svg`.
+  The [plugin license](https://gitlab.com/ark-bitcoin/bark-btcpay/-/blob/3afb4258b100791e61c1b57afd6ec4a43e597542/LICENSE)
+  uses the MIT terms reproduced above with the following copyright notice.
+
+  Copyright (c) 2026 The Bark Contributors
+
 ## Practical notes
 
 - Third-party provider names and logos shown in the UI and reports are not covered by

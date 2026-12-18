@@ -315,6 +315,24 @@ fn key_grants_match_python() {
 }
 
 #[test]
+fn lightning_invoices_discard_destinations_and_operational_details() {
+    let invoice = kassiber_pytext::loads(r#"{"id":"shop-invoice","paymentMethods":[
+        {"paymentMethodId":"BTC-LN","destination":"lnbc1private","paymentLink":"lightning:lnbc1private","payments":[{"id":"abcd","destination":"lnbc1private","details":{"preimage":"private"}}],"additionalData":{"invoiceId":"swap-1","paymentHash":"abcd","nodeInfo":"private","preimage":"private"}},
+        {"paymentMethodId":"BTC-LNURL","additionalData":"private"}
+    ], "payments":[{"paymentMethodId":"BTC-LN","id":"abcd","destination":"lnbc1private","details":{"paymentSecret":"private"}}]}"#).unwrap();
+    let normalized =
+        normalize::normalize_invoice(&PyStr::from("store"), &invoice, &|_| None).unwrap();
+    assert!(!normalize::sorted_dumps(&normalized)
+        .unwrap()
+        .contains("private"));
+    let expected = kassiber_pytext::loads(r#"[{"paymentMethodId":"BTC-LN","payments":[{"id":"abcd","details":{}}]},{"paymentMethodId":"BTC-LNURL"}]"#).unwrap();
+    assert_eq!(
+        field(field(&normalized, "invoice"), "paymentMethods"),
+        &expected
+    );
+}
+
+#[test]
 fn invoice_origins_match_python() {
     let titles = |id: &PyStr| match from_py(id).as_str() {
         "req1" => Some(PyStr::from("Title one")),

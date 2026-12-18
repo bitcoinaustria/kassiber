@@ -958,9 +958,32 @@ pub fn plan(
         })
         .map(|method| text(field(method, "store_id")))
         .collect();
-    let mut planned: Vec<String> = Vec::new();
+    // A mapped store can sort after a new store with the same preview.
+    // Keep that wallet out of the automatic history imports in any subset.
+    let tracked: std::collections::BTreeSet<_> = methods_list
+        .iter()
+        .filter(|m| truthy(field(m, "wallet_fingerprint")))
+        .filter(|m| {
+            let store = text(field(m, "store_id"));
+            let method = text(field(m, "payment_method_id"));
+            ownership
+                .iter()
+                .any(|((st, id), _)| *st == store && *id == method)
+                || existing.iter().any(|r| {
+                    field(r, "store_id") == field(m, "store_id")
+                        && field(r, "payment_method_id") == field(m, "payment_method_id")
+                        && matches!(
+                            text(field(r, "action")).as_str(),
+                            "existing_wallet" | "wallet_source"
+                        )
+                        && !truthy(field(r, "deprecated"))
+                })
+        })
+        .map(|m| text(field(m, "wallet_fingerprint")))
+        .collect();
+    let mut planned = std::collections::BTreeSet::new();
     let mut bark_history_stores = std::collections::BTreeSet::new();
-    for index in order {
+    for (priority, index) in order.into_iter().enumerate() {
         let method = &mut methods_list[index];
         let store_id = text(field(method, "store_id"));
         let method_id = text(field(method, "payment_method_id"));
@@ -1058,10 +1081,32 @@ pub fn plan(
             && (field(method, "wallet_history_available") == &Value::Bool(true)
                 || field(method, "wallet_history_error") == &s("unavailable"));
         let mut actions = action_availability(method, &caps, ambiguous_store);
+        let history_available = truthy(field(field(&actions, "wallet_source"), "available"));
         lock_configured(&mut actions, &own, &other);
         let has_lightning_ledger = bark_method
             && lightning_ledger_for_store(&existing, field(method, "store_id")).is_some();
         if has_lightning_ledger && adds_bark_wallet_source(&existing, method, &backend_key) {
+            if history_available
+                && field(&caps, "invoices") != &Value::Bool(false)
+                && field(&caps, "payouts") != &Value::Bool(false)
+            {
+                if let Some(conversion) = super::conversion::plan(
+                    conn,
+                    profile_id,
+                    &backend_key,
+                    server_url.unwrap_or_default(),
+                    &store_id,
+                    &existing,
+                )? {
+                    let mut review = conversion.public();
+                    set(
+                        &mut review,
+                        "store_name",
+                        s(store_name(field(method, "store_id"))),
+                    );
+                    set(method, "bark_conversion", review);
+                }
+            }
             set(
                 &mut actions,
                 "wallet_source",
@@ -1137,10 +1182,25 @@ pub fn plan(
             action = "existing_wallet";
             wallet = field(owned, "wallet").clone();
             why = "wallet_recognised";
-        } else if !imported_here.is_empty() {
+        } else if !imported_here.is_empty()
+            || fingerprint.as_ref().is_some_and(|f| tracked.contains(f))
+        {
             (action, why) = ("provenance_only", "shared_wallet_already_imported");
         } else if fingerprint.as_ref().is_some_and(|f| planned.contains(f)) {
             (action, why) = ("provenance_only", "shared_wallet");
+            // Discovery covers the whole server. When only a subset is
+            // checked, the first eligible alternative can supply history
+            // instead. Never offer this for a mapped or saved wallet.
+            if truthy(field(
+                field(field(method, "actions"), "wallet_source"),
+                "available",
+            )) {
+                set(
+                    method,
+                    "shared_source_priority",
+                    Value::Int(priority.into()),
+                );
+            }
         } else if field(&caps, "wallet_history") == &Value::Bool(false) {
             (action, why) = ("provenance_only", "read_only_key_upgrade");
         } else {
@@ -1171,8 +1231,10 @@ pub fn plan(
             (action, why) = ("skip", "invoices_permission_missing");
         }
         if let Some(f) = &fingerprint {
-            if ["wallet_source", "existing_wallet"].contains(&action) && !planned.contains(f) {
-                planned.push(f.clone());
+            if action == "wallet_source"
+                && truthy(field(field(field(method, "actions"), action), "available"))
+            {
+                planned.insert(f.clone());
             }
         }
         if bark_method
@@ -1660,7 +1722,7 @@ fn db(e: kassiber_store::rusqlite::Error) -> AppError {
     AppError::new("internal_error", e.to_string())
 }
 
-fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Value> {
+pub(super) fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Value> {
     crate::lifecycle::execute(
         conn,
         crate::Operation::Get {
@@ -1670,7 +1732,7 @@ fn wallet_get(conn: &Connection, profile_id: &str, reference: &str) -> Result<Va
     )
 }
 
-fn wallet_update(
+pub(super) fn wallet_update(
     conn: &Connection,
     profile_id: &str,
     wallet_id: &str,

@@ -271,6 +271,18 @@ fn draft(app: &App, label: &str) -> (Option<&'static str>, Vec<Value>) {
     let Some(plan) = &s.plan else {
         return (Some("discover_first"), vec![]);
     };
+    if let Some(store) = &s.stores.converting {
+        let Some(conversion) = stores::conversion(plan, store) else {
+            return (Some("discover_first"), vec![]);
+        };
+        return (
+            None,
+            vec![
+                json!({"store_id":store,"store_name":model::store_name(Some(plan),store),"payment_method_id":"BTC-ARK",
+            "action":"convert_bark","conversion_id":conversion.id}),
+            ],
+        );
+    }
     let entries = stores::selected(s, plan, &wallets);
     let manual = manual_route(s);
     let manual = plan.payment_methods.is_empty().then_some(&manual);
@@ -322,7 +334,6 @@ fn install_plan(app: &mut App, plan: Plan) {
         && !s.choices.is_empty()
     {
         s.stores.checked.insert(store.id.clone());
-        s.stores.expanded.insert(store.id.clone());
     }
     s.plan = Some(plan);
 }
@@ -337,12 +348,18 @@ pub fn reviewing(app: &App) -> bool {
 pub fn selected_count(app: &App) -> usize {
     st(app).stores.checked.len()
 }
+pub fn converting(app: &App) -> bool {
+    st(app).stores.converting.is_some()
+}
 
 pub fn can_submit(app: &App) -> bool {
     let s = st(app);
     let Some(plan) = &s.plan else { return false };
     if s.discovering.is_some() {
         return false;
+    }
+    if let Some(store) = &s.stores.converting {
+        return mode(app) == Mode::Saved && stores::conversion(plan, store).is_some();
     }
     if plan.payment_methods.is_empty() {
         return true;
@@ -384,12 +401,16 @@ pub fn created(app: &mut App, data: &Value) -> Created {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let sync = model::wallets_to_refresh(
-        data["wallets"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default(),
-    );
+    let sync = if data["bark_conversion"].is_object() {
+        vec![]
+    } else {
+        model::wallets_to_refresh(
+            data["wallets"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        )
+    };
     let records = data["provenance"]
         .as_array()
         .map(Vec::as_slice)
@@ -403,6 +424,20 @@ pub fn created(app: &mut App, data: &Value) -> Created {
         .filter(|r| r["payouts_available"] == false)
         .count();
     let (body, tone) = match &failure {
+        None if data["bark_conversion"].is_object()
+            && matches!(
+                data["journals"]["status"].as_str(),
+                Some("failed" | "cancelled")
+            ) =>
+        {
+            (
+                t("connections:add.btcpay.convertedJournalFailed"),
+                ToastTone::Warning,
+            )
+        }
+        None if data["bark_conversion"].is_object() => {
+            (t("connections:add.btcpay.converted"), ToastTone::Success)
+        }
         Some(f) => (
             tr(
                 "connections:add.btcpay.provenancePartial",
@@ -413,40 +448,47 @@ pub fn created(app: &mut App, data: &Value) -> Created {
             ),
             ToastTone::Warning,
         ),
-        None if unavailable > 0 => (
-            tr(
-                if unavailable == records.len() {
-                    "connections:add.btcpay.savedWithoutPayouts"
-                } else {
-                    "connections:add.btcpay.savedPartialPayouts"
-                },
-                &[
-                    ("count", &active.to_string()),
-                    ("invoices", &total_seen("invoices_seen").to_string()),
-                    (
-                        "payouts",
-                        &records
-                            .iter()
-                            .filter(|r| r["payouts_available"] == true)
-                            .filter_map(|r| r["payouts_seen"].as_u64())
-                            .sum::<u64>()
-                            .to_string(),
-                    ),
-                ],
-            ),
-            ToastTone::Warning,
-        ),
-        None => (
-            tr(
-                "connections:add.btcpay.accountSavedBody",
-                &[
-                    ("count", &active.to_string()),
-                    ("invoices", &total_seen("invoices_seen").to_string()),
-                    ("payouts", &total_seen("payouts_seen").to_string()),
-                ],
-            ),
-            ToastTone::Success,
-        ),
+        None => {
+            let (key, tone) = if unavailable == 0 {
+                (
+                    "connections:add.btcpay.accountSavedBody",
+                    ToastTone::Success,
+                )
+            } else if unavailable == records.len() {
+                (
+                    "connections:add.btcpay.savedWithoutPayouts",
+                    ToastTone::Warning,
+                )
+            } else {
+                (
+                    "connections:add.btcpay.savedPartialPayouts",
+                    ToastTone::Warning,
+                )
+            };
+            let payouts = records
+                .iter()
+                .filter(|r| unavailable == 0 || r["payouts_available"] == true)
+                .filter_map(|r| r["payouts_seen"].as_u64())
+                .sum::<u64>();
+            let methods = tc("connections:add.btcpay.methodsSaved", active, &[]);
+            let invoices = tc(
+                "connections:add.btcpay.invoicesSeen",
+                total_seen("invoices_seen") as usize,
+                &[],
+            );
+            let payouts = tc("connections:add.btcpay.payoutsSeen", payouts as usize, &[]);
+            (
+                tr(
+                    key,
+                    &[
+                        ("methods", &methods),
+                        ("invoices", &invoices),
+                        ("payouts", &payouts),
+                    ],
+                ),
+                tone,
+            )
+        }
     };
     if let Some(f) = failure {
         // `recordBtcpayProvenanceIncomplete`: waits in the notification centre.
@@ -794,7 +836,16 @@ fn render_method(
     if m.has_links() {
         let names = m.linked_wallets().collect::<Vec<_>>().join(", ");
         return boxed(tk, tk.r(0.375), false)
-            .child(sm_medium(tk, format!("{} · {names}", m.label)))
+            .child(
+                row()
+                    .center_y()
+                    .gap(tk.r(0.375))
+                    .children(stores::method_logo(app, tk, m))
+                    .child(sm_medium(
+                        tk,
+                        format!("{} · {names}", stores::method_label(m)),
+                    )),
+            )
             .child(xs(tk, t("connections:add.btcpay.manageLinks"), tk.muted_fg));
     }
     let mut shared: Vec<String> = Vec::new();
@@ -822,7 +873,12 @@ fn render_method(
         .gap(tk.r(0.5))
         .center_y()
         .flex_wrap()
-        .child(text(m.label.clone()).font(tk.tsm(500.0)).color(tk.fg))
+        .children(stores::method_logo(app, tk, m))
+        .child(
+            text(stores::method_label(m))
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        )
         .child(badge(
             tk,
             &t(&format!("connections:add.btcpay.rail.{rail}")),
@@ -920,36 +976,22 @@ fn render_method(
     // Right: the action select, ledger notes, the wallet select.
     let action_opts: Vec<form::Opt> = ACTIONS
         .iter()
+        .filter(|a| model::action_available(m, a))
         .map(|a| {
-            let available = model::action_available(m, a);
-            let title = if available {
-                None
-            } else {
-                m.actions.as_ref().and_then(|x| x.get(*a)).and_then(|x| {
-                    x.reason.as_ref().map(|r| {
-                        tdef(
-                            &format!("connections:add.btcpay.reason.{r}"),
-                            &[],
-                            x.reason_text.as_deref().unwrap_or(""),
-                        )
-                    })
-                })
-            };
             (
                 a.to_string(),
                 if *a == "skip" && m.has_balance_source() {
                     t("connections:add.btcpay.leaveUnchanged")
                 } else if *a == "skip"
                     && m.removable()
-                    && available
                     && (choice.action != "skip" || st(app).choices.contains_key(&key))
                 {
                     t("connections:add.btcpay.remove")
                 } else {
                     t(&format!("connections:add.btcpay.action.{a}"))
                 },
-                available,
-                title,
+                true,
+                None,
             )
         })
         .collect();
@@ -983,6 +1025,20 @@ fn render_method(
             stores::recheck(s, &store_id);
         },
     ));
+    if choice.action != "payment_ledger" && !(choice.action == "skip" && m.removable()) {
+        let help = if choice.action == "skip" && m.has_balance_source() {
+            "unchanged"
+        } else if choice.action == "wallet_source" && m.payment_method_id == "BTC-ARK" {
+            "bark"
+        } else {
+            &choice.action
+        };
+        right = right.child(xs(
+            tk,
+            t(&format!("connections:add.btcpay.effect.{help}")),
+            tk.muted_fg,
+        ));
+    }
     if m.has_balance_source() {
         right = right.child(xs(
             tk,
@@ -1015,7 +1071,10 @@ fn render_method(
             .collect();
         if let Some(first) = members.first() {
             if first.key == key {
-                let labels: Vec<String> = members.iter().map(|e| e.method.label.clone()).collect();
+                let labels: Vec<String> = members
+                    .iter()
+                    .map(|e| stores::method_label(e.method))
+                    .collect();
                 let lead = if labels.len() > 1 {
                     format!(
                         "{} ",
@@ -1037,7 +1096,7 @@ fn render_method(
                     tk,
                     tr(
                         "connections:add.btcpay.notice.ledgerSameAs",
-                        &[("method", &first.method.label)],
+                        &[("method", &stores::method_label(first.method))],
                     ),
                     tk.muted_fg,
                 ));
@@ -2110,7 +2169,16 @@ pub const SCENES: &[crate::app::Scene] = &[
             });
             let methods = [
                 ("BTC-CHAIN", "Bitcoin on-chain", "onchain", "wallet_source"),
-                ("BTC-LN", "Lightning", "lightning", "payment_ledger"),
+                (
+                    "BTC-LN",
+                    "Lightning",
+                    "lightning",
+                    if i == 0 {
+                        "provenance_only"
+                    } else {
+                        "payment_ledger"
+                    },
+                ),
                 ("BTC-ARK", "Bark (Ark)", "plugin", "wallet_source"),
             ];
             for (method, label, rail, action) in methods
@@ -2131,6 +2199,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                     rail: rail.into(),
                     enabled: true,
                     sync_supported: rail == "onchain",
+                    wallet_history_available: (method == "BTC-ARK").then_some(true),
                     ledger_group: (rail == "lightning").then(|| "lightning".into()),
                     actions: Some(HashMap::from([(
                         action.into(),
@@ -2175,6 +2244,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             .unwrap();
         bulk(a);
         stm(a).stores.only_checked = true;
+        stm(a).stores.advanced = true;
         stm(a).select = Some("btcpay-batch".into());
     }),
     ("wallets-add-btcpay-plan-de", |a| {
@@ -2266,6 +2336,12 @@ mod discovery_tests {
                 json!([{"payouts_available":false},{"payouts_available":true,"payouts_seen":3}]),
             ),
         );
+        let single = created(
+            &mut app,
+            &json!({"routes":[{"action":"wallet_source"}],
+            "provenance":[{"invoices_seen":1,"payouts_available":true,"payouts_seen":1}]}),
+        );
+        assert_eq!(single.body, "1 payment method saved · 1 invoice · 1 payout");
         assert!(empty.body.contains("0 payouts"));
         assert!(!missing.body.contains("0 payouts"));
         assert!(mixed.body.contains("3 payouts"));
@@ -2312,6 +2388,49 @@ mod discovery_tests {
     }
 
     #[test]
+    fn one_store_imports_all_recommended_methods_without_opening_settings() {
+        let mut app = crate::app::tests::quiet_app();
+        let (_, open_bulk) = SCENES
+            .iter()
+            .find(|(k, _)| *k == "wallets-add-btcpay-bulk")
+            .unwrap();
+        open_bulk(&mut app);
+        let mut plan = stm(&mut app).plan.take().unwrap();
+        plan.stores.truncate(1);
+        plan.payment_methods.truncate(3);
+        let mut lnurl = plan.payment_methods[1].clone();
+        lnurl.payment_method_id = "BTC-LNURL".into();
+        lnurl.rail = "lnurl".into();
+        plan.payment_methods.push(lnurl);
+        install_plan(&mut app, plan);
+        assert!(can_submit(&app));
+        assert_eq!(selected_count(&app), 1);
+        assert!(!st(&app).stores.advanced);
+        assert!(st(&app).stores.expanded.is_empty());
+        assert!(app.wallets.add.form.sync_after);
+        assert_eq!(
+            super::super::submit::submit_label(&app),
+            tc("connections:add.btcpay.importStores", 1, &[])
+        );
+        let args = submit(&mut app, "Roastery").unwrap();
+        assert_eq!(args["sync_provenance"], true);
+        let routes = args["routes"].as_array().unwrap();
+        assert_eq!(routes.len(), 4);
+        for (method, action) in [
+            ("BTC-CHAIN", "existing_wallet"),
+            ("BTC-LN", "provenance_only"),
+            ("BTC-ARK", "wallet_source"),
+            ("BTC-LNURL", "provenance_only"),
+        ] {
+            assert!(
+                routes
+                    .iter()
+                    .any(|r| r["payment_method_id"] == method && r["action"] == action)
+            );
+        }
+    }
+
+    #[test]
     fn only_checked_stores_can_validate_create_or_remove_routes() {
         let mut app = crate::app::tests::quiet_app();
         with_plan(&mut app, true);
@@ -2347,6 +2466,37 @@ mod discovery_tests {
     }
 
     #[test]
+    fn conversion_is_isolated_from_checked_stores_and_cancel_restores_the_draft() {
+        let mut app = crate::app::tests::quiet_app();
+        with_plan(&mut app, true);
+        stm(&mut app).stores.checked.insert("store-cafe".into());
+        let prior = draft(&app, "Shop");
+        stm(&mut app)
+            .plan
+            .as_mut()
+            .unwrap()
+            .payment_methods
+            .push(model::Method {
+                store_id: "another".into(),
+                payment_method_id: "BTC-ARK".into(),
+                bark_conversion: Some(model::BarkConversion {
+                    id: "proof".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        stm(&mut app).stores.converting = Some("another".into());
+        assert_eq!(
+            draft(&app, "Shop").1,
+            vec![
+                json!({"store_id":"another","store_name":"another","payment_method_id":"BTC-ARK","action":"convert_bark","conversion_id":"proof"})
+            ]
+        );
+        stm(&mut app).stores.converting = None;
+        assert_eq!(draft(&app, "Shop"), prior);
+    }
+
+    #[test]
     fn suggested_skip_does_not_remove_a_configured_method() {
         let mut app = crate::app::tests::quiet_app();
         fill_new(&mut app);
@@ -2363,6 +2513,21 @@ mod discovery_tests {
         let args = submit(&mut app, "Shop").unwrap();
         assert_eq!(args["routes"].as_array().unwrap().len(), 1);
         assert_eq!(args["routes"][0]["payment_method_id"], "BTC-LN");
+    }
+
+    #[test]
+    fn a_failed_journal_step_does_not_repeat_the_bark_conversion() {
+        let mut app = crate::app::tests::quiet_app();
+        let result = created(
+            &mut app,
+            &json!({
+                "wallets":[{"id":"converted","label":"Shop Lightning"}],
+                "bark_conversion":{"payments":1},
+                "journals":{"status":"failed"}
+            }),
+        );
+        assert_eq!(result.tone, ToastTone::Warning);
+        assert!(result.sync.is_empty());
     }
 
     #[test]

@@ -846,6 +846,10 @@ pub fn mount_dialog(app: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>)
                     .label(label.clone())
                     .focusable(true)
                     .children(on.then(|| ic(&I::CHECK, tk.r(0.875), tk.fg)))
+                    .children(
+                        super::common::btcpay_rail(m, settlement(m))
+                            .map(|rail| crate::logos::rail(app, cx, tk, rail, &label)),
+                    )
                     .child(text(label).font(tk.tsm(500.0)).color(tk.fg))
                     .on_press(move |a: &mut App| toggle_method(a, m)),
             );

@@ -1,5 +1,6 @@
 //! Current, transaction-backed evidence. Only a journalled acquisition can
 //! end an automatic route. No synthetic source is written to the book.
+mod merchant;
 use super::source_funds_projection::integer;
 use super::*;
 use kassiber_custody::{
@@ -14,6 +15,7 @@ pub(super) struct History {
     pub resolved: Resolved,
     pub links: HashMap<String, Vec<Value>>,
     pub sources: HashMap<String, Value>,
+    pub receipts: HashMap<String, Value>,
     pub shared_rows: HashSet<String>,
     details: HashMap<String, Value>,
 }
@@ -40,7 +42,9 @@ impl History {
     fn root(&mut self, row: &Value, kind: &str, quantity: &BigInt) -> Result<()> {
         let id = text(row, "id");
         let key = format!("journal:{id}");
-        let label = if kind == "fiat_purchase" {
+        let label = if kind == "btcpay_payment" {
+            "BTCPay".to_owned()
+        } else if kind == "fiat_purchase" {
             format!("{} purchase", text(row, "wallet_label"))
         } else {
             format!("{} receipt", text(row, "wallet_label"))
@@ -66,13 +70,26 @@ impl History {
                 ("review_state", s("recorded")),
             ]),
         );
-        let mut link = link(&key, &id, quantity, quantity, "journal_acquisition");
+        let merchant = kind == "btcpay_payment";
+        let mut link = link(
+            &key,
+            &id,
+            quantity,
+            quantity,
+            if merchant {
+                "btcpay_payment"
+            } else {
+                "journal_acquisition"
+            },
+        );
         replace(&mut link, "from_source_id", s(key));
         replace(&mut link, "from_transaction_id", Value::Null);
         replace(
             &mut link,
             "link_type",
-            s(if kind == "fiat_purchase" {
+            s(if merchant {
+                "btcpay_payment"
+            } else if kind == "fiat_purchase" {
                 "exchange_transfer"
             } else {
                 "manual_source"
@@ -99,7 +116,11 @@ fn link(from: &str, to: &str, amount: &BigInt, gross: &BigInt, method: &str) -> 
         ("from_allocation_amount", Value::Int(gross.clone())),
         (
             "explanation",
-            s(if method == "exchange_purchase" {
+            s(if method == "btcpay_payment" {
+                "A settled BTCPay invoice payment matches the acquisition in the wallet journal."
+            } else if method == "btcpay_spend" {
+                "The wallet history accounts for this payment and its fees from the available receipts."
+            } else if method == "exchange_purchase" {
                 "This withdrawal uses the purchases recorded in the same exchange account, in proportion to their amounts."
             } else {
                 "The current journal records this acquisition."
@@ -161,14 +182,23 @@ fn imported_purchase(row: &Value) -> bool {
         && truthy(value(row, "fiat_currency"))
 }
 
-pub(super) fn load(conn: &Connection, profile: &str, active: &[Value]) -> Result<History> {
+pub(super) fn load(
+    conn: &Connection,
+    profile: &str,
+    inputs: &source_funds_report::Inputs<'_>,
+) -> Result<History> {
+    let active = &inputs.active;
     let mut history = History::default();
     let shared = active.iter().any(|r| {
         truthy(value(r, "privacy_boundary"))
             || text(r, "observation_fee_attribution") == "implicit_wallet_delta"
                 && !truthy(value(r, "amount"))
     });
-    if !shared && !active.iter().any(|r| text(r, "kind") == "buy") {
+    let receipts = kassiber_transactions::commercial::settled_receipts(conn, profile)?
+        .into_iter()
+        .map(|r| (text(&r, "transaction_id"), r))
+        .collect::<HashMap<_, _>>();
+    if receipts.is_empty() && !shared && !active.iter().any(|r| text(r, "kind") == "buy") {
         return Ok(history);
     }
     let blocked: HashSet<_> = rows(
@@ -373,6 +403,29 @@ pub(super) fn load(conn: &Connection, profile: &str, active: &[Value]) -> Result
                 .shared_rows
                 .extend(round.rows.iter().map(|&i| text(&active[i], "id")));
             history.resolved.rounds.insert(txid, round);
+        }
+    }
+    if !receipts.is_empty() {
+        for row in active {
+            let id = text(row, "id");
+            let Some(receipt) = receipts.get(&id) else {
+                continue;
+            };
+            if blocked.contains(&id)
+                || history.shared_rows.contains(&id)
+                || truthy(value(row, "privacy_boundary"))
+                || moved.contains_key(&id)
+                || quantity(&id, "acquisition") != integer(value(row, "amount"))?
+                || !merchant::current_observation(row)
+                || !merchant::verified_rail(conn, profile, row, receipt)?
+            {
+                continue;
+            }
+            history.root(row, "btcpay_payment", &integer(value(row, "amount"))?)?;
+            history.receipts.insert(id, receipt.clone());
+        }
+        if !history.receipts.is_empty() {
+            merchant::spends(conn, profile, inputs, &blocked, &moved, &mut history)?;
         }
     }
     // A price label can be edited. Require membership in an actual,

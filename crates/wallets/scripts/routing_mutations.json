@@ -1210,8 +1210,8 @@
   {
     "id": "routing-bark-adopt",
     "file": "crates/wallets/src/sync/btcpay.rs",
-    "find": "            let moved = bark::adopt_lightning_ledger_rows(\n                conn,\n                scope.profile_id,\n                &wallet_id,\n                &name,\n                &store,\n                &records,\n            )?;",
-    "replace": "            let moved = 0;",
+    "find": "    let moved = bark::adopt_lightning_ledger_rows(\n        conn,\n        scope.profile_id,\n        &wallet_id,\n        name,\n        store,\n        records,\n    )?;",
+    "replace": "    let moved = 0;",
     "expect_failing": [
       "test_lightning_settled_into_bark_is_booked_once_like_python_ledger_first"
     ],

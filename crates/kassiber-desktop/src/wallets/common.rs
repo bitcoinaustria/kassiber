@@ -6,7 +6,7 @@ use rune::{Color, Cx, El, el, row};
 use super::conn::{Conn, status_dot, status_style};
 use crate::app::App;
 use crate::i18n::t;
-use crate::logos;
+use crate::logos::{self, RailLogo};
 use crate::theme::Tk;
 
 /// A connection's status as a label in its ink (`ConnectionStatusPill`); `synced` renders
@@ -20,6 +20,82 @@ pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> 
     Some(crate::ui::tag(tk, ink, None, label))
 }
 
+/// Use the daemon's settlement classification. Wallet snapshots and older plans
+/// may carry only a payment method ID. A plugin name is never a rail hint.
+pub fn btcpay_rail(method_id: &str, settlement: &str) -> Option<RailLogo> {
+    match settlement {
+        "btc_onchain" => Some(RailLogo::Onchain),
+        "liquid_onchain" => Some(RailLogo::Liquid),
+        "lightning" | "lnurl" => Some(RailLogo::Lightning),
+        "bark" => Some(RailLogo::Bark),
+        // Ark Labs registers ARKADE. This identifies the logo only. Invoice
+        // records from this plugin do not imply a wallet or Bark history.
+        "" | "plugin" if method_id.trim().eq_ignore_ascii_case("ARKADE") => Some(RailLogo::Arkade),
+        "" => match method_id
+            .trim()
+            .to_ascii_uppercase()
+            .replace('_', "-")
+            .as_str()
+        {
+            "BTC" | "BTC-CHAIN" | "BTC-ONCHAIN" | "BTC-BTCLIKE" => Some(RailLogo::Onchain),
+            "LBTC" | "LBTC-CHAIN" | "LBTC-ONCHAIN" | "LBTC-BTCLIKE" => Some(RailLogo::Liquid),
+            "BTC-LN"
+            | "BTC-LNURL"
+            | "BTC-LNURLPAY"
+            | "BTC-LIGHTNINGNETWORK"
+            | "BTC-LIGHTNINGLIKE" => Some(RailLogo::Lightning),
+            "BTC-ARK" | "BARK" | "BARK-CHAIN" => Some(RailLogo::Bark),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A converted wallet can retain a user label mentioning its former rail.
+/// A wallet merely linked to a store keeps its own provider artwork.
+pub fn btcpay_wallet_method<'a>(
+    kind: &str,
+    source: Option<&str>,
+    mode: Option<&str>,
+    method: Option<&'a str>,
+) -> Option<&'a str> {
+    if kind == "btcpay" || source == Some("btcpay") || mode == Some("btcpay") {
+        method.filter(|id| !id.is_empty())
+    } else {
+        None
+    }
+}
+
+fn store_rail(c: &Conn, member: Option<&super::groups::Member>) -> Option<RailLogo> {
+    if let Some(id) = btcpay_wallet_method(
+        &c.kind,
+        c.sync_source.as_deref(),
+        c.sync_mode.as_deref(),
+        c.payment_method_id.as_deref(),
+    ) {
+        return btcpay_rail(id, "");
+    }
+    member
+        .filter(|m| matches!(m.role.as_str(), "payment_ledger" | "wallet_source"))
+        .and_then(|m| super::groups::shared_rail(&m.methods))
+}
+
+/// Wallet pickers and overview cards have a wallet ID but no store group.
+pub fn wallet_plugin(app: &App, id: &str) -> Option<RailLogo> {
+    app.snapshot()
+        .and_then(|s| s.extras.conns.get(id))
+        .and_then(|c| c.method_rail)
+        .filter(|logo| matches!(logo, RailLogo::Bark | RailLogo::Arkade))
+}
+
+pub fn plugin_label(logo: RailLogo) -> Option<String> {
+    match logo {
+        RailLogo::Bark => Some(t("connections:groups.method.bark")),
+        RailLogo::Arkade => Some(t("connections:groups.method.arkade")),
+        _ => None,
+    }
+}
+
 /// The provider a wallet comes from, for its logo: BTCPay for a store's wallets, else the
 /// exchange, app or platform its kind or file format names. None for a plain wallet (a
 /// descriptor, addresses, a generic file or ledger, a node), which shows its asset instead.
@@ -31,6 +107,7 @@ pub fn provider(c: &Conn) -> Option<&'static crate::overview::add_connection::So
     // descriptor or address wallet whose last import was a BTCPay export keeps its coin.
     let file_wallet = matches!(c.kind.as_str(), "custom" | "csv");
     if c.sync_source.as_deref() == Some("btcpay")
+        || c.sync_mode.as_deref() == Some("btcpay")
         || c.kind == "btcpay"
         || (file_wallet && c.source_format.as_deref() == Some("btcpay_json"))
     {
@@ -81,7 +158,7 @@ pub fn asset_badge(
     status: Option<&str>,
     md: bool,
 ) -> El {
-    asset_badge_at(app, cx.env().scale, tk, c, status, md)
+    asset_badge_at(app, cx.env().scale, tk, c, status, md, None)
 }
 
 pub fn asset_badge_at(
@@ -91,36 +168,42 @@ pub fn asset_badge_at(
     c: &Conn,
     status: Option<&str>,
     md: bool,
+    member: Option<&super::groups::Member>,
 ) -> El {
     let h = |s: &str| rune::color::hex(s).expect("hex");
+    let rail = store_rail(c, member);
     let asset = c.asset_label();
     let core_ln = c.kind == "core-ln";
     let lnd = c.kind == "lnd";
     let lightning = core_ln || lnd || c.kind == "nwc" || c.kind == "phoenix";
     let liquid = asset == "LBTC";
-    let side = tk.r(if md { 2.25 } else { 2.0 });
-    // Only Core Lightning's light artwork needs its brand's dark tile behind it.
-    let fill: Option<Color> = core_ln.then(|| h("#09090b"));
-    // The web pads and zooms each asset differently (`p-0.5 scale-115`, `p-0 scale-115`,
-    // core-ln `scale-150`), so its Liquid disc and Lightning hexagon outgrow the bitcoin coin;
-    // every asset's artwork is the bitcoin coin's size here.
-    let bytes = if core_ln {
-        logos::CORE_LIGHTNING
-    } else if lnd {
-        logos::LIGHTNING_LABS_SVG
-    } else if lightning {
-        logos::LIGHTNING
-    } else if liquid {
-        logos::LIQUID
-    } else {
-        logos::BITCOIN
-    };
-    let art = tk.r(if md {
+    let (art, slot) = if md {
         logos::role::ASSET_BADGE_MD
     } else {
         logos::role::ASSET_BADGE_SM
-    });
-    let brand = if core_ln || lnd { None } else { provider(c) };
+    };
+    let (art, side) = (tk.r(art), tk.r(slot));
+    // Only Core Lightning's light artwork needs its brand's dark tile behind it.
+    let fill: Option<Color> = core_ln.then(|| h("#09090b"));
+    // Keep every asset's artwork the same size as the bitcoin coin.
+    let logo = if let Some(rail) = rail {
+        rail.logo(tk.dark)
+    } else if core_ln {
+        logos::Logo::svg(logos::CORE_LIGHTNING)
+    } else if lnd {
+        logos::Logo::svg(logos::LIGHTNING_LABS_SVG)
+    } else if lightning {
+        RailLogo::Lightning.logo(tk.dark)
+    } else if liquid {
+        RailLogo::Liquid.logo(tk.dark)
+    } else {
+        RailLogo::Onchain.logo(tk.dark)
+    };
+    let brand = if core_ln || lnd || rail.is_some() {
+        None
+    } else {
+        provider(c)
+    };
     let (img, fill) = match brand {
         Some(src) => (
             crate::wallets::add::picker::art_at(app, scale, tk, src, art, side - 2.0, tk.r(1.0)),
@@ -129,10 +212,7 @@ pub fn asset_badge_at(
                 crate::overview::add_connection::Frame::Default => fill,
             },
         ),
-        None => (
-            logos::fitted_at(app, scale, logos::Logo::svg(bytes), art, side - 2.0),
-            fill,
-        ),
+        None => (logos::fitted_at(app, scale, logo, art, side - 2.0), fill),
     };
     // A provider tile marks its rail in the corner where the rail is not plain bitcoin.
     let rail_mark = brand.and(match asset {
@@ -202,4 +282,103 @@ pub fn pump_until(app: &mut App, done: impl Fn(&App) -> bool) {
 /// Headless scenes: pump until no request is in flight (or 20 s).
 pub fn settle(app: &mut App) {
     pump_until(app, |a| a.pending.is_empty());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wallets::groups::{Member, Method};
+
+    #[test]
+    fn btcpay_logos_use_settlement_or_the_legacy_method_id() {
+        use RailLogo::*;
+        for (id, settlement, rail) in [
+            ("BTC-CHAIN", "btc_onchain", Onchain),
+            ("BTC", "btc_onchain", Onchain),
+            ("LBTC-CHAIN", "liquid_onchain", Liquid),
+            ("BTC-LN", "lightning", Lightning),
+            ("btc_LightningNetwork", "lightning", Lightning),
+            ("BTC-LNURL", "lnurl", Lightning),
+            ("BTC-ARK", "bark", Bark),
+            ("BARK", "bark", Bark),
+            ("BARK-CHAIN", "bark", Bark),
+        ] {
+            assert_eq!(btcpay_rail("", settlement), Some(rail));
+            assert_eq!(btcpay_rail(id, ""), Some(rail));
+        }
+        assert_eq!(btcpay_rail("BTC-LN", "plugin"), None);
+        assert_eq!(btcpay_rail("ARKADE", "plugin"), Some(Arkade));
+        assert_eq!(btcpay_rail(" arkade ", ""), Some(Arkade));
+        assert_eq!(btcpay_rail("ARKADE-PLUGIN", "plugin"), None);
+        assert_eq!(btcpay_rail("ARKADE", "non_bitcoin"), None);
+        assert_eq!(btcpay_rail("BTC-LIGHTNING-PLUGIN", ""), None);
+        assert_eq!(btcpay_rail("LTC-CHAIN", "non_bitcoin"), None);
+    }
+
+    #[test]
+    fn wallet_logo_follows_the_plugin_across_overview_and_export() {
+        let mut app = crate::app::tests::quiet_app();
+        app.overview = crate::app::Load::Ready(crate::model::Snapshot::parse(&serde_json::json!({
+            "connections": [
+                {"id":"converted","kind":"custom","syncSource":"btcpay","paymentMethodId":"BTC-ARK","label":"Shop Lightning"},
+                {"id":"older","kind":"custom","syncMode":"btcpay","paymentMethodId":"BARK"},
+                {"id":"labs","kind":"btcpay","paymentMethodId":"ARKADE"},
+                {"id":"named","kind":"descriptor","label":"Bark (Ark)"},
+                {"id":"other","kind":"custom","syncSource":"btcpay","paymentMethodId":"BTC-ARKADE"}
+            ]
+        })).unwrap());
+        assert_eq!(wallet_plugin(&app, "converted"), Some(RailLogo::Bark));
+        assert_eq!(wallet_plugin(&app, "older"), Some(RailLogo::Bark));
+        assert_eq!(wallet_plugin(&app, "labs"), Some(RailLogo::Arkade));
+        assert_eq!(wallet_plugin(&app, "named"), None);
+        assert_eq!(wallet_plugin(&app, "other"), None);
+    }
+
+    #[test]
+    fn btcpay_store_brand_and_mapped_nodes_keep_their_own_logos() {
+        let store = Conn {
+            kind: "btcpay".into(),
+            ..Default::default()
+        };
+        assert_eq!(store_rail(&store, None), None);
+        assert_eq!(provider(&store).unwrap().id, "btcpay");
+        let converted = Conn {
+            kind: "custom".into(),
+            sync_source: Some("btcpay".into()),
+            payment_method_id: Some("BTC-ARK".into()),
+            label: "Shop Lightning".into(),
+            ..Default::default()
+        };
+        assert_eq!(store_rail(&converted, None), Some(RailLogo::Bark));
+        let mut member = Member {
+            wallet_id: "ln".into(),
+            role: "mapped".into(),
+            methods: vec![
+                Method {
+                    id: "BTC-LN".into(),
+                    settlement: "lightning".into(),
+                },
+                Method {
+                    id: "BTC-LNURL".into(),
+                    settlement: "lnurl".into(),
+                },
+            ],
+            store_count: 1,
+        };
+        let node = Conn {
+            kind: "lnd".into(),
+            ..Default::default()
+        };
+        assert_eq!(store_rail(&node, Some(&member)), None);
+        member.role = "payment_ledger".into();
+        assert_eq!(
+            store_rail(&Conn::default(), Some(&member)),
+            Some(RailLogo::Lightning)
+        );
+        member.methods.push(Method {
+            id: "BTC-CHAIN".into(),
+            settlement: "btc_onchain".into(),
+        });
+        assert_eq!(store_rail(&Conn::default(), Some(&member)), None);
+    }
 }
