@@ -67,6 +67,9 @@ changing external I/O, storage, credentials, diagnostics, or AI disclosure.
   evidence and state the requirement, risks, and steps before editing.
 - Follow the [quality gate and review workflow](CONTRIBUTING.md#verification-and-review).
   Keep small, coherent commits when committing is in scope.
+- For changes to [locally verified rules](docs/reference/testing.md#local-verus-proofs),
+  run `./scripts/verify.sh` and maintain the proofs alongside the Rust code.
+  Flag any changed contract or assumption for review.
 - Dependency changes need a reason existing code or the standard library cannot
   serve the task, the corresponding lockfile, and concise updates to
   [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Update installation docs if
