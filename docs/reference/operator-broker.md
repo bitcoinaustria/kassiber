@@ -222,10 +222,21 @@ wait for work to finish before retrying. No accepted operation is interrupted
 and terminal result caches are the only state discarded with the old broker
 generation.
 
+For both handoff and explicit stop, a broker advertising
+`generation_bound_restart` in its ping reply accepts `restart_generation`
+only for the generation that answered the ping. A successor refuses a stale
+request with `operator_broker_changed` before touching its cached results.
+An older successor rejects the unknown action. The client never retries
+that request as an unqualified restart. If the original ping came from
+an older broker without this capability, the client uses the legacy
+`restart_for_native_auth` action. Legacy peers lack this race protection.
+
 `kassiber operator stop` ends an idle broker of any build that speaks the
 same protocol, through the same handoff check, and reports `broker: stopping`;
 it is refused with `operator_broker_busy` while a lease or operation is live,
-so lock first. It is an admin command. An absent broker is not an error.
+so lock first. It is an admin command. An absent broker is not an error,
+including when it exits between the ping and the stop connection. A timeout
+or lost reply does not establish that the broker stopped.
 
 ## Several builds on one machine
 
@@ -295,7 +306,9 @@ backoff within the original deadline, before sending an unlock or command.
 If the endpoint disappears after a successful ping, an unlock, mode change
 or Touch ID configuration can repeat startup and the build check once before
 connecting again. This retry only covers an absent endpoint before the first
-request frame. It never repeats a request after a lost reply.
+request frame. A connection can also close before admission. Once connected,
+the client cannot tell whether the broker read the request and never
+automatically repeats it after a lost reply.
 The launcher waits for each detached child on a separate thread so the OS
 can release its process entry if the desktop stays open after a lock.
 Stale Unix socket files are removed only by

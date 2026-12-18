@@ -1,4 +1,4 @@
-//! The broker client wire for all 14 actions (`kassiber/operator/client.py`).
+//! The broker client wire, including the original `kassiber/operator/client.py` actions.
 //!
 //! The client never starts a broker except from `unlock`, `mode`,
 //! `touch-id enroll`/`forget` and a `submit` that asks for it; status, lock,
@@ -269,7 +269,7 @@ impl<H: Host> BrokerClient<H> {
             return Ok(broker);
         }
         let old_generation = get_or_null(&broker, "generation");
-        let restarting = self.request_native_restart()?;
+        let restarting = self.request_idle_restart(&broker)?;
         let deadline = self.host.now() + NATIVE_AUTH_RESTART_WAIT;
         while restarting && self.host.now() < deadline {
             let running = match self.ping() {
@@ -298,9 +298,22 @@ impl<H: Host> BrokerClient<H> {
         Ok(replacement)
     }
 
-    fn request_native_restart(&self) -> Result<bool> {
-        // If the previous broker retired during identity verification, go
-        // straight to replacement startup without retrying the restart request.
+    /// False means the pinged broker had already exited before we connected.
+    /// A lost reply is an error, since the restart may have taken effect.
+    fn request_idle_restart(&self, broker: &Value) -> Result<bool> {
+        let restart = if is_true(get(broker, "generation_bound_restart")) {
+            // Use a distinct action so even a legacy successor that ignores
+            // extra fields cannot mistake this for an unconditional restart.
+            let generation = as_str(get(broker, "generation"))
+                .ok_or_else(|| protocol("missing operator broker generation"))?;
+            request(
+                "restart_generation",
+                vec![("generation", Value::Str(generation.clone()))],
+            )
+        } else {
+            // Older brokers predate automatic retirement.
+            request("restart_for_native_auth", vec![])
+        };
         let channel = match self
             .host
             .connect(CONNECT_TIMEOUT, Some(SIMPLE_REQUEST_IO_TIMEOUT))
@@ -309,7 +322,7 @@ impl<H: Host> BrokerClient<H> {
             result => result?,
         };
         Self::on_channel(channel, |channel| {
-            channel.send_json(&request("restart_for_native_auth", vec![]))?;
+            channel.send_json(&restart)?;
             receive_data(channel)?;
             Ok(true)
         })
@@ -762,11 +775,12 @@ impl<H: Host> BrokerClient<H> {
                     .with_details(dict([("this_build", self.this_build())])),
                 ));
             }
-            Err(error) if error.is_connection() => return Ok(dict([("broker", s("stopped"))])),
+            Err(error) if error.is_broker_absent() => return Ok(dict([("broker", s("stopped"))])),
             Err(error) => return Err(error),
         };
-        match self.simple_request("restart_for_native_auth", vec![]) {
-            Ok(_) => {}
+        match self.request_idle_restart(&broker) {
+            Ok(false) => return Ok(dict([("broker", s("stopped"))])),
+            Ok(true) => {}
             Err(Error::App(error)) if error.code == "operator_broker_busy" => {
                 return Err(Error::App(
                     app(

@@ -34,7 +34,7 @@ the real R3 store for supported books; the production build contains no fake sto
 | `crates/transfers` | pair/payout authoring, shared automatic pairing, component/gap reads and plans, matching rules, advisory dismissals and historical receipts |
 | `crates/transactions` | local loan marks, managed attachment evidence, metadata edits and append-only history shared by both transports |
 | `crates/ipc` | the only crate with `unsafe`: `AF_UNIX` sockets with peer credentials, Windows named pipes with SID checks and deadlines, launches that inherit only listed descriptors or handles, signal-to-flag delivery and pipe waits ([R6-1](#operator-protocol-local-ipc-and-ownership-r6-1)) |
-| `crates/operator` | the operator protocol: frames and limits, the challenge, the runtime directory and endpoint election, build identity and the broker client for all 14 actions |
+| `crates/operator` | the operator protocol, frames and limits, the challenge, runtime directory and endpoint election, build identity, broker client and generation-bound restart |
 | `crates/reports` | stored-journal summaries, Austrian forms, exit-tax estimates, gains and retained explanations, live/historical holdings and journal listing, cross-check diagnostics, report readiness, CSV and transaction/Austrian/full-report/exit-tax/cross-check XLSX artifacts with full-report verification, and append-only saved/filed snapshot markers, configuration privacy hygiene and reduced PSBT privacy reads |
 
 ## Command line

@@ -154,6 +154,49 @@ fn error_code(response: &Value) -> String {
 }
 
 #[test]
+fn stale_restart_cannot_discard_a_successors_terminal_results() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let (server, service) = agent_broker(&fake);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    let accepted = service
+        .submit(&path, &["status".into()], SubmitRequest::default())
+        .unwrap();
+    let id = text(&accepted, "operation_id");
+    let saved = crate::service::tests::wait(&service, &id);
+    service.lock(&path, None, false).unwrap();
+
+    let mut stale = channel();
+    stale.0.json.push_back(request(vec![
+        ("action", s("restart_generation")),
+        ("generation", s("retired")),
+    ]));
+    server.serve_channel(&mut stale);
+    assert_eq!(error_code(&stale.0.sent[0]), "operator_broker_changed");
+    assert!(!server.is_stopped());
+    assert_eq!(service.operation_status(&id, true), saved);
+
+    let ping = data(
+        &server
+            .handle(&mut channel(), &request(vec![("action", s("ping"))]))
+            .unwrap(),
+    );
+    assert_eq!(
+        get(&ping, "generation_bound_restart"),
+        Some(&Value::Bool(true))
+    );
+    let mut current = channel();
+    current.0.json.push_back(request(vec![
+        ("action", s("restart_generation")),
+        ("generation", get(&ping, "generation").unwrap().clone()),
+    ]));
+    server.serve_channel(&mut current);
+    assert_eq!(text(&data(&current.0.sent[0]), "restart"), "accepted");
+    assert!(server.is_stopped());
+}
+
+#[test]
 fn test_native_auth_restart_stops_admission_after_response() {
     let fake = Fake::new();
     let (server, _closing) = broker(&fake, Arc::new(NativeAuthUnavailable));

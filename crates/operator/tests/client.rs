@@ -90,6 +90,49 @@ fn retries_lost_startup_elections_only_while_the_endpoint_is_absent() {
 }
 
 #[test]
+fn delayed_stop_and_native_handoff_only_target_the_pinged_generation() {
+    for stop in [false, true] {
+        let client = BrokerClient::new(ScriptedHost::new(vec![
+            status_connection(r#"{"generation":"old","generation_bound_restart":true}"#),
+            Connection::Replies(vec![failure("operator_broker_changed")]),
+            // A stale request must never fall back to an unguarded restart.
+            status_connection(r#"{"restart":"accepted"}"#),
+        ]));
+        let result = if stop {
+            client.stop()
+        } else {
+            client.ensure_native_auth_running(Some(&|| Ok("signed".into())))
+        };
+        assert_eq!(code(&result.unwrap_err()), "operator_broker_changed");
+        let log = client.host().log();
+        assert_eq!(log.actions(), ["ping", "restart_generation"]);
+        assert_eq!(
+            kassiber_envelope::get(&log.sent()[1], "generation"),
+            Some(&kassiber_envelope::s("old"))
+        );
+    }
+}
+
+#[test]
+fn stop_accepts_a_vanished_endpoint_but_preserves_a_lost_reply_error() {
+    let slow = BrokerClient::new(ScriptedHost::new(vec![Connection::Replies(vec![
+        Reply::Io(std::io::ErrorKind::TimedOut),
+    ])]));
+    assert!(slow.stop().unwrap_err().is_timeout());
+
+    let ping = status_connection(r#"{"generation":"old","generation_bound_restart":true}"#);
+    let client = BrokerClient::new(ScriptedHost::new(vec![ping.clone(), Connection::Refused]));
+    assert_eq!(client.stop().unwrap(), parse(r#"{"broker":"stopped"}"#));
+    assert_eq!(client.host().log().launches, 0);
+
+    let client = BrokerClient::new(ScriptedHost::new(vec![
+        ping,
+        Connection::Replies(vec![Reply::Eof]),
+    ]));
+    assert!(client.stop().unwrap_err().is_connection());
+}
+
+#[test]
 fn signed_cli_restarts_an_idle_mismatched_helper_broker() {
     let old = r#"{"broker": "running", "generation": "old-generation", "native_auth_available": true, "native_auth_identity": "untrusted-helper"}"#;
     let replacement = r#"{"broker": "running", "generation": "new-generation", "native_auth_available": true, "native_auth_identity": "signed-helper"}"#;

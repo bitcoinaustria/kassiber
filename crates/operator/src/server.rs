@@ -557,8 +557,8 @@ impl BrokerServer {
                 return Err(Error::Eof("desktop owner watch ended"));
             }
             let response = self.handle(channel, &request)?;
-            restart_after_response = get(&request, "action") == Some(&s("restart_for_native_auth"))
-                && get(&response, "ok") == Some(&Value::Bool(true));
+            restart_after_response =
+                is_restart(&request) && get(&response, "ok") == Some(&Value::Bool(true));
             Ok(response)
         })();
         let response = match response {
@@ -698,6 +698,7 @@ impl BrokerServer {
             return Ok(ok(dict([
                 ("broker", s("running")),
                 ("generation", s(&self.inner.generation)),
+                ("generation_bound_restart", Value::Bool(true)),
                 ("native_auth_available", Value::Bool(identity.is_some())),
                 (
                     "native_auth_identity",
@@ -707,7 +708,18 @@ impl BrokerServer {
                 ("build", self.inner.build.clone()),
             ])));
         }
-        if is("restart_for_native_auth") {
+        if is_restart(request) {
+            if is("restart_generation")
+                && required_string(request, "generation")? != self.inner.generation
+            {
+                return Err(Error::App(
+                    AppError::new(
+                        "operator_broker_changed",
+                        "the operator broker changed before restart",
+                    )
+                    .with_hint("Check the current broker status before retrying."),
+                ));
+            }
             return Ok(ok(service.prepare_idle_restart()?));
         }
         if is("status") {
@@ -1187,6 +1199,11 @@ fn optional_preference_env(request: &Value, agent_scope: bool) -> Result<Vec<(St
     }
     validate_preference_env(&parsed)?;
     Ok(parsed)
+}
+
+fn is_restart(request: &Value) -> bool {
+    let action = get(request, "action");
+    action == Some(&s("restart_generation")) || action == Some(&s("restart_for_native_auth"))
 }
 
 fn protocol(message: &str) -> Error {
