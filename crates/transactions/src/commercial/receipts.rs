@@ -20,7 +20,9 @@ const CURRENT_INVOICE: &str = r#"
 
 // Count both sides before filtering by wallet or amount. A duplicate in
 // another wallet, or two payments in one transaction, needs review. UNION
-// counts a stable key and hash identifying the same pair only once.
+// counts a stable key and hash identifying the same pair only once. Check
+// existing automatic prices on excluded rows as if each were re-included
+// alone. They must never compete with active receipts or enter a report.
 fn claims() -> String {
     format!(
         r#"
@@ -28,18 +30,19 @@ WITH payments AS (
   SELECT p.id,p.stable_key,p.txid,p.payment_hash FROM btcpay_provenance_records p
   {CURRENT_INVOICE}
   WHERE p.profile_id=?1 AND p.record_type='payment'
-), active AS (
-  SELECT id, external_id, lower(payment_hash) AS hash
-  FROM transactions WHERE profile_id=?1 AND excluded=0
+), candidates AS (
+  SELECT id, external_id, lower(payment_hash) AS hash, excluded
+  FROM transactions WHERE profile_id=?1 AND (excluded=0 OR
+    (excluded=1 AND pricing_method='btcpay_payment_rate' AND pricing_source_kind='btcpay_payment'))
 ), claims AS (
-  SELECT p.id AS payment,t.id AS receipt FROM payments p JOIN active t ON t.external_id=p.stable_key
+  SELECT p.id AS payment,t.id AS receipt,t.excluded FROM payments p JOIN candidates t ON t.external_id=p.stable_key
   UNION
-  SELECT p.id,t.id FROM payments p JOIN active t ON t.external_id=p.txid WHERE length(p.txid)=64
+  SELECT p.id,t.id,t.excluded FROM payments p JOIN candidates t ON t.external_id=p.txid WHERE length(p.txid)=64
   UNION
-  SELECT p.id,t.id FROM payments p JOIN active t ON t.hash=lower(p.payment_hash) WHERE p.payment_hash!=''
+  SELECT p.id,t.id,t.excluded FROM payments p JOIN candidates t ON t.hash=lower(p.payment_hash) WHERE p.payment_hash!=''
 ), counted AS (
   SELECT *, count(*) OVER (PARTITION BY receipt) AS payments,
-            count(*) OVER (PARTITION BY payment) AS receipts FROM claims
+            count(*) FILTER (WHERE excluded=0) OVER (PARTITION BY payment) + excluded AS receipts FROM claims
 )
 "#
     )
@@ -76,7 +79,7 @@ const LIVE_RECEIPT: &str = r#"
 "#;
 
 const RECEIPTS: &str = r#"
-SELECT t.id AS receipt, t.pricing_source_kind AS price_kind,
+SELECT t.id AS receipt, t.excluded, t.pricing_source_kind AS price_kind,
        t.fiat_price_source AS source, t.fiat_currency AS currency, t.pricing_method,
        t.fiat_rate_exact AS current_rate, t.fiat_value_exact AS current_value,
        t.pricing_timestamp AS current_timestamp,
@@ -123,7 +126,7 @@ pub fn settled_receipts(conn: &Connection, profile: &str) -> Result<Vec<Value>> 
     JOIN transactions t ON t.id=c.receipt
     JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
     JOIN btcpay_provenance_records p ON p.id=c.payment
-    WHERE c.payments=1 AND c.receipts=1 AND lower(p.status)='settled'
+    WHERE c.excluded=0 AND c.payments=1 AND c.receipts=1 AND lower(p.status)='settled'
       AND t.asset='BTC' AND t.asset=p.asset AND t.direction='inbound'
       AND t.amount>0 AND t.amount=p.amount AND t.confirmed_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b WHERE b.transaction_id=t.id)
@@ -157,14 +160,13 @@ fn automatic_quotes(
     wallet: &str,
     backend: &str,
     store: &str,
-    include_excluded: bool,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     let rows = rows(conn,"SELECT t.id,t.pricing_external_ref FROM transactions t
         JOIN btcpay_provenance_records p ON p.profile_id=t.profile_id AND p.stable_key=t.pricing_external_ref
         WHERE t.profile_id=? AND t.wallet_id=? AND p.backend_name=lower(?) AND p.store_id=?
           AND t.pricing_source_kind='btcpay_payment' AND t.pricing_method='btcpay_payment_rate'
-          AND t.commercial_applied_link_id IS NULL AND (t.excluded=0 OR ?)",
-        params![profile,wallet,backend,store,include_excluded])?;
+          AND t.commercial_applied_link_id IS NULL",
+        [profile,wallet,backend,store])?;
     Ok(rows
         .iter()
         .map(|row| {
@@ -187,7 +189,7 @@ pub fn clear_store_quotes(
     store: &str,
 ) -> Result<usize> {
     let mut changes = 0;
-    for (tx, key) in automatic_quotes(conn, profile, wallet, backend, store, true)? {
+    for (tx, key) in automatic_quotes(conn, profile, wallet, backend, store)? {
         changes += usize::from(clear_quote(conn, profile, &tx, &key)?);
     }
     Ok(changes)
@@ -217,17 +219,20 @@ pub(super) fn recheck_restored_quote(conn: &Connection, profile: &str, tx: &str)
         [profile, tx, key],
     )?;
     if let [record] = matches.as_slice() {
-        if let Some((rate, fiat)) = quote(record)? {
-            if rate == value(record, "current_rate")
-                && fiat == value(record, "current_value")
-                && value(record, "pricing_timestamp") == value(record, "current_timestamp")
-            {
-                return Ok(());
-            }
+        if quote_is_current(record)? {
+            return Ok(());
         }
     }
     clear_quote(conn, profile, tx, key)?;
     Ok(())
+}
+
+fn quote_is_current(record: &Value) -> Result<bool> {
+    Ok(quote(record)?.is_some_and(|(rate, fiat)| {
+        rate == value(record, "current_rate")
+            && fiat == value(record, "current_value")
+            && value(record, "pricing_timestamp") == value(record, "current_timestamp")
+    }))
 }
 
 // One completed payout must account for the entire principal. Keep batch
@@ -416,6 +421,12 @@ pub(super) fn payment_quote(raw: &str, amount: &Value) -> Result<Option<(Value, 
     Ok(Some((rate, fiat)))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReceiptSync {
+    Fetched,
+    RevalidateOnly,
+}
+
 /// Only successful wallet syncs can apply a price. Enriching a mapped
 /// descriptor requires its own observed receipt. An invoice sync alone
 /// cannot create a transaction, change its kind or establish ownership.
@@ -425,10 +436,14 @@ pub fn sync_receipts(
     wallet: &str,
     backend: &str,
     store: &str,
+    mode: ReceiptSync,
 ) -> Result<usize> {
     let profile = scope.profile_id;
     atomic(conn, || {
-        let mut stale = automatic_quotes(conn, profile, wallet, backend, store, false)?;
+        let mut stale = automatic_quotes(conn, profile, wallet, backend, store)?;
+        if mode == ReceiptSync::RevalidateOnly && stale.is_empty() {
+            return Ok(0);
+        }
         let mut changes = 0;
         let now = now(conn)?;
         for record in rows(
@@ -437,6 +452,16 @@ pub fn sync_receipts(
             [profile, wallet, backend, store],
         )? {
             let tx = text(&record, "receipt");
+            // Cached invoices and excluded receipts can justify keeping
+            // an existing quote, never applying a new price or suggestion.
+            if mode == ReceiptSync::RevalidateOnly || truthy(&value(&record, "excluded")) {
+                if stale.get(tx).map(String::as_str) == Some(text(&record, "stable_key"))
+                    && quote_is_current(&record)?
+                {
+                    stale.remove(tx);
+                }
+                continue;
+            }
             let id = value(&record, "receipt");
             if review::custody_review(conn, profile, &id)?.is_some() {
                 stale.remove(tx);

@@ -13,6 +13,7 @@ use kassiber_net::Gate;
 use kassiber_pyjson::{Key, PyStr, Value};
 use kassiber_setup::backends::Config;
 use kassiber_store::rusqlite::Connection;
+use kassiber_transactions::commercial::ReceiptSync;
 use serde_json::Value as Json;
 
 type Result<T> = std::result::Result<T, AppError>;
@@ -198,6 +199,7 @@ pub(crate) fn receipts(
     scope: &Scope<'_>,
     backend: &str,
     store: &str,
+    mode: ReceiptSync,
     outcome: &mut Value,
 ) -> Result<()> {
     let book = kassiber_transactions::Scope {
@@ -210,6 +212,7 @@ pub(crate) fn receipts(
         &scope.wallet_id(),
         backend,
         store,
+        mode,
     )?;
     if priced > 0 {
         set(outcome, "btcpay_price_changes", Value::Int(priced.into()));
@@ -381,7 +384,14 @@ pub(crate) fn sync_wallet(
         }
         if get(&provenance, "status") == Some(&s("synced")) {
             set(&mut provenance, "suggestions", suggestions(conn, scope)?);
-            receipts(conn, scope, &name, &store, &mut outcome)?;
+            receipts(
+                conn,
+                scope,
+                &name,
+                &store,
+                ReceiptSync::Fetched,
+                &mut outcome,
+            )?;
         }
         let mut fields: Vec<(&str, Value)> = vec![
             ("backend", s(name.as_str())),
@@ -594,7 +604,14 @@ fn bark_wallet(
                 import_bark(conn, scope, &name, &store, &mut batch, migrated)?;
             if get(&provenance, "status") == Some(&s("synced")) {
                 set(&mut provenance, "suggestions", suggestions(conn, scope)?);
-                receipts(conn, scope, &name, &store, &mut outcome)?;
+                receipts(
+                    conn,
+                    scope,
+                    &name,
+                    &store,
+                    ReceiptSync::Fetched,
+                    &mut outcome,
+                )?;
             }
             let int = |n: i64| Value::Int(n.into());
             let fields: Vec<(&str, Value)> = vec![
@@ -917,7 +934,14 @@ fn payment_ledger(
         )?;
         set(&mut provenance, "status", s("synced"));
         set(&mut provenance, "suggestions", suggestions(conn, scope)?);
-        receipts(conn, scope, &name, &store, &mut outcome)?;
+        receipts(
+            conn,
+            scope,
+            &name,
+            &store,
+            ReceiptSync::Fetched,
+            &mut outcome,
+        )?;
         let mut ledger_counts = counts;
         set(
             &mut ledger_counts,
@@ -1219,12 +1243,15 @@ fn price_mapped_receipts(
     results: &mut [Value],
 ) -> Result<()> {
     for route in results {
-        if field(field(route, "invoice_provenance"), "status") == &s("synced")
-            && field(route, "payment_method_id") == &s("BTC-CHAIN")
-        {
+        if field(route, "payment_method_id") == &s("BTC-CHAIN") {
+            let mode = if field(field(route, "invoice_provenance"), "status") == &s("synced") {
+                ReceiptSync::Fetched
+            } else {
+                ReceiptSync::RevalidateOnly
+            };
             let backend = or_text(field(route, "backend"));
             let store = or_text(field(route, "store_id"));
-            receipts(conn, scope, &backend, &store, route)?;
+            receipts(conn, scope, &backend, &store, mode, route)?;
         }
     }
     Ok(())
@@ -1326,6 +1353,46 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unavailable_mapping_still_retires_an_unsupported_price() {
+        let conn = crate::publication::testbook::load(&dict::<&str>([]));
+        conn.execute_batch(
+            "INSERT INTO chain_index_clock(id,revision) VALUES(1,0);
+             INSERT INTO workspaces(id,label,created_at) VALUES('w','Shop','2025');
+             INSERT INTO profiles(id,workspace_id,label,created_at,last_processed_at) VALUES('p','w','Book','2025','2025');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('wallet','w','p','Sales','descriptor','2025');
+             INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,record_type,stable_key,backend_name,store_id,created_at,updated_at)
+                VALUES('pay','w','p','payment','payment-1','shop','a','2025','2025');
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,occurred_at,created_at,
+                pricing_external_ref,pricing_source_kind,pricing_method,fiat_price_source,fiat_rate_exact)
+                VALUES('tx','w','p','wallet','tx','BTC','inbound',1000000,'2025','2025',
+                    'payment-1','btcpay_payment','btcpay_payment_rate','import','50000');",
+        ).unwrap();
+        let wallet = dict([("id", s("wallet"))]);
+        let scope = Scope {
+            workspace_id: "w",
+            profile_id: "p",
+            wallet: &wallet,
+        };
+        let mut routes = [dict([
+            ("backend", s("shop")),
+            ("store_id", s("a")),
+            ("payment_method_id", s("BTC-CHAIN")),
+            ("invoice_provenance", dict([("status", s("unavailable"))])),
+        ])];
+        price_mapped_receipts(&conn, &scope, &mut routes).unwrap();
+        assert_eq!(field(&routes[0], "journal_invalidated"), &Value::Bool(true));
+        let retired: bool = conn
+            .query_row(
+                "SELECT t.fiat_rate_exact IS NULL AND p.last_processed_at IS NULL
+             FROM transactions t JOIN profiles p ON p.id=t.profile_id WHERE t.id='tx'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(retired);
+    }
 
     #[test]
     fn wallet_sync_reports_invalidation_from_the_scan_or_any_mapped_store() {

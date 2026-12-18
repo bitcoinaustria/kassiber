@@ -20,7 +20,7 @@ pub enum Command {
 mod receipts;
 mod review;
 pub(crate) use receipts::description as receipt_description;
-pub use receipts::{clear_store_quotes, settled_receipts, sync_receipts};
+pub use receipts::{clear_store_quotes, settled_receipts, sync_receipts, ReceiptSync};
 pub use review::Review;
 const LINK_SELECT: &str = "SELECT cl.*, p.stable_key AS btcpay_stable_key, p.invoice_id, p.payment_id, p.txid, p.payment_request_id, p.origin_kind, p.origin_label, d.label AS document_label, t.external_id AS transaction_external_id FROM commercial_links cl LEFT JOIN btcpay_provenance_records p ON p.id=cl.btcpay_record_id LEFT JOIN external_documents d ON d.id=cl.document_id LEFT JOIN transactions t ON t.id=cl.transaction_id";
 fn limit(n: i64, default: i64, max: i64) -> i64 {

@@ -374,7 +374,14 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
         None,
         (Some(invoices.len() as i64), Some(payouts.len() as i64)),
     )?;
-    crate::sync::btcpay::receipts(&lock, &sync, backend, store, &mut provenance)?;
+    crate::sync::btcpay::receipts(
+        &lock,
+        &sync,
+        backend,
+        store,
+        commercial::ReceiptSync::Fetched,
+        &mut provenance,
+    )?;
     commercial::execute(&lock, &scope, &commercial::Command::Suggest { limit: 500 })?;
     // Conversion has already fetched and applied the complete wallet history.
     // Publish the same sync time as a normal refresh in this transaction.

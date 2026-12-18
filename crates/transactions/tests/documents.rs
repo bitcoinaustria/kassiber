@@ -1199,7 +1199,15 @@ fn an_unusable_quote_leaves_the_market_price_and_does_not_block_the_receipt_pass
     )
     .unwrap();
     assert_eq!(
-        commercial::sync_receipts(conn, &scope(), "wallet", "merchant", "store").unwrap(),
+        commercial::sync_receipts(
+            conn,
+            &scope(),
+            "wallet",
+            "merchant",
+            "store",
+            commercial::ReceiptSync::Fetched
+        )
+        .unwrap(),
         1
     );
     assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("90000"));
@@ -1266,11 +1274,43 @@ fn a_replacement_store_quote_is_independent_of_refresh_order() {
         )
         .unwrap();
     };
-    let sync =
-        |store| commercial::sync_receipts(conn, &scope(), "wallet", "merchant", store).unwrap();
+    let sync = |store| {
+        commercial::sync_receipts(
+            conn,
+            &scope(),
+            "wallet",
+            "merchant",
+            store,
+            commercial::ReceiptSync::Fetched,
+        )
+        .unwrap()
+    };
+    let unavailable = || {
+        commercial::sync_receipts(
+            conn,
+            &scope(),
+            "wallet",
+            "merchant",
+            "a",
+            commercial::ReceiptSync::RevalidateOnly,
+        )
+        .unwrap()
+    };
     capture("a", "50000");
+    assert_eq!(unavailable(), 0);
+    assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("90000"));
     assert_eq!(sync("a"), 1);
+    assert_eq!(unavailable(), 0);
+    assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
     capture("b", "51000");
+    conn.execute_batch("SAVEPOINT competing").unwrap();
+    let before = version(conn);
+    assert_eq!(sync("b"), 0);
+    assert_eq!(unavailable(), 1);
+    assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+    assert!(version(conn) > before);
+    conn.execute_batch("ROLLBACK TO competing; RELEASE competing")
+        .unwrap();
     conn.execute("UPDATE btcpay_provenance_records SET raw_json='{}' WHERE record_type='invoice' AND store_id='a'", []).unwrap();
     for order in [["b", "a"], ["a", "b"]] {
         conn.execute_batch("SAVEPOINT refresh").unwrap();
@@ -1309,7 +1349,17 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
         )
         .unwrap();
     };
-    let sync = || commercial::sync_receipts(conn, &scope(), "wallet", "merchant", "store").unwrap();
+    let sync = || {
+        commercial::sync_receipts(
+            conn,
+            &scope(),
+            "wallet",
+            "merchant",
+            "store",
+            commercial::ReceiptSync::Fetched,
+        )
+        .unwrap()
+    };
     capture("50000", "USD");
     assert_eq!(sync(), 0);
     assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("90000"));
@@ -1390,6 +1440,21 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
     capture("50000", "EUR");
     assert_eq!(sync(), 1);
     conn.execute("UPDATE transactions SET excluded=1", [])
+        .unwrap();
+    conn.execute_batch("SAVEPOINT excluded_sync").unwrap();
+    assert_eq!(sync(), 0);
+    assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
+    assert!(commercial::settled_receipts(conn, "p").unwrap().is_empty());
+    conn.execute(
+        "UPDATE btcpay_provenance_records SET raw_json='{}' WHERE record_type='invoice'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(sync(), 1);
+    conn.execute("UPDATE transactions SET excluded=0", [])
+        .unwrap();
+    assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+    conn.execute_batch("ROLLBACK TO excluded_sync; RELEASE excluded_sync")
         .unwrap();
     assert_eq!(
         commercial::clear_store_quotes(conn, "p", "wallet", "merchant", "other").unwrap(),

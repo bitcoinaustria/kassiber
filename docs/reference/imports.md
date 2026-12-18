@@ -1679,7 +1679,10 @@ and hidden when amounts are hidden.
 User-entered prices and applied commercial reviews take precedence.
 Wallet sync checks for competing claims across stores before applying a
 quote. It updates corrected quotes and removes automatic prices that no
-longer qualify. Rejecting a payment link or detaching its store also
+longer qualify, including on excluded receipts. If a mapped store is
+unavailable, Kassiber checks its existing prices against the other stores'
+claims. Cached evidence can retain a valid price but cannot set a new one.
+Rejecting a payment link or detaching its store also
 removes the corresponding automatic price. Reopening a review restores
 an earlier automatic quote only if the wallet mapping, payment evidence
 and valuation still agree.
