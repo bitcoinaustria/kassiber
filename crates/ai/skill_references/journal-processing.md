@@ -163,8 +163,8 @@ covers everything the user agreed to:
   net `receipt_msat` only. Never assume a maker fee is income without asking.
 - `accept_coarse_prices`: a reason and optional `transaction_ids`. It accepts
   the daily or coarser price of `pricing_review_required` cases as it stands,
-  bound to that exact price; a changed price is held again. Without ids the
-  plan names every such case; a chat plan holds about 1000, so name batches
+  bound to that exact price. A changed price is held again. Without ids or
+  an investigation selector, the plan names every such case. A chat plan holds about 1000, so name batches
   of ids in a larger book. Propose it only after the user said the
   approximate prices are acceptable, and offer `price_override` for any price
   they want corrected instead.
@@ -213,6 +213,16 @@ if the expanded plan is too large. Explain the effects and ask once for
 that batch. If chat returns an artifact containing just a digest, pass
 that artifact unchanged in the same turn. Keep other repairs in separate
 batches of up to 50. Never infer ownership from a similar amount or date.
+
+To preview one investigation group, pass its exact filters and `finding_id`
+as `investigation` inside a single `pair_exact` or `accept_coarse_prices`
+operation. The selector covers every page. List any exceptions in
+`except_transaction_ids` using transaction IDs from that group. For pairs,
+give the limit and explain that the opposite leg may be outside the group.
+For prices, include the audit reason, omit `transaction_ids` and first
+confirm the owner's acceptance of those prices. Explain the planned count
+and effects. Pass the returned artifact unchanged for one approval. On a
+stale finding investigate again. Never broaden the request to the entire book.
 
 In chat use `ui.review.cases`, inspect `ui.transactions.review_context` and
 `ui.transfers.review_context`, then `ui.review.plan`. Explain the returned

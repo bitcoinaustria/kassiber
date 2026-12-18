@@ -2128,7 +2128,8 @@ With full agent access a dedicated batch can instead hold up to 250
 eligible pairs locally. Reduce the limit if the expanded artifact exceeds
 the 65,536-character AI argument budget.
 
-For these exact batches, built-in chat returns counts, the tax delta and
+For these exact batches and single coarse-price acceptance operations,
+built-in chat returns counts, the tax delta and
 an artifact digest to the model. Chat retains the complete preview for the
 current turn and resolves the digest before validation, consent and audit.
 The next plan or apply retires that reference. External callers including
@@ -2520,6 +2521,15 @@ can include unrelated transactions. Inspect its members, split exceptions
 and check the transaction context before asking about common evidence.
 In chat, use `ui_review_request_input` for selected cases only. The existing
 plan, approval and receipt workflow governs any later accounting changes.
+
+With full agent access, the assistant can [plan one finding with
+exceptions](custody-resolution.md#review-operations) across every page. For
+example, ask it to preview exact transfers for one wallet in a date range
+and leave the disputed transaction untouched. The matcher checks for
+alternatives across the book before narrowing to the group. A separate
+price plan is available when you have accepted the approximate prices for
+that group. Check the count and effects before approving once. A missing
+or stale group needs a fresh investigation.
 
 At the turn budget, the visible review checkpoint includes the filters,
 the last page's finding IDs and the continuation cursor. Keep going can

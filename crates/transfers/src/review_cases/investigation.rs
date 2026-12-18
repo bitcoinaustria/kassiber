@@ -1,5 +1,5 @@
 //! Questions about current review roots. Neither a group nor its fingerprint
-//! grants authority. A caller must still inspect and select individual cases.
+//! grants authority. The planner validates the selected cases separately.
 use super::{freshness, validation, Rows};
 use crate::{review_operations::digest, sql, text, value};
 use kassiber_envelope::{dict, get, s, AppError};
@@ -119,8 +119,7 @@ pub(super) fn inspect(
     conn: &Connection,
     profile: &Value,
     query: &Value,
-    cursor: Option<&Value>,
-    limit: usize,
+    paging: Option<(Option<&Value>, usize)>,
     held: &Rows,
     waiting: &BTreeMap<String, String>,
 ) -> sql::Result<Value> {
@@ -201,6 +200,12 @@ pub(super) fn inspect(
         Some(selected.ok_or_else(stale)?)
     } else {
         None
+    };
+    let Some((cursor, limit)) = paging else {
+        let index = selected.ok_or_else(stale)?;
+        return Ok(Value::List(
+            groups[index].1.iter().map(|member| s(member.id)).collect(),
+        ));
     };
     let scope = digest(&Value::List(vec![
         s(snapshot.as_str()),

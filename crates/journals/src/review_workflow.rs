@@ -1,5 +1,6 @@
 //! Native review composition behind `review` and `ui.review.*`: current cases,
 //! input requests, RAM-only plans, atomic application and stored receipts.
+mod selection;
 pub use crate::review_apply::{apply, Apply};
 use crate::{pipeline, review_effects, review_simulation, JournalState, Refusal};
 use kassiber_envelope::{dict, get, s, set, AppError};
@@ -104,7 +105,7 @@ pub struct PlanJob {
     after: Connection,
     workspace_id: String,
     profile_id: String,
-    operations: Value,
+    operations: selection::Batch,
     expected_input_version: Value,
     as_of: String,
 }
@@ -117,25 +118,7 @@ pub fn prepare_plan(
     expected_input_version: &Value,
     as_of: &str,
 ) -> Result<PlanJob, Error> {
-    // A selector is input to planning only. Portable artifacts, replay
-    // and apply always require the actual IDs and terms of every pair.
-    let normalized = match operations {
-        Value::List(items)
-            if items.len() == 1 && get(&items[0], "type") == Some(&s("pair_exact")) =>
-        {
-            if !matches!(&items[0], Value::Dict(fields) if fields.len() == 2)
-                || !matches!(get(&items[0],"limit"),Some(Value::Int(n)) if n >= &1.into() && n <= &review_operations::MAX_EXACT_PAIRS.into())
-            {
-                return Err(AppError::new(
-                    "validation",
-                    "pair_exact takes only a limit from 1 to 250",
-                )
-                .into());
-            }
-            operations.clone()
-        }
-        _ => review_operations::normalize(operations)?,
-    };
+    let normalized = selection::Batch::parse(operations)?;
     let ephemeral_key = |conn: &Connection| -> Result<String, Refusal> {
         conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))
             .map_err(Refusal::from)
@@ -203,7 +186,7 @@ impl PlanJob {
             after: changed,
             workspace_id,
             profile_id,
-            mut operations,
+            operations,
             expected_input_version,
             as_of,
         } = self;
@@ -220,39 +203,8 @@ impl PlanJob {
         };
         let as_of = as_of.as_str();
         let scope = &scope;
-        if let Value::List(items) = &operations {
-            if items.len() == 1 && get(&items[0], "type") == Some(&s("pair_exact")) {
-                check()?;
-                let limit = review_support::text(&items[0], "limit")
-                    .parse::<usize>()
-                    .map_err(|_| AppError::new("validation", "Invalid exact match limit"))?;
-                let pairs = review_simulation::exact_pairs(&changed, scope, sources)?;
-                if pairs.is_empty() {
-                    return Err(AppError::new(
-                        "review_case_changed",
-                        "No eligible exact transfers remain",
-                    )
-                    .into());
-                }
-                operations = review_operations::normalize(&Value::List(
-                    pairs
-                        .into_iter()
-                        .take(limit)
-                        .map(|(out, incoming, kind)| {
-                            dict([
-                                ("type", s("pair")),
-                                ("exact_match", Value::Bool(true)),
-                                ("out_transaction_id", Value::Str(out)),
-                                ("in_transaction_id", Value::Str(incoming)),
-                                ("pair_kind", Value::Str(kind)),
-                                ("policy", s("carrying-value")),
-                                ("reason", s("Exact transfer match without competing legs")),
-                            ])
-                        })
-                        .collect(),
-                ))?;
-            }
-        }
+        check()?;
+        let mut operations = operations.expand(&changed, scope, as_of, sources)?;
         // The effects before see the operations as they were given; an
         // acceptance is filled in with its cases only on the changed copy.
         let given = operations.clone();
@@ -399,25 +351,29 @@ pub fn cases(
     as_of: &str,
 ) -> Result<Value, Error> {
     review_cases::inspect_with_error(conn, scope, args, |live, profile| {
-        let quarantines =
-            pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines)?;
-        quarantines
-            .into_iter()
-            .map(|row| {
-                let value = |value: &serde_json::Value| {
-                    kassiber_custody::codec::from_json(value)
-                        .map_err(|message| AppError::new("internal_error", message))
-                };
-                Ok(dict([
-                    ("transaction_id", value(&row.transaction_id)?),
-                    ("workspace_id", value(&row.workspace_id)?),
-                    ("profile_id", value(&row.profile_id)?),
-                    ("reason", s(row.reason)),
-                    ("detail_json", s(row.detail_json)),
-                ]))
-            })
-            .collect()
+        live_quarantines(live, profile, as_of)
     })
+}
+
+fn live_quarantines(live: &Connection, profile: &Value, as_of: &str) -> Result<Vec<Value>, Error> {
+    let quarantines =
+        pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines)?;
+    quarantines
+        .into_iter()
+        .map(|row| {
+            let value = |value: &serde_json::Value| {
+                kassiber_custody::codec::from_json(value)
+                    .map_err(|message| AppError::new("internal_error", message))
+            };
+            Ok(dict([
+                ("transaction_id", value(&row.transaction_id)?),
+                ("workspace_id", value(&row.workspace_id)?),
+                ("profile_id", value(&row.profile_id)?),
+                ("reason", s(row.reason)),
+                ("detail_json", s(row.detail_json)),
+            ]))
+        })
+        .collect()
 }
 
 fn invalid_input(message: &str) -> Error {

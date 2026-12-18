@@ -1245,6 +1245,33 @@ with the current input version. The planner selects up to that many eligible
 pairs ordered by outbound ID, inbound ID and kind. It returns explicit
 `pair` operations. The selector cannot appear in an apply artifact.
 
+To narrow a batch to one investigation finding, copy the exact filters and
+the returned `finding_id` into `investigation` on a single `pair_exact` or
+`accept_coarse_prices` operation. Use the same input version. The planner
+resolves the whole group across pages on the private snapshot. For example,
+replace the placeholders below with the current finding and an exception
+from its members.
+
+```json
+[{
+  "type": "pair_exact",
+  "limit": 120,
+  "investigation": {"asset": "BTC", "direction": "outbound", "finding_id": "<finding_id>"},
+  "except_transaction_ids": ["<transaction_id>"]
+}]
+```
+
+Omit `except_transaction_ids` to keep every member eligible. Otherwise
+supply 1 to 250 distinct member IDs. A stale finding, a foreign exception
+or an empty selection fails. Exceptions leave rows untouched by this batch.
+For transfers, either leg must belong to the remaining group. The opposite
+leg can be in another wallet or outside the date range. The matcher checks
+the entire book for competitors before filtering and applying the limit.
+For prices, supply a reason in place of the limit and omit `transaction_ids`.
+Every remaining member must qualify for coarse-price acceptance. Only use
+this after reviewing and accepting the approximate prices. Both selectors
+expand to ordinary explicit operations before simulation and approval.
+
 To select a subset directly, supply `exact_match: true`, both IDs, an explicit
 `pair_kind`, `policy: "carrying-value"` and a reason on every pair. Each leg
 can appear only once. The matcher must still find each whole pair with exact

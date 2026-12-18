@@ -1879,3 +1879,25 @@ fn exact_transfer_selection_is_planning_only_and_requires_full_agent_access() {
     .is_err());
     assert!(once_only("ui.review.apply"));
 }
+
+#[test]
+fn scoped_investigation_batches_stay_full_access_and_require_a_finding() {
+    let tool = get_tool("ui.review.plan").unwrap();
+    for op in [
+        r#""type":"pair_exact","limit":120"#,
+        r#""type":"accept_coarse_prices","reason":"Approved daily averages""#,
+    ] {
+        let args = |query: &str| {
+            kassiber_pytext::loads(&format!(r#"{{"expected_input_version":3,"operations":[{{{op},"investigation":{query},"except_transaction_ids":["hold"]}}]}}"#)).unwrap()
+        };
+        let scoped = args(&format!(
+            r#"{{"finding_id":"{}","asset":"BTC"}}"#,
+            "a".repeat(64)
+        ));
+        kassiber_ai::validate::validate_arguments(tool, &scoped).unwrap();
+        let ops = get(&scoped, "operations");
+        assert!(kassiber_ai::review::validate_operations(ops, true, None).is_ok());
+        assert!(kassiber_ai::review::validate_operations(ops, false, None).is_err());
+        assert!(kassiber_ai::validate::validate_arguments(tool, &args("{}")).is_err());
+    }
+}

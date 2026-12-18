@@ -13,6 +13,12 @@ grouping, totals, paging and owner questions. Run
 groups. A finding identifies a live question. Durable decisions still go
 through the corresponding review workflow.
 
+The [grouped decision path](../reference/custody-resolution.md#review-operations)
+can already narrow exact transfer and owner-approved coarse-price plans
+to one current finding with exceptions. The snapshot resolves all pages
+and binds the selected transactions into a single review artifact.
+Durable findings, rejection and supersession remain separate work.
+
 Use [AI tools](../reference/ai.md#tool-use) for review worklists, transaction
 search, custody gaps and lineage, local graph queries, source-of-funds paths,
 bank purchase suggestions, tax impact previews and visuals. Use

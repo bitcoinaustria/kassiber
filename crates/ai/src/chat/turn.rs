@@ -1026,7 +1026,7 @@ impl Worker {
         let mut response_context = RequestContext::from_messages(&messages);
         let mut finish_reason: Option<String> = None;
         let mut checkpoint = Value::Dict(Vec::new());
-        let mut exact_plan = None;
+        let mut batch_plan = None;
         let mut calls = super::resume::CallLog::default();
         let mut exhausted = true;
         let consent_timeout = self.turn.consent_timeout.unwrap_or(CONSENT_TIMEOUT);
@@ -1089,9 +1089,9 @@ impl Worker {
                     .unwrap_or_else(|| call.name.clone());
                 if advertised && !duplicate && call.argument_error.is_none() {
                     if display_name.is("ui.review.plan") {
-                        exact_plan = None;
+                        batch_plan = None;
                     } else if display_name.is("ui.review.apply") {
-                        resolve_exact_plan(&mut call, exact_plan.take().as_ref());
+                        resolve_batch_plan(&mut call, batch_plan.take().as_ref());
                     }
                 }
                 // The acquisition and dataset cards show what the book
@@ -1362,7 +1362,7 @@ impl Worker {
                     return Err(Stop::Closed);
                 }
                 let compact = if advertised && !duplicate && display_name.is("ui.review.plan") {
-                    compact_exact_plan(&safe, &mut exact_plan)
+                    compact_batch_plan(&safe, &mut batch_plan)
                 } else {
                     None
                 };
@@ -1692,10 +1692,10 @@ impl Worker {
     }
 }
 
-/// Exact transfer batches can be thousands of tokens. Keep one immutable,
+/// Exact transfers and accepted price IDs can be thousands of tokens. Keep one immutable,
 /// redacted daemon result on this turn's stack. The owner sees the complete
 /// plan. The provider receives counts, effects and a single-use reference.
-fn compact_exact_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value> {
+fn compact_batch_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value> {
     if get(result, "ok") != Some(&Value::Bool(true)) {
         return None;
     }
@@ -1707,14 +1707,23 @@ fn compact_exact_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value>
     let Value::List(ops) = get(artifact, "operations")? else {
         return None;
     };
-    if ops.is_empty()
-        || !ops.iter().all(|op| {
+    let (metric, count) = if !ops.is_empty()
+        && ops.iter().all(|op| {
             get(op, "type") == Some(&s("pair"))
                 && get(op, "exact_match") == Some(&Value::Bool(true))
-        })
-    {
+        }) {
+        ("exact_transfers", ops.len())
+    } else if let [op] = ops.as_slice() {
+        let Some(Value::List(ids)) = get(op, "transaction_ids") else {
+            return None;
+        };
+        if get(op, "type") != Some(&s("accept_coarse_prices")) || ids.is_empty() {
+            return None;
+        }
+        ("coarse_price_transactions", ids.len())
+    } else {
         return None;
-    }
+    };
     let digest = get(artifact, "digest")?;
     let effects = |key| {
         let v = get(artifact, key)?;
@@ -1725,7 +1734,7 @@ fn compact_exact_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value>
         ]))
     };
     let data = dict([
-        ("exact_transfers",ops.len().into()),
+        (metric,count.into()),
         ("artifact",dict([("digest",digest.clone())])),
         ("before",effects("before")?), ("after",effects("after")?),
         ("delta",get(artifact,"delta")?.clone()),
@@ -1743,7 +1752,7 @@ fn compact_exact_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value>
 
 /// Expand before validation, consent, audit and execution. Never combine
 /// model-supplied operations or effects with the cached proposal.
-fn resolve_exact_plan(call: &mut ParsedCall, plan: Option<&Value>) {
+fn resolve_batch_plan(call: &mut ParsedCall, plan: Option<&Value>) {
     let Some(reference @ Value::Dict(fields)) = get(&call.arguments, "artifact") else {
         return;
     };
@@ -1788,7 +1797,7 @@ mod tests {
             ])
         };
         let mut slot = None;
-        let copy = compact_exact_plan(&result(plan.clone()), &mut slot).unwrap();
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
         let output = model_copy(&copy);
         assert!(output.contains("120") && !output.contains("local-leg"));
         let call = |d| {
@@ -1802,20 +1811,42 @@ mod tests {
             )
         };
         let mut bad = call(s("other"));
-        resolve_exact_plan(&mut bad, slot.as_ref());
+        resolve_batch_plan(&mut bad, slot.as_ref());
         assert!(bad.argument_error.is_some());
         let mut ok = call(digest.clone());
-        resolve_exact_plan(&mut ok, slot.take().as_ref());
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
         assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
         let mut expired = call(digest);
-        resolve_exact_plan(&mut expired, slot.as_ref());
+        resolve_batch_plan(&mut expired, slot.as_ref());
         assert!(expired.argument_error.is_some());
+        set(
+            &mut plan,
+            "operations",
+            Value::List(vec![dict([
+                ("type", s("accept_coarse_prices")),
+                ("reason", s("Owner approved these prices")),
+                (
+                    "transaction_ids",
+                    Value::List((0..400).map(|i| s(format!("local-price-{i}"))).collect()),
+                ),
+            ])]),
+        );
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
+        let output = model_copy(&copy);
+        assert!(
+            output.contains("coarse_price_transactions")
+                && output.contains("400")
+                && !output.contains("local-price-")
+        );
+        let mut ok = call(s("a".repeat(64)));
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
+        assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
         set(
             &mut plan,
             "operations",
             Value::List(vec![dict([("type", s("exclude"))])]),
         );
-        assert!(compact_exact_plan(&result(plan), &mut slot).is_none());
+        assert!(compact_batch_plan(&result(plan), &mut slot).is_none());
     }
 
     #[test]

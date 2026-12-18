@@ -72,12 +72,12 @@ impl ToolEntry {
         };
         let mut parameters = self.parameters.clone();
         if self.name == "ui.review.apply" {
-            // Only the built-in turn can expand the most recent exact plan.
+            // Only the built-in turn can expand the most recent compact batch plan.
             // External clients and the executor still require a complete artifact.
             let mut props = crate::pyval::pop(&mut parameters, "properties");
             let mut artifact = crate::pyval::pop(&mut props, "artifact");
             kassiber_envelope::set(&mut artifact, "required", Value::List(vec![s("digest")]));
-            kassiber_envelope::set(&mut artifact, "description", s("For the latest exact transfer plan in this turn, pass just {\"digest\": the returned digest}. For any other plan pass the complete unchanged artifact."));
+            kassiber_envelope::set(&mut artifact, "description", s("For the latest compact transfer or coarse-price plan in this turn, pass just {\"digest\": the returned digest}. For any other plan pass the complete unchanged artifact."));
             kassiber_envelope::set(&mut props, "artifact", artifact);
             kassiber_envelope::set(&mut parameters, "properties", props);
         }
