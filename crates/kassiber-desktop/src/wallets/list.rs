@@ -4142,6 +4142,50 @@ mod tests {
     }
 
     #[test]
+    fn wallet_facts_keep_their_width_beside_balance_with_chat() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Cold storage","balance":13.23390378}
+        ]));
+        rt.set_viewport((2000., 1255.), 1.);
+        rt.update(|a, _| {
+            a.prefs.scale = 1.1;
+            a.prefs.ai_features = true;
+            crate::assistant::hide_panel(a);
+            a.reads.get_mut("ui.overview.snapshot").unwrap().data["taxFreeBalance"] =
+                serde_json::json!({"taxFreeQuantitySats":952428691,"taxableQuantitySats":371396687});
+        });
+        rt.frame(1. / 60.);
+        for open in [true, false, true] {
+            rt.click("sh-side-panel");
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            // Check the first presented frame as well as the settled layout.
+            for _ in 0..2 {
+                let els = rt.elements();
+                let rect = |k: &str| {
+                    els.iter()
+                        .find(|e| e.key.as_deref() == Some(k))
+                        .unwrap_or_else(|| panic!("missing {k}"))
+                        .rect
+                };
+                let [x, _, w, _] = rect("wallets-summary");
+                let [bx, _, bw, _] = rect("wallets-metric-balance");
+                let [fx, fy, fw, fh] = rect("wallets-metric-taxfree");
+                let [tx, ty, tw, _] = rect("wallets-metric-transactions");
+                assert!(
+                    fx > bx + bw && fw >= 320. && fx + fw <= x + w + 1.,
+                    "summary {w}, balance {bw}, facts {fw}"
+                );
+                assert!(ty >= fy + fh && tx == fx && tw == fw);
+                if open {
+                    assert!(x + w <= rect("asst-dock")[0]);
+                }
+                rt.settle_all();
+                rt.frame(1. / 60.);
+            }
+        }
+    }
+
+    #[test]
     fn wallet_cards_reflow_when_chat_opens_resizes_and_closes() {
         let mut rt = wallet_view(serde_json::json!([
             {"id":"cold","kind":"custom","label":"Cold storage","balance":1234.12345678}

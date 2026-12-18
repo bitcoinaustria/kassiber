@@ -305,6 +305,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
                 if super::graph::focus_shown(a) {
                     super::graph::collapse(a, tx, true);
                 } else {
+                    tx.instant();
                     a.detail.maximized = !a.detail.maximized;
                 }
             }),

@@ -599,7 +599,10 @@ fn cell(
             .offset(d.home.0 + d.off.0 - x, d.home.1 + d.off.1 - y)
             .offset_motion(Anim::INSTANT)
             .raise(),
-        None => cell.motion(slide()).offset(0.0, 0.0).offset_motion(slide()),
+        None if editing => cell.motion(slide()).offset(0.0, 0.0).offset_motion(slide()),
+        // The chart and labels are already measured for the new column width.
+        // Sliding their old frames across the dock clips them during reflow.
+        None => cell.motion(Spring::NONE).offset_motion(Anim::INSTANT),
     }
 }
 
