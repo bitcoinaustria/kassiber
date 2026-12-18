@@ -159,6 +159,37 @@ fn conflict() -> AppError {
     .with_hint("Check the key and stores again and review the current ledgers.")
 }
 
+// A standalone refresh can correct payment evidence without changing the
+// ledgers or the book's journal version. Compare the stored rows across
+// all keys for this store, even for two writes within the same second.
+fn store_evidence(conn: &Connection, profile: &str, store: &str) -> Result<[u8; 32]> {
+    use kassiber_store::rusqlite::types::ValueRef;
+    let mut statement = conn
+        .prepare("SELECT * FROM btcpay_provenance_records WHERE profile_id=? AND store_id=? ORDER BY stable_key")
+        .map_err(crate::database_error)?;
+    let columns = statement.column_count();
+    let mut rows = statement
+        .query([profile, store])
+        .map_err(crate::database_error)?;
+    let mut digest = Sha256::new();
+    while let Some(row) = rows.next().map_err(crate::database_error)? {
+        for index in 0..columns {
+            let value = row.get_ref(index).map_err(crate::database_error)?;
+            digest.update([value.data_type() as u8]);
+            match value {
+                ValueRef::Null => {}
+                ValueRef::Integer(n) => digest.update(n.to_le_bytes()),
+                ValueRef::Real(f) => digest.update(f.to_le_bytes()),
+                ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                    digest.update(bytes.len().to_le_bytes());
+                    digest.update(bytes);
+                }
+            }
+        }
+    }
+    Ok(digest.finalize().into())
+}
+
 // A ledger can be empty or stale. Include payments first seen in this
 // refresh before retiring its route, even if every old row was preserved.
 fn covers_payments(
@@ -244,7 +275,9 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
             .filter(|p| p.id == id)
             .ok_or_else(conflict)
     };
-    checked()?;
+    let read =
+        crate::freshness::execution::BarkRead::capture(conn, profile, &checked()?.target().id)?;
+    let evidence = store_evidence(conn, profile, store)?;
     let (client, grant) = env.client(kind, args, &instance.backend, None)?;
     let reads = fetch::Reads {
         client: &client,
@@ -279,6 +312,10 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
     }
     let lock = WriteLock::begin(conn, "btcpay_convert_bark").map_err(crate::database_error)?;
     let plan = checked()?;
+    read.check(&lock)?;
+    if store_evidence(&lock, profile, store)? != evidence {
+        return Err(conflict());
+    }
     let target = plan.target();
     let label = crate::groups::groups(&lock, profile)?
         .into_iter()

@@ -749,7 +749,9 @@ After a book reset, resync the original wallets first so saved decisions can
 reattach. The switch checks settled payments and completed payouts, including
 those first discovered during the switch. Missing, ambiguous or mismatched
 payments and changes that would invalidate
-bound evidence stop the switch. No ledgers change on failure. A changed
+bound evidence stop the switch. If a concurrent refresh changes stored
+invoices, payments, payouts or Bark history during the read, the switch
+stops and preserves that refresh. No ledgers change on failure. A changed
 book or setup can require a new review. Recommended setup never performs
 this conversion.
 
