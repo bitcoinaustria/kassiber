@@ -414,10 +414,14 @@ const AGENT_FLAGS: &[&str] = &[
 
 /// The first of `args` that names an [`AGENT_FLAGS`] entry, alone or as `--flag=value`.
 fn agent_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<String> {
+    find_flag(args, AGENT_FLAGS)
+}
+
+fn find_flag(args: impl IntoIterator<Item = std::ffi::OsString>, flags: &[&str]) -> Option<String> {
     args.into_iter().find_map(|arg| {
         let arg = arg.to_string_lossy();
         let name = arg.split_once('=').map_or(&*arg, |(name, _)| name);
-        AGENT_FLAGS.contains(&name).then(|| name.to_owned())
+        flags.contains(&name).then(|| name.to_owned())
     })
 }
 

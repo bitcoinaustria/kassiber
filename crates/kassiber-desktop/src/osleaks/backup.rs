@@ -24,7 +24,7 @@
 //! exclusion attribute Kassiber can set; there the Data page says to exclude the folder in the
 //! backup tool, or encrypt the book.
 //!
-//! Tooling runs never touch files: `poll` records the selection instead ([`recorded`]).
+//! Simulated runs never touch files. `poll` records the selection instead ([`recorded`]).
 
 use std::cell::{Cell, RefCell};
 use std::path::{Component, Path, PathBuf};
@@ -142,7 +142,7 @@ pub struct Outcome {
 }
 
 /// Marks and releases the selection's existing items. Never call it on real paths from a
-/// tooling run (`poll` guards that; tests use temporary folders).
+/// simulated run (`poll` guards that; tests use temporary folders).
 pub fn apply(sel: &Selection) -> Outcome {
     let mut out = Outcome::default();
     for p in &sel.exclude {
@@ -336,7 +336,7 @@ pub fn view() -> View {
     STATE.with(|s| s.borrow().view.clone())
 }
 
-/// The selections a tooling run would have applied.
+/// The selections a simulated run would have applied.
 #[allow(dead_code)]
 pub fn recorded() -> Vec<Selection> {
     STATE.with(|s| s.borrow().recorded.clone())
@@ -372,7 +372,7 @@ fn sync_service(book: &Book) -> Option<&'static str> {
 pub fn poll(app: &App, tx: &mut Tx) -> bool {
     let book = app.read("status").and_then(Book::from_status);
     let enabled = app.settings.prefs.exclude_unencrypted_backups;
-    let tooling = crate::persist::file::tooling_run();
+    let simulated = super::simulate_protections();
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let Some(book) = book else {
@@ -390,7 +390,7 @@ pub fn poll(app: &App, tx: &mut Tx) -> bool {
         s.key = key;
         s.checked_at = app.clock;
         let sel = selection(&book, enabled);
-        let outcome = if tooling {
+        let outcome = if simulated {
             s.recorded.push(sel);
             None
         } else if cfg!(target_os = "macos") {
@@ -398,7 +398,7 @@ pub fn poll(app: &App, tx: &mut Tx) -> bool {
         } else {
             None
         };
-        if !tooling && enabled && !book.encrypted {
+        if !simulated && enabled && !book.encrypted {
             tx.wake_after(std::time::Duration::from_secs_f64(RECHECK_SECS));
         }
         let synced = if fresh {

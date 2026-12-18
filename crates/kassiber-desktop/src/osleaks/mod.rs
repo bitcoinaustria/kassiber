@@ -10,8 +10,8 @@
 //!   warns while one sits in a synced folder;
 //! - [`screen`]: amounts hide while the screen is shared or recorded.
 //!
-//! None of it makes a network request; all of it is local system calls. Tooling runs record
-//! instead of touching the clipboard or file attributes.
+//! These are local system calls. A live inspector window keeps the clipboard isolated
+//! while enforcing the same screen sharing and backup settings as a normal window.
 
 pub mod backup;
 pub mod clipboard;
@@ -27,6 +27,48 @@ use rune::Tx;
 use serde_json::Value;
 
 use crate::app::App;
+
+/// Scenes can substitute a book's encryption status or a simulated screen capture.
+/// Inspecting an ordinary window does neither, even though its preferences are isolated.
+fn simulate_protections() -> bool {
+    static SIMULATE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        cfg!(test) || simulated_run(rune::is_headless(), std::env::args_os().skip(1))
+    });
+    *SIMULATE
+}
+
+fn simulated_run(headless: bool, args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    headless
+        || crate::find_flag(
+            args,
+            &["--scene", "--playground", "--script", "--window-script"],
+        )
+        .is_some()
+}
+
+#[test]
+fn inspecting_a_live_window_keeps_backup_and_screen_protection_active() {
+    let simulated = |headless, args: &[&str]| simulated_run(headless, args.iter().map(Into::into));
+    let inspector = ["--inspect-socket=local", "--inspect-background"];
+    assert!(crate::agent_flag(inspector.iter().map(Into::into)).is_some());
+    assert!(!simulated(false, &inspector));
+    assert!(simulated(true, &inspector));
+    assert!(!simulated(
+        false,
+        &[
+            "--inspect-socket",
+            "local",
+            "--native",
+            "--trace",
+            "trace.json"
+        ]
+    ));
+    assert!(simulated(
+        false,
+        &["--inspect-socket", "local", "--scene=osleaks-data-off"]
+    ));
+    assert!(simulated(false, &["--window-script", "events.json"]));
+}
 
 thread_local! {
     static WAS_LOCKED: Cell<bool> = const { Cell::new(false) };
