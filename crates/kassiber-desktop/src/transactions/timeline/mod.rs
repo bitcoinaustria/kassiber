@@ -1,6 +1,7 @@
 //! An alternative to the workbench on the same local transaction pages.
 mod board;
 mod index;
+mod overview;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -126,6 +127,7 @@ fn pager(
         }
     };
     row()
+        .key(format!("history-pager-{key}"))
         .center_y()
         .gap(tk.r(0.25))
         .child(step(false))
@@ -168,12 +170,17 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let hide = app.prefs.hide_sensitive();
     let mut card = ui::surface(tk)
         .key("txs-history")
+        // A page removed during keyboard navigation would otherwise keep
+        // painting its unmasked labels if privacy changes mid-fade.
+        .instant_changes()
+        .transition(rune::Transition::none())
         .w_full()
         .min_w(0.)
         .padding(tk.card_pad())
         .gap(tk.r(0.75));
     let mut header = controls(tk).child(
         text(t("transactions:timeline.title"))
+            .help(t("transactions:timeline.legend"))
             .font(tk.tbase(600.))
             .color(tk.fg),
     );
@@ -222,7 +229,18 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &[],
         )
     };
-    let mut scope = controls(tk).child(caption(tk, count).role("status").wrap().shrink());
+    let mut scope = row()
+        .key("history-scope")
+        .min_w(0.)
+        .flex_wrap()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(
+            caption(tk, format!("{count} · UTC"))
+                .role("status")
+                .wrap()
+                .shrink(),
+        );
     if ui.has_more {
         let enabled = !ui.loading_more && !app.busy.syncing;
         let mut more = ui::button::button_busy(
@@ -240,13 +258,14 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         scope = scope.child(more);
     }
-    card = card.child(scope);
     if ui.filtered.is_empty() {
-        return card.child(caption(tk, t("transactions:table.empty")).wrap().w_full());
+        return card
+            .child(scope)
+            .child(caption(tk, t("transactions:table.empty")).wrap().w_full());
     }
     let index = h.index(ui);
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
-    let label_w = tk.r(if width < tk.r(36.) { 7. } else { 9. });
+    let label_w = tk.r(if width < tk.r(36.) { 7. } else { 8. });
     let min_w = tk.r(match h.zoom {
         -1 => 7.5,
         1 => 15.,
@@ -277,7 +296,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .as_ref()
         .and_then(|(_, name)| active.iter().position(|&i| index.wallets[i] == *name))
         .map_or_else(|| h.lane_page.min(lane_pages - 1), |i| i / LANES);
-    let mut navigation = controls(tk).children((pages > 1).then(|| {
+    let mut navigation = controls(tk).child(scope).children((pages > 1).then(|| {
         pager(
             tk,
             "time",
@@ -306,8 +325,11 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             },
         ));
     }
-    navigation = navigation.child(board::tools(tk, h, index));
+    navigation = navigation.child(board::tools(tk, h, index, hide));
     card = card.child(navigation);
+    if pages > 1 {
+        card = card.child(overview::strip(tk, h, index, first..end(page), width, hide));
+    }
     let grid_w = width.max(label_w + min_w * cols.len() as f32);
     let cell_w = (grid_w - label_w) / cols.len() as f32;
     let labels: Vec<_> = cols
@@ -337,7 +359,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .skip(lane_page * LANES)
         .take(LANES)
         .collect::<Vec<_>>();
-    let board = board::Board {
+    let mut board = board::Board {
         ui,
         tk,
         hide,
@@ -349,22 +371,20 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         width: grid_w,
         label_w,
         cell_w,
+        node_limit: tk.r(17.),
     };
+    board.fit_amounts();
     let (graph, details) = board.render();
     card = card.child(ui::table::hscroll(
         GRID,
         t("transactions:timeline.title"),
-        grid_w,
+        board.width,
         graph,
     ));
     if let Some(list) = details {
         card = card.child(list.key("history-selection"));
     }
-    card.child(
-        caption(tk, t("transactions:timeline.legend"))
-            .wrap()
-            .w_full(),
-    )
+    card
 }
 
 fn description(r: &Row, hide: bool) -> String {
@@ -464,6 +484,85 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
         if !hide {
             actions = actions.child(classify);
         }
+        if !hide && let Some(category) = index::gap(r) {
+            let reason = r.quarantine_reason.as_deref().unwrap_or_default();
+            let cause = crate::review::model::cause_copy_with_root(
+                reason,
+                category,
+                &serde_json::Value::Null,
+                Some(&r.wallet),
+                Some(&r.asset),
+                None,
+            );
+            let connect = reason == "ownership_transfer_destination_missing_ref";
+            let action = t(if connect {
+                "journals:quarantine.cta.connectWallet"
+            } else {
+                "journals:quarantine.cta.importHistory"
+            });
+            let name = format!("{action} · {} · {label}", cause.title);
+            list = list.child(
+                controls(tk)
+                    .key(format!("history-gap-{pos}"))
+                    .px(tk.r(0.6))
+                    .py(tk.r(0.35))
+                    .radius(tk.r(0.45))
+                    .fill(tk.warn.bg)
+                    .child(
+                        row()
+                            .min_w(0.)
+                            .center_y()
+                            .gap(tk.r(0.4))
+                            .shrink()
+                            .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
+                            .child(
+                                text(cause.title)
+                                    .font(tk.tsm(600.))
+                                    .color(tk.warn.text)
+                                    .wrap()
+                                    .shrink()
+                                    .help(cause.provide),
+                            ),
+                    )
+                    .child(
+                        button(
+                            tk,
+                            format!("history-recover-{pos}"),
+                            Variant::Outline,
+                            Size::Xs,
+                            Some(if connect { &I::WALLET } else { &I::FILE_INPUT }),
+                            &action,
+                            true,
+                        )
+                        .label(name)
+                        .on_press(move |a: &mut App| {
+                            if a.route.path() != "/transactions"
+                                || a.locked
+                                || a.switching()
+                                || a.prefs.hide_sensitive()
+                                || a.ov.add_open
+                                || crate::wallets::add::submitting(a)
+                                || a.txs.generation != generation
+                                || !a.txs.filtered.contains(&i)
+                                || !a.txs.timeline.open
+                                || a.txs.expanded
+                                || a.txs.list != ListState::Ready
+                                || a.txs.refreshing
+                            {
+                                return;
+                            }
+                            // The list carries display labels, never an authoritative wallet ID.
+                            // Leave the target unselected, even when the name looks unique.
+                            if connect {
+                                crate::wallets::add::open(a, Some("descriptor"));
+                                a.wallets.add.form.sync_after = false;
+                            } else {
+                                crate::wallets::add::open_history(a, None);
+                            }
+                        }),
+                    ),
+            );
+        }
         list = list.child(
             row()
                 .w_full()
@@ -488,3 +587,45 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
 
 #[cfg(test)]
 mod tests;
+
+// SYNTHETIC. Sparse years, a dense Lightning month, paired wallet moves and
+// two independently reported journal gaps. Only the local list is replaced.
+pub(super) fn scene(app: &mut App, focused: bool) {
+    use serde_json::json;
+    app.navigate("/transactions?period=all");
+    super::prime(app, false);
+    let mut rows = vec![];
+    for year in 2016..=2024 {
+        for month in 1..=year % 4 + 1 {
+            rows.push(json!({"id":format!("old-{year}-{month}"),"account":"Vault","amountSat":900000,"asset":"BTC","date":format!("{year}-{month:02}-11 13:15"),"conf":1}));
+        }
+    }
+    for day in 1..=300 {
+        rows.push(json!({"id":format!("ln-{day}"), "account":"Phoenix", "amountSat":-11200,"counter":"Coffee", "asset":"BTC", "paymentMethod":"Lightning","date":format!("2025-03-{:02} 09:20",day%28+1),"conf":1}));
+    }
+    rows.extend([
+        json!({"id":"missing-basis","account":"Vault","amountSat":-11000000,"asset":"BTC","date":"2021-02-02 12:00","queueStatus":"review","quarantineReason":"insufficient_lots"}),
+        json!({"id":"buy","account":"Bitstamp","amountSat":5500000,"asset":"BTC","date":"2025-01-11 13:10","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
+        json!({"id":"send","account":"Bitstamp -> Vault","type":"Transfer","asset":"BTC","date":"2025-02-12 08:15","pair":{"type":"transfer","outWallet":"Bitstamp","inWallet":"Vault","outAmountSat":5001000,"inAmountSat":5000000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
+        json!({"id":"topup","account":"Vault -> Phoenix","type":"Transfer","asset":"BTC","date":"2025-04-04 15:10","pair":{"type":"transfer","outWallet":"Vault","inWallet":"Phoenix","outAmountSat":300100,"inAmountSat":300000,"outAsset":"BTC","inAsset":"BTC"},"conf":1}),
+        json!({"id":"missing-source","account":"Vault","amountSat":1730000,"asset":"BTC","date":"2025-05-04 07:33","queueStatus":"review","quarantineReason":"ownership_transfer_source_missing","conf":1}),
+        json!({"id":"sale","account":"Bitstamp","amountSat":-500000,"asset":"BTC","date":"2025-06-07 17:20","counter":"BTC / EUR","paymentMethod":"Exchange","conf":1}),
+        json!({"id":"lunch","account":"Phoenix","amountSat":-15400,"asset":"BTC","date":"2025-06-12 14:15","counter":"Café","paymentMethod":"Lightning","conf":1}),
+    ]);
+    let fiat = super::fiat_mode(app);
+    let ui = &mut app.txs;
+    ui.rows = rows.iter().map(Row::parse).collect();
+    ui.row_ids = ui.rows.iter().map(|r| r.id.clone()).collect();
+    ui.total = rows.len();
+    ui.list = ListState::Ready;
+    ui.next_cursor = None;
+    ui.has_more = false;
+    ui.invalidate_wallet_labels();
+    ui.refilter(fiat);
+    ui.timeline.open = true;
+    ui.timeline.zoom = -1;
+    if focused {
+        ui.timeline
+            .select(Slot::new("2025-05-04", Scale::Month), "Vault".to_owned());
+    }
+}

@@ -5,6 +5,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::model::{Flow, Row, Status};
 use crate::format::{self, Day};
 use crate::i18n::t;
+use serde_json::Value;
+
+/// Only journal reasons that Review can identify from the row alone.
+/// A date jump, absent counterparty or unresolved price proves no history gap.
+pub(super) fn gap(row: &Row) -> Option<&'static str> {
+    if row.status != Status::Review || row.excluded {
+        return None;
+    }
+    let reason = row.quarantine_reason.as_deref()?;
+    let category = crate::review::model::category_for_reason(reason, &Value::Null, &Value::Null);
+    match category {
+        "missing_wallet_history" | "missing_acquisition_history" => Some(category),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Scale {
@@ -73,6 +88,7 @@ impl Slot {
 pub(super) struct Activity {
     pub rows: Vec<usize>,
     pub review: bool,
+    pub first_gap: Option<usize>,
     pub flows: [bool; 5],
 }
 
@@ -92,6 +108,9 @@ impl Activity {
 pub(super) struct Column {
     pub slot: Slot,
     pub lanes: BTreeMap<usize, Activity>,
+    // Paired events occur once in counts and jump targets even across wallet pages.
+    through_events: usize,
+    through_gaps: usize,
 }
 
 pub(super) struct Index {
@@ -99,20 +118,43 @@ pub(super) struct Index {
     pub wallets: Vec<String>,
     // Sorted destinations, one per drilldown page containing unresolved items.
     review: Vec<(Slot, usize, usize)>,
+    pub gap_pages: Vec<(Slot, usize, usize)>,
+    pub gaps: usize,
 }
 
 impl Index {
+    // Prefix totals keep overview rendering bounded by its visible bars.
+    pub fn counts(&self, range: std::ops::Range<usize>) -> (usize, usize) {
+        let last = &self.columns[range.end - 1];
+        match range.start.checked_sub(1) {
+            None => (last.through_events, last.through_gaps),
+            Some(before) => {
+                let prev = &self.columns[before];
+                (
+                    last.through_events - prev.through_events,
+                    last.through_gaps - prev.through_gaps,
+                )
+            }
+        }
+    }
+
     pub fn next_review(
         &self,
         selected: Option<&(Slot, String)>,
         event_page: usize,
+        gaps_only: bool,
     ) -> Option<(Slot, String, usize)> {
+        let targets = if gaps_only {
+            &self.gap_pages
+        } else {
+            &self.review
+        };
         let start = selected.map_or(0, |(date, w)| {
-            self.review.partition_point(|&(d, lane, p)| {
+            targets.partition_point(|&(d, lane, p)| {
                 (d, &self.wallets[lane], p) <= (*date, w, event_page)
             })
         });
-        let &(date, lane, page) = self.review.get(start).or_else(|| self.review.first())?;
+        let &(date, lane, page) = targets.get(start).or_else(|| targets.first())?;
         Some((date, self.wallets[lane].clone(), page))
     }
 
@@ -137,6 +179,9 @@ impl Index {
             }
         }
         let mut review = Vec::new();
+        let mut gap_pages = Vec::new();
+        let mut gaps = 0;
+        let mut events = 0;
         let columns = columns
             .into_iter()
             .map(|(slot, mut lanes)| {
@@ -144,24 +189,41 @@ impl Index {
                     // ui.transactions.list supplies a UTC YYYY-MM-DD HH:MM display cut.
                     cell.rows
                         .sort_unstable_by_key(|&i| (&rows[i].date, &rows[i].id));
-                    if cell.review {
-                        for (page, chunk) in cell.rows.chunks(super::EVENTS).enumerate() {
-                            if chunk.iter().any(|&i| {
-                                let row = &rows[i];
-                                let [a, b] = row.wallet_legs();
-                                row.status == Status::Review
-                                    && a.or(b).is_some_and(|w| by_name[w] == lane)
-                            }) {
-                                review.push((slot, lane, page));
+                    for (pos, &i) in cell.rows.iter().enumerate() {
+                        let row = &rows[i];
+                        let is_gap = gap(row).is_some();
+                        if is_gap {
+                            cell.first_gap.get_or_insert(pos);
+                        }
+                        let [a, b] = row.wallet_legs();
+                        if a.or(b).is_none_or(|w| by_name[w] != lane) {
+                            continue;
+                        }
+                        events += 1;
+                        let destination = (slot, lane, pos / super::EVENTS);
+                        if row.status == Status::Review && review.last() != Some(&destination) {
+                            review.push(destination);
+                        }
+                        if is_gap {
+                            gaps += 1;
+                            if gap_pages.last() != Some(&destination) {
+                                gap_pages.push(destination);
                             }
                         }
                     }
                 }
-                Column { slot, lanes }
+                Column {
+                    slot,
+                    lanes,
+                    through_events: events,
+                    through_gaps: gaps,
+                }
             })
             .collect();
         Self {
             review,
+            gaps,
+            gap_pages,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }

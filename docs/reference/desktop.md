@@ -567,20 +567,33 @@ timestamps, have a separate column. **Load next page** follows the same local
 cursor as the table. The table sort affects which pages have arrived. Neither
 an empty interval nor the end of the list establishes wallet coverage.
 
-Select a card or an individual incoming or outgoing label to inspect the
-events in chronological order. Each card previews the first event and
-counts any others. Arrows connect visible wallet legs of the same pair.
-Fit and zoom change date density. **Next review** moves to events needing
-attention. The pencil opens classification. A paired transaction
-can appear in both wallet lanes and counts once in the overall selection.
+When the dates span several pages, the strip above the wallet lanes shows
+the number of transactions in each group of active periods across all
+loaded wallets in the filter. The underline marks the visible range.
+Choose a bar to jump to that range. A dot marks a group containing a
+history gap and takes you directly to its first affected page.
+
+The **history gaps** count covers loaded transactions with a journal
+reason for missing wallet or acquisition history. It skips excluded rows
+and reasons that need more evidence to interpret. Use the count to step
+through affected pages. The explanation offers **Import history** or
+**Connect wallet**. Choose the source and target in setup. Closing setup
+keeps your place. **Next review** includes other review reasons too.
+
+Select a card or an individual incoming or outgoing label to inspect
+events in chronological order. A card previews the first gap if present,
+otherwise the first event, and counts any others. Arrows connect visible
+wallet legs of the same pair. Fit and zoom change date density.
+The pencil opens classification. A paired transaction can appear in both
+wallet lanes and counts once in the overall selection.
 The timeline shows observed activity without adding amounts across assets
 or inferring ownership, balances or spend status. **Show in table** highlights
 the selected row. Restore the table or press Escape to return. Opening the
 transaction itself remains a separate action with the usual graph settings.
 
 Browsing and paging require no network or AI provider. **Hide amounts** uses
-numbered wallets and periods and omits identifying details from the timeline,
-including tooltips and accessible names. Counts and activity patterns remain
+numbered wallets and periods and omits gap details and identifying text
+from the timeline, including tooltips and accessible names. Counts and activity patterns remain
 visible. **Hide all** conceals the timeline.
 
 Transaction detail shows a Transaction flow panel beside its tabs, above them

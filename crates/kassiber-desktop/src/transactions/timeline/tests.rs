@@ -299,3 +299,114 @@ fn unknown_source_opens_the_local_event_and_pairs_visit_only_one_review_destinat
     assert!(rt.state.sent.is_empty());
     assert!(rt.state.pending.is_empty());
 }
+
+#[test]
+fn explicit_history_gaps_jump_to_the_affected_dense_page_and_keep_the_target_open() {
+    let mut rt = scene(870., Lang::De);
+    rt.update(|a, _| {
+        let mut rows: Vec<_> = (0..1000).map(|i|json!({
+            "id":format!("tiny-{i}"), "account":"Phoenix", "paymentMethod":"Lightning",
+            "conf":1,"date":"2011-01-03 14:31","amountSat":2100,"asset":"BTC"
+        })).collect();
+        rows.extend((2012..=2026).map(|year| json!({
+            "id":format!("tx-{year}"), "account":"Vault","conf":1,"date":format!("{year}-05-04 10:45"),
+        })));
+        rows.extend([
+            json!({"id":"gap","account":"Phoenix","queueStatus":"review","date":"2011-01-04 11:10","amountSat":10000,
+                   "quarantineReason":"ownership_transfer_source_missing","asset":"BTC"}),
+            json!({"id":"gap-pair","type":"Transfer","date":"2019-10-12 08:04","queueStatus":"review",
+                "quarantineReason":"insufficient_lots","pair":{"type":"transfer","outWallet":"Vault","inWallet":"Phoenix"}}),
+            json!({"id":"missing-ref","account":"Vault","date":"1970-01-01 00:00","queueStatus":"review",
+                "quarantineReason":"ownership_transfer_destination_missing_ref"}),
+        ]);
+        page(a, json!(rows), false);
+        a.txs.has_more=true;
+    });
+    settle(&mut rt);
+    let index = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(index.gaps, 3);
+    assert_eq!(index.counts(0..index.columns.len()), (1018, 3));
+    assert_eq!(index.gap_pages.len(), 3);
+    assert_eq!(index.gap_pages[0].2, 250);
+    assert_eq!(index.gap_pages[2].0, Slot::Unknown);
+    assert!(rt.find("history-more").is_some());
+    assert!(rt.find("history-overview").is_some());
+    press(&mut rt, "history-strip-0");
+    assert!(rt.find("history-recover-1000").is_some());
+    assert_eq!(rt.state.txs.timeline.event_page, 250);
+    press(&mut rt, "history-gap-next");
+    assert_eq!(rt.state.txs.timeline.selected.as_ref().unwrap().1, "Vault");
+    press(&mut rt, "history-gap-next");
+    assert_eq!(
+        rt.state.txs.timeline.selected.as_ref().unwrap().0,
+        Slot::Unknown
+    );
+    assert!(rt.state.sent.is_empty());
+    assert!(rt.state.pending.is_empty());
+    press(&mut rt, "history-recover-0");
+    assert_eq!(rt.state.wallets.add.form_for, "descriptor");
+    assert!(!rt.state.wallets.add.form.sync_after);
+    rt.update(|a, _| crate::wallets::add::close(a));
+    settle(&mut rt);
+    press(&mut rt, "history-gap-next");
+    assert!(rt.find("history-recover-1000").is_some());
+    press(&mut rt, "history-recover-1000");
+    assert!(crate::wallets::add::history_import(&rt.state));
+    assert!(!rt.state.sent.iter().any(|(kind, _)| kind.contains("sync")
+        || kind.contains("create")
+        || kind.contains("apply")));
+}
+
+#[test]
+fn gap_markers_do_not_infer_history_from_blank_dates_missing_prices_or_ambiguous_evidence() {
+    let mut rt = scene(420., Lang::En);
+    rt.update(|a, _| {
+        page(a,json!([
+            {"id":"old","account":"secret-wallet","date":"2010-01-01 13:15","queueStatus":"review","quarantineReason":"missing_spot_price"},
+            {"id":"new","account":"secret-wallet","date":"2025-01-02 13:15","queueStatus":"review","quarantineReason":"custody_quantity_unresolved"},
+            {"id":"later","account":"secret-wallet","date":"2025-02-02 13:15","queueStatus":"review","quarantineReason":"privacy_hop_unresolved"},
+            {"id":"held","account":"secret-wallet","date":"2025-03-02 13:15","queueStatus":"review","quarantineReason":"missing_cost_basis","excluded":true},
+            {"id":"unknown","account":"secret-wallet","date":"","amountSat":100},
+        ]),false);
+        a.txs.has_more=true;
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-gap-next").is_none());
+    assert!(rt.find("history-review-next").is_some());
+    rt.update(|a,_| page(a,json!([
+        {"id":"gap","account":"secret-wallet","date":"2008-02-03 09:00","queueStatus":"review","quarantineReason":"missing_cost_basis"}
+    ]),true));
+    settle(&mut rt);
+    press(&mut rt, "history-gap-next");
+    assert!(rt.find("history-recover-0").is_some());
+    let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+    assert!(findings.is_empty(), "{findings:?}");
+    rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
+    settle(&mut rt);
+    assert!(rt.find("history-gap-next").is_none());
+    assert!(rt.find("history-recover-0").is_none());
+    let mut visible = rt.accessibility_json().to_string();
+    for e in rt.elements() {
+        for s in [e.key, e.label, e.text, e.help].into_iter().flatten() {
+            visible.push_str(&s);
+        }
+    }
+    for value in [
+        "secret-wallet",
+        "2008",
+        "2010",
+        "2025",
+        "missing_cost_basis",
+        "cost basis",
+        "history gap",
+    ] {
+        assert!(!visible.contains(value), "masked timeline leaked {value}");
+    }
+    rt.update(|a,_| {
+        a.prefs.privacy=Privacy::Normal;
+        page(a,json!([{"id":"gap","account":"secret-wallet","date":"2008-02-03 09:00","queueStatus":"completed"}]),false);
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-gap-next").is_none());
+    assert!(rt.find("history-recover-0").is_none());
+}
