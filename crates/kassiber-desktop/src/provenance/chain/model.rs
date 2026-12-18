@@ -549,6 +549,15 @@ impl Node {
             evidence: v.get("evidence").cloned().unwrap_or(Value::Array(vec![])),
         }
     }
+    /// Mask before creating any text, including tooltips and accessibility labels.
+    pub fn display_amount(&self, hidden: bool) -> String {
+        if hidden {
+            crate::theme::MASK.to_owned()
+        } else {
+            format_amount(self.amount_msat.as_deref(), self.asset.as_deref())
+        }
+    }
+
     /// The physical identity a person reads (`outpoint || txid || id`).
     pub fn identity(&self) -> &str {
         self.outpoint
@@ -897,8 +906,8 @@ struct Block<'a> {
     rows: usize,
 }
 
-/// `layoutEvidenceGraph`'s levels for one connected set: breadth-first from its roots, each
-/// level a column, the columns centred against the tallest.
+/// Place a spend after all its inputs, even when some have a shorter path
+/// from a root. Each level is a column centered against the tallest.
 fn levels<'a>(nodes: &[&'a str], edges: &[(&'a str, &'a str)]) -> Block<'a> {
     let ids: HashSet<&str> = nodes.iter().copied().collect();
     let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -915,22 +924,33 @@ fn levels<'a>(nodes: &[&'a str], edges: &[(&'a str, &'a str)]) -> Block<'a> {
         .copied()
         .filter(|n| indegree.get(n) == Some(&0))
         .collect();
-    let mut level: HashMap<&str, usize> = roots.iter().map(|r| (*r, 0)).collect();
-    let mut queue = roots.clone();
+    let mut level: HashMap<&str, usize> = HashMap::new();
+    let mut queue = roots;
     let mut i = 0;
     while i < queue.len() {
         let id = queue[i];
         i += 1;
-        for next in adjacency.get(id).cloned().unwrap_or_default() {
-            if !level.contains_key(next) {
-                level.insert(next, (level.get(id).copied().unwrap_or(0) + 1).min(50));
+        let next_column = level.get(id).copied().unwrap_or(0) + 1;
+        for &next in adjacency.get(id).into_iter().flatten() {
+            let column = level.entry(next).or_default();
+            *column = (*column).max(next_column);
+            let pending = indegree.get_mut(next).unwrap();
+            *pending -= 1;
+            if *pending == 0 {
                 queue.push(next);
             }
         }
     }
+    // Cyclic relations have no topological order. Give unprocessed nodes
+    // their own column so they remain visible, without following a cycle.
+    let unresolved = level.values().max().map_or(0, |max| max + 1);
     let mut columns: Vec<(usize, Vec<&str>)> = vec![];
     for n in nodes {
-        let l = *level.entry(n).or_insert(0);
+        let l = if indegree[n] == 0 {
+            level.get(n).copied().unwrap_or(0)
+        } else {
+            unresolved
+        };
         match columns.iter_mut().find(|(c, _)| *c == l) {
             Some((_, c)) => c.push(n),
             None => columns.push((l, vec![n])),
@@ -952,7 +972,11 @@ fn levels<'a>(nodes: &[&'a str], edges: &[(&'a str, &'a str)]) -> Block<'a> {
     Block { cells, cols, rows }
 }
 
-/// `layoutEvidenceGraph`: breadth-first levels into columns 265 apart, rows 90 apart. A graph
+// Symmetric margins include the 210 × 70 subject outline.
+const FIRST_X: f32 = 120.;
+const FIRST_Y: f32 = 50.;
+
+/// `layoutEvidenceGraph`: levels into columns 265 apart, rows 90 apart. A graph
 /// of several unconnected parts is laid out part by part (the web stacks every part into the
 /// same columns, which turns a book overview into one column hundreds of rows tall with its
 /// edges drawn over each other): the connected parts in shelves, the largest first, and the
@@ -1057,15 +1081,14 @@ pub fn layout(nodes: &[&str], edges: &[(&str, &str)]) -> Layout {
         row0 += *rows as f32 + 0.5;
     }
     let total_rows = (row0 - 0.5).max(1.0);
-    let height = (total_rows * 90.0 + 100.0).max(380.0);
-    let top = (height - total_rows * 90.0) / 2.0 + 45.0;
+    let height = 2. * FIRST_Y + (total_rows - 1.) * 90.;
     for (c, r, b) in placed {
         for (n, col, row) in &b.cells {
             positions.insert(
                 (*n).to_owned(),
                 Pos {
-                    x: 145.0 + (c + *col) as f32 * 265.0,
-                    y: top + (r + *row) * 90.0,
+                    x: FIRST_X + (c + *col) as f32 * 265.0,
+                    y: FIRST_Y + (r + *row) * 90.0,
                 },
             );
         }
@@ -1073,7 +1096,7 @@ pub fn layout(nodes: &[&str], edges: &[(&str, &str)]) -> Layout {
     Layout {
         positions,
         order: nodes.iter().map(|s| (*s).to_owned()).collect(),
-        width: (max_cols as f32 * 265.0 + 40.0).max(700.0),
+        width: 2. * FIRST_X + (max_cols - 1) as f32 * 265.,
         height,
     }
 }
@@ -1085,44 +1108,95 @@ pub struct Camera {
     pub scale: f32,
 }
 
-pub fn zoom_camera(c: Camera, factor: f32, point: Pos) -> Camera {
-    let scale = (c.scale * factor).clamp(0.001, 4.0);
-    let ratio = scale / c.scale;
-    Camera {
-        scale,
-        x: point.x - (point.x - c.x) * ratio,
-        y: point.y - (point.y - c.y) * ratio,
+impl Camera {
+    pub fn centered(p: Pos, scale: f32, vp: [f32; 2]) -> Self {
+        Self {
+            scale,
+            x: vp[0] / 2.0 - p.x * scale,
+            y: vp[1] / 2.0 - p.y * scale,
+        }
+    }
+
+    /// Keep some of the first/last row and column within reach even after
+    /// momentum or a long drag. Leave room to center a node at the boundary.
+    fn limits(self, layout: &Layout, vp: [f32; 2]) -> [(f32, f32); 2] {
+        let axis = |extent: f32, size: f32, inset: f32| {
+            let margin = (size * 0.18).min(100.);
+            (
+                margin - (extent - inset) * self.scale,
+                size - margin - inset * self.scale,
+            )
+        };
+        [
+            axis(layout.width, vp[0], FIRST_X),
+            axis(layout.height, vp[1], FIRST_Y),
+        ]
+    }
+
+    pub fn bounded(mut self, layout: &Layout, vp: [f32; 2]) -> Self {
+        let [(left, right), (top, bottom)] = self.limits(layout, vp);
+        self.x = self.x.clamp(left, right);
+        self.y = self.y.clamp(top, bottom);
+        self
+    }
+
+    pub fn zoom(self, factor: f32, pointer: Option<Pos>, layout: &Layout, vp: [f32; 2]) -> Self {
+        // A wider viewport can raise the fit floor above a manual zoom.
+        let min = fit_camera(layout, vp).scale.min(0.5).min(self.scale);
+        let target = (self.scale * factor).clamp(min, 4.0);
+        if target == self.scale {
+            return self;
+        }
+        let point = pointer.unwrap_or(Pos {
+            x: vp[0] / 2.,
+            y: vp[1] / 2.,
+        });
+        let anchored = |scale: f32| Self {
+            scale,
+            x: self.x + (self.x - point.x) * ((scale - self.scale) / self.scale),
+            y: self.y + (self.y - point.y) * ((scale - self.scale) / self.scale),
+        };
+        let next = anchored(target);
+        if pointer.is_none() {
+            return next.bounded(layout, vp);
+        }
+
+        // Both the anchored offset and its limits vary linearly with scale.
+        // Stop at the first boundary instead of sliding the point under the cursor.
+        let room = |c: Self| {
+            let [(left, right), (top, bottom)] = c.limits(layout, vp);
+            [c.x - left, right - c.x, c.y - top, bottom - c.y]
+        };
+        let mut fraction = 1.0_f32;
+        for (start, end) in room(self).into_iter().zip(room(next)) {
+            if end < 0. {
+                let start = start.max(0.);
+                fraction = fraction.min(start / (start - end));
+            }
+        }
+        anchored(self.scale + (target - self.scale) * fraction).bounded(layout, vp)
     }
 }
 
-// `min` then `max`, not `clamp`: a NaN scale (an empty layout or viewport) becomes the upper
-// bound here, where `clamp` would pass the NaN through to the camera.
-#[allow(clippy::manual_clamp)]
 pub fn fit_camera(l: &Layout, vp: [f32; 2]) -> Camera {
-    let scale = (vp[0] / l.width * 0.9)
-        .min(vp[1] / l.height * 0.9)
-        .min(1.0)
-        .max(0.001);
-    Camera {
+    let scale = ((vp[0] - 24.).max(1.) / l.width)
+        .min((vp[1] - 24.).max(1.) / l.height)
+        .min(1.0);
+    Camera::centered(
+        Pos {
+            x: l.width / 2.,
+            y: l.height / 2.,
+        },
         scale,
-        x: (vp[0] - l.width * scale) / 2.0,
-        y: (vp[1] - l.height * scale) / 2.0,
-    }
+        vp,
+    )
 }
 
-// `min` then `max`, not `clamp`: a NaN scale (an empty layout or viewport) becomes the upper
-// bound here, where `clamp` would pass the NaN through to the camera.
-#[allow(clippy::manual_clamp)]
 pub fn focus_camera(p: Pos, vp: [f32; 2]) -> Camera {
-    let scale = ((vp[0] - 40.0) / 198.0)
-        .min((vp[1] - 100.0) / 58.0)
-        .min(1.0)
-        .max(0.025);
-    Camera {
-        scale,
-        x: vp[0] / 2.0 - p.x * scale,
-        y: vp[1] / 2.0 - p.y * scale,
-    }
+    let scale = ((vp[0] - 24.) / 210.)
+        .min((vp[1] - 24.) / 70.)
+        .clamp(0.025, 1.);
+    Camera::centered(p, scale, vp)
 }
 
 /// Where a selection sits: a node's position, an edge's midpoint.
@@ -1140,49 +1214,28 @@ pub fn selection_position(l: &Layout, edges: &[Edge], sel: Option<&Sel>) -> Opti
     }
 }
 
-/// `initialGraphCamera` ("readable"): the selection, a fit if it is readable, else the leftmost
-/// preferred anchor (transactions) at native size, left of centre.
-pub fn initial_camera(
-    l: &Layout,
-    vp: [f32; 2],
-    nodes: &[Node],
-    edges: &[Edge],
-    sel: Option<&Sel>,
-) -> Camera {
-    if let Some(p) = selection_position(l, edges, sel) {
-        return focus_camera(p, vp);
+impl AResult {
+    /// Prefer the executed query's subject, even when the form has since changed.
+    pub fn subject_position(&self) -> Option<Pos> {
+        self.layout.positions.get(&self.subject_node_id()?).copied()
     }
-    let fitted = fit_camera(l, vp);
-    if fitted.scale >= 0.9 || nodes.is_empty() {
-        return fitted;
-    }
-    let preferred = nodes.iter().any(|n| n.kind == "transaction");
-    let mut positions: Vec<Pos> = nodes
-        .iter()
-        .filter(|n| !preferred || n.kind == "transaction")
-        .filter_map(|n| l.positions.get(&n.id).copied())
-        .collect();
-    positions.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
-    let Some(anchor) = positions.first().copied() else {
-        return fitted;
-    };
-    let cam = focus_camera(anchor, vp);
-    // The anchor left of centre; and no empty band above the graph's first row (it starts
-    // under the zoom controls instead of mid-height).
-    let top = l
-        .positions
-        .values()
-        .map(|p| p.y)
-        .fold(f32::INFINITY, f32::min);
-    let y = if top.is_finite() {
-        cam.y.min(72.0 - (top - 29.0) * cam.scale)
-    } else {
-        cam.y
-    };
-    Camera {
-        x: (vp[0] / 2.0).min(123.0 * cam.scale) - anchor.x * cam.scale,
-        y,
-        ..cam
+
+    pub fn focus_position(&self, selection: Option<&Sel>) -> Option<Pos> {
+        selection_position(&self.layout, &self.edges, selection)
+            .or_else(|| self.subject_position())
+            .or_else(|| {
+                self.nodes
+                    .iter()
+                    .filter(|n| n.kind == "transaction")
+                    .filter_map(|n| self.layout.positions.get(&n.id).copied())
+                    .min_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)))
+            })
+            .or_else(|| {
+                self.layout
+                    .positions
+                    .get(self.layout.order.first()?)
+                    .copied()
+            })
     }
 }
 
@@ -1196,19 +1249,28 @@ pub fn node_in_view(p: Pos, c: Camera, vp: [f32; 2]) -> bool {
 
 pub fn selection_in_view(p: Pos, c: Camera, vp: [f32; 2]) -> bool {
     let (x, y) = (p.x * c.scale + c.x, p.y * c.scale + c.y);
-    c.scale >= 0.75
-        && x - 99.0 * c.scale >= 12.0
-        && x + 99.0 * c.scale <= vp[0] - 12.0
-        && y - 29.0 * c.scale >= 60.0
-        && y + 29.0 * c.scale <= vp[1] - 80.0
+    x - 105.0 * c.scale >= 8.0
+        && x + 105.0 * c.scale <= vp[0] - 8.0
+        && y - 35.0 * c.scale >= 8.0
+        && y + 35.0 * c.scale <= vp[1] - 8.0
 }
 
-pub fn resize_camera(c: Camera, prev: [f32; 2], next: [f32; 2]) -> Camera {
-    Camera {
+/// Preserve a manually chosen center. If the inspector would cut off a
+/// previously visible selection, bring it back into the smaller viewport.
+pub fn resize_camera(c: Camera, prev: [f32; 2], next: [f32; 2], selection: Option<Pos>) -> Camera {
+    let moved = Camera {
         x: c.x + (next[0] - prev[0]) / 2.0,
         y: c.y + (next[1] - prev[1]) / 2.0,
         ..c
+    };
+    if let Some(p) = selection
+        && selection_in_view(p, c, prev)
+        && !selection_in_view(p, moved, next)
+    {
+        let scale = c.scale.min(((next[0] - 24.) / 210.).max(0.025));
+        return Camera::centered(p, scale, next);
     }
+    moved
 }
 
 /// `graphOverview`: the minimap's scale and offset, and the viewport rectangle in it.

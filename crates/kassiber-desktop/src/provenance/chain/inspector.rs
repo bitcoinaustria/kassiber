@@ -1,4 +1,4 @@
-//! `SelectionInspector` (the 310 px aside of the graph frame) and `FeatureDetails`.
+//! Selection details beside the graph or below it in narrow windows.
 
 use rune::{El, Tx, col, row, text};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use crate::ui::sensitive;
 
 pub const WIDTH: f32 = 310.0;
 
-pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
+pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El> {
     let s = &app.provenance.chain;
     let r = s.result.as_ref()?;
     let sel = s.sel.as_ref()?;
@@ -30,12 +30,19 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         .or(edge.map(|e| e.id.clone()))
         .unwrap_or_default();
     let mut c = col()
-        .w(WIDTH)
+        .w_full()
         .min_w(0.0)
         .h_full()
         .max_h(super::graph::HEIGHT + 40.0)
         .padding(16.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_sides(
+            if stacked {
+                [1., 0., 0., 0.]
+            } else {
+                [0., 0., 0., 1.]
+            },
+            tk.border,
+        )
         .role("complementary")
         .label(t("chainAnalysis:inspect"));
     if let Some(n) =
@@ -135,7 +142,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         if n.amount_msat.is_some() {
             c = c.child(
                 sensitive(
-                    model::format_amount(n.amount_msat.as_deref(), n.asset.as_deref()),
+                    n.display_amount(hide),
                     tk.tlg(400.0).mono().tracking(-0.45),
                     tk.fg,
                     hide,
@@ -203,6 +210,9 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
                 )
                 .child(target),
         );
+        if let Some(links) = neighbors(app, tk, r, &n.id) {
+            c = c.child(links.mb(16.));
+        }
         let status = n.status.as_ref().map(|s| translated_status(s));
         let facts: Vec<El> = [
             fact(tk, &t("chainAnalysis:id"), &json!(n.id)),
@@ -287,12 +297,83 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         ));
     }
     Some(
-        col()
-            .h(super::graph::HEIGHT + 40.0)
-            .child(c.scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })),
+        (if stacked {
+            col().w_full()
+        } else {
+            col().w(WIDTH)
+        })
+        .key("ca-inspector")
+        .h(super::graph::HEIGHT + 40.0)
+        .child(c.scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })),
     )
+}
+
+/// Jump within this result. Only the explicit trace actions run a new query.
+fn neighbors(app: &App, tk: &Tk, r: &model::AResult, id: &str) -> Option<El> {
+    let links: Vec<_> = r
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let (direction, other) = if edge.source == id {
+                ("to", &edge.target)
+            } else if edge.target == id {
+                ("from", &edge.source)
+            } else {
+                return None;
+            };
+            Some((edge, direction, r.node(other)?))
+        })
+        .collect();
+    if links.is_empty() {
+        return None;
+    }
+    let mut list = col().w_full().gap(4.);
+    let title = kit::detail_key(
+        tk,
+        &format!("{} ({})", t("chainAnalysis:graph.connections"), links.len()),
+    );
+    if links.len() > 3 {
+        let key = format!("ca-links-{id}");
+        list = list.child(kit::summary(tk, app, &key, title, [0., 4.]));
+        if !kit::is_open(app, &key) {
+            return Some(list);
+        }
+    } else {
+        list = list.child(title);
+    }
+    for (edge, direction, node) in links {
+        let relation = match edge.kind.as_str() {
+            "creates" | "spends" => t("chainAnalysis:physical"),
+            "hypothesis" => t("chainAnalysis:hypothesis"),
+            "custody" => t("chainAnalysis:custody"),
+            _ => edge.kind.clone(),
+        };
+        let mut info = format!("{} · {relation}", t(&format!("chainAnalysis:{direction}")));
+        if let Some(status @ ("stale" | "conflicting" | "missing")) = edge.status.as_deref() {
+            info.push_str(&format!(" · {}", translated_status(status)));
+        }
+        let target = node.id.clone();
+        list = list.child(
+            col()
+                .key(format!("ca-link-{}", edge.id))
+                .role("button")
+                .focusable(true)
+                .cursor(rune::Cursor::Pointer)
+                .label(format!("{info} · {}", node.identity()))
+                .py(4.)
+                .w_full()
+                .child(text(info).font(tk.txs(400.)).color(tk.muted_fg).wrap())
+                .child(
+                    kit::underlined(&model::node_caption(node, 26), tk.txs(500.).mono(), tk.fg)
+                        .single_line()
+                        .truncate(),
+                )
+                .on_press(move |a: &mut App| super::select(a, Sel::node(target.clone()))),
+        );
+    }
+    Some(list)
 }
 
 /// `observationStatus.<status>`, or the status itself.
