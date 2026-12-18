@@ -123,7 +123,9 @@ impl BarkRead {
             "SELECT EXISTS(SELECT 1 FROM freshness_source_states s
              JOIN wallets w ON w.profile_id=s.profile_id AND w.id=?2
              WHERE s.profile_id=?1 AND s.source_key='onchain_wallet:'||?2
-               AND s.source_type='onchain_wallet' AND s.status='fresh' AND s.blocking_reports=0
+               AND s.source_type='onchain_wallet' AND s.blocking_reports=0
+               AND (s.status='fresh' OR (s.status='paused' AND s.paused=1
+                    AND (s.stale_reason IS NULL OR s.stale_reason='paused')))
                AND julianday(s.last_success_at) IS NOT NULL
                AND CASE WHEN json_valid(w.config_json) AND json_valid(s.checkpoint_json) THEN
                  json_extract(w.config_json,'$.sync_source')='btcpay'
@@ -809,10 +811,19 @@ mod tests {
 
     #[test]
     fn a_late_bark_job_cannot_restore_a_send_that_a_direct_sync_now_marks_pending() {
-        for (key, store, status, blocks) in [
-            ("onchain_wallet:main", "shop", "error", false),
-            ("onchain_wallet:main", "unrelated", "error", true),
-            ("onchain_wallet:other", "shop", "done", false),
+        for (key, store, paused, direct_block, status, blocks) in [
+            ("onchain_wallet:main", "shop", false, false, "error", false),
+            ("onchain_wallet:main", "shop", true, false, "error", false),
+            ("onchain_wallet:main", "shop", true, true, "error", true),
+            (
+                "onchain_wallet:main",
+                "unrelated",
+                false,
+                false,
+                "error",
+                true,
+            ),
+            ("onchain_wallet:other", "shop", false, false, "done", false),
         ] {
             let mut conn = crate::publication::testbook::load(&empty());
             conn.execute_batch(
@@ -825,13 +836,18 @@ mod tests {
             ).unwrap();
             conn.execute(
                 r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
-                   last_success_at,updated_at,status,checkpoint_json) VALUES('p',?,'onchain_wallet','Bark',
-                   '2026-01-03T00:00:00Z','fixed','fresh',
+                   last_success_at,updated_at,status,blocking_reports,checkpoint_json) VALUES('p',?,'onchain_wallet','Bark',
+                   '2026-01-03T00:00:00Z','fixed','fresh',?,
                    json_set('{"backend":{"name":"pay","kind":"btcpay"},"payment_method_id":"BTC-ARK",
                    "btcpay_pages":{"0":{"rows":1,"stable_ids":["send"]}}}', '$.store_id', ?))"#,
-                [key,store],
+                params![key,direct_block,store],
             ).unwrap();
             let mut sources = crate::publication::wallet::SystemSources::default();
+            if paused {
+                Queue::new(&conn, &mut sources)
+                    .pause("p", key, true)
+                    .unwrap();
+            }
             let job = Queue::new(&conn, &mut sources)
                 .enqueue(&dict([
                     ("profile_id", s("p")),

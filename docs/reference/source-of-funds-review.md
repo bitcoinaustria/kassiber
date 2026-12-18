@@ -481,7 +481,8 @@ Bark conversions and book refreshes. If another sync updates the wallet's
 history while a read is in progress, Kassiber rejects the overlapping
 checkpoint and asks for a fresh sync. A background job superseded by a
 successful direct read of the same Bark wallet remains visible in the job
-history without blocking exports. If two successful reads have the same
+history without blocking exports. Pausing the direct source preserves
+its successful read and any separate report block. If two successful reads have the same
 timestamp, only movements confirmed by both qualify. After a direct read
 that ties or supersedes the last book refresh, the next book refresh reads
 the whole Bark movement history again. It keeps the independent invoice
