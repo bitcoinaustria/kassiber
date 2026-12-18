@@ -641,6 +641,14 @@ pub(crate) fn apply(
     mut before: Before<'_>,
     mut rebuild: impl FnMut(&Connection) -> Result<Cases, Error>,
 ) -> Result<Value, Error> {
+    // Both the isolated preview and the locked apply run the matcher once on
+    // their own snapshot. Never expand a selection to newly arrived matches.
+    if operations
+        .first()
+        .is_some_and(|op| get(op, "exact_match").is_some())
+    {
+        check_exact_pairs(conn, scope, operations, sources)?;
+    }
     let mut rebuilt: Option<Cases> = None;
     let unpaired = operations
         .iter()
@@ -933,6 +941,66 @@ pub(crate) fn apply(
         }
     }
     Ok(Value::List(results))
+}
+
+/// Sorted, whole transfers with no alternative leg. A plan selector and
+/// the locked recheck use exactly the same eligibility test.
+pub(crate) fn exact_pairs(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    sources: &dyn Sources,
+) -> Result<BTreeSet<(PyStr, PyStr, PyStr)>, Error> {
+    let report = kassiber_transfers::execute_with_sources(
+        conn,
+        scope,
+        "transfers.suggest",
+        &dict::<&str>([]),
+        sources,
+    )?;
+    let Some(Value::List(candidates)) = get(&report, "candidates") else {
+        return Err(
+            AppError::new("review_case_changed", "Transfer suggestions unavailable").into(),
+        );
+    };
+    let mut exact = BTreeSet::new();
+    for c in candidates {
+        let rule = get(c, "rule_match");
+        let term = |key, fallback| rule.and_then(|r| get(r, key)).or_else(|| get(c, fallback));
+        if get(c, "confidence") == Some(&s("exact"))
+            && get(c, "conflict_size") == Some(&1.into())
+            && get(c, "method") != Some(&s("ownership_graph"))
+            && term("policy", "default_policy") == Some(&s("carrying-value"))
+        {
+            let Some(Value::Str(kind)) = term("kind", "default_kind") else {
+                continue;
+            };
+            exact.insert((
+                exact_text(c, "out_id"),
+                exact_text(c, "in_id"),
+                kind.clone(),
+            ));
+        }
+    }
+    Ok(exact)
+}
+
+fn check_exact_pairs(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    operations: &[Value],
+    sources: &dyn Sources,
+) -> Result<(), Error> {
+    let mut exact = exact_pairs(conn, scope, sources)?;
+    for op in operations {
+        if !exact.remove(&(
+            exact_text(op, "out_transaction_id"),
+            exact_text(op, "in_transaction_id"),
+            exact_text(op, "pair_kind"),
+        )) {
+            return Err(AppError::new("review_case_changed", "An exact transfer match changed. Refresh the suggestions and review the selection again.").into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

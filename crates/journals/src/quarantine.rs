@@ -1528,6 +1528,9 @@ fn review_scoped(
     }
     let roots = waiting_roots(&held, &details);
     let mut items = Vec::new();
+    // Both legs of every held pair share this read's component validation.
+    // Leave unrelated books and single-row reads without pairs untouched.
+    let mut components = None;
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
         if only.is_some_and(|only| {
@@ -1606,12 +1609,17 @@ fn review_scoped(
         );
         let mut actions = actions;
         if let Some(pair) = pairs.get(&transaction_id) {
-            let scope = kassiber_transfers::Scope {
-                workspace_id: &workspace,
-                profile_id: &profile_id,
+            let active = match &components {
+                Some(active) => active,
+                None => components.insert(kassiber_transfers::authored_active_components(
+                    conn,
+                    &kassiber_transfers::Scope {
+                        workspace_id: &workspace,
+                        profile_id: &profile_id,
+                    },
+                )?),
             };
-            let guidance =
-                kassiber_transfers::pair_guidance::pair_review_guidance(conn, &scope, pair)?;
+            let guidance = kassiber_transfers::pair_guidance::guidance(active, pair);
             if let Some(repair) = kassiber_transfers::pair_guidance::repair(&guidance).cloned() {
                 if let Py::Dict(entries) = &guidance {
                     for (key, value) in entries {

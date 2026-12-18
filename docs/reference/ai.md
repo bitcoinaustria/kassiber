@@ -2121,10 +2121,21 @@ one failed, so the model fixes the named rule instead of retrying variants
 A review or custody plan/apply failure the domain did not code reaches the
 model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
-`ui_review_plan` is the what-if path and the batch path. It applies up to 50
-typed operations to an in-memory copy of the book and never persists, so it
-needs no consent; `ui_review_apply` applies the unchanged artifact atomically on
-one consent. The artifact's `before`/`after` carry per-year realized gain/loss,
+`ui_review_plan` previews up to 50 ordinary operations on an in-memory copy.
+With full agent access a dedicated batch can instead hold up to 250
+[exact transfers](custody-resolution.md#review-operations). A single
+`{"type":"pair_exact","limit":100}` in `operations` lets the book choose the
+eligible pairs locally. Reduce the limit if the expanded artifact exceeds
+the 65,536-character AI argument budget.
+
+For these exact batches, built-in chat returns counts, the tax delta and
+an artifact digest to the model. Chat retains the complete preview for the
+current turn and resolves the digest before validation, consent and audit.
+The next plan or apply retires that reference. External callers including
+MCP must pass the complete unchanged artifact.
+
+Planning needs no consent. One approval of `ui_review_apply` applies the
+unchanged artifact atomically. The artifact's `before`/`after` carry per-year realized gain/loss,
 income and, for Austrian EUR books, Kennzahlen and the core's indicative tax
 (withheld while report blockers remain), and `delta` lists the years that
 change. The model answers "what does this change do to my taxes?" from that,

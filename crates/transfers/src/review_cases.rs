@@ -773,13 +773,13 @@ pub fn inspect_with_error<E: From<AppError>>(
                 operations = vec![s("exclude"), s("confirm_distinct_import_rows")];
             }
             if let Some(pair) = pairs.get(*id) {
-                let guidance = crate::pair_guidance::pair_review_guidance(conn, scope, pair)?;
-                if let Some(repair) = crate::pair_guidance::repair(&guidance) {
+                // records::pairs already attached guidance from this snapshot.
+                if let Some(repair) = crate::pair_guidance::repair(pair) {
                     set(
                         &mut case,
                         "missing_evidence",
                         Value::List(
-                            list(&value(&guidance, "review_codes"))
+                            list(&value(pair, "review_codes"))
                                 .iter()
                                 .map(|code| {
                                     dict([("code", code.clone()), ("status", s("unresolved"))])

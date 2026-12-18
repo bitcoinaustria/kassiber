@@ -117,7 +117,25 @@ pub fn prepare_plan(
     expected_input_version: &Value,
     as_of: &str,
 ) -> Result<PlanJob, Error> {
-    let normalized = review_operations::normalize(operations)?;
+    // A selector is input to planning only. Portable artifacts, replay
+    // and apply always require the actual IDs and terms of every pair.
+    let normalized = match operations {
+        Value::List(items)
+            if items.len() == 1 && get(&items[0], "type") == Some(&s("pair_exact")) =>
+        {
+            if !matches!(&items[0], Value::Dict(fields) if fields.len() == 2)
+                || !matches!(get(&items[0],"limit"),Some(Value::Int(n)) if n >= &1.into() && n <= &review_operations::MAX_EXACT_PAIRS.into())
+            {
+                return Err(AppError::new(
+                    "validation",
+                    "pair_exact takes only a limit from 1 to 250",
+                )
+                .into());
+            }
+            operations.clone()
+        }
+        _ => review_operations::normalize(operations)?,
+    };
     let ephemeral_key = |conn: &Connection| -> Result<String, Refusal> {
         conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))
             .map_err(Refusal::from)
@@ -202,6 +220,39 @@ impl PlanJob {
         };
         let as_of = as_of.as_str();
         let scope = &scope;
+        if let Value::List(items) = &operations {
+            if items.len() == 1 && get(&items[0], "type") == Some(&s("pair_exact")) {
+                check()?;
+                let limit = review_support::text(&items[0], "limit")
+                    .parse::<usize>()
+                    .map_err(|_| AppError::new("validation", "Invalid exact match limit"))?;
+                let pairs = review_simulation::exact_pairs(&changed, scope, sources)?;
+                if pairs.is_empty() {
+                    return Err(AppError::new(
+                        "review_case_changed",
+                        "No eligible exact transfers remain",
+                    )
+                    .into());
+                }
+                operations = review_operations::normalize(&Value::List(
+                    pairs
+                        .into_iter()
+                        .take(limit)
+                        .map(|(out, incoming, kind)| {
+                            dict([
+                                ("type", s("pair")),
+                                ("exact_match", Value::Bool(true)),
+                                ("out_transaction_id", Value::Str(out)),
+                                ("in_transaction_id", Value::Str(incoming)),
+                                ("pair_kind", Value::Str(kind)),
+                                ("policy", s("carrying-value")),
+                                ("reason", s("Exact transfer match without competing legs")),
+                            ])
+                        })
+                        .collect(),
+                ))?;
+            }
+        }
         // The effects before see the operations as they were given; an
         // acceptance is filled in with its cases only on the changed copy.
         let given = operations.clone();

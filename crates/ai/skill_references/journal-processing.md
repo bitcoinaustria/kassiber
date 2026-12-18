@@ -204,6 +204,16 @@ local CLI only and AI cannot author it. For a refill, tell the user first that
 confirming distinct trades counts the transaction they excluded again through
 the new row. Never exclude a row the user has not identified as a copy.
 
+Start large reviews with `ui.review.cases` and `investigation: {}`. Group
+related evidence and ask once about any missing fact shared by a group.
+With full access, preview the book's unambiguous carrying-value matches in
+one `ui.review.plan` with `operations: [{"type":"pair_exact","limit":100}]`
+and the current input version. The maximum is 250 pairs. Reduce the limit
+if the expanded plan is too large. Explain the effects and ask once for
+that batch. If chat returns an artifact containing just a digest, pass
+that artifact unchanged in the same turn. Keep other repairs in separate
+batches of up to 50. Never infer ownership from a similar amount or date.
+
 In chat use `ui.review.cases`, inspect `ui.transactions.review_context` and
 `ui.transfers.review_context`, then `ui.review.plan`. Explain the returned
 before/after effects and tax delta and obtain per-call consent for

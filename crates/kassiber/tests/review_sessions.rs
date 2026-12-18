@@ -451,3 +451,78 @@ fn review_legacy_repair_apply_stores_the_same_rows_on_every_run() {
 }
 
 // --- the review CLI leaves (ReviewCliParity) ---
+
+#[test]
+fn one_approval_covers_hundreds_of_exact_transfer_legs() {
+    let desk = review_desk(
+        "bulk-exact",
+        &(review_seed() + include_str!("investigation/exact.sql")),
+    );
+    let suggestions = desk.ask("ui.transfers.suggest", "{}");
+    let rows = list(&suggestions, &["data", "candidates"]);
+    assert_eq!(rows.len(), 120, "{:?}", rows.first());
+    let operations = (1..=120).map(|i| format!(r#"{{"type":"pair","out_transaction_id":"send-{i}","in_transaction_id":"receive-{i}","reason":"Matched provider ID","policy":"carrying-value","pair_kind":"chain-swap","exact_match":true}}"#)).collect::<Vec<_>>();
+    let version = input_version(&desk);
+    let mut invalid = operations.clone();
+    invalid[1] = invalid[1].replace("receive-2", "receive-122");
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    invalid[1] = invalid[0].clone();
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    invalid[1] = pair("");
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    let artifact = planned(&desk, &[r#"{"type":"pair_exact","limit":120}"#.into()]);
+    assert_eq!(list(&artifact, &["operations"]).len(), 120);
+    assert!(list(&artifact, &["operations"])
+        .iter()
+        .all(|op| get(op, "exact_match") == Some(&Value::Bool(true))));
+    assert_eq!(input_version(&desk), version);
+    let args = format!(
+        r#"{{"artifact":{},"idempotency_key":"bulk-120"}}"#,
+        dumps(&artifact)
+    );
+    kassiber_ai::review::check_planned_artifact(&artifact).unwrap();
+    kassiber_ai::validate::validate_arguments(
+        kassiber_ai::get_tool("ui.review.apply").unwrap(),
+        &kassiber_pytext::loads(&args).unwrap(),
+    )
+    .unwrap();
+    let receipt = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        kind_of(&receipt),
+        "ui.review.apply",
+        "{:?}",
+        get(&receipt, "error")
+    );
+    assert_eq!(
+        path(&receipt, &["data", "status"]).and_then(text),
+        Some("verified")
+    );
+    assert_eq!(list(&receipt, &["data", "operations"]).len(), 120);
+    // The test starts with sends and has no earlier acquisitions. Linking
+    // the legs must leave those missing lots and dependent receipts on hold.
+    let holds = desk.ask(
+        "ui.journals.quarantine",
+        r#"{"scope":"attention","limit":20}"#,
+    );
+    assert_eq!(
+        path(&holds, &["data", "summary", "count"]),
+        Some(&240.into())
+    );
+    assert_eq!(list(&holds, &["data", "items"]).len(), 20);
+    let cases = desk.ask("ui.review.cases", r#"{"limit":100}"#);
+    assert_eq!(list(&cases, &["data", "cases"]).len(), 100);
+    let again = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        path(&receipt, &["data", "id"]),
+        path(&again, &["data", "id"])
+    );
+}

@@ -6,6 +6,8 @@ use kassiber_pyjson::{dumps, Key, Options, PyStr, Value};
 use std::collections::BTreeSet;
 
 pub const MAX_OPERATIONS: usize = 50;
+/// A separate ceiling for disjoint, matcher-verified whole transfers only.
+pub const MAX_EXACT_PAIRS: usize = 250;
 pub const MAX_ARTIFACT_BYTES: usize = 1_000_000;
 /// Transactions one `accept_coarse_prices` operation may name.
 pub const MAX_ACCEPTED_PRICES: usize = 5000;
@@ -118,7 +120,7 @@ fn supported(message: &str, choices: &[&str]) -> AppError {
 /// shortfall as network fees the owner attests instead of a suspense.
 fn extension_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        "pair" => &["residual"],
+        "pair" => &["residual", "exact_match"],
         _ => &[],
     }
 }
@@ -388,7 +390,7 @@ fn shared(operation: &mut Value, undo: bool, seen: &mut BTreeSet<String>) -> Res
 }
 
 pub fn normalize(operations: &Value) -> Result<Value> {
-    if !matches!(operations, Value::List(operations) if (1..=MAX_OPERATIONS).contains(&operations.len()))
+    if !matches!(operations, Value::List(operations) if (1..=MAX_EXACT_PAIRS).contains(&operations.len()))
     {
         return Err(error(format!(
             "Review requires 1 to {MAX_OPERATIONS} operations"
@@ -403,6 +405,30 @@ pub fn normalize(operations: &Value) -> Result<Value> {
     else {
         unreachable!("encoded operation list")
     };
+    if operations.len() > MAX_OPERATIONS
+        || operations.iter().any(|op| get(op, "exact_match").is_some())
+    {
+        let mut legs = BTreeSet::new();
+        for op in &operations {
+            if get(op, "type") != Some(&s("pair"))
+                || get(op, "exact_match") != Some(&Value::Bool(true))
+                || get(op, "policy") != Some(&s("carrying-value"))
+                || get(op, "pair_kind").is_none()
+                || get(op, "residual").is_some()
+                || get(op, "out_amount_msat").is_some()
+            {
+                return Err(error("Exact match batches require only whole carrying-value pairs with explicit kind and exact_match=true"));
+            }
+            for key in ["out_transaction_id", "in_transaction_id"] {
+                let Some(Value::Str(id)) = get(op, key) else {
+                    return Err(error("Exact matches require both transaction IDs"));
+                };
+                if !legs.insert(kassiber_pytext::strip_py(id)) {
+                    return Err(error("Exact matches cannot share a transaction"));
+                }
+            }
+        }
+    }
     let mut shared_txids = BTreeSet::new();
     for operation in &mut operations {
         if !matches!(operation, Value::Dict(_)) {

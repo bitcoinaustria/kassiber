@@ -70,11 +70,22 @@ impl ToolEntry {
             "status" => "Read the current book name and runtime version. For counts use ui.workspace.health.",
             _ => self.description.as_str(),
         };
+        let mut parameters = self.parameters.clone();
+        if self.name == "ui.review.apply" {
+            // Only the built-in turn can expand the most recent exact plan.
+            // External clients and the executor still require a complete artifact.
+            let mut props = crate::pyval::pop(&mut parameters, "properties");
+            let mut artifact = crate::pyval::pop(&mut props, "artifact");
+            kassiber_envelope::set(&mut artifact, "required", Value::List(vec![s("digest")]));
+            kassiber_envelope::set(&mut artifact, "description", s("For the latest exact transfer plan in this turn, pass just {\"digest\": the returned digest}. For any other plan pass the complete unchanged artifact."));
+            kassiber_envelope::set(&mut props, "artifact", artifact);
+            kassiber_envelope::set(&mut parameters, "properties", props);
+        }
         dict([
             ("type", s("function")),
             ("name", s(self.provider_name())),
             ("description", s(description)),
-            ("parameters", self.parameters.clone()),
+            ("parameters", parameters),
             // Kassiber's optional-argument semantics: an omitted strict flag
             // may be resolved as strict by the Responses API.
             ("strict", Value::Bool(false)),

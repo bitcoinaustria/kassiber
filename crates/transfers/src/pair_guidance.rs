@@ -15,7 +15,7 @@ pub fn pair_review_guidance(conn: &Connection, scope: &Scope<'_>, pair: &Value) 
 
 /// [`pair_review_guidance`] over components the caller already loaded, so a
 /// pair list reads them once.
-pub(crate) fn guidance(components: &[serde_json::Value], pair: &Value) -> Value {
+pub fn guidance(components: &[serde_json::Value], pair: &Value) -> Value {
     let component_id = py_str(&get(pair, "component_id").cloned().unwrap_or(Value::Null));
     let component = components
         .iter()
