@@ -10,6 +10,9 @@ For each dump it lists:
     descendant;
   * element keys that appear more than once among visible elements (keys are one namespace).
 Exit status is 1 when anything was found.
+
+Rune redacts secure names from exported trees. The Rust scene check verifies those names
+against the live accessibility tree.
 """
 
 import json
@@ -25,27 +28,40 @@ INTERACTIVE = {
 KIT_SCROLL_PARTS = {"scroll-bar", "thumb-slot"}
 
 
-def walk(node, path, out):
+def redacted(node, secure):
+    # Rune repeats the key "input". Match the bounds too, allowing for the dump's
+    # different coordinate precision (tenths for nodes, hundredths for elements).
+    bounds = node.get("bounds") or []
+    return len(bounds) == 4 and any(
+        node.get("key") == e.get("key") and len(e.get("rect") or []) == 4
+        and all(abs(a - b) <= 0.06 for a, b in zip(bounds, e["rect"]))
+        for e in secure
+    )
+
+
+def walk(node, path, out, secure):
     role = (node.get("role") or "").lower()
     actions = node.get("actions") or []
     name = (node.get("name") or "").strip()
     here = f"{path}/{node.get('key') or role}"
     interactive = role in INTERACTIVE or "click" in actions or "focus" in actions
-    if interactive and not name and not node.get("hidden"):
+    masked = role == "password-input" and redacted(node, secure)
+    if interactive and not name and not node.get("hidden") and not masked:
         out.append(f"unnamed {role or '?'} at {here} actions={actions}")
     for child in node.get("children") or []:
-        walk(child, here, out)
+        walk(child, here, out, secure)
 
 
 def check(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     problems = []
-    walk(data.get("accessibility") or {}, "", problems)
     elements = data.get("elements") or []
+    secure = [e for e in elements if e.get("secure")]
+    walk(data.get("accessibility") or {}, "", problems, secure)
     by_path = {e.get("path"): e for e in elements}
     for e in elements:
-        if not e.get("focusable") or e.get("inert"):
+        if not e.get("focusable") or e.get("inert") or e.get("secure"):
             continue
         p = e.get("path") or ""
         has = bool((e.get("label") or "").strip() or (e.get("text") or "").strip())
