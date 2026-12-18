@@ -273,9 +273,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
-      # Rune's Linux build links fontconfig (parley's system font source) and
-      # compiles wayland-backend's C shim; winit, wgpu, AccessKit, D-Bus and the
-      # file dialog portal are pure Rust or load their libraries at run time.
+      # Keep the Linux build environment aligned with the release runner.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |

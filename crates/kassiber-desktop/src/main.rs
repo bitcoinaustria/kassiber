@@ -363,16 +363,21 @@ fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         || native::on_key(app, ev, tx)
 }
 
-/// Rune's interaction timing posts spans to a loopback OpenTelemetry collector when `RUNE_PERF=1`
-/// or when `OTEL_EXPORTER_OTLP_ENDPOINT` names a loopback address, which developer machines often
-/// set globally. That is an unconsented loopback probe (docs/reference/privacy-and-security.md),
-/// so it stays off unless a tooling build is started with an explicit `RUNE_PERF=1`.
-fn keep_interaction_timing_off() {
+/// Run first, before Rune reads the environment. An ambient OTLP endpoint must never turn on
+/// timing, and only an explicit --inspect-socket argument may start the tooling inspector.
+fn configure_rune() {
     let explicit =
         cfg!(feature = "tooling") && std::env::var("RUNE_PERF").is_ok_and(|v| v.trim() == "1");
-    if !explicit {
-        // SAFETY: the first statement of `main`, before any other thread exists.
-        unsafe { std::env::set_var("RUNE_PERF", "0") };
+    // SAFETY: the first statement of `main`, before any other thread exists.
+    unsafe {
+        std::env::remove_var("RUNE_INSPECT_SOCKET");
+        std::env::remove_var("RUNE_INSPECT_BACKGROUND");
+        if !explicit {
+            std::env::set_var("RUNE_PERF", "0");
+        }
+        // On macOS Rune only supports native Metal. A stale "wgpu" override panics at startup.
+        #[cfg(target_os = "macos")]
+        std::env::remove_var("RUNE_GPU_BACKEND");
     }
 }
 
@@ -380,7 +385,6 @@ fn keep_interaction_timing_off() {
 /// reads) and its development entry points (scenes, the playground, the inspect socket). Kept here
 /// because a build without Rune's tooling gets an empty `rune::tooling::flags()`;
 /// `agent_flags_are_runes` checks each name against Rune's own list in tooling builds.
-#[cfg_attr(any(feature = "tooling", debug_assertions), allow(dead_code))]
 const AGENT_FLAGS: &[&str] = &[
     "--snap",
     "--plan",
@@ -403,12 +407,12 @@ const AGENT_FLAGS: &[&str] = &[
     "--first-pixels",
     "--desktop",
     "--inspect-socket",
+    "--inspect-background",
     "--scene",
     "--playground",
 ];
 
 /// The first of `args` that names an [`AGENT_FLAGS`] entry, alone or as `--flag=value`.
-#[cfg_attr(any(feature = "tooling", debug_assertions), allow(dead_code))]
 fn agent_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<String> {
     args.into_iter().find_map(|arg| {
         let arg = arg.to_string_lossy();
@@ -417,14 +421,14 @@ fn agent_flag(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<Stri
     })
 }
 
-/// A shipped build (release, no `tooling` feature) refuses Rune's agent flags with Rune's own
+/// A build without the `tooling` feature refuses Rune's agent flags with Rune's own
 /// answer and exits 1, before the instance claim, a window or the daemon, but after CLI
 /// forwarding: the installed app is also the `kassiber` CLI, whose own flags (`mcp serve
 /// --desktop`, ...) must reach it. Rune refused them itself, in `App::run`, until it stopped
 /// reading its flags in such builds (it now hands every argument to the app untouched), so without
 /// this a probe would start the real app, or hand its arguments to a running one. The packaging
 /// scripts check this answer (`packaging/*/build-*.sh`).
-#[cfg(not(any(feature = "tooling", debug_assertions)))]
+#[cfg(not(feature = "tooling"))]
 fn refuse_agent_tooling() {
     if let Some(flag) = agent_flag(std::env::args_os().skip(1)) {
         eprintln!(
@@ -436,7 +440,7 @@ fn refuse_agent_tooling() {
 }
 
 fn main() {
-    keep_interaction_timing_off();
+    configure_rune();
     // The operator broker's Touch ID helper (`--operator-native-auth`) runs and exits before
     // anything else starts, no window or daemon among it (lib.rs `run`).
     if let Some(code) = secrets::operator::run_if_requested() {
@@ -447,7 +451,7 @@ fn main() {
     if let Some(code) = native::early_exit() {
         std::process::exit(code);
     }
-    #[cfg(not(any(feature = "tooling", debug_assertions)))]
+    #[cfg(not(feature = "tooling"))]
     refuse_agent_tooling();
     if !native::claim_instance() {
         return;
@@ -479,10 +483,7 @@ fn main() {
     // sit where Tauri's `trafficLightPosition` puts them: x 14, centred on the bar's 20 pt line
     // (Rune centres the 14 pt button in 14 + 2y, so y = 13).
     .titlebar(rune::Titlebar::new(40.0).traffic_lights(14.0, 13.0))
-    // The transaction graph's 3D glass view renders through Rune's compositor hook. It needs a
-    // depth buffer, which Rune's native Metal backend (its macOS default) doesn't support, so
-    // draw with wgpu everywhere (wgpu still uses Metal on macOS). RUNE_GPU_BACKEND overrides.
-    .gpu_backend(rune::GpuBackend::Wgpu)
+    // Share Rune's native Metal, Vulkan or DX12 device with the 3D transaction graph.
     .compositor(txdetail::graph::gpu::compositor())
     // Let Rune follow the display for all focused motion. Live input also lifts
     // the background cap immediately, even over an unfocused window.
@@ -1124,7 +1125,7 @@ static SCENES: &[crate::app::Scene] = &[
 
 #[cfg(test)]
 mod agent_flag_tests {
-    use super::{AGENT_FLAGS, agent_flag};
+    use super::agent_flag;
 
     /// Every name the shipped build refuses is still one of Rune's flags: a rename or removal on a
     /// Rune bump fails here. Only where Rune lists its flags (its tooling, or a debug build); a
@@ -1133,7 +1134,7 @@ mod agent_flag_tests {
     #[test]
     fn agent_flags_are_runes() {
         let runes = rune::tooling::flags();
-        for flag in AGENT_FLAGS {
+        for flag in super::AGENT_FLAGS {
             assert!(
                 runes.iter().any(|f| f.name == *flag),
                 "{flag} is not a Rune flag"
@@ -1145,6 +1146,14 @@ mod agent_flag_tests {
     fn finds_agent_flags_alone_or_with_a_value() {
         let of = |args: &[&str]| agent_flag(args.iter().map(Into::into));
         assert_eq!(of(&["--tree", "/dev/null"]).as_deref(), Some("--tree"));
+        assert_eq!(
+            of(&["--inspect-socket=local"]).as_deref(),
+            Some("--inspect-socket")
+        );
+        assert_eq!(
+            of(&["--inspect-background"]).as_deref(),
+            Some("--inspect-background")
+        );
         assert_eq!(
             of(&["--data-root", "/x", "--snap=out.png"]).as_deref(),
             Some("--snap")

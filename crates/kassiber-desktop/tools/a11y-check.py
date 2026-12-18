@@ -3,7 +3,7 @@
 Usage: python3 -I tools/a11y-check.py tree1.json [tree2.json ...]
 
 For each dump it lists:
-  * unnamed interactive nodes in the AccessKit tree: a node whose role is interactive
+  * unnamed interactive nodes in the accessibility tree: a node whose role is interactive
     (button, link, menuitem*, checkbox, switch, tab, option, combobox, textbox, slider, radio)
     or that offers a click/focus action, but has no accessible name;
   * focusable elements (the element list) with neither a label nor text of their own or of a

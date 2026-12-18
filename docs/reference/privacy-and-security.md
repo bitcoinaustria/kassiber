@@ -1234,9 +1234,10 @@ crate: each program it starts (the bundled `kassiber`, and fixed local tools
 such as `open`, `osascript` or `codesign`) is a reviewed entry, its one socket
 is the macOS single-instance handoff (a `0600` Unix socket in the user's
 private `$TMPDIR`), and Rune, pinned to one full commit, is the only git
-source the scan admits. Rune's own interaction timing posts to a loopback
-OpenTelemetry collector only when `RUNE_PERF=1` or
-`OTEL_EXPORTER_OTLP_ENDPOINT` names a loopback address.
+source the scan admits. Kassiber clears Rune's ambient inspector settings at startup.
+Only an explicit `--inspect-socket` argument in a tooling build starts the inspector.
+Interaction timing also requires a tooling build and an explicit `RUNE_PERF=1`.
+An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
 
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment
   hashes, amounts, labels, CSV, revealed wallet material, diagnostics) goes

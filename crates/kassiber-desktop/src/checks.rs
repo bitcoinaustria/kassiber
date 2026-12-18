@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use rune::rune_json::Value as A11yValue;
 use serde_json::Value;
 
 fn crate_dir() -> PathBuf {
@@ -270,11 +271,11 @@ const INTERACTIVE: [&str; 15] = [
 /// rune-kit's scroll-area parts, keyed per instance and scoped by path.
 const KIT_SCROLL_PARTS: [&str; 2] = ["scroll-bar", "thumb-slot"];
 
-fn unnamed(node: &Value, path: &str, out: &mut Vec<String>) {
+fn unnamed(node: &A11yValue, path: &str, out: &mut Vec<String>) {
     let role = node["role"].as_str().unwrap_or("").to_ascii_lowercase();
     let actions: Vec<&str> = node["actions"]
         .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .map(|a| a.iter().filter_map(A11yValue::as_str).collect())
         .unwrap_or_default();
     let name = node["name"].as_str().unwrap_or("").trim();
     let here = format!("{path}/{}", node["key"].as_str().unwrap_or(&role));
@@ -293,7 +294,18 @@ fn unnamed(node: &Value, path: &str, out: &mut Vec<String>) {
 }
 
 /// `a11y-check.py`'s three checks over one rendered frame.
-pub(crate) fn a11y_findings(tree: &Value, elements: &[rune::ElementInfo]) -> Vec<String> {
+pub(crate) fn a11y_findings(
+    rt: &rune::Runtime<crate::app::App>,
+    elements: &[rune::ElementInfo],
+) -> Vec<String> {
+    frame_findings(rt, &rt.accessibility_json(), elements)
+}
+
+fn frame_findings(
+    rt: &rune::Runtime<crate::app::App>,
+    tree: &A11yValue,
+    elements: &[rune::ElementInfo],
+) -> Vec<String> {
     let mut problems = Vec::new();
     unnamed(tree, "", &mut problems);
     let named = |x: &rune::ElementInfo| {
@@ -302,7 +314,10 @@ pub(crate) fn a11y_findings(tree: &Value, elements: &[rune::ElementInfo]) -> Vec
     };
     for e in elements.iter().filter(|e| e.focusable && !e.inert) {
         let prefix = format!("{}/", e.path);
+        // Rune strips even the label from secure elements in the inspector. Their names
+        // are checked in the accessibility tree above, where assistive technology reads them.
         if !named(e)
+            && !rt.element_is_secure(&e.path)
             && !elements
                 .iter()
                 .any(|d| d.path.starts_with(&prefix) && named(d))
@@ -332,12 +347,13 @@ pub(crate) fn a11y_findings(tree: &Value, elements: &[rune::ElementInfo]) -> Vec
 
 #[test]
 fn a11y_findings_match_the_python_checker() {
-    let tree = serde_json::json!({"role": "window", "children": [
+    let tree = rune::rune_json::json!({"role": "window", "children": [
         {"role": "button", "key": "ok", "name": "OK", "actions": ["click"]},
         {"role": "button", "key": "icon-only", "actions": ["click"]},
         {"role": "group", "actions": ["focus"]},
     ]});
-    let found = a11y_findings(&tree, &[]);
+    let mut found = Vec::new();
+    unnamed(&tree, "", &mut found);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(
         found[0].contains("unnamed button at /window/icon-only"),
@@ -489,7 +505,7 @@ fn scenes_are_accessible_and_translated() {
             );
             sizes.push(nodes);
             named_total += named;
-            let found = a11y_findings(&tree, &elements);
+            let found = frame_findings(&rt, &tree, &elements);
             if !found.is_empty() {
                 findings.insert(label.clone(), found);
             }
@@ -546,7 +562,7 @@ fn scenes_are_accessible_and_translated() {
 }
 
 /// (nodes, named interactive nodes) of an accessibility tree.
-fn tree_size(node: &Value) -> (usize, usize) {
+fn tree_size(node: &A11yValue) -> (usize, usize) {
     let role = node["role"].as_str().unwrap_or("");
     let named = node["name"].as_str().is_some_and(|n| !n.trim().is_empty());
     let mut size = (1, usize::from(named && INTERACTIVE.contains(&role)));

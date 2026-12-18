@@ -48,18 +48,9 @@ impl Os {
     }
 }
 
-/// Whether this process is agent tooling (headless renders, scripted runs, scenes, the
-/// playground): those never read or write the real preferences.
+/// Native inspector and scripted windows need the same isolation as headless renders.
 pub fn tooling_run() -> bool {
-    if cfg!(test) || rune::is_headless() {
-        return true;
-    }
-    std::env::args().any(|a| {
-        matches!(
-            a.as_str(),
-            "--scene" | "--playground" | "--script" | "--snap" | "--tree"
-        )
-    })
+    cfg!(test) || rune::is_headless() || crate::agent_flag(std::env::args_os().skip(1)).is_some()
 }
 
 /// The preferences file for this launch, or None to keep preferences in memory only.

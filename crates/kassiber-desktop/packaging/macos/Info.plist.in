@@ -5,8 +5,7 @@
   @@...@@ fields). It carries every key the Tauri bundle's generated Info.plist had
   (ui-tauri/src-tauri/tauri.conf.json + Info.plist, as inspected in the shipped 0.22.78 app),
   with these deliberate differences:
-  - LSMinimumSystemVersion is the binaries' real deployment target (both the Rune app and the
-    `kassiber` sidecar are built for macOS 11.0; Tauri declared 10.13, which neither binary ran on).
+  - LSMinimumSystemVersion tracks the minimum macOS version for Rune's native Metal renderer.
   - LSRequiresCarbon is gone (Tauri's template default; the Rune app is not a Carbon app).
   - LSApplicationCategoryType, NSPrincipalClass and NSSupportsAutomaticGraphicsSwitching are new.
 -->

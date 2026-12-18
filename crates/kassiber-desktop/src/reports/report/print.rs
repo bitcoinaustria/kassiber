@@ -2505,7 +2505,7 @@ mod tests {
     #[cfg(feature = "tooling")]
     #[test]
     fn pdf_menu_separates_table_options_from_a_single_grant() {
-        fn checked(node: &Value, key: &str) -> Option<bool> {
+        fn checked(node: &rune::rune_json::Value, key: &str) -> Option<bool> {
             if node["key"] == key {
                 return node["states"].as_array().and_then(|states| {
                     states.iter().find_map(|s| match s.as_str()? {

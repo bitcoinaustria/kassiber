@@ -122,7 +122,8 @@ formula installs it under `libexec`, not Applications; CLI calls do not launch
 the GUI. Final DMG, app ZIP, and CLI archive share the same signed app payload;
 stapled-ticket metadata inside the DMG may differ.
 
-macOS is Apple Silicon only. Intel macOS builds were dropped deliberately:
+The macOS app and its packaged CLI require Apple Silicon and macOS 13 (Ventura) or later.
+Intel macOS builds were dropped deliberately:
 the Python builds could not ship the pinned `lwk` wheel (no macOS x86_64 wheel
 existed), so they silently downgraded Liquid observation to the compatibility
 route, and half-capable builds are worse than an explicit platform floor.

@@ -348,6 +348,7 @@ pub fn cask(version: &str, sha256: &str) -> Result<String> {
   homepage "https://github.com/bitcoinaustria/kassiber"
 
   depends_on arch: :arm64
+  depends_on macos: ">= :ventura"
 
   app "Kassiber.app"
   binary "#{{appdir}}/Kassiber.app/Contents/Resources/bin/kassiber",
@@ -386,6 +387,7 @@ pub fn cli_formula(
   license "MIT"
 
   on_macos do
+    depends_on macos: :ventura
     # Homebrew must not rewrite the Developer ID-sealed runtime or metadata.
     preserve_rpath
     skip_clean "libexec/Kassiber.app"

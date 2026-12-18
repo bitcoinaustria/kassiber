@@ -22,9 +22,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytemuck::{Pod, Zeroable};
-use rune::Color;
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::EffectSite;
+use rune::{Color, wgpu};
 
 use super::glass::{Rot, Scene};
 use crate::app::App;

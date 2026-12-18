@@ -282,6 +282,12 @@ verifies it before publishing ([release signing](release-signing.md)).
 
 ## macOS arm64 (needs a native run)
 
+The desktop builds for macOS 13.0 or later, the minimum for Rune's native Metal renderer.
+The desktop workspace sets `MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml`. The app
+bundle declares the same minimum in `LSMinimumSystemVersion`. This also applies to the
+packaged CLI, which uses the signed desktop executable for Touch ID. Ordinary
+CLI commands run the sidecar directly.
+
 The sidecar keeps the earlier Python sidecar's file name, location and signing
 identifier: `Contents/Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin`,
 identifier `kassiber-cli-aarch64-apple-darwin`, Bitcoin Austria's team. The

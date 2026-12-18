@@ -3,8 +3,8 @@
 Kassiber publishes two Homebrew packages from a project-owned tap:
 
 - **Cask `kassiber`** — the desktop app. The macOS `.app` bundle includes a
-  managed launcher at `Contents/Resources/bin/kassiber` that forwards to the
-  bundled CLI sidecar via the desktop executable, and the cask links that
+  managed launcher at `Contents/Resources/bin/kassiber` that runs the
+  bundled CLI sidecar directly, and the cask links that
   launcher as the terminal command. Installing the cask therefore yields both
   the GUI and a working `kassiber` command with no further steps.
 - **Formula `kassiber-cli`** — the terminal entrypoint. Verified macOS releases
@@ -12,8 +12,9 @@ Kassiber publishes two Homebrew packages from a project-owned tap:
   link its managed launcher; invoking it does not launch the GUI. Homebrew on
   Linux installs the frozen one-file CLI executable (Linux x86_64).
 
-Both packages are Apple Silicon only on macOS; the cask declares
-`depends_on arch: :arm64`. Intel Macs run Kassiber from source.
+Both macOS packages require Apple Silicon and macOS 13 (Ventura) or later.
+Both include the signed desktop executable that handles Touch ID for the CLI.
+Intel Macs can run Kassiber from source.
 
 The cask and the formula both provide the `kassiber` command. Homebrew has no
 cask<->formula conflict mechanism (`conflicts_with` only accepts same-type
