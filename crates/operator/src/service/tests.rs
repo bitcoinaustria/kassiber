@@ -3408,6 +3408,47 @@ fn test_only_the_control_secret_holder_can_allow_an_agent() {
 }
 
 #[test]
+fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let path = root(&tmp);
+    grant(&service, &path, 900).unwrap();
+    let session = service
+        .open_agent_session(&path, Some(AGENT_PID), None)
+        .unwrap();
+    decide(&service, &path, &session.id, true).unwrap();
+    let operation =
+        id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
+    wait_terminal(&service, &operation);
+    let abandoned =
+        id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
+    wait_terminal(&service, &abandoned);
+    service.lock(&path, None, false).unwrap();
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    let status = service.operation_status(&operation, true);
+    assert_eq!(text(&status, "state"), "completed");
+    assert_eq!(text(&status, "output_withheld"), "agent_session_ended");
+    assert!(kassiber_envelope::get(&status, "stdout").is_none());
+    service.note_status_received(&status);
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    // A vanished bridge cannot pin the broker indefinitely.
+    service
+        .state()
+        .operations
+        .get_mut(&abandoned)
+        .unwrap()
+        .agent_status_deadline = Some(Instant::now());
+    service.prepare_desktop_retirement().unwrap();
+}
+
+#[test]
 fn test_an_allowed_process_reads_and_its_activity_is_counted() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();

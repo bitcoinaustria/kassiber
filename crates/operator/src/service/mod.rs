@@ -45,6 +45,7 @@ pub const MIN_AGENT_CONTROL_BYTES: usize = 32;
 pub const MIN_AGENT_IDLE_TIMEOUT_SECONDS: i64 = 60;
 pub const MAX_REMEMBERED_AGENT_DENIALS: usize = 256;
 const OPERATION_STATUS_FRAME_HEADROOM: usize = 64 * 1024;
+const AGENT_STATUS_GRACE: Duration = Duration::from_secs(10);
 
 /// Commands whose completion ends the lease, with the reason queued work
 /// is cancelled under.
@@ -141,7 +142,8 @@ pub(crate) struct Operation {
     pub(crate) result: Option<OperationResult>,
     pub(crate) output_error: Option<Value>,
     pub(crate) retained_result_bytes: usize,
-    result_sent: bool,
+    result_received: bool,
+    agent_status_deadline: Option<Instant>,
     pub(crate) cancellation_requested: bool,
 }
 
@@ -194,7 +196,8 @@ impl Operation {
             result: None,
             output_error: None,
             retained_result_bytes: 0,
-            result_sent: false,
+            result_received: false,
+            agent_status_deadline: None,
             cancellation_requested: false,
         }
     }
@@ -2289,9 +2292,9 @@ impl OperatorService {
         self.operation_status_locked(&state, operation_id, include_output)
     }
 
-    /// Only a successfully written, full terminal status releases the automatic
-    /// retirement guard. A worker may have finished since a queued/running poll.
-    pub(crate) fn note_status_sent(&self, status: &Value) {
+    /// Only acknowledge the snapshot the client received. A worker may have
+    /// finished since a queued/running poll.
+    pub(crate) fn note_status_received(&self, status: &Value) {
         use kassiber_envelope::get;
         let Some(Value::Str(id)) = get(status, "operation_id") else {
             return;
@@ -2303,7 +2306,7 @@ impl OperatorService {
         if operation.state.is_terminal()
             && get(status, "state") == Some(&s(operation.state.as_str()))
         {
-            operation.result_sent = true;
+            operation.result_received = true;
         }
     }
 
@@ -2481,11 +2484,16 @@ impl OperatorService {
 
     fn prepare_restart(&self, automatic: bool) -> Result<Value> {
         let mut state = self.state();
-        // A terminal client can disconnect after admission and collect its
-        // result later. Revoked agent sessions cannot recover their output.
+        // A terminal client can reconnect later. Agent calls get a bounded
+        // window for a final poll even when revocation withholds their output.
+        let now = Instant::now();
         let active_operation = state.operations.values().any(|operation| {
             !operation.state.is_terminal()
-                || (automatic && operation.agent_session_id.is_none() && !operation.result_sent)
+                || (automatic
+                    && !operation.result_received
+                    && operation
+                        .agent_status_deadline
+                        .is_none_or(|deadline| now < deadline))
         });
         if !state.leases.is_empty()
             || active_operation
@@ -2642,6 +2650,10 @@ impl OperatorService {
         }
         operation.result = result;
         operation.finished_at = Some(now_iso());
+        operation.agent_status_deadline = operation
+            .agent_session_id
+            .as_ref()
+            .map(|_| Instant::now() + AGENT_STATUS_GRACE);
         operation.secret_arguments.clear();
     }
 

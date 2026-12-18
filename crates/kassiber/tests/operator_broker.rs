@@ -1398,6 +1398,19 @@ fn desktop_quit_retires_its_broker_and_bridge_even_with_host_stdin_open() {
     let client = broker.client();
     let mut bridge = McpServer::start_desktop(&broker, &access);
     assert_eq!(reason(&bridge.call("status")), "agent_pairing_required");
+    // A terminal on a separate book shares this broker. Its result receipt
+    // must reach the server over real IPC so it can retire after both locks.
+    let (terminal, ..) = self::book(&broker);
+    let path = root(&terminal);
+    unlock(&client, &path, PASSPHRASE);
+    let result = run(
+        &client,
+        &path,
+        &PreparedArguments::new(argv(&["--data-root", &path, "--machine", "status"])),
+        None,
+    );
+    assert_eq!(text(&result, "state"), "completed");
+    client.lock(&path, None, false).unwrap();
     daemon.data("daemon.shutdown", "{}");
     assert!(daemon.child.wait().unwrap().success());
 

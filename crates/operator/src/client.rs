@@ -911,7 +911,7 @@ impl<H: Host> BrokerClient<H> {
     }
 
     fn reconcile(&self, operation_id: &PyStr) -> Result<Value> {
-        let status = match self.operation_status(operation_id) {
+        let status = match self.read_status(operation_id, true) {
             Ok(status) => status,
             Err(error) if error.is_connection() || error.app().is_some() => dict([
                 ("operation_id", Value::Str(operation_id.clone())),
@@ -920,9 +920,7 @@ impl<H: Host> BrokerClient<H> {
             ]),
             Err(error) => return Err(error),
         };
-        if as_str(get(&status, "state"))
-            .is_some_and(|state| KNOWN_OPERATION_STATES.iter().any(|known| state.is(known)))
-        {
+        if known_status(&status) {
             return Ok(status);
         }
         let reason = match get(&status, "reason") {
@@ -1045,13 +1043,11 @@ impl<H: Host> BrokerClient<H> {
 
     /// `operation_status`: an unreachable broker cannot prove a result.
     pub fn operation_status(&self, operation_id: &PyStr) -> Result<Value> {
-        match self.simple_request(
-            "operation_status",
-            vec![
-                ("operation_id", Value::Str(operation_id.clone())),
-                ("include_output", Value::Bool(true)),
-            ],
-        ) {
+        self.read_status(operation_id, false)
+    }
+
+    fn read_status(&self, operation_id: &PyStr, reconciling: bool) -> Result<Value> {
+        match self.operation_request("operation_status", operation_id, reconciling) {
             Err(error) if error.is_connection() => Ok(dict([
                 ("operation_id", Value::Str(operation_id.clone())),
                 ("state", s("result_unknown")),
@@ -1099,9 +1095,39 @@ impl<H: Host> BrokerClient<H> {
 
     /// `cancel`.
     pub fn cancel(&self, operation_id: &PyStr) -> Result<Value> {
-        self.simple_request(
-            "operation_cancel",
-            vec![("operation_id", Value::Str(operation_id.clone()))],
+        self.operation_request("operation_cancel", operation_id, false)
+    }
+
+    fn operation_request(
+        &self,
+        action: &str,
+        operation_id: &PyStr,
+        reconciling: bool,
+    ) -> Result<Value> {
+        let id = Value::Str(operation_id.clone());
+        let mut fields = vec![("operation_id", id.clone())];
+        if action == "operation_status" {
+            fields.push(("include_output", Value::Bool(true)));
+        }
+        self.with_channel(
+            CONNECT_TIMEOUT,
+            Some(SIMPLE_REQUEST_IO_TIMEOUT),
+            |channel| {
+                channel.send_json(&request(action, fields))?;
+                let response = receive(channel)?;
+                let data = data_from_response(&response)?;
+                // Reconciliation turns an unknown outcome into an error without
+                // its output. Keep that evidence for an explicit status query.
+                if get(&response, "receipt_required") == Some(&Value::Bool(true))
+                    && get(&data, "operation_id") == Some(&id)
+                    && (!reconciling || known_status(&data))
+                {
+                    // A lost receipt leaves the result retained. Never turn
+                    // an already decoded reply into a failed call.
+                    let _ = channel.send_json(&dict([("received", id)]));
+                }
+                Ok(data)
+            },
         )
     }
 
@@ -1325,6 +1351,11 @@ pub fn data_from_response(response: &Value) -> Result<Value> {
         Some(data @ Value::Dict(_)) => Ok(data.clone()),
         _ => Err(protocol("invalid broker response")),
     }
+}
+
+fn known_status(status: &Value) -> bool {
+    as_str(get(status, "state"))
+        .is_some_and(|state| KNOWN_OPERATION_STATES.iter().any(|known| state.is(known)))
 }
 
 fn receive_data(channel: &mut dyn FrameChannel) -> Result<Value> {

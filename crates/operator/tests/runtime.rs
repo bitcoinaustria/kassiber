@@ -217,6 +217,21 @@ fn only_refused_or_vanished_probes_allow_the_unlink() {
 }
 
 #[test]
+fn starting_during_socket_cleanup_can_win_the_released_lock() {
+    use kassiber_operator::runtime::{acquire_startup_lock, STARTUP_LOCK_FILENAME};
+    let dir = private_dir();
+    let lock = acquire_startup_lock(&dir.path().join(STARTUP_LOCK_FILENAME)).unwrap();
+    // The old socket is gone but the old listener still owns the election.
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(lock);
+    });
+    let replacement = listen(&overridden(dir.path()));
+    release.join().unwrap();
+    replacement.unwrap().close().unwrap();
+}
+
+#[test]
 fn startup_lock_prevents_a_second_listener_from_touching_endpoint() {
     let dir = private_dir();
     let mut server = listen(&overridden(dir.path())).unwrap();

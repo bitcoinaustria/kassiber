@@ -28,6 +28,63 @@ fn status_connection(text: &str) -> Connection {
 }
 
 #[test]
+fn receipt_follows_a_decoded_status_only_when_requested() {
+    let status = r#"{"state":"completed","operation_id":"op","stdout":"done"}"#;
+    let host = ScriptedHost::new(vec![
+        status_connection(status),
+        Connection::Replies(vec![reply(&format!(
+            r#"{{"ok":true,"receipt_required":true,"data":{status}}}"#
+        ))]),
+    ]);
+    let client = BrokerClient::new(host);
+    for _ in 0..2 {
+        assert_eq!(
+            client.operation_status(&PyStr::from("op")).unwrap(),
+            parse(status)
+        );
+    }
+    let log = client.host().log();
+    assert_eq!(log.connections[0].len(), 1);
+    assert_eq!(log.connections[1].len(), 2);
+    assert_eq!(log.sent()[2], parse(r#"{"received":"op"}"#));
+}
+
+#[test]
+fn reconciliation_keeps_unknown_outcome_evidence_for_an_explicit_query() {
+    let response = reply(
+        r#"{"ok":true,"receipt_required":true,"data":{"operation_id":"g.client.id","state":"result_unknown","stderr":"diagnostic"}}"#,
+    );
+    let host = ScriptedHost::new(vec![
+        generation_ping("g", true),
+        Connection::Refused,
+        Connection::Refused,
+        Connection::Replies(vec![response.clone()]),
+        Connection::Replies(vec![response]),
+    ])
+    .with_tokens(&["id"]);
+    let client = BrokerClient::new(host);
+    let error = client
+        .submit(
+            "/project",
+            &PreparedArguments::new(vec!["status".into()]),
+            None,
+            &SubmitOptions::new(),
+        )
+        .unwrap_err();
+    assert_eq!(code(&error), "operator_submission_result_unknown");
+    let status = client
+        .operation_status(&PyStr::from("g.client.id"))
+        .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&status, "stderr"),
+        Some(&Value::from("diagnostic"))
+    );
+    let log = client.host().log();
+    assert_eq!(log.connections[1].len(), 1);
+    assert_eq!(log.connections[2].len(), 2);
+}
+
+#[test]
 fn signed_cli_restarts_an_idle_mismatched_helper_broker() {
     let old = r#"{"broker": "running", "generation": "old-generation", "native_auth_available": true, "native_auth_identity": "untrusted-helper"}"#;
     let replacement = r#"{"broker": "running", "generation": "new-generation", "native_auth_available": true, "native_auth_identity": "signed-helper"}"#;

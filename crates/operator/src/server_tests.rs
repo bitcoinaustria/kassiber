@@ -1223,6 +1223,11 @@ fn idle_retirement_respects_terminal_leases_and_recent_connections() {
 
 #[test]
 fn automatic_retirement_waits_for_a_terminal_clients_full_result() {
+    check_result_receipts(true);
+    check_result_receipts(false);
+}
+
+fn check_result_receipts(cancel_first: bool) {
     use crate::service::{tests::Event, Dispatch, OperationResult};
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();
@@ -1232,7 +1237,8 @@ fn automatic_retirement_waits_for_a_terminal_clients_full_result() {
         assert!(gate.wait(Duration::from_secs(5)));
         Ok(OperationResult::new(0, "result", ""))
     });
-    let (server, service) = broker_with(&fake, Arc::new(NativeAuthUnavailable), runner);
+    let (mut server, service) = broker_with(&fake, Arc::new(NativeAuthUnavailable), runner);
+    Arc::get_mut(&mut server.inner).unwrap().retire_idle = true;
     let path = root(&tmp);
     unlock(&service, &path).unwrap();
     let accepted = service
@@ -1242,36 +1248,58 @@ fn automatic_retirement_waits_for_a_terminal_clients_full_result() {
     let queued = service
         .submit(&path, &["status".into()], SubmitRequest::default())
         .unwrap();
-    let cancel = |operation_id: &str| {
+    let cancel = |operation_id: &str, acknowledge: bool| {
         let mut channel = channel();
         channel.0.json.push_back(request(vec![
             ("action", s("operation_cancel")),
             ("operation_id", s(operation_id)),
         ]));
+        if acknowledge {
+            channel
+                .0
+                .json
+                .push_back(dict([("received", s(operation_id))]));
+        }
         server.serve_channel(&mut channel);
         text(&data(&channel.0.sent[0]), "state")
     };
-    assert_eq!(cancel(&text(&queued, "operation_id")), "cancelled");
+    let queued_id = text(&queued, "operation_id");
+    assert_eq!(cancel(&queued_id, cancel_first), "cancelled");
     release.set();
     let result = crate::service::tests::wait(&service, &id);
     service.lock(&path, None, false).unwrap();
-    assert_eq!(cancel(&id), "completed");
+    assert_eq!(cancel(&id, true), "completed");
     // A queued snapshot sent after completion cannot acknowledge the result.
-    service.note_status_sent(&accepted);
+    service.note_status_received(&accepted);
     assert!(!server.retire_if_idle(0));
-    let poll = |include| {
+    let poll = |include, receipt: Option<&str>| {
         let mut channel = channel();
         channel.0.json.push_back(request(vec![
             ("action", s("operation_status")),
             ("operation_id", s(&id)),
             ("include_output", Value::Bool(include)),
         ]));
+        if let Some(received) = receipt {
+            channel.0.json.push_back(dict([("received", s(received))]));
+        }
         server.serve_channel(&mut channel);
+        assert_eq!(
+            get(&channel.0.sent[0], "receipt_required"),
+            include.then_some(&Value::Bool(true))
+        );
         data(&channel.0.sent[0])
     };
-    assert_eq!(text(&poll(false), "state"), "completed");
+    assert_eq!(text(&poll(false, Some(&id)), "state"), "completed");
     assert!(!server.retire_if_idle(0));
-    assert_eq!(poll(true), result);
+    // A successful socket write can still be followed by EOF before receipt.
+    assert_eq!(poll(true, None), result);
+    assert_eq!(poll(true, Some(&queued_id)), result);
+    assert!(!server.retire_if_idle(0));
+    assert_eq!(poll(true, Some(&id)), result);
+    if !cancel_first {
+        assert!(!server.retire_if_idle(0));
+        assert_eq!(cancel(&queued_id, true), "cancelled");
+    }
     assert!(server.retire_if_idle(0));
 }
 

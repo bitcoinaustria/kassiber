@@ -164,11 +164,15 @@ the last client disconnects and a quiet interval passes. It checks every
 two seconds and needs two consecutive idle checks with no connections
 between them. The same check as `operator stop` protects terminal leases,
 running and queued operations, project transitions and pending cleanup.
-Automatic exit also waits for retained results from terminal clients until
-the broker successfully sends a full operation status, confirms cancellation,
-or evicts the result. A disconnected client can reconnect with its operation ID.
-An explicit `operator stop` can still discard those results. Revoked agent
-sessions cannot collect their output and do not keep the broker running.
+Automatic exit waits for a terminal client to acknowledge the full final
+status or confirmed cancellation, or for the cache to evict the result.
+The broker sets `receipt_required: true` on the reply envelope. After decoding
+the reply the client sends `{"received":"<operation-id>"}` on the same connection.
+If the connection drops first, or an older client omits the receipt, the client
+can reconnect with its operation ID. An explicit `operator stop` can still
+discard those results. Agent calls get up to ten seconds from completion for
+a final poll before automatic exit can discard an unacknowledged status.
+Revocation immediately withholds agent output throughout that interval.
 If the desktop connects to a broker already running for the terminal,
 the terminal retains control of its lifetime.
 
@@ -281,7 +285,9 @@ The broker is one process per logged-in OS user.
 Runtime directories are created without following symlinks, must be owned by
 the current user, and allow no group/other access. Named-pipe creation is the
 single-instance election on Windows. Unix uses a separate owner-only,
-non-blocking startup lock across stale probing, bind, and listen. A failed
+non-blocking startup lock across stale probing, bind, and listen. A new
+listener retries a busy lock for up to 250 ms so a retiring listener can
+finish removing its socket and release the lock. A failed
 election connects to the winner; stale Unix socket files are removed only by
 the startup-lock holder after an ownership/permission check, and listener
 shutdown unlinks only the exact socket inode it created.
@@ -465,6 +471,9 @@ advertised only where a command has a cooperative cancellation contract;
 otherwise cancel returns an accurate `not_cancellable` result.
 If Ctrl-C arrives during a CLI status poll, the CLI delivers any final
 result that poll returns. It requests cancellation if work is still pending.
+If the submission reply is lost, the CLI uses a final result recovered
+during reconciliation directly. When reconciliation can only report an
+unknown outcome, it leaves the retained status for explicit inspection.
 
 Lock or expiry immediately drains and cancels queued work, wipes its staged
 secrets, and releases queue capacity. A running child is allowed to finish or

@@ -482,6 +482,11 @@ fn submit_and_wait<H: Host>(
         );
     }
     let _ = out.stderr.flush();
+    // Admission replies (including replays) carry broker_build but omit
+    // output. Reconciliation returns the full status, already acknowledged.
+    if get(&accepted, "broker_build").is_none() && terminal_status(&accepted) {
+        return Ok(deliver(&accepted, &operation_id, out));
+    }
     let completed = match wait(client, waiting.as_ref(), &operation_id)? {
         Some(completed) => completed,
         None => return interrupted(client, &operation_id, out),
@@ -508,6 +513,14 @@ fn interrupted<H: Host>(
     Ok(130)
 }
 
+fn terminal_status(status: &Value) -> bool {
+    as_str(get(status, "state")).is_some_and(|state| {
+        kassiber_operator::client::TERMINAL_OPERATION_STATES
+            .iter()
+            .any(|terminal| state.is(terminal))
+    })
+}
+
 /// Ctrl-C cancels pending work. A terminal reply already delivered by the
 /// broker wins the race, since it may be the caller's last copy of the result.
 fn wait<H: Host>(
@@ -521,11 +534,7 @@ fn wait<H: Host>(
             return Ok(None);
         }
         let status = client.operation_status(operation_id).map_err(app_error)?;
-        if as_str(get(&status, "state")).is_some_and(|state| {
-            kassiber_operator::client::TERMINAL_OPERATION_STATES
-                .iter()
-                .any(|terminal| state.is(terminal))
-        }) {
+        if terminal_status(&status) {
             return Ok(Some(status));
         }
         if waiting.interrupted() {
@@ -976,6 +985,32 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(get(&sent[0], "action"), Some(&s("ping")));
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn reconciled_result_survives_retirement_after_receipt() {
+        let endpoint = Endpoint::default();
+        let ping = kassiber_pytext::loads(
+            r#"{"ok":true,"data":{"generation":"g","build":{"version":"1","origin":"this"},"caller_context":true}}"#,
+        ).unwrap();
+        let completed = kassiber_pytext::loads(
+            r#"{"ok":true,"receipt_required":true,"data":{"operation_id":"g.client.00000000000000000000000000000000","state":"completed","stdout":"saved","stderr":"done","exit_code":0}}"#,
+        ).unwrap();
+        // Lose the initial submission reply and the retry, then recover the
+        // result through status. No broker remains to answer a second poll.
+        endpoint.connections.lock().unwrap().extend([
+            Some(vec![ping]),
+            None,
+            None,
+            Some(vec![completed]),
+        ]);
+        let (result, sent, stderr) = submit(endpoint);
+        assert_eq!(result.unwrap(), 0);
+        assert!(stderr.ends_with(b"done"));
+        assert_eq!(
+            get(sent.last().unwrap(), "received"),
+            Some(&s("g.client.00000000000000000000000000000000"))
+        );
     }
 
     #[test]
