@@ -98,16 +98,17 @@ not use a sample wallet’s network to configure the book.
    starting the camera each require a separate action. Ledger Live CSV
    import has its own entry.
    **Address list** watches individual addresses.
-2. Under **Wallet type**, choose **Single signature** or **Multisig**, then select the **Script type**.
-   Open **Details** beside **Script type** to preview the script with local
-   names or slot numbers in place of public keys.
+2. Under **Policy type**, choose **Single signature** or **Multisig**, then select the **Script type**.
+   Expand the **Script type** label to preview the script with local names
+   or slot numbers in place of public keys.
    Native SegWit is the default in both cases. Single signature also
    supports Taproot, nested SegWit and legacy. Multisig uses sorted keys
    and also supports nested SegWit and legacy. Legacy and nested SegWit
    wallets are watch-only even when Pro is enabled.
    The multisig preset is 2 of 3. Drag the left handle to set the required
    signatures and the right handle to set the total number of signers.
-   The count updates as you drag. Release to apply or press Escape to cancel.
+   **M of N** shows the count as you drag. Release to apply or press Escape to cancel.
+   The scale starts at 1–9 and grows by one when you reach its right edge.
    You can also Tab to either handle and use the arrow keys.
    Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
    allows 2 to 15. Individual devices may support fewer keys.

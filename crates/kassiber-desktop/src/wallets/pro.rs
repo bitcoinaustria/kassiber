@@ -70,14 +70,21 @@ enum PolicyChange {
     Script(Script),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PolicyMenu {
+    Type,
+    Script,
+}
+
 #[derive(Default)]
 pub(super) struct Setup {
     simulation: bool,
     script: Script,
-    menu: bool,
+    menu: Option<PolicyMenu>,
     advanced: bool,
     pending_change: Option<PolicyChange>,
     quorum_preview: Option<(usize, usize)>,
+    quorum_extent: usize,
     parent: Option<Parent>,
     shared_index: TextEdit,
     pub open: bool,
@@ -170,7 +177,7 @@ impl Setup {
     // Changing the threshold keeps all signers. A smaller roster only
     // discards trailing slots, while a different script invalidates every key.
     fn request_change(&mut self, change: PolicyChange) {
-        self.menu = false;
+        self.menu = None;
         let start = match change {
             PolicyChange::Script(script) if self.script == script => return,
             PolicyChange::Count(n) if (n == 1) == (self.slots.len() == 1) => {
@@ -204,7 +211,7 @@ impl Setup {
     }
 
     fn switch_script(&mut self, script: Script) {
-        self.menu = false;
+        self.menu = None;
         if script == self.script
             || !Script::choices(self.slots.len() > 1).contains(&script)
             || self.busy.is_some()
@@ -255,7 +262,7 @@ impl Setup {
         self.serial += 1;
         self.review = None;
         self.setup = Value::Null;
-        self.menu = false;
+        self.menu = None;
         if (n == 1) != (self.slots.len() == 1) {
             self.slots.clear();
         }
@@ -269,6 +276,13 @@ impl Setup {
                 .unwrap_or(Script::choices(n > 1)[0]);
         }
         let n = n.clamp(1, self.script.max_signers());
+        // Keep the scale fixed during drags and when stepping back from its end.
+        self.quorum_preview = None;
+        self.quorum_extent = if n == 1 {
+            0
+        } else {
+            self.quorum_extent.max(n + 1)
+        };
         let suggested = self.parent.as_ref().map_or(Some(0), |p| {
             if (n == 1) == (p.total == 1) {
                 p.index
@@ -1090,72 +1104,114 @@ fn parent_panel(tk: &Tk, s: &Setup, items: &mut Vec<El>, actions: &mut Vec<El>) 
     actions.push(next);
 }
 
-fn script_field(tk: &Tk, s: &Setup, layer: &mut Vec<El>) -> El {
+fn policy_row(tk: &Tk, label: El, field: El) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(label.w(tk.r(5.5)))
+        .child(field.w(0.).min_w(0.).grow(1.))
+}
+
+fn policy_field(tk: &Tk, s: &Setup, layer: &mut Vec<El>, menu: PolicyMenu) -> El {
     use super::add::btcpay::form::{select_menu, select_trigger};
     use crate::ui::popup::{Kind, trigger};
-    let label = t("connections:add.descriptor.scriptTypeLabel");
-    let title = |script: Script| t(&format!("connections:pro.scripts.{}", script.id()));
-    let key = "pro-script";
-    let full = title(s.script);
+    let multi = s.slots.len() > 1;
+    let script_name = |script: Script| t(&format!("connections:pro.scripts.{}", script.id()));
+    let (key, label, current, full) = match menu {
+        PolicyMenu::Type => (
+            "pro-type",
+            t("connections:pro.title"),
+            if multi { "multi" } else { "single" },
+            t(if multi {
+                "connections:pro.multi"
+            } else {
+                "connections:pro.single"
+            }),
+        ),
+        PolicyMenu::Script => (
+            "pro-script",
+            t("connections:add.descriptor.scriptTypeLabel"),
+            s.script.id(),
+            script_name(s.script),
+        ),
+    };
     let shown = full
         .rsplit_once(" · BIP")
         .map_or(full.as_str(), |(name, _)| name);
-    let select = select_trigger(tk, key, &label, shown, true, false)
-        .help(full)
-        .expanded(s.menu);
-    let select = trigger(select, Kind::Listbox, s.menu, |a: &mut App| {
-        let s = &mut a.wallets.pro;
-        s.menu = !s.menu;
+    let select = select_trigger(tk, key, &label, shown, true, false).help(full);
+    let open = s.menu == Some(menu);
+    let select = trigger(select, Kind::Listbox, open, move |a: &mut App| {
+        a.wallets.pro.menu = (!open).then_some(menu);
     });
-    if s.menu {
-        let options = Script::choices(s.slots.len() > 1)
-            .iter()
-            .map(|&script| (script.id().to_owned(), title(script), true, None))
-            .collect();
+    if open {
+        let options = match menu {
+            PolicyMenu::Type => vec![
+                ("single".into(), t("connections:pro.single"), true, None),
+                ("multi".into(), t("connections:pro.multi"), true, None),
+            ],
+            PolicyMenu::Script => Script::choices(multi)
+                .iter()
+                .map(|&script| (script.id().to_owned(), script_name(script), true, None))
+                .collect(),
+        };
         select_menu(
             tk,
             layer,
             key,
-            tk.r(22.),
+            tk.r(if menu == PolicyMenu::Type { 14. } else { 22. }),
             options,
-            s.script.id(),
-            |a| a.wallets.pro.menu = false,
-            |a, value| {
+            current,
+            |a| a.wallets.pro.menu = None,
+            move |a, value| {
                 let s = &mut a.wallets.pro;
-                if let Some(script) = Script::choices(s.slots.len() > 1)
-                    .iter()
-                    .find(|v| v.id() == value)
-                {
-                    s.request_change(PolicyChange::Script(*script));
+                if value == current {
+                    return;
+                }
+                match menu {
+                    PolicyMenu::Type => {
+                        s.request_change(PolicyChange::Count(if value == "multi" { 3 } else { 1 }))
+                    }
+                    PolicyMenu::Script => {
+                        if let Some(script) = Script::choices(s.slots.len() > 1)
+                            .iter()
+                            .find(|v| v.id() == value)
+                        {
+                            s.request_change(PolicyChange::Script(*script));
+                        }
+                    }
                 }
             },
         );
     }
-    let mut heading = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(caption(tk, &label));
-    if s.adding {
-        heading = heading.child(
-            button(
-                tk,
-                "pro-advanced",
-                Variant::Ghost,
-                Size::Xs,
-                Some(if s.advanced {
+    let mut name = caption(tk, &label);
+    if menu == PolicyMenu::Script && s.adding {
+        let details = format!("{} · {}", label, t("common:field.details"));
+        name = row()
+            .key("pro-advanced")
+            .role("button")
+            .focusable(true)
+            .label(details.clone())
+            .help(details)
+            .expanded(s.advanced)
+            .center_y()
+            .gap(tk.r(0.25))
+            .min_h(tk.r(2.))
+            .hover(tk.accent)
+            .radius(tk.r(0.3))
+            .child(name)
+            .child(ic(
+                if s.advanced {
                     &I::CHEVRON_DOWN
                 } else {
                     &I::CHEVRON_RIGHT
-                }),
-                &t("common:field.details"),
-                true,
-            )
-            .expanded(s.advanced)
-            .on_press(|a: &mut App| a.wallets.pro.advanced = !a.wallets.pro.advanced),
-        );
+                },
+                tk.r(0.8),
+                tk.muted_fg,
+            ))
+            .on_press(|a: &mut App| a.wallets.pro.advanced = !a.wallets.pro.advanced);
     }
-    ui::group(tk, vec![heading, select])
+    policy_row(tk, name, select)
 }
 
 fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
@@ -1257,54 +1313,36 @@ fn policy_panel(
     layout: workspace::Layout,
     layer: &mut Vec<El>,
 ) -> El {
-    let n = s.slots.len();
-    let mut types = Vec::new();
-    for (multi, key) in [(false, "single"), (true, "multi")] {
-        let selected = multi == (n > 1);
-        let mut segment = crate::ui::segment(
-            tk,
-            &format!("pro-{key}"),
-            t(&format!("connections:pro.{key}")),
-            selected,
-        );
-        if selected && tk.dark {
-            segment = segment
-                .fill(tk.fg.alpha(0.14))
-                .border(1., tk.fg.alpha(0.12));
-        }
-        types.push(
-            segment
-                .h(tk.r(1.875))
-                .radius(tk.r(0.4))
-                .grow(1.)
+    let fields = col()
+        .w_full()
+        .gap(tk.r(0.75))
+        .child(policy_field(tk, s, layer, PolicyMenu::Type))
+        .child(policy_field(tk, s, layer, PolicyMenu::Script));
+    let wide = layout.width >= tk.r(40.);
+    let controls = if wide {
+        row()
+            .gap(tk.r(if layout.roomy_setup(tk) { 3. } else { 1.25 }))
+            .child(fields.w(0.).min_w(0.).grow(1.))
+            .child(
+                if s.slots.len() > 1 {
+                    quorum::control(tk, s, cx)
+                } else {
+                    rune::el()
+                }
                 .w(0.)
-                .on_press(move |a: &mut App| {
-                    let s = &mut a.wallets.pro;
-                    if multi != (s.slots.len() > 1) {
-                        s.request_change(PolicyChange::Count(if multi { 3 } else { 1 }));
-                    }
-                }),
-        );
-    }
-    let label = t("connections:pro.title");
-    let rule = ui::group(
-        tk,
-        vec![
-            row()
-                .center_y()
-                .min_h(tk.r(if s.adding { 1.75 } else { 0. }))
-                .child(caption(tk, &label)),
-            crate::ui::segmented(tk, types)
-                .w_full()
-                .h(tk.r(2.25))
-                .padding(tk.r(0.1875))
-                .radius(tk.r(0.55))
-                .label(label),
-        ],
-    );
-    let script = script_field(tk, s, layer).key("pro-script-group");
-    let controls = setup_columns(tk, layout, rule.key("pro-rule"), script).key("pro-types");
-    let mut policy = col().w_full().gap(tk.r(1.)).child(controls);
+                .min_w(0.)
+                .grow(1.),
+            )
+    } else {
+        col()
+            .gap(tk.r(0.75))
+            .child(fields)
+            .children((s.slots.len() > 1).then(|| quorum::control(tk, s, cx)))
+    };
+    let mut policy = col()
+        .w_full()
+        .gap(tk.r(1.))
+        .child(controls.w_full().key("pro-types"));
     if matches!(
         s.script,
         Script::Pkh | Script::ShWpkh | Script::ShWsh | Script::Sh
@@ -1322,9 +1360,6 @@ fn policy_panel(
                     .key("pro-path-hint"),
             );
         }
-    }
-    if n > 1 {
-        policy = policy.child(quorum::control(tk, s, cx));
     }
     policy
 }
@@ -1740,8 +1775,8 @@ pub(super) fn escape(a: &mut App) {
     let s = &a.wallets.pro;
     if s.pending_change.is_some() {
         a.wallets.pro.pending_change = None;
-    } else if s.menu {
-        a.wallets.pro.menu = false;
+    } else if s.menu.is_some() {
+        a.wallets.pro.menu = None;
     } else if s.discovery.is_some() {
         discovery::back(a);
     } else if s.slots.is_empty() && s.catalog.is_some() {
@@ -1987,7 +2022,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
     // Keep the footer in place as the user switches between signer tabs.
     // The dialog host caps the height and the body scrolls in short windows.
     if in_dialog(a) && s.adding && s.slots.len() > 1 && step == 0 && s.pending_change.is_none() {
-        page.h(tk.r(45.))
+        page.h(tk.r(41.))
     } else {
         page
     }
@@ -2155,23 +2190,27 @@ mod tests {
                     .rect
             };
             settle(&mut rt);
-            rt.click("pro-multi");
+            rt.click("pro-type");
+            settle(&mut rt);
+            rt.click("pro-type-opt-multi");
             settle(&mut rt);
             let quorum = rect(&rt, "pro-quorum");
-            for key in ["pro-multi", "pro-script"] {
-                let field = rect(&rt, key);
-                assert!(
-                    quorum[1] >= field[1] + field[3],
-                    "quorum must be below {key}"
-                );
-            }
+            let kind = rect(&rt, "pro-type");
+            let script = rect(&rt, "pro-script");
+            assert!(script[1] >= kind[1] + kind[3]);
+            assert!(quorum[0] > kind[0] + kind[2]);
+            assert!((quorum[1] - kind[1]).abs() < 1.);
+            assert!((rect(&rt, "pro-quorum-value")[1] - script[1]).abs() < 10.);
+            assert!(
+                rt.find("pro-tick-label-9").is_some() && rt.find("pro-tick-label-10").is_none()
+            );
             let footer = rect(&rt, "wallet-task-actions");
             assert!(footer[1] + footer[3] <= size.1);
             rt.click("pro-advanced");
             settle(&mut rt);
             let details = rect(&rt, "pro-policy-summary");
             assert!(details[1] > rect(&rt, "pro-script")[1]);
-            assert!(details[1] + details[3] <= rect(&rt, "pro-quorum")[1]);
+            assert!(details[1] + details[3] <= rect(&rt, "pro-slots")[1]);
             rt.click("pro-advanced");
             settle(&mut rt);
             assert!(rt.find("pro-policy-summary").is_none());
@@ -2332,24 +2371,22 @@ mod tests {
             let script = rect("pro-script");
             let edit = rect("pro-custom-path");
             assert!(rt.find("pro-slots").is_none());
+            let rule = rect("pro-type");
+            assert!(script[1] >= rule[1] + rule[3]);
+            assert!((rule[0] - script[0]).abs() < 1.);
+            assert!(edit[1] > script[1] + script[3]);
+            assert!(rt.find("pro-quorum").is_none());
             if size.0 > 1000. {
-                let rule = rect("pro-single");
-                assert!(script[0] > rule[0] + rule[2]);
-                assert!((rule[1] - script[1]).abs() < 4.);
-                assert!(edit[1] > script[1] + script[3]);
                 let last = rect("pro-other-method");
                 let gap = read[1] - (last[1] + last[3]);
                 assert!((0.0..rt.state.tk().r(3.)).contains(&gap), "gap {gap}");
-            } else {
-                if size.0 > 600. {
-                    assert!(script[0] > rect("pro-single")[0]);
-                } else {
-                    assert!(script[1] > rect("pro-single")[1]);
-                }
-                assert!(edit[1] > script[1] + script[3]);
-            }
-            if size.0 > 1000. {
-                for key in ["pro-multi", "pro-slot-1", "pro-manual", "pro-slot-0"] {
+                for key in [
+                    "pro-type",
+                    "pro-type-opt-multi",
+                    "pro-slot-1",
+                    "pro-manual",
+                    "pro-slot-0",
+                ] {
                     assert!(rt.find(key).is_some(), "missing {key}");
                     rt.click(key);
                     rt.settle_all();

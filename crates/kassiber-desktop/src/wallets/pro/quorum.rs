@@ -25,39 +25,27 @@ fn change(s: &mut Setup, handle: RangeHandle, value: usize, done: bool) {
 
 pub(super) fn control(tk: &Tk, s: &Setup, cx: &rune::Cx<App>) -> El {
     let (k, n) = s.quorum_preview.unwrap_or((s.k, s.slots.len()));
-    let max = s.script.max_signers();
+    let max = s.quorum_extent.max(9).min(s.script.max_signers());
     let label = t("connections:pro.quorumLabel");
     let total = t("connections:pro.total");
     let value = tr(
         "connections:pro.quorumValue",
         &[("k", &k.to_string()), ("n", &n.to_string())],
     );
-    let heading = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .child(caption(tk, &label))
-        .child(
-            text(value.clone())
-                .key("pro-quorum-value")
-                .font(tk.tsm(600.).features("'tnum' 1"))
-                .color(tk.fg),
-        );
-
     let h = tk.r(2.25);
     let w = cx
         .layout_size("pro-quorum")
         .map_or(tk.r(20.), |size| size[0])
         .max(tk.r(2.));
     let inset = tk.r(0.875);
-    let y = tk.r(0.625);
+    let y = tk.r(0.48);
     let step = (w - inset * 2.) / (max - 1) as f32;
     let x = |v: usize| inset + (v - 1) as f32 * step;
     let mid = (x(k) + x(n)) / 2.;
     let rail = |from: f32, to: f32, color| {
-        el().absolute(from, y - 1.5)
-            .size(to - from, 3.)
-            .radius(1.5)
+        el().absolute(from, y - 1.)
+            .size(to - from, 2.)
+            .radius(1.)
             .fill(color)
             .inert()
     };
@@ -68,21 +56,14 @@ pub(super) fn control(tk: &Tk, s: &Setup, cx: &rune::Cx<App>) -> El {
         .child(rail(x(k), x(n), tk.chart_btc));
     for v in 1..=max {
         let active = v == k || v == n;
-        if !active {
-            track = track.child(
-                el().key(format!("pro-tick-{v}"))
-                    .absolute(x(v) - 2., y - 2.)
-                    .size(4., 4.)
-                    .radius(2.)
-                    .fill(if v > k && v < n {
-                        tk.chart_btc
-                    } else {
-                        tk.muted_fg
-                    })
-                    .inert(),
-            );
-        }
-        if step >= tk.r(1.5) || v == 1 || v == max || (v % 5 == 0 && max - v > 1) {
+        track = track.child(
+            el().key(format!("pro-tick-{v}"))
+                .absolute(x(v) - 0.5, tk.r(1.0))
+                .size(1., tk.r(0.2))
+                .fill(tk.muted_fg.alpha(0.65))
+                .inert(),
+        );
+        if step >= tk.r(1.25) || v == 1 || v == max || (v % 5 == 0 && max - v > 1) {
             track = track.child(
                 row()
                     .key(format!("pro-tick-label-{v}"))
@@ -131,7 +112,7 @@ pub(super) fn control(tk: &Tk, s: &Setup, cx: &rune::Cx<App>) -> El {
         .fallback_width(w)
         .label(label.clone())
         .low_label(label)
-        .high_label(total)
+        .high_label(total.clone())
         .low_value_text(value)
         .high_value_text(n.to_string())
         .container(track)
@@ -148,7 +129,25 @@ pub(super) fn control(tk: &Tk, s: &Setup, cx: &rune::Cx<App>) -> El {
         .build_parts();
     // A one-of-N wallet still needs at least two signers in multisig mode.
     let high = high.range_value(n as f64, k.max(2) as f64, max as f64);
-    ui::group(tk, vec![heading, track.child(low).child(high)]).key("pro-count")
+    col()
+        .key("pro-count")
+        .w_full()
+        .gap(tk.r(0.75))
+        .child(policy_row(
+            tk,
+            caption(tk, &total),
+            track.child(low).child(high),
+        ))
+        .child(policy_row(
+            tk,
+            caption(tk, &t("connections:pro.quorumRatio")),
+            row().center_y().h(h).child(
+                text(format!("{k} / {n}"))
+                    .key("pro-quorum-value")
+                    .font(tk.tsm(500.).features("'tnum' 1"))
+                    .color(tk.fg),
+            ),
+        ))
 }
 
 #[cfg(test)]
@@ -206,6 +205,8 @@ mod tests {
         };
         assert_eq!(drag(&mut rt, high, 2., true), Some((2, 5)));
         assert_eq!(rt.state.wallets.pro.slots.len(), 3);
+        assert_eq!(drag(&mut rt, high, 6., true), Some((2, 9)));
+        assert!(rt.find("pro-tick-label-10").is_none());
         assert_eq!(drag(&mut rt, low, 1., false), Some((3, 3)));
         assert_eq!(rt.state.wallets.pro.k, 3);
         assert!(point(&rt, low).0 < point(&rt, high).0);
@@ -221,6 +222,23 @@ mod tests {
         assert!(matches!(s.pending_change, Some(PolicyChange::Count(2))));
         assert_eq!(s.slots.len(), 5);
         assert_eq!(s.slots[3].name.text, "Backup");
+    }
+
+    #[test]
+    fn scale_extends_on_release_without_moving_the_ticks_on_the_way_back() {
+        let mut s = Setup::default();
+        s.resize(3);
+        change(&mut s, RangeHandle::High, 9, false);
+        assert!(s.quorum_extent <= 9);
+        change(&mut s, RangeHandle::High, 9, true);
+        assert_eq!(s.quorum_extent, 10);
+        change(&mut s, RangeHandle::High, 10, true);
+        assert_eq!(s.quorum_extent, 11);
+        change(&mut s, RangeHandle::High, 3, true);
+        assert_eq!(s.quorum_extent, 11);
+        s.resize(1);
+        s.resize(3);
+        assert!(s.quorum_extent <= 9);
     }
 
     #[test]

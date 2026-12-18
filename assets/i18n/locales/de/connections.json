@@ -259,6 +259,7 @@
   "pro": {
     "usbDevice": "USB-Gerät",
     "quorumLabel": "Benötigte Signaturen",
+    "quorumRatio": "M von N",
     "quorumValue": "{{k}} von {{n}}",
     "simulationBadge": "Simulation",
     "simulateRead": "USB-Auslesen simulieren",
@@ -397,7 +398,7 @@
     "origin": "Gib bei einem reinen xpub den Master-Fingerabdruck des Geräts ein. Ist er im Export enthalten, lass das Feld leer.",
     "clear": "Schlüssel entfernen",
     "launch": "Hardware-Wallet",
-    "title": "Wallet-Typ",
+    "title": "Signaturtyp",
     "check": "Wallet-Konfiguration prüfen",
     "help": "Nur öffentliche Schlüssel. Behalte die Wiederherstellungswörter auf deinem Gerät.",
     "name": "Wallet-Name",
