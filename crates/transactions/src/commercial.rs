@@ -438,7 +438,7 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
         "SELECT external_id FROM transactions WHERE profile_id=? AND id=?",
         [scope.profile_id, &id],
     )?;
-    let selected = rows(conn, CONTEXT_SQL, [scope.profile_id, &id])?;
+    let selected = rows(conn, &context_sql(), [scope.profile_id, &id])?;
     let mut links = Vec::new();
     let mut btcpay = Vec::new();
     let mut documents = Vec::new();
@@ -484,7 +484,9 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
                 receipts::eligible_quote(text(row, "payment_raw"), &value(&payment, "amount_msat"))?
             {
                 kassiber_envelope::set(&mut payment, "fiat_value_exact", fiat);
-                kassiber_envelope::set(&mut payment, "quoted_rate_exact", rate.clone());
+                if truthy(&value(row, "current_payment")) {
+                    kassiber_envelope::set(&mut payment, "quoted_rate_exact", rate.clone());
+                }
                 kassiber_envelope::set(&mut payment, "fiat_rate_exact", rate);
             }
         }
@@ -631,8 +633,11 @@ fn context(conn: &Connection, scope: &Scope<'_>, reference: &str) -> Result<Valu
     ]))
 }
 
-const CONTEXT_SQL: &str = r#"SELECT cl.*, p.invoice_id, p.payment_id,
+fn context_sql() -> String {
+    format!(
+        r#"SELECT cl.*, p.invoice_id, p.payment_id,
                d.label AS document_label,
+               lower(p.status)='settled' AND ({current_invoice}) AS current_payment,
                p.id AS payment_record_id, p.record_type AS payment_record_type, p.raw_json AS payment_raw,
                p.invoice_id AS payment_invoice_id,
                p.payment_id AS payment_payment_id, p.order_id AS payment_order_id,
@@ -683,4 +688,7 @@ const CONTEXT_SQL: &str = r#"SELECT cl.*, p.invoice_id, p.payment_id,
         LEFT JOIN external_documents d ON d.id = cl.document_id
         WHERE cl.profile_id = ? AND cl.transaction_id = ?
           AND cl.state IN ('suggested', 'reviewed')
-        ORDER BY cl.reviewed_at DESC, cl.created_at DESC, cl.id DESC"#;
+        ORDER BY cl.reviewed_at DESC, cl.created_at DESC, cl.id DESC"#,
+        current_invoice = receipts::CURRENT_INVOICE
+    )
+}

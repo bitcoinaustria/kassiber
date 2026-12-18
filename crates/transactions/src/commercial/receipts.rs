@@ -5,16 +5,16 @@ use super::*;
 // Payment rows are retained for audit even if they disappear on the next
 // read. The adapter saves sorted JSON for both records. Require membership
 // in the latest hydrated invoice, even for two refreshes in the same second.
-const CURRENT_INVOICE: &str = r#"
- JOIN btcpay_provenance_records i ON i.profile_id=p.profile_id
-    AND i.backend_name=p.backend_name AND i.store_id=p.store_id
-    AND i.record_type='invoice' AND i.invoice_id=p.invoice_id
-    AND i.stable_key='btcpay:'||p.store_id||':invoice:'||p.invoice_id
-    AND p.stable_key=i.stable_key||':payment:'||p.payment_id
-    AND p.invoice_id!='' AND p.payment_id!='' AND i.order_id IS p.order_id
-    AND i.updated_at=p.updated_at AND lower(i.status)='settled'
-    AND CASE WHEN json_valid(i.raw_json) AND json_valid(p.raw_json) THEN
-        EXISTS (SELECT 1 FROM json_each(i.raw_json,'$.payments') m
+pub(super) const CURRENT_INVOICE: &str = r#"
+    inv.profile_id=p.profile_id
+    AND inv.backend_name=p.backend_name AND inv.store_id=p.store_id
+    AND inv.record_type='invoice' AND inv.invoice_id=p.invoice_id
+    AND inv.stable_key='btcpay:'||p.store_id||':invoice:'||p.invoice_id
+    AND p.stable_key=inv.stable_key||':payment:'||p.payment_id
+    AND p.invoice_id!='' AND p.payment_id!='' AND inv.order_id IS p.order_id
+    AND inv.updated_at=p.updated_at AND lower(inv.status)='settled'
+    AND CASE WHEN json_valid(inv.raw_json) AND json_valid(p.raw_json) THEN
+        EXISTS (SELECT 1 FROM json_each(inv.raw_json,'$.payments') m
                 WHERE m.type='object' AND m.value=json(p.raw_json)) END
 "#;
 
@@ -28,7 +28,7 @@ fn claims() -> String {
         r#"
 WITH payments AS (
   SELECT p.id,p.stable_key,p.txid,p.payment_hash FROM btcpay_provenance_records p
-  {CURRENT_INVOICE}
+  JOIN btcpay_provenance_records inv ON {CURRENT_INVOICE}
   WHERE p.profile_id=?1 AND p.record_type='payment'
 ), candidates AS (
   SELECT id, external_id, lower(payment_hash) AS hash, excluded
@@ -299,7 +299,7 @@ pub(crate) fn description(conn: &Connection, row: &Value) -> Result<Option<Value
            WHERE r.type='object' AND json_extract(r.value,'$.store_id')=p.store_id AND lower(json_extract(r.value,'$.backend'))=p.backend_name
            LIMIT 1),p.store_id) AS store
         FROM commercial_links l JOIN btcpay_provenance_records p ON p.id=l.btcpay_record_id
-        {CURRENT_INVOICE}
+        JOIN btcpay_provenance_records inv ON {CURRENT_INVOICE}
         JOIN transactions t ON t.id=l.transaction_id AND t.profile_id=p.profile_id JOIN wallets w ON w.id=t.wallet_id
         WHERE l.transaction_id=? AND l.link_type='btcpay_payment_transaction' AND l.state!='rejected'
           AND p.record_type='payment' AND lower(p.status)='settled' AND p.amount=t.amount AND t.asset=p.asset
@@ -466,24 +466,26 @@ fn reconcile_receipts(
         [profile, wallet, store],
     )? {
         let tx = text(&record, "receipt");
-        // Cached invoices and excluded receipts can justify keeping
-        // an existing quote, never applying a new price or suggestion.
-        let Some((scope, _)) = fetched.filter(|(_, backend)| {
-            text(&record, "backend_name").eq_ignore_ascii_case(backend)
-                && !truthy(&value(&record, "excluded"))
-        }) else {
-            if stale.get(tx).map(String::as_str) == Some(text(&record, "stable_key"))
-                && quote_is_current(&record)?
-            {
-                stale.remove(tx);
-            }
-            continue;
-        };
         let id = value(&record, "receipt");
-        if review::custody_review(conn, profile, &id)?.is_some() {
-            stale.remove(tx);
-            continue;
-        }
+        let scope = match fetched {
+            Some((scope, backend))
+                if text(&record, "backend_name").eq_ignore_ascii_case(backend)
+                    && !truthy(&value(&record, "excluded"))
+                    && review::custody_review(conn, profile, &id)?.is_none() =>
+            {
+                scope
+            }
+            // Cached invoices, exclusions and active custody reviews can
+            // retain a current quote but cannot apply a new price or link.
+            _ => {
+                if stale.get(tx).map(String::as_str) == Some(text(&record, "stable_key"))
+                    && quote_is_current(&record)?
+                {
+                    stale.remove(tx);
+                }
+                continue;
+            }
+        };
         // General suggestions are capped. Older receipts still need the
         // review link and invoice details when the first sync is large.
         if !truthy(&value(&record, "linked")) {

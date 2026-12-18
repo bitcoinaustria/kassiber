@@ -1242,6 +1242,66 @@ fn an_unusable_quote_leaves_the_market_price_and_does_not_block_the_receipt_pass
     );
 }
 
+fn capture_chain_quote(conn: &Connection, store: &str, txid: &str, rate: &str) {
+    let invoice = kassiber_pytext::loads(&format!(
+        r#"{{
+        "store_id":"{store}","invoice_id":"inv","currency":"EUR","amount":"10","status":"Settled",
+        "invoice":{{"payments":[{{"value":"0.0002","rate":"{rate}"}}]}},
+        "payments":[{{"payment_id":"p","payment_method_id":"BTC-CHAIN","amount":"0.0002",
+          "rate":"{rate}","txid":"{txid}","payment":{{"value":"0.0002","rate":"{rate}"}}}}]
+    }}"#
+    ))
+    .unwrap();
+    kassiber_transactions::btcpay_records::upsert_provenance(
+        conn,
+        &scope(),
+        "merchant",
+        &[invoice],
+    )
+    .unwrap();
+}
+
+#[test]
+fn custody_review_can_retain_only_a_current_automatic_quote() {
+    use commercial::ReceiptSync::{Fetched, RevalidateOnly};
+    let (_dir, book) = book();
+    let conn = book.connection();
+    let txid = live_chain_wallet(conn, 20000000);
+    let sync = |mode| {
+        commercial::sync_receipts(conn, &scope(), "wallet", "merchant", "store", mode).unwrap()
+    };
+    capture_chain_quote(conn, "store", &txid, "50000");
+    assert_eq!(sync(Fetched), 1);
+    conn.execute_batch(
+        "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+         VALUES('cc','cc','w','p',1,'transfer','active','2025');
+         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,created_at)
+         VALUES('leg','cc','w','p',0,'destination','bitcoin','BTC','btc','msat',20000000,'tx','2025');",
+    ).unwrap();
+    for mode in [Fetched, RevalidateOnly] {
+        conn.execute_batch("SAVEPOINT custody").unwrap();
+        assert_eq!(sync(mode), 0);
+        assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
+        let before = version(conn);
+        capture_chain_quote(conn, "store", &txid, "52000");
+        assert_eq!(sync(mode), 1);
+        assert!(version(conn) > before);
+        assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+        assert_eq!(tx_text(conn, "fiat_value_exact"), None);
+        assert_eq!(sync(Fetched), 0);
+        assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+        conn.execute_batch("ROLLBACK TO custody; RELEASE custody")
+            .unwrap();
+    }
+    // Keep the settled payment in the invoice, but withdraw its explicit rate.
+    conn.execute(
+        "UPDATE btcpay_provenance_records SET raw_json=json_remove(raw_json,'$.rate','$.payments[0].rate')",
+        [],
+    ).unwrap();
+    assert_eq!(sync(Fetched), 1);
+    assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+}
+
 #[test]
 fn a_replacement_store_quote_is_independent_of_refresh_order() {
     let (_dir, book) = book();
@@ -1259,21 +1319,7 @@ fn a_replacement_store_quote_is_independent_of_refresh_order() {
         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,
         quantity_hash,fee_attribution,observed_at,updated_at) VALUES('tx','w','p','wallet',1,'["observer"]',
         '["bitcoinrpc"]','bitcoin','main','test','graph','quantity','exact','fixed','fixed')"#, []).unwrap();
-    let capture = |store: &str, rate: &str| {
-        let invoice = kassiber_pytext::loads(&format!(r#"{{
-            "store_id":"{store}","invoice_id":"inv","currency":"EUR","amount":"10","status":"Settled",
-            "invoice":{{"payments":[{{"value":"0.0002","rate":"{rate}"}}]}},
-            "payments":[{{"payment_id":"p","payment_method_id":"BTC-CHAIN","amount":"0.0002",
-              "rate":"{rate}","txid":"{txid}","payment":{{"value":"0.0002","rate":"{rate}"}}}}]
-        }}"#)).unwrap();
-        kassiber_transactions::btcpay_records::upsert_provenance(
-            conn,
-            &scope(),
-            "merchant",
-            &[invoice],
-        )
-        .unwrap();
-    };
+    let capture = |store, rate| capture_chain_quote(conn, store, &txid, rate);
     let sync = |store| {
         commercial::sync_receipts(
             conn,
@@ -1399,6 +1445,11 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
     conn.execute("UPDATE btcpay_provenance_records SET raw_json=json_remove(raw_json,'$.payments[0]') WHERE record_type='invoice'",[]).unwrap();
     assert_eq!(sync(), 1);
     assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+    let withdrawn = context(conn);
+    let evidence = get(&list(get(&withdrawn, "btcpay").unwrap())[0], "payment").unwrap();
+    assert_eq!(text(evidence, "payment_id"), "one");
+    assert_eq!(text(evidence, "fiat_value_exact"), "10.0000");
+    assert!(get(evidence, "quoted_rate_exact").is_none());
     capture("55000", "EUR");
     assert_eq!(sync(), 1);
     assert_eq!(
@@ -1412,6 +1463,9 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
     .unwrap();
     assert_eq!(sync(), 1);
     assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
+    let invalid = context(conn);
+    let evidence = get(&list(get(&invalid, "btcpay").unwrap())[0], "payment").unwrap();
+    assert!(get(evidence, "quoted_rate_exact").is_none());
     capture("50000", "EUR");
     assert_eq!(sync(), 1);
     let id: String = conn
@@ -1435,6 +1489,7 @@ fn live_chain_receipt_prices_follow_the_payment_until_rejected_or_overridden() {
     review(conn, &id, "reviewed", Some("income")).unwrap();
     conn.execute("UPDATE btcpay_provenance_records SET raw_json=json_remove(raw_json,'$.payments[0]') WHERE record_type='invoice'",[]).unwrap();
     assert_eq!(sync(), 0);
+    assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
     review(conn, &id, "suggested", None).unwrap();
     assert_eq!(tx_text(conn, "fiat_rate_exact"), None);
     capture("50000", "EUR");

@@ -1672,16 +1672,21 @@ multiple receipts. A computed rate from a total alone, a file import or a
 suggested link does not qualify. Unpriced receipts keep the usual market
 rate fallback, including when a quote exceeds the supported valuation
 range. Explicit review reports that validation error. Transaction details
-show the applied price source separately from the payment quote. Only a
-verified explicit quote appears there, formatted in the active language
-and hidden when amounts are hidden.
+show the applied price source separately from the payment quote. A payment
+removed from its settled invoice remains visible as evidence and loses
+its current quote. Verified quotes use the active language and are hidden
+when amounts are hidden.
 
 User-entered prices and applied commercial reviews take precedence.
 Wallet sync checks for competing claims across stores before applying a
 quote. It updates corrected quotes and removes automatic prices that no
-longer qualify, including on excluded receipts. If a mapped store is
+longer qualify, including on excluded receipts. During an active custody
+review, sync can keep a valid automatic price or retire a stale one but
+cannot apply a new price to that receipt. If a mapped store is
 unavailable, Kassiber checks its existing prices against the other stores'
-claims. Cached evidence can retain a valid price but cannot set a new one.
+claims. A failed store refresh can retain a valid price from cached evidence
+but cannot set a new one. A successful incremental refresh can use
+previously verified payments on unchanged pages.
 Rejecting a payment link removes the corresponding automatic price.
 Detaching a store mapping rechecks its prices against the remaining routes,
 even if another API key refreshed the invoice. Reopening a review restores
