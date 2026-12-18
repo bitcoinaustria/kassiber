@@ -25,8 +25,8 @@ These reads use the selected backend's existing authenticated transport and
 proxy policy during that sync; configuration, launch and display do not trigger
 them.
 
-When **Public servers** is selected during desktop setup, Kassiber
-enables two Bitcoin mainchain backends:
+Desktop setup requires an explicit selection under **Public servers**.
+Choosing **Bitcoin Austria** enables two Bitcoin mainchain backends:
 
 - `mempool` → `esplora` → `https://mempool.bitcoin-austria.at/api` — a
   Bitcoin Austria Explorer API.
@@ -63,10 +63,9 @@ seeds all four presets.
 
 Setup selects no sync option for the user: the Sync step waits for a choice.
 Connecting an existing node is recommended.
-Setup's Sync step names the hosts on the option's card, read from the local
-daemon, so the user sees where sync will connect before choosing it; Review
-names the choice and who can see the lookups. Setup itself does not contact
-them.
+After the user chooses an operator, the Sync card shows the hosts from
+the local presets before the user continues. Review names the choice and
+who can see the lookups. Setup itself does not contact them.
 
 **Use my own node or server**, **Run a new node on this computer** and
 **Offline** do not enable these presets or
@@ -568,6 +567,10 @@ in the manner of Sparrow Wallet's offline mode. It is stored in an owner-only
 CLI process resolve the same path and read it before connecting. A file that
 exists but is unreadable, symlinked, or of an unknown schema counts as offline.
 Reading or changing the switch contacts nothing and needs no unlocked book.
+Choosing **Offline** in desktop setup enables this same switch on final
+confirmation. Setup waits for confirmation from the daemon before creating
+books. The switch stays on even if a later step fails. Choosing a server
+never turns it off.
 
 While it is on, every boundary `KASSIBER_NO_EGRESS` covers refuses with
 `network_egress_disabled`, loopback nodes included. So do the paths that
