@@ -588,7 +588,7 @@ separately. An unreadable row, including a non-finite value in a column
 the comparison uses, appears with a reason while the other rows continue.
 
 Use `--include-other-assets` or select **Include other crypto assets** in
-**Review → Run a check → Compare a tax export** to compare historical crypto tickers too. This uses the
+**Review → Tools → Compare a tax export** to compare historical crypto tickers too. This uses the
 same transaction normalization as a CoinTracking or Blockpit import into
 a wallet with `asset_scope=crypto`. The choice applies to this comparison
 and its workbook only. It never changes a wallet's import scope.
@@ -638,7 +638,7 @@ tool are skipped, since they would only match themselves
 with Summary, Differences, Only in tool, Only in Kassiber, Excluded in
 Kassiber, Matched and Not comparable sheets.
 
-On the desktop, **Review → Run a check → Compare a tax export** runs the
+On the desktop, **Review → Tools → Compare a tax export** runs the
 same comparison on a file you select. It recognizes which tool wrote the file from its header,
 lists the wallet pairs, and shows each transaction with the tool's and
 Kassiber's side next to each other.

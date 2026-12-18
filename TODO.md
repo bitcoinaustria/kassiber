@@ -2600,8 +2600,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   one verb is used everywhere.
 - [x] Prototype a smaller Pro sidebar. Group Transfers under Transactions,
   accounting under Reports and privacy and chain tools under Analysis.
-  Open payment, address and export checks from Review or Search.
-  Fold exact transfers into one preview and show exceptions first.
+  Open payment, address and export checks from Review → Tools or Search.
+  Show exact transfers as one wallet route with editable bulk selection.
+  Keep exceptions and report blockers visible alongside the preview.
 - [ ] Test discovery with new and returning users. Evaluate moving paired
   history into a Transactions filter and matching rules into book settings.
   Transfers still opens its own page.

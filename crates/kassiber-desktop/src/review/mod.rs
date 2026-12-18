@@ -9,6 +9,7 @@
 //!   the quarantine cause panel, the waiting list, the fix and proposal dialogs).
 //! - `reconcile` / `tools` / `payments`: ownership checks, tax exports and P2P payments.
 
+mod batch;
 mod cards;
 mod dialogs;
 mod inbox;
@@ -244,3 +245,31 @@ pub fn toggle(app: &mut App, p: Popup) {
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `review-`.
 pub const SCENES: &[crate::app::Scene] = scenes::SCENES;
+
+/// Localize the day without changing the source's time zone or precision.
+fn display_date(raw: &str) -> String {
+    if crate::format::is_unknown_time(raw) {
+        return crate::i18n::t("journals:review.unknownDate");
+    }
+    let Some(day) = crate::format::Day::parse(raw) else {
+        return raw.to_owned();
+    };
+    let date = day.long_ui();
+    match raw.get(10..) {
+        Some("") => date,
+        Some(rest) if rest.starts_with(['T', ' ']) => {
+            let time = &rest[1..];
+            if let Some(utc) = time.strip_suffix('Z') {
+                let clock = if utc.len() == 8 {
+                    utc.strip_suffix(":00").unwrap_or(utc)
+                } else {
+                    utc
+                };
+                format!("{date} · {clock} UTC")
+            } else {
+                format!("{date} · {time}")
+            }
+        }
+        _ => raw.to_owned(),
+    }
+}

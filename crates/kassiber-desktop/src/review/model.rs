@@ -65,7 +65,6 @@ pub struct Item {
     pub is_downstream: bool,
     pub blocks_reports: bool,
     pub group_key: Option<String>,
-    pub created_at: String,
 }
 
 impl Item {
@@ -84,7 +83,6 @@ impl Item {
             is_downstream: v["is_downstream"].as_bool().unwrap_or(false),
             blocks_reports: v["blocks_reports"].as_bool().unwrap_or(false),
             group_key: opt(v, "group_key"),
-            created_at: s(v, "created_at"),
             v: v.clone(),
         }
     }

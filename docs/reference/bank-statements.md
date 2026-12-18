@@ -134,7 +134,7 @@ banking text, decision or payment in the book. Nothing enters a backup or
 undo history from this read. **Import statement** separately retains the
 entire file outside SQLCipher. Use manual entry to avoid providing a file.
 
-On the desktop open **Review → Run a check → Find a P2P trade**. Enter a signed
+On the desktop open **Review → Tools → Find a P2P trade**. Enter a signed
 amount without grouping, currency and booking date, select a stored line or
 preview a statement locally. **Find payments** in Smart Import compares up to
 20 booked lines in order, even for a CSV without an account label. Each

@@ -44,7 +44,13 @@ fn info_open(app: &App, key: &str) -> bool {
 }
 
 /// The section: loading, unavailable, or the dashboard.
-pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn section(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    snap: Option<&Snap>,
+) -> El {
     let q = &app.review.rv.q;
     if q.pages.is_empty() && q.error.is_none() {
         // `isLoading`: the skeleton (`space-y-2`, `h-4 w-48`, `h-28 w-full rounded-lg`).
@@ -55,15 +61,15 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El 
             .child(kit::skeleton(tk, Some(tk.r(12.0)), tk.r(1.0)))
             .child(kit::skeleton(tk, None, tk.r(7.0)).radius(tk.r(0.5)));
     }
-    let Some(att) = q.attention() else {
+    let Some(att) = snap else {
         return unavailable(tk, q.error.clone());
     };
     let mut c = col().w_full().gap(tk.r(0.75));
-    if let Some(p) = cause_panel(app, cx, tk, &att, layer) {
+    if let Some(p) = cause_panel(app, cx, tk, att, layer) {
         c = c.child(p);
     }
     if att.count() > 0 && q.waiting_shown {
-        c = c.child(queue(app, tk, &att));
+        c = c.child(queue(app, tk, att));
     }
     c
 }
@@ -92,19 +98,140 @@ fn unavailable(tk: &Tk, message: Option<String>) -> El {
         )
 }
 
-/// The amber freshness box's colours (`border-amber-300 bg-amber-50 text-amber-900`, dark
-/// `border-amber-900/60 bg-amber-950/40 text-amber-100`).
-fn amber_box(tk: &Tk) -> (Color, Color, Color) {
-    let h = |x: &str| rune::color::hex(x).unwrap();
-    if tk.dark {
-        (
-            h("#78350f").alpha(0.6),
-            h("#451a03").alpha(0.4),
-            h("#fef3c7"),
-        )
-    } else {
-        (h("#fcd34d"), h("#fffbeb"), h("#78350f"))
+/// Combine routine report and journal notices. Failures and blockers with
+/// a direct repair stay visible, even with the explanation folded.
+pub(super) fn report_status(app: &App, tk: &Tk, snap: Option<&Snap>) -> Option<El> {
+    use crate::reports::report::{blockers, model::CoreReadiness};
+    let rv = &app.review.rv;
+    let error = snap.and_then(Snap::last_error);
+    let stale = snap.is_some_and(Snap::needs_processing) || error.is_some();
+    let reasons = match &rv.readiness {
+        CoreReadiness::Blocked(items)
+            if !items.is_empty()
+                && items.iter().all(|b| {
+                    b.transaction_id.is_none()
+                        && matches!(
+                            b.id.as_str(),
+                            "journals_stale"
+                                | "journal_quarantine"
+                                | "unreviewed_swap_candidates"
+                                | "missing_prices"
+                                | "ownership_transfer_review"
+                        )
+                }) =>
+        {
+            Some(items)
+        }
+        _ => None,
+    };
+    if !stale && reasons.is_none() {
+        return blockers::inbox(tk, &rv.readiness);
     }
+    let mut line = row()
+        .key("rv-freshness")
+        .w_full()
+        .center_y()
+        .justify_between()
+        .flex_wrap()
+        .gap(tk.r(0.5))
+        .role("status");
+    let title = if error.is_some() {
+        t("journals:quarantine.freshness.failedTitle")
+    } else if stale && reasons.is_none() {
+        t("review:checks.stale")
+    } else {
+        t("reports:readiness.coreBlocked.title")
+    };
+    let mut status = row()
+        .min_w(0.)
+        .shrink()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(ic(&I::CLOCK, tk.r(1.), tk.warn.text))
+        .child(
+            text(title)
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg)
+                .wrap()
+                .min_w(0.)
+                .shrink(),
+        );
+    if reasons.is_some() {
+        let open = rv.report_details;
+        status = status
+            .key("rv-report-toggle")
+            .focusable(true)
+            .role("button")
+            .label(t("review:checks.reportDetails"))
+            .expanded(open)
+            .py(tk.r(0.35))
+            .radius(tk.r(0.35))
+            .hover(tk.row_hover)
+            .child(ic(
+                if open {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                tk.r(0.95),
+                tk.muted_fg,
+            ))
+            .on_press(|a: &mut App| a.review.rv.report_details = !a.review.rv.report_details);
+    }
+    line = line.child(status);
+    if stale {
+        let busy = app.busy.processing;
+        let mut b = btn::button_busy(
+            tk,
+            "rv-fresh-process",
+            Variant::Ghost,
+            Size::Sm,
+            busy,
+            Some(&I::REFRESH_CW),
+            &t("journals:quarantine.cta.processJournals"),
+            !busy,
+        );
+        if !busy {
+            b = b.on_press(|a: &mut App| a.process_journals());
+        }
+        line = line.child(b);
+    }
+    let mut section = col()
+        .key("rv-report-status")
+        .w_full()
+        .gap(tk.r(0.4))
+        .child(line);
+    if let Some(message) = error {
+        section = section.child(
+            text(tr(
+                "journals:quarantine.freshness.failedBody",
+                &[("message", &message)],
+            ))
+            .role("alert")
+            .font(tk.tsm(400.))
+            .color(tk.destructive)
+            .wrap(),
+        );
+    }
+    if let Some(items) = reasons {
+        if rv.report_details {
+            let details = col()
+                .key("rv-report")
+                .w_full()
+                .pl(tk.r(1.5))
+                .gap(tk.r(0.3))
+                .children(items.iter().map(|b| {
+                    text(b.message())
+                        .font(tk.tsm(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                }));
+            section = section.child(details);
+        }
+    } else {
+        section = section.children(blockers::inbox(tk, &rv.readiness));
+    }
+    Some(section)
 }
 
 fn cause_panel(
@@ -123,85 +250,15 @@ fn cause_panel(
     let count = snap.count();
     let last_error = snap.last_error();
     let warning = snap.needs_processing() || last_error.is_some();
-    if count == 0 && !warning {
+    if count == 0 {
         return None;
     }
-    let calculated = model::opt(snap.freshness(), "last_processed_at").or_else(|| {
-        snap.items
-            .iter()
-            .map(|i| i.created_at.clone())
-            .max()
-            .filter(|x| !x.is_empty())
-    });
     let mut sec = col()
         .key("rv-quarantine")
         .w_full()
         .gap(tk.section_gap())
         .role("region")
         .label(t("journals:quarantine.section.title"));
-    if warning {
-        let (border, bg, ink) = amber_box(tk);
-        let body = match (&last_error, &calculated) {
-            (Some(m), _) => tr(
-                "journals:quarantine.freshness.failedBody",
-                &[("message", m)],
-            ),
-            (None, Some(w)) => tr(
-                "journals:quarantine.freshness.staleBody",
-                &[("when", &w.chars().take(10).collect::<String>())],
-            ),
-            _ => t("journals:quarantine.freshness.neverBody"),
-        };
-        let title = if last_error.is_some() {
-            t("journals:quarantine.freshness.failedTitle")
-        } else {
-            t("journals:quarantine.freshness.staleTitle")
-        };
-        let processing = app.busy.processing;
-        let mut b = btn::button_busy(
-            tk,
-            "rv-fresh-process",
-            Variant::Default,
-            Size::Sm,
-            processing,
-            Some(&I::REFRESH_CW),
-            &t("journals:quarantine.cta.processJournals"),
-            !processing,
-        );
-        if !processing {
-            b = b.on_press(|a: &mut App| a.process_journals());
-        }
-        sec = sec.child(
-            row()
-                .key("rv-freshness")
-                .w_full()
-                .padding(tk.r(1.0))
-                .gap(tk.r(0.75))
-                .center_y()
-                .justify_between()
-                .radius(tk.r(0.5))
-                .border(1.0, border)
-                .fill(bg)
-                .role("status")
-                .child(
-                    row()
-                        .min_w(0.0)
-                        .grow(1.0)
-                        .gap(tk.r(0.75))
-                        .items_start()
-                        .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink).mt(tk.r(0.125)))
-                        .child(
-                            col()
-                                .min_w(0.0)
-                                .grow(1.0)
-                                .gap(tk.r(0.25))
-                                .child(text(title).font(tk.tsm(500.0)).color(ink))
-                                .child(text(body).font(tk.tsm(400.0)).color(ink).wrap()),
-                        ),
-                )
-                .child(b),
-        );
-    }
     if count > 0 {
         let att_count = snap.attention_count();
         // A stale journal can still list payments that have since confirmed.
@@ -280,7 +337,12 @@ fn cause_panel(
             }
             left = left.child(w);
         }
-        if snap.summary["reports_blocked"].as_bool() == Some(true) {
+        if snap.summary["reports_blocked"].as_bool() == Some(true)
+            && !matches!(
+                &rv.readiness,
+                crate::reports::report::model::CoreReadiness::Blocked(_)
+            )
+        {
             left = left.child(
                 text(t("journals:quarantine.summary.reportsBlocked"))
                     .font(tk.txs(400.0))
@@ -554,14 +616,15 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             ),
         );
     }
-    if rows.root_count > 0 {
+    let repeat_counts = snap.group_count() != Some(1);
+    if repeat_counts && rows.root_count > 0 {
         head = head.child(
             text(tc("journals:quarantine.causes.count", rows.root_count, &[]))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
         );
     }
-    if g.downstream_count > 0 {
+    if repeat_counts && g.downstream_count > 0 {
         head = head.child(
             text(format!(
                 "· {}",

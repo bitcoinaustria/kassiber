@@ -314,6 +314,7 @@ pub struct Review {
     pub tr: Transfers,
     pub cards: HashMap<String, Card>,
     pub all_causes: bool,
+    pub report_details: bool,
     pub locked_gap: Option<String>,
     pub fix: Option<Fix>,
     /// The detail panel's "Save & next" waiting for the re-read: (saved row, the queue it was

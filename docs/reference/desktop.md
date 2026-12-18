@@ -541,7 +541,7 @@ local confirmation without a network check. It cannot authorize a payment.
 folders locally. **Start with files** leads there after initial book setup.
 Review the date ranges and suggested sources. Smart Import includes
 supported crypto automatically when setting up a mixed export. Open
-**Review → Run a check → Find a P2P trade** to compare a payment manually.
+**Review → Tools → Find a P2P trade** to compare a payment manually.
 **Find payments** on a recognized statement checks up to 20 preview lines
 locally and stops at the first possible trade or error. Leaving the check
 discards the selection. Saving a statement as evidence is a separate action.
@@ -1065,13 +1065,17 @@ and Chain Analysis. Developer tools enable Exit Tax and show Network Monitor
 next to Logs. Open the Assistant from the side panel or search for the full
 page. The existing page shortcuts and direct links still work.
 
-**Review → Run a check** opens a payment, address or tax export check,
+**Review → Tools** opens manual linking or a payment, address or tax export check,
 even with an empty inbox. Search also recognizes Reconcile. **Review with AI**
 asks the assistant to group related evidence and prepare a batch for approval.
-When several exact transfers qualify, Review folds them together and shows
-the first exception with both amounts and wallets.
+When several exact transfers qualify, Review folds them together. With no
+exceptions, the summary shows the sending and receiving wallets and a date
+range when available. It totals each side only when all its amounts are
+known and share one asset. With exceptions, a shorter summary leaves room
+for the first question with both wallets and amounts.
 **Later** moves it to the back of this visit’s queue without saving a decision.
-**Suggested links** comes first because linking a move often clears a hold.
+The report status row expands to show routine blockers. Processing failures
+and transaction-specific fixes remain visible.
 When several transactions share a cause, Review shows the number of issues
 alongside the affected transactions. It counts dependent transactions
 separately. See [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)
@@ -1090,18 +1094,17 @@ was read. Rate fields and their confirmation name each transaction's own
 asset, including when a cause holds several assets. Up to 50 typed prices go
 through one previewed step as
 `price_override` operations, each saved as exact and revertible from the
-transaction's history. **Suggested links** lists the transfer
-and swap candidates from `ui.transfers.suggest` as table rows with the same
-edges in every row: the date, the route between the two wallets with their
-rails' logos (chain, Lightning, Liquid), one amount with the fee under it
-(instead of the fee, what arrived, for a swap into another asset or when no
-positive fee is left, as when more came in than left), and what linking records:
-a plain transfer quietly, a Bitcoin swap or a swap into another asset (Different asset) as a chip with its default
-treatment (tax-neutral carrying value or taxable), with how sure the match is.
-The rows size themselves by the list's width, not the window's, so a docked
-assistant gets the narrow layout: two lines, with the route and amount above
-the date, kind and buttons. A long wallet name is cut short with the full name
-on hover.
+transaction's history.
+
+**Suggested links** lists transfer and swap candidates from
+`ui.transfers.suggest`. When all the transfers have the same matching
+method, no rule or fee, and identical sent and received amounts in the
+same asset, the wide list shows each amount once and the reason above
+the list. Mixed rows show both wallets, network icons, the amount sent,
+the fee or amount received, and the evidence for the match. Swaps show
+the default tax treatment when known. A competing receipt takes priority
+over an exact-match badge. Narrow lists stack the details. Hover over a
+shortened wallet name to see the full name.
 The decision status masks wallet names while sensitive details are hidden.
 An exact match without competitors has Link, which links it with its default
 kind and policy, or a matching rule's; a likely match or one with competitors
@@ -1109,9 +1112,11 @@ has Review…, which opens Link manually on its send with the alternatives as th
 choice. A menu holds Not my transfer, which sets it aside, and Choose another
 receipt. Exact candidates with carrying-value policy, no competing
 match and no ownership proof can be linked in groups of up to 250.
-Preview the group directly, or select the exact matches and untick exceptions
-across pages of 20. Clearing the selection leaves nothing selected. If there are
-more than 250 eligible matches, the remainder stay in the queue.
+Use **Preview transfers** to see the effect on holds and taxes, or **Edit
+selection** to untick individual matches across pages of 20. Clearing the
+selection leaves nothing selected. Closing the list resets the preview to
+the whole eligible group. If there are more than 250 eligible matches, the
+remainder stay in the queue.
 `ui.review.plan` binds their exact transaction IDs, policies, input version and
 book to the confirmation. `ui.review.apply` refuses stale confirmations and
 applies the preview atomically. Taxable and ownership-graph candidates stay

@@ -471,23 +471,43 @@ fn manual(tk: &Tk, p: &State) -> El {
 fn line_list(tk: &Tk, p: &State) -> El {
     let mut out = col().w_full().gap(tk.r(0.6));
     if p.source == Source::File {
-        out = out.child(hint(tk, label("preview")));
         if p.lines.is_none() {
+            out = out.child(hint(tk, label("preview")));
             out = out.child(field(tk, "account", "", &p.account, |a| {
                 &mut edit(a).account
             }));
         }
+        let loaded = p.lines.is_some();
+        let mut picker = row()
+            .w_full()
+            .center_y()
+            .justify_between()
+            .flex_wrap()
+            .gap(tk.r(0.5));
+        if loaded {
+            picker = picker.child(hint(tk, t("review:checks.lineLimit")));
+        }
         out = out.child(
-            button(
-                tk,
-                "rc-payment-pick",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::FILE_UP),
-                &label("pick"),
-                ready(p) && p.picker.is_none(),
-            )
-            .on_press(pick),
+            picker.child(
+                button(
+                    tk,
+                    "rc-payment-pick",
+                    if loaded {
+                        Variant::Ghost
+                    } else {
+                        Variant::Outline
+                    },
+                    Size::Sm,
+                    Some(&I::FILE_UP),
+                    &if loaded {
+                        t("review:checks.replaceFile")
+                    } else {
+                        label("pick")
+                    },
+                    ready(p) && p.picker.is_none(),
+                )
+                .on_press(pick),
+            ),
         );
     } else {
         out = out.child(hint(tk, label("recent")));
@@ -497,11 +517,12 @@ fn line_list(tk: &Tk, p: &State) -> El {
             out = out.child(hint(tk, label("empty")))
         }
         for (i, l) in lines.iter().enumerate() {
+            let date = super::display_date(&l.booking);
             let name = tr(
                 "review:payments.line",
                 &[
                     ("index", &l.index),
-                    ("date", &l.booking),
+                    ("date", &date),
                     ("amount", &number(&l.amount)),
                     ("currency", &l.currency),
                 ],
@@ -516,16 +537,32 @@ fn line_list(tk: &Tk, p: &State) -> El {
                     .key(format!("rc-payment-line-{i}"))
                     .focusable(true)
                     .role("button")
-                    .label(name.clone())
-                    .fill(if active { tk.sky.bg } else { tk.background })
+                    .label(name)
+                    .center_y()
+                    .gap(tk.r(0.8))
+                    .fill(if active { tk.sky.bg } else { tk.card })
                     .hover(tk.row_hover)
                     .child(
-                        text(name)
-                            .font(tk.tsm(500.))
-                            .color(if active { tk.sky.text } else { tk.fg })
+                        text(format!("#{}", l.index))
+                            .min_w(tk.r(2.4))
+                            .font(c::tnum(tk.txs(400.)))
+                            .color(tk.muted_fg),
+                    )
+                    .child(
+                        text(date)
+                            .font(tk.tsm(400.))
+                            .color(tk.fg)
                             .wrap()
                             .min_w(0.)
                             .grow(1.),
+                    )
+                    .child(
+                        text(format!("{} {}", number(&l.amount), l.currency))
+                            .font(c::tnum(tk.tsm(600.)))
+                            .color(if active { tk.sky.text } else { tk.fg })
+                            .wrap()
+                            .min_w(0.)
+                            .shrink(),
                     )
                     .child(ic(&I::ARROW_RIGHT, tk.r(1.), tk.muted_fg))
                     .on_press(move |a: &mut App| compare_line(a, i, false)),
@@ -573,7 +610,7 @@ fn figure(tk: &Tk, coin: bool, title: String, value: String, date: &str) -> El {
                 .child(hint(tk, title))
                 .child(text(value).font(c::tnum(tk.txl(600.))).color(tk.fg).wrap())
                 .child(
-                    text(date.to_owned())
+                    text(super::display_date(date))
                         .font(tk.txs(400.))
                         .color(tk.muted_fg)
                         .wrap(),
@@ -590,7 +627,15 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
         tk,
         false,
         label(if buying { "paid" } else { "credited" }),
-        format!("{} {}", number(s(pay, "amount")), currency),
+        format!(
+            "{} {}",
+            number(if buying {
+                s(pay, "amount").trim_start_matches('-')
+            } else {
+                s(pay, "amount")
+            }),
+            currency
+        ),
         s(pay, "booking_date"),
     );
     let btc = figure(
@@ -613,37 +658,18 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     };
     let id = s(m, "transaction_id").to_owned();
     let classify = id.clone();
-    let mut card = surface(tk)
-        .w_full()
-        .gap(tk.r(0.9))
-        .padding(tk.card_pad())
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .gap(tk.r(0.5))
-                .child(tag(
-                    tk,
-                    if candidate { tk.sky.text } else { tk.muted_fg },
-                    None,
-                    label(if candidate { "possible" } else { "excluded" }),
-                ))
-                .child(
-                    button(
-                        tk,
-                        format!("rc-payment-open-{index}"),
-                        Variant::Outline,
-                        Size::Xs,
-                        Some(&I::ARROW_RIGHT),
-                        &label("open"),
-                        !id.is_empty(),
-                    )
-                    .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details")),
-                ),
-        )
-        .child(flow);
+    let open = button(
+        tk,
+        format!("rc-payment-open-{index}"),
+        Variant::Ghost,
+        Size::Sm,
+        Some(&I::ARROW_UP_RIGHT),
+        &label("open"),
+        !id.is_empty(),
+    )
+    .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
+    let mut card = surface(tk).w_full().gap(tk.r(1.)).padding(tk.card_pad());
+    card = card.child(flow.py(tk.r(0.8)));
     if candidate {
         let review = button(
             tk,
@@ -691,16 +717,38 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
                 Some(index)
             };
         });
+        card = card.child(crate::custody::kit::rule(tk)).child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .flex_wrap()
+                .gap(tk.r(0.5))
+                .child(detail)
+                .child(
+                    row()
+                        .center_y()
+                        .flex_wrap()
+                        .gap(tk.r(0.5))
+                        .child(open)
+                        .child(review),
+                ),
+        );
+    } else {
         card = card.child(
             row()
+                .w_full()
                 .center_y()
+                .justify_between()
                 .flex_wrap()
-                .gap(tk.r(0.6))
-                .child(review)
-                .child(detail),
+                .child(tag(tk, tk.muted_fg, None, label("excluded")))
+                .child(open),
         );
     }
     for reason in arr(m, "reasons").iter().filter_map(Value::as_str) {
+        if reason == "no_benchmark" && candidate && !expanded {
+            continue;
+        }
         card = card.child(hint(tk, t(&format!("review:payments.reason.{reason}"))));
     }
     if candidate && !expanded {
@@ -746,7 +794,10 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     if let Some(confirmed) = m["confirmed_at"].as_str() {
         card = card.child(hint(
             tk,
-            tr("review:payments.confirmed", &[("time", confirmed)]),
+            tr(
+                "review:payments.confirmed",
+                &[("time", &super::display_date(confirmed))],
+            ),
         ));
     }
     let q = &m["benchmark"];
@@ -759,7 +810,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
                 &[
                     ("source", s(q, "source")),
                     ("rate", &number(s(q, "rate"))),
-                    ("time", s(q, "timestamp")),
+                    ("time", &super::display_date(s(q, "timestamp"))),
                     ("quality", &quality),
                 ],
             ),
@@ -771,20 +822,11 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
 fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
     let count = data["candidate_count"].as_u64().unwrap_or_default() as usize;
     let title = if count == 1 && data["stale_support"] != true && data["payment_used"] != true {
-        let pay = &data["payment"];
-        let fiat = format!(
-            "{} {}",
-            number(s(pay, "amount").trim_start_matches('-')),
-            s(pay, "currency")
-        );
-        tr(
-            if s(data, "side") == "buy" {
-                "review:checks.buy"
-            } else {
-                "review:checks.sell"
-            },
-            &[("fiat", &fiat)],
-        )
+        t(if s(data, "side") == "buy" {
+            "review:checks.buy"
+        } else {
+            "review:checks.sell"
+        })
     } else {
         tc("review:payments.found", count, &[])
     };
@@ -795,8 +837,26 @@ fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
             .role("status")
             .wrap(),
     );
+    if arr(data, "movements").is_empty() {
+        let pay = &data["payment"];
+        list = list.child(hint(
+            tk,
+            format!(
+                "{} · {} {}",
+                super::display_date(s(pay, "booking_date")),
+                number(s(pay, "amount")),
+                s(pay, "currency")
+            ),
+        ));
+    }
     if let Some(date) = data["payment"]["value_date"].as_str() {
-        list = list.child(hint(tk, tr("review:payments.valueDate", &[("date", date)])));
+        list = list.child(hint(
+            tk,
+            tr(
+                "review:payments.valueDate",
+                &[("date", &super::display_date(date))],
+            ),
+        ));
     }
     if data["stale_support"] == true {
         list = list.child(hint(tk, label("stale")));
@@ -851,8 +911,10 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let width = crate::shell::content_width(app, cx, tk);
     let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
     if let Some(data) = &p.result {
-        body = body.child(result(tk, data, width >= tk.r(43.), p.expanded));
-        let mut actions = row().w_full().center_y().flex_wrap().gap(tk.r(0.5));
+        body =
+            body.key("rc-payment-results")
+                .child(result(tk, data, width >= tk.r(43.), p.expanded));
+        let mut actions = row().center_y();
         if let (Some(i), Some(lines)) = (p.selected, &p.lines)
             && lines.len() > 1
         {
@@ -875,21 +937,29 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
         } else {
             "review:checks.edit"
         };
-        actions = actions.child(
-            button(
-                tk,
-                "rc-payment-back",
-                Variant::Outline,
-                Size::Sm,
-                None,
-                &t(title),
-                true,
-            )
-            .on_press(clear_result),
+        let back = button(
+            tk,
+            "rc-payment-back",
+            Variant::Ghost,
+            Size::Sm,
+            Some(&I::CHEVRON_LEFT),
+            &t(title),
+            true,
+        )
+        .on_press(clear_result);
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .flex_wrap()
+                .gap(tk.r(0.5))
+                .child(back)
+                .child(actions),
         );
-        body = body.child(actions);
     } else if p.scanning {
         body = body
+            .key("rc-payment-scanning")
             .child(c::inline_status(tk, t("review:checks.scan")))
             .child(
                 row().child(
@@ -924,6 +994,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             );
         }
         let mut entry = surface(tk)
+            .key("rc-payment-entry")
             .w_full()
             .gap(tk.r(1.))
             .padding(tk.card_pad())

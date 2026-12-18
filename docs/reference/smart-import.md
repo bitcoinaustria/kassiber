@@ -40,7 +40,7 @@ into a disposable book. The four files illustrate two separate decisions.
 
 In your own book, check which accounts and dates each file actually covers.
 If no single export covers the period, review remaining activity using
-[Review → Run a check → Compare a tax export](imports.md#checking-cointracking-or-blockpit-against-the-book). Smart Import
+[Review → Tools → Compare a tax export](imports.md#checking-cointracking-or-blockpit-against-the-book). Smart Import
 cannot yet combine selected rows from different files.
 
 ## Reading the result
