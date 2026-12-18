@@ -105,8 +105,11 @@ not use a sample wallet’s network to configure the book.
    supports Taproot, nested SegWit and legacy. Multisig uses sorted keys
    and also supports nested SegWit and legacy. Legacy and nested SegWit
    wallets are watch-only even when Pro is enabled.
-   The multisig preset is 2 of 3. Choose a threshold from 1 through the
-   signer count. Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
+   The multisig preset is 2 of 3. Drag the left handle to set the required
+   signatures and the right handle to set the total number of signers.
+   The count updates as you drag. Release to apply or press Escape to cancel.
+   You can also Tab to either handle and use the arrow keys.
+   Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
    allows 2 to 15. Individual devices may support fewer keys.
    Pick a signer tab above the editor. Scroll the tabs horizontally, or
    for more than five signers search by number, name or fingerprint.
@@ -159,7 +162,7 @@ not use a sample wallet’s network to configure the book.
    In multisig, import one public key per signer. **Next signer**
    advances to the next empty slot. Changing the threshold keeps your keys.
    Switching between single signature and multisig or changing the script
-   type clears them. Reducing the signer count removes the last slot.
+   type clears them. Reducing the signer count removes slots from the end.
    Kassiber asks before discarding entered keys. Choose **Review wallet** to check all
    the keys together. Name the wallet here. Check the threshold, every fingerprint and
    derivation, and compare the first receive and change addresses independently

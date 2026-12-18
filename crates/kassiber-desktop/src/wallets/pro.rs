@@ -3,6 +3,7 @@
 pub(super) use super::signer_view as view;
 mod discovery;
 mod keystore;
+mod quorum;
 mod roster;
 use keystore::{Summary, Via};
 #[cfg(feature = "tooling")]
@@ -76,6 +77,7 @@ pub(super) struct Setup {
     menu: bool,
     advanced: bool,
     pending_change: Option<PolicyChange>,
+    quorum_preview: Option<(usize, usize)>,
     parent: Option<Parent>,
     shared_index: TextEdit,
     pub open: bool,
@@ -1010,52 +1012,6 @@ fn choice(tk: &Tk, key: &str, label: &str, selected: bool) -> El {
         true,
     )
 }
-fn counter(tk: &Tk, threshold: bool, value: usize, max: usize) -> El {
-    let k = if threshold { "required" } else { "total" };
-    let min = if threshold { 1 } else { 2 };
-    let title = t(&format!("connections:pro.{k}"));
-    let mut line = crate::ui::fields::frame(tk, row())
-        .h(tk.r(2.25))
-        .px(tk.r(0.2))
-        .center_y()
-        .gap(tk.r(0.15))
-        .role("group")
-        .label(title.clone());
-    for (delta, label) in [(-1, "−"), (1, "+")] {
-        if delta > 0 {
-            line = line.child(
-                row()
-                    .w(tk.r(1.25))
-                    .center()
-                    .child(ui::label(tk, &value.to_string())),
-            );
-        }
-        let n = value.saturating_add_signed(delta);
-        let mut b = button(
-            tk,
-            format!("pro-{k}-{label}"),
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            label,
-            (min..=max).contains(&n),
-        )
-        .label(format!("{title} {label}"))
-        .help(title.clone());
-        if (min..=max).contains(&n) {
-            b = b.on_press(move |a: &mut App| {
-                let s = &mut a.wallets.pro;
-                if threshold {
-                    s.k = n
-                } else {
-                    s.request_change(PolicyChange::Count(n));
-                }
-            });
-        }
-        line = line.child(b);
-    }
-    line
-}
 
 pub(super) fn scene_usb(a: &mut App) {
     scene_keys(a);
@@ -1294,7 +1250,13 @@ fn path_editor(tk: &Tk, s: &Setup, layout: workspace::Layout) -> El {
     panel
 }
 
-fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<El>) -> El {
+fn policy_panel(
+    tk: &Tk,
+    s: &Setup,
+    cx: &rune::Cx<App>,
+    layout: workspace::Layout,
+    layer: &mut Vec<El>,
+) -> El {
     let n = s.slots.len();
     let mut types = Vec::new();
     for (multi, key) in [(false, "single"), (true, "multi")] {
@@ -1362,21 +1324,7 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
         }
     }
     if n > 1 {
-        let label = caption(tk, &t("connections:pro.quorumLabel"));
-        let quorum = row()
-            .key("pro-quorum")
-            .center_y()
-            .min_h(tk.r(2.25))
-            .gap(tk.r(0.5))
-            .label(view::signing_rule(s.k, n))
-            .child(counter(tk, true, s.k, n))
-            .child(caption(tk, &t("connections:pro.of")))
-            .child(counter(tk, false, n, s.script.max_signers()))
-            .children(
-                (layout.width >= tk.r(22.))
-                    .then(|| caption(tk, &t("connections:pro.quorumSigners"))),
-            );
-        policy = policy.child(ui::group(tk, vec![label, quorum]).key("pro-count"));
+        policy = policy.child(quorum::control(tk, s, cx));
     }
     policy
 }
@@ -1901,11 +1849,15 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
         }
     } else if let Some(change) = s.pending_change {
         let prompt = match change {
-            PolicyChange::Count(n) if n > 1 && s.slots.len() > 1 => "connections:pro.resize",
-            _ => "connections:pro.resetKey",
+            PolicyChange::Count(n) if n > 1 && s.slots.len() > n => crate::i18n::tc(
+                "connections:pro.resize",
+                s.slots.len() - n,
+                &[("total", &n.to_string())],
+            ),
+            _ => t("connections:pro.resetKey"),
         };
         content = content.child(
-            text(t(prompt))
+            text(prompt)
                 .role("alert")
                 .font(tk.tsm(500.))
                 .color(tk.fg)
@@ -2003,7 +1955,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
             if s.scan.is_some() {
                 content = content.child(editor);
             } else {
-                content = content.child(policy_panel(tk, s, layout, layer).key("pro-policy"));
+                content = content.child(policy_panel(tk, s, cx, layout, layer).key("pro-policy"));
                 if !s.adding || s.slots.len() == 1 {
                     content = content.child(workspace::divider(tk).key("pro-divider"));
                 }
@@ -2313,7 +2265,11 @@ mod tests {
                 .find(|el| el.key.as_deref() == Some("pro-slot-14"))
                 .unwrap();
             assert!(selected.visible[2] >= selected.rect[2] - 1.);
-            rt.click("pro-total-−");
+            rt.click("pro-total-dot");
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Left,
+                mods: Default::default(),
+            });
             rt.settle_all();
             assert_eq!(rt.state.wallets.pro.slots.len(), 15);
             rt.click("pro-cancel-change");
@@ -2325,7 +2281,11 @@ mod tests {
             assert_eq!(s.slots[14].key.text, "demo-public-account");
             assert_eq!(s.k, 12);
             assert!(s.usb.is_none() && s.review.is_none());
-            rt.click("pro-total-−");
+            rt.click("pro-total-dot");
+            rt.key(rune::KeyEvent {
+                key: rune::Key::Left,
+                mods: Default::default(),
+            });
             rt.settle_all();
             rt.click("pro-confirm-change");
             rt.settle_all();
