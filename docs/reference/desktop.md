@@ -398,7 +398,9 @@ Use the diagonal arrows to expand the table in **Transactions**, **Wallets &
 sources**, **Transfers → Linked**, **Journals → Ledger entries**, **Key exposure**
 or **Network Monitor**. The frame and surrounding summaries give way to the
 rows. Filters stay active and Network Monitor keeps security warnings visible
-above the table. Use the same button or press Escape to restore the page.
+above the table. In a wallet's **Addresses** view, expand **Receive** or
+**Change** independently. The index search, export and wallet warnings stay
+visible. Use the same button or press Escape to restore the page.
 Escape closes an open menu or dialog first. Expansion lasts only for the
 current view.
 
@@ -742,7 +744,9 @@ The monthly booked balance comes from
 `ui.reports.balance_history` (month-end market value when the app shows fiat;
 months the wallet held nothing in show as zero, and the line stays in bitcoin
 for a range with an unpriced month). When the on-chain inventory and the books
-disagree, a card compares the two. When the Status card shows coverage, its
+disagree, a card compares the two. An expanded address list keeps the
+difference and explanation above its rows. Hiding amounts also hides the
+difference wherever it appears in this warning. When the Status card shows coverage, its
 header names the source's mode and state, its first row says how far the
 source reaches with the actions that extend it, and every item that needs
 attention follows as a row of its own: no backend (Add backend replaces Sync
@@ -1384,16 +1388,18 @@ wording presents it as optional Q-day preparation for the extra careful, not an
 urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header shows an
 "Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
 public by script type; never reassuring while coverage is incomplete), and
-coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
-by key exposure" shows per funded kind (revealed by a spend, public by script
-type, reused with the key still hidden, not exposed; the report's summary
-totals) its amount, count and what to do, as entries that filter the list, over
-one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
-default, kept for the session across pages and books; off re-reads with
-`taproot_hidden`). "Addresses by wallet" draws one square per funded address,
+coverage gaps as tags. **Coins by key exposure** shows the amount and address
+count in each group above a single bar. Select a group to filter the list.
+Hover over it for guidance. In the card header, **Count Taproot from** offers
+**First receipt** (the default) and **First spend**. Changing the choice
+refreshes the local report. The choice lasts for the session across pages
+and books. Below the bar, each wallet has one square per funded address,
 most exposed kind and then largest amount first, at most 120 per wallet before
 a "+N more" toggle. Pressing a square opens and
-scrolls to its row, clearing a filter that hides it. The address list shows
+scrolls to its row, clearing a filter that hides it. The list shares its
+toolbar and address rows with **Wallets → Addresses**. Its colours describe
+key exposure. The wallet view uses the same position for local activity.
+The address list shows
 funded addresses, most exposed first, 100 rows at a time, each as its colour,
 address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
 button for the outpoint (what a wallet's coin control selects), its full

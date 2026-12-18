@@ -1186,7 +1186,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     // Refresh all still includes an archived wallet until its first sync (and after a book
     // reset clears it): until then it keeps the no-backend row and Sync now.
     let retired = archived && retired_from_sync(c);
-    let mut notes = notices::all(app, tk, c, retired);
+    let mut notes = notices::all(app, tk, c, retired, width);
     let mut rows: Vec<El> = Vec::new();
     // Keep source coverage and its attestation controls with the connection
     // details. Actual failures, missing backends and reconciliation warnings
@@ -1428,6 +1428,13 @@ fn open_by_label(a: &mut App, label: &str) {
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     (scene.starts_with("wallets-detail-long")
         || matches!(scene, "wallets-local-checks" | "wallets-local-metadata")
+        || matches!(
+            scene,
+            "wallets-pro-addresses"
+                | "wallets-pro-change"
+                | "wallets-pro-address-export"
+                | "wallets-workspace-addresses"
+        )
         || matches!(
             scene,
             "wallets-pro-rbf" | "wallets-pro-rbf-sign" | "wallets-pro-cpfp" | "wallets-pro-spend"
@@ -1860,6 +1867,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-workspace-addresses", |a| {
         scene_policy(a);
+        a.prefs.experimental_pro = false;
         addresses::scene(a);
     }),
     ("wallets-workspace-switch", |a| {

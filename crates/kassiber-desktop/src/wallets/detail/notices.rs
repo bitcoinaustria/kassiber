@@ -59,7 +59,7 @@ pub struct Notices {
 
 /// `retired`: an archived wallet Refresh all skips (it has synced) is not asked for a backend
 /// (`archive::status_rows` says what archiving means instead).
-pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
+pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
     let mut out = Notices {
         backend_missing: super::backend_required(app, c),
         sync_rows: vec![],
@@ -134,8 +134,14 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     if let Some((imported, utxo)) = reconciliation(c.balance, app.wallets.detail.utxos.ready()) {
         let delta = imported - utxo;
         if delta.abs() > 1 {
-            out.cards
-                .push(reconcile_card(tk, imported, utxo, delta, hide));
+            out.cards.push(reconcile_card(
+                tk,
+                imported,
+                utxo,
+                hide,
+                width,
+                app.shell.table_expanded && app.wallets.detail.tab == super::Tab::Addresses,
+            ));
         }
     }
     // The review queue count the Transactions page links to, and the unpriced count.
@@ -263,7 +269,9 @@ fn enc(s: &str) -> String {
 
 /// The reconciliation card (`Card border-amber-300 py-3`): the on-chain inventory ≠ the books,
 /// and the signed gap with its likely cause.
-fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> El {
+fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32, expanded: bool) -> El {
+    let delta = imported - utxo;
+    let narrow = width < tk.r(45.);
     let warn_ink = if tk.dark { h("#fbbf24") } else { h("#d97706") };
     let figure = |title: &str, sat: i64, sub: &str| {
         col()
@@ -278,9 +286,16 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
                 tk.fg,
                 hide,
             ))
-            .child(text(sub.to_owned()).font(tk.t2xs(400.0)).color(tk.muted_fg))
+            .children(
+                (!narrow).then(|| text(sub.to_owned()).font(tk.t2xs(400.0)).color(tk.muted_fg)),
+            )
     };
-    let gap = btc(delta.unsigned_abs() as f64 / 1e8, 8, false);
+    // The difference itself can reveal the whole wallet balance.
+    let gap = if hide {
+        t("common:privacy.hiddenAmount")
+    } else {
+        btc(delta.unsigned_abs() as f64 / 1e8, 8, false)
+    };
     let (pill, hint) = if delta < 0 {
         (
             crate::i18n::tr(
@@ -304,87 +319,156 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
     } else {
         h("#fcd34d")
     };
-    ui::card(tk).border(1.0, border).child(
+    // Keep the discrepancy visible above an expanded address list. At narrow
+    // widths let the explanation use the entire line below the balances.
+    let warning = || {
         row()
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
+            .gap(tk.r(0.5))
+            .items_start()
+            .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), pill_ink).a11y_hidden())
+            .child(
+                col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk.r(0.125))
+                    .child(text(pill.clone()).font(tk.txs(500.)).color(pill_ink).wrap())
+                    .child(
+                        text(hint.clone())
+                            .font(tk.txs(400.))
+                            .color(tk.muted_fg)
+                            .wrap(),
+                    ),
+            )
+    };
+    if expanded {
+        return warning();
+    }
+    let body = if narrow {
+        col().gap(tk.r(0.5))
+    } else {
+        row().gap(tk.r(1.)).center_y().justify_between()
+    };
+    let body = body.w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(
+        row()
+            .flex_wrap()
             .gap(tk.r(1.0))
             .center_y()
-            .justify_between()
+            .children((!narrow).then(|| {
+                row()
+                    .size(tk.r(2.25), tk.r(2.25))
+                    .center()
+                    .radius(tk.r(0.375))
+                    .border(1.0, tk.border)
+                    .fill(tk.muted.alpha(0.4))
+                    .a11y_hidden()
+                    .child(ic(&I::SCALE, tk.r(1.0), tk.muted_fg))
+            }))
             .child(
                 row()
                     .gap(tk.r(1.0))
-                    .center_y()
+                    .items_start()
+                    .flex_wrap()
+                    .child(figure(
+                        &t("connections:detail.reconcile.onChainInventory"),
+                        utxo,
+                        &t("connections:detail.reconcile.watchOnlyTruth"),
+                    ))
                     .child(
-                        row()
-                            .size(tk.r(2.25), tk.r(2.25))
-                            .center()
-                            .radius(tk.r(0.375))
-                            .border(1.0, tk.border)
-                            .fill(tk.muted.alpha(0.4))
-                            .a11y_hidden()
-                            .child(ic(&I::SCALE, tk.r(1.0), tk.muted_fg)),
+                        text("≠")
+                            .font(tk.tbase(600.0).mono())
+                            .color(warn_ink)
+                            .pt(tk.r(1.0))
+                            .a11y_hidden(),
                     )
-                    .child(
-                        row()
-                            .gap(tk.r(1.0))
-                            .items_start()
-                            .child(figure(
-                                &t("connections:detail.reconcile.onChainInventory"),
-                                utxo,
-                                &t("connections:detail.reconcile.watchOnlyTruth"),
-                            ))
-                            .child(
-                                text("≠")
-                                    .font(tk.tbase(600.0).mono())
-                                    .color(warn_ink)
-                                    .pt(tk.r(1.0))
-                                    .a11y_hidden(),
-                            )
-                            .child(figure(
-                                &t("connections:detail.reconcile.recordedInBooks"),
-                                imported,
-                                &t("connections:detail.reconcile.feedsTaxReports"),
-                            )),
-                    ),
-            )
-            // The gap and its cause wrap beside the figures rather than run past the card.
-            .child(
-                col()
-                    .items_end()
-                    .shrink()
-                    .child(
-                        row()
-                            .shrink()
-                            .gap(tk.r(0.375))
-                            .px(tk.r(0.625))
-                            .py(tk.r(0.25))
-                            .radius(tk.r(5.0))
-                            .fill(h("#f59e0b").alpha(0.1))
-                            .border(1.0, h("#d97706").alpha(0.2))
-                            .center_y()
-                            .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), pill_ink))
-                            .child(
-                                text(pill)
-                                    .font(tk.txs(500.0))
-                                    .color(pill_ink)
-                                    .wrap()
-                                    .shrink(),
-                            ),
-                    )
-                    .child(
-                        text(hint)
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .mt(tk.r(0.25))
-                            .wrap(),
-                    ),
+                    .child(figure(
+                        &t("connections:detail.reconcile.recordedInBooks"),
+                        imported,
+                        &t("connections:detail.reconcile.feedsTaxReports"),
+                    )),
             ),
+    );
+    let card = ui::card(tk).border(1.0, border);
+    if narrow {
+        return card.child(body.child(warning()));
+    }
+    card.child(
+        body.child(
+            col()
+                .items_end()
+                .shrink()
+                .child(
+                    row()
+                        .shrink()
+                        .gap(tk.r(0.375))
+                        .px(tk.r(0.625))
+                        .py(tk.r(0.25))
+                        .radius(tk.r(5.0))
+                        .fill(h("#f59e0b").alpha(0.1))
+                        .border(1.0, h("#d97706").alpha(0.2))
+                        .center_y()
+                        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), pill_ink))
+                        .child(
+                            text(pill)
+                                .font(tk.txs(500.0))
+                                .color(pill_ink)
+                                .wrap()
+                                .shrink(),
+                        ),
+                )
+                .child(
+                    text(hint)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .mt(tk.r(0.25))
+                        .wrap(),
+                ),
+        ),
     )
 }
 
 #[allow(dead_code)]
 fn _unused(_: Color) -> El {
     el()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn privacy_masks_wallet_figures_and_the_difference_at_every_width() {
+        for (width, expanded) in [(980., false), (500., false), (980., true)] {
+            let size = (width, 320.);
+            let spec = rune::AppSpec::new(
+                "Balance",
+                size,
+                crate::app::tests::quiet_app,
+                |app: &App, _| {
+                    reconcile_card(
+                        &app.tk(),
+                        1_000_000,
+                        3_750_000,
+                        app.prefs.hide_sensitive(),
+                        app.shell.window_w,
+                        app.shell.table_expanded,
+                    )
+                },
+            );
+            let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.shell.window_w = width;
+                a.shell.table_expanded = expanded;
+            });
+            rt.frame(1. / 60.);
+            assert!(rt.accessibility_json().to_string().contains("0.02750000"));
+            rt.update(|a, _| a.prefs.privacy = crate::app::Privacy::HideAll);
+            rt.frame(1. / 60.);
+            let masked = rt.accessibility_json().to_string();
+            for value in ["0.01000000", "0.03750000", "0.02750000"] {
+                assert!(!masked.contains(value));
+            }
+            assert!(masked.contains(&t("common:privacy.hiddenAmount")));
+        }
+    }
 }

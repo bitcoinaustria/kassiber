@@ -3,6 +3,8 @@
 use rune::{El, TextEdit};
 use std::ops::Range;
 
+pub mod explorer;
+
 pub const GROUP: usize = 4;
 
 fn plain(value: &str) -> bool {

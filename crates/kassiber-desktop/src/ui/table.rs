@@ -189,14 +189,17 @@ pub fn expand_icon(tk: &Tk, key: &str, expanded: bool, label: String) -> El {
     .expanded(expanded)
 }
 
-pub fn expand_button(app: &App, tk: &Tk, key: &str) -> El {
-    let expanded = app.shell.table_expanded;
+pub fn expand_control(tk: &Tk, key: &str, expanded: bool) -> El {
     let label = crate::i18n::t(if expanded {
         "common:actions.restoreTable"
     } else {
         "common:actions.expandTable"
     });
-    expand_icon(tk, key, expanded, label).on_press(toggle_expanded)
+    expand_icon(tk, key, expanded, label)
+}
+
+pub fn expand_button(app: &App, tk: &Tk, key: &str) -> El {
+    expand_control(tk, key, app.shell.table_expanded).on_press(toggle_expanded)
 }
 
 pub fn toggle_expanded(app: &mut App, tx: &mut Tx) {

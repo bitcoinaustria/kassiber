@@ -37,8 +37,7 @@ pub fn with_rows(a: &mut App) {
         .is_none_or(|v| v.is_empty());
     if empty {
         let s = &mut a.provenance.key_exposure;
-        let mut sample = sample();
-        sample["options"]["taproot_exposed"] = json!(!s.taproot_hidden);
+        let sample = sample(s.taproot_hidden);
         s.payload = Some(sample);
         s.loading = false;
         s.error = None;
@@ -93,8 +92,7 @@ pub fn filtered(a: &mut App) {
     super::toggle_filter(a, super::Risk::ReusedHidden);
 }
 
-/// The Taproot switch off: the book's report read again with Taproot keys counted as hidden
-/// until spent from (the sample, which cannot be re-read, keeps its counting).
+/// Count Taproot from the first spend, including in the synthetic example.
 pub fn taproot_hidden(a: &mut App) {
     a.provenance.key_exposure.taproot_hidden = true;
     with_rows(a);
@@ -188,7 +186,7 @@ pub fn picked(a: &mut App) {
 }
 
 /// SYNTHETIC: one address of each status (regtest, made-up scripts and keys).
-fn sample() -> Value {
+pub(super) fn sample(taproot_hidden: bool) -> Value {
     let out = |txid: char, vout: u32, msat: &str, spent: bool, at: &str| {
         json!({
             "outpoint": format!("{}:{vout}", txid.to_string().repeat(64)),
@@ -231,9 +229,9 @@ fn sample() -> Value {
     };
     let taproot_key = "b48b04a2e25ea3252dc215f996f5ff81ab207b007335c7e52c9767384859e20a";
     let p2wpkh_key = "02a1633cafcc01ebfb6d78e39f687a1f0995c62fc95f51ead10a02ee0be551b5dc";
-    json!({
+    let mut report = json!({
         "schema_version": 1,
-        "options": {"taproot_exposed": true},
+        "options": {"taproot_exposed": !taproot_hidden},
         "summary": {
             "state": "in_danger", "address_count": 5, "in_danger_count": 2,
             "reused_funded_count": 1, "reused_count": 1, "clean_count": 1,
@@ -276,5 +274,23 @@ fn sample() -> Value {
                  "001435cdcf3742564e40e2211d39efeac17ac5f04926", "p2wpkh", "clean", "hidden",
                  None, 1, 0, "5000000000", vec![out('9', 1, "5000000000", false, "2026-01-15T08:00:00Z")]),
         ],
-    })
+    });
+    // The sample's only Taproot address received once and has never been spent from.
+    if taproot_hidden {
+        let taproot = &mut report["addresses"][0];
+        taproot["status"] = json!("clean");
+        taproot["exposure"] = json!("hidden");
+        taproot["public_key"] = Value::Null;
+        taproot["public_key_encoding"] = Value::Null;
+        let summary = &mut report["summary"];
+        summary["in_danger_count"] = json!(1);
+        summary["clean_count"] = json!(2);
+        summary["exposed_key_count"] = json!(2);
+        summary["in_danger_msat"] = json!("100000000000");
+        summary["in_danger_on_receive_count"] = json!(0);
+        summary["in_danger_on_receive_msat"] = json!("0");
+        summary["clean_funded_count"] = json!(2);
+        summary["clean_funded_msat"] = json!("205000000000");
+    }
+    report
 }

@@ -16,7 +16,10 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Variant};
 use crate::ui::table::{self as tb, Tone};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{
+    address::explorer::{self, address_text},
+    ic, sensitive, surface,
+};
 
 fn num(n: u64) -> String {
     crate::format::count_in(n as usize, crate::i18n::lang())
@@ -72,12 +75,12 @@ fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
         crate::ui::tag(tk, tk.muted_fg, Some(&I::INFO), t("keyExposure:optional"))
             .help(t("keyExposure:intro")),
     );
-    let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.25)).child(title);
+    let mut left = col().min_w(0.0).grow(1.0).gap(tk.r(0.25));
     if let Some(p) = p {
         left = left.child(
             text(headline(p))
                 .key("ke-headline")
-                .font(tk.tsm(400.0))
+                .font(tk.tbase(600.0))
                 .color(tk.fg)
                 .wrap()
                 .min_w(0.0),
@@ -120,7 +123,13 @@ fn header(app: &App, tk: &Tk, p: Option<&Value>) -> El {
         .items_start()
         .justify_between()
         .child(left)
-        .child(refresh_button(tk, loading))
+        .child(
+            row()
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(title)
+                .child(refresh_button(tk, loading)),
+        )
 }
 
 /// The answer in one line, by the report's state; never reassuring over incomplete coverage. A
@@ -323,7 +332,7 @@ fn notice(app: &App, tk: &Tk, body: String) -> El {
     )
 }
 
-pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let st = &app.provenance.key_exposure;
     let Some(p) = st.payload.as_ref() else {
         if st.loading || st.mounted_for.is_none() {
@@ -340,7 +349,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     if p.get("schema_version").and_then(Value::as_u64) != Some(1) {
         return notice(app, tk, t("keyExposure:unavailable.body"));
     }
-    payload_view(app, tk, p)
+    payload_view(app, tk, p, crate::shell::content_width(app, cx, tk))
 }
 
 /// A muted line with a leading glyph (the coverage notes).
@@ -360,7 +369,7 @@ fn note(tk: &Tk, glyph: &'static rune::Icon, ink: Color, body: String) -> El {
         )
 }
 
-fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
+fn payload_view(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let st = &app.provenance.key_exposure;
     let summary = p.get("summary").cloned().unwrap_or(Value::Null);
     let mut page = shell(tk).child(header(app, tk, Some(p)));
@@ -405,13 +414,10 @@ fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
     }
     if n(&summary, "address_count") > 0 {
         if app.shell.table_expanded {
-            return page.child(address_list(app, tk, p));
+            return page.child(address_list(app, tk, p, width));
         }
-        page = page.child(super::map::coins_card(app, tk, p));
-        if let Some(c) = super::map::wallets_card(app, tk, p) {
-            page = page.child(c);
-        }
-        page = page.child(address_list(app, tk, p));
+        page = page.child(super::map::coins_card(app, tk, p, width));
+        page = page.child(address_list(app, tk, p, width));
     } else {
         page = page.child(
             surface(tk)
@@ -436,38 +442,19 @@ fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
 
 /// The address list under its heading: the filter in force, whether empty addresses show, the
 /// rows drawn so far, and "Show more" while rows are left.
-fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
+fn address_list(app: &App, tk: &Tk, p: &Value, width: f32) -> El {
     let st = &app.provenance.key_exposure;
     let rows = filtered(p, st.filter, st.show_empty);
-    let mut heading = row()
-        .w_full()
-        .px(tk.card_pad())
-        .pt(tk.card_pad())
-        .pb(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(
-            row()
-                .gap(tk.r(0.375))
-                .center_y()
-                .role("heading")
-                .level(2)
-                .label(tr(
-                    "keyExposure:list.titleCount",
-                    &[("count", &num(rows.len() as u64))],
-                ))
-                .child(ic(&I::LIST, tk.r(0.875), tk.muted_fg).a11y_hidden())
-                .child(
-                    text(t("keyExposure:list.title"))
-                        .font(tk.txs(600.0))
-                        .color(tk.muted_fg),
-                )
-                .child(
-                    text(num(rows.len() as u64))
-                        .font(tk.txs(500.0).features("'tnum' 1"))
-                        .color(tk.muted_fg),
-                ),
-        );
+    let count = num(rows.len() as u64);
+    let mut heading = explorer::toolbar(
+        tk,
+        app.shell.table_expanded,
+        ic(&I::LIST, tk.r(0.875), tk.muted_fg),
+        t("keyExposure:list.title"),
+        count.clone(),
+        tr("keyExposure:list.titleCount", &[("count", &count)]),
+    );
+    heading = heading.child(el().grow(1.));
     if let Some(f) = st.filter {
         let label = risk_label(f);
         heading = heading.child(
@@ -492,7 +479,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
             } else {
                 tc("keyExposure:list.showEmpty", empty, &[])
             };
-            heading = heading.child(el().grow(1.0)).child(
+            heading = heading.child(
                 w::button(
                     tk,
                     "ke-empty-toggle",
@@ -505,9 +492,6 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
                 .on_press(toggle_empty),
             );
         }
-    }
-    if app.shell.table_expanded {
-        heading = heading.pt(0.).px(0.);
     }
     heading = heading.child(tb::expand_button(app, tk, "ke-expand"));
     let mut list = col()
@@ -529,7 +513,7 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
     }
     let shown = if st.shown == 0 { PAGE } else { st.shown }.min(rows.len());
     for (i, a) in rows.iter().take(shown).enumerate() {
-        list = list.child(address_row(app, tk, a, i));
+        list = list.child(address_row(app, tk, a, i, explorer::wide(tk, width)));
     }
     if shown < rows.len() {
         let total = rows.len();
@@ -596,7 +580,7 @@ fn wallet_labels(a: &Value) -> String {
 
 /// One address: its status, address, why, counts, funded amount and wallets; pressing it opens
 /// the public key and the outputs.
-fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
+fn address_row(app: &App, tk: &Tk, a: &Value, i: usize, wide: bool) -> El {
     let hide = app.prefs.hide_sensitive();
     let id = row_id(a);
     let open = is_open(app, &id);
@@ -652,93 +636,46 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
     };
     let status_label = risk_label(r);
     let key = id.clone();
-    let summary = row()
-        .key(format!("ke-row-{i}"))
-        .grow(1.0)
-        .min_w(0.0)
-        .pl(tk.r(1.0))
-        .pr(tk.r(0.5))
-        .py(tk.r(0.625))
-        .gap(tk.r(0.75))
-        .center_y()
-        .role("button")
-        .label(tr(
-            "keyExposure:row.label",
-            &[
-                (
-                    "address",
-                    &if hide {
-                        t("common:privacy.hiddenAddress")
-                    } else {
-                        shown.clone()
-                    },
-                ),
-                ("kind", &status_label),
-            ],
-        ))
-        .expanded(open)
-        .focusable(true)
-        .hover(tk.muted.alpha(0.35))
-        .focus_highlight(tk.muted.alpha(0.35))
-        .on_press(move |a: &mut App| toggle(a, &key))
-        .child(swatch(tk, r, tk.r(0.625)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(address_text(
-                    address
-                        .map(crate::ui::address::short)
-                        .unwrap_or_else(|| middle(&shown, 18, 12)),
-                    tk.tsm(500.0).mono(),
-                    tk.fg,
-                    hide,
-                    Some(shown.clone()),
-                ))
-                .child(
-                    text(status_label.clone())
-                        .font(small)
-                        .color(tk.fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                )
-                .child(
-                    text(meta)
-                        .font(small)
-                        .color(tk.muted_fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                ),
-        )
-        .child(
-            row()
-                .w(tk.r(9.0))
-                .min_w(tk.r(6.0))
-                .justify_end()
-                .child(amount),
-        )
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
+    let summary = explorer::Row {
+        index: None,
+        address: match address {
+            Some(addr) => explorer::compact(tk, addr, tk.fg, hide),
+            None => address_text(
+                middle(&shown, 18, 12),
+                tk.tsm(500.).mono(),
+                tk.fg,
+                hide,
+                Some(shown.clone()),
+            ),
+        },
+        meta: Some(meta),
+        marker: swatch(tk, r, tk.r(0.625)),
+        status: status_label.clone(),
+        amount,
+        disclosure: Some(open),
+    }
+    .view(tk, wide)
+    .key(format!("ke-row-{i}"))
+    .label(tr(
+        "keyExposure:row.label",
+        &[
+            (
+                "address",
+                &if hide {
+                    t("common:privacy.hiddenAddress")
                 } else {
-                    &I::CHEVRON_RIGHT
+                    shown.clone()
                 },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        );
-    let line = row()
-        .w_full()
-        .pr(tk.r(0.75))
-        .gap(tk.r(0.25))
-        .center_y()
-        .child(summary)
-        .child(copy_button(
+            ),
+            ("kind", &status_label),
+        ],
+    ))
+    .expanded(open)
+    .on_press(move |a: &mut App| toggle(a, &key));
+    let line = explorer::line(
+        tk,
+        summary,
+        Some(copy_button(
             app,
             tk,
             format!("ke-copy-{i}"),
@@ -748,7 +685,8 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                 "keyExposure:row.copyScript"
             }),
             raw.to_owned(),
-        ));
+        )),
+    );
     let mut c = col().key(format!("ke-item-{i}")).w_full().role("listitem");
     if i > 0 {
         c = c
@@ -770,41 +708,6 @@ fn fact(tk: &Tk, label: String, value: El) -> El {
         .gap(tk.r(0.125))
         .child(text(label).font(tk.txs(500.0)).color(tk.muted_fg))
         .child(value)
-}
-
-/// An address (or another chain identifier: outpoint, script, key) as text: a blurred mask
-/// named "Hidden address" while amounts and addresses are hidden (Settings → Privacy), else
-/// with the whole value on hover when `full` is given.
-fn address_text(
-    shown: String,
-    style: rune::TextStyle,
-    ink: Color,
-    hide: bool,
-    full: Option<String>,
-) -> El {
-    if hide {
-        // The masked text replaces the address: nothing of it reaches the screen or the
-        // accessibility tree.
-        let mask: String = shown
-            .chars()
-            .map(|c| if c == '…' { c } else { '•' })
-            .collect();
-        return sensitive(mask, style, ink, true)
-            .label(t("common:privacy.hiddenAddress"))
-            .single_line()
-            .truncate()
-            .min_w(0.0);
-    }
-    let el = text(shown)
-        .font(style)
-        .color(ink)
-        .single_line()
-        .truncate()
-        .min_w(0.0);
-    match full {
-        Some(f) => el.help(f),
-        None => el,
-    }
 }
 
 fn mono_wrap(tk: &Tk, s: &str) -> El {
@@ -1067,7 +970,7 @@ fn why(app: &App, tk: &Tk, p: &Value) -> El {
         .focus_highlight(tk.muted.alpha(0.35))
         .on_press(|a: &mut App| toggle(a, "why"))
         .child(
-            super::map::caption(tk, &I::INFO, &label, None)
+            crate::overview::grid::frame::caption(tk, &I::INFO, &label)
                 .w(0.0)
                 .grow(1.0),
         )

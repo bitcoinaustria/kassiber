@@ -253,10 +253,15 @@ pub fn toggle_empty(app: &mut App) {
     s.shown = 0;
 }
 
-/// The Taproot switch: reads the report again with the other counting.
-pub fn toggle_taproot(app: &mut App) {
+/// Only a changed choice needs a fresh report. Re-selecting the active rule
+/// must leave the current address and filters alone.
+fn set_taproot_hidden(app: &mut App, hidden: bool) {
+    let state = &app.provenance.key_exposure;
+    if app.locked || state.loading || state.taproot_hidden == hidden {
+        return;
+    }
     let s = st(app);
-    s.taproot_hidden = !s.taproot_hidden;
+    s.taproot_hidden = hidden;
     s.filter = None;
     s.selected = None;
     load(app);
@@ -417,7 +422,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     s.loading = false;
                     s.failures = 0;
                     s.error = Some(e.clone());
-                    // The switch shows the counting of the report still on screen.
+                    // Keep the choice consistent with the report still on screen.
                     if let Some(p) = &s.payload {
                         s.taproot_hidden = p["options"]["taproot_exposed"] == false;
                     }
@@ -459,6 +464,43 @@ pub fn prime(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taproot_choice_only_reloads_on_change_and_recovers_after_failure() {
+        let size = (1120., 820.);
+        let spec = rune::AppSpec::new(
+            "Key exposure",
+            size,
+            crate::app::tests::quiet_app,
+            |app: &App, cx| view(app, cx, &app.tk(), &mut vec![]),
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.route = crate::app::Route(ROUTE.into());
+            st(a).payload = Some(scenes::sample(false));
+            st(a).filter = Some(Risk::ByType);
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        rt.click("ke-taproot-receive");
+        assert_eq!(st(&mut rt.state).filter, Some(Risk::ByType));
+        assert!(rt.state.pending.is_empty());
+        rt.click("ke-taproot-spend");
+        let a = &mut rt.state;
+        assert!(st(a).taproot_hidden && st(a).loading);
+        assert!(st(a).filter.is_none());
+        assert_eq!(a.pending.len(), 1);
+        let id = a.pending.keys().next().unwrap().clone();
+        set_taproot_hidden(a, false);
+        assert!(st(a).taproot_hidden && a.pending.len() == 1);
+        crate::app::tests::drop_answers(a);
+        crate::app::tests::refuse(a, &id, "scope_changed");
+        a.pump();
+        assert!(!st(a).taproot_hidden && !st(a).loading);
+        assert!(st(a).error.is_some());
+        assert!(st(a).payload.is_some());
+    }
 
     #[test]
     fn amounts_are_exact_msat_strings() {

@@ -45,7 +45,7 @@ Every address that has held funds gets one status, the first that applies:
 
 | Status | Meaning |
 | --- | --- |
-| `in_danger` (desktop: "Key revealed by a spend" or "Key public by script type") | Still funded, and its public key is already on chain (spent from, P2PK, or Taproot) |
+| `in_danger` (“Revealed by spending” or “Public on receipt” in the desktop app) | Still funded, and its public key is already on chain (spent from, P2PK, or Taproot) |
 | `reused_funded` | Received several times and still funded; the next spend reveals the key for what is left |
 | `reused` | Received more than once, now empty |
 | `clean` | Received once |
@@ -70,7 +70,9 @@ key not on chain). Each has a `_count` of addresses and a `_msat` total.
 - CLI: `kassiber reports key-exposure [--wallet W] [--taproot-hidden]`. JSON
   returns the full report; `--format table|csv` lists one row per address.
 - Desktop: `ui.reports.key_exposure` with optional `wallet` (id or label) and
-  `taproot_hidden` (boolean); the page's Taproot switch sets the latter.
+  `taproot_hidden` (boolean). **Count Taproot from** sets it to false for
+  **First receipt** and true for **First spend**. This changes how the report
+  counts keys. The output key is public from the first receipt in either case.
 - The report is a read with capability `read`, beside Privacy Mirror.
 - Assistant and MCP: `ui_reports_key_exposure` (MCP `reports_key_exposure`),
   redacted; see [below](#assistant-and-mcp).

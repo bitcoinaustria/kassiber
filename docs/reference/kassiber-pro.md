@@ -437,6 +437,9 @@ checking that the source has not changed.
 
 Open **Addresses** on a synced, supported Bitcoin descriptor wallet.
 Scroll **Receive** and **Change** independently, 50 rows at a time.
+Each header shows the loaded range, observed and funded counts and block height.
+Expand either list with the diagonal arrows and press Escape to see both again.
+Hover over a shortened address to see it in full.
 Type an unhardened index (0 through 2,147,483,647) into the shared search.
 Typing `42` or `#42` starts both lists there after a short pause.
 Clearing the search returns to index 0.
