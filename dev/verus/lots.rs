@@ -45,9 +45,12 @@ impl LotState {
 // @available
     }
 
-    fn reserve(&mut self, lot: usize)
+    fn take(&mut self, _lots: &Vec<LotView>, lot: usize, amount: Decimal)
+        -> (r: ResultOf<Selection>)
         requires lot < old(self).partial.len(),
-        ensures final(self).partial@ == old(self).partial@.update(lot as int, Some(0u128)),
+        ensures
+            final(self).partial@ == old(self).partial@.update(lot as int, Some(0u128)),
+            r == Ok(Selection { lot, amount }),
     {
 // @reserve
     }
@@ -113,9 +116,9 @@ fn spend(state: &mut LotState, lots: &Vec<LotView>, lot: usize, needed: Decimal,
     }),
 {
     let amount = state.available(lots, lot)?.unwrap();
-    state.reserve(lot);
+    let selection = finish(state, lots, Some((lot, amount)))?.unwrap();
     let mut cursor = Cursor { current: None };
-    let (taken, rest) = cursor.consume(needed, Selection { lot, amount })?;
+    let (taken, rest) = cursor.consume(needed, selection)?;
     if rest == 0 { cursor.restore(state); }
     Ok((taken, rest))
 }
@@ -178,6 +181,21 @@ fn add(a: &Decimal, b: &Decimal) -> (r: ResultOf<Decimal>)
 { Ok(*a + *b) }
 
 struct Fifo { from_index: usize }
+
+// The return branch of Fifo::seek must reserve exactly the slot that the
+// search found, with exactly the balance handed to Cursor::consume.
+fn finish(state: &mut LotState, lots: &Vec<LotView>, selected: Option<(usize, Decimal)>)
+    -> (r: ResultOf<Option<Selection>>)
+    requires selected.is_some() ==> selected.unwrap().0 < old(state).partial.len() && selected.unwrap().1 > 0,
+    ensures match selected {
+        Some((lot, amount)) =>
+            r == Ok(Some(Selection { lot, amount }))
+            && final(state).partial@ == old(state).partial@.update(lot as int, Some(0u128)),
+        None => r == Ok(None) && final(state).partial@ == old(state).partial@,
+    },
+{
+// @finish
+}
 
 impl Fifo {
     // Seek within the caller's time bound. Earlier exhausted slots cannot

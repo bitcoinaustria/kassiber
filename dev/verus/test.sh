@@ -22,6 +22,10 @@ verify="$work/scripts/verify.sh"
 reject() {
   local suite=$1 file=$2 edit=$3 reason=$4
   sed "$edit" "$file" > "$work/$file"
+  if cmp -s "$file" "$work/$file"; then
+    echo "Mutation did not change $file after $edit" >&2
+    exit 1
+  fi
   if "$verify" "$suite" > "$work/output" 2>&1 || ! grep -Fq "$reason" "$work/output"; then
     cat "$work/output" >&2
     echo "Expected '$reason' for $file after $edit" >&2
@@ -45,6 +49,8 @@ reject custody "$custody/amount_time.rs" 's/fn fee_ceiling(/fn renamed(/' 'missi
 
 # Tax lots, transfers and Austrian pools.
 reject tax "$engine/methods.rs" 's/self.partial\[lot\] = Some(zero());/self.partial[lot] = None;/' "$wrong"
+reject tax "$engine/methods.rs" 's/Ok(Some(state.take(lots, lot, amount)?))/Ok(None)/' "$wrong"
+reject tax "$engine/methods.rs" 's/Ok(Selection {/self.partial[lot] = None; Ok(Selection {/' "$wrong"
 reject tax "$engine/methods.rs" 's/None => self.from_index += 1/None => self.from_index += 0/' 'invariant not satisfied'
 reject tax "$engine/cursor.rs" 's/self.state.partial\[\*lot\] = Some(amount.clone());/self.state.partial[*lot] = None;/' "$wrong"
 reject tax "$engine/cursor.rs" 's/sub(\&selection.amount, \&needed)?/selection.amount.clone()/' "$wrong"
@@ -56,6 +62,7 @@ reject tax "$engine/pool.rs" 's/mul(amount, average)/mul(amount, amount)/' "$wro
 reject tax "$engine/pool.rs" 's/remaining)?, \&view.crypto_in/remaining)?, remaining/' "$wrong"
 reject tax "$engine/pool.rs" 's/map_err(Clone::clone)? == pool/map_err(Clone::clone)? != pool/' "$wrong"
 reject tax "$engine/pool.rs" 's/lt13(needed, available)/lt13(available, needed)/' "$wrong"
+reject tax "$engine/pool.rs" 's/Regime::Neu, Some(\&pool))?/Regime::Neu, None)?/' 'missing verification anchor'
 
 # Admission, partial allocations, holds, and same-time siblings.
 quantity=crates/custody/src/quantity
@@ -65,6 +72,7 @@ reject custody "$custody/fifo.rs" 's/remaining -= amount/remaining -= amount + 1
 reject custody "$quantity/runtime.rs" 's/if direct.contains/if !direct.contains/' "$wrong"
 reject custody "$quantity/runtime.rs" 's/o\[0\] < b\[0\]/o[0] <= b[0]/' "$wrong"
 reject custody "$projection" 's/if !eligible.contains/if eligible.contains/' "$wrong"
+reject custody "$projection" 's/quarantines.basis(source, standalone)?;/quarantines.basis(source, false)?;/' 'missing verification anchor'
 reject custody "$projection" 's/|| target.is_some_and/\&\& target.is_some_and/' "$wrong"
 reject custody "$projection" 's/|| blocked_anchors.contains/\&\& blocked_anchors.contains/' "$wrong"
 reject custody "$engine/ledger/normalize.rs" 's/|| rows\[pair.inbound\]/\&\& rows[pair.inbound]/' "$wrong"
@@ -72,6 +80,7 @@ reject custody "$engine/ledger/normalize.rs" 's/|| rows\[pair.inbound\]/\&\& row
 # Draft access must never bypass the strict branch of a final report.
 reports=crates/reports/src
 reject reports "$reports/lib.rs" 's/if !issues.is_empty()/if issues.is_empty()/' "$wrong"
+reject reports "$reports/lib.rs" 's/return Err(AppError::new("custody_quantity_unresolved"/if !issues.is_empty() { return Ok(()); } return Err(AppError::new("custody_quantity_unresolved"/' "$wrong"
 reject reports "$reports/lib.rs" 's/if draft {/if !draft {/' "$wrong"
 reject reports "$reports/lib.rs" 's/!= int(profile, "last_processed_input_version")/!= int(profile, "journal_input_version")/' "$wrong"
 reject reports "$reports/export_request.rs" 's/if scans.is_empty()/if !scans.is_empty()/' "$wrong"

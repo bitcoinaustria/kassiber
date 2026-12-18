@@ -7,13 +7,22 @@ pub(super) fn build() -> String {
     let pool = source("tax-engine/core/src/pool.rs");
     insert(&mut proof, "available", section(&methods,
         "    fn available(&self, lots: &[LotView], lot: usize) -> EngineResult<Option<Decimal>> {\n", "\n    }"));
+    // Omit only the known fiat override calculation. Keep every write to
+    // partial, including any added after the reservation.
+    let take = section(&methods, "    ) -> EngineResult<Selection> {\n", "\n    }");
+    let fiat = "        let basis = self.basis(lots, lot);
+        let unit_cost_basis_override = if eq13(basis, &lots[lot].fiat_in_with_fee)? {
+            None
+        } else {
+            Some(div(basis, &lots[lot].crypto_in)?)
+        };";
+    super::unique(take, fiat);
     insert(
         &mut proof,
         "reserve",
-        section(
-            &methods,
-            "    ) -> EngineResult<Selection> {\n",
-            "        let basis = self.basis(lots, lot);",
+        &take.replace(fiat, "").replace(
+            "            unit_cost_basis_override,\n            taxable_event_unit_cost_basis: None,\n",
+            "",
         ),
     );
     let restore = section(
@@ -67,5 +76,8 @@ pub(super) fn build() -> String {
         "        let start = self.from_index;\n        let mut selected = None;\n        for lot in start..=bound.min(lots.len().saturating_sub(1)) {\n",
         "\n        }\n        match selected {");
     insert(&mut proof, "seek", seek);
+    let fifo = section(&methods, "impl LotMethod for Fifo {", "\n    }");
+    let finish = super::unique(fifo, "        match selected {").1;
+    insert(&mut proof, "finish", &format!("match selected {{{finish}"));
     proof
 }

@@ -76,9 +76,22 @@ pub(super) fn build() -> String {
         "            Some(observation(&observations, d.at(\"target\"))?)\n        };\n",
         "        if internal(*d) {",
     );
-    let note = section(decision, "            if finalize {", "\n            }\n");
+    // Only the quarantine detail is outside the admission proof. Require
+    // review if the finalization branch starts doing anything else.
+    let note = r#"if finalize {
+                // Standalone events keep their own valuation cause. A reviewed
+                // payout supplies its price; internal moves need none.
+                let standalone = matches!(
+                    d.at("state").as_str(),
+                    Some("external_confirmed" | "external_presumed")
+                ) && payouts
+                    .get(&*string_ref(&source["anchor_transaction_id"]))
+                    .is_none();
+                quarantines.basis(source, standalone)?;
+            }"#;
+    unique(decision, note);
     let decision = decision
-        .replace(&format!("if finalize {{{note}\n            }}"), "")
+        .replace(note, "")
         .replace(
             "blocked.contains(&*string_ref(&source[\"anchor_transaction_id\"]))",
             "source_blocked",

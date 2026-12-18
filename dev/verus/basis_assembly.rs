@@ -23,18 +23,18 @@ pub(super) fn build() -> String {
     let wallets = source("tax-engine/core/src/wallets.rs");
     let route = section(&pool, "impl LotMethod for MovingAverageAt {", "\n    }");
     let route = unique(route, "        let pool = pool_id(&event.notes)?;\n").1;
-    let lookup = section(
-        route,
-        "                let alt = ",
-        "                if alt",
-    );
+    let lookup = "let alt = self.find(lots, state, bound, Regime::Alt, None)?.is_some();
+                let neu = self
+                    .find(lots, state, bound, Regime::Neu, Some(&pool))?
+                    .is_some();";
+    unique(route, lookup);
     let diagnostic = section(route, "return Err(EngineError::value(format!(", ")));");
     insert(
         &mut proof,
         "route",
         &route
             .replace("regime_from_notes(&event.notes)?", "marker")
-            .replace(&format!("let alt = {lookup}"), "")
+            .replace(lookup, "")
             .replace(&format!("EngineError::value(format!({diagnostic}))"), "()")
             .replace("self.seek_alt(lots, state, bound)", "Ok(Regime::Alt)")
             .replace(

@@ -7,7 +7,10 @@ fn diagnostics(mut code: String) -> String {
         let rest = &code[start..];
         let end = rest.find(");\n").map_or(rest.len(), |i| i + 1);
         let error = &rest[..end];
-        assert!(error.ends_with(')') && !error.contains("return Ok("));
+        assert!(
+            error.ends_with(')') && !error.contains("Ok(") && !error.contains('?'),
+            "review report diagnostic"
+        );
         code.replace_range(start..start + error.len(), "Err(())");
     }
     code
@@ -20,8 +23,21 @@ pub(super) fn build() -> String {
         &reports,
         "fn require_context(conn: &Connection, profile: &Value, austrian: bool) -> Result<()>",
     );
-    let detail = section(strict, "        let blocked_from = ", "        return Err(");
-    let query = section(strict, "    let active: i64 = ", ";\n");
+    // Replace only the exact lookups. A new return between the display
+    // detail and the refusal must survive assembly.
+    let detail = r#"let blocked_from = issues
+            .iter()
+            .map(|i| value(i, "blocks_from"))
+            .find(|v| truthy(v))
+            .cloned()
+            .unwrap_or(Value::Null);"#;
+    let query = r#"conn
+        .query_row(
+            "SELECT COUNT(*) FROM transactions WHERE profile_id=? AND excluded=0",
+            [&id],
+            |r| r.get(0),
+        )
+        .map_err(sql_error)?"#;
     let code = strict
         .replace("let id = text(profile, \"id\");", "")
         .replace(
@@ -38,7 +54,7 @@ pub(super) fn build() -> String {
         .replace("quantity_issues(conn, &id)?", "c.issues")
         .replace("blockers.is_empty()", "(blockers == 0)")
         .replace("issues.is_empty()", "(issues == 0)")
-        .replace(&format!("let blocked_from = {detail}"), "")
+        .replace(detail, "")
         .replace(
             "kassiber_transactions::loans::needs_review(conn, &id)?",
             "c.collateral",
