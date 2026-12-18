@@ -365,7 +365,6 @@
     "name": "Gib deinen Büchern einen Namen.",
     "days": "Gib ganze Tage ein.",
     "choose": "Wähle eine Verbindung oder arbeite offline.",
-    "chooseKept": "Wähle, wie diese Bücher synchronisieren.",
     "endpoint": "Gib eine gültige Serveradresse ein.",
     "start": "Starte Core oder wähle eine andere Verbindung.",
     "optional": "Den Assistenten kannst du später einrichten. „Ohne AI“ blendet ihn aus.",
@@ -593,7 +592,8 @@
       "liquidLabel": "Auch Liquid-Server hinzufügen",
       "liquidDescription": "Nur für Liquid-Wallets (L-BTC) nötig.",
       "serverLabel": "Server",
-      "pairOption": "Bitcoin Austria"
+      "choose": "Öffentlichen Server auswählen",
+      "pairOption": "Bitcoin Austria (Electrum + Esplora)"
     },
     "custom": {
       "title": "Eigenen Node oder eigenen Server nutzen",
@@ -602,9 +602,8 @@
     },
     "skip": {
       "title": "Offline",
-      "description": "Kein Sync, keine AI, keine Update-Prüfung. Importe und Berichte funktionieren weiterhin.",
-      "titleExisting": "Ohne Update-Prüfung",
-      "descriptionExisting": "Server und AI bleiben, wie sie sind."
+      "description": "Aktiviert den Offline-Modus für alle Bücher und die CLI. Blendet den Assistenten aus und schaltet die Update-Prüfung ab. Importe und Berichte funktionieren weiterhin.",
+      "descriptionExisting": "Aktiviert den Offline-Modus für alle Bücher und die CLI und schaltet die Update-Prüfung ab. Server und Assistenteinstellungen bleiben erhalten."
     },
     "protocolLabel": "Serverprotokoll",
     "displayName": "Anzeigename",
@@ -652,8 +651,8 @@
       "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "offlineNote": "Im Offline-Modus ist AI deaktiviert.",
-    "existingFolder": "Dieser Ordner enthält bereits Bücher. Ihre AI-Einrichtung bleibt, wie sie ist; ändern kannst du sie in den Einstellungen."
+    "offlineNote": "Du kannst den Assistenten in den Einstellungen wieder einschalten.",
+    "existingFolder": "Assistent und Chat für alle Bücher in dieser App anzeigen. Bestehende Anbieter verwaltest du unter Einstellungen → Assistent."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -761,6 +760,7 @@
       "noteLiquid": "Liquid-Server kommen dazu."
     },
     "ai": {
+      "valueEnabled": "Ein",
       "valueDisabled": "Aus",
       "value": "{{kind}}: {{name}}",
       "noteRemote": "Erhält die Buchdaten, die du freigibst.",

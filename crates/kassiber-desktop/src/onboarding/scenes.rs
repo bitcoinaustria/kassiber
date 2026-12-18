@@ -49,6 +49,7 @@ fn review(a: &mut App) {
     setup_at(a, 4);
     let f = &mut a.onboarding.form;
     f.backend_mode = Some(BackendMode::Default);
+    f.public_server = Some(super::model::AUSTRIA_PAIR);
     f.passphrase = TextEdit::new("correct horse battery staple");
     f.confirm = TextEdit::new("correct horse battery staple");
     f.recovery_ack = true;
@@ -59,6 +60,7 @@ fn review_plain(a: &mut App) {
     setup_at(a, 4);
     let f = &mut a.onboarding.form;
     f.backend_mode = Some(BackendMode::Default);
+    f.public_server = Some(super::model::AUSTRIA_PAIR);
     f.db_mode = DbMode::Plaintext;
     f.plaintext_ack = true;
 }
@@ -622,6 +624,52 @@ fn disconnected_drive_offers_a_check_without_an_install_or_start() {
     ] {
         assert!(rt.find(key).is_none());
     }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
+    let mut rt = setup_runtime((1280., 1000.));
+    rt.state.onboarding.flow = super::Flow::Start;
+    click(&mut rt, "onb-create");
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, 1);
+    assert!(rt.state.onboarding.form.backend_mode.is_none());
+    assert!(rt.find("onb-sync-skip").is_some());
+    click(&mut rt, "onb-sync-default");
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, 1);
+    assert!(rt.state.onboarding.form.public_server.is_none());
+    assert!(rt.find("onb-public-server").is_some());
+    click(&mut rt, "onb-public-server");
+    click(&mut rt, "onb-public-server-opt-bitcoin-austria");
+    assert_eq!(
+        rt.state.onboarding.form.public_server,
+        Some(super::model::AUSTRIA_PAIR)
+    );
+    click(&mut rt, "onb-continue");
+    assert_eq!(rt.state.onboarding.step, 2);
+    for way in ["onb-ai-way-app", "onb-ai-way-api", "onb-ai-way-local"] {
+        assert!(rt.find(way).is_some(), "missing {way}");
+    }
+    click(&mut rt, "onb-ai-way-off");
+    assert!(rt.state.onboarding.form.ai_off);
+    click(&mut rt, "onb-back");
+    rt.update(|a, _| {
+        a.onboarding.form.folder = super::Folder::Known {
+            books: true,
+            encrypted: false,
+        };
+        a.onboarding.form.public_server = None;
+        a.prefs.ai_features = true;
+    });
+    click(&mut rt, "onb-continue");
+    click(&mut rt, "onb-ai-features");
+    assert_eq!(rt.state.onboarding.form.existing_ai_features, Some(false));
+    assert!(rt.state.prefs.ai_features);
+    assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
+        && k != "ui.backends.electrum.test"
+        && k != "ui.network.offline.set"));
 }
 
 #[cfg(all(test, feature = "tooling"))]
