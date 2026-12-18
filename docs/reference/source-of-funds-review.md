@@ -469,15 +469,23 @@ For full Bark or BTCPay on-chain history, a spend can draw from a single
 remaining receipt or exhaust a known pool of receipts. The latter allocates
 fees proportionally in whole millisatoshis. A separate Bark receipt fee
 reduces that receipt's available balance. For Ark sends, exits and separate
-maintenance fees, Kassiber also checks the movement in that wallet's Bark
-sync and verifies the confirmed debit against the imported amount and fee.
+maintenance fees, Kassiber requires a confirmed movement in the wallet's
+Bark sync and verifies the debit against the imported amount and fee.
+Once a successful wallet read is on file, it must also confirm Lightning
+and on-chain sends, even if an earlier import marked them as confirmed.
+Older books without a saved read can use the original Bark import marker
+for those two types of sends.
+
 Kassiber uses the latest successful read across direct wallet imports,
 Bark conversions and book refreshes. If another sync updates the wallet's
 history while a read is in progress, Kassiber rejects the overlapping
-checkpoint and asks for a fresh sync. If two successful reads have the same
+checkpoint and asks for a fresh sync. A background job superseded by a
+successful direct read of the same Bark wallet remains visible in the job
+history without blocking exports. If two successful reads have the same
 timestamp, only movements confirmed by both qualify. After a direct read
 that ties or supersedes the last book refresh, the next book refresh reads
-the whole Bark history again.
+the whole Bark movement history again. It keeps the independent invoice
+pagination so unchanged invoice pages need no extra payment lookups.
 An excluded or file-imported row interrupts the path from that time onward.
 Earlier complete payments remain traceable. A verified wallet transfer can
 continue the path to another wallet or an exchange without another acquisition.

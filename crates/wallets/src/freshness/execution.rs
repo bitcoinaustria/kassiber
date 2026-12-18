@@ -17,7 +17,8 @@ use sha2::{Digest, Sha256};
 pub(crate) struct BarkRead {
     profile: String,
     wallet: String,
-    fingerprint: [u8; 32],
+    direct: Option<[u8; 32]>,
+    native: Option<[u8; 32]>,
     restart: bool,
 }
 
@@ -35,21 +36,14 @@ impl BarkRead {
         let mut rows = query
             .query([profile, wallet])
             .map_err(crate::database_error)?;
-        let mut hash = Sha256::new();
         let mut native = None;
         let mut direct = None;
+        let mut native_time = None;
+        let mut direct_time = None;
         while let Some(row) = rows.next().map_err(crate::database_error)? {
             let instant: Option<f64> = row.get(3).map_err(crate::database_error)?;
-            if row
-                .get::<_, String>(0)
-                .map_err(crate::database_error)?
-                .starts_with("onchain_wallet:")
-            {
-                direct = Some(instant);
-            } else {
-                native = instant;
-            }
-            for index in 0..3 {
+            let mut hash = Sha256::new();
+            for index in 1..3 {
                 let value = row
                     .get_ref(index)
                     .map_err(crate::database_error)?
@@ -58,23 +52,36 @@ impl BarkRead {
                 hash.update(value.len().to_le_bytes());
                 hash.update(value);
             }
+            if row
+                .get::<_, String>(0)
+                .map_err(crate::database_error)?
+                .starts_with("onchain_wallet:")
+            {
+                direct = Some(hash.finalize().into());
+                direct_time = Some(instant);
+            } else {
+                native = Some(hash.finalize().into());
+                native_time = instant;
+            }
         }
         Ok(Self {
             profile: profile.to_owned(),
             wallet: wallet.to_owned(),
-            fingerprint: hash.finalize().into(),
-            restart: direct.is_some_and(|time| time.is_none() || time >= native),
+            direct,
+            native,
+            restart: direct_time.is_some_and(|time| time.is_none() || time >= native_time),
         })
     }
 
     /// Incremental reads carry unvisited pages forward. They cannot start
     /// from a native checkpoint superseded by a direct read or tied with it.
-    pub(crate) fn resume(read: Option<&Self>, checkpoint: Value) -> Value {
+    pub(crate) fn resume(read: Option<&Self>, mut checkpoint: Value) -> Value {
         if read.is_some_and(|read| read.restart) {
-            empty()
-        } else {
-            checkpoint
+            // Invoice hydration has its own cursor, independent of wallet movements.
+            super::remove(&mut checkpoint, "btcpay_pages");
+            super::remove(&mut checkpoint, "btcpay_pagination");
         }
+        checkpoint
     }
 
     /// A concurrent conversion can also supersede a Lightning ledger after
@@ -94,7 +101,8 @@ impl BarkRead {
     }
 
     pub(crate) fn check(&self, lock: &WriteLock<'_>) -> Result<()> {
-        if Self::capture(lock, &self.profile, &self.wallet)?.fingerprint != self.fingerprint {
+        let current = Self::capture(lock, &self.profile, &self.wallet)?;
+        if current.direct != self.direct || current.native != self.native {
             return Err(AppError::new(
                 "source_changed",
                 "Bark wallet history changed during refresh",
@@ -102,6 +110,32 @@ impl BarkRead {
             .with_hint("Sync the wallet again."));
         }
         Ok(())
+    }
+
+    // Keep an obsolete job visible, but do not give it a second veto over
+    // exports when a successful direct read covered this exact wallet.
+    fn superseded(&self, lock: &WriteLock<'_>) -> Result<bool> {
+        let current = Self::capture(lock, &self.profile, &self.wallet)?;
+        if !current.restart || current.direct == self.direct {
+            return Ok(false);
+        }
+        lock.query_row(
+            "SELECT EXISTS(SELECT 1 FROM freshness_source_states s
+             JOIN wallets w ON w.profile_id=s.profile_id AND w.id=?2
+             WHERE s.profile_id=?1 AND s.source_key='onchain_wallet:'||?2
+               AND s.source_type='onchain_wallet' AND s.status='fresh' AND s.blocking_reports=0
+               AND julianday(s.last_success_at) IS NOT NULL
+               AND CASE WHEN json_valid(w.config_json) AND json_valid(s.checkpoint_json) THEN
+                 json_extract(w.config_json,'$.sync_source')='btcpay'
+                 AND json_extract(w.config_json,'$.payment_method_id')='BTC-ARK'
+                 AND coalesce(json_extract(w.config_json,'$.source_mode'),'')!='payments'
+                 AND json_extract(s.checkpoint_json,'$.payment_method_id')='BTC-ARK'
+                 AND json_extract(s.checkpoint_json,'$.backend.kind')='btcpay'
+                 AND json_extract(s.checkpoint_json,'$.backend.name')=json_extract(w.config_json,'$.backend')
+                 AND json_extract(s.checkpoint_json,'$.store_id')=json_extract(w.config_json,'$.store_id')
+                 AND json_type(s.checkpoint_json,'$.btcpay_pages')='object' END)",
+            [&self.profile, &self.wallet], |r| r.get(0),
+        ).map_err(crate::database_error)
     }
 
     pub(crate) fn write<T>(
@@ -448,6 +482,7 @@ impl Queue<'_> {
         job: &Value,
         error: &AppError,
         clock: &dyn Fn(i64) -> Result<String>,
+        superseded: bool,
     ) -> Result<Value> {
         let (cooldown, reason) = retry(error, job, clock)?;
         let now = self.sources.now();
@@ -500,7 +535,7 @@ impl Queue<'_> {
             ("stale_reason", s(code)),
             (
                 "blocking_reports",
-                Value::Bool(field(job, "job_type") != &s("wallet_graph_references")),
+                Value::Bool(!superseded && field(job, "job_type") != &s("wallet_graph_references")),
             ),
             (
                 "rate_limited_until",
@@ -587,7 +622,12 @@ pub fn run_job(
                         .map_err(crate::database_error)?;
                     let result = match read.check(&lock) {
                         Ok(()) => queue.success(&job, &value)?,
-                        Err(error) => queue.error(&job, &error, clock)?,
+                        Err(error) => queue.error(
+                            &job,
+                            &error,
+                            clock,
+                            error.code == "source_changed" && read.superseded(&lock)?,
+                        )?,
                     };
                     lock.commit().map_err(crate::database_error)?;
                     result
@@ -609,8 +649,19 @@ pub fn run_job(
             }
             Err(failure) => {
                 let error = wrap(conn, &job, failure)?;
-                begin(conn)?;
-                Queue::new(conn, progress.sources).error(&job, &error, clock)?
+                let lock =
+                    WriteLock::begin(conn, "freshness_error").map_err(crate::database_error)?;
+                let superseded = error.code == "source_changed"
+                    && progress
+                        .bark_read
+                        .as_ref()
+                        .map(|read| read.superseded(&lock))
+                        .transpose()?
+                        .unwrap_or(false);
+                let result =
+                    Queue::new(conn, progress.sources).error(&job, &error, clock, superseded)?;
+                lock.commit().map_err(crate::database_error)?;
+                result
             }
         };
         commit(conn)?;
@@ -687,7 +738,17 @@ mod tests {
              INSERT INTO freshness_source_states VALUES('p','btcpay_wallet:main','2026-01-03T00:00:00Z','{}');
              INSERT INTO freshness_source_states VALUES('p','onchain_wallet:main',NULL,'{}');",
         ).unwrap();
-        let checkpoint = dict([("btcpay_pages", dict([("100", s("old"))]))]);
+        let invoices = dict([(
+            "invoice_provenance",
+            dict([("btcpay_invoice_pages", dict([("0", s("known"))]))]),
+        )]);
+        let mut checkpoint = invoices.clone();
+        put(&mut checkpoint, "btcpay_pages", dict([("100", s("old"))]));
+        put(
+            &mut checkpoint,
+            "btcpay_pagination",
+            dict([("offset", Value::from(100))]),
+        );
         for (direct, restart) in [
             ("2026-01-02T00:00:00Z", false),
             ("2026-01-03T01:00:00+01:00", true),
@@ -697,7 +758,14 @@ mod tests {
             conn.execute("UPDATE freshness_source_states SET last_success_at=? WHERE source_key='onchain_wallet:main'", [direct]).unwrap();
             let read = BarkRead::capture(&conn, "p", "main").unwrap();
             let resumed = BarkRead::resume(Some(&read), checkpoint.clone());
-            assert_eq!(resumed, if restart { empty() } else { checkpoint.clone() });
+            assert_eq!(
+                resumed,
+                if restart {
+                    invoices.clone()
+                } else {
+                    checkpoint.clone()
+                }
+            );
         }
     }
 
@@ -741,22 +809,27 @@ mod tests {
 
     #[test]
     fn a_late_bark_job_cannot_restore_a_send_that_a_direct_sync_now_marks_pending() {
-        for (key, status) in [
-            ("onchain_wallet:main", "error"),
-            ("onchain_wallet:other", "done"),
+        for (key, store, status, blocks) in [
+            ("onchain_wallet:main", "shop", "error", false),
+            ("onchain_wallet:main", "unrelated", "error", true),
+            ("onchain_wallet:other", "shop", "done", false),
         ] {
             let mut conn = crate::publication::testbook::load(&empty());
             conn.execute_batch(
                 "INSERT INTO chain_index_clock(id,revision) VALUES(1,0);
                  INSERT INTO workspaces(id,label,created_at) VALUES('w','Shop','2025');
-                 INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2025');",
+                 INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2025');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+                 VALUES('main','w','p','Bark','custom',json_object('sync_source','btcpay',
+                 'payment_method_id','BTC-ARK','store_id','shop','backend','pay'),'2025');",
             ).unwrap();
             conn.execute(
                 r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
-                   last_success_at,updated_at,checkpoint_json) VALUES('p',?,'onchain_wallet','Bark',
-                   '2026-01-03T00:00:00Z','fixed',
-                   '{"payment_method_id":"BTC-ARK","btcpay_pages":{"0":{"stable_ids":["send"]}}}')"#,
-                [key],
+                   last_success_at,updated_at,status,checkpoint_json) VALUES('p',?,'onchain_wallet','Bark',
+                   '2026-01-03T00:00:00Z','fixed','fresh',
+                   json_set('{"backend":{"name":"pay","kind":"btcpay"},"payment_method_id":"BTC-ARK",
+                   "btcpay_pages":{"0":{"rows":1,"stable_ids":["send"]}}}', '$.store_id', ?))"#,
+                [key,store],
             ).unwrap();
             let mut sources = crate::publication::wallet::SystemSources::default();
             let job = Queue::new(&conn, &mut sources)
@@ -785,6 +858,7 @@ mod tests {
                 .state("p", "btcpay_wallet:main")
                 .unwrap()
                 .unwrap();
+            assert_eq!(field(&state, "blocking_reports"), &Value::Bool(blocks));
             if status == "error" {
                 assert_eq!(field(&state, "last_error_code"), &s("source_changed"));
                 assert_eq!(field(&state, "last_success_at"), &Value::Null);
