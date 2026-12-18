@@ -363,10 +363,11 @@ neither is ever created.
   seconds without a live registration, even if the host keeps stdin open.
   This gives the host time to request a fresh pairing after a book switch
   or encryption. Book access ends immediately. For an outstanding call,
-  the desktop-started broker allows ten seconds from completion to collect
-  the final state before idle shutdown. Revoked output stays withheld.
-  An active registration
-  keeps the bridge alive. A bridge that has never registered exits after
+  the desktop-started broker allows up to ten seconds from completion to
+  collect the final state before idle shutdown. The bounded result cache
+  can evict it sooner. Revoked output stays withheld.
+  An active registration keeps the bridge alive.
+  A bridge that has never registered exits after
   five idle minutes. Each tool call, including an unsuccessful one, starts a
   fresh idle period when it finishes. Host pings do not extend either timeout.
   Reconnect in the host if it does not restart

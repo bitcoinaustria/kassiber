@@ -483,7 +483,7 @@ fn submit_and_wait<H: Host>(
     }
     let _ = out.stderr.flush();
     // Admission replies (including replays) carry broker_build but omit
-    // output. Reconciliation returns the full status, already acknowledged.
+    // output. Reconciliation already returned the full status.
     if get(&accepted, "broker_build").is_none() && terminal_status(&accepted) {
         return Ok(deliver(&accepted, &operation_id, out));
     }
@@ -899,7 +899,10 @@ mod tests {
                 ))),
             }
         }
-        fn launch_broker(&self) -> kassiber_operator::Result<()> {
+        fn launch_broker(
+            &self,
+            _: bool,
+        ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
             panic!("an ordinary command must never start a broker")
         }
         fn startup_timeout(&self) -> std::time::Duration {
@@ -988,13 +991,13 @@ mod tests {
     }
 
     #[test]
-    fn reconciled_result_survives_retirement_after_receipt() {
+    fn reconciled_result_survives_a_lost_connection() {
         let endpoint = Endpoint::default();
         let ping = kassiber_pytext::loads(
             r#"{"ok":true,"data":{"generation":"g","build":{"version":"1","origin":"this"},"caller_context":true}}"#,
         ).unwrap();
         let completed = kassiber_pytext::loads(
-            r#"{"ok":true,"receipt_required":true,"data":{"operation_id":"g.client.00000000000000000000000000000000","state":"completed","stdout":"saved","stderr":"done","exit_code":0}}"#,
+            r#"{"ok":true,"data":{"operation_id":"g.client.00000000000000000000000000000000","state":"completed","stdout":"saved","stderr":"done","exit_code":0}}"#,
         ).unwrap();
         // Lose the initial submission reply and the retry, then recover the
         // result through status. No broker remains to answer a second poll.
@@ -1008,8 +1011,8 @@ mod tests {
         assert_eq!(result.unwrap(), 0);
         assert!(stderr.ends_with(b"done"));
         assert_eq!(
-            get(sent.last().unwrap(), "received"),
-            Some(&s("g.client.00000000000000000000000000000000"))
+            get(sent.last().unwrap(), "action"),
+            Some(&s("operation_status"))
         );
     }
 

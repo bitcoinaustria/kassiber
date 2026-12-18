@@ -28,31 +28,9 @@ fn status_connection(text: &str) -> Connection {
 }
 
 #[test]
-fn receipt_follows_a_decoded_status_only_when_requested() {
-    let status = r#"{"state":"completed","operation_id":"op","stdout":"done"}"#;
-    let host = ScriptedHost::new(vec![
-        status_connection(status),
-        Connection::Replies(vec![reply(&format!(
-            r#"{{"ok":true,"receipt_required":true,"data":{status}}}"#
-        ))]),
-    ]);
-    let client = BrokerClient::new(host);
-    for _ in 0..2 {
-        assert_eq!(
-            client.operation_status(&PyStr::from("op")).unwrap(),
-            parse(status)
-        );
-    }
-    let log = client.host().log();
-    assert_eq!(log.connections[0].len(), 1);
-    assert_eq!(log.connections[1].len(), 2);
-    assert_eq!(log.sent()[2], parse(r#"{"received":"op"}"#));
-}
-
-#[test]
 fn reconciliation_keeps_unknown_outcome_evidence_for_an_explicit_query() {
     let response = reply(
-        r#"{"ok":true,"receipt_required":true,"data":{"operation_id":"g.client.id","state":"result_unknown","stderr":"diagnostic"}}"#,
+        r#"{"ok":true,"data":{"operation_id":"g.client.id","state":"result_unknown","stderr":"diagnostic"}}"#,
     );
     let host = ScriptedHost::new(vec![
         generation_ping("g", true),
@@ -81,7 +59,34 @@ fn reconciliation_keeps_unknown_outcome_evidence_for_an_explicit_query() {
     );
     let log = client.host().log();
     assert_eq!(log.connections[1].len(), 1);
-    assert_eq!(log.connections[2].len(), 2);
+    assert_eq!(log.connections[2].len(), 1);
+}
+
+#[test]
+fn retries_lost_startup_elections_only_while_the_endpoint_is_absent() {
+    let mut host = ScriptedHost::new(vec![]).launching(vec![generation_ping("new", true)]);
+    host.lost_elections = 3;
+    let client = BrokerClient::new(host);
+    assert_eq!(
+        client.ensure_running().unwrap(),
+        parse(r#"{"generation":"new","caller_context":true}"#)
+    );
+    assert_eq!(client.host().log().launches, 4);
+
+    // A competing winner that answers the next ping needs no relaunch.
+    let mut host = ScriptedHost::new(vec![Connection::Refused, generation_ping("winner", true)]);
+    host.lost_elections = 1;
+    let client = BrokerClient::new(host);
+    client.ensure_running().unwrap();
+    assert_eq!(client.host().log().launches, 1);
+
+    // A slow candidate never counts as a lost election.
+    let client = BrokerClient::new(ScriptedHost::new(vec![]));
+    assert_eq!(
+        code(&client.ensure_running().unwrap_err()),
+        "operator_broker_start_failed"
+    );
+    assert_eq!(client.host().log().launches, 1);
 }
 
 #[test]

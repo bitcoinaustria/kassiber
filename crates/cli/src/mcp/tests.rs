@@ -176,7 +176,10 @@ impl Host for Shared {
             ))),
         }
     }
-    fn launch_broker(&self) -> kassiber_operator::Result<()> {
+    fn launch_broker(
+        &self,
+        _: bool,
+    ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
         panic!("an agent's read must never start a broker")
     }
     fn startup_timeout(&self) -> Duration {

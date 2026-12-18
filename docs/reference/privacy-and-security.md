@@ -1693,9 +1693,12 @@ call, on book/project/Demo switch, encryption, lock, quit, crash/disconnect, or
 after at most 8 hours. `kassiber mcp serve --desktop` never opens SQLite
 directly, never starts a broker, serves `initialize` locally without contacting
 a broker or creating its runtime directory, and fails closed without an active
-unique desktop session. A desktop-launched broker retires once clients,
-leases, work and cleanup have finished and any retained terminal client
-results have been sent or evicted. The [desktop MCP bridge](mcp.md)
+unique desktop session. A desktop-launched broker retires after clients,
+leases, work, cleanup and the brief agent status window have ended.
+If a separate terminal lease also ran commands, its cached results keep
+the broker running until eviction or an explicit [operator stop](operator-broker.md).
+This preserves result recovery without extending any lease.
+The [desktop MCP bridge](mcp.md)
 can wait briefly for a fresh pairing after revocation. This grants no
 additional access and makes no new connection to check for a session.
 Only the desktop holds the control secret that allows

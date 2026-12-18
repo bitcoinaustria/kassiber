@@ -93,6 +93,7 @@ pub struct ScriptedHost {
     pub script: Mutex<VecDeque<Connection>>,
     /// Scripted connections a launch adds (the broker it starts).
     pub after_launch: Mutex<VecDeque<Connection>>,
+    pub lost_elections: usize,
     pub log: Arc<Mutex<Log>>,
     pub build: Value,
     pub tokens: Mutex<VecDeque<String>>,
@@ -119,6 +120,7 @@ impl ScriptedHost {
         ScriptedHost {
             script: Mutex::new(script.into()),
             after_launch: Mutex::new(VecDeque::new()),
+            lost_elections: 0,
             log: Arc::default(),
             build: this_build(),
             tokens: Mutex::new(VecDeque::new()),
@@ -214,14 +216,19 @@ impl Host for ScriptedHost {
         }
     }
 
-    fn launch_broker(&self) -> Result<()> {
+    fn launch_broker(&self, _: bool) -> Result<kassiber_operator::client::LostElection> {
         self.log().launches += 1;
+        let (lost, election) = std::sync::mpsc::channel();
+        if self.log().launches <= self.lost_elections {
+            lost.send(()).unwrap();
+            return Ok(election);
+        }
         let mut launched = self.after_launch.lock().unwrap();
         let mut script = self.script.lock().unwrap();
         while let Some(connection) = launched.pop_back() {
             script.push_front(connection);
         }
-        Ok(())
+        Ok(election)
     }
 
     fn startup_timeout(&self) -> Duration {

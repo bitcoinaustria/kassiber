@@ -3421,9 +3421,6 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
     let operation =
         id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
     wait_terminal(&service, &operation);
-    let abandoned =
-        id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
-    wait_terminal(&service, &abandoned);
     service.lock(&path, None, false).unwrap();
     assert_eq!(
         code(service.prepare_desktop_retirement()),
@@ -3433,7 +3430,6 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
     assert_eq!(text(&status, "state"), "completed");
     assert_eq!(text(&status, "output_withheld"), "agent_session_ended");
     assert!(kassiber_envelope::get(&status, "stdout").is_none());
-    service.note_status_received(&status);
     assert_eq!(
         code(service.prepare_desktop_retirement()),
         "operator_broker_busy"
@@ -3442,7 +3438,7 @@ fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
     service
         .state()
         .operations
-        .get_mut(&abandoned)
+        .get_mut(&operation)
         .unwrap()
         .agent_status_deadline = Some(Instant::now());
     service.prepare_desktop_retirement().unwrap();

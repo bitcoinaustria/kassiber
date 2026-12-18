@@ -164,15 +164,15 @@ the last client disconnects and a quiet interval passes. It checks every
 two seconds and needs two consecutive idle checks with no connections
 between them. The same check as `operator stop` protects terminal leases,
 running and queued operations, project transitions and pending cleanup.
-Automatic exit waits for a terminal client to acknowledge the full final
-status or confirmed cancellation, or for the cache to evict the result.
-The broker sets `receipt_required: true` on the reply envelope. After decoding
-the reply the client sends `{"received":"<operation-id>"}` on the same connection.
-If the connection drops first, or an older client omits the receipt, the client
-can reconnect with its operation ID. An explicit `operator stop` can still
-discard those results. Agent calls get up to ten seconds from completion for
-a final poll before automatic exit can discard an unacknowledged status.
-Revocation immediately withholds agent output throughout that interval.
+Agent calls get up to ten seconds from completion for a final status poll.
+Cache eviction can shorten this period. Revocation immediately withholds output.
+
+If a terminal also ran commands under its own lease on that broker,
+the broker stays available while it holds any of those results, even
+after the lease ends. Reading status or requesting cancellation cannot
+prove that a command's caller received its output. The bounded cache can
+evict results, but it has no time limit. Once all work and leases have
+ended, use `kassiber operator stop` to discard the remaining results and exit.
 If the desktop connects to a broker already running for the terminal,
 the terminal retains control of its lifetime.
 
@@ -285,10 +285,13 @@ The broker is one process per logged-in OS user.
 Runtime directories are created without following symlinks, must be owned by
 the current user, and allow no group/other access. Named-pipe creation is the
 single-instance election on Windows. Unix uses a separate owner-only,
-non-blocking startup lock across stale probing, bind, and listen. A new
-listener retries a busy lock for up to 250 ms so a retiring listener can
-finish removing its socket and release the lock. A failed
-election connects to the winner; stale Unix socket files are removed only by
+non-blocking startup lock across stale probing, bind, and listen. On both
+platforms the client tries to connect to the winner. If its candidate lost
+the election and the endpoint is absent, the client retries startup with
+backoff within the original deadline, before sending an unlock or command.
+The launcher waits for each detached child on a separate thread so the OS
+can release its process entry if the desktop stays open after a lock.
+Stale Unix socket files are removed only by
 the startup-lock holder after an ownership/permission check, and listener
 shutdown unlinks only the exact socket inode it created.
 

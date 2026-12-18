@@ -31,6 +31,8 @@ pub const LOGIN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// How long the accept loop waits before re-checking for a stop.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 pub(crate) const DESKTOP_BROKER: &str = "KASSIBER_DESKTOP_AGENT_BROKER";
+/// Private launch result for a client that can retry the startup election.
+pub(crate) const ELECTION_LOST: i32 = 75;
 
 fn s(text: &str) -> Value {
     kassiber_envelope::s(text)
@@ -179,7 +181,6 @@ struct Inner {
     guard: SessionGuard,
     session_runtime: Option<LoginRuntime>,
     logind_observed: bool,
-    retire_idle: bool,
     /// `peers.process_label`; tests name the program instead.
     labels: fn(Option<u32>) -> Option<String>,
 }
@@ -227,19 +228,18 @@ impl BrokerServer {
             return Err(session_lifetime_unavailable());
         }
         let listener = crate::runtime::listen(runtime)?;
-        let retire_idle = std::env::var(DESKTOP_BROKER).as_deref() == Ok("1");
         let server = Self::with_listener(
             parts,
             Some(listener),
             session_runtime,
             logind_alive.is_some(),
-            retire_idle,
         );
+        let retire_idle = std::env::var(DESKTOP_BROKER).as_deref() == Ok("1");
         if retire_idle || server.inner.session_runtime.is_some() || server.inner.logind_observed {
             let monitor = server.clone();
             std::thread::Builder::new()
                 .name("operator-lifetime".into())
-                .spawn(move || monitor.monitor_lifetime())
+                .spawn(move || monitor.monitor_lifetime(retire_idle))
                 .map_err(Error::Io)?;
         }
         Ok(server)
@@ -250,7 +250,6 @@ impl BrokerServer {
         listener: Option<Listener>,
         session_runtime: Option<LoginRuntime>,
         logind_observed: bool,
-        retire_idle: bool,
     ) -> Self {
         BrokerServer {
             inner: Arc::new(Inner {
@@ -267,7 +266,6 @@ impl BrokerServer {
                 guard: parts.guard,
                 session_runtime,
                 logind_observed,
-                retire_idle,
                 labels: crate::peers::process_label,
             }),
         }
@@ -291,7 +289,7 @@ impl BrokerServer {
 
     /// A server without a listener, for handler tests.
     pub fn detached(parts: ServerParts) -> Self {
-        Self::with_listener(parts, None, None, false, false)
+        Self::with_listener(parts, None, None, false)
     }
 
     pub fn service(&self) -> &OperatorService {
@@ -494,7 +492,7 @@ impl BrokerServer {
         true
     }
 
-    fn monitor_lifetime(&self) {
+    fn monitor_lifetime(&self, retire_idle: bool) {
         let mut quiet = None;
         loop {
             let deadline = std::time::Instant::now() + LOGIN_CHECK_INTERVAL;
@@ -504,7 +502,7 @@ impl BrokerServer {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            if self.inner.retire_idle {
+            if retire_idle {
                 if quiet.is_some_and(|previous| self.retire_if_idle(previous)) {
                     return;
                 }
@@ -563,35 +561,12 @@ impl BrokerServer {
                 && get(&response, "ok") == Some(&Value::Bool(true));
             Ok(response)
         })();
-        let mut response = match response {
+        let response = match response {
             Ok(response) => response,
             Err(Error::Eof(_)) => return,
             Err(error) => response_for_error(&error),
         };
-        let receipt_required = self.inner.retire_idle
-            && get(&response, "data").is_some_and(|status| {
-                let action = get(&request, "action");
-                let full_status = action == Some(&s("operation_status"))
-                    && get(&request, "include_output").is_none_or(truthy)
-                    && matches!(get(status, "finished_at"), Some(Value::Str(_)));
-                // Ctrl-C reports only the state. If completion won the race,
-                // the client may still need the actual result.
-                let cancelled = action == Some(&s("operation_cancel"))
-                    && get(status, "state") == Some(&s("cancelled"));
-                full_status || cancelled
-            });
-        if receipt_required {
-            set(&mut response, "receipt_required", Value::Bool(true));
-        }
-        // A successful write only proves the OS accepted the bytes. A lost
-        // connection (including an older client) leaves the result recoverable.
-        if channel.send_json(&response).is_ok() && receipt_required {
-            if let (Some(status), Ok(receipt)) = (get(&response, "data"), channel.receive_json()) {
-                if get(&receipt, "received") == get(status, "operation_id") {
-                    self.inner.service.note_status_received(status);
-                }
-            }
-        }
+        let _ = channel.send_json(&response);
         channel.close();
         if restart_after_response {
             self.request_stop();
@@ -1475,6 +1450,11 @@ pub fn main(
         Ok(server) => server,
         Err(error) => {
             report(stderr, &error);
+            if error.code() == Some("operator_broker_running")
+                && std::env::var_os(DESKTOP_BROKER).is_some()
+            {
+                return ELECTION_LOST;
+            }
             return 1;
         }
     };

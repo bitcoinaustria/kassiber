@@ -510,6 +510,14 @@ fn simultaneous_startup_elects_one_broker() {
     let survivor = brokers.remove(1 - index);
     broker.process = Some(survivor);
     broker.wait_for_ping();
+    // A managed candidate reports a lost election separately from a
+    // permanent startup failure, so the parent can retry if the winner exits.
+    let contender = broker
+        .command()
+        .env("KASSIBER_DESKTOP_AGENT_BROKER", "1")
+        .output()
+        .unwrap();
+    assert_eq!(contender.status.code(), Some(75));
 }
 
 #[test]
@@ -1398,19 +1406,18 @@ fn desktop_quit_retires_its_broker_and_bridge_even_with_host_stdin_open() {
     let client = broker.client();
     let mut bridge = McpServer::start_desktop(&broker, &access);
     assert_eq!(reason(&bridge.call("status")), "agent_pairing_required");
-    // A terminal on a separate book shares this broker. Its result receipt
-    // must reach the server over real IPC so it can retire after both locks.
-    let (terminal, ..) = self::book(&broker);
-    let path = root(&terminal);
-    unlock(&client, &path, PASSPHRASE);
-    let result = run(
-        &client,
-        &path,
-        &PreparedArguments::new(argv(&["--data-root", &path, "--machine", "status"])),
-        None,
+    let shown = daemon.data("ui.agent_access.status", r#"{"refresh":true}"#);
+    let Value::List(agents) = get(get(&shown, "session"), "agents") else {
+        panic!("{shown:?}")
+    };
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            r#"{{"session_id":"{}","allow":true}}"#,
+            text(&agents[0], "id")
+        ),
     );
-    assert_eq!(text(&result, "state"), "completed");
-    client.lock(&path, None, false).unwrap();
+    assert_eq!(text(&bridge.call("status"), "kind"), "status");
     daemon.data("daemon.shutdown", "{}");
     assert!(daemon.child.wait().unwrap().success());
 

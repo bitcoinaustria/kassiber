@@ -621,21 +621,7 @@ mod listener {
             unreachable!("POSIX endpoints are sockets");
         };
         let parent = endpoint.parent().unwrap_or(Path::new("/"));
-        // The retiring listener closes its socket before unlinking it and
-        // releasing the lock. Allow that handoff without a second launch.
-        let path = parent.join(STARTUP_LOCK_FILENAME);
-        let deadline = std::time::Instant::now() + Duration::from_millis(250);
-        let lock = loop {
-            match acquire_startup_lock(&path) {
-                Err(error)
-                    if error.code() == Some("operator_broker_running")
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                result => break result?,
-            }
-        };
+        let lock = acquire_startup_lock(&parent.join(STARTUP_LOCK_FILENAME))?;
         if endpoint.exists() || endpoint.is_symlink() {
             remove_stale_socket(&endpoint)?;
         }

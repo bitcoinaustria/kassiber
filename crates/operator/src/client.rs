@@ -51,6 +51,10 @@ broker process, then retry.";
 const NATIVE_AUTH_HINT: &str =
     "Use password authentication or retry from the signed macOS app CLI.";
 
+/// Signalled only when this launch exited because another broker owned
+/// the socket or pipe. A slow startup is not an election loss.
+pub type LostElection = std::sync::mpsc::Receiver<()>;
+
 /// What the client needs from the process around it. [`SystemHost`] is the
 /// real one; tests script connections, launches, entropy and time.
 pub trait Host: Send + Sync {
@@ -65,11 +69,7 @@ pub trait Host: Send + Sync {
         io_timeout: Option<Duration>,
     ) -> Result<Box<dyn FrameChannel>>;
     /// Start a detached broker (`broker_server_command()`).
-    fn launch_broker(&self) -> Result<()>;
-    /// Only a new broker launched for watched desktop access retires when idle.
-    fn launch_desktop_broker(&self) -> Result<()> {
-        self.launch_broker()
-    }
+    fn launch_broker(&self, desktop: bool) -> Result<LostElection>;
     fn startup_timeout(&self) -> Duration;
     /// `build_identity()` of this process.
     fn build_identity(&self) -> Value;
@@ -193,12 +193,10 @@ impl<H: Host> BrokerClient<H> {
             Err(error) if error.is_connection() => {}
             Err(error) => return Err(error),
         }
-        if desktop {
-            self.host.launch_desktop_broker()?;
-        } else {
-            self.host.launch_broker()?;
-        }
+        let mut lost_election = self.host.launch_broker(desktop)?;
         let deadline = self.host.now() + self.host.startup_timeout();
+        let mut backoff = POLL_INTERVAL;
+        let mut retry_at = self.host.now() + backoff;
         let mut last_error: Option<Error> = None;
         while self.host.now() < deadline {
             match self.ping() {
@@ -207,7 +205,22 @@ impl<H: Host> BrokerClient<H> {
                     self.raise_if_other_protocol(&error)?;
                     last_error = Some(Error::App(error));
                 }
-                Err(error) if error.is_connection() => last_error = Some(error),
+                Err(error) if error.is_connection() => {
+                    // A retiring broker can still own the startup lock or a
+                    // pipe instance while no longer serving clients. Retry
+                    // only the election, before sending any unlock or work.
+                    let now = self.host.now();
+                    if error.is_broker_absent()
+                        && now >= retry_at
+                        && now < deadline
+                        && lost_election.try_recv().is_ok()
+                    {
+                        lost_election = self.host.launch_broker(desktop)?;
+                        backoff = (backoff * 2).min(Duration::from_secs(1));
+                        retry_at = now + backoff;
+                    }
+                    last_error = Some(error);
+                }
                 Err(error) => return Err(error),
             }
             self.host.sleep(POLL_INTERVAL);
@@ -911,7 +924,7 @@ impl<H: Host> BrokerClient<H> {
     }
 
     fn reconcile(&self, operation_id: &PyStr) -> Result<Value> {
-        let status = match self.read_status(operation_id, true) {
+        let status = match self.operation_status(operation_id) {
             Ok(status) => status,
             Err(error) if error.is_connection() || error.app().is_some() => dict([
                 ("operation_id", Value::Str(operation_id.clone())),
@@ -920,7 +933,9 @@ impl<H: Host> BrokerClient<H> {
             ]),
             Err(error) => return Err(error),
         };
-        if known_status(&status) {
+        if as_str(get(&status, "state"))
+            .is_some_and(|state| KNOWN_OPERATION_STATES.iter().any(|known| state.is(known)))
+        {
             return Ok(status);
         }
         let reason = match get(&status, "reason") {
@@ -1043,11 +1058,13 @@ impl<H: Host> BrokerClient<H> {
 
     /// `operation_status`: an unreachable broker cannot prove a result.
     pub fn operation_status(&self, operation_id: &PyStr) -> Result<Value> {
-        self.read_status(operation_id, false)
-    }
-
-    fn read_status(&self, operation_id: &PyStr, reconciling: bool) -> Result<Value> {
-        match self.operation_request("operation_status", operation_id, reconciling) {
+        match self.simple_request(
+            "operation_status",
+            vec![
+                ("operation_id", Value::Str(operation_id.clone())),
+                ("include_output", Value::Bool(true)),
+            ],
+        ) {
             Err(error) if error.is_connection() => Ok(dict([
                 ("operation_id", Value::Str(operation_id.clone())),
                 ("state", s("result_unknown")),
@@ -1095,39 +1112,9 @@ impl<H: Host> BrokerClient<H> {
 
     /// `cancel`.
     pub fn cancel(&self, operation_id: &PyStr) -> Result<Value> {
-        self.operation_request("operation_cancel", operation_id, false)
-    }
-
-    fn operation_request(
-        &self,
-        action: &str,
-        operation_id: &PyStr,
-        reconciling: bool,
-    ) -> Result<Value> {
-        let id = Value::Str(operation_id.clone());
-        let mut fields = vec![("operation_id", id.clone())];
-        if action == "operation_status" {
-            fields.push(("include_output", Value::Bool(true)));
-        }
-        self.with_channel(
-            CONNECT_TIMEOUT,
-            Some(SIMPLE_REQUEST_IO_TIMEOUT),
-            |channel| {
-                channel.send_json(&request(action, fields))?;
-                let response = receive(channel)?;
-                let data = data_from_response(&response)?;
-                // Reconciliation turns an unknown outcome into an error without
-                // its output. Keep that evidence for an explicit status query.
-                if get(&response, "receipt_required") == Some(&Value::Bool(true))
-                    && get(&data, "operation_id") == Some(&id)
-                    && (!reconciling || known_status(&data))
-                {
-                    // A lost receipt leaves the result retained. Never turn
-                    // an already decoded reply into a failed call.
-                    let _ = channel.send_json(&dict([("received", id)]));
-                }
-                Ok(data)
-            },
+        self.simple_request(
+            "operation_cancel",
+            vec![("operation_id", Value::Str(operation_id.clone()))],
         )
     }
 
@@ -1353,11 +1340,6 @@ pub fn data_from_response(response: &Value) -> Result<Value> {
     }
 }
 
-fn known_status(status: &Value) -> bool {
-    as_str(get(status, "state"))
-        .is_some_and(|state| KNOWN_OPERATION_STATES.iter().any(|known| state.is(known)))
-}
-
 fn receive_data(channel: &mut dyn FrameChannel) -> Result<Value> {
     data_from_response(&receive(channel)?)
 }
@@ -1525,7 +1507,7 @@ impl SystemHost {
         }
     }
 
-    fn spawn_broker(&self, desktop: bool) -> Result<()> {
+    fn spawn_broker(&self, desktop: bool) -> Result<LostElection> {
         // Never the first client's directory: start beside the executable.
         let directory = self
             .executable
@@ -1553,8 +1535,24 @@ impl SystemHost {
                 command.env_remove(key);
             }
         }
-        command.spawn()?;
-        Ok(())
+        // A detached process is still our child on Unix. Install its waiter
+        // before spawning so it is reaped even if startup has already returned
+        // and the desktop stays open through repeated lock/unlock cycles.
+        let (handoff, child) = std::sync::mpsc::channel::<kassiber_ipc::process::Child>();
+        let (lost, election) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("operator-wait".into())
+            .spawn(move || {
+                if let Ok(mut candidate) = child.recv() {
+                    if matches!(candidate.wait(), Ok(exit) if exit.code() == Some(crate::server::ELECTION_LOST)) {
+                        let _ = lost.send(());
+                    }
+                }
+            })?;
+        handoff
+            .send(command.spawn()?)
+            .map_err(|_| std::io::Error::other("operator broker waiter stopped before launch"))?;
+        Ok(election)
     }
 }
 
@@ -1571,12 +1569,8 @@ impl Host for SystemHost {
         crate::runtime::connect(&self.runtime, timeout, io_timeout)
     }
 
-    fn launch_broker(&self) -> Result<()> {
-        self.spawn_broker(false)
-    }
-
-    fn launch_desktop_broker(&self) -> Result<()> {
-        self.spawn_broker(true)
+    fn launch_broker(&self, desktop: bool) -> Result<LostElection> {
+        self.spawn_broker(desktop)
     }
 
     fn startup_timeout(&self) -> Duration {

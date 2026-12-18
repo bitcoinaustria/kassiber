@@ -217,18 +217,30 @@ fn only_refused_or_vanished_probes_allow_the_unlink() {
 }
 
 #[test]
-fn starting_during_socket_cleanup_can_win_the_released_lock() {
-    use kassiber_operator::runtime::{acquire_startup_lock, STARTUP_LOCK_FILENAME};
+fn managed_launch_reports_only_a_reaped_election_loser() {
     let dir = private_dir();
-    let lock = acquire_startup_lock(&dir.path().join(STARTUP_LOCK_FILENAME)).unwrap();
-    // The old socket is gone but the old listener still owns the election.
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
-        drop(lock);
-    });
-    let replacement = listen(&overridden(dir.path()));
-    release.join().unwrap();
-    replacement.unwrap().close().unwrap();
+    let executable = dir.path().join("candidate");
+    let host = kassiber_operator::client::SystemHost {
+        runtime: overridden(dir.path()),
+        build: Value::Null,
+        executable: executable.clone(),
+    };
+    // A real detached child exercises the wait path. The launching process
+    // stays alive to receive the outcome, as it does on desktop lock.
+    for (exit, lost) in [(75, true), (1, false), (0, false)] {
+        kassiber_test_support::write_executable(&executable, format!("#!/bin/sh\nexit {exit}\n"))
+            .unwrap();
+        let election = host.launch_broker(true).unwrap();
+        let outcome = election.recv_timeout(Duration::from_secs(5));
+        if lost {
+            outcome.unwrap();
+        } else {
+            assert_eq!(
+                outcome,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            );
+        }
+    }
 }
 
 #[test]
@@ -434,7 +446,10 @@ impl Host for TestHost {
             io_timeout.map(|io| io / self.io_divisor),
         )
     }
-    fn launch_broker(&self) -> kassiber_operator::Result<()> {
+    fn launch_broker(
+        &self,
+        _: bool,
+    ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
         panic!("this test must not launch a broker")
     }
     fn startup_timeout(&self) -> Duration {

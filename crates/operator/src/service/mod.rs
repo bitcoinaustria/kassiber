@@ -142,7 +142,6 @@ pub(crate) struct Operation {
     pub(crate) result: Option<OperationResult>,
     pub(crate) output_error: Option<Value>,
     pub(crate) retained_result_bytes: usize,
-    result_received: bool,
     agent_status_deadline: Option<Instant>,
     pub(crate) cancellation_requested: bool,
 }
@@ -196,7 +195,6 @@ impl Operation {
             result: None,
             output_error: None,
             retained_result_bytes: 0,
-            result_received: false,
             agent_status_deadline: None,
             cancellation_requested: false,
         }
@@ -2292,24 +2290,6 @@ impl OperatorService {
         self.operation_status_locked(&state, operation_id, include_output)
     }
 
-    /// Only acknowledge the snapshot the client received. A worker may have
-    /// finished since a queued/running poll.
-    pub(crate) fn note_status_received(&self, status: &Value) {
-        use kassiber_envelope::get;
-        let Some(Value::Str(id)) = get(status, "operation_id") else {
-            return;
-        };
-        let mut state = self.state();
-        let Some(operation) = id.as_str().and_then(|id| state.operations.get_mut(id)) else {
-            return;
-        };
-        if operation.state.is_terminal()
-            && get(status, "state") == Some(&s(operation.state.as_str()))
-        {
-            operation.result_received = true;
-        }
-    }
-
     fn operation_status_locked(
         &self,
         state: &State,
@@ -2484,13 +2464,14 @@ impl OperatorService {
 
     fn prepare_restart(&self, automatic: bool) -> Result<Value> {
         let mut state = self.state();
-        // A terminal client can reconnect later. Agent calls get a bounded
-        // window for a final poll even when revocation withholds their output.
+        // Status and cancellation are observations. Neither proves that a
+        // terminal client delivered output to its caller, so any retained
+        // terminal record protects recovery until eviction or explicit stop.
+        // Agent calls only need a bounded window for a final state poll.
         let now = Instant::now();
         let active_operation = state.operations.values().any(|operation| {
             !operation.state.is_terminal()
                 || (automatic
-                    && !operation.result_received
                     && operation
                         .agent_status_deadline
                         .is_none_or(|deadline| now < deadline))
