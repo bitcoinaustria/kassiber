@@ -991,16 +991,14 @@ fn payment_ledger(
             ("fetched", Value::Int((records.len() + held.len()).into())),
             ("ledger", ledger_counts),
             ("payouts_permission_missing", Value::Bool(missing)),
-            ("freshness_checkpoint", {
-                let mut checkpoint = checkpoint.clone();
-                set(&mut checkpoint, "invoice_provenance", provenance_checkpoint);
-                checkpoint
-            }),
         ];
         for (key, value) in fields {
             set(&mut outcome, key, value);
         }
         attach_provenance(&mut outcome, provenance);
+        let mut next = checkpoint.clone();
+        set(&mut next, "invoice_provenance", provenance_checkpoint);
+        set(&mut outcome, "freshness_checkpoint", next);
         if let Some(status) = bark_status {
             set(&mut outcome, "bark_wallet_history", s(status));
         }
