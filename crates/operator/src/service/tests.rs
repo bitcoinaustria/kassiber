@@ -622,6 +622,56 @@ impl Runner for Blocking {
 // ----- the tests -----
 
 #[test]
+fn desktop_retirement_waits_for_cleanup_after_the_queue_is_drained() {
+    struct RetryClose(Option<OperatorService>);
+    impl Database for RetryClose {
+        fn instance_id(&self) -> Result<Option<String>> {
+            unreachable!()
+        }
+        fn context(&self) -> Result<(Option<String>, Option<String>)> {
+            unreachable!()
+        }
+        fn close(&mut self) -> Result<()> {
+            if let Some(service) = self.0.take() {
+                assert!(service.state().pending_owner_releases.is_empty());
+                assert_eq!(
+                    code(service.prepare_desktop_retirement()),
+                    "operator_broker_busy"
+                );
+                return Err(io_error("retry close"));
+            }
+            Ok(())
+        }
+    }
+
+    let service = Closing(service_with_limits(
+        &Fake::new(),
+        ok_runner(),
+        Limits {
+            janitor_interval: WAIT,
+            ..Limits::default()
+        },
+    ));
+    // As in the janitor, a transition allowed during close releases detached
+    // resources with the state mutex unlocked.
+    let first = service.with_transition("book", true, || {
+        service.retain_pending_resource(
+            "book",
+            Some(Box::new(RetryClose(Some(service.0.clone())))),
+            None,
+        );
+        Ok(())
+    });
+    assert!(matches!(first, Err(Error::Io(_))));
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    service.with_transition("book", true, || Ok(())).unwrap();
+    service.prepare_desktop_retirement().unwrap();
+}
+
+#[test]
 fn test_native_auth_restart_requires_a_fully_idle_broker() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();

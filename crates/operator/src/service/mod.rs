@@ -2489,7 +2489,9 @@ impl OperatorService {
         });
         if !state.leases.is_empty()
             || active_operation
-            || state.active_project_transitions > 0
+            // Gate users include janitor and worker transitions allowed during
+            // close. They can still requeue a failed release after draining it.
+            || state.gates.values().any(|(_, users)| *users != 0)
             || !state.pending_owner_releases.is_empty()
             || !state.pending_manual_restores.is_empty()
             || state.close_in_progress
