@@ -1,4 +1,4 @@
-//! The broker client wire for all 14 actions (`kassiber/operator/client.py`).
+//! The broker client wire, including the original `kassiber/operator/client.py` actions.
 //!
 //! The client never starts a broker except from `unlock`, `mode`,
 //! `touch-id enroll`/`forget` and a `submit` that asks for it; status, lock,
@@ -21,6 +21,9 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 pub const AGENT_SESSION_HEARTBEAT: Duration = Duration::from_secs(10);
+// The forward-only bridge uses this same connection to notice desktop exit.
+// One beat lets the broker end the watch and the next detects its closed pipe.
+const DESKTOP_BRIDGE_HEARTBEAT: Duration = Duration::from_secs(2);
 pub const SOURCE_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 pub const FROZEN_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 pub const WINDOWS_FROZEN_BROKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
@@ -48,6 +51,10 @@ broker process, then retry.";
 const NATIVE_AUTH_HINT: &str =
     "Use password authentication or retry from the signed macOS app CLI.";
 
+/// Signalled only when this launch exited because another broker owned
+/// the socket or pipe. A slow startup is not an election loss.
+pub type LostElection = std::sync::mpsc::Receiver<()>;
+
 /// What the client needs from the process around it. [`SystemHost`] is the
 /// real one; tests script connections, launches, entropy and time.
 pub trait Host: Send + Sync {
@@ -62,7 +69,7 @@ pub trait Host: Send + Sync {
         io_timeout: Option<Duration>,
     ) -> Result<Box<dyn FrameChannel>>;
     /// Start a detached broker (`broker_server_command()`).
-    fn launch_broker(&self) -> Result<()>;
+    fn launch_broker(&self, desktop: bool) -> Result<LostElection>;
     fn startup_timeout(&self) -> Duration;
     /// `build_identity()` of this process.
     fn build_identity(&self) -> Value;
@@ -174,6 +181,10 @@ impl<H: Host> BrokerClient<H> {
 
     /// `ensure_running`: ping, or launch a broker and wait for its ping.
     pub fn ensure_running(&self) -> Result<Value> {
+        self.ensure_running_for(false)
+    }
+
+    fn ensure_running_for(&self, desktop: bool) -> Result<Value> {
         match self.ping() {
             Ok(broker) => return Ok(broker),
             // Another build's broker holds the endpoint: launching ours
@@ -182,8 +193,10 @@ impl<H: Host> BrokerClient<H> {
             Err(error) if error.is_connection() => {}
             Err(error) => return Err(error),
         }
-        self.host.launch_broker()?;
+        let mut lost_election = self.host.launch_broker(desktop)?;
         let deadline = self.host.now() + self.host.startup_timeout();
+        let mut backoff = POLL_INTERVAL;
+        let mut retry_at = self.host.now() + backoff;
         let mut last_error: Option<Error> = None;
         while self.host.now() < deadline {
             match self.ping() {
@@ -192,7 +205,22 @@ impl<H: Host> BrokerClient<H> {
                     self.raise_if_other_protocol(&error)?;
                     last_error = Some(Error::App(error));
                 }
-                Err(error) if error.is_connection() => last_error = Some(error),
+                Err(error) if error.is_connection() => {
+                    // A retiring broker can still own the startup lock or a
+                    // pipe instance while no longer serving clients. Retry
+                    // only the election, before sending any unlock or work.
+                    let now = self.host.now();
+                    if error.is_broker_absent()
+                        && now >= retry_at
+                        && now < deadline
+                        && lost_election.try_recv().is_ok()
+                    {
+                        lost_election = self.host.launch_broker(desktop)?;
+                        backoff = (backoff * 2).min(Duration::from_secs(1));
+                        retry_at = now + backoff;
+                    }
+                    last_error = Some(error);
+                }
                 Err(error) => return Err(error),
             }
             self.host.sleep(POLL_INTERVAL);
@@ -241,9 +269,9 @@ impl<H: Host> BrokerClient<H> {
             return Ok(broker);
         }
         let old_generation = get_or_null(&broker, "generation");
-        self.simple_request("restart_for_native_auth", vec![])?;
+        let restarting = self.request_idle_restart(&broker)?;
         let deadline = self.host.now() + NATIVE_AUTH_RESTART_WAIT;
-        while self.host.now() < deadline {
+        while restarting && self.host.now() < deadline {
             let running = match self.ping() {
                 Ok(running) => running,
                 Err(error) if error.is_connection() || error.app().is_some() => break,
@@ -268,6 +296,36 @@ impl<H: Host> BrokerClient<H> {
             ));
         }
         Ok(replacement)
+    }
+
+    /// False means the pinged broker had already exited before we connected.
+    /// A lost reply is an error, since the restart may have taken effect.
+    fn request_idle_restart(&self, broker: &Value) -> Result<bool> {
+        let restart = if is_true(get(broker, "generation_bound_restart")) {
+            // Use a distinct action so even a legacy successor that ignores
+            // extra fields cannot mistake this for an unconditional restart.
+            let generation = as_str(get(broker, "generation"))
+                .ok_or_else(|| protocol("missing operator broker generation"))?;
+            request(
+                "restart_generation",
+                vec![("generation", Value::Str(generation.clone()))],
+            )
+        } else {
+            // Older brokers predate automatic retirement.
+            request("restart_for_native_auth", vec![])
+        };
+        let channel = match self
+            .host
+            .connect(CONNECT_TIMEOUT, Some(SIMPLE_REQUEST_IO_TIMEOUT))
+        {
+            Err(error) if error.is_broker_absent() => return Ok(false),
+            result => result?,
+        };
+        Self::on_channel(channel, |channel| {
+            channel.send_json(&restart)?;
+            receive_data(channel)?;
+            Ok(true)
+        })
     }
 
     /// `status`: a stopped broker is a locked lease.
@@ -314,7 +372,7 @@ impl<H: Host> BrokerClient<H> {
             fields.push(("agent_scope", Value::Bool(true)));
             fields.push(("idle_timeout_seconds", optional_int(idle_timeout_seconds)));
         }
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request("unlock", fields))?;
             let continuation = receive(channel)?;
             let challenge = secret_challenge(&continuation, "invalid broker unlock challenge")?;
@@ -405,7 +463,7 @@ impl<H: Host> BrokerClient<H> {
         options: &DesktopAgentUnlockOptions<'_>,
         watch: bool,
     ) -> Result<(Value, Option<DesktopLeaseWatch>)> {
-        self.require_same_build(&self.ensure_running()?)?;
+        self.require_same_build(&self.ensure_running_for(watch)?)?;
         let method = if passphrase.is_some() {
             "password"
         } else {
@@ -451,7 +509,7 @@ impl<H: Host> BrokerClient<H> {
             ));
         }
         let io_timeout = watch.then_some(AGENT_IO_TIMEOUT);
-        let mut channel = self.host.connect(CONNECT_TIMEOUT, io_timeout)?;
+        let mut channel = self.connect_after_ping(watch, io_timeout)?;
         let outcome = (|| -> Result<Value> {
             channel.send_json(&request("unlock", fields))?;
             let continuation = receive(channel.as_mut())?;
@@ -471,7 +529,7 @@ impl<H: Host> BrokerClient<H> {
             receive_data(channel.as_mut())
         })();
         match outcome {
-            Ok(data) if watch => Ok((data, Some(DesktopLeaseWatch::start(channel)))),
+            Ok(data) if watch => Ok((data, Some(DesktopLeaseWatch::start(channel)?))),
             Ok(data) => {
                 channel.close();
                 Ok((data, None))
@@ -525,11 +583,12 @@ impl<H: Host> BrokerClient<H> {
             as_str(get(&opened, "session_id")),
             as_str(get(&opened, "token")),
         ) {
-            (Some(session_id), Some(token)) => Ok(AgentSessionHandle::start(
+            (Some(session_id), Some(token)) => AgentSessionHandle::start(
                 channel,
                 session_id.clone(),
                 token.clone(),
-            )),
+                DESKTOP_BRIDGE_HEARTBEAT,
+            ),
             _ => {
                 channel.close();
                 Err(protocol("broker did not return an agent session"))
@@ -660,11 +719,12 @@ impl<H: Host> BrokerClient<H> {
             as_str(get(&opened, "session_id")),
             as_str(get(&opened, "token")),
         ) {
-            (Some(session_id), Some(token)) => Ok(AgentSessionHandle::start(
+            (Some(session_id), Some(token)) => AgentSessionHandle::start(
                 channel,
                 session_id.clone(),
                 token.clone(),
-            )),
+                AGENT_SESSION_HEARTBEAT,
+            ),
             _ => {
                 channel.close();
                 Err(protocol("broker did not return an agent session"))
@@ -683,7 +743,7 @@ impl<H: Host> BrokerClient<H> {
         let broker = self.ensure_native_auth_running(caller_identity)?;
         self.require_same_build(&broker)?;
         let identity = broker_native_auth_identity(&broker)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "unlock_touch_id",
                 vec![
@@ -715,11 +775,12 @@ impl<H: Host> BrokerClient<H> {
                     .with_details(dict([("this_build", self.this_build())])),
                 ));
             }
-            Err(error) if error.is_connection() => return Ok(dict([("broker", s("stopped"))])),
+            Err(error) if error.is_broker_absent() => return Ok(dict([("broker", s("stopped"))])),
             Err(error) => return Err(error),
         };
-        match self.simple_request("restart_for_native_auth", vec![]) {
-            Ok(_) => {}
+        match self.request_idle_restart(&broker) {
+            Ok(false) => return Ok(dict([("broker", s("stopped"))])),
+            Ok(true) => {}
             Err(Error::App(error)) if error.code == "operator_broker_busy" => {
                 return Err(Error::App(
                     app(
@@ -765,7 +826,7 @@ impl<H: Host> BrokerClient<H> {
     /// `set_mode` with fresh authentication.
     pub fn set_mode(&self, data_root: &str, mode: &str, authentication: &[u8]) -> Result<Value> {
         self.require_same_build(&self.ensure_running()?)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "set_mode",
                 vec![("data_root", s(data_root)), ("mode", s(mode))],
@@ -789,7 +850,7 @@ impl<H: Host> BrokerClient<H> {
         let broker = self.ensure_native_auth_running(caller_identity)?;
         self.require_same_build(&broker)?;
         let identity = broker_native_auth_identity(&broker)?;
-        self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+        self.with_auth_channel(|channel| {
             channel.send_json(&request(
                 "touch_id_configure",
                 vec![
@@ -1115,13 +1176,44 @@ impl<H: Host> BrokerClient<H> {
         )
     }
 
+    /// An idle broker can retire between the readiness ping and admission.
+    /// Retry the connection once on a missing endpoint, before any request
+    /// frame. Never replay a handshake, a secret or a native auth prompt.
+    fn connect_after_ping(
+        &self,
+        desktop: bool,
+        io_timeout: Option<Duration>,
+    ) -> Result<Box<dyn FrameChannel>> {
+        match self.host.connect(CONNECT_TIMEOUT, io_timeout) {
+            Err(error) if error.is_broker_absent() => {
+                self.require_same_build(&self.ensure_running_for(desktop)?)?;
+                self.host.connect(CONNECT_TIMEOUT, io_timeout)
+            }
+            result => result,
+        }
+    }
+
+    fn with_auth_channel<T>(
+        &self,
+        body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
+    ) -> Result<T> {
+        let channel = self.connect_after_ping(false, None)?;
+        Self::on_channel(channel, body)
+    }
+
     fn with_channel<T>(
         &self,
         timeout: Duration,
         io_timeout: Option<Duration>,
         body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
     ) -> Result<T> {
-        let mut channel = self.host.connect(timeout, io_timeout)?;
+        Self::on_channel(self.host.connect(timeout, io_timeout)?, body)
+    }
+
+    fn on_channel<T>(
+        mut channel: Box<dyn FrameChannel>,
+        body: impl FnOnce(&mut dyn FrameChannel) -> Result<T>,
+    ) -> Result<T> {
         let result = body(channel.as_mut());
         channel.close();
         result
@@ -1329,19 +1421,24 @@ pub struct AgentSessionHandle {
 }
 
 impl AgentSessionHandle {
-    fn start(channel: Box<dyn FrameChannel>, session_id: PyStr, token: PyStr) -> Self {
+    fn start(
+        channel: Box<dyn FrameChannel>,
+        session_id: PyStr,
+        token: PyStr,
+        interval: Duration,
+    ) -> Result<Self> {
         let state = Arc::new((Mutex::new(SessionState { closed: false }), Condvar::new()));
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
             .name("kassiber-agent-session".into())
-            .spawn(move || beat(channel, shared, "agent_session_heartbeat"))
-            .ok();
-        AgentSessionHandle {
+            .spawn(move || beat(channel, shared, "agent_session_heartbeat", interval))
+            .map_err(Error::Io)?;
+        Ok(AgentSessionHandle {
             session_id,
             token,
             state,
-            thread,
-        }
+            thread: Some(thread),
+        })
     }
 
     pub fn alive(&self) -> bool {
@@ -1383,14 +1480,24 @@ pub struct DesktopLeaseWatch {
 }
 
 impl DesktopLeaseWatch {
-    fn start(channel: Box<dyn FrameChannel>) -> Self {
+    fn start(channel: Box<dyn FrameChannel>) -> Result<Self> {
         let state = Arc::new((Mutex::new(SessionState { closed: false }), Condvar::new()));
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
             .name("kassiber-desktop-lease".into())
-            .spawn(move || beat(channel, shared, "desktop_owner_heartbeat"))
-            .ok();
-        DesktopLeaseWatch { state, thread }
+            .spawn(move || {
+                beat(
+                    channel,
+                    shared,
+                    "desktop_owner_heartbeat",
+                    AGENT_SESSION_HEARTBEAT,
+                )
+            })
+            .map_err(Error::Io)?;
+        Ok(DesktopLeaseWatch {
+            state,
+            thread: Some(thread),
+        })
     }
 
     pub fn close(&mut self) {
@@ -1423,13 +1530,12 @@ fn beat(
     mut channel: Box<dyn FrameChannel>,
     state: Arc<(Mutex<SessionState>, Condvar)>,
     action: &'static str,
+    interval: Duration,
 ) {
     let (lock, wake) = &*state;
     loop {
         let Ok(guard) = lock.lock() else { break };
-        let Ok((guard, timeout)) =
-            wake.wait_timeout_while(guard, AGENT_SESSION_HEARTBEAT, |s| !s.closed)
-        else {
+        let Ok((guard, timeout)) = wake.wait_timeout_while(guard, interval, |s| !s.closed) else {
             break;
         };
         if guard.closed || !timeout.timed_out() {
@@ -1462,6 +1568,54 @@ impl SystemHost {
             executable: std::env::current_exe().unwrap_or_default(),
         }
     }
+
+    fn spawn_broker(&self, desktop: bool) -> Result<LostElection> {
+        // Never the first client's directory: start beside the executable.
+        let directory = self
+            .executable
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
+        command
+            .arg("--operator-broker-server")
+            .env(
+                crate::server::DESKTOP_BROKER,
+                if desktop { "1" } else { "0" },
+            )
+            .env_remove("KASSIBER_OPERATOR_DIRECT")
+            .current_dir(directory)
+            .stdin(kassiber_ipc::process::Stdio::Null)
+            .stdout(kassiber_ipc::process::Stdio::Null)
+            .stderr(kassiber_ipc::process::Stdio::Null)
+            .detach(true);
+        if !self.runtime.has_test_override() {
+            // Never inherit temporary Demo preference overrides into the
+            // shared per-user broker process; each desktop agent lease carries
+            // its own resolved preference paths explicitly.
+            for key in crate::service::ALLOWED_PREFERENCE_ENV_KEYS {
+                command.env_remove(key);
+            }
+        }
+        // A detached process is still our child on Unix. Install its waiter
+        // before spawning so it is reaped even if startup has already returned
+        // and the desktop stays open through repeated lock/unlock cycles.
+        let (handoff, child) = std::sync::mpsc::channel::<kassiber_ipc::process::Child>();
+        let (lost, election) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("operator-wait".into())
+            .spawn(move || {
+                if let Ok(mut candidate) = child.recv() {
+                    if matches!(candidate.wait(), Ok(exit) if exit.code() == Some(crate::server::ELECTION_LOST)) {
+                        let _ = lost.send(());
+                    }
+                }
+            })?;
+        handoff
+            .send(command.spawn()?)
+            .map_err(|_| std::io::Error::other("operator broker waiter stopped before launch"))?;
+        Ok(election)
+    }
 }
 
 impl Host for SystemHost {
@@ -1477,32 +1631,8 @@ impl Host for SystemHost {
         crate::runtime::connect(&self.runtime, timeout, io_timeout)
     }
 
-    fn launch_broker(&self) -> Result<()> {
-        // Never the first client's directory: start beside the executable.
-        let directory = self
-            .executable
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_default();
-        let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
-        command
-            .arg("--operator-broker-server")
-            .env_remove("KASSIBER_OPERATOR_DIRECT")
-            .current_dir(directory)
-            .stdin(kassiber_ipc::process::Stdio::Null)
-            .stdout(kassiber_ipc::process::Stdio::Null)
-            .stderr(kassiber_ipc::process::Stdio::Null)
-            .detach(true);
-        if !self.runtime.has_test_override() {
-            // Never inherit temporary Demo preference overrides into the
-            // shared per-user broker process; each desktop agent lease carries
-            // its own resolved preference paths explicitly.
-            for key in crate::service::ALLOWED_PREFERENCE_ENV_KEYS {
-                command.env_remove(key);
-            }
-        }
-        command.spawn()?;
-        Ok(())
+    fn launch_broker(&self, desktop: bool) -> Result<LostElection> {
+        self.spawn_broker(desktop)
     }
 
     fn startup_timeout(&self) -> Duration {

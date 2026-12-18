@@ -539,7 +539,7 @@ fn wait_with(
     panic!("operation {operation_id} did not finish");
 }
 
-fn wait(service: &OperatorService, operation_id: &str) -> Value {
+pub(crate) fn wait(service: &OperatorService, operation_id: &str) -> Value {
     wait_with(
         service,
         operation_id,
@@ -620,6 +620,56 @@ impl Runner for Blocking {
 }
 
 // ----- the tests -----
+
+#[test]
+fn desktop_retirement_waits_for_cleanup_after_the_queue_is_drained() {
+    struct RetryClose(Option<OperatorService>);
+    impl Database for RetryClose {
+        fn instance_id(&self) -> Result<Option<String>> {
+            unreachable!()
+        }
+        fn context(&self) -> Result<(Option<String>, Option<String>)> {
+            unreachable!()
+        }
+        fn close(&mut self) -> Result<()> {
+            if let Some(service) = self.0.take() {
+                assert!(service.state().pending_owner_releases.is_empty());
+                assert_eq!(
+                    code(service.prepare_desktop_retirement()),
+                    "operator_broker_busy"
+                );
+                return Err(io_error("retry close"));
+            }
+            Ok(())
+        }
+    }
+
+    let service = Closing(service_with_limits(
+        &Fake::new(),
+        ok_runner(),
+        Limits {
+            janitor_interval: WAIT,
+            ..Limits::default()
+        },
+    ));
+    // As in the janitor, a transition allowed during close releases detached
+    // resources with the state mutex unlocked.
+    let first = service.with_transition("book", true, || {
+        service.retain_pending_resource(
+            "book",
+            Some(Box::new(RetryClose(Some(service.0.clone())))),
+            None,
+        );
+        Ok(())
+    });
+    assert!(matches!(first, Err(Error::Io(_))));
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    service.with_transition("book", true, || Ok(())).unwrap();
+    service.prepare_desktop_retirement().unwrap();
+}
 
 #[test]
 fn test_native_auth_restart_requires_a_fully_idle_broker() {
@@ -3355,6 +3405,43 @@ fn test_only_the_control_secret_holder_can_allow_an_agent() {
         "agent_pairing_unauthorized"
     );
     assert!(agent_submit(&service, &root(&tmp), Some(AGENT_PID), Some(&session.token)).is_err());
+}
+
+#[test]
+fn revoked_agent_can_collect_only_the_final_state_before_retirement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let path = root(&tmp);
+    grant(&service, &path, 900).unwrap();
+    let session = service
+        .open_agent_session(&path, Some(AGENT_PID), None)
+        .unwrap();
+    decide(&service, &path, &session.id, true).unwrap();
+    let operation =
+        id(&agent_submit(&service, &path, Some(AGENT_PID), Some(&session.token)).unwrap());
+    wait_terminal(&service, &operation);
+    service.lock(&path, None, false).unwrap();
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    let status = service.operation_status(&operation, true);
+    assert_eq!(text(&status, "state"), "completed");
+    assert_eq!(text(&status, "output_withheld"), "agent_session_ended");
+    assert!(kassiber_envelope::get(&status, "stdout").is_none());
+    assert_eq!(
+        code(service.prepare_desktop_retirement()),
+        "operator_broker_busy"
+    );
+    // A vanished bridge cannot pin the broker indefinitely.
+    service
+        .state()
+        .operations
+        .get_mut(&operation)
+        .unwrap()
+        .agent_status_deadline = Some(Instant::now());
+    service.prepare_desktop_retirement().unwrap();
 }
 
 #[test]

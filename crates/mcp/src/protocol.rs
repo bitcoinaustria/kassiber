@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kassiber_envelope::{contains_key, dict, get, s};
 use kassiber_pyjson::{dumps, BigInt, Key, Options, PyStr, Value};
@@ -745,6 +745,8 @@ struct Writer {
 
 struct State {
     inflight: Vec<(IdKey, Cancelled)>,
+    /// Cleared by the worker even if a call starts and finishes between polls.
+    idle_since: Option<Instant>,
     /// Open streams in opening order; a repeated id keeps its place.
     subscriptions: Vec<(IdKey, Value)>,
 }
@@ -806,6 +808,7 @@ impl StdioLoop {
                 closed: AtomicBool::new(false),
                 state: Mutex::new(State {
                     inflight: Vec::new(),
+                    idle_since: None,
                     subscriptions: Vec::new(),
                 }),
             }),
@@ -822,6 +825,92 @@ impl StdioLoop {
 
     /// `run()`: read until end of input, then drain.
     pub fn run(mut self) {
+        let shared = Arc::clone(&self.shared);
+        Dispatch {
+            shared,
+            drain: self.drain,
+        }
+        .run(|| self.read_message());
+    }
+
+    /// Process-owned stdio only. A host may hold stdin open indefinitely, even
+    /// after a desktop session ends. Keep at most one bounded message waiting
+    /// and use the ordinary EOF drain when the bridge retires. A blocked input
+    /// reader is released when the CLI process exits.
+    pub fn run_until_idle(mut self, timeout: impl Fn() -> Option<Duration>) {
+        let shared = Arc::clone(&self.shared);
+        let drain = self.drain;
+        let (send, input) = std::sync::mpsc::sync_channel(0);
+        let reader = std::thread::Builder::new()
+            .name("kassiber-mcp-input".into())
+            .spawn(move || {
+                while let Some(line) = self.read_message() {
+                    if send.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        if reader.is_err() {
+            return;
+        }
+        Dispatch {
+            shared: Arc::clone(&shared),
+            drain,
+        }
+        .run(|| loop {
+            // Host pings can continue after the desktop quits. Only a
+            // registration or in-flight work keeps the bridge alive.
+            if shared.state().inflight.is_empty() {
+                let limit = timeout();
+                if shared.state().idle_expired(limit, Instant::now()) {
+                    return None;
+                }
+            }
+            match input.recv_timeout(Duration::from_secs(1)) {
+                Ok(line) => return Some(line),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        });
+    }
+
+    fn read_message(&mut self) -> Option<Vec<u8>> {
+        let line = read_line(&mut self.reader, MAX_MESSAGE_BYTES + 1)?;
+        if line.len() > MAX_MESSAGE_BYTES && line.last() != Some(&b'\n') {
+            while let Some(rest) = read_line(&mut self.reader, MAX_MESSAGE_BYTES) {
+                if rest.last() == Some(&b'\n') {
+                    break;
+                }
+            }
+            self.shared.write(&error_response(
+                &Value::Null,
+                INVALID_REQUEST,
+                PyStr::from("Message too large"),
+                None,
+            ));
+            return Some(Vec::new());
+        }
+        Some(line)
+    }
+}
+
+impl State {
+    fn idle_expired(&mut self, limit: Option<Duration>, now: Instant) -> bool {
+        let Some(limit) = limit else {
+            self.idle_since = None;
+            return false;
+        };
+        now.duration_since(*self.idle_since.get_or_insert(now)) >= limit
+    }
+}
+
+struct Dispatch {
+    shared: Arc<Shared>,
+    drain: Duration,
+}
+
+impl Dispatch {
+    fn run(&self, mut next: impl FnMut() -> Option<Vec<u8>>) {
         let (calls, queue) = channel::<Option<Call>>();
         let (finished, done) = channel::<()>();
         let worker = Arc::clone(&self.shared);
@@ -832,7 +921,7 @@ impl StdioLoop {
             return;
         }
         while !self.shared.closed.load(Ordering::SeqCst) {
-            let Some(line) = self.read_message() else {
+            let Some(line) = next() else {
                 break;
             };
             if blank(&line) {
@@ -854,25 +943,6 @@ impl StdioLoop {
             self.accept(message, &calls);
         }
         self.shutdown(&calls, &done);
-    }
-
-    fn read_message(&mut self) -> Option<Vec<u8>> {
-        let line = read_line(&mut self.reader, MAX_MESSAGE_BYTES + 1)?;
-        if line.len() > MAX_MESSAGE_BYTES && line.last() != Some(&b'\n') {
-            while let Some(rest) = read_line(&mut self.reader, MAX_MESSAGE_BYTES) {
-                if rest.last() == Some(&b'\n') {
-                    break;
-                }
-            }
-            self.shared.write(&error_response(
-                &Value::Null,
-                INVALID_REQUEST,
-                PyStr::from("Message too large"),
-                None,
-            ));
-            return Some(Vec::new());
-        }
-        Some(line)
     }
 
     fn accept(&self, message: Value, calls: &Sender<Option<Call>>) {
@@ -1042,7 +1112,11 @@ fn run_calls(shared: &Shared, queue: &Receiver<Option<Call>>, finished: &Sender<
                 ))
             })
         };
-        shared.state().inflight.retain(|(id, _)| *id != key);
+        {
+            let mut state = shared.state();
+            state.inflight.retain(|(id, _)| *id != key);
+            state.idle_since = None;
+        }
         if let Some(response) = response {
             if !event.is_set() {
                 shared.write(&response);
