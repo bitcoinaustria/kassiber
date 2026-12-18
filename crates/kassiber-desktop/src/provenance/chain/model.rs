@@ -1119,29 +1119,62 @@ impl Camera {
 
     /// Keep some of the first/last row and column within reach even after
     /// momentum or a long drag. Leave room to center a node at the boundary.
-    pub fn bounded(mut self, layout: &Layout, vp: [f32; 2]) -> Self {
-        let limit = |offset: f32, extent: f32, size: f32, inset: f32| {
+    fn limits(self, layout: &Layout, vp: [f32; 2]) -> [(f32, f32); 2] {
+        let axis = |extent: f32, size: f32, inset: f32| {
             let margin = (size * 0.18).min(100.);
-            offset.clamp(
+            (
                 margin - (extent - inset) * self.scale,
                 size - margin - inset * self.scale,
             )
         };
-        self.x = limit(self.x, layout.width, vp[0], FIRST_X);
-        self.y = limit(self.y, layout.height, vp[1], FIRST_Y);
+        [
+            axis(layout.width, vp[0], FIRST_X),
+            axis(layout.height, vp[1], FIRST_Y),
+        ]
+    }
+
+    pub fn bounded(mut self, layout: &Layout, vp: [f32; 2]) -> Self {
+        let [(left, right), (top, bottom)] = self.limits(layout, vp);
+        self.x = self.x.clamp(left, right);
+        self.y = self.y.clamp(top, bottom);
         self
     }
 
-    pub fn zoom(self, factor: f32, point: Pos, layout: &Layout, vp: [f32; 2]) -> Self {
-        let min = fit_camera(layout, vp).scale.min(0.5);
-        let scale = (self.scale * factor).clamp(min, 4.0);
-        let ratio = scale / self.scale;
-        Self {
-            scale,
-            x: point.x - (point.x - self.x) * ratio,
-            y: point.y - (point.y - self.y) * ratio,
+    pub fn zoom(self, factor: f32, pointer: Option<Pos>, layout: &Layout, vp: [f32; 2]) -> Self {
+        // A wider viewport can raise the fit floor above a manual zoom.
+        let min = fit_camera(layout, vp).scale.min(0.5).min(self.scale);
+        let target = (self.scale * factor).clamp(min, 4.0);
+        if target == self.scale {
+            return self;
         }
-        .bounded(layout, vp)
+        let point = pointer.unwrap_or(Pos {
+            x: vp[0] / 2.,
+            y: vp[1] / 2.,
+        });
+        let anchored = |scale: f32| Self {
+            scale,
+            x: self.x + (self.x - point.x) * ((scale - self.scale) / self.scale),
+            y: self.y + (self.y - point.y) * ((scale - self.scale) / self.scale),
+        };
+        let next = anchored(target);
+        if pointer.is_none() {
+            return next.bounded(layout, vp);
+        }
+
+        // Both the anchored offset and its limits vary linearly with scale.
+        // Stop at the first boundary instead of sliding the point under the cursor.
+        let room = |c: Self| {
+            let [(left, right), (top, bottom)] = c.limits(layout, vp);
+            [c.x - left, right - c.x, c.y - top, bottom - c.y]
+        };
+        let mut fraction = 1.0_f32;
+        for (start, end) in room(self).into_iter().zip(room(next)) {
+            if end < 0. {
+                let start = start.max(0.);
+                fraction = fraction.min(start / (start - end));
+            }
+        }
+        anchored(self.scale + (target - self.scale) * fraction).bounded(layout, vp)
     }
 }
 

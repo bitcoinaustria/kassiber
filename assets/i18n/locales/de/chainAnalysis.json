@@ -83,7 +83,8 @@
     "connections": "Direkte Verbindungen",
     "focusSelection": "Auswahl zentrieren",
     "readableView": "Zur lesbaren Ansicht zurückkehren",
-    "overview": "Graph-Übersicht. Klicke oder ziehe, um den Ausschnitt zu verschieben. Enter passt den Graphen ein.",
+    "overview": "Graph-Übersicht. Klicke zum Navigieren. Enter passt den Graphen ein.",
+    "draggableOverview": "Graph-Übersicht. Klicke oder ziehe, um den Ausschnitt zu verschieben. Enter passt den Graphen ein.",
     "inView": "{{visible}} von {{total}} Knoten sichtbar",
     "subject": "Ausgangspunkt der ausgeführten Abfrage"
   },
