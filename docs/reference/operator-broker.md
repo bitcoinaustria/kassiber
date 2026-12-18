@@ -164,6 +164,11 @@ the last client disconnects and a quiet interval passes. It checks every
 two seconds and needs two consecutive idle checks with no connections
 between them. The same check as `operator stop` protects terminal leases,
 running and queued operations, project transitions and pending cleanup.
+Automatic exit also waits for retained results from terminal clients until
+the broker successfully sends a full operation status, confirms cancellation,
+or evicts the result. A disconnected client can reconnect with its operation ID.
+An explicit `operator stop` can still discard those results. Revoked agent
+sessions cannot collect their output and do not keep the broker running.
 If the desktop connects to a broker already running for the terminal,
 the terminal retains control of its lifetime.
 

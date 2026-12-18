@@ -141,6 +141,7 @@ pub(crate) struct Operation {
     pub(crate) result: Option<OperationResult>,
     pub(crate) output_error: Option<Value>,
     pub(crate) retained_result_bytes: usize,
+    result_sent: bool,
     pub(crate) cancellation_requested: bool,
 }
 
@@ -193,6 +194,7 @@ impl Operation {
             result: None,
             output_error: None,
             retained_result_bytes: 0,
+            result_sent: false,
             cancellation_requested: false,
         }
     }
@@ -2287,6 +2289,24 @@ impl OperatorService {
         self.operation_status_locked(&state, operation_id, include_output)
     }
 
+    /// Only a successfully written, full terminal status releases the automatic
+    /// retirement guard. A worker may have finished since a queued/running poll.
+    pub(crate) fn note_status_sent(&self, status: &Value) {
+        use kassiber_envelope::get;
+        let Some(Value::Str(id)) = get(status, "operation_id") else {
+            return;
+        };
+        let mut state = self.state();
+        let Some(operation) = id.as_str().and_then(|id| state.operations.get_mut(id)) else {
+            return;
+        };
+        if operation.state.is_terminal()
+            && get(status, "state") == Some(&s(operation.state.as_str()))
+        {
+            operation.result_sent = true;
+        }
+    }
+
     fn operation_status_locked(
         &self,
         state: &State,
@@ -2452,11 +2472,21 @@ impl OperatorService {
 
     /// `prepare_idle_restart()`: stop new work when a handoff is safe.
     pub fn prepare_idle_restart(&self) -> Result<Value> {
+        self.prepare_restart(false)
+    }
+
+    pub(crate) fn prepare_desktop_retirement(&self) -> Result<Value> {
+        self.prepare_restart(true)
+    }
+
+    fn prepare_restart(&self, automatic: bool) -> Result<Value> {
         let mut state = self.state();
-        let active_operation = state
-            .operations
-            .values()
-            .any(|operation| !operation.state.is_terminal());
+        // A terminal client can disconnect after admission and collect its
+        // result later. Revoked agent sessions cannot recover their output.
+        let active_operation = state.operations.values().any(|operation| {
+            !operation.state.is_terminal()
+                || (automatic && operation.agent_session_id.is_none() && !operation.result_sent)
+        });
         if !state.leases.is_empty()
             || active_operation
             || state.active_project_transitions > 0

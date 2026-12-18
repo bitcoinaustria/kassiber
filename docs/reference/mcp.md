@@ -364,8 +364,9 @@ neither is ever created.
   This gives the host time to request a fresh pairing after a book switch
   or encryption. Book access ends immediately. An active registration
   keeps the bridge alive. A bridge that has never registered exits after
-  five minutes. Host pings do not extend either timeout, and in-flight calls
-  can finish. Reconnect in the host if it does not restart
+  five idle minutes. Each tool call, including an unsuccessful one, starts a
+  fresh idle period when it finishes. Host pings do not extend either timeout.
+  Reconnect in the host if it does not restart
   the bridge automatically. These timeouts apply only to `--desktop`.
 
   The row shows each allowed agent's call count. While the session exists

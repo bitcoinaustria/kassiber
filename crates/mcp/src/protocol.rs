@@ -745,6 +745,8 @@ struct Writer {
 
 struct State {
     inflight: Vec<(IdKey, Cancelled)>,
+    /// Cleared by the worker even if a call starts and finishes between polls.
+    idle_since: Option<Instant>,
     /// Open streams in opening order; a repeated id keeps its place.
     subscriptions: Vec<(IdKey, Value)>,
 }
@@ -806,6 +808,7 @@ impl StdioLoop {
                 closed: AtomicBool::new(false),
                 state: Mutex::new(State {
                     inflight: Vec::new(),
+                    idle_since: None,
                     subscriptions: Vec::new(),
                 }),
             }),
@@ -850,7 +853,6 @@ impl StdioLoop {
         if reader.is_err() {
             return;
         }
-        let mut last_active = Instant::now();
         Dispatch {
             shared: Arc::clone(&shared),
             drain,
@@ -858,13 +860,10 @@ impl StdioLoop {
         .run(|| loop {
             // Host pings can continue after the desktop quits. Only a
             // registration or in-flight work keeps the bridge alive.
-            if !shared.state().inflight.is_empty() {
-                last_active = Instant::now();
-            } else {
-                match timeout() {
-                    None => last_active = Instant::now(),
-                    Some(limit) if last_active.elapsed() >= limit => return None,
-                    Some(_) => {}
+            if shared.state().inflight.is_empty() {
+                let limit = timeout();
+                if shared.state().idle_expired(limit, Instant::now()) {
+                    return None;
                 }
             }
             match input.recv_timeout(Duration::from_secs(1)) {
@@ -892,6 +891,16 @@ impl StdioLoop {
             return Some(Vec::new());
         }
         Some(line)
+    }
+}
+
+impl State {
+    fn idle_expired(&mut self, limit: Option<Duration>, now: Instant) -> bool {
+        let Some(limit) = limit else {
+            self.idle_since = None;
+            return false;
+        };
+        now.duration_since(*self.idle_since.get_or_insert(now)) >= limit
     }
 }
 
@@ -1103,7 +1112,11 @@ fn run_calls(shared: &Shared, queue: &Receiver<Option<Call>>, finished: &Sender<
                 ))
             })
         };
-        shared.state().inflight.retain(|(id, _)| *id != key);
+        {
+            let mut state = shared.state();
+            state.inflight.retain(|(id, _)| *id != key);
+            state.idle_since = None;
+        }
         if let Some(response) = response {
             if !event.is_set() {
                 shared.write(&response);

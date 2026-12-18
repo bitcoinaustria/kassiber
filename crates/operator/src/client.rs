@@ -486,7 +486,7 @@ impl<H: Host> BrokerClient<H> {
             receive_data(channel.as_mut())
         })();
         match outcome {
-            Ok(data) if watch => Ok((data, Some(DesktopLeaseWatch::start(channel)))),
+            Ok(data) if watch => Ok((data, Some(DesktopLeaseWatch::start(channel)?))),
             Ok(data) => {
                 channel.close();
                 Ok((data, None))
@@ -1405,7 +1405,7 @@ pub struct DesktopLeaseWatch {
 }
 
 impl DesktopLeaseWatch {
-    fn start(channel: Box<dyn FrameChannel>) -> Self {
+    fn start(channel: Box<dyn FrameChannel>) -> Result<Self> {
         let state = Arc::new((Mutex::new(SessionState { closed: false }), Condvar::new()));
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
@@ -1418,8 +1418,11 @@ impl DesktopLeaseWatch {
                     AGENT_SESSION_HEARTBEAT,
                 )
             })
-            .ok();
-        DesktopLeaseWatch { state, thread }
+            .map_err(Error::Io)?;
+        Ok(DesktopLeaseWatch {
+            state,
+            thread: Some(thread),
+        })
     }
 
     pub fn close(&mut self) {

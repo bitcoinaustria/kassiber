@@ -539,7 +539,7 @@ fn wait_with(
     panic!("operation {operation_id} did not finish");
 }
 
-fn wait(service: &OperatorService, operation_id: &str) -> Value {
+pub(crate) fn wait(service: &OperatorService, operation_id: &str) -> Value {
     wait_with(
         service,
         operation_id,

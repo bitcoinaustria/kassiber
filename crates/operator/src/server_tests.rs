@@ -1222,6 +1222,60 @@ fn idle_retirement_respects_terminal_leases_and_recent_connections() {
 }
 
 #[test]
+fn automatic_retirement_waits_for_a_terminal_clients_full_result() {
+    use crate::service::{tests::Event, Dispatch, OperationResult};
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let release = Arc::new(Event::default());
+    let gate = release.clone();
+    let runner = Arc::new(move |_: &Dispatch, _: &[u8]| {
+        assert!(gate.wait(Duration::from_secs(5)));
+        Ok(OperationResult::new(0, "result", ""))
+    });
+    let (server, service) = broker_with(&fake, Arc::new(NativeAuthUnavailable), runner);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    let accepted = service
+        .submit(&path, &["status".into()], SubmitRequest::default())
+        .unwrap();
+    let id = text(&accepted, "operation_id");
+    let queued = service
+        .submit(&path, &["status".into()], SubmitRequest::default())
+        .unwrap();
+    let cancel = |operation_id: &str| {
+        let mut channel = channel();
+        channel.0.json.push_back(request(vec![
+            ("action", s("operation_cancel")),
+            ("operation_id", s(operation_id)),
+        ]));
+        server.serve_channel(&mut channel);
+        text(&data(&channel.0.sent[0]), "state")
+    };
+    assert_eq!(cancel(&text(&queued, "operation_id")), "cancelled");
+    release.set();
+    let result = crate::service::tests::wait(&service, &id);
+    service.lock(&path, None, false).unwrap();
+    assert_eq!(cancel(&id), "completed");
+    // A queued snapshot sent after completion cannot acknowledge the result.
+    service.note_status_sent(&accepted);
+    assert!(!server.retire_if_idle(0));
+    let poll = |include| {
+        let mut channel = channel();
+        channel.0.json.push_back(request(vec![
+            ("action", s("operation_status")),
+            ("operation_id", s(&id)),
+            ("include_output", Value::Bool(include)),
+        ]));
+        server.serve_channel(&mut channel);
+        data(&channel.0.sent[0])
+    };
+    assert_eq!(text(&poll(false), "state"), "completed");
+    assert!(!server.retire_if_idle(0));
+    assert_eq!(poll(true), result);
+    assert!(server.retire_if_idle(0));
+}
+
+#[test]
 fn test_a_session_lives_while_heartbeats_arrive_and_ends_with_the_process() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();

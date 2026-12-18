@@ -466,7 +466,7 @@ impl BrokerServer {
             return false;
         }
         if self.inner.admissions.load(Ordering::SeqCst) == previous
-            && self.inner.service.prepare_idle_restart().is_ok()
+            && self.inner.service.prepare_desktop_retirement().is_ok()
         {
             self.request_stop();
             return true;
@@ -545,7 +545,18 @@ impl BrokerServer {
             Err(Error::Eof(_)) => return,
             Err(error) => response_for_error(&error),
         };
-        let _ = channel.send_json(&response);
+        if let (Ok(()), Some(status)) = (channel.send_json(&response), get(&response, "data")) {
+            let action = get(&request, "action");
+            let full_status = action == Some(&s("operation_status"))
+                && get(&request, "include_output").is_none_or(truthy);
+            // Ctrl-C reports only the state. If completion won the race,
+            // the client may still need the actual result.
+            let cancelled = action == Some(&s("operation_cancel"))
+                && get(status, "state") == Some(&s("cancelled"));
+            if full_status || cancelled {
+                self.inner.service.note_status_sent(status);
+            }
+        }
         channel.close();
         if restart_after_response {
             self.request_stop();
