@@ -98,7 +98,9 @@ not use a sample wallet’s network to configure the book.
    starting the camera each require a separate action. Ledger Live CSV
    import has its own entry.
    **Address list** watches individual addresses.
-2. Choose **Single signature** or **Multisig**, then **Script type**.
+2. Under **Wallet type**, choose **Single signature** or **Multisig**, then select the **Script type**.
+   Open **Details** beside **Script type** to preview the script with local
+   names or slot numbers in place of public keys.
    Native SegWit is the default in both cases. Single signature also
    supports Taproot, nested SegWit and legacy. Multisig uses sorted keys
    and also supports nested SegWit and legacy. Legacy and nested SegWit
@@ -111,8 +113,6 @@ not use a sample wallet’s network to configure the book.
    Each signer accepts one
    public account and an optional local name, such as “Finance” or “Backup”. If you picked
    USB in the catalog, the first slot opens with that device selected.
-   The sliders button (**Advanced settings**) shows a script preview using
-   local names or slot numbers in place of public keys.
    For another slot, choose **USB device** to use USB.
    Check the device's account path. The default is account 0
    with coin type 0 on mainnet and 1 on test networks. Set **Account index**
@@ -137,7 +137,7 @@ not use a sample wallet’s network to configure the book.
    codes if prompted. Never enter private keys, PINs, seed words or wallet
    passphrases in Kassiber.
 3. Alternatively, choose **QR code or file** to scan a QR or open a file, or
-   **Paste xpub** to enter a public account key (xpub/tpub and matching
+   **Public account key** to paste a key (xpub/tpub and matching
    zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit).
    Pasting a bare key reveals the master fingerprint and account path fields.
    An origin such as `[12345678/84'/1'/0']` before the key supplies both values.
