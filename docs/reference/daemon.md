@@ -1760,6 +1760,12 @@ ledgers and `btcpay_provenance` mappings, not through a Lightning link alone:
 removing a store's invoice route stops its invoice fetches only when no other
 route selects that store.
 
+When refreshed invoices invalidate an automatic receipt price,
+`ui.btcpay.provenance.sync` returns `journal_invalidated: true`. Wallet
+syncs propagate this flag from their invoice refresh. A store refresh can
+remove an unsupported automatic price. Applying a replacement requires
+a successful wallet sync.
+
 The Transactions list's `paymentMethod` (and its network filter) reads a
 BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark
 wallet's own movements are `Ark`, its Lightning sends and receipts

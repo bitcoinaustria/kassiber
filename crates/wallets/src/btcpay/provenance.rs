@@ -1,5 +1,6 @@
 //! `handlers.sync_btcpay_commercial_provenance`: read one store's invoices
-//! and payouts, then store them as provenance and refresh link suggestions.
+//! and payouts, then store them as provenance, retire unsupported automatic
+//! prices and refresh link suggestions.
 //! Every read finishes before the first write; a failed refresh keeps the
 //! stored provenance and records only the attempt.
 use super::connect::{deadline, Env};
@@ -93,6 +94,22 @@ pub fn sync(env: &Env<'_>, request: Sync<'_>) -> Result<Value> {
     sync_guarded(env, request, |_| Ok(()))
 }
 
+pub(super) fn store_invoices(
+    lock: &WriteLock<'_>,
+    scope: &Scope<'_>,
+    backend: &str,
+    store: &str,
+    invoices: &[Value],
+) -> Result<Value> {
+    let mut outcome = records::upsert_provenance(lock, scope, backend, invoices)?;
+    if !invoices.is_empty()
+        && commercial::revalidate_invoice_quotes(lock, scope.profile_id, store)? > 0
+    {
+        kassiber_envelope::set(&mut outcome, "journal_invalidated", Value::Bool(true));
+    }
+    Ok(outcome)
+}
+
 pub(crate) fn sync_guarded(
     env: &Env<'_>,
     request: Sync<'_>,
@@ -180,7 +197,7 @@ pub(crate) fn sync_guarded(
         workspace_id: request.workspace_id,
         profile_id: request.profile_id,
     };
-    let mut outcome = records::upsert_provenance(&lock, &scope, &name, &invoices)?;
+    let mut outcome = store_invoices(&lock, &scope, &name, &store, &invoices)?;
     if let Some((rows, _)) = &payouts {
         let payout_outcome = records::upsert_payouts(env.conn, &scope, &name, rows)?;
         if let (Value::Dict(base), Value::Dict(extra)) = (&mut outcome, payout_outcome) {

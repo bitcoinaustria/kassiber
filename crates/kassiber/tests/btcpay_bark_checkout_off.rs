@@ -563,7 +563,8 @@ fn reconcile_sweep(two_ledgers: bool) {
     let read_history = read.clone();
     let correct_quote = Arc::new(Mutex::new(None::<&'static str>));
     let correct_during_read = correct_quote.clone();
-    let quote = Mutex::new("50000");
+    let current_quote = Arc::new(Mutex::new("50000"));
+    let quote = current_quote.clone();
     let database = root.join("data/kassiber.sqlite3");
     let txid = "ab".repeat(32);
     let hash = "cd".repeat(32);
@@ -948,4 +949,48 @@ fn reconcile_sweep(two_ledgers: bool) {
         summary["allocations"]["gross_source_requirement"][0]["amount_msat"], 10_100_000,
         "{summary}"
     );
+    if two_ledgers {
+        // The invoice can change after the wallet and its journals are current.
+        // A store-only refresh must retire the old price without applying the new one.
+        let state = || {
+            let conn =
+                kassiber_store::rusqlite::Connection::open(root.join("data/kassiber.sqlite3"))
+                    .unwrap();
+            conn.query_row(
+                "SELECT p.journal_input_version, p.last_processed_at IS NULL, t.fiat_rate_exact
+                 FROM transactions t JOIN profiles p ON p.id=t.profile_id WHERE t.id=?",
+                [original["id"].as_str().unwrap()],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, bool>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let refresh = || {
+            daemon_call(
+                root,
+                "ui.btcpay.provenance.sync",
+                json!({"backend":"shop","store_id":"shop"}),
+            )
+        };
+        let before = state();
+        assert_eq!(before.2.as_deref(), Some("52000"));
+        assert!(!before.1);
+        assert!(refresh()["error"].is_null());
+        assert_eq!(state(), before);
+        *current_quote.lock().unwrap() = "53000";
+        let changed = refresh();
+        let retired = state();
+        assert_eq!(retired.2, None);
+        assert!(retired.0 > before.0 && retired.1);
+        assert_eq!(changed["data"]["journal_invalidated"], true, "{changed}");
+        assert!(refresh()["error"].is_null());
+        assert_eq!(state(), retired);
+        assert_eq!(sync(target)[0]["status"], "synced");
+        assert_eq!(state().2.as_deref(), Some("53000"));
+    }
 }

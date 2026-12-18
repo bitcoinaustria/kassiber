@@ -226,6 +226,13 @@ pub(crate) fn receipts(
     Ok(())
 }
 
+fn attach_provenance(outcome: &mut Value, provenance: Value) {
+    if truthy(field(&provenance, "journal_invalidated")) {
+        set(outcome, "journal_invalidated", Value::Bool(true));
+    }
+    set(outcome, "invoice_provenance", provenance);
+}
+
 fn suggestions(conn: &Connection, scope: &Scope<'_>) -> Result<Value> {
     let suggested = kassiber_transactions::commercial::execute(
         conn,
@@ -472,7 +479,7 @@ pub(crate) fn sync_wallet(
         }
         let keep = truthy(&meta) || truthy(&provenance_checkpoint);
         set(&mut checkpoint, "invoice_provenance", provenance_checkpoint);
-        set(&mut outcome, "invoice_provenance", provenance);
+        attach_provenance(&mut outcome, provenance);
         if keep {
             set(&mut outcome, "freshness_checkpoint", checkpoint);
         }
@@ -703,7 +710,7 @@ fn bark_wallet(
             ] {
                 set(&mut next, key, value);
             }
-            set(&mut outcome, "invoice_provenance", provenance.clone());
+            attach_provenance(&mut outcome, provenance);
             set(&mut outcome, "freshness_checkpoint", next);
             Ok(outcome)
         })
@@ -984,7 +991,6 @@ fn payment_ledger(
             ("fetched", Value::Int((records.len() + held.len()).into())),
             ("ledger", ledger_counts),
             ("payouts_permission_missing", Value::Bool(missing)),
-            ("invoice_provenance", provenance),
             ("freshness_checkpoint", {
                 let mut checkpoint = checkpoint.clone();
                 set(&mut checkpoint, "invoice_provenance", provenance_checkpoint);
@@ -994,6 +1000,7 @@ fn payment_ledger(
         for (key, value) in fields {
             set(&mut outcome, key, value);
         }
+        attach_provenance(&mut outcome, provenance);
         if let Some(status) = bark_status {
             set(&mut outcome, "bark_wallet_history", s(status));
         }
@@ -1205,7 +1212,7 @@ pub(crate) fn enrichment(
                 provenance
             }
         };
-        set(&mut result, "invoice_provenance", provenance);
+        attach_provenance(&mut result, provenance);
         results.push(result);
         totals[0] += 1;
     }

@@ -340,6 +340,9 @@ stores.
 BTCPay does not push updates. Store data is only as current as the last sync:
 check `sync_state` / the `stale_store_data` warning in `btcpay inspect` and
 suggest a sync before period-end answers that depend on BTCPay data.
+A store-only refresh clears unsupported automatic prices and marks journals
+stale. Sync the receiving wallet to apply a corrected BTCPay quote before
+processing journals.
 
 `wallets import-btcpay --file` remains the CSV path. `wallets create --store-id`
 and `wallets sync-btcpay` keep the older single-store shape and store the

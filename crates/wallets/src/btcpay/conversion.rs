@@ -295,7 +295,8 @@ pub(super) fn apply(env: &Env<'_>, request: Request<'_>) -> Result<Value> {
         workspace_id: workspace,
         profile_id: profile,
     };
-    let mut provenance = records::upsert_provenance(&lock, &scope, backend, &invoices)?;
+    let mut provenance =
+        super::provenance::store_invoices(&lock, &scope, backend, store, &invoices)?;
     records::upsert_payouts(&lock, &scope, backend, &payouts)?;
     bark::require_book_network(&lock, profile, store)?;
     let wallet = setup::wallet_get(&lock, profile, &target.id)?;

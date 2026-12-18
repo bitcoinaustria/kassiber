@@ -1687,6 +1687,13 @@ unavailable, Kassiber checks its existing prices against the other stores'
 claims. A failed store refresh can retain a valid price from cached evidence
 but cannot set a new one. A successful incremental refresh can use
 previously verified payments on unchanged pages.
+
+A store-only refresh checks existing automatic prices when it saves
+invoices. If a quote changes, disappears or conflicts with another store's
+payment, Kassiber clears the affected automatic price and marks the journals
+for rebuilding in the same database transaction. Sync the receiving wallet
+to apply an eligible replacement quote, then process the journals.
+
 Rejecting a payment link removes the corresponding automatic price.
 Detaching a store mapping rechecks its prices against the remaining routes,
 even if another API key refreshed the invoice. Reopening a review restores

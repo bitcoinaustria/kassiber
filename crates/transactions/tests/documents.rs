@@ -1262,6 +1262,51 @@ fn capture_chain_quote(conn: &Connection, store: &str, txid: &str, rate: &str) {
 }
 
 #[test]
+fn invoice_refresh_retires_only_affected_automatic_prices_in_the_evidence_write() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    let txid = live_chain_wallet(conn, 20000000);
+    capture_chain_quote(conn, "store", &txid, "50000");
+    commercial::sync_receipts(
+        conn,
+        &scope(),
+        "wallet",
+        "merchant",
+        "store",
+        commercial::ReceiptSync::Fetched,
+    )
+    .unwrap();
+    let before = version(conn);
+    for store in ["other", "store"] {
+        let lock = kassiber_store::WriteLock::begin(conn, "invoice_refresh").unwrap();
+        if store == "other" {
+            capture_chain_quote(&lock, store, &"cd".repeat(32), "51000");
+            assert_eq!(
+                commercial::revalidate_invoice_quotes(&lock, "p", store).unwrap(),
+                0
+            );
+            assert_eq!(version(&lock), before);
+            capture_chain_quote(&lock, store, &txid, "51000");
+        } else {
+            lock.execute(
+                "UPDATE btcpay_provenance_records SET raw_json='{}' WHERE record_type='invoice'",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            commercial::revalidate_invoice_quotes(&lock, "p", store).unwrap(),
+            1
+        );
+        assert_eq!(tx_text(&lock, "fiat_rate_exact"), None);
+        assert!(version(&lock) > before);
+        lock.rollback().unwrap();
+        assert_eq!(version(conn), before);
+        assert_eq!(tx_text(conn, "fiat_rate_exact").as_deref(), Some("50000"));
+    }
+}
+
+#[test]
 fn custody_review_can_retain_only_a_current_automatic_quote() {
     use commercial::ReceiptSync::{Fetched, RevalidateOnly};
     let (_dir, book) = book();

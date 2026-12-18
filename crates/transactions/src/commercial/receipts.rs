@@ -23,14 +23,15 @@ pub(super) const CURRENT_INVOICE: &str = r#"
 // counts a stable key and hash identifying the same pair only once. Check
 // existing automatic prices on excluded rows as if each were re-included
 // alone. They must never compete with active receipts or enter a report.
+// Materialize the normalized keys once so SQLite can index the hash join.
 fn claims() -> String {
     format!(
         r#"
-WITH payments AS (
+WITH payments AS MATERIALIZED (
   SELECT p.id,p.stable_key,p.txid,p.payment_hash FROM btcpay_provenance_records p
   JOIN btcpay_provenance_records inv ON {CURRENT_INVOICE}
   WHERE p.profile_id=?1 AND p.record_type='payment'
-), candidates AS (
+), candidates AS MATERIALIZED (
   SELECT id, external_id, lower(payment_hash) AS hash, excluded
   FROM transactions WHERE profile_id=?1 AND (excluded=0 OR
     (excluded=1 AND pricing_method='btcpay_payment_rate' AND pricing_source_kind='btcpay_payment'))
@@ -90,7 +91,8 @@ SELECT t.id AS receipt, t.excluded, t.pricing_source_kind AS price_kind,
        EXISTS (SELECT 1 FROM transaction_edit_events e JOIN transaction_edit_fields d ON d.event_id=e.id
                WHERE e.transaction_id=t.id AND (d.field IN ('fiat_rate','fiat_value','fiat_currency')
                   OR d.field LIKE 'pricing_%')) AS price_edited,
-       EXISTS (SELECT 1 FROM commercial_links l WHERE l.transaction_id=t.id AND l.btcpay_record_id=p.id) AS linked
+       (t.id,p.id) IN (SELECT l.transaction_id,l.btcpay_record_id FROM commercial_links l
+                       WHERE l.profile_id=?1 AND l.transaction_id IS NOT NULL AND l.btcpay_record_id IS NOT NULL) AS linked
   FROM counted c JOIN transactions t ON t.id=c.receipt JOIN btcpay_provenance_records p ON p.id=c.payment
   JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
   JOIN profiles f ON f.id=t.profile_id
@@ -99,7 +101,8 @@ SELECT t.id AS receipt, t.excluded, t.pricing_source_kind AS price_kind,
    AND t.asset='BTC' AND p.asset=t.asset AND lower(p.status)='settled'
    AND t.commercial_applied_link_id IS NULL
    AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b WHERE b.transaction_id=t.id)
-   AND NOT EXISTS (SELECT 1 FROM commercial_links l WHERE l.transaction_id=t.id AND l.state IN ('reviewed','rejected'))
+   AND t.id NOT IN (SELECT l.transaction_id FROM commercial_links l
+                    WHERE l.profile_id=?1 AND l.state IN ('reviewed','rejected') AND l.transaction_id IS NOT NULL)
 "#;
 
 /// Exact, settled merchant evidence for a journal review. Recheck the
@@ -188,6 +191,63 @@ pub fn revalidate_store_quotes(
     store: &str,
 ) -> Result<usize> {
     reconcile_receipts(conn, profile, wallet, store, None)
+}
+
+/// An invoice refresh can withdraw its own payment or introduce a competing
+/// claim on another store's receipt. Check both in the evidence write, even
+/// if the caller never imports a wallet. Only a wallet sync can set a price.
+pub fn revalidate_invoice_quotes(
+    lock: &kassiber_store::WriteLock<'_>,
+    profile: &str,
+    store: &str,
+) -> Result<usize> {
+    let has_quotes: bool = lock
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM transactions WHERE profile_id=?
+         AND pricing_source_kind='btcpay_payment' AND pricing_method='btcpay_payment_rate'
+         AND commercial_applied_link_id IS NULL)",
+            [profile],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !has_quotes {
+        return Ok(0);
+    }
+    let mut retired = 0;
+    for row in rows(
+        lock,
+        &format!(
+            r#"{}, supported AS (
+                {RECEIPTS}{LIVE_RECEIPT}
+                AND p.store_id=?2 AND t.pricing_external_ref=p.stable_key
+                AND t.pricing_method='btcpay_payment_rate'
+            )
+            SELECT t.id AS tx, t.pricing_external_ref AS original_key, supported.*
+            FROM transactions t
+            JOIN btcpay_provenance_records p ON p.profile_id=t.profile_id AND p.stable_key=t.pricing_external_ref
+            LEFT JOIN supported ON supported.receipt=t.id
+            WHERE t.profile_id=?1 AND t.commercial_applied_link_id IS NULL
+              AND t.pricing_source_kind='btcpay_payment' AND t.pricing_method='btcpay_payment_rate'
+              AND (p.store_id=?2 OR t.id IN (
+                  SELECT c.receipt FROM claims c JOIN btcpay_provenance_records other ON other.id=c.payment
+                  WHERE other.store_id=?2))"#,
+            claims()
+        ),
+        [profile, store],
+    )? {
+        if !quote_is_current(&row)? {
+            retired += usize::from(clear_quote(
+                lock,
+                profile,
+                text(&row, "tx"),
+                text(&row, "original_key"),
+            )?);
+        }
+    }
+    if retired > 0 {
+        crate::sql::invalidate(lock, profile)?;
+    }
+    Ok(retired)
 }
 
 /// A review freezes its own price, but its previous automatic quote may
