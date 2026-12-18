@@ -1199,10 +1199,26 @@ fn btcpay_orders_fund_one_payment_only_with_current_unambiguous_history() {
                 '$.amount_msat',-amount-fee,'$.fee_msat',fee) WHERE id='r';"#).unwrap();
     assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
     conn.execute_batch(r#"INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
-        last_success_at,updated_at,checkpoint_json) VALUES('p','onchain_wallet:main','onchain_wallet','Bark','fixed','fixed',
+        last_success_at,updated_at,checkpoint_json) VALUES('p','onchain_wallet:main','onchain_wallet','Bark','2026-01-03T00:00:00Z','fixed',
             '{"backend":{"kind":"btcpay","name":"shop"},"store_id":"store","payment_method_id":"BTC-ARK",
               "btcpay_pages":{"0":{"rows":2,"stable_ids":["charge","send"]}}}');"#).unwrap();
     assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    // A native refresh can be the first history read or supersede a
+    // conversion. An older copy must never restore a now-pending send.
+    conn.execute_batch("SAVEPOINT native;
+        UPDATE freshness_source_states SET source_key='btcpay_wallet:main', source_type='btcpay_wallet';").unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    conn.execute_batch("INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,
+        last_success_at,updated_at,checkpoint_json) SELECT profile_id,'onchain_wallet:main','onchain_wallet',source_label,
+        '2026-01-02T00:00:00Z',updated_at,json_set(checkpoint_json,'$.btcpay_pages.0.pending_ids',json_array('send'))
+        FROM freshness_source_states WHERE source_key='btcpay_wallet:main'").unwrap();
+    assert_eq!(summary()["report"]["explain_gates"]["exportable"], true);
+    for instant in ["2026-01-03T01:00:00+01:00", "2026-01-04T00:00:00Z"] {
+        conn.execute("UPDATE freshness_source_states SET last_success_at=? WHERE source_type='onchain_wallet'", [instant]).unwrap();
+        assert_eq!(summary()["report"]["explain_gates"]["exportable"], false);
+    }
+    conn.execute_batch("ROLLBACK TO native; RELEASE native")
+        .unwrap();
     for change in [
         "UPDATE transactions SET fingerprint='wrong' WHERE id='r'",
         "UPDATE transactions SET confirmed_at=NULL WHERE id='r'",

@@ -1332,18 +1332,22 @@ pub fn sync_into_wallet(conn: &Connection, ctx: &Context<'_>, args: &Value) -> R
     let outcome = sync_wallet(conn, ctx, &scope, &config, page_size, &Value::Null)?;
     nested(conn, || {
         let now = crate::lifecycle::now(conn)?;
+        // A direct Bark import supplies the same movement evidence as
+        // wallets sync and the reviewed conversion.
+        let checkpoint = (method == methods::BARK_PAYMENT_METHOD_ID)
+            .then(|| kassiber_custody::codec::to_json(field(&outcome, "freshness_checkpoint")));
         crate::publication::mark_synced(
             conn,
             &crate::publication::Synced {
                 profile_id: &profile_id,
                 wallet_id: &wallet.id,
                 wallet_label: &wallet.label,
-                checkpoint: None,
+                checkpoint: checkpoint.as_ref(),
                 partial_success: false,
                 degraded_reason: None,
                 blocking_reports: false,
                 timestamp: &now,
-                updated_at: "",
+                updated_at: &now,
             },
         )
     })?;

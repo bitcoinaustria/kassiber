@@ -165,25 +165,51 @@ fn receive_fees(
     Ok(fees.is_empty().then_some(result))
 }
 
-// A page may also name pending movements. Never use a page ID by itself
-// as a receipt or a spend. Require a matching confirmed booking below.
+// Direct sync and conversion publish onchain_wallet, while a native book
+// refresh publishes btcpay_wallet. Use the latest successful read, never
+// the union. At equal instants only movements both reads confirm qualify.
 fn bark_movements(
     conn: &Connection,
     profile: &str,
     wallet: &str,
     cfg: &serde_json::Value,
 ) -> Result<HashSet<String>> {
-    let mut ids = HashSet::new();
     let states = rows(
         conn,
-        "SELECT checkpoint_json FROM freshness_source_states WHERE profile_id=?
-         AND source_type='onchain_wallet' AND source_key='onchain_wallet:'||? AND last_success_at IS NOT NULL",
+        "SELECT checkpoint_json, julianday(last_success_at) AS synced
+         FROM freshness_source_states WHERE profile_id=?1 AND last_success_at IS NOT NULL
+         AND ((source_type='onchain_wallet' AND source_key='onchain_wallet:'||?2)
+           OR (source_type='btcpay_wallet' AND source_key='btcpay_wallet:'||?2))
+         ORDER BY synced DESC",
         [profile, wallet],
     )?;
-    let Some(checkpoint) = states.first().and_then(|state| {
-        serde_json::from_str::<serde_json::Value>(&text(state, "checkpoint_json")).ok()
-    }) else {
-        return Ok(ids);
+    let Some(first) = states.first() else {
+        return Ok(HashSet::new());
+    };
+    if states
+        .iter()
+        .any(|row| matches!(value(row, "synced"), Value::Null))
+    {
+        return Ok(HashSet::new());
+    }
+    let mut ids = confirmed_ids(first, cfg);
+    if let Some(other) = states
+        .get(1)
+        .filter(|row| value(row, "synced") == value(first, "synced"))
+    {
+        let agreed = confirmed_ids(other, cfg);
+        ids.retain(|id| agreed.contains(id));
+    }
+    Ok(ids)
+}
+
+// A page may also name pending movements. Never use a page ID by itself
+// as a receipt or a spend. Require a matching confirmed booking below.
+fn confirmed_ids(state: &Value, cfg: &serde_json::Value) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let Ok(checkpoint) = serde_json::from_str::<serde_json::Value>(&text(state, "checkpoint_json"))
+    else {
+        return ids;
     };
     if checkpoint["backend"]["kind"] != "btcpay"
         || checkpoint["backend"]["name"] != cfg["backend"]
@@ -191,7 +217,7 @@ fn bark_movements(
         || checkpoint["store_id"] != cfg["store_id"]
         || checkpoint["payment_method_id"] != "BTC-ARK"
     {
-        return Ok(ids);
+        return ids;
     }
     let mut unusable = HashSet::new();
     for page in checkpoint["btcpay_pages"]
@@ -218,7 +244,7 @@ fn bark_movements(
         }
     }
     ids.retain(|id| !unusable.contains(id.as_str()));
-    Ok(ids)
+    ids
 }
 
 pub(super) fn spends(

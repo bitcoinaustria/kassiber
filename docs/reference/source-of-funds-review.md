@@ -471,6 +471,9 @@ fees proportionally in whole millisatoshis. A separate Bark receipt fee
 reduces that receipt's available balance. For Ark sends, exits and separate
 maintenance fees, Kassiber also checks the movement in that wallet's Bark
 sync and verifies the confirmed debit against the imported amount and fee.
+Kassiber uses the latest successful read across direct wallet imports,
+Bark conversions and book refreshes. If two reads have the same timestamp,
+only movements confirmed by both qualify.
 An excluded or file-imported row interrupts the path from that time onward.
 Earlier complete payments remain traceable. A verified wallet transfer can
 continue the path to another wallet or an exchange without another acquisition.
