@@ -19,6 +19,22 @@ done
 verify="$work/scripts/verify.sh"
 "$verify"
 
+# A shared data directory opts in only the installed OS and architecture.
+(
+  export XDG_DATA_HOME="$work/data"
+  base="$XDG_DATA_HOME/kassiber-verus"
+  mkdir -p "$work/bin" "$base/old/verus-arm64-linux" "$base/old/verus-x86-macos"
+  printf '%s\n' '#!/bin/sh' 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac' > "$work/bin/uname"
+  chmod +x "$work/bin/uname"
+  export PATH="$work/bin:$PATH"
+  "$verify" --if-installed
+  mkdir -p "$base/old/verus-x86-linux"
+  if "$verify" --if-installed > "$work/output" 2>&1 || ! grep -Fq 'is missing' "$work/output"; then
+    echo "A stale Verus install for this platform must require an upgrade" >&2
+    exit 1
+  fi
+)
+
 reject() {
   local suite=$1 file=$2 edit=$3 reason=$4
   sed "$edit" "$file" > "$work/$file"

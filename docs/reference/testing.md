@@ -66,7 +66,8 @@ own installation, shared across worktrees.
 ```
 
 Verification runs offline. The local quality gate runs all suites once
-installed and reports a skip on machines without a Verus installation.
+Verus is installed for the current operating system and CPU architecture.
+It skips proofs if the data directory contains only builds for other platforms.
 Running the check directly requires the pinned tool. After a pin change,
 rerun `--install`. [Accounting verification in CI](#accounting-verification-in-ci)
 installs Verus separately. Packaging and release workflows do not run it.

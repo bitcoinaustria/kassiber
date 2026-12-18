@@ -20,11 +20,26 @@ fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base="${XDG_DATA_HOME:-$HOME/.local/share}/kassiber-verus"
+version=0.2026.11.02.8bf68ee
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) platform=x86-linux ;;
+  Linux-aarch64) platform=arm64-linux ;;
+  Darwin-x86_64) platform=x86-macos ;;
+  Darwin-arm64) platform=arm64-macos ;;
+  *)
+    if [[ ${1:-} == --if-installed ]]; then
+      echo "Local proofs skipped. Verus is unavailable for this platform."
+      exit 0
+    fi
+    echo "Local Verus checks support Linux and macOS on x86_64 or arm64." >&2
+    exit 2 ;;
+esac
+
 if [[ ${1:-} == --if-installed ]]; then
-  # Ignore hidden staging directories. A different installed pin still
-  # requires an explicit upgrade, including a change to the archive digest.
+  # Opt in per platform, across worktrees. A stale pin for this platform
+  # still requires an explicit upgrade.
   installed=false
-  for directory in "$base"/*/verus-*; do
+  for directory in "$base"/*/"verus-$platform"; do
     if [[ -d $directory ]]; then installed=true; break; fi
   done
   if [[ $installed == false ]]; then
@@ -33,14 +48,6 @@ if [[ ${1:-} == --if-installed ]]; then
   fi
 fi
 
-version=0.2026.11.02.8bf68ee
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) platform=x86-linux ;;
-  Linux-aarch64) platform=arm64-linux ;;
-  Darwin-x86_64) platform=x86-macos ;;
-  Darwin-arm64) platform=arm64-macos ;;
-  *) echo "Local Verus checks support Linux and macOS on x86_64 or arm64." >&2; exit 2 ;;
-esac
 asset="verus-$version-$platform.zip"
 digest="$(awk -v file="$asset" '$2 == file { print $1 }' "$root/dev/verus/releases.sha256")"
 [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "Missing digest for $asset" >&2; exit 1; }
