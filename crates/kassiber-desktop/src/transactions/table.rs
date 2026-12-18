@@ -524,10 +524,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         tk.r(2.0),
         &I::ELLIPSIS,
         tk.r(1.0),
-        tr(
-            "transactions:table.row.actionsAria",
-            &[("txid", if hide { crate::theme::MASK } else { &r.txn_id })],
-        ),
+        row_actions_label(app, r),
     )
     .menu_trigger(menu_open, move |a: &mut App| {
         let p = Popup::RowMenu(id.clone());
@@ -690,6 +687,15 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
 }
 
 // ---- Row menu -----------------------------------------------------------------------------
+
+fn row_actions_label(app: &App, r: &Row) -> String {
+    let txid = if app.prefs.hide_sensitive() {
+        crate::theme::MASK
+    } else {
+        &r.txn_id
+    };
+    tr("transactions:table.row.actionsAria", &[("txid", txid)])
+}
 
 fn item(tk: &Tk, key: String, glyph: &'static rune::Icon, label: String, danger: bool) -> El {
     let color = if danger { tk.destructive } else { tk.fg };
@@ -917,10 +923,10 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
             })
         }),
     );
-    let list = col().min_w(240.0).padding(4.0).label(tr(
-        "transactions:table.row.actionsAria",
-        &[("txid", &r.txn_id)],
-    ));
+    let list = col()
+        .min_w(240.0)
+        .padding(4.0)
+        .label(row_actions_label(app, r));
     p.mount(
         tk,
         layer,
@@ -1889,7 +1895,8 @@ fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
     });
     rt.state.txs.rows = vec![
         Row::parse(
-            &json!({"id":"income","amountSat":12000,"eur":432.15,"counter":"Sensitive merchant"}),
+            &json!({"id":"income","externalId":"private-external-id","amountSat":12000,
+                "eur":432.15,"counter":"Sensitive merchant"}),
         ),
         Row::parse(&json!({
             "id":"swap","type":"Swap","amountSat":2400000,"eur":682.17,
@@ -1918,6 +1925,7 @@ fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
             let tree = rt.accessibility_json().to_string();
             let els = rt.elements();
             let visible = privacy == Privacy::Normal;
+            assert_eq!(tree.contains("private-external-id"), visible);
             for value in values {
                 assert_eq!(
                     tree.contains(value),
@@ -1948,5 +1956,18 @@ fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
                 );
             }
         }
+    }
+    // The open menu takes over the accessibility tree from the table.
+    rt.click("txs-rowmenu-income");
+    for privacy in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
+        rt.update(|a, _| a.prefs.privacy = privacy);
+        rt.frame(1. / 60.);
+        assert!(rt.find("txs-menu-view").is_some());
+        assert_eq!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("private-external-id"),
+            privacy == Privacy::Normal
+        );
     }
 }

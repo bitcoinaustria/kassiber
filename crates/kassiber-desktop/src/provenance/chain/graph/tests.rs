@@ -204,6 +204,118 @@ fn dragging_from_a_card_moves_the_graph_without_selecting() {
 }
 
 #[test]
+fn releasing_over_a_replacement_graph_does_not_select_its_edge() {
+    let mut rt = runtime(1000.);
+    let [x, y, _, _] = rect(&rt, KEY);
+    rt.pointer_down(x + 40., y + 40.);
+    frames(&mut rt);
+    rt.update(|a, _| {
+        let mut result = st(a).result.as_ref().unwrap().raw.clone();
+        result["edges"][0]["id"] = json!("replacement");
+        super::super::load_case(a, &json!({ "result": result }));
+    });
+    frames(&mut rt);
+    // Click the line outside the edge's midpoint button.
+    let [x, y, w, h] = rect(&rt, "ca-edge-replacement");
+    let (x, y) = (x + w + 6., y + h / 2.);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert!(rt.state.provenance.chain.sel.is_none());
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert_eq!(
+        rt.state.provenance.chain.sel,
+        Some(Sel {
+            edge: true,
+            id: "replacement".into(),
+        })
+    );
+}
+
+#[test]
+fn small_diagonal_click_does_not_pan_before_selecting() {
+    let mut rt = runtime(1000.);
+    let [x, y, w, h] = rect(&rt, "ca-node-b");
+    let (x, y) = (x + w / 2., y + h / 2.);
+    let start = camera(&rt.state).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 3., y + 3.);
+    frames(&mut rt);
+    assert_eq!(camera(&rt.state).unwrap(), start);
+    rt.pointer_up(x + 3., y + 3.);
+    frames(&mut rt);
+    assert_eq!(rt.state.provenance.chain.sel, Some(Sel::node("b")));
+}
+
+#[test]
+fn panning_continues_after_the_drag_owner_leaves_the_plot() {
+    for key in ["ca-node-a", "ca-edge-ab"] {
+        let mut rt = runtime(1000.);
+        let [x, y, w, h] = rect(&rt, key);
+        let (x, y) = (x + w / 2., y + h / 2.);
+        let start = camera(&rt.state).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_move(x - 420., y);
+        frames(&mut rt);
+        close(camera(&rt.state).unwrap().x, start.x - 420.);
+        rt.pointer_move(x - 460., y);
+        frames(&mut rt);
+        rt.pointer_up(x - 460., y);
+        frames(&mut rt);
+        close(camera(&rt.state).unwrap().x, start.x - 460.);
+        assert!(rt.state.provenance.chain.sel.is_none());
+        assert!(rt.find(key).is_none());
+    }
+}
+
+#[test]
+fn zoom_out_after_widening_never_increases_the_scale() {
+    let layout = model::layout(&["a", "b", "c", "d"], &[("a", "b"), ("b", "c"), ("c", "d")]);
+    let small = [500., 460.];
+    let wide = [810., 460.];
+    let c = model::resize_camera(model::fit_camera(&layout, small), small, wide, None);
+    assert_eq!(c.zoom(0.8, None, &layout, wide), c);
+    let larger = c.zoom(1.5, None, &layout, wide);
+    close(larger.zoom(0.5, None, &layout, wide).scale, 0.5);
+}
+
+#[test]
+fn zoom_out_at_the_fit_floor_keeps_fitting_on_resize() {
+    let mut a = setup();
+    let narrow = [300., 460.];
+    st(&mut a).graph.vp = Some(narrow);
+    fit(&mut a);
+    let start = camera(&a).unwrap();
+    zoom(&mut a, 0.8, None);
+    assert_eq!(camera(&a).unwrap(), start);
+    let s = &a.provenance.chain;
+    let r = s.result.as_ref().unwrap();
+    let wider = [800., 460.];
+    assert_eq!(
+        s.graph.camera(r, None, wider),
+        model::fit_camera(&r.layout, wider)
+    );
+}
+
+#[test]
+fn pointer_zoom_stops_at_the_bound_without_losing_the_anchor() {
+    let layout = model::layout(&["a"], &[]);
+    let vp = [800., 460.];
+    let point = Pos { x: 650., y: 230. };
+    let mut c = model::fit_camera(&layout, vp);
+    c.x += 295.;
+    let world = [point.x - c.x, point.y - c.y];
+    let after = c.zoom(1.2, Some(point), &layout, vp);
+    assert!(after.scale > c.scale && after.scale < 1.2);
+    close(to_screen(world, after)[0], point.x);
+    assert_eq!(after.bounded(&layout, vp), after);
+    let next = after.zoom(1.2, Some(point), &layout, vp);
+    close(to_screen(world, next)[0], point.x);
+    close(next.scale, after.scale);
+}
+
+#[test]
 fn large_results_fit_or_open_at_the_executed_subject() {
     let mut r = AResult::parse(json!({
         "query":{},

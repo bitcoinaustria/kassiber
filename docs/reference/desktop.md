@@ -1621,7 +1621,9 @@ The shared sensitive-text component replaces hidden values with a fixed set of
 bullets before drawing. On a GPU the blur applies only to those bullets.
 Transaction currency switches announce a hidden amount while keeping their
 currency action available. The capital gain explanation hides the whole
-calculation, including its individual amounts and evidence.
+calculation, including its individual amounts and evidence. In Chain Analysis,
+expanded feature values and raw evidence stay hidden because they can include
+exact amounts and fees.
 
 On the CPU renderer, glass surfaces use a nearly opaque fill without
 backdrop blur, turns snap to quarter
