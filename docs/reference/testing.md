@@ -51,7 +51,11 @@ rustup as above. The first command downloads the pinned Verus archive from
 GitHub, checks its [SHA-256](../../dev/verus/releases.sha256), installs it
 under `${XDG_DATA_HOME:-$HOME/.local/share}/kassiber-verus` and runs all suites.
 It needs `curl`, `unzip` and either `sha256sum` or `shasum`. For offline setup
-pass the downloaded ZIP path after `--install`.
+pass the downloaded ZIP path after `--install`. The installer extracts the
+verified archive into a private staging directory on the destination
+filesystem and publishes the complete directory in one rename. After an
+interruption, rerun `--install`. Each version and archive digest has its
+own installation, shared across worktrees.
 
 ```bash
 ./scripts/verify.sh --install

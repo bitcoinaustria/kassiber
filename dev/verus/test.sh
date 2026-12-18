@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 engine=tax-engine/core/src
 calendar=crates/tax-countries/src/calendar.rs
 custody=crates/custody/src/interpretation
-for file in rust-toolchain.toml scripts/verify.sh dev/verus/*.rs \
+for file in rust-toolchain.toml scripts/verify.sh dev/verus/releases.sha256 dev/verus/*.rs \
   "$engine"/{ledger/walk,ledger/regimes,ledger/normalize,time,austria,cursor,methods,pool,wallets}.rs "$calendar" \
   "$custody"/{amount_time,shared_transaction,fifo}.rs \
   crates/custody/src/quantity/{allocation,arbitration,runtime}.rs crates/custody/src/finalized_projection/composition.rs \

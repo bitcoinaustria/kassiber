@@ -20,9 +20,17 @@ fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base="${XDG_DATA_HOME:-$HOME/.local/share}/kassiber-verus"
-if [[ ${1:-} == --if-installed && ! -d $base ]]; then
-  echo "Local proofs skipped. Enable them with ./scripts/verify.sh --install"
-  exit 0
+if [[ ${1:-} == --if-installed ]]; then
+  # Ignore hidden staging directories. A different installed pin still
+  # requires an explicit upgrade, including a change to the archive digest.
+  installed=false
+  for directory in "$base"/*/verus-*; do
+    if [[ -d $directory ]]; then installed=true; break; fi
+  done
+  if [[ $installed == false ]]; then
+    echo "Local proofs skipped. Enable them with ./scripts/verify.sh --install"
+    exit 0
+  fi
 fi
 
 version=0.2026.11.02.8bf68ee
@@ -33,19 +41,25 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) platform=arm64-macos ;;
   *) echo "Local Verus checks support Linux and macOS on x86_64 or arm64." >&2; exit 2 ;;
 esac
-dest="$base/$version/verus-$platform"
+asset="verus-$version-$platform.zip"
+digest="$(awk -v file="$asset" '$2 == file { print $1 }' "$root/dev/verus/releases.sha256")"
+[[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "Missing digest for $asset" >&2; exit 1; }
+pin="$version-$digest"
+dest="$base/$pin/verus-$platform"
 verus="$dest/verus"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/kassiber-verus.XXXXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+stage=
+cleanup() {
+  rm -rf "$tmp"
+  if [[ -n $stage ]]; then rm -rf "$stage"; fi
+}
+trap cleanup EXIT
 
 if [[ ${1:-} == --install && ! -x $verus ]]; then
-  asset="verus-$version-$platform.zip"
-  digest="$(awk -v file="$asset" '$2 == file { print $1 }' "$root/dev/verus/releases.sha256")"
-  [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "Missing digest for $asset" >&2; exit 1; }
   if [[ $# == 2 ]]; then
     cp "$2" "$tmp/$asset"
   else
-    curl -fsSL --proto '=https' -o "$tmp/$asset" \
+    curl -fsSL --proto '=https' --retry 4 --retry-connrefused --connect-timeout 15 -o "$tmp/$asset" \
       "https://github.com/verus-lang/verus/releases/download/release/$version/$asset"
   fi
   if command -v sha256sum >/dev/null; then
@@ -54,13 +68,17 @@ if [[ ${1:-} == --install && ! -x $verus ]]; then
     actual="$(shasum -a 256 "$tmp/$asset")"
   fi
   [[ ${actual%% *} == "$digest" ]] || { echo "SHA-256 mismatch for $asset" >&2; exit 1; }
-  unzip -q "$tmp/$asset" -d "$tmp"
-  [[ -x "$tmp/verus-$platform/verus" && ! -e $dest ]] || {
-    echo "Unexpected Verus archive or incomplete install at $dest" >&2
+  # TMPDIR may be on another filesystem. Publish the entire pin in one
+  # rename and never overwrite a concurrent install from another worktree.
+  mkdir -p "$base"
+  stage="$(mktemp -d "$base/.install.XXXXXXXX")"
+  unzip -q "$tmp/$asset" -d "$stage/$pin"
+  [[ -x "$stage/$pin/verus-$platform/verus" ]] || {
+    echo "Unexpected Verus archive layout for $asset" >&2
     exit 1
   }
-  mkdir -p "$base/$version"
-  mv "$tmp/verus-$platform" "$dest"
+  mv -n "$stage/$pin" "$base/" || [[ -x $verus ]]
+  [[ -x $verus ]] || { echo "Cannot publish Verus at $dest" >&2; exit 1; }
   echo "Installed Verus $version in $dest"
 fi
 if [[ ! -x $verus ]]; then
