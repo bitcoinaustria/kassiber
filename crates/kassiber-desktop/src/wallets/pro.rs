@@ -2,7 +2,9 @@
 //! only. The daemon builds both branches and derives the verification addresses.
 pub(super) use super::signer_view as view;
 mod discovery;
+mod keystore;
 mod roster;
+use keystore::{Summary, Via};
 #[cfg(feature = "tooling")]
 mod simulation;
 mod verification;
@@ -39,6 +41,8 @@ enum NetworkIssue {
 }
 #[derive(Default)]
 struct Slot {
+    summary: Option<Summary>,
+    image: std::cell::RefCell<Option<(bitcoin::bip32::Fingerprint, rune::Pixels)>>,
     name: TextEdit,
     source: Source,
     model: Option<usb::Device>,
@@ -92,6 +96,20 @@ pub(super) struct Setup {
 }
 impl Setup {
     fn select(&mut self, index: usize) {
+        if let Some(slot) = self.slots.get(self.index)
+            && slot.source == Source::Public
+            && slot.summary.is_none()
+            && !slot.key.text.trim().is_empty()
+        {
+            self.slots[self.index].summary = Summary::read(self, Via::Paste);
+        }
+        if let Some(summary) = self
+            .slots
+            .get_mut(self.index)
+            .and_then(|slot| slot.summary.as_mut())
+        {
+            summary.collapse();
+        }
         self.serial += 1;
         self.index = index;
         self.search = TextEdit::default();
@@ -159,6 +177,7 @@ impl Setup {
         self.scan = None;
         self.error = None;
         for slot in &mut self.slots {
+            slot.summary = None;
             slot.key = TextEdit::default();
             slot.fp = TextEdit::default();
             slot.custom = false;
@@ -425,6 +444,16 @@ fn accept_account(s: &mut Setup, fp: bitcoin::bip32::Fingerprint, key: bitcoin::
     let signer = s.signer();
     signer.key = TextEdit::new(key.to_string());
     signer.fp = TextEdit::new(fp.to_string());
+    s.slots[s.index].summary = Summary::read(s, Via::Device);
+}
+
+fn reveal_summary(s: &Setup, tx: &mut Tx) {
+    if s.slots
+        .get(s.index)
+        .is_some_and(|slot| slot.summary.is_some())
+    {
+        tx.scroll_into_view("pro-key-summary");
+    }
 }
 
 #[cfg(feature = "tooling")]
@@ -550,7 +579,8 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         let (changed, bytes) = scan.poll(super::airgap::Purpose::Signer(s.script));
         if let Some(raw) = bytes {
             s.scan = None;
-            accept(s, String::from_utf8(raw).ok());
+            accept(s, String::from_utf8(raw).ok(), Via::Scan);
+            reveal_summary(s, tx);
         }
         return changed;
     }
@@ -559,12 +589,17 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     };
     let (changed, out) = job.poll(tx);
     if let Some(result) = out {
+        let model = job.model;
         s.usb = None;
         match result {
             usb::Output::Accounts(fp, keys) if s.discovery.is_some() => {
                 discovery::accept(s, fp, keys)
             }
-            usb::Output::Accounts(fp, keys) if keys.len() == 1 => accept_account(s, fp, keys[0]),
+            usb::Output::Accounts(fp, keys) if keys.len() == 1 => {
+                s.signer().model = Some(model);
+                accept_account(s, fp, keys[0]);
+                reveal_summary(s, tx);
+            }
             _ => s.error = Some(t("connections:pro.usbError")),
         }
     }
@@ -598,7 +633,7 @@ fn pick_record(a: &mut App, tx: &mut Tx, bsms: bool) {
     let token = (s.serial, s.index, s.generation);
     tx.open_file(
         rune::FileDialogOptions::default(),
-        move |a: &mut App, result, _: &mut Tx| {
+        move |a: &mut App, result, tx: &mut Tx| {
             if !visible(a) {
                 return;
             }
@@ -632,11 +667,12 @@ fn pick_record(a: &mut App, tx: &mut Tx, bsms: bool) {
                 s.error = Some(t("connections:draft.bsmsKeyError"));
                 return;
             }
-            accept(s, data);
+            accept(s, data, Via::File);
+            reveal_summary(s, tx);
         },
     );
 }
-fn accept(s: &mut Setup, data: Option<String>) {
+fn accept(s: &mut Setup, data: Option<String>, via: Via) {
     if let Some(key) = data.and_then(|d| public_input(&d)) {
         if key.starts_with("BSMS ") {
             if s.slots.len() < 2 {
@@ -653,6 +689,7 @@ fn accept(s: &mut Setup, data: Option<String>) {
         s.signer().model = None;
         s.signer().key = TextEdit::new(key);
         s.signer().fp = TextEdit::default();
+        s.slots[s.index].summary = Summary::read(s, via);
         s.error = None;
     } else {
         s.error = Some(t("connections:pro.invalid"));
@@ -1255,6 +1292,9 @@ fn policy_panel(tk: &Tk, s: &Setup, layout: workspace::Layout, layer: &mut Vec<E
         };
         policy = policy.child(ui::helper(tk, &t(hint)).key("pro-reset-hint"));
     }
+    if s.adding {
+        policy = policy.child(keystore::policy(tk, s));
+    }
     policy
 }
 
@@ -1264,6 +1304,7 @@ fn change_source(s: &mut Setup, source: Source) {
     s.scan = None;
     s.signer().model = None;
     s.signer().source = source;
+    s.signer().summary = None;
 }
 
 fn back_to_keys(a: &mut App) {
@@ -1357,13 +1398,14 @@ fn signer_panel(
         )
         .on_press(pick_bsms)
     };
-    match slot.source {
-        Source::Choose => {
+    match (&slot.summary, slot.source) {
+        (Some(summary), _) => items.push(summary.panel(tk, slot)),
+        (_, Source::Choose) => {
             let usb = view::tile(
                 tk,
                 "pro-connected",
                 &I::CABLE,
-                &t("connections:pro.connected"),
+                &t("connections:pro.hardwareWallet"),
                 &t("connections:pro.usb"),
                 false,
             )
@@ -1371,29 +1413,43 @@ fn signer_panel(
             let file = view::tile(
                 tk,
                 "pro-file",
-                &I::FILE_INPUT,
+                &I::HARD_DRIVE,
                 &t("connections:pro.airgap"),
-                &t("connections:pro.fileHelp"),
+                &t("connections:pro.offlineSource"),
                 false,
             )
             .on_press(|a: &mut App| change_source(&mut a.wallets.pro, Source::Airgap));
             let manual = view::tile(
                 tk,
                 "pro-manual",
-                &I::CLIPBOARD_COPY,
-                &t("connections:pro.paste"),
-                &t("connections:pro.hint"),
+                &I::KEY_ROUND,
+                &t("connections:pro.publicSource"),
+                &t(if n > 1 {
+                    "connections:pro.publicMulti"
+                } else {
+                    "connections:pro.publicSingle"
+                }),
                 false,
             )
             .on_press(|a: &mut App| change_source(&mut a.wallets.pro, Source::Public));
-            items.push(layout.columns(tk, usb, file));
-            items.push(if n > 1 {
-                layout.columns(tk, manual, bsms())
+            let sources = if !(n > 1 && layout.split) && layout.width >= tk.r(45.) {
+                row()
+                    .w_full()
+                    .gap(tk.r(0.65))
+                    .child(usb.w(0.))
+                    .child(file.w(0.))
+                    .child(manual.w(0.))
             } else {
-                manual
-            });
+                col()
+                    .w_full()
+                    .gap(tk.r(0.6))
+                    .child(usb.w_full())
+                    .child(file.w_full())
+                    .child(manual.w_full())
+            };
+            items.push(sources);
         }
-        Source::Airgap => {
+        (_, Source::Airgap) => {
             let scan = view::tile(
                 tk,
                 "air-scan",
@@ -1433,7 +1489,7 @@ fn signer_panel(
             }
             items.push(ui::helper(tk, &t("connections:pro.airHelp")));
         }
-        Source::Connected if slot.key.text.is_empty() => {
+        (_, Source::Connected) if slot.key.text.is_empty() => {
             items.push(path_editor(tk, s, layout));
             #[cfg(feature = "tooling")]
             if s.simulation {
@@ -1447,7 +1503,14 @@ fn signer_panel(
                     &t("connections:pro.simulateRead"),
                     ready,
                 );
-                actions.push(if ready { b.on_press(simulate_read) } else { b });
+                actions.push(if ready {
+                    b.on_press(|a: &mut App, tx: &mut Tx| {
+                        simulate_read(a);
+                        reveal_summary(&a.wallets.pro, tx);
+                    })
+                } else {
+                    b
+                });
                 if !ready {
                     items.push(ui::helper(tk, &t("connections:pro.simulationPath")));
                 }
@@ -1488,99 +1551,64 @@ fn signer_panel(
                 ));
             }
         }
-        _ if slot.key.text.trim().starts_with("BSMS ")
-            && public_input(&slot.key.text).is_some() =>
-        {
-            let origin = slot
-                .key
-                .text
-                .lines()
-                .nth(2)
-                .and_then(|line| line.split_once(']'))
-                .map(|(origin, _)| origin.trim_start_matches('['))
-                .unwrap_or_default();
-            items.push(
-                ui::card(tk)
-                    .padding(tk.r(1.))
-                    .gap(tk.r(0.65))
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(tk.r(0.5))
-                            .child(ic(&I::FILE_CHECK, tk.r(1.15), tk.chart_btc))
-                            .child(workspace::heading(tk, "BSMS 1.0").w(0.).grow(1.)),
-                    )
-                    .child(
-                        text(origin.to_owned())
-                            .font(tk.tsm(500.).mono())
-                            .color(tk.fg)
-                            .wrap_anywhere()
-                            .w_full(),
-                    )
-                    .child(ui::helper(tk, &t("connections:draft.bsmsPending"))),
-            );
+        (_, Source::Connected) => {
+            items.push(crate::ui::error_line(tk, t("connections:pro.usbError")));
         }
-        _ => {
+        (_, Source::Public) => {
             let label = t("connections:pro.xpub");
-            if slot.source == Source::Connected {
-                let origin = |label: &str, value: &str| {
-                    ui::group(
+            if n > 1 && slot.key.text.trim().is_empty() {
+                items.push(bsms());
+            }
+            items.push(ui::group(
+                tk,
+                vec![
+                    ui::label(tk, &label),
+                    ui::textarea(
                         tk,
-                        vec![
-                            ui::label(tk, &t(label)),
-                            text(value.to_owned())
-                                .font(tk.tsm(500.).mono())
-                                .color(tk.fg)
-                                .wrap_anywhere()
-                                .w_full(),
-                        ],
-                    )
-                };
-                items.push(layout.columns(
-                    tk,
-                    origin("connections:pro.fingerprint", &slot.fp.text),
-                    origin("connections:pro.path", &slot.path.text),
-                ));
-                items.push(ui::group(
-                    tk,
-                    vec![
-                        ui::label(tk, &label),
-                        text(slot.key.text.clone())
-                            .font(tk.txs(400.0).mono())
-                            .color(tk.fg)
-                            .wrap_anywhere()
-                            .w_full(),
-                    ],
-                ));
-            } else {
-                items.push(ui::group(
-                    tk,
-                    vec![
-                        ui::label(tk, &label),
-                        ui::textarea(
-                            tk,
-                            "pro-key",
-                            &slot.key,
-                            &label,
-                            &t("connections:pro.hint"),
-                            tk.txs(400.0).mono(),
-                            tk.r(5.5),
-                            |a| &mut a.wallets.pro.signer().key,
-                        ),
-                    ],
-                ));
-                if slot.key.text.trim().starts_with(['[', '{'])
-                    || slot.key.text.trim().starts_with("BSMS ")
-                {
-                    items.push(ui::helper(tk, &t("connections:pro.embedded")));
+                        "pro-key",
+                        &slot.key,
+                        &label,
+                        &t("connections:pro.hint"),
+                        tk.txs(400.0).mono(),
+                        tk.r(5.5),
+                        |a| &mut a.wallets.pro.signer().key,
+                    ),
+                ],
+            ));
+            let embedded = slot.key.text.trim().starts_with(['[', '{'])
+                || slot.key.text.trim().starts_with("BSMS ");
+            // Keep explicit overrides editable if they conflict with a pasted origin.
+            if !embedded || !slot.fp.text.trim().is_empty() {
+                items.push(field(tk, "fingerprint", &slot.fp, |a| {
+                    &mut a.wallets.pro.signer().fp
+                }));
+            }
+            if !embedded || slot.custom {
+                items.push(path_editor(tk, s, layout));
+            }
+            items.push(ui::helper(
+                tk,
+                &t(if embedded {
+                    "connections:pro.embedded"
                 } else {
-                    items.push(field(tk, "fingerprint", &slot.fp, |a| {
-                        &mut a.wallets.pro.signer().fp
-                    }));
-                    items.push(path_editor(tk, s, layout));
-                    items.push(ui::helper(tk, &t("connections:pro.origin")));
-                }
+                    "connections:pro.origin"
+                }),
+            ));
+            if !slot.key.text.trim().is_empty() {
+                items.push(
+                    choice(tk, "summarize", &t("connections:pro.summarize"), false).on_press(
+                        |a: &mut App, tx: &mut Tx| {
+                            let s = &mut a.wallets.pro;
+                            if let Some(summary) = Summary::read(s, Via::Paste) {
+                                s.slots[s.index].summary = Some(summary);
+                                s.error = None;
+                                reveal_summary(s, tx);
+                            } else {
+                                s.error = Some(t("connections:pro.invalid"));
+                            }
+                        },
+                    ),
+                );
             }
         }
     }
@@ -1795,6 +1823,7 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
             let stage = match slot.source {
                 _ if !s.adding => "parent",
                 _ if s.scan.is_some() => "scan",
+                _ if slot.summary.is_some() => "summary",
                 Source::Choose => "choose",
                 Source::Airgap => "file",
                 Source::Public => "paste",
@@ -1818,7 +1847,8 @@ pub(super) fn page(a: &App, cx: &rune::Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
                     .child(policy_panel(tk, s, layout, layer).key("pro-policy"))
                     .child(workspace::divider(tk).key("pro-divider"));
                 content = content.child(roster::with_editor(tk, s, layout, editor));
-                if matches!(s.slots[s.index].source, Source::Public | Source::Airgap) {
+                if slot.summary.is_none() && matches!(slot.source, Source::Public | Source::Airgap)
+                {
                     content = content.child(ui::helper(tk, &t("connections:pro.help")));
                 }
             }

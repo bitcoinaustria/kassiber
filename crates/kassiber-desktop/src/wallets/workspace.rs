@@ -10,6 +10,7 @@ use crate::{
 use rune::{Cx, El, ScrollSpec, col, el, row, text};
 
 const RAIL: f32 = 14.75;
+const SETUP_WIDTH: f32 = 55.;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
@@ -29,11 +30,8 @@ impl Layout {
     pub fn setup(a: &App, cx: &Cx<App>, tk: &Tk, simulation: bool) -> Self {
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0]);
         let dialog = super::pro::in_dialog(a);
-        let width = if dialog {
-            (width - tk.r(2.)).min(tk.r(55.))
-        } else {
-            width
-        };
+        // Both the full-page and modal variants use the same inset and frame.
+        let width = (width - tk.r(2.)).min(tk.r(SETUP_WIDTH));
         Self {
             dialog,
             embedded: false,
@@ -376,7 +374,7 @@ impl Page<'_> {
         let mut frame = crate::ui::surface(tk)
             .key("wallet-task-viewport")
             .w_full()
-            .max_w(tk.r(55.))
+            .max_w(tk.r(SETUP_WIDTH))
             .min_h(0.)
             .shrink()
             .clip_rounded(tk.r(1.))

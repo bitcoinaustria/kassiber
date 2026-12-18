@@ -16,7 +16,7 @@ fn entry(tk: &Tk, s: &Setup, i: usize, query: &str, wide: bool) -> Option<El> {
         "" => slot.model.map_or(fallback.as_str(), |model| model.label()),
         name => name,
     };
-    let fingerprint = slot.fp.text.trim();
+    let fingerprint = slot.fingerprint();
     if !query.is_empty() {
         let matches = match query.parse::<usize>() {
             Ok(n) if query.len() <= 2 => n == i + 1,
@@ -75,15 +75,17 @@ fn entry(tk: &Tk, s: &Setup, i: usize, query: &str, wide: bool) -> Option<El> {
             .child(status.shrink())
     };
     Some(
-        item.child(ic(
-            if entered {
-                &I::KEY_ROUND
-            } else {
-                &I::CIRCLE_DASHED
-            },
-            tk.r(0.95),
-            if entered { tk.good.text } else { ink },
-        ))
+        item.child(slot.lifehash(fingerprint, tk.r(1.35)).unwrap_or_else(|| {
+            ic(
+                if entered {
+                    &I::KEY_ROUND
+                } else {
+                    &I::CIRCLE_DASHED
+                },
+                tk.r(0.95),
+                if entered { tk.muted_fg } else { ink },
+            )
+        }))
         .child(identity.grow(1.).w(0.))
         .children(active.then(|| ic(&I::CHEVRON_RIGHT, tk.r(0.9), ink)))
         .on_press(move |a: &mut App, tx: &mut Tx| {

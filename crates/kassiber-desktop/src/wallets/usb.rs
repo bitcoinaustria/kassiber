@@ -290,6 +290,7 @@ enum Update {
     Done(Output),
 }
 pub struct Job {
+    pub(super) model: Device,
     rx: mpsc::Receiver<Update>,
     live: Arc<AtomicBool>,
     start: Instant,
@@ -332,6 +333,7 @@ impl Job {
             let _ = send.send(Update::Done(result.unwrap_or(Output::Failed)));
         });
         Self {
+            model,
             rx,
             live,
             start: Instant::now(),

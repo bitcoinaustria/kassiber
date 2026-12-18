@@ -95,30 +95,9 @@ fn account_origin(
         xpub = public;
     } else if source.starts_with('{') {
         data = serde_json::from_str(source).map_err(|_| bad())?;
-        let section = match script {
-            Script::Wpkh => "bip84",
-            Script::ShWpkh => "bip49",
-            Script::Pkh => "bip44",
-            Script::Tr => "bip86",
-            Script::Wsh => "bip48_2",
-            Script::ShWsh => "bip48_1",
-            Script::Sh => "bip45",
-        };
-        let item = data.get(section).unwrap_or(&data);
-        let field = |names: &[&str]| names.iter().find_map(|name| item[*name].as_str());
-        // Coldcard generic JSON, multisig JSON and standard keystore exports.
-        let origin = data["xfp"]
-            .as_str()
-            .or_else(|| field(&["masterFingerprint", "master_fingerprint", "xfp"]))
-            .ok_or_else(bad)?;
-        let deriv = if Script::choices(true).contains(&script) && data[script.id()].is_string() {
-            xpub = data[script.id()].as_str().ok_or_else(bad)?;
-            data[format!("{}_deriv", script.id())].as_str()
-        } else {
-            xpub = field(&["xpub", "extendedPublicKey"]).ok_or_else(bad)?;
-            field(&["deriv", "derivation", "path"])
-        };
-        supplied = Some((origin, deriv.ok_or_else(bad)?));
+        let (origin, deriv, public) = script.export_fields(&data).ok_or_else(bad)?;
+        xpub = public;
+        supplied = Some((origin, deriv));
     }
     let parse_path = |s: &str| DerivationPath::from_str(s).map_err(|_| bad());
     if let Some((finger, deriv)) = supplied {
@@ -468,15 +447,7 @@ fn preview_inner(conn: &Connection, args: &Value) -> Result<Value> {
             .map(|key| format!("{key}/{branch}/*"))
             .collect::<Vec<_>>()
             .join(",");
-        let body = match script {
-            Script::Pkh => format!("pkh({keys})"),
-            Script::Wpkh => format!("wpkh({keys})"),
-            Script::ShWpkh => format!("sh(wpkh({keys}))"),
-            Script::Tr => format!("tr({keys})"),
-            Script::Sh => format!("sh(sortedmulti({k},{keys}))"),
-            Script::Wsh => format!("wsh(sortedmulti({k},{keys}))"),
-            Script::ShWsh => format!("sh(wsh(sortedmulti({k},{keys})))"),
-        };
+        let body = script.policy_text(k, &keys);
         let descriptor = Descriptor::from_str(&body).map_err(|_| bad())?;
         descriptor.sanity_check().map_err(|_| bad())?;
         Ok(descriptor)

@@ -124,7 +124,7 @@ fn address(tk: &Tk, check: &Check, review: &Value, i: usize) -> El {
     card.children(result)
 }
 
-fn signers(tk: &Tk, v: &Value) -> El {
+fn signers(tk: &Tk, s: &Setup, v: &Value) -> El {
     let rows = v["signers"]
         .as_array()
         .map(Vec::as_slice)
@@ -183,7 +183,12 @@ fn signers(tk: &Tk, v: &Value) -> El {
                 .w_full()
                 .gap(tk.r(0.75))
                 .center_y()
-                .child(view::avatar(tk, fp, &name, false))
+                .child(
+                    s.slots
+                        .get(i)
+                        .and_then(|slot| slot.lifehash(fp, tk.r(1.7)))
+                        .unwrap_or_else(|| view::avatar(tk, fp, &name, false)),
+                )
                 .child(
                     col()
                         .grow(1.)
@@ -363,7 +368,10 @@ pub(super) fn panel(a: &App, tk: &Tk, layout: workspace::Layout, v: &Value) -> E
     let mut settings = col()
         .w_full()
         .gap(tk.r(0.9))
-        .child(ui::card(tk).padding(tk.r(1.)).child(signers(tk, v)));
+        .child(ui::card(tk).padding(tk.r(1.)).child(signers(tk, s, v)));
+    if s.slots.len() > 1 {
+        settings = settings.child(ui::helper(tk, &t("connections:pro.multisigBackup")));
+    }
     if v["bsms"].is_string() {
         let ready = s.comparison.ready(v);
         let mut b = button(

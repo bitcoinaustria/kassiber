@@ -196,11 +196,12 @@ of the lockfile. The app embeds DM Sans and JetBrains Mono (SIL OFL 1.1,
 | `v4l` | `=0.14.0` | Linux camera capture on explicit scan | MIT |
 | `async-hwi` | `=0.0.35` | Public account reads and Pro signing via hardware wallet protocols, HID and serial transports. Include the [license](crates/kassiber-desktop/packaging/licenses/ASYNC-HWI-LICENSE) with desktop distributions. | BSD-3-Clause |
 | `trezor-client` | `=0.1.6` | Trezor Bitcoin protocol and WebUSB transport, outside async-hwi's supported families | CC0-1.0 |
+| `bc-lifehash` | `=0.1.0` | LifeHash v2 images of public master fingerprints. The desktop bundles the [license](crates/kassiber-desktop/packaging/licenses/BC-LIFEHASH-LICENSE). | BSD-2-Clause-Patent |
 | `bitcoin` / `tokio` | `0.32` / `1` | BIP32 account import, Pro PSBT exchange and asynchronous device runtime | CC0-1.0 / MIT |
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 The transitive tree for the shipped targets (macOS arm64, Linux x86-64 and
-arm64, Windows x86-64) is 414 packages, all under permissive licences:
+arm64, Windows x86-64) is 415 packages, all under permissive licences:
 
 | License expression | Packages |
 | --- | ---: |
@@ -223,6 +224,7 @@ arm64, Windows x86-64) is 414 packages, all under permissive licences:
 | BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | BSD-2-Clause | 1 |
+| BSD-2-Clause-Patent | 1 |
 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | 1 |
 | CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |
 | Apache-2.0 AND MIT | 1 |
@@ -237,7 +239,7 @@ under MIT OR Apache-2.0 OR LGPL-2.1-or-later) is listed but never built; should
 it ever be, it is used under MIT OR Apache-2.0.
 
 <details>
-<summary>Every package compiled for the shipped targets (414, from <code>cargo metadata --filter-platform</code>)</summary>
+<summary>Every package compiled for the shipped targets (415, from <code>cargo metadata --filter-platform</code>)</summary>
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -275,6 +277,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `atspi-proxies` | 0.13.0 | Apache-2.0 OR MIT | crates.io |
 | `autocfg` | 1.5.1 | Apache-2.0 OR MIT | crates.io |
 | `base64` | 0.22.1 | MIT OR Apache-2.0 | crates.io |
+| `bc-lifehash` | 0.1.0 | BSD-2-Clause-Patent | crates.io |
 | `bit-set` | 0.10.0 | Apache-2.0 OR MIT | crates.io |
 | `bit-vec` | 0.9.1 | Apache-2.0 OR MIT | crates.io |
 | `bitflags` | 1.3.2 | MIT/Apache-2.0 | crates.io |
