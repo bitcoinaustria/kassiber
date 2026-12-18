@@ -993,6 +993,9 @@ pub fn journal_counts(data: &Value) -> Option<String> {
 /// is the stale-journals condition the review badges raise; a skipped automatic pairing is a
 /// toast only.
 pub fn record_journal_step(app: &mut App, journals: &Value) {
+    if matches!(s(journals, "status"), Some("processed" | "current")) {
+        app.shell.journals_failed = None;
+    }
     if !journal_step_needs_attention(journals) {
         return;
     }

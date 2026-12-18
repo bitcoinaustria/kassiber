@@ -1517,7 +1517,9 @@ I/O and honors the policy's `journals` source class. Its outcome is returned as
 `cancelled`, or `skipped`; a failed or deferred step never turns the finished
 sync or import into an error. After a successful import, the desktop
 offers a journal retry for a failed or cancelled step. Retrying leaves the
-imported wallet and its transactions in place. `ui.freshness.run` returns the same summary when
+imported wallet and its transactions in place. A later `processed` or
+`current` result clears that retry, even after a different import.
+`ui.freshness.run` returns the same summary when
 journals were requested, including `disabled` when the policy skips them.
 `ui.journals.process` runs the same step (always rebuilding). The optional
 argument `auto_pair: false` skips automatic pairing. Desktop maintenance also

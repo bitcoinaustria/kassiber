@@ -3572,7 +3572,7 @@ mod tests {
         for stage in [Stage::ImportFile, Stage::WasabiImport] {
             let mut app = crate::app::tests::quiet_app();
             start(&mut app, "Wallet");
-            send_job(&mut app, stage, "ui.wallets.import_file", json!({}));
+            send_job(&mut app, stage.clone(), "ui.wallets.import_file", json!({}));
             on_job(
                 &mut app,
                 &reply(
@@ -3590,6 +3590,23 @@ mod tests {
                 app.shell.journals_failed,
                 Some((_, crate::shell::maint::JournalRetry::Manual { .. }))
             ));
+            for status in ["skipped", "disabled", "deferred"] {
+                crate::shell::maint::record_journal_step(&mut app, &json!({"status":status}));
+                assert!(app.shell.journals_failed.is_some());
+            }
+            let status = if stage == Stage::ImportFile {
+                "processed"
+            } else {
+                "current"
+            };
+            start(&mut app, "Wallet");
+            send_job(&mut app, stage, "ui.wallets.import_file", json!({}));
+            on_job(
+                &mut app,
+                &reply(json!({"imported": 1, "journals": {"status":status}}), None),
+            );
+            assert_eq!(app.wallets.imports_done, 2);
+            assert!(app.shell.journals_failed.is_none());
         }
     }
 
