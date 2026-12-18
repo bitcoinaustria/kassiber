@@ -312,7 +312,7 @@ pub fn card(
             .map(|[w, _]| w)
             .filter(|w| *w > 0.0)
             .unwrap_or_else(|| kit::page_w(app, cx, tk));
-        let wide = lw >= tk.r(60.0);
+        let wide = lw >= tk.r(55.0);
         let shown: Vec<&Value> = if st.expanded {
             cands.iter().collect()
         } else {

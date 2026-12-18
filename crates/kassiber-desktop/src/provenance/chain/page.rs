@@ -400,7 +400,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         && cx
             .layout_size("ca-graph-body")
             .is_some_and(|[w, _]| w < inspector::WIDTH + tk.r(29.));
-    let plot = col().min_w(0.).child(main).child(legend);
+    let plot = col()
+        .min_w(0.)
+        .child(main)
+        .children((!s.table && !r.nodes.is_empty()).then_some(legend));
     let mut body = if stacked {
         col().child(plot.w_full())
     } else {
@@ -415,8 +418,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         body = body.child(i);
     }
     let frame = crate::ui::surface(tk)
-        .w_full()
         .clip_rounded(tk.r(0.75))
+        .w_full()
         .role("region")
         .label(t("chainAnalysis:workbench.graph"))
         .child(band)

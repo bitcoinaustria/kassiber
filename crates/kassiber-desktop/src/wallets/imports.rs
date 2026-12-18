@@ -131,13 +131,11 @@ fn tile(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
     let mut r = row()
         .key(format!("imports-card-{id}"))
         .min_w(0.0)
-        .padding(tk.r(1.0))
-        .gap(tk.r(0.875))
+        .px(tk.r(0.375))
+        .py(tk.r(0.625))
+        .gap(tk.r(0.75))
         .center_y()
-        .radius(tk.r(0.75))
-        .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
+        .border_sides([0., 0., 1., 0.], tk.border)
         .role("button")
         .label(format!("{}: {action}", src.title()))
         .child(artwork(app, cx, tk, src))
@@ -257,7 +255,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         .into_iter()
         .filter(|s| s.category == act)
         .collect();
-    let mut grid = col().key("imports-grid").w_full().gap(gap);
+    let mut grid = col().key("imports-grid").w_full();
     for chunk in shown.chunks(cols) {
         let mut line = row()
             .key(format!("imports-row-{}", chunk[0].id))
@@ -273,24 +271,27 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         grid = grid.child(line);
     }
     page.child(
-        col()
+        row()
             .key("imports-manual")
             .w_full()
-            .gap(tk.r(0.25))
+            .flex_wrap()
+            .center_y()
+            .justify_between()
+            .gap(tk.r(0.5))
             .child(
                 text(t("review:imports.sourcesHeading"))
-                    .font(tk.tbase(600.0))
+                    .font(tk.tbase(600.))
                     .color(tk.fg)
                     .role("heading"),
             )
-            .child(
-                text(t("review:imports.sourcesSubHeading"))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            ),
+            .child(row().key("imports-tabs").child(tabs)),
     )
-    .child(row().key("imports-tabs").child(tabs))
+    .child(
+        text(t("review:imports.sourcesSubHeading"))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap(),
+    )
     .child(grid)
 }
 

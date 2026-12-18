@@ -1707,6 +1707,7 @@ impl App {
             (None, None, None)
         };
         *self.wallets = Default::default();
+        self.shell.table_expanded = false;
         self.review = Default::default();
         *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet

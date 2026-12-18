@@ -435,16 +435,17 @@ fn on_assistant_page(app: &App) -> bool {
     owns(app.route.path())
 }
 
-/// `assistantColumnClaimed`: the expanded Transactions table holds the whole column
+/// An expanded table holds the whole column
 /// (useAssistantColumnClaim), so the panel and the closed bar step aside until the user asks
 /// for the assistant, a turn fails or a tool waits for approval.
 pub fn column_claimed(app: &App) -> bool {
-    app.route.path() == "/transactions" && app.txs.expanded
+    app.shell.table_expanded || (app.route.path() == "/transactions" && app.txs.expanded)
 }
 
 /// The page holding the column gives it back (`release` on a reveal request).
 fn release_column(app: &mut App) {
-    if column_claimed(app) {
+    app.shell.table_expanded = false;
+    if app.route.path() == "/transactions" {
         app.txs.expanded = false;
     }
 }

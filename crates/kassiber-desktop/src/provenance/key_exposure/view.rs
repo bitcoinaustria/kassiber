@@ -404,6 +404,9 @@ fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
         );
     }
     if n(&summary, "address_count") > 0 {
+        if app.shell.table_expanded {
+            return page.child(address_list(app, tk, p));
+        }
         page = page.child(super::map::coins_card(app, tk, p));
         if let Some(c) = super::map::wallets_card(app, tk, p) {
             page = page.child(c);
@@ -503,6 +506,10 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
             );
         }
     }
+    if app.shell.table_expanded {
+        heading = heading.pt(0.).px(0.);
+    }
+    heading = heading.child(tb::expand_button(app, tk, "ke-expand"));
     let mut list = col()
         .key("ke-list")
         .w_full()
@@ -549,10 +556,9 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
                 ),
         );
     }
-    surface(tk)
+    tb::frame(tk, app.shell.table_expanded)
         .key("ke-list-card")
         .w_full()
-        .clip_rounded(tk.r(0.75))
         .child(heading)
         .child(list)
 }

@@ -2604,6 +2604,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   Show exact transfers as one wallet route. Keep bulk selection, pagination
   and preview in one toolbar. Show dependent counts on the issue card and
   open routine report blockers from the clock.
+- [x] Apply the Transactions expand control to wallets, linked transfers,
+  ledger entries, key exposure and Network Monitor. Keep summary cards
+  on the regular page, keep filters during expansion and restore with Escape.
 - [ ] Test discovery with new and returning users. Evaluate moving paired
   history into a Transactions filter and matching rules into book settings.
   Transfers still opens its own page.

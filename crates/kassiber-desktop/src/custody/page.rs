@@ -233,6 +233,7 @@ fn stm(app: &mut App) -> &mut State {
 
 /// The route mounted (`first`) or its search changed.
 pub fn mount(app: &mut App, first: bool) {
+    app.shell.table_expanded = false;
     match super::current_view(app) {
         View::Advanced { tab, .. } => {
             match tab {
@@ -825,6 +826,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    // A late response can take the default view from Linked to Needs you.
+    if app.shell.table_expanded
+        && super::owns(app.route.path())
+        && active_tab(app) != StatusTab::Linked
+    {
+        app.shell.table_expanded = false;
+        changed = true;
+    }
     // A toast goes away on its own after 10 s, once the journals are done; a strip stays.
     let strip = st(app).note.as_ref().is_some_and(|n| n.spot.is_some())
         && active_tab(app) == StatusTab::Linked;
@@ -871,6 +880,9 @@ fn spot_of(out_id: &str, in_id: &str) -> Spot {
 // ---- Actions ----------------------------------------------------------------------------------
 
 fn choose_tab(app: &mut App, tab: StatusTab) {
+    if tab != active_tab(app) {
+        app.shell.table_expanded = false;
+    }
     stm(app).tab = Some(tab);
     unlink::close(app);
 }
@@ -1308,7 +1320,12 @@ fn overview(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
     let mut page = col().w_full().gap(tk.section_gap());
     page = page.child(header(app, tk, layer, v, tab));
-    page = page.child(stats(app, cx, tk, v == Verdict::Loading));
+    if tab == StatusTab::Linked
+        && !app.shell.table_expanded
+        && (v == Verdict::Loading || linked_total(app) > 0)
+    {
+        page = page.child(stats(app, cx, tk, v == Verdict::Loading));
+    }
     if let Some(e) = &st(app).error {
         page = page.child(
             text(e.clone())
@@ -1420,7 +1437,9 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
         .center_y()
         .flex_wrap();
     left = left.child(if v == Verdict::Loading {
-        kit::skeleton(tk, tk.r(18.0), tk.r(2.0)).radius(tk.r(0.5))
+        kit::skeleton(tk, tk.r(18.0), tk.r(2.0))
+            .key("tp-tabs-loading")
+            .radius(tk.r(0.5))
     } else {
         status_tabs(app, tk, tab)
     });
@@ -1450,6 +1469,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
             retry_reads,
         ),
         _ if updating => row()
+            .key("tp-verdict-updating")
             .gap(tk.r(0.375))
             .center_y()
             .role("status")
@@ -1460,6 +1480,7 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
                     .color(tk.muted_fg),
             ),
         _ => row()
+            .key("tp-verdict-caveat")
             .min_w(0.0)
             .gap(tk.r(0.25))
             .center_y()
@@ -1573,6 +1594,10 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
             row()
                 .gap(tk.r(0.75))
                 .center_y()
+                .children(
+                    (tab == StatusTab::Linked && app.shell.table_expanded)
+                        .then(|| linked_controls(app, tk, layer)),
+                )
                 .child(link_btn)
                 .child(menu_btn),
         )
@@ -2791,46 +2816,11 @@ fn cols(tk: &Tk, table_w: f32, merged: bool) -> Cols {
     }
 }
 
-fn linked_card(
-    app: &App,
-    cx: &mut Cx<App>,
-    tk: &Tk,
-    layer: &mut Vec<El>,
-    lw: f32,
-    panel_move: bool,
-) -> El {
+/// Use the same filter menu in the card header and in the page toolbar.
+fn linked_controls(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = st(app);
     let filter = s.filter.unwrap_or(Filter::All);
-    let counts = model::count_moves(&s.moves);
-    let all_linked = model::filter_moves(&s.moves, Filter::All);
-    let years = model::move_years(&all_linked);
-    let visible: Vec<&LinkedMove> = model::filter_moves(&s.moves, filter)
-        .into_iter()
-        .filter(|m| s.year.is_none() || model::move_year(m.occurred_at.as_deref()) == s.year)
-        .collect();
-    let shown = if s.shown == 0 { LINKED_PAGE } else { s.shown };
-    let page: Vec<&LinkedMove> = visible.iter().take(shown).copied().collect();
     let active_filters = (filter != Filter::All) as usize + s.year.is_some() as usize;
-    let filtered = active_filters > 0;
-    let merged = lw < LINKED_MIN;
-    let least = if merged {
-        LINKED_MIN_MERGED
-    } else {
-        LINKED_MIN
-    };
-    let table_w = crate::ui::table::width("tp-linked-scroll", least, lw);
-    let c = cols(tk, table_w, merged);
-    let updating = super::updating(app);
-    let loading = s.lineage_rd.loading() || s.pairs_rd.loading();
-    let failed = s.lineage_rd.failed && s.pairs_rd.failed;
-    let partial = linked_partial(app);
-    let total = linked_total(app);
-    let selected = if panel_move {
-        unlink::current(app).map(|m| m.key.clone())
-    } else {
-        None
-    };
-
     // The filter menu.
     let filter_open = s.popup == Some(Popup::Filter);
     let mut fbtn = btn::button(
@@ -2860,6 +2850,9 @@ fn linked_card(
         );
     }
     if filter_open {
+        let counts = model::count_moves(&s.moves);
+        let all_linked = model::filter_moves(&s.moves, Filter::All);
+        let years = model::move_years(&all_linked);
         let mut entries = vec![Entry::Label(t("review:transfersPage.linked.filter.how"))];
         for f in Filter::ALL {
             let n = counts.of(f);
@@ -2915,22 +2908,71 @@ fn linked_card(
             close_popup,
         );
     }
-    let mut card = kit::surface(tk)
+
+    row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(fbtn)
+        .child(crate::ui::table::expand_button(app, tk, "tp-expand"))
+}
+
+fn linked_card(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    lw: f32,
+    panel_move: bool,
+) -> El {
+    let s = st(app);
+    let filter = s.filter.unwrap_or(Filter::All);
+
+    let visible: Vec<&LinkedMove> = model::filter_moves(&s.moves, filter)
+        .into_iter()
+        .filter(|m| s.year.is_none() || model::move_year(m.occurred_at.as_deref()) == s.year)
+        .collect();
+    let shown = if s.shown == 0 { LINKED_PAGE } else { s.shown };
+    let page: Vec<&LinkedMove> = visible.iter().take(shown).copied().collect();
+    let filtered = filter != Filter::All || s.year.is_some();
+    let merged = lw < LINKED_MIN;
+    let least = if merged {
+        LINKED_MIN_MERGED
+    } else {
+        LINKED_MIN
+    };
+    let table_w = crate::ui::table::width("tp-linked-scroll", least, lw);
+    let c = cols(tk, table_w, merged);
+    let updating = super::updating(app);
+    let loading = s.lineage_rd.loading() || s.pairs_rd.loading();
+    let failed = s.lineage_rd.failed && s.pairs_rd.failed;
+    let partial = linked_partial(app);
+    let total = linked_total(app);
+    let selected = if panel_move {
+        unlink::current(app).map(|m| m.key.clone())
+    } else {
+        None
+    };
+
+    let expanded = app.shell.table_expanded;
+    let mut card = crate::ui::table::frame(tk, expanded)
         .key("tp-linked")
         .w_full()
         .role("region")
         .label(t("review:transfersPage.linked.title"));
-    card = card.child(kit::card_header(
-        tk,
-        t("review:transfersPage.linked.title"),
-        filtered.then(|| visible.len().to_string()),
-        vec![],
-        Some(fbtn),
-    ));
+    if !expanded {
+        card = card.child(kit::card_header(
+            tk,
+            t("review:transfersPage.linked.title"),
+            filtered.then(|| visible.len().to_string()),
+            vec![],
+            Some(linked_controls(app, tk, layer)),
+        ));
+    }
     if filtered {
         let mut chips = row()
             .w_full()
-            .px(tk.card_pad())
+            .px(if expanded { 0. } else { tk.card_pad() })
+            .children(expanded.then(|| kit::count_chip(tk, visible.len().to_string())))
             .pb(tk.r(0.75))
             .gap(tk.r(0.5))
             .center_y()
@@ -3203,7 +3245,7 @@ fn linked_card(
     }
     // `overflow-x-auto` around the `min-w-[640px] table-fixed` table: a narrower list keeps the
     // columns and scrolls sideways.
-    let grid = col().w(table_w).fill(tk.card).child(head).child(body);
+    let grid = col().w(table_w).child(head).child(body);
     card = card.child(crate::ui::table::hscroll(
         "tp-linked-scroll",
         t("review:transfersPage.linked.title"),

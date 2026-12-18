@@ -18,7 +18,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, sensitive};
 
 // Column widths in points at 100 % UI scale; [`sc`] scales them with the app's text.
 const W_AMOUNT: f32 = 150.0;
@@ -562,6 +562,8 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         cells = cells
             .child(cell(tk, None, cell1))
             .child(cell(tk, Some(W_AMOUNT), cell2));
+        // Optional columns appear between stable siblings when expansion adds width.
+        // Give each its own identity so the status and actions keep theirs.
         // Cell 3: accounting: up to two outline tag badges (+N), then the tax label.
         if c.accounting {
             let mut tags = row().gap(tk.r(0.25)).flex_wrap().min_w(0.0);
@@ -579,17 +581,20 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             if !extra.is_empty() {
                 ac = ac.child(tags);
             }
-            cells = cells.child(cell(
-                tk,
-                Some(W_ACCOUNTING),
-                ac.child(
-                    text(acc)
-                        .font(xs)
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .mt(tk.r(0.25)),
-                ),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_ACCOUNTING),
+                    ac.child(
+                        text(acc)
+                            .font(xs)
+                            .color(tk.muted_fg)
+                            .truncate()
+                            .mt(tk.r(0.25)),
+                    ),
+                )
+                .key(format!("txs-cell-accounting-{}", r.id)),
+            );
         }
         // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
         // muted provider summary.
@@ -640,7 +645,8 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                         .help(detail),
                 );
             }
-            cells = cells.child(cell(tk, Some(W_PRICING), pc));
+            cells = cells
+                .child(cell(tk, Some(W_PRICING), pc).key(format!("txs-cell-pricing-{}", r.id)));
         }
         // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
         if c.network {
@@ -655,17 +661,20 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 Some(rail) => tb::lead(tk, tb::rail_logo(app, tk, rail, &label)),
                 None => tb::lead_glyph(tk, &I::LANDMARK, tk.muted_fg),
             };
-            cells = cells.child(cell(
-                tk,
-                Some(W_NETWORK),
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(tk.r(tb::LEAD_GAP))
-                    .center_y()
-                    .child(lead)
-                    .child(tb::cell_text(label, xs, tk.muted_fg)),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_NETWORK),
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(tk.r(tb::LEAD_GAP))
+                        .center_y()
+                        .child(lead)
+                        .child(tb::cell_text(label, xs, tk.muted_fg)),
+                )
+                .key(format!("txs-cell-network-{}", r.id)),
+            );
         }
         cells = cells.child(cell(tk, Some(W_STATUS), status)).child(actions);
     }
@@ -1335,13 +1344,10 @@ pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// Expand / Restore: a 2 rem ghost icon button in both modes (its text is `sr-only`).
 fn expand_button(app: &App, tk: &Tk) -> El {
     let ex = app.txs.expanded;
-    crate::ui::button::icon_button(
+    crate::ui::table::expand_icon(
         tk,
         "txs-expand",
-        crate::ui::button::Variant::Ghost,
-        tk.r(2.0),
-        if ex { &I::MINIMIZE_2 } else { &I::MAXIMIZE_2 },
-        tk.r(1.0),
+        ex,
         if ex {
             t("transactions:table.expand.collapseAria")
         } else {
@@ -1554,19 +1560,22 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
                 .child(sort_button(app, tk, SortKey::Amount)),
         ));
     if c.accounting {
-        r = r.child(th(
-            Some(W_ACCOUNTING),
-            plain("transactions:table.column.accounting"),
-        ));
+        r = r.child(
+            th(
+                Some(W_ACCOUNTING),
+                plain("transactions:table.column.accounting"),
+            )
+            .key("txs-th-accounting"),
+        );
     }
     if c.pricing {
-        r = r.child(th(
-            Some(W_PRICING),
-            plain("transactions:table.column.pricing"),
-        ));
+        r = r.child(
+            th(Some(W_PRICING), plain("transactions:table.column.pricing")).key("txs-th-pricing"),
+        );
     }
     if c.network {
-        r = r.child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)));
+        r = r
+            .child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)).key("txs-th-network"));
     }
     if c.stacked {
         r
@@ -1606,15 +1615,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         (win_h * 0.8).floor()
     };
     let inset = if ui.expanded { 0.0 } else { tk.card_pad() };
-    let mut card = if ui.expanded {
-        col()
-    } else {
-        surface(tk).padding(1.0).clip_rounded(tk.r(0.75))
-    }
-    .key("transactions-table")
-    .w_full()
-    .h(card_h)
-    .busy(ui.refreshing);
+    let mut card = crate::ui::table::frame(tk, ui.expanded)
+        .padding(if ui.expanded { 0. } else { 1. })
+        .key("transactions-table")
+        .w_full()
+        .h(card_h)
+        .busy(ui.refreshing);
     if !ui.expanded {
         // `flex gap-2`: the `text-base font-medium` title and the chips; then the actions.
         let mut left = row()

@@ -1,5 +1,7 @@
 {
   "actions": {
+    "expandTable": "Expand table",
+    "restoreTable": "Restore table",
     "save": "Save",
     "cancel": "Cancel",
     "ok": "OK",

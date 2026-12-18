@@ -277,20 +277,22 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .as_ref()
         .and_then(|(_, name)| active.iter().position(|&i| index.wallets[i] == *name))
         .map_or_else(|| h.lane_page.min(lane_pages - 1), |i| i / LANES);
-    let mut navigation = controls(tk).child(pager(
-        tk,
-        "time",
-        page,
-        pages,
-        &t("transactions:timeline.periods"),
-        move |h, p| {
-            if let Some(col) = h.index.get().and_then(|i| i.columns.get(end(p) - 1)) {
-                h.start = Some(col.slot);
-                h.lane_page = 0;
-                h.selected = None;
-            }
-        },
-    ));
+    let mut navigation = controls(tk).children((pages > 1).then(|| {
+        pager(
+            tk,
+            "time",
+            page,
+            pages,
+            &t("transactions:timeline.periods"),
+            move |h, p| {
+                if let Some(col) = h.index.get().and_then(|i| i.columns.get(end(p) - 1)) {
+                    h.start = Some(col.slot);
+                    h.lane_page = 0;
+                    h.selected = None;
+                }
+            },
+        )
+    }));
     if lane_pages > 1 {
         navigation = navigation.child(pager(
             tk,

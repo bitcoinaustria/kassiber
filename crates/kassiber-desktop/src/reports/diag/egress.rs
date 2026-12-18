@@ -792,10 +792,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             (snap["gap"].as_bool() == Some(true))
                 .then(|| crate::ui::tag(tk, tk.muted_fg, None, t("review:egress.gap"))),
         );
+    let expanded = app.shell.table_expanded;
     let mut page = widgets::shell(tk).child(crate::reports::ledger::common::page_header(
         tk,
         left,
-        Some(refresh),
+        Some(
+            row().center_y().gap(tk.r(0.5)).child(refresh).children(
+                (expanded || !records.is_empty())
+                    .then(|| crate::ui::table::expand_button(app, tk, "eg-expand")),
+            ),
+        ),
     ));
     if let Some(err) = &e.error {
         page = page.child(
@@ -825,6 +831,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let unexpected = snap["summary"]["unexpected"].as_u64().unwrap_or(0);
     let dests = destinations(&records);
     let mut stats = Vec::new();
+    let mut signals = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.75))
+        .flex_wrap()
+        .role("status");
     let (off, env) = offline(app);
     if off || env {
         let line = if off {
@@ -832,6 +844,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         } else {
             t("chrome:network.offlineMode.environment")
         };
+        if expanded {
+            signals = signals.child(
+                crate::ui::tag(
+                    tk,
+                    tk.muted_fg,
+                    Some(&I::WIFI_OFF),
+                    t("chrome:network.health.offline"),
+                )
+                .help(line.clone()),
+            );
+        }
         stats.push(
             Stat::new(
                 "eg-offline",
@@ -854,6 +877,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             .map(|d| d.dest.clone())
             .collect::<Vec<_>>()
             .join(", ");
+        if expanded {
+            signals = signals.child(
+                crate::ui::tag(
+                    tk,
+                    tk.destructive,
+                    Some(&I::TRIANGLE_ALERT),
+                    format!(
+                        "{} · {}",
+                        t("review:egress.metric.unexpected"),
+                        crate::format::count(unexpected as usize)
+                    ),
+                )
+                .help(first.clone()),
+            );
+        }
         let mut st = Stat::new(
             "eg-metric-unexpected",
             &I::TRIANGLE_ALERT,
@@ -879,6 +917,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             } else {
                 tk.warn.solid
             };
+            if expanded {
+                signals = signals.child(
+                    crate::ui::tag(tk, ink, Some(&I::DATABASE), db_label(&db))
+                        .help(t("review:egress.db.title")),
+                );
+            }
             let prefix = s(&db, "prefix_hex");
             let mut st = Stat::new(
                 "eg-metric-db",
@@ -896,38 +940,43 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         }
     }
     if !stats.is_empty() {
-        page = page.child(row_of(
-            app,
-            cx,
-            tk,
-            "eg-metrics",
-            t("chrome:shell.extras.egress"),
-            stats,
-        ));
+        // Keep security signals visible, including when a filter excludes the offending rows.
+        page = page.child(if expanded {
+            signals.key("eg-signals")
+        } else {
+            row_of(
+                app,
+                cx,
+                tk,
+                "eg-metrics",
+                t("chrome:shell.extras.egress"),
+                stats,
+            )
+        });
     }
 
     // ---- The ledger: the table, rows unfolding into their details; destinations beside it
     // once there are any (a press filters the table to one).
     let width = crate::shell::content_width(app, cx, tk);
     let aside_w = tk.r(22.0);
-    let side = width >= tk.r(88.) && !dests.is_empty();
-    let avail = width - 2. - if side { tk.card_gap() + aside_w } else { 0. };
+    let side = !expanded && width >= tk.r(88.) && !dests.is_empty();
+    let avail =
+        width - if expanded { 0. } else { 2. } - if side { tk.card_gap() + aside_w } else { 0. };
     let least = columns(tk, &filtered).1.max(760.0);
     let (table_w, overflow) = crate::ui::table::fit(avail, least);
     let grid = table(app, tk, &records, &filtered, table_w).w(table_w);
-    let ledger = widgets::surface(tk)
+    let ledger = crate::ui::table::frame(tk, expanded)
         .key("eg-ledger")
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
-        .clip_rounded(tk.r(0.75))
         .child(crate::ui::table::hscroll_if(
             "eg-table-scroll",
             t("chrome:shell.extras.egress"),
             overflow,
             grid,
         ));
-    if dests.is_empty() {
+    if expanded || dests.is_empty() {
         return page.child(ledger.w_full());
     }
     let mut dl = col().w_full().pb(tk.r(0.5)).role("list");

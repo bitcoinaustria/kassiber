@@ -531,19 +531,6 @@ pub(super) fn panel(app: &App, tk: &Tk, wide: bool) -> Option<El> {
     if !available(app) {
         return None;
     }
-    let mut card = surface(tk)
-        .key("pm-origins")
-        .padding(tk.r(1.0))
-        .w_full()
-        .gap(tk.r(0.75));
-    let head = actions(tk).justify_between().child(
-        text(label("title"))
-            .font(tk.tlg(600.0))
-            .color(tk.fg)
-            .wrap()
-            .role("heading")
-            .level(2),
-    );
     let Some(s) = app
         .provenance
         .mirror
@@ -551,24 +538,40 @@ pub(super) fn panel(app: &App, tk: &Tk, wide: bool) -> Option<El> {
         .as_ref()
         .filter(|s| s.generation == app.book_generation && s.scope == app.expected_scope())
     else {
+        // The watch-only inventory is read separately from the graph summary.
+        // Leave the action available even when graph coverage is incomplete.
         return Some(
-            card.child(
-                head.child(
+            actions(tk)
+                .key("pm-origins")
+                .child(
                     button(
                         tk,
                         "pm-inspect",
                         Variant::Outline,
                         Size::Sm,
-                        None,
+                        Some(&I::LINK_2),
                         &label("inspect"),
                         true,
                     )
+                    .help(label("title"))
                     .on_press(inspect),
-                ),
-            )
-            .child(line(tk, label("intro"))),
+                )
+                .child(line(tk, label("intro"))),
         );
     };
+    let mut card = surface(tk)
+        .key("pm-origins")
+        .padding(tk.r(1.))
+        .w_full()
+        .gap(tk.r(0.75));
+    let head = actions(tk).justify_between().child(
+        text(label("title"))
+            .font(tk.tlg(600.))
+            .color(tk.fg)
+            .wrap()
+            .role("heading")
+            .level(2),
+    );
     card = card.child(
         head.child(
             button(

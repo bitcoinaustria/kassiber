@@ -399,6 +399,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !current {
         return;
     }
+    if app.route.path() == ROUTE
+        && r.error.is_none()
+        && r.data["summary"]["address_count"].as_u64().unwrap_or(0) == 0
+    {
+        app.shell.table_expanded = false;
+    }
     let clock = app.clock;
     let s = st(app);
     s.ticket = None;

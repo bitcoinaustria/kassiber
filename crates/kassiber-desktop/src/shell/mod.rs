@@ -91,6 +91,8 @@ pub struct Recent {
 pub const RECENT_PER_BOOK: usize = 20;
 
 pub struct ShellUi {
+    /// Temporary focus on the active page's main table. Never saved.
+    pub table_expanded: bool,
     pub popup: Option<Popup>,
     /// The sync card is in the foreground (not "Continue in background").
     pub sync_card_open: bool,
@@ -148,6 +150,7 @@ pub struct ShellUi {
 impl Default for ShellUi {
     fn default() -> Self {
         ShellUi {
+            table_expanded: false,
             popup: None,
             sync_card_open: false,
             sync_failed: false,

@@ -1,5 +1,7 @@
 {
   "actions": {
+    "expandTable": "Tabelle erweitern",
+    "restoreTable": "Tabelle verkleinern",
     "save": "Speichern",
     "cancel": "Abbrechen",
     "ok": "OK",

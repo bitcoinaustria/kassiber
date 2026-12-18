@@ -1107,7 +1107,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         "review:activity.provenance"
     });
     let mut status = row().gap(tk.r(0.5)).center_y();
-    if cfg!(feature = "pro") && app.prefs.experimental_sync {
+    let versions_enabled = cfg!(feature = "pro") && app.prefs.experimental_sync;
+    if versions_enabled {
         status = status.child(
             button(
                 tk,
@@ -1161,18 +1162,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             )
         })
     };
-    let mut card = widgets::surface(tk)
+    let mut card = col()
         .key("act-card")
         .w_full()
-        .clip_rounded(tk.r(0.75))
         .role("region")
-        .label(title.clone())
-        .child(crate::reports::ledger::common::card_head(
-            tk,
-            title,
-            desc,
-            Some(status),
-        ));
+        .label(title.clone());
+    if !entries.is_empty() || st.transfers_only || mixed || versions_enabled || st.fetching {
+        card = card.child(
+            crate::reports::ledger::common::card_head(tk, title, desc, Some(status))
+                .px(0.)
+                .pt(0.),
+        );
+    }
     let body = if st.loading && entries.is_empty() {
         loading(tk)
     } else if entries.is_empty() {

@@ -519,7 +519,12 @@ fn page_header(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: &Snapshot) -> El {
         crate::ui::segment(tk, key, label, on)
             .role("tab")
             .focus_selected(on)
-            .on_press(move |a: &mut App| a.reports.ledger.journals.tab = which)
+            .on_press(move |a: &mut App| {
+                if a.reports.ledger.journals.tab != which {
+                    a.shell.table_expanded = false;
+                }
+                a.reports.ledger.journals.tab = which;
+            })
     };
     let tabs = crate::ui::segmented(
         tk,
@@ -707,6 +712,14 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot) -> El {
         .map(|[w, _]| w - 2.0 * tk.page_pad())
         .filter(|w| *w > 0.0)
         .unwrap_or_else(|| c::page_w(app, cx, tk));
+    // Readiness and held entries are actionable even before the first run.
+    // Avoid two empty regions under those facts.
+    if snap.entry_types.is_empty() {
+        if snap.recent.is_empty() && snap.status.journal_entry_count == 0. {
+            return el();
+        }
+        return entries(app, cx, tk, snap, page - 2.).w_full();
+    }
     let wide = page >= 1000.0;
     let mix_w = if wide { 340.0 } else { page };
     let mix = entry_mix(app, tk, snap, mix_w, wide);
@@ -1114,6 +1127,80 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn blocked_journals_keep_review_and_ledger_focus_preserves_filters() {
+        let size = (1250., 820.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "journals",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.route = crate::app::Route("/journals".into());
+            let ui = &mut a.reports.ledger.journals;
+            ui.snapshot = Load::Ready(Snapshot::parse(&json!({
+                "status": {"quarantines": 240, "transactionCount": 240}
+            })));
+            let event = json!({"entryType": "income", "date": "2025-01-02", "wallet": "Cold"});
+            ui.events = Load::Ready(json!({
+                "summary": {
+                    "freshnessReason": "test freshness",
+                    "entryTypes": [{"type": "income", "count": 32}]
+                },
+                "events": vec![event; 32]
+            }));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("lg-review").is_some());
+        assert!(rt.presented("lg-mix").is_none() && rt.presented("lg-entries").is_none());
+        rt.click("lg-tabs-1");
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.presented("lg-rep-metrics").is_some());
+        rt.click("lg-rep-metric-income");
+        rt.frame(1. / 60.);
+        assert!(rt.find("lg-rep-row-7").is_some());
+        assert!(rt.find("lg-rep-row-8").is_none());
+        rt.click("lg-rep-next");
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.reports.ledger.journals.table.anchor, 8);
+        rt.click("lg-rep-expand");
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.state.shell.table_expanded);
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        assert!(
+            rt.elements()
+                .iter()
+                .all(|e| e.key.as_deref() != Some("lg-rep-metrics"))
+        );
+        assert_eq!(
+            rt.state.reports.ledger.journals.table.metric.as_deref(),
+            Some("income")
+        );
+        assert!(rt.find("lg-rep-clear").is_some());
+        assert!(rt.find("lg-rep-row-8").is_some());
+        assert_eq!(rt.state.reports.ledger.journals.table.anchor, 8);
+        assert!(rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|t| t.contains("test freshness"))
+        }));
+        rt.click("lg-tabs-0");
+        assert!(!rt.state.shell.table_expanded);
+    }
 
     /// A USD book's journal amounts render in dollars: the daemon's `*Eur` names are historical.
     #[test]

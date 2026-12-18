@@ -133,6 +133,7 @@ fn press(rt: &mut Runtime<App>, key: &str) {
 #[test]
 fn keyboard_drilldown_is_bounded_and_reveals_the_selected_virtual_row_without_a_detail_read() {
     let mut rt = scene(1150., Lang::En);
+    assert!(rt.find("history-time-next").is_none());
     press(&mut rt, "history-day");
     assert!(rt.state.txs.timeline.scale == Scale::Day);
     press(&mut rt, "history-cell-0-0");

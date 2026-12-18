@@ -1,9 +1,5 @@
-//! The stat tile the pages' top strips share with the home screen (an owner request): each stat
-//! its own tile in the home screen's look (`frame`: the card tone, soft lift, continuous corner,
-//! a glyph-and-name caption), one big figure, one muted line, and a sparkline where the stat has
-//! a trend. Tiles sit in a row with the home screen's gutter and wrap into even rows when the
-//! page is narrow. A tile that only says "all is well" is left out by its page; the page keeps
-//! that information elsewhere.
+//! Dashboard tiles and compact facts above a work list share figure measurement,
+//! privacy, actions and trends. Compact cards keep room for the rows below.
 
 use crate::gpu::Privacy;
 use std::rc::Rc;
@@ -115,7 +111,7 @@ impl Stat {
         let inner = width - 2. * frame::pad(tk);
         self.trend_height = Some(tk.r(3.2));
         let style = figure_style(tk, self.figure_width(tk), inner, 2.25);
-        tile(app, tk, self, style, inner, false).w(width)
+        tile(app, tk, self, style, inner, false, Frame::Card).w(width)
     }
 
     fn figure_width(&self, tk: &Tk) -> f32 {
@@ -303,20 +299,52 @@ fn figure_style(tk: &Tk, measured: f32, inner: f32, max: f32) -> TextStyle {
 /// Balance rows without reserving blank tiles. Measure tabular amounts in the
 /// actual font so long currencies can move a tile to the next row.
 pub fn row_of(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats: Vec<Stat>) -> El {
-    let gap = tk.card_gap();
+    layout(app, cx, tk, key, label, stats, Frame::Card)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Frame {
+    Card,
+    Strip,
+}
+
+/// A short row of cards above a table. Measure the actual amounts
+/// before choosing how many can fit alongside one another.
+pub fn strip(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats: Vec<Stat>) -> El {
+    layout(app, cx, tk, key, label, stats, Frame::Strip)
+}
+
+fn layout(
+    app: &App,
+    cx: &Cx<App>,
+    tk: &Tk,
+    key: &str,
+    label: String,
+    stats: Vec<Stat>,
+    frame: Frame,
+) -> El {
+    let compact = frame == Frame::Strip;
+    let gap = if compact { tk.r(0.375) } else { tk.card_gap() };
     let width = cx
         .layout_size(key)
         .map(|[w, _]| w)
         .filter(|w| *w > 0.)
         .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
-    let padding = 2. * frame::pad(tk);
+    let padding = if compact {
+        tk.r(1.5)
+    } else {
+        2. * frame::pad(tk)
+    };
     let measured = stats.iter().map(|s| s.figure_width(tk)).fold(0., f32::max);
-    let min = tk
-        .r(MIN_TILE)
-        .max(measured * (1.25 / 1.75) + padding + tk.r(0.25));
+    let min = if compact {
+        tk.r(9.).max(measured / 1.75 + padding + tk.r(0.25))
+    } else {
+        tk.r(MIN_TILE)
+            .max(measured * (1.25 / 1.75) + padding + tk.r(0.25))
+    };
     let per = per_row(stats.len(), width, min, gap);
     let inner = |count: usize| ((width + gap) / count as f32 - gap - padding).max(0.);
-    let style = figure_style(tk, measured, inner(per), 1.75);
+    let style = figure_style(tk, measured, inner(per), if compact { 1.25 } else { 1.75 });
     let mut grid = col()
         .key(key.to_owned())
         .w_full()
@@ -334,7 +362,7 @@ pub fn row_of(app: &App, cx: &Cx<App>, tk: &Tk, key: &str, label: String, stats:
             .items_stretch();
         for s in it.by_ref().take(count) {
             r = r.child(
-                tile(app, tk, s, style, inner(count), any_spark)
+                tile(app, tk, s, style, inner(count), any_spark, frame)
                     .grow(1.)
                     .w(0.),
             );
@@ -465,39 +493,54 @@ fn kept_line(tk: &Tk, whole: &str, segs: &[Segment], ink: Color) -> El {
     r
 }
 
-fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_spark: bool) -> El {
+fn tile(
+    app: &App,
+    tk: &Tk,
+    s: Stat,
+    style: TextStyle,
+    inner_w: f32,
+    room_for_spark: bool,
+    frame: Frame,
+) -> El {
     let hide = app.prefs.hide_sensitive();
     let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
-    let mut c = col()
-        .key(s.key.clone())
-        .min_w(0.0)
-        .radius(frame::radius(tk))
-        .continuous_corners()
-        .fill(tk.card)
-        .box_shadow(rune::Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(a),
-            ..rune::Shadow::default()
-        })
-        .box_shadow(rune::Shadow {
-            y: 8.0,
-            blur: 24.0,
-            spread: -4.0,
-            color: Color::BLACK.alpha(b),
-            ..rune::Shadow::default()
-        })
-        .px(frame::pad(tk))
-        .pt(frame::pad_top(tk))
-        .pb(frame::pad_bottom(tk))
-        .gap(frame::gap(tk))
-        .child(caption(
-            tk,
-            s.glyph,
-            s.glyph_ink,
-            &s.label,
-            s.keep.as_deref(),
-        ));
+    let base = col().key(s.key.clone()).min_w(0.);
+    let mut c = if frame == Frame::Strip {
+        base.px(tk.r(0.75))
+            .py(tk.r(0.625))
+            .gap(tk.r(0.25))
+            .radius(tk.r(0.875))
+            .continuous_corners()
+            .fill(tk.card)
+    } else {
+        base.radius(frame::radius(tk))
+            .continuous_corners()
+            .fill(tk.card)
+            .box_shadow(rune::Shadow {
+                y: 1.0,
+                blur: 2.0,
+                color: Color::BLACK.alpha(a),
+                ..rune::Shadow::default()
+            })
+            .box_shadow(rune::Shadow {
+                y: 8.0,
+                blur: 24.0,
+                spread: -4.0,
+                color: Color::BLACK.alpha(b),
+                ..rune::Shadow::default()
+            })
+            .px(frame::pad(tk))
+            .pt(frame::pad_top(tk))
+            .pb(frame::pad_bottom(tk))
+            .gap(frame::gap(tk))
+    }
+    .child(caption(
+        tk,
+        s.glyph,
+        s.glyph_ink,
+        &s.label,
+        s.keep.as_deref(),
+    ));
     if s.loading {
         let bar = |w: f32, h: f32| {
             row()
@@ -553,7 +596,13 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
     c = c.child(body);
     if let Some((values, ink)) = s.spark {
         // "Hide all" drops the trend (it tells how the figure moved); "Hide amounts" blurs it.
-        let h = s.trend_height.unwrap_or_else(|| spark_h(tk));
+        let h = s.trend_height.unwrap_or_else(|| {
+            if frame == Frame::Strip {
+                tk.r(1.0)
+            } else {
+                spark_h(tk)
+            }
+        });
         let line = if app.prefs.hide_shares() {
             el().w_full().h(h)
         } else {
@@ -651,6 +700,7 @@ mod tests {
             TextStyle::new(20.0, 600.0),
             100.0,
             false,
+            Frame::Card,
         )))
     }
 
@@ -694,10 +744,18 @@ mod tests {
             .line(INCLUDES)
             .line_keep_whole(AMOUNTS.iter().map(|a| (*a).to_owned()).collect());
         col().child(
-            col()
-                .w(190.0)
-                .min_w(0.0)
-                .child(tile(app, &tk, s, TextStyle::new(20.0, 600.0), 150.0, false).key("tile")),
+            col().w(190.0).min_w(0.0).child(
+                tile(
+                    app,
+                    &tk,
+                    s,
+                    TextStyle::new(20.0, 600.0),
+                    150.0,
+                    false,
+                    Frame::Card,
+                )
+                .key("tile"),
+            ),
         )
     }
 

@@ -940,7 +940,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let prepared = prepare_list(app);
     // The summary always describes today. Only the table and filters follow the period.
-    let summary = metrics(app, cx, tk, &prepared.base_conns, prepared.total);
+    let expanded = app.shell.table_expanded;
+    let summary = (!expanded).then(|| metrics(app, cx, tk, &prepared.base_conns, prepared.total));
     let filter_header = filters(
         app,
         tk,
@@ -953,15 +954,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_link::mount_menu(app, tk, layer);
     super::store_link::mount_dialog(app, cx, tk, layer);
     super::store_methods::mount(app, tk, layer);
-    page.child(header(app, tk))
-        .child(summary)
+    page.children((!expanded).then(|| header(app, tk)))
+        .children(summary)
         .children(period_failure(app, tk))
         .children(super::accounts::list_failure(app, tk))
         .child(
-            surface(tk)
+            crate::ui::table::frame(tk, expanded)
                 .key("wallets-table-surface")
                 .w_full()
-                .clip_rounded(tk.r(0.75))
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
         )
@@ -1717,6 +1717,9 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
             .on_press(|a: &mut App| a.wallets.list.query = Default::default()),
         );
     }
+    if app.shell.table_expanded {
+        head = head.child(sync_line(app, tk));
+    }
     head = head.child(el().grow(1.0)).child(field);
     if needs_count > 0 || on {
         head = head.child(needs_button);
@@ -1767,7 +1770,10 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
             head = head.child(groups::fold_stores(app, tk, groups));
         }
     }
-    head
+    if app.shell.table_expanded {
+        head = head.px(0.).pt(0.).pb(tk.r(0.5));
+    }
+    head.child(crate::ui::table::expand_button(app, tk, "wallets-expand"))
 }
 
 type Pick = Rc<dyn Fn(&mut App)>;
@@ -2519,7 +2525,13 @@ fn table(
         .filter(|w| *w > 0.)
         .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
     let sm = card_w >= tk.r(40.);
-    let pad_x = if sm { tk.card_pad() } else { tk.r(0.75) };
+    let pad_x = if app.shell.table_expanded {
+        0.
+    } else if sm {
+        tk.card_pad()
+    } else {
+        tk.r(0.75)
+    };
     let actions_w = tk.r(super::store_link::MORE_REM);
     let available = (card_w - 2.0 * pad_x - actions_w).max(0.);
     let mut w = columns(tk, available, tax_col, true, balance_width);
@@ -2715,6 +2727,9 @@ fn table(
     } else {
         crate::ui::table::hscroll("wallets-table-scroll", label, table_w, table)
     };
+    if app.shell.table_expanded {
+        return col().key("wallets-table-wrap").w_full().child(table);
+    }
     col()
         .key("wallets-table-wrap")
         .w_full()
@@ -3284,7 +3299,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             None => {}
         }
-        if !app.wallets.list.query.text.is_empty() {
+        if !app.shell.table_expanded && !app.wallets.list.query.text.is_empty() {
             app.wallets.list.query = Default::default();
             return true;
         }
@@ -4157,6 +4172,77 @@ mod tests {
             a.route = crate::app::Route("/connections".into());
         });
         rt
+    }
+
+    #[test]
+    fn expanding_wallets_preserves_search_and_restores_after_escape_or_navigation() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Cold storage","balance":1.0}
+        ]));
+        rt.update(|a, _| {
+            crate::shell::on_leave(a);
+            a.wallets.list.query = rune::TextEdit::new("Cold");
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let start = rt.presented("wallets-table-wrap").unwrap().0[1];
+        for exit in ["button", "escape", "assistant", "navigate", "reset"] {
+            rt.click("wallets-expand");
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(rt.state.shell.table_expanded);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|e| e.key.as_deref() != Some("wallets-summary"))
+            );
+            assert!(rt.presented("wallets-table-wrap").unwrap().0[1] < start);
+            assert!(rt.find("wallets-more-cold").is_some());
+            assert_eq!(rt.state.wallets.list.query.text, "Cold");
+            match exit {
+                "button" => rt.click("wallets-expand"),
+                "escape" => rt.update(|a, tx| {
+                    let esc = rune::KeyEvent {
+                        key: Key::Escape,
+                        mods: Default::default(),
+                    };
+                    a.wallets.list.popup = Some(Popup::Filters);
+                    assert!(crate::on_key_app(a, &esc, tx));
+                    assert!(a.shell.table_expanded);
+                    assert!(crate::on_key_app(a, &esc, tx));
+                }),
+                "assistant" => rt.update(|a, _| {
+                    assert!(crate::assistant::column_claimed(a));
+                    crate::assistant::open_panel(a);
+                    assert!(!crate::assistant::column_claimed(a));
+                    crate::assistant::hide_panel(a);
+                }),
+                "navigate" => rt.update(|a, _| {
+                    a.navigate("/overview");
+                    assert!(!a.shell.table_expanded);
+                    a.go_back();
+                    a.wallets.list.query = rune::TextEdit::new("Cold");
+                }),
+                _ => rt.update(|a, _| a.reset_book_state()),
+            };
+            assert!(!rt.state.shell.table_expanded, "{exit}");
+            if exit != "reset" {
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("wallets-summary"))
+                );
+            }
+        }
     }
 
     #[test]

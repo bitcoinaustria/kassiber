@@ -507,11 +507,7 @@ fn transfers(
             eligible.min(model::MAX_EXACT_PAIRS),
             &[],
         );
-        let mut left = row()
-            .pl(tk.r(0.75) + 1.)
-            .center_y()
-            .flex_wrap()
-            .gap(tk.r(0.625));
+        let mut left = row().pl(tk.r(0.5)).center_y().flex_wrap().gap(tk.r(0.625));
         if has_selection || eligible > 0 {
             let label = if has_selection {
                 t("review:checks.clear")
@@ -652,11 +648,14 @@ fn transfers(
         let width = cx.layout_size("rv-moves").map(|[w, _]| w).unwrap_or(1100.0);
         let wide = width >= tk.r(55.0);
         let shown = if trs.expanded { page_size } else { 1 };
-        let mut ul = surface(tk)
-            .key("rv-moves")
-            .w_full()
-            .role("list")
-            .clip_rounded(tk.r(0.75));
+        let mut ul = if trs.expanded {
+            col().border_sides([1., 0., 0., 0.], tk.border)
+        } else {
+            surface(tk).clip_rounded(tk.r(0.75))
+        }
+        .key("rv-moves")
+        .w_full()
+        .role("list");
         let visible = cands
             .iter()
             .filter(|c| !grouped || !model::exact_candidate(c));
@@ -1341,6 +1340,7 @@ fn candidate_row(
         .justify_end()
         .children(show_action.then_some(first))
         .child(more);
+    let inset = tk.r(if app.review.rv.tr.expanded { 0.5 } else { 0.75 });
     if inline {
         let wallet = |name: &str, asset: &str, kind: &str| {
             let rail = crate::custody::model::rail_for_leg(Some(asset), Some(kind));
@@ -1362,7 +1362,7 @@ fn candidate_row(
         return row()
             .key(format!("rv-move-{key}"))
             .w_full()
-            .px(tk.r(0.75))
+            .px(inset)
             .py(tk.r(0.5))
             .hover(tk.muted.alpha(0.35))
             .gap(tk.r(1.))
@@ -1379,7 +1379,7 @@ fn candidate_row(
         row()
             .key(format!("rv-move-{key}"))
             .w_full()
-            .px(tk.r(0.75))
+            .px(inset)
             .py(tk.r(tb::PY))
             .hover(tk.muted.alpha(0.35))
             .gap(tk.r(1.0))
@@ -1395,7 +1395,7 @@ fn candidate_row(
         col()
             .key(format!("rv-move-{key}"))
             .w_full()
-            .px(tk.r(0.75))
+            .px(inset)
             .py(tk.r(tb::PY))
             .hover(tk.muted.alpha(0.35))
             .gap(tk.r(0.25))

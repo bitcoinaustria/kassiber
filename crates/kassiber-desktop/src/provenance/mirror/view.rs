@@ -627,7 +627,7 @@ fn skeleton(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .child(bone(tk, tk.r(6.0), tk.r(1.25))),
         )
     };
-    let tiles = stat::row_of(
+    let tiles = stat::strip(
         app,
         cx,
         tk,
@@ -847,8 +847,9 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
         "privacyMirror:population.transactions",
         &[("examined", &num(examined)), ("available", &num(available))],
     );
-    // The tiles below carry the population; without them (nothing local) the line says it.
-    if available == 0 {
+    // Keep coverage visible without a second row of zero counts.
+    let show_stats = available > 0 && (outputs > 0 || !findings.is_empty());
+    if !show_stats {
         card = card.child(
             text(format!("{outputs_line} · {examined_line}"))
                 .font(small.features("'tnum' 1"))
@@ -927,7 +928,7 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
 
     // The counts at a glance. A tile is drawn for what the report holds; a risk tile only
     // when there is one.
-    if available > 0 {
+    if show_stats {
         let mut tiles: Vec<Stat> = vec![];
         if !attention.is_empty() {
             let groups = group(&attention);
@@ -1010,7 +1011,7 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
                 }),
             );
         }
-        page = page.child(stat::row_of(
+        page = page.child(stat::strip(
             app,
             cx,
             tk,

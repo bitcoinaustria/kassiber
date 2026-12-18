@@ -125,11 +125,11 @@ Settings → Appearance chooses a composer, a slim launcher, or nothing
 below the page; either bar takes its own layout space. A tool approval the
 assistant asks for is a row in the conversation; it opens the panel once, and
 if the panel is closed again a notice under the page keeps it one click away
-until it is answered (see [AI](ai.md#tool-use)). The expanded Transactions
-table holds the whole column: the panel (unless a detail opened from the
-table) and bar stay out of view there, and the shortcut, the title-bar button,
-Ask about this, a page's handoff, a tool approval or a failed turn (whose error
-shows only in the panel) leave the expanded table and show the panel. Opening
+until it is answered (see [AI](ai.md#tool-use)). Expanding a table gives it
+the whole column. The assistant panel and launcher step aside. Transaction
+details can still open beside the table. The shortcut, the title-bar button,
+Ask about this, a page's handoff, a tool approval or a failed turn that needs
+the panel restore the regular layout and show the panel. Opening
 or mounting it reads only
 local configuration; nothing reaches a provider until the user sends. A conversation belongs to the book it
 started in, so opening another book starts a fresh one. "Ask about this" on a transaction row, its detail (which stays open as the
@@ -393,6 +393,14 @@ When the assistant or transaction details dock beside the page, the cards
 use the space left for the page. Widening the dock can move cards onto
 another row. Closing it restores the wider layout. A sheet over the page
 leaves the layout underneath unchanged.
+
+Use the diagonal arrows to expand the table in **Transactions**, **Wallets &
+sources**, **Transfers → Linked**, **Journals → Ledger entries**, **Key exposure**
+or **Network Monitor**. The frame and surrounding summaries give way to the
+rows. Filters stay active and Network Monitor keeps security warnings visible
+above the table. Use the same button or press Escape to restore the page.
+Escape closes an open menu or dialog first. Expansion lasts only for the
+current view.
 
 On narrow pages, **Wallets & sources** shows the wallet name and balance
 side by side, with the other details under the name. Use **Sort** to choose
@@ -910,18 +918,13 @@ book. An empty preferences file opens Welcome.
 }
 ```
 
-Review sits in the main nav and collects what waits on the owner, each item
-decided where it is listed. **Transfers** (`/transfers`; `/swaps` and
-`/custody-gaps` redirect to it) sits in the main nav too and is built from
-the same pieces as Overview, Transactions and Wallets: a first row with the
-status selector, Recalculate journals while the journals are stale, and the
-actions, Link manually first, a stat strip (linked
-transfers, and what moved between wallets in the display currency), and one
-card per status, picked with the status selector at the top left of the page
-(drawn like the period selector on Transactions, each status with its count): **Needs you** (held questions
-and open suggestions; it opens first while it holds anything), **Linked**,
-**Unlinked by you** and **Set aside**, the last two only while they hold
-anything. Clicking a linked transfer opens it in a panel beside the table
+Review collects decisions that need the owner. **Transactions → Transfers**
+(`/transfers`, also reached from `/swaps` and `/custody-gaps`) opens on
+**Needs you** when questions or suggestions are waiting. **Linked** shows
+the transfer history, counts and value moved between wallets in the display
+currency. **Unlinked by you** and **Set aside** appear when they have entries.
+The toolbar offers **Link manually** and, when needed, **Recalculate journals**.
+Clicking a linked transfer opens it in a panel beside the table
 when the page is wide enough, the row marked, and as a dialog otherwise. Link
 manually docks in the same place (one panel at a time; a transfer opened while
 a link is being made comes as a dialog that offers no link of its own, so the

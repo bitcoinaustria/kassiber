@@ -162,6 +162,50 @@ use rune::{Color, El as Node, Icon, TextStyle, row as hrow, text};
 
 use crate::theme::Tk;
 
+/// A dashboard table owns a surface. An expanded one uses the page gutter.
+pub fn frame(tk: &Tk, expanded: bool) -> El {
+    if expanded {
+        col()
+    } else {
+        super::surface(tk).clip_rounded(tk.r(0.75))
+    }
+}
+
+pub fn expand_icon(tk: &Tk, key: &str, expanded: bool, label: String) -> El {
+    use crate::icons as I;
+    super::button::icon_button(
+        tk,
+        key,
+        super::button::Variant::Ghost,
+        tk.r(2.),
+        if expanded {
+            &I::MINIMIZE_2
+        } else {
+            &I::MAXIMIZE_2
+        },
+        tk.r(1.),
+        label,
+    )
+    .expanded(expanded)
+}
+
+pub fn expand_button(app: &App, tk: &Tk, key: &str) -> El {
+    let expanded = app.shell.table_expanded;
+    let label = crate::i18n::t(if expanded {
+        "common:actions.restoreTable"
+    } else {
+        "common:actions.expandTable"
+    });
+    expand_icon(tk, key, expanded, label).on_press(toggle_expanded)
+}
+
+pub fn toggle_expanded(app: &mut App, tx: &mut Tx) {
+    // The toolbar and any open dock change width at the same time.
+    tx.instant();
+    app.shell.table_expanded = !app.shell.table_expanded;
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
 /// Header band height.
 pub const HEAD_H: f32 = 2.5;
 /// The compact header (a table inside a small widget card, its cells `text-xs`).
