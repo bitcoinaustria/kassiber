@@ -37,7 +37,7 @@ pub fn preview(paths: Option<&Value>) -> Result<Value, AppError> {
 }
 
 /// Private handoff to the native picker. A fresh scan binds the reviewed
-/// ordinal to its exact bytes. No file path appears in ordinary preview data.
+/// ordinal to its exact bytes or canonical public policy. No file path appears in ordinary preview data.
 pub fn select(profile: &str, args: &Value) -> Result<Value, AppError> {
     use crate::file_import::Format;
     let paths = selected_paths(get(args, "paths"))?;
@@ -60,7 +60,15 @@ pub fn select(profile: &str, args: &Value) -> Result<Value, AppError> {
         .as_str()
         .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or_else(invalid)?;
-    let (name, path, bytes) = crate::inbox::reviewed_selection(&paths, index, digest)?;
+    let (name, path, bytes) = match crate::inbox::selection(&paths, index, digest)? {
+        crate::inbox::Selection::Public(public) => {
+            return Ok(dict([
+                ("source_format", s("wallet_material")),
+                ("wallet_material", s(public)),
+            ]));
+        }
+        crate::inbox::Selection::File(name, path, bytes) => (name, path, bytes),
+    };
     if matches!(name.as_str(), "bank_csv" | "camt053") {
         // A recognized header alone cannot validate a statement. A parse
         // refusal opens manual recovery without echoing any banking text.

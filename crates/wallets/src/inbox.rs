@@ -30,6 +30,8 @@ struct Candidate {
     reason: &'static str,
     rows: Option<usize>,
     parsed: Vec<csv::Row>,
+    public: Option<String>,
+    table_hash: Option<[u8; 32]>,
 }
 impl Candidate {
     fn new(format: &'static str, status: &'static str, reason: &'static str) -> Self {
@@ -39,6 +41,8 @@ impl Candidate {
             reason,
             rows: None,
             parsed: Vec::new(),
+            public: None,
+            table_hash: None,
         }
     }
 
@@ -56,16 +60,28 @@ impl Candidate {
     }
 }
 
+pub(crate) enum Selection {
+    Public(String),
+    File(String, PathBuf, Vec<u8>),
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Identity {
+    File(String),
+    Public(String),
+    Table(&'static str, [u8; 32]),
+}
+
 struct Scan<'a> {
     files: Vec<Value>,
-    seen: BTreeMap<String, usize>,
+    seen: BTreeMap<Identity, usize>,
     overlap: overlap::Index,
     remaining: u64,
     entries: usize,
     truncated: bool,
     deadline: Instant,
     review: Option<(usize, &'a str)>,
-    selected: Option<(String, PathBuf, Vec<u8>)>,
+    selected: Option<Selection>,
 }
 
 impl<'a> Scan<'a> {
@@ -213,13 +229,27 @@ impl<'a> Scan<'a> {
             row["rows"] = json!(n);
         }
         if matches!(item.status, "ready" | "needs_input") {
-            let hash = super::sha256_hex(bytes);
-            if let Some(first) = self.seen.get(&hash) {
+            // Only the canonical watch-only policy participates in selection
+            // and deduplication. Never copy a descriptor file into a handoff.
+            let hash = match &item.public {
+                Some(public) => super::sha256_hex(format!("descriptor-v1:{public}").as_bytes()),
+                None => super::sha256_hex(bytes),
+            };
+            let key = match item.table_hash {
+                Some(table) => Identity::Table(item.format, table),
+                None if item.public.is_some() => Identity::Public(hash.clone()),
+                None => Identity::File(hash.clone()),
+            };
+            if let Some(first) = self.seen.get(&key) {
                 row["status"] = json!("duplicate");
                 row["duplicate_of"] = json!(first);
-                row["reason"] = json!("identical");
+                row["reason"] = if item.public.is_some() {
+                    json!("same_descriptor")
+                } else {
+                    json!("identical")
+                };
             } else {
-                self.seen.insert(hash.clone(), index);
+                self.seen.insert(key, index);
                 if item.status == "ready" {
                     let Some(coverage) = self.overlap.include(index, &item.parsed, self.deadline)
                     else {
@@ -233,10 +263,18 @@ impl<'a> Scan<'a> {
                     };
                     row["coverage"] = coverage;
                 }
-                if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
+                if let Some(public) = item.public {
                     if self.review == Some((index, hash.as_str())) {
-                        self.selected =
-                            Some((item.format.to_string(), path.to_path_buf(), bytes.to_vec()));
+                        self.selected = Some(Selection::Public(public));
+                    }
+                    row["digest"] = json!(hash);
+                } else if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
+                    if self.review == Some((index, hash.as_str())) {
+                        self.selected = Some(Selection::File(
+                            item.format.to_string(),
+                            path.to_path_buf(),
+                            bytes.to_vec(),
+                        ));
                     }
                     row["digest"] = json!(hash);
                 }
@@ -262,6 +300,17 @@ pub fn reviewed_selection(
     index: usize,
     digest: &str,
 ) -> Result<(String, PathBuf, Vec<u8>), AppError> {
+    match selection(paths, index, digest)? {
+        Selection::File(name, path, bytes) => Ok((name, path, bytes)),
+        Selection::Public(_) => Err(super::preview_stale("selection")),
+    }
+}
+
+pub(crate) fn selection(
+    paths: &[PathBuf],
+    index: usize,
+    digest: &str,
+) -> Result<Selection, AppError> {
     Scan::run(paths, Some((index, digest)))
         .selected
         .ok_or_else(|| super::preview_stale("selection"))

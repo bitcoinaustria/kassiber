@@ -732,7 +732,7 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 
 /// A chosen file, QR result or account is a completed input. Only request a
 /// local review. Multi-account exports and bare keys still need a selection.
-fn accept_export(app: &mut App, material: String) {
+pub(super) fn accept_export(app: &mut App, material: String) {
     if on_material_scanned(app, material)
         && selected(app).id == "descriptor"
         && !has_account_list(&st(app).form.wallet_material.text)

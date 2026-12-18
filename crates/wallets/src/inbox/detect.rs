@@ -6,6 +6,34 @@ fn unknown() -> Candidate {
     Candidate::new("unknown", "unsupported", "unknown")
 }
 
+/// Plain output descriptor exports may have whole-line comments. Discard
+/// those locally. Every remaining line must itself be a public descriptor,
+/// including both branches of a Sparrow export. Never search a backup or
+/// arbitrary text for a usable substring.
+fn public_export(text: &str) -> Option<String> {
+    use miniscript::{Descriptor, DescriptorPublicKey};
+    let mut lines = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if lines.len() == 3 || !line.contains('(') {
+            return None;
+        }
+        let descriptor = line.parse::<Descriptor<DescriptorPublicKey>>().ok()?;
+        descriptor.sanity_check().ok()?;
+        lines.push(descriptor.to_string());
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let material = lines.join("\n");
+    let config = crate::material::normalize(&material, &Value::Null).ok()?;
+    let public = crate::interchange::output_descriptor(&config).ok()?;
+    let check = |value: &str| crate::preview::preview(&json!({"wallet_material":value}));
+    (check(&material).ok()? == check(&public).ok()?).then_some(public)
+}
+
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
     if bytes.starts_with(b"PK\x03\x04") {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
@@ -33,6 +61,14 @@ pub(super) fn classify(bytes: &[u8]) -> Candidate {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return unknown();
+    }
+    if text.len() <= 65536 && trimmed.contains('(') {
+        if let Some(public) = public_export(trimmed) {
+            return Candidate {
+                public: Some(public),
+                ..Candidate::ask("wallet_material", "setup_wallet")
+            };
+        }
     }
     static PRIVATE: OnceLock<regex::Regex> = OnceLock::new();
     let private = PRIVATE.get_or_init(|| {
@@ -326,6 +362,22 @@ const SIGNATURES: &[(Format, &[&str])] = &[
     ),
 ];
 
+/// Compare every cell of validated exports, including headers, account
+/// references, notes and repeated rows. Frame cell and row boundaries so
+/// quoting, the BOM and record terminators alone cannot create a second source.
+fn table_hash(records: &[Vec<String>]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for row in records {
+        hash.update((row.len() as u64).to_le_bytes());
+        for cell in row {
+            hash.update((cell.len() as u64).to_le_bytes());
+            hash.update(cell.as_bytes());
+        }
+    }
+    hash.finalize().into()
+}
+
 fn delimited(text: &str) -> Candidate {
     let mut records = Vec::new();
     let mut cells = 0;
@@ -458,6 +510,7 @@ fn delimited(text: &str) -> Candidate {
         }
         Candidate {
             parsed: rows,
+            table_hash: Some(table_hash(&records)),
             ..Candidate::new(format.name(), "ready", "crypto_history").with_rows(count)
         }
     };
@@ -473,6 +526,7 @@ fn delimited(text: &str) -> Candidate {
     }
     Candidate {
         parsed: rows,
+        table_hash: Some(table_hash(&records)),
         ..Candidate::new(format.name(), "ready", "recognized").with_rows(count)
     }
 }

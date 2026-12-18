@@ -121,6 +121,35 @@ fn fresh_book() -> Desk {
 }
 
 #[test]
+fn public_wallet_selection_returns_only_a_rechecked_watch_only_policy() {
+    let desk = fresh_book();
+    let before = desk.tables();
+    let file = desk.base_path().join("private-path.txt");
+    let policy = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+    fs::write(&file, format!("# password: private-comment\n{policy}")).unwrap();
+    let result = ask(&desk, PREVIEW, &json!({"paths":[file]}));
+    let item = &result["data"]["files"][0];
+    assert_eq!(item["format"], "wallet_material", "{result}");
+    assert!(!result.to_string().contains("xpub"));
+    assert!(!result.to_string().contains("private-"));
+    let args = json!({"paths":[file],"index":1,"digest":item["digest"]});
+    let selected = ask(&desk, SELECT, &args);
+    assert_eq!(selected["data"]["source_format"], "wallet_material");
+    assert!(selected["data"]["wallet_material"]
+        .as_str()
+        .unwrap()
+        .starts_with("wpkh(xpub"));
+    assert_eq!(selected["data"].as_object().unwrap().len(), 2);
+    assert!(!selected.to_string().contains("private-"));
+    fs::write(&file, format!("{policy}\nseed: private-new")).unwrap();
+    assert_eq!(
+        ask(&desk, SELECT, &args)["error"]["code"],
+        "import_preview_stale"
+    );
+    assert_eq!(before, desk.tables());
+}
+
+#[test]
 fn statement_selection_returns_only_transient_payments_and_rechecks_bytes() {
     let desk = fresh_book();
     let before = desk.tables();

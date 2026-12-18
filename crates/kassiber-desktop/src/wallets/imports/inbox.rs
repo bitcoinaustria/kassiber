@@ -31,6 +31,7 @@ pub(super) struct State {
     preview: Option<Preview>,
     page: usize,
     show_alternatives: bool,
+    show_details: bool,
     completed: Vec<usize>,
     failed: bool,
     hover: bool,
@@ -85,9 +86,7 @@ fn active(app: &App) -> bool {
 
 impl State {
     pub(super) fn previewing(&self) -> bool {
-        self.preview
-            .as_ref()
-            .is_some_and(|p| p.files.iter().all(|i| i.status != "unsupported"))
+        self.preview.is_some()
     }
     fn busy(&self) -> bool {
         self.picker.is_some() || self.ticket.is_some()
@@ -185,7 +184,7 @@ fn setup(app: &mut App, index: usize) {
     if inbox.completed.contains(&index) {
         return;
     }
-    if item.bank() && app.prefs.hide_sensitive() {
+    if (item.bank() || item.public_export()) && app.prefs.hide_sensitive() {
         return;
     }
     let Some(digest) = item.binding() else {
@@ -216,6 +215,7 @@ fn setup(app: &mut App, index: usize) {
 impl Item {
     fn binding(&self) -> Option<&str> {
         if self.bank()
+            || self.public_export()
             || matches!(
                 self.format.as_str(),
                 "bitstamp_csv" | "cointracking_csv" | "blockpit_csv"
@@ -245,6 +245,19 @@ fn selected(app: &mut App, index: usize, r: &Reply) -> Option<()> {
         .find(|f| f.index == index)?;
     if item.binding().is_none() || item.format != format {
         return None;
+    }
+    if (item.bank() || item.public_export()) && app.prefs.hide_sensitive() {
+        return None;
+    }
+    if item.public_export() {
+        let public = r.data["wallet_material"]
+            .as_str()
+            .filter(|s| !s.is_empty())?;
+        let src = source(app, format)?;
+        super::select(app, src.id);
+        app.wallets.add.form.sync_after = false;
+        crate::wallets::add::accept_export(app, public.to_owned());
+        return Some(());
     }
     if item.bank() {
         crate::review::open_statement(app, &r.data["payment_rows"]);
@@ -326,7 +339,11 @@ fn source(app: &App, format: &str) -> Option<&'static crate::overview::add_conne
 fn reason(item: &Item) -> String {
     if let ("duplicate", Some(first)) = (item.status.as_str(), item.duplicate_of) {
         return tr(
-            "connections:inbox.identical",
+            if item.reason == "same_descriptor" {
+                "connections:inbox.sameWallet"
+            } else {
+                "connections:inbox.identical"
+            },
             &[("index", &first.to_string())],
         );
     }
@@ -334,6 +351,7 @@ fn reason(item: &Item) -> String {
         "recognized" => "connections:inbox.recognized",
         "crypto_history" => "connections:inbox.assets",
         "review_rows" => "connections:inbox.reviewRows",
+        "setup_wallet" if item.public_export() => "connections:inbox.public",
         "setup_wallet" => "connections:inbox.wallet",
         "match_labels" => "connections:inbox.labels",
         "review_evidence" if matches!(item.format.as_str(), "bank_csv" | "camt053") => {
@@ -352,6 +370,17 @@ fn reason(item: &Item) -> String {
 }
 
 impl Item {
+    fn candidate(&self) -> bool {
+        matches!(self.status.as_str(), "ready" | "needs_input")
+    }
+
+    fn public_export(&self) -> bool {
+        self.status == "needs_input"
+            && self.format == "wallet_material"
+            && self.reason == "setup_wallet"
+            && self.digest.as_ref().is_some_and(|d| !d.is_empty())
+    }
+
     fn alternative(&self) -> bool {
         self.suggested_source.is_some_and(|i| i != self.index)
     }
@@ -429,10 +458,8 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             ("connections:inbox.input", &I::CIRCLE_HELP, tk.warn.text)
         }
         "ready" => ("connections:inbox.ready", &I::CIRCLE_CHECK, tk.good.text),
-        "needs_input" => ("connections:inbox.input", &I::CIRCLE_HELP, tk.warn.text),
-        "duplicate" => ("connections:inbox.duplicate", &I::COPY, tk.muted_fg),
-        "blocked" => ("connections:inbox.blocked", &I::SHIELD_ALERT, tk.warn.text),
-        _ => ("connections:inbox.unsupported", &I::FILE, tk.muted_fg),
+        _ if item.public_export() => ("connections:inbox.ready", &I::CIRCLE_CHECK, tk.good.text),
+        _ => ("connections:inbox.input", &I::CIRCLE_HELP, tk.warn.text),
     };
     let src = source(app, &item.format);
     let number = tr(
@@ -543,7 +570,10 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             line = line.child(rune::el().w(tk.r(5.75)).a11y_hidden());
         }
     } else if (item.bank() && bound && !hidden)
-        || (!item.bank() && src.is_some() && (bound || item.status == "needs_input"))
+        || (!item.bank()
+            && !(item.public_export() && hidden)
+            && src.is_some()
+            && (bound || item.status == "needs_input"))
     {
         let index = item.index;
         let action = t(if item.bank() {
@@ -633,11 +663,22 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
     } else {
         preview.files.iter().filter(|i| i.alternative()).count()
     };
-    let visible: Vec<_> = preview
+    let mut visible: Vec<_> = preview
         .files
         .iter()
-        .filter(|i| hidden || inbox.show_alternatives || !i.alternative())
+        .filter(|i| i.candidate() && (hidden || inbox.show_alternatives || !i.alternative()))
         .collect();
+    visible.sort_by_key(|i| {
+        if inbox.completed.contains(&i.index) {
+            3
+        } else if !hidden && i.alternative() {
+            2
+        } else if i.binding().is_some() {
+            0
+        } else {
+            1
+        }
+    });
     let count = visible.len();
     let page = inbox.page.min(count.saturating_sub(1) / PAGE);
     let bounds = (!hidden)
@@ -649,10 +690,12 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
                 .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
         })
         .flatten();
-    let summary = if count == 0 {
+    let summary = if preview.files.is_empty() {
         t("connections:inbox.empty")
+    } else if count == 0 {
+        t("connections:inbox.noSources")
     } else {
-        tc("connections:inbox.inspected", preview.files.len(), &[])
+        tc("connections:inbox.sources", count, &[])
     };
     let mut header = row()
         .center_y()
@@ -661,7 +704,7 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
         .gap(tk.r(0.5))
         .child(
             text(summary)
-                .font(tk.tlg(600.))
+                .font(tk.tsm(600.))
                 .color(tk.fg)
                 .role("status")
                 .wrap(),
@@ -741,7 +784,75 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
         }
         section = section.child(controls);
     }
+    if let Some(details) = filtered_files(tk, preview, inbox.show_details, count == 0) {
+        section = section.child(details);
+    }
     section
+}
+
+/// Non-actionable files never consume a result slot. Group identical
+/// recovery guidance so even a whole folder of backups needs no decisions.
+fn filtered_files(tk: &Tk, preview: &Preview, expanded: bool, empty: bool) -> Option<El> {
+    let omitted: Vec<_> = preview.files.iter().filter(|i| !i.candidate()).collect();
+    if omitted.is_empty() {
+        return None;
+    }
+    let copies = omitted.iter().filter(|i| i.status == "duplicate").count();
+    let mut summary = Vec::new();
+    if copies > 0 {
+        summary.push(tc("connections:inbox.copies", copies, &[]));
+    }
+    if copies < omitted.len() {
+        summary.push(tc("connections:inbox.omitted", omitted.len() - copies, &[]));
+    }
+    let mut details = col().w_full().gap(tk.r(0.375));
+    if !empty {
+        details = details.child(
+            row().child(
+                button(
+                    tk,
+                    "inbox-details",
+                    Variant::Ghost,
+                    Size::Sm,
+                    Some(if expanded {
+                        &I::CHEVRON_DOWN
+                    } else {
+                        &I::CHEVRON_RIGHT
+                    }),
+                    &summary.join(" · "),
+                    true,
+                )
+                .expanded(expanded)
+                .on_press(|a: &mut App| {
+                    let st = &mut a.wallets.imports.inbox;
+                    st.show_details = !st.show_details;
+                }),
+            ),
+        );
+    }
+    if expanded || empty {
+        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for item in omitted {
+            groups
+                .entry(reason(item))
+                .or_default()
+                .push(item.index.to_string());
+        }
+        for (message, indices) in groups {
+            let files = tc(
+                "connections:inbox.indices",
+                indices.len(),
+                &[("indices", &indices.join(", "))],
+            );
+            details = details.child(
+                text(format!("{files} · {message}"))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .wrap(),
+            );
+        }
+    }
+    Some(details.key("inbox-filtered"))
 }
 
 pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
@@ -881,14 +992,28 @@ pub(super) fn scene(app: &mut App) {
     crate::wallets::scene_route(app, "/imports");
     app.wallets.imports.inbox.preview = Some(serde_json::from_value(json!({
         "files":[
-            {"index":1,"format":"bitstamp_csv","status":"ready","reason":"recognized","rows":1,"digest":"fixture","overlaps":[{"index":3,"matches":1,"conflicts":0}]},
+            {"index":1,"format":"bitstamp_csv","status":"ready","reason":"recognized","rows":1,"digest":"fixture","suggested_source":3,"overlaps":[{"index":3,"matches":1,"conflicts":0}]},
             {"index":2,"format":"bitstamp_csv","status":"duplicate","reason":"identical","duplicate_of":1},
-            {"index":3,"format":"blockpit_csv","status":"ready","reason":"recognized","digest":"fixture-2","rows":2,"coverage":{"first_date":"2023-02-01","last_date":"2024-01-02","asset_count":1},"overlaps":[{"index":1,"matches":1,"conflicts":0}]},
+            {"index":3,"format":"blockpit_csv","status":"ready","reason":"recognized","digest":"fixture-2","suggested_source":3,"rows":2,"coverage":{"first_date":"2023-02-01","last_date":"2024-01-02","asset_count":1},"overlaps":[{"index":1,"matches":1,"conflicts":0}]},
             {"index":4,"format":"unknown","status":"blocked","reason":"opaque_backup"},
             {"index":5,"format":"unknown","status":"unsupported","reason":"unknown"},
-            {"index":6,"format":"cointracking_csv","status":"ready","reason":"crypto_history","rows":2,"digest":"fixture-3"}
+            {"index":6,"format":"cointracking_csv","status":"ready","reason":"crypto_history","rows":2,"digest":"fixture-3","coverage":{"first_date":"2021-03-08","last_date":"2022-10-12","asset_count":4}},
+            {"index":7,"format":"wallet_material","status":"needs_input","reason":"setup_wallet","digest":"fixture-4"}
         ],"truncated":false
     })).expect("synthetic inbox scene"));
+}
+
+pub(super) fn scene_details(app: &mut App, empty: bool) {
+    scene(app);
+    let st = &mut app.wallets.imports.inbox;
+    st.show_details = true;
+    if empty {
+        st.preview
+            .as_mut()
+            .unwrap()
+            .files
+            .retain(|i| matches!(i.status.as_str(), "blocked" | "unsupported"));
+    }
 }
 
 #[cfg(test)]
@@ -1096,6 +1221,24 @@ mod tests {
         render(&mut rt);
         assert!(has(&rt, "imports-setup-1"));
         assert!(!has(&rt, "imports-setup-2"));
+        assert!(!has(&rt, "inbox-file-2") && !has(&rt, "inbox-file-4"));
+        assert!(has(&rt, "inbox-details") && !has(&rt, "imports-tabs"));
+        rt.click("inbox-details");
+        render(&mut rt);
+        assert!(rt.state.wallets.imports.inbox.show_details);
+        assert!(
+            rt.accessibility_json().to_string().contains(&reason(
+                &rt.state
+                    .wallets
+                    .imports
+                    .inbox
+                    .preview
+                    .as_ref()
+                    .unwrap()
+                    .files[1]
+            ))
+        );
+        assert!(!has(&rt, "inbox-file-2") && !has(&rt, "imports-setup-4"));
         let visible = rt.accessibility_json().to_string();
         assert!(visible.contains("2021-08-15"));
         assert!(visible.contains(&t("connections:inbox.feeConflict")));
@@ -1175,6 +1318,65 @@ mod tests {
         assert_eq!(a.sent.len(), 1);
         assert!(dismiss(&mut a));
         assert!(a.wallets.imports.inbox.completed.is_empty());
+    }
+
+    #[test]
+    fn discarded_files_do_not_consume_pages_or_reopen_the_catalog() {
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        let mut files: Vec<_> = (1..=200).map(|index| json!({"index":index,"format":"unknown","status":"unsupported","reason":"unknown"})).collect();
+        files.push(
+            json!({"index":201,"format":"unknown","status":"blocked","reason":"private_material"}),
+        );
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        let st = &a.wallets.imports.inbox;
+        assert!(st.previewing() && st.paths.is_empty());
+        let preview = st.preview.as_ref().unwrap();
+        assert!(!preview.files.iter().any(Item::candidate));
+        assert!(filtered_files(&a.tk(), preview, false, true).is_some());
+        setup(&mut a, 201);
+        assert_eq!(a.sent.len(), 1);
+    }
+
+    #[test]
+    fn public_selection_prefills_local_review_and_respects_privacy_at_delivery() {
+        let mut a = start();
+        let public = "wpkh(xpub6CFtfy4QXsEUW5CtgE7mZe1Lvs15Yw7ctjdyaDRy89JdhtyM1wFf8uY2BdyJ3JmAFfrHdw77hEit1ebVXxB2dytGAvq9mmQJ2c83G1q8P7A/0/*)";
+        inspect(&mut a, &[PathBuf::from("chosen-directory")]);
+        deliver(
+            &mut a,
+            KIND,
+            json!({"files":[{"index":1,"format":"wallet_material","status":"needs_input","reason":"setup_wallet","digest":"test-hash"}],"truncated":false}),
+        );
+        a.prefs.privacy = Privacy::HideAmounts;
+        setup(&mut a, 1);
+        assert_eq!(a.sent.len(), 1);
+        a.prefs.privacy = Privacy::Normal;
+        setup(&mut a, 1);
+        assert_eq!(a.sent.last().unwrap().1["digest"], "test-hash");
+        let answer = json!({"source_format":"wallet_material","wallet_material":public});
+        a.prefs.privacy = Privacy::HideAmounts;
+        deliver(&mut a, SELECT, answer.clone());
+        assert!(!a.ov.add_open);
+        a.prefs.privacy = Privacy::Normal;
+        setup(&mut a, 1);
+        deliver(&mut a, SELECT, answer);
+        assert!(a.ov.add_open);
+        assert_eq!(a.wallets.add.form_for, "descriptor");
+        assert!(!a.wallets.add.form.sync_after);
+        assert_eq!(a.wallets.add.form.wallet_material.text, public);
+        assert!(a.wallets.add.form.source_file.text.is_empty());
+        assert!(
+            a.sent
+                .iter()
+                .any(|(k, args)| k == "ui.wallets.configuration"
+                    && args["action"] == "import_preview")
+        );
+        assert!(
+            !a.sent
+                .iter()
+                .any(|(k, _)| k.contains("sync") || k.contains("create"))
+        );
     }
 
     #[test]

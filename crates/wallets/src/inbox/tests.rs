@@ -66,6 +66,32 @@ fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
 }
 
 #[test]
+fn identical_validated_tables_ignore_transport_differences_but_keep_the_original_binding() {
+    let dir = Folder::new();
+    for original in [CT, STAMP, BP] {
+        let copy = format!("\u{feff}{}", original.replace('\n', "\r\n"));
+        let paths = [dir.put("original", original), dir.put("copy", &copy)];
+        for order in [
+            [paths[0].clone(), paths[1].clone()],
+            [paths[1].clone(), paths[0].clone()],
+        ] {
+            let result = preview(&order);
+            let rows = &result["files"];
+            assert_eq!(rows[0]["status"], "ready");
+            assert_eq!(rows[1]["duplicate_of"], 1);
+            assert!(rows[1].get("digest").is_none());
+            assert!(rows[0].get("overlaps").is_none());
+            let digest = rows[0]["digest"].as_str().unwrap();
+            assert_eq!(
+                reviewed_selection(&order, 1, digest).unwrap().2,
+                fs::read(&order[0]).unwrap()
+            );
+            assert!(reviewed_selection(&order[1..], 1, digest).is_err());
+        }
+    }
+}
+
+#[test]
 fn ties_and_partially_overlapping_exports_keep_all_choices_open() {
     let folder = Folder::new();
     let a = folder.put("first.csv", CT);
@@ -109,10 +135,70 @@ fn signing_material_is_never_an_import_candidate() {
     let result = preview(paths);
     assert_eq!(result["files"][0]["reason"], "setup_wallet");
     assert_eq!(result["files"][1]["status"], "blocked");
-    for marker in ["xpub", "abandon", "digest"] {
+    assert!(result["files"][1].get("digest").is_none());
+    for marker in ["xpub", "abandon"] {
         assert!(!result.to_string().contains(marker));
     }
     assert!(reviewed_selection(paths, 1, &super::super::sha256_hex(PUBLIC.as_bytes())).is_err());
+}
+
+#[test]
+fn sparrow_export_must_agree_on_both_branches_before_prefill() {
+    let both = PUBLIC.replace("/0/*", "/<0;1>/*");
+    let change = PUBLIC.replace("/0/*", "/1/*");
+    let sparrow = format!("# Combined\n{both}\n# Receive\n{PUBLIC}\n# Change\n{change}");
+    let public = detect::classify(sparrow.as_bytes()).public.unwrap();
+    assert_eq!(
+        detect::classify(both.as_bytes()).public.as_deref(),
+        Some(public.as_str())
+    );
+    assert!(
+        detect::classify(format!("{both}\n{PUBLIC}\n{PUBLIC}").as_bytes())
+            .public
+            .is_none()
+    );
+}
+
+#[test]
+fn public_policy_discards_comments_and_deduplicates_before_handoff() {
+    let dir = Folder::new();
+    let input = format!("# password: private-marker\n{PUBLIC}\n# {WORDS}");
+    let file = dir.put("one", &input);
+    let paths = [
+        file.clone(),
+        dir.put("copy", PUBLIC),
+        dir.put("mixed", format!("{PUBLIC}\n{WORDS}")),
+    ];
+    let result = preview(&paths);
+    let rows = &result["files"];
+    assert_eq!(rows[0]["reason"], "setup_wallet");
+    assert_eq!(rows[1]["duplicate_of"], 1);
+    assert_eq!(rows[1]["reason"], "same_descriptor");
+    assert_eq!(rows[2]["status"], "blocked");
+    for marker in ["private-marker", "xpub", "abandon"] {
+        assert!(!result.to_string().contains(marker));
+    }
+    let digest = rows[0]["digest"].as_str().unwrap();
+    let Selection::Public(public) = selection(&paths, 1, digest).unwrap() else {
+        panic!()
+    };
+    assert!(public
+        .parse::<miniscript::Descriptor<miniscript::DescriptorPublicKey>>()
+        .is_ok());
+    assert!(!public.contains("private-marker") && !public.contains("abandon"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    assert!(reviewed_selection(&paths, 1, digest).is_err());
+    assert!(selection(&paths, 2, digest).is_err());
+    for invalid in [
+        format!("{PUBLIC}\nseed: {WORDS}"),
+        format!("{PUBLIC}#wrong"),
+        PUBLIC.replace("wpkh(", "pkh("),
+        format!("{PUBLIC}\n{PUBLIC}"),
+        format!("{{\"descriptor\":\"{PUBLIC}\",\"seed\":\"{WORDS}\"}}"),
+    ] {
+        fs::write(&file, invalid).unwrap();
+        assert!(selection(&paths, 1, digest).is_err());
+    }
 }
 
 #[test]

@@ -185,23 +185,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         true,
     )
     .on_press(|a: &mut App| a.navigate("/connections"));
-    let intro = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .max_w(tk.r(48.0))
-        .gap(tk.r(0.25))
-        .child(
-            text(t("connections:inbox.title"))
-                .font(tk.tbase(600.0))
-                .color(tk.fg)
-                .role("heading"),
-        )
-        .child(
-            text(t("connections:inbox.intro"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
-        );
+    let intro = col().grow(1.0).min_w(0.0).max_w(tk.r(48.0)).child(
+        text(t("connections:inbox.title"))
+            .font(tk.tbase(600.0))
+            .color(tk.fg)
+            .role("heading"),
+    );
     let header = if sm {
         row()
             .w_full()
@@ -311,6 +300,12 @@ pub fn prime(_app: &mut App) {}
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-smart-import", inbox::scene),
+    ("wallets-smart-import-details", |a| {
+        inbox::scene_details(a, false)
+    }),
+    ("wallets-smart-import-empty", |a| {
+        inbox::scene_details(a, true)
+    }),
     ("wallets-imports", |a| super::scene_route(a, "/imports")),
     ("wallets-imports-light", |a| {
         a.prefs.theme = crate::app::ThemeMode::Light;

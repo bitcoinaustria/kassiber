@@ -45,6 +45,12 @@ cannot yet combine selected rows from different files.
 
 ## Reading the result
 
+The desktop shows the sources you can act on first. Copies, blocked files
+and unsupported formats take no space in the list or its page count. Expand
+the counts below it for file numbers and recovery steps. If no source is
+usable, the steps appear immediately. Clear the preview to pick a source
+manually. Original files stay untouched.
+
 The CLI and `ui.wallets.inbox_preview` return `files` and `truncated`.
 Each file has a one-based `index`, `format`, `status` and `reason`. Where
 available, `rows` counts the data records inspected. The index refers to
@@ -61,9 +67,14 @@ the export includes all activity in the interval.
 | --- | --- | --- |
 | `ready` | A provider reader validated the export. A mixed history uses the full supported crypto scope, including swap legs and fees. | Review the proposed connection, account, coverage, scope and possible overlaps before importing. |
 | `needs_input` | A likely source needs a choice, has a conflicting layout, requires the dedicated reader or serves as evidence. | Use the appropriate route below. A recognized heading alone cannot validate a transaction. |
-| `duplicate` | The same bytes already appeared in a ready or needs-input item in this selection. | Refer to `duplicate_of`. Different exports can still describe the same movement. |
+| `duplicate` | The same bytes, identical cells in a validated provider table, or the same validated public descriptor (`same_descriptor`) already appeared in this selection. | Refer to `duplicate_of`. Different exports can still describe the same movement. |
 | `unsupported` | The content could not be identified. | Check the original export and use a dedicated reader when available. |
 | `blocked` | The file was unreadable, unsafe, over a limit, an unsupported archive, opaque, or flagged by local key or secret screening. | Obtain a smaller, readable public export. A blocked item has no handoff to mapping, attachments or chat. |
+
+A validated Bitstamp, CoinTracking or Blockpit table counts once when the
+provider, header, every field and row order match. A BOM, CSV quoting or a
+different line ending between rows can vary. The selected file still has
+to match its original bytes. Repeated transactions within it stay intact.
 
 For separate validated exports, `overlaps` identifies other file indices with
 the same timestamp, asset and direction. A single record on each side with
@@ -85,7 +96,17 @@ exports together. Expand them to inspect each alternative. These comparisons
 cover the current selection only. Matching terms cannot prove identity.
 
 Ready exports and recognized statements include a SHA-256 `digest` of the
-selected bytes. Treat these fingerprints as private. On explicit desktop selection, the native
+selected bytes. A plain public output descriptor export has a separate
+fingerprint over the canonical public descriptor. Blank lines, a UTF-8 BOM
+and whole-line comments beginning with `#` are discarded. Every remaining line
+must be a valid public descriptor and the full set must describe one policy.
+The reader checks the branches and compares the derived address previews.
+Only this reconstructed descriptor can prefill watch-only review. Inspect
+the addresses and network before saving. Sync is off. Other recognized
+wallet formats can still require manual setup. No private wallet database
+is opened or decrypted.
+
+Treat these fingerprints as private. On explicit desktop selection, the native
 `ui.wallets.inbox_select` route scans the supplied selection again and requires
 the same index, eligible status and digest. For a ready export it returns a
 local path and an import preview token bound to the profile, format and file

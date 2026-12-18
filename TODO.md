@@ -77,10 +77,12 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 ### Import and history
 
 - [ ] **A0–A2 and desktop** — Extend [Smart Import](docs/reference/smart-import.md)
-  past the three validated provider handoffs. Add paired files, extend date and
-  asset coverage to more readers and offer mapping, retention and watch-only setup
-  from verified public exports. Check the right book network before setup.
-  Preserve refusal paths and privacy modes. Keep file access local.
+  past the three validated provider handoffs. Plain public descriptors now
+  open watch-only review. Copies and unusable files are grouped separately.
+  Extend setup to other verified public formats and add paired files,
+  mapping, retention and date and asset coverage for more readers.
+  Check the book network before setup. Preserve refusal paths and privacy
+  modes. Keep file access local.
 - [ ] **A3–A4 + B2** — The inbox suggests a source for fully overlapping
   exports and infers supported crypto scope for mixed histories.
   Add explicit row-group decisions across sources, revision-bound apply,

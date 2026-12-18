@@ -170,8 +170,11 @@ Mitigations, in order of effect:
 [Smart Import](smart-import.md) inspects only selected files and bounded
 folder contents. Keep private keys, seeds and wallet backups elsewhere.
 The mixed-file preview reports numbered results, counts and fingerprints of
-validated exports and recognized statements. Treat fingerprints as private
-because they identify identical files across runs. Only the local setup
+validated exports, recognized statements and canonical public descriptors.
+Treat fingerprints as private because they identify identical files or
+public policies across runs. For plain descriptor exports the local form
+can receive a reconstructed public policy after selection. File comments
+and the original bytes stay out of that handoff. Only the local setup
 form receives a selected path.
 Inspection starts no model, document extraction, network service or sync.
 The native selection interfaces are unavailable to chat and MCP. A confirmed

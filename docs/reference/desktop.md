@@ -549,6 +549,9 @@ local confirmation without a network check. It cannot authorize a payment.
 
 **Wallets & sources → [Smart Import](smart-import.md)** checks files and
 folders locally. **Start with files** leads there after initial book setup.
+The list puts verified selections first. Expand the counts below the list
+to see duplicate and omitted files. Public output descriptors open a
+prefilled watch-only review with sync off.
 Review the date ranges and suggested sources. Smart Import includes
 supported crypto automatically when setting up a mixed export. Open
 **Review → Tools → Find a P2P trade** to compare a payment manually.
