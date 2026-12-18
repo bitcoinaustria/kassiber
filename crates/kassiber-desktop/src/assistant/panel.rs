@@ -155,9 +155,10 @@ fn resize_handle(tk: &Tk) -> El {
         .label(t("assistant:panel.resize"))
         .focusable(true)
         .cursor(rune::Cursor::ResizeColumn)
-        .on_drag(|a: &mut App, d: &mut Drag, _tx: &mut Tx| match d.phase {
+        .on_drag(|a: &mut App, d: &mut Drag, tx: &mut Tx| match d.phase {
             Phase::Down => a.detail.drag_from = Some((width(a, a.shell.window_w), 0.0)),
             Phase::Move | Phase::Up => {
+                tx.instant();
                 if let Some((start, _)) = a.detail.drag_from {
                     set_width(a, Some(start - d.dx));
                 }
@@ -166,8 +167,11 @@ fn resize_handle(tk: &Tk) -> El {
                 }
             }
         })
-        .on_double_press(|a: &mut App, _: &mut Tx| set_width(a, None))
-        .on_key(|a: &mut App, ev: &KeyEvent, _: &mut Tx| {
+        .on_double_press(|a: &mut App, tx: &mut Tx| {
+            tx.instant();
+            set_width(a, None)
+        })
+        .on_key(|a: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             let w = width(a, a.shell.window_w);
             let next = match ev.key {
                 Key::Left => w + 16.0,
@@ -175,11 +179,13 @@ fn resize_handle(tk: &Tk) -> El {
                 Key::Home => MIN_WIDTH,
                 Key::End => MAX_WIDTH,
                 Key::Enter => {
+                    tx.instant();
                     set_width(a, None);
                     return true;
                 }
                 _ => return false,
             };
+            tx.instant();
             set_width(a, Some(next));
             true
         })
@@ -547,7 +553,10 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
                 label,
             )
             .checked(max)
-            .on_press(|a: &mut App| a.detail.maximized = !a.detail.maximized),
+            .on_press(|a: &mut App, tx: &mut Tx| {
+                tx.instant();
+                a.detail.maximized = !a.detail.maximized;
+            }),
         );
     }
     row()
