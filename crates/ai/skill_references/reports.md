@@ -179,15 +179,19 @@ Prefer these rows over summing `capital-gains` output manually.
 
 ## Capital gains
 
-Read the active policy with `ui.profiles.settings`. Pass `pool` (global
-or wallet) and optionally `method` to compare realized gains on processed
+Read the active policy with `ui.profiles.settings`. Reserve
+`ui.profiles.snapshot` and `ui.workspace.overview.snapshot` for questions
+that need other books. Kassiber asks once per answer before sharing them.
+If declined, continue with the active book.
+
+Pass `pool` (global or wallet) and optionally `method` to compare realized gains on processed
 inputs. Explain the year deltas as changes in gross realized gains.
 Tax due depends on separate rules. This read cannot save or activate a
 scenario. Austrian filing calculations still pool across wallets. Ask
 the user to verify their address or wallet boundaries before filing.
 
 Generic books offer global or per-wallet cost basis. For Austrian books,
-`ui.profiles.snapshot` exposes `disposalOrder` and `allowedDisposalOrders`.
+`ui.profiles.settings` exposes `disposal_order` and `disposal_orders`.
 `taxable_first` (default) consumes Neu first in a mixed wallet.
 `tax_free_first` consumes Alt first. Reprocess journals after a change.
 
@@ -207,7 +211,7 @@ Long-term means held more than one year by UTC calendar date. The full
 report (`reports export-pdf`, `export-xlsx`, `export-csv`) adds Form 8949
 rows (Part I/II, boxes C/F before 2025 and I/L from 2025), the Schedule D
 lines 3 and 10, ordinary income by kind and network fees.
-`ui.profiles.snapshot` marks such a book with `taxCountryPreview: true`.
+`ui.profiles.settings` marks such a book with `tax_country_preview: true`.
 
 ## Germany and Switzerland (preview)
 

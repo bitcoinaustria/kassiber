@@ -53,6 +53,10 @@ fn transaction_confirmations_use_the_existing_local_operator_export() {
         .find(|d| get(d, "name") == Some(&s("reports_export")))
         .unwrap();
     let fields = field(field(export, "inputSchema"), "properties");
+    assert_eq!(
+        field(field(fields, "wallets"), "minItems"),
+        &Value::Int(1.into())
+    );
     for (key, option) in [
         ("report", "transaction_confirmation"),
         ("language", "de-CH"),

@@ -191,7 +191,8 @@ row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
 Inside it the lock screen is one glass card about the book it opens, a little
-above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+above centre with a small wordmark, the project catalog name or a generic
+heading, and the book's encryption status. Under
 that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
@@ -396,14 +397,24 @@ Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
 `200000 sat` matches either direction exactly. A bare year such as `2025`
 searches text and dates. Up to eight transactions appear. Enter opens the
-selected transaction in the side panel on the current page. Search reuses
-an existing tab and keeps edited previews open.
+selected transaction in the side panel on the current page. When the book
+refreshes or more matches arrive, the same result stays selected while it
+remains in the list. Search brings an existing tab back into view and keeps
+edited previews open, including unfinished tags, attachment labels and
+links, acquisition classifications and BTCPay review choices. A link draft
+stays with its transaction. Cancelling the link dialog clears the draft.
 
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
-resolves a transaction ID. Paste a complete Bitcoin address to find matching
+resolves a transaction ID. If the full-record search fails, for example
+with an older daemon, the palette warns that matches may be missing and
+keeps the snapshot results available. Search terms can match different fields on the
+same transaction, including a wallet name and an older tag. The eight-result
+limit applies after matching all terms. Paste a complete Bitcoin address to find matching
 wallets using the local Reconcile check. This uses the book's inventory,
-address lists and configured derivation coverage. Multiple matches stay
+address lists and configured derivation coverage. The local check may derive
+addresses for current and retired policies, which can delay other requests
+on books with many policies or deep scans. Multiple matches stay
 visible and a missing match cannot establish that an address is external.
 Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
 Both privacy modes hide wallet and transaction results and suppress those
@@ -419,6 +430,13 @@ and Wayland, which hides window positions, keeps no position
 (`desktop-ui.json`, or `KASSIBER_DESKTOP_PREFS_FILE`): owner-only, written
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
+
+The lock screen uses the project name from the local catalog when
+available and a generic heading otherwise. Choose a neutral project name if
+you share your screen or allow other software to read your local files.
+After unlock, the switcher gets workspace and profile names from the open
+database. Preferences remember the launch target without caching those names.
+See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
 
 The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
@@ -663,6 +681,16 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
+For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
+show the checksummed public descriptor as text or QR, copy it for 30 seconds,
+or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
+up to 32 KiB. Only an explicit action requests the descriptor. Hiding sensitive
+data, leaving Details or locking the book closes the viewer. Anyone with
+the descriptor can follow the wallet's activity. Keep saved copies private.
+**More → Copy wallet export** retrieves the original stored material.
+Encrypted books require the passphrase. For a plaintext book, you enter
+a fixed acknowledgement that does not verify your identity.
+
 The Coins tab includes a read-only UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
 output inventory, and the table shows current unspent transaction outputs with
@@ -779,20 +807,14 @@ inspect a specific transaction. Preview requests a plan without applying it.
 
 Headless runs need `KASSIBER_DESKTOP_PREFS_TOOLING=1` and an absolute
 `KASSIBER_DESKTOP_PREFS_FILE` outside the disposable data root. Seed that
-temporary file with the synthetic book's identity so the route opens the
+temporary file with the synthetic book's launch target so the route opens the
 book. An empty preferences file opens Welcome.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ui": {
-    "identity": {
-      "name": "Coinjoin story",
-      "workspace": "Coinjoin story",
-      "profile": "whirlpool",
-      "country": "AT",
-      "encrypted": false
-    }
+    "launchBook": { "target": "launch", "encrypted": false, "customBackend": false }
   }
 }
 ```
@@ -1008,6 +1030,11 @@ stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
 
+Review also lists stored report blockers, including unresolved loan
+collateral. It reads stored data on entry and after the book changes.
+The all-clear state requires an explicit ready result for the current book.
+The sidebar count still measures the journal and transfer queues.
+
 Reports shows one tax year from `ui.reports.capital_gains`: whether it can be
 filed, its result and how that result is built, and the files that carry it.
 It lists no rows; those stay on Transactions. Proceeds, cost basis, and
@@ -1023,15 +1050,20 @@ Rows dated before 2022 have no crypto field in any year. 2022 is reported
 whole under the new rules, as if the taxpayer opted for them for January and
 February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
 screen does not recognise reads as generic, never as Austrian. While the
-completeness read is still loading, the readiness pill says so and nothing is
+completeness read is still loading, the readiness notice says so and nothing is
 marked Provisional; a failed read or one without completeness stays
 "Completeness unknown". The page also reads the core's report barrier
 (`ui.report.blockers`, the same maintained read as the report): its own checks
 name the specific cause first, but the year never reads "Ready for reports"
 while the core answers `ready: false`, has not answered, or failed to answer;
 the notice then shows the core's first blocker (a pending Silent Payments scan,
-for example) and how many more there are. When a readiness notice names a
-blocker, the header pill is hidden rather than repeating it.
+for example) and how many more there are. The notice wraps above the metrics.
+When collateral is the only blocker, the notice links to the affected
+transaction. A refresh failure links to Wallets & sources to check the
+connection, since that failure may be known only to the current report
+request. With several blockers, open Review to see stored blockers and
+the number of unresolved collateral groups. The collateral entry in Review
+and any PDF preview blocked by collateral link to the same transaction.
 
 The breakdown card starts with a compact annual summary. An Austrian book
 shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801
@@ -1075,18 +1107,25 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-**Exports** lists six destinations. Select a row to
-review the options for that report. Opening a row or choosing a format does
-not write a file. Tax, wealth and summary offer **PDF preview** and a direct
-save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
-without rendering a PDF. The tax report covers the year's E 1kv for an
-Austrian book or the complete history for a generic one. The bookkeeping
-handoff exports as XLSX. The ledger's own exports stay on Transactions.
+**Exports** groups the six destinations by task.
 
-The summary dialog lets you choose wallets and current balances. Below
-the divider, **Source of funds** opens the payment selector and the audit
-package opens its own scope and contents dialog. Both have separate
-disclosure controls.
+- **Tax and bookkeeping** offers the year's E 1kv for an Austrian book or
+  the full history for other books, plus the annual bookkeeping handoff (XLSX).
+- **Assets** shows the tax year for **Portfolio performance** (the summary
+  PDF) and the cutoff date for the wealth statement.
+- **Evidence** offers the audit package and **Source of funds**. Each has
+  its own selection and disclosure controls.
+
+Selecting a PDF shows a live preview beside the options or below them in
+a narrow window. **Enlarge** opens the full viewer. Changing options or
+formats writes no file. Selecting XLSX or CSV for tax or wealth closes
+the preview. The ledger's own exports stay on Transactions.
+
+For portfolio and wealth exports, search wallets by name or chain. **Select
+matches** adds the visible wallets to the checklist. **Apply** confirms the
+selection and updates the preview. If a refresh removes all selected wallets,
+choose at least one again before previewing or saving. The summary also lets
+you choose whether to include current balances.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1114,12 +1153,11 @@ in-memory drawing. When you open a PDF from an export dialog, Escape
 returns to that dialog before saving. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. In the preview, open **PDF options**
-with the sliders and check **Names and IDs for this PDF only**.
-Turning on the switch in Reports or
-Exit tax also enables them for subsequent exports from that form until
-you turn the switch off or leave the page. Changing the tax year within
-Reports keeps the setting.
+Names and IDs are off by default. In Reports choose **This PDF** for a
+single version or **This visit** for subsequent exports until you revoke
+permission or leave Reports. Changing wallets, year or format clears the
+one-PDF permission. The expanded viewer also offers **Names and IDs for
+this PDF only** in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click
 this control to revoke access for subsequent exports.
@@ -1455,11 +1493,13 @@ The Rune desktop's handling lives in `crates/kassiber-desktop/src/osleaks/`. The
 privacy rules are in
 [privacy and security](privacy-and-security.md#operating-system-surfaces).
 
-- **Copies** go through `osleaks::clipboard::copy` (`settings::effects::copy`
-  delegates to it). Never call `Tx::copy` directly. macOS writes the
-  pasteboard on a `kassiber-clipboard` worker thread: current host only, plus
-  the concealed and transient nspasteboard.org types. Windows and Linux use
-  Rune's `copy_secret`. **Settings → Privacy → Clear clipboard after copy**
+- **Copies** go through `osleaks::clipboard`. Never call `Tx::copy` directly.
+  On macOS the event thread publishes one host-only pasteboard item with
+  the concealed and transient nspasteboard.org types. The
+  `kassiber-clipboard` worker handles timed clearing. Windows and Linux use
+  Rune's `copy_secret`. The descriptor viewer waits for Rune to confirm the
+  copy before showing success. It cancels a still-pending write after five
+  seconds or when the view is dismissed. **Settings → Privacy → Clear clipboard after copy**
   (`clearClipboard`) sets the 30-second clear. Locking the session and
   quitting clear a copy that is still held.
 - **Hide amounts while the screen is shared** (`hideAmountsWhileScreenShared`
@@ -1670,15 +1710,24 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-The Coverage column replaces "Last activity", and the metric that counted
-wallets with any transaction as "Up to date" now counts current sources.
+The balance card shows BTC and its fiat value when a market rate is available.
+Select the amount to switch the main currency. The second card shows transaction
+counts, the tax-free split when available, and any sync or coverage issues.
+Coverage counts sources current for today, even when the table shows a past period.
+
+When the window narrows or a docked chat takes more space, the second card
+moves below the balance. The table drops composition bars first, then moves
+details under each wallet name. If the remaining columns still do not fit,
+scroll horizontally to reach the balances and actions. Choose
+**Sort** to change the field and select the current field to reverse the order.
+Closing the dock restores the wider layout.
 
 ```
  Wallets & sources                                     [ + Add wallet ]
- ┌───────────────┬───────────────┬────────────────┐
- │ Total balance │ Current       │ Needs action   │
- │ 1.2345 BTC    │ 4 of 6        │ 2              │
- └───────────────┴───────────────┴────────────────┘
+ ┌────────────────────────┐ ┌──────────────────────┐
+ │ Wallet balance         │ │ Transactions     128 │
+ │ 1.23450000 BTC         │ │ Current        4 / 6 │
+ └────────────────────────┘ └──────────────────────┘
  Wallets & sources  6     [ Search wallets ] [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
@@ -1737,6 +1786,8 @@ whose wallets are all hidden indicates that its wallet links still exist.
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
   **Collapse all** reduces the sections to their headers and payment methods.
+  At narrow widths, payment methods and sync warnings wrap below the store
+  name. **Manage**, the balance and the actions menu share a separate row.
   **Manage** opens payment methods, the latest record sync status and
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.

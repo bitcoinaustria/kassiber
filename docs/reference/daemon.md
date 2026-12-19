@@ -329,6 +329,13 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
+The command palette calls `ui.transactions.list` with `match_all_terms: true`
+and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
+must occur literally in a field or tag on the same transaction. Both the
+query and the record use Unicode lowercase, preserving accents. The filter
+applies before counting and paging and is bound to the cursor. Omitting the
+flag preserves the usual single-pattern search.
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display
@@ -413,11 +420,17 @@ document bytes, backend identities, descriptors, xpubs, and raw importer JSON
 are removed before provider context. The kind is AI-only and intentionally
 absent from the desktop invoke allowlist.
 
-`ui.report.blockers` (read, arguments ignored) is the core's report-readiness
-barrier: `ready` and the `blockers` that hold the book's reports back. It is
-a maintained read like `ui.reports.capital_gains` (a book whose report-read
-refresh policy is on may refresh first; nothing else leaves the machine). The
-AI tools and the desktop Reports page read it.
+`ui.report.blockers` returns the core's `ready` verdict and the book's
+`blockers`. By default this is a maintained read like
+`ui.reports.capital_gains`. A book whose report-read refresh policy is on
+may refresh first. Desktop Review uses `ui.report.blockers.snapshot` to read
+stored state without maintenance. Older daemons reject this distinct request,
+and Review then shows readiness as unavailable. The Reports page and AI tools
+keep their existing refresh policies. The collateral blocker includes the
+number of unresolved groups in `group_count` and the `transaction_id` of
+the first group's invalid entry or latest unmatched return.
+Strict report failures with code `loan_return_unresolved` include the first
+such target in `details.transaction_id`.
 
 `ui.transfers.dismissals.list` reads the profile's transfer-candidate
 dismissals (`include_expired`, `limit` up to 500) with both legs' full ids,
@@ -471,8 +484,17 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. `ui.workspace.overview.snapshot` is AI-readable only for the
-chat's frozen workspace and keeps every profile/book boundary visible.
+categories. Its readiness section omits the collateral blocker's
+`group_count` and `transaction_id`.
+
+Chat requires explicit consent for the first profile list
+or book-set overview per answer, including in full access mode. Both reads
+are limited to the original workspace and keep every book boundary visible.
+The consent record has `can_allow_session: false`. An explicit
+`allow_session` response is reduced to `allow_once`. Denial and timeout
+apply to both tools for the rest of the answer. The daemon ignores any
+caller-supplied `options.provider_session_id` and never resumes a native
+session that received cross-book data.
 
 `ui.journals.quarantine.groups` (quarantine counts and msat totals by reason
 and root cause, with a journal-state-bound member cursor) and
@@ -1854,6 +1876,17 @@ interactive prompt only if a controlling TTY is attached. The desktop's
 supervisor uses the existing `auth_required` challenge and a secret-store bridge whose
 passphrase reply is consumed in daemon memory; terminal broker workers use
 inherited anonymous fds and never put the passphrase in daemon JSON.
+
+## Public Bitcoin output descriptor
+
+`ui.wallets.output_descriptor` is an explicit desktop-only, admin-class
+request. It requires `expected_scope` and an exact `wallet` id in the active
+book. It returns just that id and a checksummed `descriptor` built from
+typed public Bitcoin keys. A combined policy must expand back to the wallet's
+receive and change branches. Invalid or ambiguous material fails without
+returning the parser input. Liquid, Silent Payments and spending keys are
+excluded. There is no backend request, file argument, AI tool or MCP tool.
+The desktop excludes this reply from its shared cache.
 
 ## Reveal kinds (local-auth round-trip)
 

@@ -197,7 +197,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.custody.review.plan ui.transfers.rules.list ui.saved_views.list
     ui.networks.binding ui.networks.inventory ui.networks.plan ui.networks.partition_plan
     ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage
-    ui.audit.changes_since_last_answer
+    ui.audit.changes_since_last_answer ui.report.blockers.snapshot
     ui.audit.evidence.summary ui.review.worklist ui.maintenance.settings
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
@@ -299,7 +299,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    wallets.reveal_descriptor backends.reveal_token daemon.shutdown
+    ui.wallets.output_descriptor wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
 fn registry(groups: [(Capability, &'static str); 4]) -> HashMap<&'static str, Capability> {

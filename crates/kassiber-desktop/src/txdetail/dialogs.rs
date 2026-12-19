@@ -396,7 +396,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                     None,
                     false,
                 ))
-                .child(area)
+                .child(if busy { area.inert() } else { area })
                 .child(status_row),
         )
         .child(
@@ -422,8 +422,11 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
 }
 
 fn close_links(a: &mut App) {
-    if let Some(o) = a.detail.open.as_mut() {
+    if let Some(o) = a.detail.open.as_mut()
+        && o.busy.links == 0
+    {
         o.links_open = false;
+        a.detail.links = Default::default();
     }
 }
 

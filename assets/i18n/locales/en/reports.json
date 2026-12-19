@@ -317,7 +317,24 @@
       "title": "No taxable rows",
       "detail": "No disposal or filing-field rows are currently included in the {{year}} package."
     },
-    "loanReturn": "Review the collateral return in Transactions. Check the linked payments and any outstanding difference.",
+    "collateralGroups_one": "One collateral balance needs review.",
+    "collateralGroups_other": "{{count}} collateral balances need review. Open the first affected transaction to check the amount and loan link.",
+    "openTransaction": "Open transaction",
+    "openReview": "Open review",
+    "open": "Open",
+    "loanReturn": "Collateral does not reconcile. Check the amounts and loan links for the pledge and any returns.",
+    "reasons": {
+      "no_active_profile": "Select a book.",
+      "no_wallets": "Add a wallet or source.",
+      "no_transactions": "The book has no transactions yet.",
+      "sync_failed": "A source could not refresh. Check the connection.",
+      "custody_component_integrity": "Custody entries are incomplete or inconsistent.",
+      "source_overlap": "Check for overlapping wallet sources.",
+      "journal_quarantine": "Review the quarantined journal entries below.",
+      "ownership_transfer_review": "Review ownership changes in Transfers.",
+      "unreviewed_swap_candidates": "Review proposed swaps in Transfers.",
+      "missing_prices": "Add missing transaction prices."
+    },
     "coreBlocked": {
       "title": "Not ready for reports",
       "detail": "Kassiber's report checks found something to resolve before filing.",
@@ -378,6 +395,24 @@
     "notes": "Tax estimate notes"
   },
   "files": {
+    "taxGroup": "Tax and bookkeeping",
+    "assetsGroup": "Assets",
+    "auditGroup": "Evidence",
+    "allYears": "Full report",
+    "allPeriod": "All years",
+    "bookOrCase": "Book or case",
+    "singlePayment": "One payment",
+    "nameScope": "Names and IDs",
+    "scopeOff": "Off",
+    "scopeOnce": "This PDF",
+    "scopeVisit": "This visit",
+    "expand": "Enlarge",
+    "pdfPages_one": "{{count}} page",
+    "pdfPages_other": "{{count}} pages",
+    "privatePortfolio": "Each wallet shows its custody type in place of its name.",
+    "privateWealth": "Wallets are grouped by custody type.",
+    "privateTax": "Amounts and dates remain visible.",
+    "snapshotDetail": "In addition to the closing balance for this period",
     "title": "Exports",
     "format": "Format",
     "revoke": "Stop including names and IDs",
@@ -402,6 +437,11 @@
     "scopeLoading": "Loading wallets…",
     "scopeError": "Could not load wallets. Reopen Reports.",
     "walletPicker": {
+      "search": "Search wallets",
+      "clear": "Clear selection",
+      "apply": "Apply",
+      "empty": "No matching wallets",
+      "matches": "Select matches",
       "all": "All ({{count}})",
       "some": "{{selected}} of {{total}}",
       "choose": "Choose wallets"
@@ -458,7 +498,7 @@
       "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
-      "title": "Summary report",
+      "title": "Portfolio performance",
       "detail": "Portfolio {{year}} · PDF",
       "someWallets": "{{selected}} of {{total}} wallets",
       "oneWallet": "1 wallet",

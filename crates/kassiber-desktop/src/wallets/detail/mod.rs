@@ -15,6 +15,7 @@
 mod actions;
 mod archive;
 mod coins;
+mod descriptor;
 mod dialogs;
 mod hero;
 mod history;
@@ -286,6 +287,7 @@ pub struct State {
     pub edit: Option<EditForm>,
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
+    output: Option<Box<descriptor::Output>>,
     pub archive: Option<archive::ArchiveForm>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
@@ -410,21 +412,14 @@ pub fn fiat(app: &App) -> (String, f64) {
     }
 }
 
-/// `eurRateMissing`.
+/// List, store subtotals and detail must use the same quote as the displayed amount.
 pub fn rate_missing(app: &App) -> bool {
-    app.snapshot()
-        .map(|s| {
-            let book = s
-                .market_rate
-                .as_ref()
-                .and_then(|m| m.fiat_currency.clone())
-                .unwrap_or_else(|| "EUR".into())
-                .to_uppercase();
-            s.price_eur <= 0.0
-                || s.price_eur.is_nan()
-                || (book == "EUR" && s.fiat.completeness.market_rate_missing)
-        })
-        .unwrap_or(true)
+    let Some(s) = app.snapshot() else { return true };
+    let book = s.book_currency();
+    s.fiat_currency() != book
+        || crate::overview::assets::btc_rate(s).is_none()
+        // Only EUR and USD have dedicated fallback prices in the snapshot.
+        || (!matches!(book.as_str(), "EUR" | "USD") && s.market_rate_value().is_none())
 }
 
 /// `formatBtc`: `₿ X.XXXXXXXX`, optionally signed with `+ ` / `− `.
@@ -662,9 +657,11 @@ fn current(app: &App) -> Option<Conn> {
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(c) = current(app) else { return false };
+    let mut changed = descriptor::poll(app, tx);
+    let Some(c) = current(app) else {
+        return changed;
+    };
     actions::take_pending_copy(app, tx);
-    let mut changed = false;
     if app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
@@ -725,6 +722,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        descriptor::TAG => descriptor::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
         "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
@@ -806,6 +804,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             d.delete = None;
         } else if d.archive.is_some() {
             d.archive = None;
+        } else if d.output.is_some() {
+            d.output = None;
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
@@ -897,6 +897,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         Tab::Details => page.children(info::panel(app, tk, c, width)),
     };
     dialogs::mount(app, tk, layer, c);
+    descriptor::dialog(app, tk, layer, c);
     archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);

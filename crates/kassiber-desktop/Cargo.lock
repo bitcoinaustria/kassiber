@@ -629,6 +629,7 @@ dependencies = [
  "miniz_oxide",
  "objc2",
  "objc2-foundation",
+ "qr_code",
  "rune",
  "rune-kit",
  "rune-notify",
@@ -906,6 +907,12 @@ source = "git+https://github.com/anomalyco/rune?rev=974a6c17c2a99c0d04e817ebe3fb
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "qr_code"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43d2564aae5faaf3acb512b35b8bcb9a298d9d8c72d181c598691d800ee78a00"
 
 [[package]]
 name = "quote"

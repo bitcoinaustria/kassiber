@@ -94,6 +94,9 @@ const MAINTAINED_READS: &[&str] = &[
 
 /// The audit package's evidence surface; its PDF/package export stays unported.
 const EVIDENCE_SUMMARY: &str = "ui.audit.evidence.summary";
+// A distinct kind makes older daemons refuse this read instead of silently
+// ignoring an unfamiliar argument and starting report maintenance.
+const STORED_BLOCKERS: &str = "ui.report.blockers.snapshot";
 /// Seal the open book's replay bundle into the managed exports directory
 /// (docs/reference/replay-bundle.md); the desktop confirms and supplies the
 /// passphrase.
@@ -143,6 +146,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    "ui.wallets.output_descriptor",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
@@ -151,6 +155,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
     "ui.sources.groups",
+    STORED_BLOCKERS,
     "ui.reports.wealth_preview",
     "ui.reports.preview_layout",
     "ui.reports.export_wealth_pdf",
@@ -266,6 +271,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     }));
     kinds.extend(rates::KINDS);
     kinds.push("ui.report.blockers");
+    kinds.push(STORED_BLOCKERS);
     kinds.extend(transactions::AUDIT_KINDS);
     kinds.push(EVIDENCE_SUMMARY);
     kinds.push("ui.review.worklist");
@@ -302,12 +308,13 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.import_preview");
     kinds.push("ui.wallets.analyze_file");
     kinds.extend(imports::KINDS);
-    kinds.extend(
-        wallets::KINDS
-            .iter()
-            .copied()
-            .filter(|k| ["ui.wallets.preview_descriptor"].contains(k)),
-    );
+    kinds.extend(wallets::KINDS.iter().copied().filter(|k| {
+        [
+            "ui.wallets.preview_descriptor",
+            "ui.wallets.output_descriptor",
+        ]
+        .contains(k)
+    }));
     kinds.push("ui.wallets.detect_script_types");
     kinds.extend(services::kinds().filter(|k| connections::KINDS.contains(k)));
     kinds.extend(services::kinds().filter(|k| sources::KINDS.contains(k)));
@@ -988,6 +995,14 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
+        if kind_text == "ui.wallets.output_descriptor"
+            && args
+                .as_ref()
+                .and_then(|a| get(a, "expected_scope"))
+                .is_none()
+        {
+            return Err(AppError::new("validation", "Expected book scope is required").into());
+        }
         if let Some(Value::Dict(pairs)) = &args {
             if pairs
                 .iter()
@@ -1101,6 +1116,16 @@ impl Daemon {
                 true,
             );
             return Ok((Some(record), false));
+        }
+        if kind_text == STORED_BLOCKERS {
+            if let Some(locked) = self.open_lazily(&request_id)? {
+                return Ok((Some(locked), false));
+            }
+            let payload = self.book_mut()?.report_blockers(None)?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
         }
         if MAINTAINED_READS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {

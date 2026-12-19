@@ -214,7 +214,11 @@ fn embedded_catalog_has_every_definition() {
             tool.requires_consent()
                 == (tool.kind_class == KindClass::Mutating
                     || tool.egresses
-                    || tool.name == "ui.source_funds.evidence.inspect")
+                    || tool.name == "ui.source_funds.evidence.inspect"
+                    || matches!(
+                        tool.name.as_str(),
+                        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
+                    ))
         );
         let definition = tool.to_responses_tool();
         assert_eq!(get(&definition, "strict"), Some(&Value::Bool(false)));

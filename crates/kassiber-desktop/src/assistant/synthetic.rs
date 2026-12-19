@@ -756,6 +756,29 @@ pub fn load_long_cash_flow(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+pub fn load_books(a: &mut App) {
+    let name = "ui.profiles.snapshot";
+    let mut m = assistant("books-request", "");
+    m.status = MsgStatus::Streaming;
+    let mut c = call("books", name, ToolStatus::AwaitingConsent, json!({}), None);
+    c.needs_consent = true;
+    m.tool_calls.push(c);
+    a.assistant.messages = vec![Msg::new("ask-books", Role::User, "Compare these books."), m];
+    a.assistant.pending_consents = vec![Consent {
+        call_id: "books".into(),
+        name: name.into(),
+        summary: "Include all books?".into(),
+        arguments_preview: json!({}),
+        review_preview: None,
+        reversible: false,
+        egresses: false,
+        can_allow_session: false,
+    }];
+    a.assistant.streaming = true;
+    a.assistant.synthetic = true;
+    a.assistant.book = super::chat::book_now(a);
+}
+
 /// Only the visuals turn: every visual source.
 pub fn load_visuals(a: &mut App) {
     a.assistant.messages = visuals();
