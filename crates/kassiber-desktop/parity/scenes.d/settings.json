@@ -318,9 +318,9 @@
    }
   },
   {
-   "name": "settings-theme-select",
+   "name": "settings-language-select",
    "rune": {
-    "scene": "settings-theme-select",
+    "scene": "settings-language-select",
     "args": []
    },
    "tauri": {
@@ -332,7 +332,7 @@
      },
      {
       "click": {
-       "css": "#settings-theme"
+       "css": "#settings-language"
       }
      },
      {
