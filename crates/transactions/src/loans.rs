@@ -260,6 +260,7 @@ pub struct Collateral {
     // Balance immediately after each movement in chronological order.
     balances: Vec<(i64, i128)>,
     pub invalid: bool,
+    invalid_transaction: Option<String>,
 }
 
 impl Collateral {
@@ -277,6 +278,15 @@ impl Collateral {
             && self.balances[split - 1..]
                 .iter()
                 .all(|(_, balance)| *balance >= amount)
+    }
+
+    /// Prefer the first invalid leg. For a shortfall open the latest return.
+    pub fn review_transaction(&self) -> Option<&str> {
+        self.invalid_transaction
+            .as_ref()
+            .or_else(|| self.returns.last())
+            .or_else(|| self.locks.first())
+            .map(String::as_str)
     }
 
     pub fn needs_review(&self) -> bool {
@@ -326,21 +336,33 @@ pub fn collateral(conn: &Connection, profile: &str) -> Result<Vec<Collateral>> {
         }
         let Some((amount, at)) = leg else {
             group.invalid = true;
+            group
+                .invalid_transaction
+                .get_or_insert_with(|| id.to_owned());
             continue;
         };
         group.invalid |= get(row, "excluded") != Some(&Value::from(0))
             || text(row, "direction") != if lock { "outbound" } else { "inbound" };
         group.remaining += if lock { amount } else { -amount };
         group.invalid |= group.remaining < 0;
+        if group.invalid {
+            group
+                .invalid_transaction
+                .get_or_insert_with(|| id.to_owned());
+        }
         group.balances.push((at, group.remaining));
     }
     Ok(groups.into_values().collect())
 }
 
 pub fn needs_review(conn: &Connection, profile: &str) -> Result<bool> {
+    Ok(first_unresolved(conn, profile)?.is_some())
+}
+
+pub fn first_unresolved(conn: &Connection, profile: &str) -> Result<Option<Collateral>> {
     Ok(collateral(conn, profile)?
-        .iter()
-        .any(Collateral::needs_review))
+        .into_iter()
+        .find(Collateral::needs_review))
 }
 
 fn open_locks(conn: &Connection, profile: &str, marks: &[Value]) -> Result<Vec<Value>> {

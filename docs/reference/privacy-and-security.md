@@ -478,7 +478,9 @@ browser's normal GitHub cookies and privacy context.
 No other Kassiber-owned path makes network calls. CLI `rates set`, `rates
 latest`, `rates range`, and `rates pairs`; journal processing; metadata CRUD;
 and reports are fully offline unless the user enabled their documented
-report-read sync feature. The desktop daemon kind `ui.rates.latest` is a
+report-read sync feature. Opening Review reads report blockers with
+`local_only: true` and skips that refresh even when enabled.
+The desktop daemon kind `ui.rates.latest` is a
 different, explicitly live refresh operation and is rejected unless the
 per-book market-rate permission is enabled.
 

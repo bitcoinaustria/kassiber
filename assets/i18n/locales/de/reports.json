@@ -317,7 +317,24 @@
       "title": "Keine steuerpflichtigen Zeilen",
       "detail": "Das Paket für {{year}} enthält derzeit keine Veräußerungen und keine Zeilen mit Kennzahl."
     },
-    "loanReturn": "Prüfe die Rückgabe der Kreditsicherheit unter „Transaktionen“. Kontrolliere die verknüpften Buchungen und eine mögliche Differenz.",
+    "collateralGroups_one": "Eine Kreditsicherheit ist nicht abgestimmt.",
+    "collateralGroups_other": "{{count}} Kreditsicherheiten sind nicht abgestimmt. Öffne die erste betroffene Buchung, um Betrag und Zuordnung zu prüfen.",
+    "openTransaction": "Buchung öffnen",
+    "openReview": "Prüfliste öffnen",
+    "open": "Öffnen",
+    "loanReturn": "Die Kreditsicherheit ist nicht abgestimmt. Prüfe die Beträge und die Zuordnung zum Kredit.",
+    "reasons": {
+      "no_active_profile": "Wähle ein Buch aus.",
+      "no_wallets": "Füge eine Wallet oder eine Quelle hinzu.",
+      "no_transactions": "Das Buch enthält noch keine Transaktionen.",
+      "sync_failed": "Eine Quelle konnte nicht aktualisiert werden. Prüfe die Verbindung.",
+      "custody_component_integrity": "Die Zuordnung der Verwahrung ist unvollständig oder widersprüchlich.",
+      "source_overlap": "Prüfe, ob mehrere Quellen dieselben Buchungen enthalten.",
+      "journal_quarantine": "Kläre die zurückgestellten Buchungen in der Prüfliste.",
+      "ownership_transfer_review": "Prüfe die Eigentumswechsel unter Übertragungen.",
+      "unreviewed_swap_candidates": "Prüfe die vorgeschlagenen Swaps unter Übertragungen.",
+      "missing_prices": "Ergänze die fehlenden Transaktionskurse."
+    },
     "coreBlocked": {
       "title": "Noch nicht bereit für Berichte",
       "detail": "Kassibers Berichtsprüfung hat offene Punkte gefunden, die vor der Einreichung geklärt werden müssen.",

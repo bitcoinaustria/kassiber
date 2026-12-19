@@ -1106,9 +1106,16 @@ impl Daemon {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }
-            let auto_sync = self.book_mut()?.maintain_for_read()?;
+            // The review inbox only needs the stored snapshot. Mounting it
+            // must never start read maintenance or contact a provider.
+            let local = kind_text == "ui.report.blockers"
+                && args.as_ref().and_then(|a| get(a, "local_only")) == Some(&Value::Bool(true));
+            let auto_sync = if local {
+                None
+            } else {
+                self.book_mut()?.maintain_for_read()?
+            };
             if kind_text == "ui.report.blockers" {
-                // Python's handler ignores its arguments.
                 let payload = self.book_mut()?.report_blockers(auto_sync.as_ref())?;
                 return Ok((
                     Some(with_request_id(success(&kind_text, payload), &request_id)),
