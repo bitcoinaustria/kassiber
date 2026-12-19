@@ -416,9 +416,10 @@ absent from the desktop invoke allowlist.
 `ui.report.blockers` returns the core's `ready` verdict and the book's
 `blockers`. By default this is a maintained read like
 `ui.reports.capital_gains`. A book whose report-read refresh policy is on
-may refresh first. Desktop Review sends `local_only: true` to skip maintenance
-and read the stored state only. The Reports page and AI tools keep their
-existing refresh policies. The collateral blocker includes the
+may refresh first. Desktop Review uses `ui.report.blockers.snapshot` to read
+stored state without maintenance. Older daemons reject this distinct request,
+and Review then shows readiness as unavailable. The Reports page and AI tools
+keep their existing refresh policies. The collateral blocker includes the
 number of unresolved groups in `group_count` and the `transaction_id` of
 the first group's invalid entry or latest unmatched return.
 Strict report failures with code `loan_return_unresolved` include the first

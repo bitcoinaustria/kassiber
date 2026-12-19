@@ -318,8 +318,8 @@
       "detail": "Das Paket für {{year}} enthält derzeit keine Veräußerungen und keine Zeilen mit Kennzahl."
     },
     "collateralGroups_one": "Eine Kreditsicherheit ist nicht abgestimmt.",
-    "collateralGroups_other": "{{count}} Kreditsicherheiten sind nicht abgestimmt. Öffne die erste betroffene Buchung, um Betrag und Zuordnung zu prüfen.",
-    "openTransaction": "Buchung öffnen",
+    "collateralGroups_other": "{{count}} Kreditsicherheiten sind nicht abgestimmt. Öffne die erste betroffene Transaktion, um Betrag und Zuordnung zu prüfen.",
+    "openTransaction": "Transaktion öffnen",
     "openReview": "Prüfliste öffnen",
     "open": "Öffnen",
     "loanReturn": "Die Kreditsicherheit ist nicht abgestimmt. Prüfe die Beträge und die Zuordnung zum Kredit.",

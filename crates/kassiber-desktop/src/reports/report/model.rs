@@ -1017,6 +1017,13 @@ pub fn readiness(
                 ));
             }
             let blocking = blockers.is_empty() || blockers.iter().any(|b| b.blocking);
+            // A refresh can fail before the source records a persistent
+            // blocker. Review only knows stored facts, so offer repair here.
+            let destination = if first.is_some_and(|b| b.id == "sync_failed") {
+                "/connections"
+            } else {
+                "/review"
+            };
             let mut notice = ready(
                 t("reports:readiness.coreBlocked.title"),
                 detail,
@@ -1026,7 +1033,7 @@ pub fn readiness(
                 } else {
                     Glyph::Alert
                 },
-                Some("/review"),
+                Some(destination),
             );
             if let [only] = blockers.as_slice() {
                 notice.collateral = only.transaction_id.clone();
@@ -1380,6 +1387,26 @@ mod tests {
             .detail,
             "3 quarantined items should be resolved before filing."
         );
+    }
+
+    #[test]
+    fn a_refresh_failure_opens_connections_even_without_stored_source_errors() {
+        let core = CoreReadiness::parse(&json!({"ready":false, "blockers":[
+            {"id":"sync_failed","severity":"blocking"}
+        ]}));
+        let got = readiness(
+            &generic(),
+            2.0,
+            2025,
+            Some(&complete()),
+            false,
+            0,
+            &core,
+            &[],
+        );
+        assert_eq!(got.detail, t("reports:readiness.reasons.sync_failed"));
+        assert_eq!(got.href, Some("/connections"));
+        assert_eq!(got.tone, Tone::Alert);
     }
 
     #[test]

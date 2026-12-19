@@ -403,8 +403,8 @@ pub fn mount(app: &mut App) {
 
 fn load_blockers(app: &mut App) {
     let ticket = app.send_ticket(
-        "ui.report.blockers",
-        json!({"expected_scope":app.expected_scope(),"local_only":true}),
+        "ui.report.blockers.snapshot",
+        json!({"expected_scope":app.expected_scope()}),
         "review.blockers",
     );
     let r = &mut app.review.rv;
@@ -1576,7 +1576,7 @@ mod remount_tests {
         use crate::app::tests::{inject_ticket, quiet_app};
         let mut app = quiet_app();
         app.review.scope = app.expected_scope().to_string();
-        let kind = "ui.report.blockers";
+        let kind = "ui.report.blockers.snapshot";
         let tag = "review.blockers";
         let ready = || Reply {
             kind: kind.into(),
@@ -1590,7 +1590,6 @@ mod remount_tests {
         load_blockers(&mut app);
         let (request_kind, args) = app.sent.last().unwrap();
         assert_eq!(request_kind, kind);
-        assert_eq!(args["local_only"], true);
         assert_eq!(args["expected_scope"], app.expected_scope());
         let id = app
             .pending
@@ -1601,6 +1600,29 @@ mod remount_tests {
             .clone();
         app.deliver_as(tag, &id, ready());
         assert_eq!(app.review.rv.readiness, CoreReadiness::Ready);
+    }
+
+    #[test]
+    fn an_older_daemon_cannot_trigger_a_maintained_fallback() {
+        use crate::app::tests::{inject_ticket, quiet_app};
+        let mut app = quiet_app();
+        app.review.scope = app.expected_scope().to_string();
+        let kind = "ui.report.blockers.snapshot";
+        let tag = "review.blockers";
+        let (id, ticket) = inject_ticket(&mut app, kind, tag);
+        rv(&mut app).blockers_ticket = Some(ticket);
+        rv(&mut app).blockers_generation = app.book_generation;
+        app.deliver_as(
+            tag,
+            &id,
+            Reply {
+                kind: kind.into(),
+                error: Some("unsupported_kind".into()),
+                ..reply(Value::Null)
+            },
+        );
+        assert_eq!(app.review.rv.readiness, CoreReadiness::Unavailable);
+        assert!(!app.sent.iter().any(|(k, _)| k == "ui.report.blockers"));
     }
 
     /// A decision sent before a remount answers after a new one was sent: the new decision's

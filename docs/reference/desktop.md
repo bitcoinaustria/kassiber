@@ -976,7 +976,7 @@ stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
 
-Review also lists all current report blockers, including unresolved loan
+Review also lists stored report blockers, including unresolved loan
 collateral. It reads stored data on entry and after the book changes.
 The all-clear state requires an explicit ready result for the current book.
 The sidebar count still measures the journal and transfer queues.
@@ -1005,7 +1005,9 @@ while the core answers `ready: false`, has not answered, or failed to answer;
 the notice then shows the core's first blocker (a pending Silent Payments scan,
 for example) and how many more there are. The notice wraps above the metrics.
 When collateral is the only blocker, the notice links to the affected
-transaction. With several blockers, open Review to see the full list and
+transaction. A refresh failure links to Wallets & sources to check the
+connection, since that failure may be known only to the current report
+request. With several blockers, open Review to see stored blockers and
 the number of unresolved collateral groups. The collateral entry in Review
 and any PDF preview blocked by collateral link to the same transaction.
 
