@@ -1292,6 +1292,44 @@ fn confirmation_export_requires_scope_and_only_projects_pdf_metadata() {
 }
 
 #[test]
+fn report_exports_never_silently_drop_wallet_filters() {
+    let mut fake = book();
+    let mut state = consented();
+    let tool = "ui.reports.export";
+    for raw in [
+        r#"{"report":"summary","format":"pdf","wallet":"a","wallets":["b"]}"#,
+        r#"{"report":"wealth","format":"csv","wallets":[]}"#,
+        r#"{"report":"wealth","format":"pdf","wallets":["a"," "]}"#,
+        r#"{"report":"full","format":"csv","wallet":""}"#,
+        r#"{"report":"full","format":"pdf","wallets":["a","b"]}"#,
+        r#"{"report":"austrian_e1kv","format":"xlsx","wallets":["a"]}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallet":"a"}"#,
+        r#"{"report":"capital_gains","format":"csv","wallet":"a"}"#,
+        r#"{"report":"audit_package","format":"package","wallet":"a"}"#,
+    ] {
+        let args = kassiber_pytext::loads(raw).unwrap();
+        let result = write(&mut fake, &mut state, tool, args, None);
+        assert_eq!(
+            reason(&result).as_deref(),
+            Some("validation"),
+            "{raw}: {result:?}"
+        );
+    }
+    assert!(fake.writes.is_empty());
+    for report in ["summary", "wealth"] {
+        let wallets = Value::List(vec![s("cold"), s("savings")]);
+        let args = dict([
+            ("report", s(report)),
+            ("format", s("pdf")),
+            ("wallets", wallets.clone()),
+        ]);
+        let result = write(&mut fake, &mut state, tool, args, None);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+        assert_eq!(fake.written.pop(), Some(dict([("wallets", wallets)])));
+    }
+}
+
+#[test]
 fn mutating_tools_check_the_frozen_project_and_book() {
     let mut fake = book();
     fake.in_scope = false;
