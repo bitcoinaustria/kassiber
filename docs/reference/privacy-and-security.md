@@ -784,10 +784,12 @@ until that process stops. `kassiber status` reports the effective root.
   clean old backups. Workspace and profile names, tax rules and accounting
   currency are no longer copied from the book into the preferences.
   The project catalog and approved folder paths remain separate local metadata.
-  After the first version 2 save, older desktops treat preferences as
-  read-only. They can open Welcome instead of the previous book and lose
-  changes to settings, including privacy choices, on restart. Use a version 2
-  desktop to keep those changes. The book database stays compatible.
+  Close older desktops before upgrading. An older desktop already running
+  can overwrite the new file with its in-memory settings, including cached
+  book details. An older desktop started after a version 2 save treats that
+  file as read-only. It can open Welcome instead of the previous book and
+  lose changes to settings, including privacy choices, on restart. Use a
+  version 2 desktop to keep those changes. The book database stays compatible.
   The preferences hold no notifications. On macOS the app config directory
   is the native state root, so the file sits in `~/.kassiber` until the
   default-root migration moves it. Notification
