@@ -10111,6 +10111,121 @@
    "summary_template": "Save a private document link",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.list",
+   "wire_name": "ui_wallets_groups_list",
+   "description": "List named Bitcoin account groups and their last observed balances in msat. A null balance means incomplete or overlapping inventory. Check stale before quoting a total. Each group summarizes existing wallets. Never add it to wallet totals or use its ID as a wallet.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.list",
+   "summary_template": "List Bitcoin account groups",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.options",
+   "wire_name": "ui_wallets_groups_options",
+   "description": "Read the available Bitcoin accounts, current selection, revision and input_version before changing a display group. Omit group to create one. Review unavailable members with the user before removing them.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Group ID from ui_wallets_groups_list. Omit for a new group."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.groups.options",
+   "summary_template": "Review Bitcoin account group membership",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.save",
+   "wire_name": "ui_wallets_groups_save",
+   "description": "With consent, create or replace a named Bitcoin account group using the full set of available members reviewed with the user. Omitted accounts leave the group. Changes display only. Read fresh options for this exact group first.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "revision",
+     "expected_input_version",
+     "label",
+     "members"
+    ],
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Group ID from ui_wallets_groups_list. Omit for a new group."
+     },
+     "revision": {
+      "type": "string",
+      "description": "Revision returned by ui_wallets_groups_options for this selection."
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "description": "input_version from the same options."
+     },
+     "label": {
+      "type": "string",
+      "description": "Unique display name, up to 40 characters."
+     },
+     "members": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 2,
+      "maxItems": 256,
+      "description": "Complete replacement set of distinct available wallet IDs."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.wallets.groups.save",
+   "summary_template": "Save a Bitcoin account group",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.groups.dissolve",
+   "wire_name": "ui_wallets_groups_dissolve",
+   "description": "With consent, dissolve the reviewed Bitcoin account group. This removes its name and memberships and keeps every account and observation. Read options for this exact group first.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "group",
+     "revision",
+     "expected_input_version"
+    ],
+    "properties": {
+     "group": {
+      "type": "string",
+      "description": "Existing group ID."
+     },
+     "revision": {
+      "type": "string",
+      "description": "Revision returned by ui_wallets_groups_options for this selection."
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "description": "input_version from the same options."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.wallets.groups.dissolve",
+   "summary_template": "Dissolve a Bitcoin account group",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

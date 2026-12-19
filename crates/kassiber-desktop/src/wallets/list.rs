@@ -902,6 +902,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_methods::mount(app, tk, layer);
     page.child(header(app, tk))
         .child(summary)
+        .children(super::account_groups::panel(
+            app,
+            tk,
+            layer,
+            &prepared.base_conns,
+        ))
         .children(period_failure(app, tk))
         .child(
             surface(tk)

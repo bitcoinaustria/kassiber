@@ -1308,6 +1308,7 @@ pub fn read_for_ai(
             Ok(node_snapshot_for_ai(&book.read(kind, arguments, "gui")?))
         }
         "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),

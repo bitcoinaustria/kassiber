@@ -175,6 +175,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.history ui.activity.history ui.activity.stale
     ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
+    ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
@@ -228,6 +229,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.report.blockers
     ui.rates.latest ui.attachments.add ui.attachments.copy
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
+    ui.wallets.groups.save ui.wallets.groups.dissolve
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
     ui.wallets.checkpoints.import ui.wallets.checkpoints.export ui.wallets.checkpoints.check
     ui.wallets.identify_onchain.cancel

@@ -1545,6 +1545,29 @@ kassiber status
 
 Use `--cli ...` for any other symlink or executable name.
 
+## Bitcoin account groups
+
+In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and
+select two to 256 existing accounts. Expand a group to open an account or
+choose **Manage** to rename the group, change its members or ungroup it.
+Each account can belong to one group in its book. The editor offers active
+Bitcoin descriptor and xpub accounts with matching receive and change
+branches on the book's bound network. It excludes file imports, BTCPay
+sources and mapped settlement wallets, and refuses duplicate script sets.
+
+The group shows the last observed Bitcoin balance from the members' local
+UTXO inventories. An out-of-date inventory carries a warning. A missing or
+inconsistent inventory, a changed account identity or a repeated outpoint
+leaves the total unavailable. Sync the affected accounts individually.
+The group section is hidden while sensitive information is masked.
+
+The account table and portfolio totals still count only the underlying
+accounts. Grouping changes no wallet configuration, ownership, custody,
+bookings or tax inputs. Ungrouping keeps every account and transaction.
+In `kassiber --machine wallets list`, grouped rows include the group's
+`wallet_group.id` and `wallet_group.label`. Continue to use the account ID
+for sync, history and other wallet commands.
+
 ## Sources: live sync and file snapshots
 
 Kassiber has two kinds of sources, and the desktop says which one each wallet
