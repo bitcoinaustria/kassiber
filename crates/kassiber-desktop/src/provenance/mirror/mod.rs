@@ -12,7 +12,7 @@
 pub mod scenes;
 mod view;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rune::{KeyEvent, Tx};
 use serde_json::{Value, json};
@@ -27,11 +27,14 @@ pub const ROUTE: &str = "/privacy-mirror";
 
 #[derive(Default)]
 pub struct State {
+    pub(super) trail: super::trail::State,
     /// The book scope the page is mounted for (`None` while away from the route).
     pub mounted_for: Option<String>,
     /// The book scope the cached report and reads belong to (kept while away).
     pub book: Option<String>,
     pub payload: Option<Value>,
+    /// One local navigation only. Never put the finding in the URL or prompt.
+    pub(super) pending_finding: Option<(String, String, Value)>,
     /// The current read is in flight or waiting for its retry (`query.isFetching`).
     pub loading: bool,
     /// The read failed after its retries (`query.error`).
@@ -44,7 +47,9 @@ pub struct State {
     /// The page and book at the click of the question in flight; its prompt goes out under
     /// them, not a page opened meanwhile.
     pub ask_context: Option<crate::assistant::chat::Parked>,
-    /// Open disclosures (`<details>`), keyed by section / `group-<id>` / `basis-<id>`.
+    /// Only report-local positions are used in widget keys, never chain identifiers.
+    pub pages: HashMap<usize, usize>,
+    pub authority: Option<String>,
     pub open: HashSet<String>,
     /// Bumped on every mount, book change and refetch: answers of older reads are dropped.
     pub epoch: u64,
@@ -55,7 +60,7 @@ pub struct State {
     pub retry_at: Option<f64>,
     /// The book refresh cycle (`app.book_generation`) the payload belongs to.
     pub seen_generation: u64,
-    /// An element to scroll into view on the next frame (a count tile's press, headless scenes).
+    /// An element to scroll into view on the next frame (headless scenes).
     pub reveal: Option<String>,
     /// When the current read began (`app.clock`): the page counts the seconds while it waits.
     pub started: Option<f64>,
@@ -174,18 +179,20 @@ pub fn personal(f: &Value) -> bool {
     )
 }
 
-/// `groupPrivacyFindings`: presentation groups by code, relevance and authority, in first-seen
-/// order; evidence and counts stay per finding.
-pub fn group(findings: &[Value]) -> Vec<Vec<Value>> {
-    let mut groups: Vec<(String, Vec<Value>)> = vec![];
-    for f in findings {
-        let key = json!([f.get("code"), f.get("relevance"), f.get("authority")]).to_string();
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, g)) => g.push(f.clone()),
-            None => groups.push((key, vec![f.clone()])),
-        }
+/// Group by rule, relevance and evidence in report order. Keeping indices avoids
+/// copying each investigation on every frame and keeps keys stable across filters.
+fn group(findings: &[Value]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = vec![];
+    let mut positions = HashMap::new();
+    for (i, f) in findings.iter().enumerate() {
+        let key = ["code", "relevance", "authority"].map(|k| f[k].as_str());
+        let index = *positions.entry(key).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[index].push(i);
     }
-    groups.into_iter().map(|(_, g)| g).collect()
+    groups
 }
 
 /// The workbench tab a finding's investigation opens on.
@@ -195,6 +202,13 @@ pub fn finding_tab(category: &str) -> &'static str {
         "pattern" => "patterns",
         _ => "findings",
     }
+}
+
+pub(super) fn open_finding(app: &mut App, f: &Value) {
+    let tab = finding_tab(f["category"].as_str().unwrap_or_default());
+    let href = investigation_href(&f["investigation"]["query"], Workspace::Graph, tab);
+    st(app).pending_finding = Some((scope_key(app), href.clone(), f.clone()));
+    crate::shell::go(app, &href);
 }
 
 /// Opens the workbench on an investigation (`analysisInvestigationSearch`).
@@ -246,6 +260,9 @@ fn ask(app: &mut App, investigation: Option<&Value>) {
 /// Mounts on arrival (`refetchOnMount: "always"`), on a book change, and refetches on every
 /// book refresh cycle; fires a pending retry.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    if app.route.path() != "/chain-analysis" {
+        st(app).pending_finding = None;
+    }
     if app.route.path() != ROUTE {
         if app.provenance.mirror.mounted_for.is_some() {
             // Leaving keeps the cached report (the query cache), but a return reads again; the
@@ -254,6 +271,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             s.mounted_for = None;
             s.action_error = None;
             s.open.clear();
+            s.pages.clear();
+            s.authority = None;
+            s.reveal = None;
             if s.retry_at.take().is_some() {
                 s.loading = false;
             }
@@ -352,6 +372,22 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     s.loading = false;
                     s.failures = 0;
                     s.error = None;
+                    // Preserve a reader’s place on a refresh of the same findings only.
+                    if s.payload
+                        .as_ref()
+                        .is_some_and(|p| p["findings"] != r.data["findings"])
+                    {
+                        s.open
+                            .retain(|key| !key.starts_with("group-") && !key.starts_with("basis-"));
+                        s.pages.clear();
+                        s.authority = None;
+                    }
+                    if s.payload.as_ref().is_none_or(|p| {
+                        p["local_trails"] != r.data["local_trails"]
+                            || p["investigation"] != r.data["investigation"]
+                    }) {
+                        s.trail = Default::default();
+                    }
                     s.payload = Some(r.data.clone()).filter(|v| v.is_object());
                 }
             }
@@ -471,5 +507,201 @@ mod tests {
         assert_eq!(headline(&s, &ctx), "unavailable");
         let own_spend = vec![json!({"relevance": "own_spend"})];
         assert_eq!(headline(&s, &own_spend), "personal_findings");
+    }
+}
+
+#[cfg(test)]
+mod interaction {
+    use super::*;
+    use crate::app::Privacy;
+
+    fn report() -> rune::Runtime<App> {
+        let size = (1340., 1050.);
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "mirror",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        ))
+        .headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.route = crate::app::Route(ROUTE.into());
+            a.prefs.ai_features = true;
+            a.prefs.privacy = Privacy::Normal;
+            crate::assistant::hide_panel(a);
+            let mut rows: Vec<_> = (0..6).map(|i|json!({
+                "id":format!("sensitive-{i}"), "code":"script_reuse", "severity":"warning",
+                "authority":"observed", "relevance":"owned_output","category":"linkage",
+                "assumptions":["single_owner_not_established"],
+                "investigation":{"query":{"subject":format!("script:0123456789abcdef123456{i}"),
+                "observer":"public","chain":"bitcoin","network":"regtest","mode":"trace"}}
+            })).collect();
+            rows.push(json!({"code":"common_input_control","authority":"hypothesis","relevance":"own_spend"}));
+            rows.push(json!({"code":"script_reuse","authority":"observed","relevance":"nearby_context"}));
+            a.provenance.mirror.payload = Some(json!({
+                "payload_schema_version":2, "findings":rows,
+                "coverage":{"status":"partial","truncated":true,"missing_nodes":1},
+                "summary":{"local_transaction_count":300,"analyzed_transaction_count":295,"finding_count":230,"owned_output_count":5},
+                "entropy":{"results":[{"status":"exact","interpretation_count":"1",
+                    "investigation":{"query":{"subject":"bitcoin:regtest:tx:abcdef01234567890abcdef"}}}]}
+            }));
+        });
+        rt.frame(0.);
+        rt.frame(0.);
+        rt
+    }
+
+    #[test]
+    fn tools_keep_the_report_scope_and_respect_assistant_preferences() {
+        for enabled in [false, true] {
+            let mut rt = report();
+            rt.update(|a, _| {
+                a.prefs.ai_features = enabled;
+                a.provenance.mirror.payload.as_mut().unwrap()["investigation"] =
+                    json!({"query":{"observer":"public","chain":"bitcoin","network":"regtest","mode":"overview"}});
+            });
+            rt.frame(0.);
+            assert!(rt.find("pm-actions-menu").is_none());
+            rt.click("pm-more");
+            rt.frame(0.);
+            rt.frame(0.);
+            let tree = rt.accessibility_json().to_string();
+            assert_eq!(tree.contains(&t("privacyMirror:ask")), enabled);
+            assert!(rt.find("pm-actions-item0").is_some());
+            rt.click("pm-actions-item0");
+            assert_eq!(rt.state.route.path(), "/chain-analysis");
+            assert!(rt.state.route.0.contains("network=regtest"));
+            assert!(!is_open(&rt.state, "actions"));
+        }
+    }
+
+    #[test]
+    fn filter_page_and_open_the_exact_investigation() {
+        let mut rt = report();
+        assert!(rt.find("pm-group-7-summary").is_none());
+        rt.click("pm-filter-0");
+        rt.frame(0.);
+        assert!(rt.find("pm-group-6-summary").is_none());
+        assert!(rt.find("pm-context-summary").is_some());
+        rt.click("pm-group-0-summary");
+        rt.frame(0.);
+        assert!(rt.find("pm-inv-4").is_some());
+        assert!(rt.find("pm-inv-5").is_none());
+        rt.click("pm-0-next");
+        rt.frame(0.);
+        assert!(rt.find("pm-inv-0").is_none());
+        rt.click("pm-show-all");
+        rt.frame(0.);
+        assert!(rt.find("pm-group-6-summary").is_some());
+        rt.click("pm-inv-5");
+        assert_eq!(rt.state.route.path(), "/chain-analysis");
+        for part in [
+            "0123456789abcdef1234565",
+            "observer=public",
+            "network=regtest",
+            "tab=findings",
+        ] {
+            assert!(rt.state.route.0.contains(part), "{}", rt.state.route.0);
+        }
+    }
+
+    #[test]
+    fn refresh_retains_positions_only_for_unchanged_findings() {
+        let mut rt = report();
+        let a = &mut rt.state;
+        let mut data = a.provenance.mirror.payload.clone().unwrap();
+        toggle(a, "group-0");
+        toggle(a, "basis-5");
+        toggle(a, "context");
+        st(a).pages.insert(0, 1);
+        st(a).authority = Some("observed".into());
+        for changed in [false, true] {
+            if changed {
+                data["findings"].as_array_mut().unwrap().remove(0);
+            }
+            let s = st(a);
+            s.inflight.push_back(s.epoch);
+            on_reply(
+                a,
+                "provenance.mirror.report",
+                &crate::scene_reply(data.clone(), None),
+            );
+            assert_eq!(is_open(a, "group-0"), !changed);
+            assert_eq!(is_open(a, "basis-5"), !changed);
+            assert!(is_open(a, "context"));
+            assert_eq!(st(a).pages.is_empty(), changed);
+            assert_eq!(st(a).authority.is_none(), changed);
+        }
+    }
+
+    #[test]
+    fn masked_references_do_not_reach_widget_keys_or_accessible_names() {
+        let mut rt = report();
+        rt.update(|a, _| {
+            for key in ["coverage", "entropy", "group-0", "basis-0"] {
+                toggle(a, key);
+            }
+        });
+        for privacy in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
+            rt.update(|a, _| a.prefs.privacy = privacy);
+            rt.frame(0.);
+            let tree = rt.accessibility_json().to_string();
+            for id in ["01234567…", "abcdef01…"] {
+                assert_eq!(tree.contains(id), privacy == Privacy::Normal, "{id}");
+            }
+            assert!(!tree.contains("sensitive-"));
+            let elements = rt.elements();
+            assert!(
+                elements
+                    .iter()
+                    .all(|e| !e.key.as_deref().unwrap_or("").contains("sensitive-"))
+            );
+            assert!(crate::checks::a11y_findings(&rt, &elements).is_empty());
+        }
+    }
+
+    #[test]
+    fn mirror_reflows_with_chat_and_keeps_the_open_group() {
+        let mut rt = report();
+        rt.click("pm-group-0-summary");
+        rt.set_viewport((1120., 1080.), 1.);
+        for chat in [false, true, false] {
+            rt.update(|a, _| {
+                if chat {
+                    crate::assistant::open_panel(a)
+                } else {
+                    crate::assistant::hide_panel(a)
+                }
+            });
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("{k}"))
+                    .rect
+            };
+            let [x, y, w, h] = rect("pm-summary");
+            let [cx, cy, cw, ch] = rect("pm-coverage");
+            let [lx, ly, lw, lh] = rect("pm-limits");
+            assert!(
+                lx >= cx && lx + lw <= cx + cw + 1. && ly + lh <= cy + ch + 1.,
+                "coverage notes clipped"
+            );
+            assert!(rt.find("pm-shown").is_some());
+            if chat {
+                assert!(cy >= y + h && (cx - x).abs() < 1.);
+                assert!(cx + cw <= rect("asst-dock")[0]);
+            } else {
+                assert!(cx >= x + w && (cy - y).abs() < 1.);
+            }
+            assert!(rt.find("pm-inv-4").is_some());
+        }
     }
 }

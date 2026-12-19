@@ -6,6 +6,7 @@
 //! run only from their own explicit button, after a local preview, exactly as the web gates them.
 
 pub mod datasets;
+mod flow;
 pub mod graph;
 pub mod inspector;
 pub mod kit;
@@ -47,6 +48,10 @@ pub struct State {
     pub sel: Option<Sel>,
     pub highlighted: Vec<String>,
     pub table: bool,
+    flow: flow::Flow,
+    pub(super) trail: super::trail::State,
+    result_page: usize,
+    mirror_hint: Option<Value>,
     pub tab: &'static str,
     pub show_acquire: bool,
     pub show_saved: bool,
@@ -139,6 +144,15 @@ fn mount(app: &mut App) {
             .map(str::to_owned),
         ..State::default()
     };
+    s.mirror_hint = app
+        .provenance
+        .mirror
+        .pending_finding
+        .take()
+        .filter(|(scope, href, _)| {
+            scope == &app.expected_scope().to_string() && href == &app.route.0
+        })
+        .map(|(_, _, f)| f);
     s.query = query.clone();
     // A deep link in path mode without a target opens Advanced so the field shows.
     if query.mode == "path"
@@ -348,6 +362,9 @@ pub fn report(app: &mut App, e: impl Into<String>) {
 pub fn select(app: &mut App, sel: Sel) {
     graph::on_select(app, &sel);
     let s = st(app);
+    if !sel.edge {
+        s.flow.follow_id(&sel.id);
+    }
     s.sel = Some(sel);
     s.copied = None;
 }
@@ -381,7 +398,8 @@ pub fn load_case(app: &mut App, saved: &Value) {
     let s = st(app);
     s.version += 1;
     s.query = Query::from_json(saved.get("query").unwrap_or(&Value::Null));
-    s.result = Some(Rc::new(AResult::parse(result.clone())));
+    s.mirror_hint = None;
+    install_result(s, result.clone());
     s.historical = true;
     s.refresh_failed = false;
     s.sel = None;
@@ -452,6 +470,22 @@ pub fn handoff_prompt(data: &Value) -> String {
     )
 }
 
+pub(super) fn show_trail_node(s: &mut State, id: String) {
+    s.trail.active = false;
+    s.table = false;
+    s.flow.active = false;
+    s.graph = Default::default();
+    s.graph.anchor = Some(Sel::node(id));
+    s.sel = None;
+}
+fn install_result(s: &mut State, raw: Value) {
+    let r = AResult::parse(raw);
+    s.trail = super::trail::restore(&r, s.mirror_hint.as_ref());
+    s.flow = flow::Flow::new(&r, s.mirror_hint.take().as_ref());
+    s.result_page = 0;
+    s.result = Some(Rc::new(r));
+}
+
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let Some(sub) = tag.strip_prefix("provenance.chain.") else {
         return;
@@ -470,7 +504,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 None if r.data.is_object() => {
                     let s = st(app);
-                    s.result = Some(Rc::new(AResult::parse(r.data.clone())));
+                    install_result(s, r.data.clone());
                     s.historical = false;
                     s.refresh_failed = false;
                     s.sel = None;

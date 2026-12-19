@@ -31,49 +31,52 @@ pub fn german(a: &mut App) {
     open(a);
 }
 
-fn findings(a: &App) -> Vec<Value> {
+fn findings(a: &App) -> &[Value] {
     a.provenance
         .mirror
         .payload
         .as_ref()
-        .and_then(|p| p.get("findings"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+        .and_then(|p| p["findings"].as_array())
+        .map_or(&[], Vec::as_slice)
 }
 
-/// The first repeated group of personal findings, open.
 pub fn attention(a: &mut App) {
     open(a);
-    let personal: Vec<Value> = findings(a).into_iter().filter(super::personal).collect();
-    if let Some(g) = super::group(&personal).into_iter().find(|g| g.len() > 1) {
-        let id = g[0]["id"].as_str().unwrap_or("").to_owned();
-        a.provenance.mirror.open.insert(format!("group-{id}"));
+    let rows = findings(a);
+    if let Some(g) = super::group(rows)
+        .iter()
+        .find(|g| g.len() > 1 && super::personal(&rows[g[0]]))
+    {
+        a.provenance.mirror.open.insert(format!("group-{}", g[0]));
     }
 }
 
-/// Surrounding activity open, down to the first finding with a basis ("Why this is a finding").
+pub fn chat(a: &mut App) {
+    attention(a);
+    a.prefs.ai_features = true;
+    crate::assistant::open_panel(a);
+}
+
 pub fn basis(a: &mut App) {
     open(a);
-    let context: Vec<Value> = findings(a)
-        .into_iter()
-        .filter(|f| !super::personal(f))
-        .collect();
-    let has_basis = |f: &Value| {
-        ["assumptions", "limitations"]
-            .iter()
-            .any(|k| f[*k].as_array().is_some_and(|v| !v.is_empty()))
-    };
-    let s = &mut a.provenance.mirror;
-    s.open.insert("context".into());
-    for g in super::group(&context) {
-        if let Some(f) = g.iter().find(|f| has_basis(f)) {
-            if g.len() > 1 {
-                s.open
-                    .insert(format!("group-{}", g[0]["id"].as_str().unwrap_or("")));
-            }
-            s.open
-                .insert(format!("basis-{}", f["id"].as_str().unwrap_or("")));
+    a.provenance.mirror.open.insert("context".into());
+    let rows = findings(a);
+    for g in super::group(rows) {
+        let first = g[0];
+        if !super::personal(&rows[first])
+            && let Some(&i) = g.iter().find(|&&i| {
+                ["assumptions", "limitations"]
+                    .iter()
+                    .any(|k| rows[i][*k].as_array().is_some_and(|v| !v.is_empty()))
+            })
+        {
+            let s = &mut a.provenance.mirror;
+            s.open.insert(format!("group-{first}"));
+            s.open.insert(format!("basis-{i}"));
+            s.pages.insert(
+                first,
+                g.iter().position(|&n| n == i).unwrap() / super::view::PAGE_SIZE,
+            );
             return;
         }
     }
@@ -128,6 +131,7 @@ pub fn empty(a: &mut App) {
             c[k] = json!(0);
         }
         c["status"] = json!("unavailable");
+        c["checks"] = json!([]);
         c["truncated"] = json!(false);
         c["stopped_reasons"] = json!([]);
         p["entropy"] = json!({"evaluated": 0, "eligible": 0, "omitted": 0, "results": []});
@@ -144,13 +148,19 @@ pub fn nothing_found(a: &mut App) {
         p["findings"] = json!([]);
         let c = &mut p["coverage"];
         c["status"] = json!("complete");
+        c["checks"] = json!([]);
+        c["stopped_reasons"] = json!([]);
+        c["stale_nodes"] = json!(0);
+        c["conflicting_nodes"] = json!(0);
         c["missing_nodes"] = json!(0);
         c["truncated"] = json!(false);
+        p["entropy"] = json!({});
     });
 }
 
 fn reshape(a: &mut App, f: impl FnOnce(&mut Value)) {
     if let Some(p) = a.provenance.mirror.payload.as_mut() {
+        p["local_trails"] = json!([]);
         f(p);
     }
 }
@@ -158,15 +168,36 @@ fn reshape(a: &mut App, f: impl FnOnce(&mut Value)) {
 /// Investigate on the first finding: the workbench opens on that finding's own query.
 pub fn drill(a: &mut App) {
     open(a);
-    let Some(first) = findings(a).into_iter().next() else {
+    let Some(first) = findings(a).first().cloned() else {
         return;
     };
-    let tab = super::finding_tab(first["category"].as_str().unwrap_or(""));
-    super::investigate(
-        a,
-        &first["investigation"],
-        crate::provenance::chain::model::Workspace::Graph,
-        tab,
-    );
+    super::open_finding(a, &first);
+    crate::provenance::chain::prime(a);
+}
+
+pub fn script(a: &mut App) {
+    open(a);
+    if let Some(f) = findings(a)
+        .iter()
+        .find(|f| f["code"] == "script_reuse")
+        .cloned()
+    {
+        super::open_finding(a, &f);
+        crate::provenance::chain::prime(a);
+    }
+}
+
+/// Exercise the actual Mirror → analysis handoff on books with a visible spend.
+pub fn trail(a: &mut App) {
+    open(a);
+    let Some(p) = a.provenance.mirror.payload.as_ref() else {
+        return;
+    };
+    let raw = &p["local_trails"][0];
+    let Some(steps) = raw["steps"].as_array() else {
+        return;
+    };
+    let hint = crate::provenance::trail::handoff(p, raw, steps.len());
+    super::open_finding(a, &hint);
     crate::provenance::chain::prime(a);
 }

@@ -118,3 +118,105 @@ fn mirror_unsafe_findings_remain_coverage_only() {
     .unwrap();
     assert_eq!(tables(&conn), before);
 }
+
+#[test]
+fn public_script_matches_stay_in_the_returned_graph() {
+    let corpus = corpus();
+    let case = list(field(corpus, "cases"))
+        .iter()
+        .find(|c| text(c, "name") == "diamond-owned-False")
+        .unwrap();
+    let conn = database(corpus, text(case, "book"));
+    super::super::views::with_read(&conn, "p", "public", |view| {
+        let overview = analyze_snapshot(view, &query())?;
+        assert!(get(&overview, "script_match_ids").is_none());
+        let mut matched = false;
+        for node in list(field(&overview, "nodes")) {
+            let fact = view.get("output_facts", text(node, "id"))?;
+            let script = text(&fact, "script");
+            if script.is_empty() {
+                continue;
+            }
+            let mut trace = query();
+            set(&mut trace, "mode", s("trace"));
+            set(&mut trace, "subject", s(format!("script:{script}")));
+            set(&mut trace, "node_limit", count(25));
+            let result = analyze_snapshot(view, &trace)?;
+            let found = list(field(&result, "script_match_ids"));
+            assert!(!found.is_empty());
+            for id in found {
+                assert!(list(field(&result, "nodes"))
+                    .iter()
+                    .any(|n| field(n, "id") == id));
+                let output = view.get("output_facts", id.as_str().unwrap())?;
+                assert_eq!(text(&output, "script"), script);
+            }
+            matched = true;
+            break;
+        }
+        assert!(matched);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn desktop_trails_keep_received_context_and_spends_separate() {
+    let node = |id: &str, kind: &str| {
+        dict([
+            ("id", s(id)),
+            ("kind", s(kind)),
+            ("chain", s("bitcoin")),
+            ("network", s("regtest")),
+            ("status", s("observed")),
+        ])
+    };
+    let edge = |a: &str, b: &str, kind: &str| {
+        dict([
+            ("source", s(a)),
+            ("target", s(b)),
+            ("kind", s(kind)),
+            ("status", s("observed")),
+            ("evidence_level", s("observed")),
+        ])
+    };
+    let mut nodes: Vec<_> = ["a", "b", "c", "d", "e"]
+        .iter()
+        .map(|id| node(id, "transaction"))
+        .collect();
+    nodes.extend(
+        ["1", "2", "3", "4", "5"]
+            .iter()
+            .map(|id| node(id, "output")),
+    );
+    let mut edges = vec![];
+    for (a, o, b) in [
+        ("a", "1", "b"),
+        ("b", "2", "c"),
+        ("c", "3", "e"),
+        ("d", "4", "e"),
+    ] {
+        edges.push(edge(a, o, "creates"));
+        edges.push(edge(o, b, "spends"));
+    }
+    edges.push(edge("e", "5", "creates"));
+    let project = |edges: Vec<Value>, mine: &str| {
+        trails::examples(
+            &dict([
+                ("nodes", Value::List(nodes.clone())),
+                ("edges", Value::List(edges)),
+            ]),
+            &BTreeSet::from([mine.to_owned()]),
+        )
+    };
+    let received = project(edges.clone(), "5");
+    let best = &list(&received)[0];
+    assert_eq!(list(field(best, "steps")).len(), 3);
+    assert_eq!(text(field(best, "second"), "out"), "4");
+    assert_eq!(field(best, "spends_own"), &Value::Bool(false));
+    let spend = project(edges.clone(), "3");
+    assert_eq!(field(&list(&spend)[0], "spends_own"), &Value::Bool(true));
+    assert!(list(&project(edges.clone(), "unrelated")).is_empty());
+    edges.push(edge("3", "d", "spends"));
+    assert!(list(&project(edges, "5")).is_empty());
+}

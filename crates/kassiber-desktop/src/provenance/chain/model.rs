@@ -956,6 +956,38 @@ fn levels<'a>(nodes: &[&'a str], edges: &[(&'a str, &'a str)]) -> Block<'a> {
             None => columns.push((l, vec![n])),
         }
     }
+    // Keep siblings together even when the daemon returns outputs in id
+    // order. Two stable barycentre sweeps reduce crossings without moving
+    // nodes to another level or using hypotheses to place physical links.
+    let mut incoming = HashMap::<&str, Vec<&str>>::new();
+    for (&from, targets) in &adjacency {
+        for &to in targets {
+            incoming.entry(to).or_default().push(from);
+        }
+    }
+    columns.sort_by_key(|(l, _)| *l);
+    for links in [&incoming, &adjacency] {
+        let mut rank = HashMap::<&str, f32>::new();
+        for (_, entries) in &mut columns {
+            entries.sort_by_cached_key(|id| {
+                let (sum, n) = links
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|other| rank.get(other))
+                    .fold((0., 0usize), |(sum, n), r| (sum + r, n + 1));
+                if n == 0 {
+                    usize::MAX
+                } else {
+                    ((sum / n as f32) * 1_000_000.) as usize
+                }
+            });
+            for (i, &id) in entries.iter().enumerate() {
+                rank.insert(id, (i as f32 + 0.5) / entries.len() as f32);
+            }
+        }
+        columns.reverse();
+    }
     let rows = columns
         .iter()
         .map(|(_, c)| c.len())
@@ -982,7 +1014,8 @@ const FIRST_Y: f32 = 50.;
 /// edges drawn over each other): the connected parts in shelves, the largest first, and the
 /// nodes without any edge as a grid after them.
 pub fn layout(nodes: &[&str], edges: &[(&str, &str)]) -> Layout {
-    const SHELF_COLS: usize = 8;
+    // Match a landscape viewport accounting for the 265:90 cell aspect ratio.
+    let shelf_cols = ((nodes.len() as f32 * 0.72).sqrt().ceil() as usize).max(8);
     let ids: HashSet<&str> = nodes.iter().copied().collect();
     let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
     let mut parent: Vec<usize> = (0..nodes.len()).collect();
@@ -1035,7 +1068,7 @@ pub fn layout(nodes: &[&str], edges: &[(&str, &str)]) -> Layout {
             .map(|(_, g)| g[0])
             .collect();
         if !single.is_empty() {
-            let cols = single.len().min(SHELF_COLS);
+            let cols = single.len().min(shelf_cols);
             blocks.push(Block {
                 cells: single
                     .iter()
@@ -1053,7 +1086,7 @@ pub fn layout(nodes: &[&str], edges: &[(&str, &str)]) -> Layout {
         .map(|b| b.cols)
         .max()
         .unwrap_or(1)
-        .max(SHELF_COLS);
+        .max(shelf_cols);
     let mut positions = HashMap::new();
     let (mut col0, mut row0, mut shelf_rows, mut max_cols) = (0usize, 0.0f32, 0usize, 1usize);
     let mut placed: Vec<(usize, f32, &Block)> = vec![];
