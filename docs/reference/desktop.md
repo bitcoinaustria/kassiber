@@ -625,6 +625,8 @@ assets, the amount and rate belong to the displayed leg.
 Other sources keep their existing tabs and monthly balance panel.
 
 The chart uses the local booked balances from `ui.reports.balance_history`.
+If an unresolved collateral return blocks the report, the chart explains
+the hold and links to Review.
 Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
 Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
 On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as

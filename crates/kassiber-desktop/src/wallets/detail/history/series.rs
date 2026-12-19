@@ -170,6 +170,12 @@ impl Series {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Failure {
+    Collateral,
+    Read,
+}
+
 #[derive(Default)]
 pub(in crate::wallets::detail) struct History {
     months: Option<Series>,
@@ -179,7 +185,7 @@ pub(in crate::wallets::detail) struct History {
     at: i64,
     workspace: bool,
     bitcoin: bool,
-    failed: bool,
+    pub(super) failure: Option<Failure>,
     initial: bool,
     interrupted: bool,
 }
@@ -278,14 +284,14 @@ impl History {
         self.pending.is_some()
     }
     pub(in crate::wallets::detail) fn failed(&self) -> bool {
-        self.failed
+        self.failure.is_some()
     }
 
     // Replies belong to the page that opened the ticket. Keep completed
     // series for back navigation, but never let a cancelled refinement
     // strand the next visit on a skeleton or a single monthly point.
     pub(in crate::wallets::detail) fn leave(mut self) -> Self {
-        self.interrupted |= self.pending.take().is_some() || self.failed;
+        self.interrupted |= self.pending.take().is_some() || self.failed();
         self
     }
 
@@ -365,7 +371,7 @@ fn request(a: &mut App, interval: Interval) {
     let t = a.send_ticket(KIND, args, TAG);
     let h = &mut a.wallets.detail.history;
     h.pending = Some((interval, t));
-    h.failed = false;
+    h.failure = None;
 }
 
 pub(super) fn choose(a: &mut App, range: Range) {
@@ -381,7 +387,7 @@ pub(super) fn choose(a: &mut App, range: Range) {
         return;
     }
     h.pending = None;
-    h.failed = false;
+    h.failure = None;
     if h.series(want).is_none() {
         request(a, want);
     }
@@ -406,11 +412,17 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         || r.data["filters"]["wallet"] != d.wallet
         || r.data["filters"]["interval"] != interval.name()
     {
-        h.failed = true;
+        h.failure = Some(
+            if current && r.error.is_some() && r.error_detail["code"] == "loan_return_unresolved" {
+                Failure::Collateral
+            } else {
+                Failure::Read
+            },
+        );
         return;
     }
     let Some(series) = Series::parse(&r.data, interval, h.at, h.bitcoin) else {
-        h.failed = true;
+        h.failure = Some(Failure::Read);
         return;
     };
     if interval == Interval::Month {
@@ -497,6 +509,37 @@ mod tests {
     }
     fn row(at: &str, qty: f64) -> Value {
         json!({"asset":"BTC","period_start":at,"quantity":qty,"market_value":0})
+    }
+
+    #[test]
+    fn collateral_review_only_replaces_the_chart_for_the_current_wallet() {
+        for current in [true, false] {
+            let mut a = new_wallet();
+            drop_answers(&mut a);
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (_, kind, _))| kind == KIND)
+                .unwrap()
+                .0
+                .clone();
+            if !current {
+                a.book_generation += 1;
+            }
+            crate::app::tests::answer_error(
+                &mut a,
+                &id,
+                json!({"code":"loan_return_unresolved","message":"Review collateral","retryable":false}),
+            );
+            a.pump();
+            assert_eq!(
+                a.wallets.detail.history.failure == Some(Failure::Collateral),
+                current
+            );
+            assert!(a.wallets.detail.history.points(Range::All).is_empty());
+            load(&mut a);
+            assert!(!a.wallets.detail.history.failed());
+        }
     }
 
     #[test]
