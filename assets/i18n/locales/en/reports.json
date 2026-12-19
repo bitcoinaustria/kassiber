@@ -378,6 +378,24 @@
     "notes": "Tax estimate notes"
   },
   "files": {
+    "taxGroup": "Tax and bookkeeping",
+    "assetsGroup": "Assets",
+    "auditGroup": "Evidence",
+    "allYears": "Full report",
+    "allPeriod": "All years",
+    "bookOrCase": "Book or case",
+    "singlePayment": "One payment",
+    "nameScope": "Names and IDs",
+    "scopeOff": "Off",
+    "scopeOnce": "This PDF",
+    "scopeVisit": "This visit",
+    "expand": "Enlarge",
+    "pdfPages_one": "{{count}} page",
+    "pdfPages_other": "{{count}} pages",
+    "privatePortfolio": "Each wallet shows its custody type in place of its name.",
+    "privateWealth": "Wallets are grouped by custody type.",
+    "privateTax": "Amounts and dates remain visible.",
+    "snapshotDetail": "In addition to the closing balance for this period",
     "title": "Exports",
     "format": "Format",
     "revoke": "Stop including names and IDs",
@@ -402,6 +420,11 @@
     "scopeLoading": "Loading wallets…",
     "scopeError": "Could not load wallets. Reopen Reports.",
     "walletPicker": {
+      "search": "Search wallets",
+      "clear": "Clear selection",
+      "apply": "Apply",
+      "empty": "No matching wallets",
+      "matches": "Select matches",
       "all": "All ({{count}})",
       "some": "{{selected}} of {{total}}",
       "choose": "Choose wallets"
@@ -458,7 +481,7 @@
       "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
-      "title": "Summary report",
+      "title": "Portfolio performance",
       "detail": "Portfolio {{year}} · PDF",
       "someWallets": "{{selected}} of {{total}} wallets",
       "oneWallet": "1 wallet",

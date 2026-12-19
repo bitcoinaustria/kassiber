@@ -84,6 +84,13 @@ freshly drawn pages to the desktop, which displays them as inert images.
 The preview accepts only report selections. It cannot open PDF bytes, file
 paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
+
+The live preview in Reports uses the same local renderer. Portfolio and
+wealth previews and exports use only the confirmed wallet IDs. Changing
+that selection clears permission to show names and IDs for a single PDF.
+The separate **This visit** permission lasts until revoked or you leave
+Reports. Austrian filing PDFs cover the whole book.
+
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.
 An authorized assistant or MCP report export saves a new receipt in the

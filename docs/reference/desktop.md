@@ -1045,18 +1045,25 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-**Exports** lists six destinations. Select a row to
-review the options for that report. Opening a row or choosing a format does
-not write a file. Tax, wealth and summary offer **PDF preview** and a direct
-save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
-without rendering a PDF. The tax report covers the year's E 1kv for an
-Austrian book or the complete history for a generic one. The bookkeeping
-handoff exports as XLSX. The ledger's own exports stay on Transactions.
+**Exports** groups the six destinations by task.
 
-The summary dialog lets you choose wallets and current balances. Below
-the divider, **Source of funds** opens the payment selector and the audit
-package opens its own scope and contents dialog. Both have separate
-disclosure controls.
+- **Tax and bookkeeping** offers the year's E 1kv for an Austrian book or
+  the full history for other books, plus the annual bookkeeping handoff (XLSX).
+- **Assets** shows the tax year for **Portfolio performance** (the summary
+  PDF) and the cutoff date for the wealth statement.
+- **Evidence** offers the audit package and **Source of funds**. Each has
+  its own selection and disclosure controls.
+
+Selecting a PDF shows a live preview beside the options or below them in
+a narrow window. **Enlarge** opens the full viewer. Changing options or
+formats writes no file. Selecting XLSX or CSV for tax or wealth closes
+the preview. The ledger's own exports stay on Transactions.
+
+For portfolio and wealth exports, search wallets by name or chain. **Select
+matches** adds the visible wallets to the checklist. **Apply** confirms the
+selection and updates the preview. If a refresh removes all selected wallets,
+choose at least one again before previewing or saving. The summary also lets
+you choose whether to include current balances.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1084,12 +1091,11 @@ in-memory drawing. When you open a PDF from an export dialog, Escape
 returns to that dialog before saving. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. In the preview, open **PDF options**
-with the sliders and check **Names and IDs for this PDF only**.
-Turning on the switch in Reports or
-Exit tax also enables them for subsequent exports from that form until
-you turn the switch off or leave the page. Changing the tax year within
-Reports keeps the setting.
+Names and IDs are off by default. In Reports choose **This PDF** for a
+single version or **This visit** for subsequent exports until you revoke
+permission or leave Reports. Changing wallets, year or format clears the
+one-PDF permission. The expanded viewer also offers **Names and IDs for
+this PDF only** in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click
 this control to revoke access for subsequent exports.
