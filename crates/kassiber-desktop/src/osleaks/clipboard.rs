@@ -119,8 +119,20 @@ pub fn recorded() -> Vec<Plan> {
 
 /// Copies `value` the protected way (see the module docs).
 pub fn copy(app: &App, tx: &mut Tx, value: impl Into<String>) {
-    let value = zeroize::Zeroizing::new(value.into());
     let plan = plan(Platform::current(), app.settings.prefs.clear_clipboard);
+    write(tx, value.into(), plan);
+}
+
+/// A public descriptor reveals the entire account. Keep this explicit
+/// handoff local and time bounded even if ordinary copies are kept.
+pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) {
+    let mut plan = plan(Platform::current(), true);
+    plan.clear_after = Some(Duration::from_secs(60));
+    write(tx, value.to_owned(), plan);
+}
+
+fn write(tx: &mut Tx, value: String, plan: Plan) {
+    let value = zeroize::Zeroizing::new(value);
     if crate::persist::file::tooling_run() {
         RECORDED.with(|r| r.borrow_mut().push(plan));
         return;

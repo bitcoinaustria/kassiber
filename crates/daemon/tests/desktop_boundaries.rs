@@ -67,6 +67,16 @@ fn supported() -> BTreeSet<String> {
 }
 
 #[test]
+fn public_descriptors_are_only_for_the_local_desktop() {
+    let kind = "ui.wallets.output_descriptor";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}
+
+#[test]
 fn only_the_desktop_can_request_report_layouts() {
     let layout = "ui.reports.preview_layout";
     assert!(desktop_allowlist().contains(layout));

@@ -15,6 +15,7 @@
 mod actions;
 mod archive;
 mod coins;
+mod descriptor;
 mod dialogs;
 mod hero;
 mod history;
@@ -259,6 +260,7 @@ pub struct State {
     pub edit: Option<EditForm>,
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
+    output: Option<Box<descriptor::Output>>,
     pub archive: Option<archive::ArchiveForm>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
@@ -644,9 +646,11 @@ fn current(app: &App) -> Option<Conn> {
 }
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some(c) = current(app) else { return false };
+    let mut changed = descriptor::poll(app, tx);
+    let Some(c) = current(app) else {
+        return changed;
+    };
     actions::take_pending_copy(app, tx);
-    let mut changed = false;
     if app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
@@ -703,6 +707,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        descriptor::TAG => descriptor::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
         "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
@@ -794,6 +799,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             d.delete = None;
         } else if d.archive.is_some() {
             d.archive = None;
+        } else if d.output.is_some() {
+            d.output = None;
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
@@ -877,6 +884,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         Tab::Details => page.children(info::panel(app, tk, c, width)),
     };
     dialogs::mount(app, tk, layer, c);
+    descriptor::dialog(app, tk, layer, c);
     archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);

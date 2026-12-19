@@ -28,6 +28,9 @@ mod logos;
 mod model;
 mod native;
 mod nav;
+#[path = "../../store/src/new_export.rs"]
+#[rustfmt::skip]
+mod new_export;
 mod onboarding;
 mod osleaks;
 mod overflow;

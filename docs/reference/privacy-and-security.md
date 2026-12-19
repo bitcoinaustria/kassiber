@@ -1196,6 +1196,16 @@ is running with the unlocked DB, it can read every credential. The
 `backends reveal-token` enforces re-prompting for presence; it does not
 add a separate cryptographic tier.
 
+On an unlocked book, the desktop's **Details → Output descriptor** actions
+can show, copy or save a public Bitcoin descriptor without another passphrase
+prompt. This exposes the wallet's addresses and activity, including future
+receives on a ranged descriptor. It cannot authorize spending. The desktop
+requests it only on demand and builds the QR locally. The native picker
+saves plain text outside the encrypted book to a new file. Keep it out of
+shared folders. The viewer has no access to raw configuration, Liquid
+blinding keys or Silent Payments scan material. The separate raw wallet
+export still requires local authentication or the plaintext acknowledgement.
+
 The Rust secrets continuation preserves the separate CLI remembered-unlock
 namespace and authenticated database/enrollment binding. Its explicit `secrets
 status`, enrollment, revocation and post-rotation refresh can access the native
@@ -1296,7 +1306,9 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   later copy by the user is never cleared). A copy still held is also cleared
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
-  copy is held for 24 hours and then cleared if unchanged. Limitation: text
+  copy is held for 24 hours and then cleared if unchanged. The public output
+  descriptor viewer always requests clearing after 60 seconds if unchanged,
+  even with the preference off. Limitation: text
   selected with the pointer and copied with ⌘C/Ctrl+C (assistant messages,
   input fields) uses the UI toolkit's plain copy and carries none of these
   marks.

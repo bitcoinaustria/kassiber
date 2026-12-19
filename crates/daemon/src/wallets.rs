@@ -12,6 +12,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.utxos",
     "ui.wallets.create",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
 ];
@@ -46,6 +47,16 @@ pub(super) fn handle(
             .as_ref()
             .expect("opened")
             .wallet_utxos(args, daemon.runtime_config.default_backend.as_deref())?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if kind == "ui.wallets.output_descriptor" {
+        // Required expected_scope has already checked the unlocked book.
+        let payload = daemon
+            .book_mut()?
+            .service(kind, args.unwrap_or(&Value::Null))?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
             false,

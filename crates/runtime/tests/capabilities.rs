@@ -166,6 +166,7 @@ fn tables_match_python() {
         ),
         // The asset preview of a provider file before its wallet exists.
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
+        ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         (
             "ui.connections.exchange.create",
             "ui.connections.btcpay.create",
