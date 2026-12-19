@@ -27,6 +27,7 @@ mod recent;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
+pub(crate) use welcome::title_actions;
 mod widgets;
 
 use std::cell::OnceCell;
@@ -34,7 +35,7 @@ use std::sync::Arc;
 
 use std::cell::Cell;
 
-use rune::{Cx, El, ImageCache, KeyEvent, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, ImageCache, KeyEvent, TextEdit, Tx, col, text};
 
 use crate::app::{App, Load, Reply};
 use crate::theme::Tk;
@@ -128,6 +129,61 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn open_transaction_detail(app: &mut App, id: &str) {
     // The shared docked panel (txdetail), as the web's Overview now uses.
     crate::txdetail::open(app, id, "details");
+}
+
+#[test]
+fn overview_keeps_edit_in_the_title_bar_and_only_shows_useful_rows() {
+    let size = (2000., 1255.);
+    let spec = rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view);
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(Default::default());
+        a.route = crate::app::Route("/overview".into());
+        a.demo.active = Some(crate::demo::Session {
+            example: crate::demo::Example::Private,
+            data_root: Default::default(),
+            state_root: Default::default(),
+            env: vec![],
+            providers_lost: false,
+        });
+        let data = serde_json::json!({"connections":[{"id":"test"}]});
+        a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let rect = |key| rt.presented(key).unwrap().0;
+    let [x, y, w, h] = rect("sh-page-title");
+    let [edit_x, edit_y, _, edit_h] = rect("overview-edit");
+    assert!(edit_x >= x + w - 1.);
+    assert!((edit_y + edit_h / 2. - y - h / 2.).abs() <= 1.);
+    assert!(rt.find("welcome").is_none());
+    let [left, top, ..] = rect("ov-cell-stats");
+    assert_eq!(left, x);
+    assert_eq!(top - rect("app-main")[1], 24.);
+    rt.click("overview-edit");
+    rt.frame(1. / 60.);
+    assert!(rt.find("ov-add").is_some());
+    rt.click("overview-done");
+    rt.update(|a, _| a.shell.sync_failed = true);
+    rt.frame(1. / 60.);
+    assert!(rt.find("readiness").is_some());
+    rt.update(|a, _| {
+        a.demo.active = None;
+        a.shell.sync_failed = false;
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_some());
+    assert!(rt.find("welcome").is_none());
+    assert!(rt.presented("add-connection").unwrap().0[1] < 40.);
+    rt.click("add-connection");
+    assert!(rt.state.ov.add_open);
+    rt.update(|a, _| {
+        a.ov.add_open = false;
+        a.overview = Load::Ready(Default::default());
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.presented("add-connection").unwrap().0[1] >= 40.);
 }
 
 #[test]
@@ -226,11 +282,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let page = match &app.overview {
         // Each shown widget's frame with the shared loading state, where it will be.
         Load::Idle | Load::Loading => page
-            .child(skeleton_head(tk))
+            .busy(true)
+            .label(crate::i18n::t("common:state.loading"))
             .child(grid::view(app, cx, tk, None, width, layer)),
         Load::Failed(msg) => page.child(notice(tk, msg)),
         Load::Ready(s) => {
-            let mut page = page.child(welcome::view(app, tk, s, width));
+            let mut page = page.children(welcome::view(app, tk, s, width));
             if let Some(node) = crate::onboarding::node::overview(app, tk) {
                 page = page.child(node);
             }
@@ -253,36 +310,6 @@ pub fn chart_block_h(app: &App, tk: &Tk) -> f32 {
 /// The chart header's actions in its tile: expand.
 pub fn chart_actions(app: &App, tk: &Tk, expand: El) -> El {
     grid::chart_actions(app, tk, expand)
-}
-
-/// `ScreenSkeleton`'s header bars; the widgets below show their own loading state.
-fn skeleton_head(tk: &Tk) -> El {
-    let bar = |w: f32, h: f32| {
-        row()
-            .w(w)
-            .h(h)
-            .radius(tk.r(0.375))
-            .fill(tk.muted.alpha(0.7))
-    };
-    row()
-        .key("overview-skeleton")
-        .w_full()
-        .justify_between()
-        .center_y()
-        .label(crate::i18n::t("common:state.loading"))
-        .busy(true)
-        .child(
-            col()
-                .gap(tk.r(0.375))
-                .child(bar(tk.r(8.0), tk.r(1.25)))
-                .child(bar(tk.r(14.0), tk.r(0.75))),
-        )
-        .child(
-            row()
-                .gap(tk.r(0.5))
-                .child(bar(96.0, tk.r(2.0)))
-                .child(bar(112.0, tk.r(2.0))),
-        )
 }
 
 /// `ScreenNotice`.

@@ -845,7 +845,8 @@ pub fn view(
             tk,
             "sh-page-title",
             super::navigation_title(app),
-        ));
+        ))
+        .children(crate::overview::title_actions(app, tk));
 
     let right = row()
         .key("sh-right")

@@ -305,14 +305,14 @@ pub fn size_pill(tk: &Tk, id: WidgetId, name: &str, size: Size, w: f32, h: f32) 
         .child(text(label).font(tk.txs(500.0)).color(tk.fg))
 }
 
-/// The page header's buttons: Add connection and Edit; while editing, Add widget, Reset and Done.
-pub fn header(app: &App, tk: &Tk, narrow: bool, add_connection: Option<El>) -> El {
+pub fn edit_button(tk: &Tk) -> El {
+    crate::ui::icon_button(tk, "overview-edit", &I::PENCIL, &copy::edit())
+        .help(copy::edit_home())
+        .on_press(enter)
+}
+
+pub fn edit_actions(tk: &Tk, narrow: bool) -> El {
     let r = row().gap(tk.r(0.5)).center_y();
-    if !app.ov.edit.on {
-        let edit =
-            crate::ui::outline_button(tk, "overview-edit", None, &copy::edit()).on_press(enter);
-        return r.child(edit).children(add_connection);
-    }
     let add = if narrow {
         crate::ui::icon_button(tk, "ov-add", &I::PLUS, &copy::add_widget())
     } else {

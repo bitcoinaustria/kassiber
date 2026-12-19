@@ -805,6 +805,9 @@ pub fn prime(app: &mut App) {
 
 // ---- Full-window settings ----
 
+const DRAG_HEIGHT: f32 = 40.;
+const BACK_SLOT_REM: f32 = 2.25;
+
 struct Layout {
     rail: f32,
     content_x: f32,
@@ -825,7 +828,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
     let inset = (w * 0.045)
         .clamp(tk.r(1.25), tk.r(4.))
         .min((w - rail - tk.r(40.)) * 0.5)
-        .max(tk.r(1.));
+        .max(tk.r(BACK_SLOT_REM));
     let width = (w - rail - 2. * inset).clamp(0., tk.r(54.));
     Layout {
         rail,
@@ -836,7 +839,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
 }
 
 fn intro(tk: &Tk, description: Option<String>) -> El {
-    col().w_full().pt(tk.r(0.75)).children(description.map(|d| {
+    col().w_full().pt(tk.r(0.25)).children(description.map(|d| {
         text(d)
             .font(tk.tsm(400.))
             .color(tk.muted_fg)
@@ -845,7 +848,7 @@ fn intro(tk: &Tk, description: Option<String>) -> El {
     }))
 }
 
-pub fn page(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
+pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sec = current(app);
     let metrics = layout(app, tk);
     let body = section_body(app, tk, sec, layer);
@@ -909,6 +912,21 @@ pub fn page(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>)
         ("set-heading", heading, None)
     };
     dialogs::mount(app, tk, layer);
+    // Align the pinned title with Back to app below the window controls.
+    // Reserve the form arrow's slot on both pages so the title never shifts.
+    let slot = tk.r(BACK_SLOT_REM);
+    let header = row()
+        .w_full()
+        .h(tk.r(2.))
+        .center_y()
+        .pl((metrics.content_x - metrics.rail - slot).max(0.))
+        .pr(tk.r(0.5))
+        .child(row().w(slot).center_y().children(back))
+        .child(
+            crate::shell::titlebar::page_heading(tk, key, title)
+                .w(0.)
+                .grow(1.),
+        );
     row()
         .key("set-page")
         .w_full()
@@ -920,11 +938,12 @@ pub fn page(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>)
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .pt(40.)
+                .pt(DRAG_HEIGHT)
                 .fill(tk.background)
                 .radius(tk.r(0.875))
                 .clip_rounded(tk.r(0.875))
                 .border(1., tk.border.alpha(tk.border.a * 0.6))
+                .child(header)
                 .child(area),
         )
         .child(
@@ -932,17 +951,8 @@ pub fn page(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>)
                 .key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
-                .h(40.)
-                .center_y()
-                .pl(metrics.content_x - tk.r(2.25))
-                .pr(chrome.trailing + tk.r(0.5))
-                .window_drag()
-                .child(row().w(tk.r(2.25)).center_y().children(back))
-                .child(
-                    crate::shell::titlebar::page_heading(tk, key, title)
-                        .w(0.)
-                        .grow(1.),
-                ),
+                .h(DRAG_HEIGHT)
+                .window_drag(),
         )
 }
 
@@ -1139,7 +1149,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
         .key("set-rail")
         .w(width)
         .h_full()
-        .pt(40.)
+        .pt(DRAG_HEIGHT)
         .px(tk.r(0.625))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
@@ -2093,7 +2103,7 @@ mod tests {
 
     #[test]
     fn section_and_form_titles_keep_the_same_position_and_width() {
-        for size in [(980., 700.), (1440., 960.)] {
+        for size in [(980., 700.), (1440., 960.), (2000., 1255.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
             rt.state.prefs.experimental_sync = true;
@@ -2101,17 +2111,13 @@ mod tests {
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
                 }
-                let [x, y, w, _] = rt
-                    .elements()
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(key))
-                    .unwrap()
-                    .rect;
-                [x, y, w]
+                rt.presented(key).unwrap().0
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
-            assert!((0.0..40.).contains(&reference[1]));
+            let [_, back_y, _, back_h] = rt.presented("set-close").unwrap().0;
+            assert!(back_y >= DRAG_HEIGHT);
+            assert!((reference[1] + reference[3] / 2. - back_y - back_h / 2.).abs() <= 1.);
             assert!(reference[2] > size.0 * 0.5);
             for (i, section) in SECTIONS.iter().enumerate() {
                 if visible(&rt.state, i) {

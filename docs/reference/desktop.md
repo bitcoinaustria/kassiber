@@ -193,7 +193,8 @@ sidebar is collapsed, select the initials. The sidebar toggle and history
 buttons sit on the left of the 40pt title bar. The current page title lines
 up with the content below. When the sidebar collapses, the title moves next
 to the history buttons. Year selectors and chat history stay in the page
-toolbar. Settings shows the active section or form in its own title bar.
+toolbar. In Settings, the section or form title stays level with **Back to
+app** below the window controls as the content scrolls.
 Privacy, lock and the right panel have
 dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
 **Appearance** (theme and display currency), and network status. Offline
@@ -390,8 +391,8 @@ which include deleting a backend or a provider and forgetting remembered
 unlock, open with the dialog itself focused, so Enter never approves them.
 
 Screens share a spacing scale in `src/theme.rs`. At the default scale,
-the page inset grows from 16 to 24 to 32 points as the available area
-gets wider and taller. Related cards stay closer together than separate
+the page inset grows from 16 to 20 to 24 points as the available area
+gets wider and taller. Gaps stay at 12 points between cards and 16 between
 sections. Table rows and controls keep their size. The toolbar in
 **Transactions** lets you choose a year when available. Use the date range
 in **Reports** to change the tax year or **History** in **Assistant** to
@@ -833,19 +834,21 @@ Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
 Liquid sources show an unblind blocker unless Kassiber has descriptor material
 that can unblind outputs locally.
 
-Overview leads with one readiness pill that names what holds the book back
-(sources, stale journals, open review, custody gaps, missing prices) and opens
-where that is dealt with; stale journals it reprocesses in place. Then three
-tiles: BTC price, the bitcoin held and in how many wallets (observed, so it
-carries no status and opens Wallets), and what it is worth with its change
-against cost basis, both shown whichever currency the app displays. The
-latest transactions sit beside the activity chart once the page is about
-64rem wide (measured on the page, so a docked assistant counts), as many whole
-rows as fit the chart's height, and under it otherwise; the list never
-scrolls inside the page, and Show all opens Transactions. A row names its
-status only when it asks for something. Holdings by Source runs across the
-page below as a ranked list, largest first: each source with its rail's logo,
-its value (whole currency units in fiat) and its share of the bitcoin held.
+Use the pencil beside **Overview** in the title bar to rearrange widgets.
+While editing, use **Add widget**, **Reset** or **Done** above the grid.
+For a new book, choose **Add connection** above the grid. Once the book
+has a source or transactions, use the plus beside the pencil to add another
+connection. Demo books have no connection button.
+If sources, stale journals, open review, custody gaps or missing prices
+block reports, Overview shows a link to the relevant page or an action to
+reprocess journals in place. A ready demo book starts directly with the grid.
+
+The default layout includes key figures, the tax year, the activity chart,
+recent transactions and holdings by source. The grid fits the available
+width, including when a docked assistant takes up part of the window.
+**Show all** opens Transactions. A row names its status only when it asks
+for something. Holdings by Source ranks sources by value and shows each
+source's share of the bitcoin held.
 Past eight, the smallest fold into one Other sources row. Its header leaves an
 incomplete cost basis to the tile and the chart.
 

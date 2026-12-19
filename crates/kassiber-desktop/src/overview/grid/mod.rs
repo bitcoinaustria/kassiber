@@ -20,7 +20,7 @@ use std::rc::Rc;
 use rune::{Anim, Color, Cx, El, Icon, KeyEvent, Shadow, Spring, Tx, col, text};
 use rune_kit::Placement;
 
-pub use edit::{Edit, header, poll};
+pub use edit::{Edit, edit_actions, edit_button, poll};
 use model::{Cell, Layout, Size, WidgetId, pack, rows};
 
 use super::menu::{self, Entry};

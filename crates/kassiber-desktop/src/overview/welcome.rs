@@ -1,5 +1,4 @@
-//! `WelcomeSection.tsx`: the readiness pill and its detail, and the Add connection button; then
-//! the home screen's Edit button (or, while editing, Add widget, Reset and Done; Rune only).
+//! Show a row only for status, connection or layout actions.
 
 use rune::{El, row, text};
 
@@ -10,7 +9,32 @@ use crate::model::{self, ReadinessIcon, Snapshot, ToneKind};
 use crate::theme::Tk;
 use crate::ui::{ic, neutral_tone};
 
-pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
+pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+    if !matches!(app.route.path(), "/overview" | "/")
+        || app.ov.edit.on
+        || crate::txdetail::view::page_hidden(app)
+    {
+        return None;
+    }
+    let snapshot = app.snapshot()?;
+    let add = app.demo.active.is_none() && !snapshot.needs_first_source();
+    Some(
+        row()
+            .center_y()
+            .child(super::grid::edit_button(tk))
+            .children(add.then(|| {
+                crate::ui::icon_button(
+                    tk,
+                    "add-connection",
+                    &I::PLUS,
+                    &t("overview:welcome.addConnectionAria"),
+                )
+                .on_press(super::open_add_connection)
+            })),
+    )
+}
+
+pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
     let review = app.badges.as_ref().map(|b| b.total());
     // Blocking sources come from the shell's notification conditions; a failed book refresh
     // is the one this app tracks.
@@ -102,11 +126,34 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
                 .color(tk.muted_fg)
                 .truncate(),
         );
-    } else if app.demo.active.is_none() {
-        // The demo book has no sync server: no "last synced" line there.
-        left = left.child(crate::wallets::list::sync_line(app, tk));
+    } else if app.demo.active.is_none()
+        && let Some(sync) = crate::wallets::list::sync_line(app, tk)
+    {
+        left = left.child(sync);
+    } else if !app.ov.edit.on {
+        return None;
     }
 
+    let action = if app.ov.edit.on {
+        Some(super::grid::edit_actions(tk, narrow))
+    } else if r.connect_source && app.demo.active.is_none() {
+        Some(first_source(app, tk, narrow))
+    } else {
+        None
+    };
+    Some(
+        row()
+            .key("welcome")
+            .w_full()
+            .gap(tk.r(0.75))
+            .center_y()
+            .justify_between()
+            .child(left)
+            .children(action),
+    )
+}
+
+fn first_source(app: &App, tk: &Tk, narrow: bool) -> El {
     use crate::ui::button::{Size, Variant, button as btn, icon_button};
     let aria = t("overview:welcome.addConnectionAria");
     // The node banner owns the next action while it is visible.
@@ -115,7 +162,7 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
     } else {
         Variant::Default
     };
-    let button = if narrow {
+    if narrow {
         icon_button(
             tk,
             "add-connection",
@@ -137,15 +184,5 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
         )
         .label(aria)
     }
-    .on_press(|s: &mut App| super::open_add_connection(s));
-    // Nothing connects to the demo book (it has no backend): no Add connection there.
-    let button = app.demo.active.is_none().then_some(button);
-    row()
-        .key("welcome")
-        .w_full()
-        .gap(tk.r(0.75))
-        .center_y()
-        .justify_between()
-        .child(left)
-        .child(super::grid::header(app, tk, narrow, button))
+    .on_press(super::open_add_connection)
 }

@@ -1536,8 +1536,8 @@ mod tests {
     fn page_spacing_follows_the_available_area_and_aligns_the_title() {
         for (size, inset, gap) in [
             ((980., 700.), 16., 16.),
-            ((1250., 820.), 24., 20.),
-            ((2000., 1255.), 32., 24.),
+            ((1250., 820.), 20., 16.),
+            ((2000., 1255.), 24., 16.),
             ((1800., 680.), 16., 16.),
         ] {
             let spec = rune::App::new(rune::AppSpec::<App> {
