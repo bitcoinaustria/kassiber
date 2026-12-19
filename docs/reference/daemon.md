@@ -1137,6 +1137,17 @@ wallet action omits this condition and uses the same authentication.
 
 ## Desktop invoke contract
 
+The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
+use the active book. `ui.wallets.groups.list` returns the groups, their members,
+observed integer `balance_msat` or null, and `overlap` and `stale` flags.
+`ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
+Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
+`expected_scope`, the options' `revision` and its `input_version` as
+`expected_input_version`. Save replaces the complete `members` list of wallet
+IDs and the `label`. Dissolve requires an existing group. The writer checks
+the selection, identities, active book and version again under the write lock.
+The group ID never serves as a wallet ID.
+
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.
 The source-of-funds variant requires the current review fingerprint.

@@ -376,6 +376,7 @@ pub fn snapshot(
         ]));
         total += count;
     }
+    crate::account_groups::annotate(conn, &profile.0, &mut wallets)?;
     let count = wallets.len();
     Ok(dict([
         ("wallets", Py::List(wallets)),

@@ -750,6 +750,12 @@ fn mutate(
                 Ok(envelope(kind, payload))
             })
         }
+        "ui.wallets.groups.save" | "ui.wallets.groups.dissolve" => {
+            scoped(runtime, host, &mut |book, _| {
+                let payload = book.mutate(kind, arguments, "ai_tool")?;
+                Ok(envelope(kind, payload))
+            })
+        }
         // Balance checkpoints (docs/reference/balance-checkpoints.md): the
         // service refuses a write whose expected_input_version is stale.
         // `check` also asks one backend (consented as an egressing call).

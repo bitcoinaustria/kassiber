@@ -1554,6 +1554,13 @@ before using a remote provider.
 
 ## AI provider configuration
 
+The local [Bitcoin account group tools](ai.md#bitcoin-account-groups) can
+show an assistant or authorized MCP client which accounts the user grouped,
+their labels, IDs, network, observed balances, coin counts and freshness.
+The editor returns an opaque revision and input version. It withholds
+descriptors, derivation paths, keys, wallet configuration and stored identity
+hashes. Reading or editing a group contacts no backend.
+
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.
 A remote chat can therefore disclose amounts by tax year. The local

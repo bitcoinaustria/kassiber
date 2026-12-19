@@ -35,8 +35,11 @@ pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 /// The owner's shared-transaction answers (`shared_answers`).
 pub const SHARED_ANSWERS: &str = "shared_answers";
+/// Explicit local Bitcoin account groups.
+pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
 /// Every group and the table whose presence marks it started.
 const GROUPS: &[(&str, &str)] = &[
+    (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
@@ -153,6 +156,26 @@ pub(crate) fn expected_objects(conn: &Connection, manifest: &Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitcoin_accounts_are_opt_in_atomic_and_checked_on_reopen() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        assert!(!present(conn, BITCOIN_ACCOUNTS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_ACCOUNTS).unwrap());
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        tx.commit().unwrap();
+        crate::schema::verify(conn).unwrap();
+        conn.execute_batch("DROP INDEX idx_bitcoin_accounts_group")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
+    }
 
     fn book() -> (tempfile::TempDir, crate::Book) {
         let root = tempfile::tempdir().unwrap();

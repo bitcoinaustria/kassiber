@@ -2475,6 +2475,20 @@ or as cross-book disclosure. The GUI uses that object and the exact tool payload
 chips beside the assistant answer, making the result traceable to
 program-derived facts.
 
+### Bitcoin account groups
+
+`ui_wallets_groups_list` reads [display groups](desktop.md#bitcoin-account-groups)
+and their last observed balances. Never add a group balance to its members'
+balances. Treat a null balance as unknown and flag stale observations.
+`ui_wallets_list` includes the optional group ID and label on each member.
+
+Read `ui_wallets_groups_options` with the group ID to edit, or without one
+to create a group. Review the full membership with the user, including
+unavailable accounts that would leave the group. The consented
+`ui_wallets_groups_save` and `ui_wallets_groups_dissolve` tools require the
+same selection, revision and input version. These local tools use the
+turn's book scope. MCP grants the reads at `read` and edits at `operator`.
+
 ### Balance checkpoints
 
 Three Rust-only tools expose [balance checkpoints](balance-checkpoints.md),

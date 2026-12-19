@@ -128,9 +128,12 @@ const EGRESS_WITHOUT_FLAG: [&str; 6] = [
 /// `MUTATING_TOOL_HINTS`: `(destructiveHint, idempotentHint)` for every
 /// mutating tool MCP exposes. A mutating tool missing here is not exposed
 /// until a reviewer classifies it.
-pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 65] = [
+pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 67] = [
     // Rust only: a coverage statement, set or cleared, replaces the last one.
     ("ui.sources.attest_coverage", false, true),
+    // Each group edit consumes the reviewed membership revision.
+    ("ui.wallets.groups.save", false, false),
+    ("ui.wallets.groups.dissolve", true, false),
     // Rust only (docs/reference/balance-checkpoints.md); removing deletes.
     ("ui.wallets.checkpoints.add", false, false),
     ("ui.wallets.checkpoints.remove", true, true),

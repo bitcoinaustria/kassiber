@@ -970,6 +970,15 @@ null; this adds no database or product format. See the
 
 ## Opt-in schema groups
 
+The first successful [Bitcoin account group](desktop.md#bitcoin-account-groups)
+save creates `bitcoin_account_memberships` and `idx_bitcoin_accounts_group`
+atomically. The schema and network-bound account identity hashes match the
+existing `bitcoin_accounts` format. A membership belongs to one wallet and
+cascades on wallet deletion. A network partition copies only selected wallets'
+memberships and includes them in its preview digest. Group edits leave the
+journal input version unchanged. Older builds without this optional schema
+refuse a book after first use, even after its last group is dissolved.
+
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;
 `crates/store/src/optional.rs`). A book that never used the feature has none

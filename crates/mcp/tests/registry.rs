@@ -80,6 +80,7 @@ fn the_backend_question_tool_egresses_from_the_operator_grant() {
 fn rust_only(entry: &str) -> bool {
     entry == JOURNAL_CHECK
         || entry == BACKEND_QUERY
+        || entry.starts_with("ui.wallets.groups.")
         || entry == "ui.wallets.checkpoints.check"
         || entry == "ui.wallets.spend_cost"
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
@@ -97,6 +98,24 @@ fn rust_only_names() -> Vec<String> {
 
 #[test]
 fn rust_only_tools_are_exposed_at_their_grant() {
+    for (name, grant, destructive) in [
+        ("list", "read", false),
+        ("options", "read", false),
+        ("save", "operator", false),
+        ("dissolve", "operator", true),
+    ] {
+        let tool = mcp_tools()
+            .iter()
+            .find(|t| t.name == format!("wallets_groups_{name}"))
+            .unwrap();
+        assert_eq!(tool.required.as_str(), grant);
+        assert!(!tool.egress);
+        assert_eq!(tool.destructive, destructive);
+        assert_eq!(
+            refusal_for(tool, "read", "restricted").is_some(),
+            grant != "read"
+        );
+    }
     for (entry, required) in RUST_ONLY {
         let tool = mcp_tools()
             .iter()
