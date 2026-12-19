@@ -125,10 +125,7 @@ impl State {
 }
 
 fn active(app: &App) -> bool {
-    app.shell.settings_open
-        && super::current(app) == super::EXTENSIONS
-        && !app.locked
-        && !app.prefs.hide_sensitive()
+    super::showing(app) && super::current(app) == super::EXTENSIONS && !app.prefs.hide_sensitive()
 }
 
 fn run(app: &mut App) {
@@ -670,6 +667,7 @@ mod tests {
 
     fn pending() -> App {
         let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.privacy = Privacy::Normal;
         super::super::open_index(&mut a, super::super::EXTENSIONS);
         super::super::step(&mut a);

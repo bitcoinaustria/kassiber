@@ -1176,7 +1176,7 @@ fn run(app: &mut App, action: Action) {
         Action::AddWallet => crate::native::intent::add_wallet(app),
         Action::ProcessJournals => app.process_journals(),
         Action::Lock => super::overlays::lock(app),
-        Action::Settings => app.shell.settings_open = true,
+        Action::Settings => crate::settings::open(app),
     }
 }
 
@@ -1666,6 +1666,22 @@ mod tests {
     use super::*;
     use crate::app::{Load, tests::quiet_app};
     use crate::model::Badges;
+
+    #[test]
+    fn settings_results_cannot_open_over_welcome() {
+        let mut app = quiet_app();
+        crate::onboarding::enter_welcome_with(&mut app, false);
+        for action in [
+            Action::Settings,
+            Action::Nav("/settings/data#backup".into()),
+        ] {
+            app.shell.popup = Some(Popup::Search);
+            run(&mut app, action);
+            assert!(crate::onboarding::shows(&app));
+            assert!(!app.shell.settings_open);
+            assert!(app.settings.pending_anchor.is_none());
+        }
+    }
 
     /// A book of `wallets` wallets, "Alpha Echo 0" to open at `/connections/w0`.
     fn book(wallets: usize) -> Load<Snapshot> {

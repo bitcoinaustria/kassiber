@@ -1,11 +1,6 @@
-//! The Settings modal: every section of `SettingsScreen` (`/settings/<slug>` opens it over the
-//! page that asked for it). SettingsModal.tsx, SettingsNavigation.tsx, settingsSections.ts and
-//! settingsModalNavigation.ts live here; the section bodies in the submodules.
-//!
-//! Reads: opening the modal reads the backend list, maintenance settings and `status`; each
-//! section adds the local reads its React panel makes on mount. Nothing here contacts the
-//! network: connection tests, provider checks, rate rebuilds and agent sessions run only from
-//! their buttons.
+//! Full-window Settings keeps the calling route and history. The rail and the
+//! active section scroll independently. Section reads are local. Connection
+//! tests, provider checks and rate rebuilds run only from their buttons.
 
 pub mod ai;
 pub mod aiform;
@@ -31,11 +26,10 @@ pub mod subpage;
 
 use std::collections::HashMap;
 
-use rune::{Color, Cx, El, Icon, Key, KeyEvent, ScrollSpec, Shadow, Tx, col, el, row, text};
+use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
-use crate::gpu::Frost;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
@@ -227,6 +221,7 @@ impl Default for LocalPrefs {
 pub struct Ui {
     pub prefs: LocalPrefs,
     pub query: rune::TextEdit,
+    query_selection: usize,
     /// The open select's trigger key.
     pub select: Option<String>,
     /// A copy button showing its check: (key, until).
@@ -238,7 +233,7 @@ pub struct Ui {
     pub highlight_until: f64,
     /// Book links wait for the local read or review. Other search jumps expire after 3 s.
     pub pending_anchor: Option<(&'static str, f64)>,
-    /// Reads made for this opening: (section loaded last, modal was open).
+    /// Reads made for this opening: (section loaded last, page was open).
     pub was_open: bool,
     pub loaded: Option<usize>,
     /// Requests in flight by tag.
@@ -277,7 +272,7 @@ pub struct Ui {
     pub discard: Option<subpage::After>,
     /// A sub-page a deep link asked for, waiting on a read: (anchor, asked at).
     pub pending_page: Option<(&'static str, f64)>,
-    /// What the preferences do outside the modal (idle lock, OS notifications).
+    /// What the preferences do outside the page (idle lock, OS notifications).
     pub fx: effects::Effects,
 }
 
@@ -307,14 +302,14 @@ pub fn toggle_open(app: &mut App, key: &str, default: bool) {
     app.settings.open.insert(key.to_owned(), !now);
 }
 
+fn visible(app: &App, i: usize) -> bool {
+    i < SECTIONS.len() && (!dev_only(i) || app.prefs.developer_tools)
+}
+
 /// The section shown: the requested one, or the default while developer tools hide it.
 pub fn current(app: &App) -> usize {
-    let i = app.shell.settings_section.min(SECTIONS.len() - 1);
-    if dev_only(i) && !app.prefs.developer_tools {
-        APPEARANCE
-    } else {
-        i
-    }
+    let i = app.shell.settings_section;
+    if visible(app, i) { i } else { APPEARANCE }
 }
 
 /// Every frame: the reads the open section needs, the search-jump reveal, timers.
@@ -386,22 +381,21 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// The work of `poll` that needs no `Tx` (also run by `prime`).
 fn step(app: &mut App) -> bool {
-    if app.locked
-        || app.prefs.hide_sensitive()
-        || !app.shell.settings_open
-        || current(app) != EXTENSIONS
-    {
+    if app.shell.settings_open && !available(app) {
+        close(app);
+    }
+    if app.prefs.hide_sensitive() || !app.shell.settings_open || current(app) != EXTENSIONS {
         app.settings.extensions.clear_if_active();
     }
     if !app.shell.settings_open {
         if app.settings.was_open {
             app.settings.was_open = false;
-            app.settings.query = Default::default();
+            clear_query(app);
             app.settings.pending_anchor = None;
             if let Some(prev) = app.settings.loaded {
                 leave_section(app, prev);
             }
-            // `SettingsScreen` unmounts with the modal: its terminal status error goes too.
+            // `SettingsScreen` unmounts with the page: its terminal status error goes too.
             app.settings.terminal.error = None;
             app.settings.loaded = None;
             app.settings.select = None;
@@ -446,7 +440,7 @@ fn step(app: &mut App) -> bool {
     changed
 }
 
-/// A section's panel unmounts when another section shows or the modal closes, so what it keeps
+/// A section's panel unmounts when another section shows or the page closes, so what it keeps
 /// in `useState` starts over: import, rebuild and backup outcomes and their fields, a book
 /// network plan, the exposure filter, provider check errors and drafts. Settings themselves,
 /// cached reads and a request still in flight stay.
@@ -526,7 +520,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     extensions::on_reply(app, tag, r);
     if tag == "app.profiles"
         && r.error.is_none()
-        && app.shell.settings_open
+        && showing(app)
         && current(app) == BOOK
         && !app.reports.books.form.page
     {
@@ -602,26 +596,63 @@ pub fn refresh_backends(app: &mut App) {
     );
 }
 
-/// Escape closes the innermost overlay: an open select, a dialog, the modal.
-pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    // A keydown resets the idle lock (settings sees every key first).
+// Use the same identity gate as Welcome. The profiles snapshot can still be loading.
+fn available(app: &App) -> bool {
+    app.onboarding.identity.is_some() && !app.locked && app.onboarding.import_root_error.is_none()
+}
+
+pub fn showing(app: &App) -> bool {
+    app.shell.settings_open && available(app)
+}
+
+/// Reopen the last visible section from the shell or command palette.
+pub fn open(app: &mut App) {
+    open_index(app, current(app));
+}
+
+/// Leave one level at a time, keeping the return route and history intact.
+pub fn back(app: &mut App) {
+    if app.settings.select.take().is_some() || dialogs::close_top(app) {
+        return;
+    }
+    if current(app) == BOOK
+        && app.reports.books.form.page
+        && app.reports.books.popup.take().is_some()
+    {
+        return;
+    }
+    if !app.settings.query.text.is_empty() {
+        clear_query(app);
+    } else if current(app) == BOOK
+        && app.reports.books.form.page
+        && app.reports.books.form.preview.is_some()
+    {
+        crate::reports::books::settings::back(app);
+    } else if subpage::active(app).is_some() {
+        subpage::leave(app, subpage::After::Back);
+    } else {
+        subpage::leave(app, subpage::After::Close);
+    }
+}
+
+pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     effects::activity(app);
-    if !app.shell.settings_open || app.locked {
+    if !showing(app) {
         return false;
     }
-    if ev.key == Key::Escape {
-        if app.settings.select.take().is_some() {
-            return true;
-        }
-        if dialogs::close_top(app) {
-            return true;
-        }
-        if subpage::active(app).is_some() {
-            subpage::leave(app, subpage::After::Back);
-            return true;
-        }
-        close(app);
+    if ev.key == Key::Escape
+        || ev.is_command('[')
+        || (ev.key == Key::Left && ev.mods.alt && !ev.mods.cmd)
+    {
+        back(app);
         return true;
+    }
+    if ev.is_command('f') || ev.is_command('k') {
+        tx.focus("set-search", true);
+        return true;
+    }
+    if matches!(ev.key, Key::Command('l' | '-' | '=' | '+' | '0' | 'h')) {
+        return crate::shell::on_key(app, ev, tx);
     }
     false
 }
@@ -630,36 +661,52 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 pub fn close(app: &mut App) {
     app.settings.extensions = Default::default();
     app.shell.settings_open = false;
+    clear_query(app);
+    app.settings.pending_anchor = None;
+    app.settings.pending_page = None;
     app.settings.select = None;
 }
 
 /// `openSettingsSection`: a developer-only category stays shut while developer tools are off;
 /// behind the lock screen a request is dropped.
 pub fn open_index(app: &mut App, i: usize) -> bool {
-    if app.locked || (dev_only(i) && !app.prefs.developer_tools) {
+    open_target(app, i, None)
+}
+
+/// Check the destination before prompting. Keep the whole link for a
+/// confirmed discard, including any row or form it requested.
+fn open_target(app: &mut App, i: usize, link: Option<&str>) -> bool {
+    if !available(app) || !visible(app, i) || app.settings.discard.is_some() {
         return false;
     }
-    // Another section while a sub-page is open leaves the page first (the discard prompt
-    // when it has changes).
-    if app.shell.settings_open && subpage::parent(app).is_some_and(|p| p != i) {
-        subpage::leave(app, subpage::After::Section(i));
-        return false;
+    if app.shell.settings_open {
+        let destination = || match link {
+            Some(slug) => subpage::After::Link(slug.to_owned()),
+            None => subpage::After::Section(i),
+        };
+        if subpage::parent(app).is_some_and(|p| p != i || link.is_some()) {
+            subpage::leave(app, destination());
+            return false;
+        }
+        // A link within Book can reveal a different field without losing edits.
+        if i != BOOK && current(app) == BOOK && subpage::guard_book(app, destination()) {
+            return false;
+        }
     }
     app.shell.popup = None;
     app.shell.settings_open = true;
+    clear_query(app);
+    app.settings.pending_anchor = None;
+    app.settings.pending_page = None;
+    app.settings.highlight = None;
     app.shell.settings_section = i;
     true
 }
 
-/// Opens the modal on the section a `/settings/<slug>` route names (`settingsSectionForHash`;
+/// Opens the page on the section a `/settings/<slug>` route names (`settingsSectionForHash`;
 /// unknown or empty slugs keep the default section). Also takes `<slug>#<anchor>` (a
 /// setting-level search result) and a bare `#<slug>` (the legacy hash form).
 pub fn open_section(app: &mut App, slug: &str) {
-    // A link while a sub-page is open leaves the page first (asking when it has changes).
-    if app.shell.settings_open && subpage::active(app).is_some() && !app.locked {
-        subpage::leave(app, subpage::After::Link(slug.to_owned()));
-        return;
-    }
     let (path, hash) = slug.split_once('#').unwrap_or((slug, ""));
     let path = path.split('?').next().unwrap_or("").trim_matches('/');
     let (sec, anchor) = if path.is_empty() {
@@ -668,14 +715,16 @@ pub fn open_section(app: &mut App, slug: &str) {
         (section_for_slug(path), Some(hash).filter(|h| !h.is_empty()))
     };
     let sec = sec.unwrap_or(APPEARANCE);
-    if open_index(app, sec) {
+    if open_target(app, sec, Some(slug)) {
         // A sub-page anchor (`#addBackend`, `#addProvider`, `#changePassphrase`) opens that page.
         if let Some(a) = anchor
             && subpage::open_anchor(app, sec, a)
         {
             return;
         }
-        if let Some(a) = anchor.and_then(search::anchor_id) {
+        if let Some(a) = anchor.and_then(search::anchor_id)
+            && search::section_of(a) == Some(sec)
+        {
             app.settings.pending_anchor = Some((a, app.clock));
         }
     }
@@ -686,6 +735,9 @@ pub fn prime(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         step(app);
+        if !showing(app) {
+            return;
+        }
         app.pump();
         let settled = app
             .pending
@@ -719,61 +771,78 @@ pub fn prime(app: &mut App) {
     }
 }
 
-// ---- The modal ----
+// ---- Full-window settings ----
 
-/// The Settings modal, mounted by the shell while `app.shell.settings_open`.
-pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
-    let _ = cx;
-    let sec = current(app);
-    let w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
-    // Fit the full rail and one column of settings on large screens.
-    let pad = if w >= 1024.0 {
-        tk.r(2.5)
-    } else if w >= 640.0 {
-        tk.r(1.5)
-    } else {
-        0.0
-    };
-    let framed = w >= 640.0;
-    let mw = (w - 2.0 * pad).min(if framed { tk.r(71.0) } else { w });
-    // The overlay and its centring box start below the title bar (`top-[var(--kb-window-top-inset)]`).
-    let inset = crate::shell::window_top_inset();
-    let mh = (h - inset - 2.0 * pad).min(if framed { tk.r(53.0) } else { h - inset });
-    // Closing Settings from a sub-page with changes asks first.
-    let close_fn = |a: &mut App| subpage::leave(a, subpage::After::Close);
-    // The surface's `modal` dismissal. Rune hands Escape to the topmost modal before the app's
-    // `on_key` sees it, so Escape lands here: on a sub-page it goes back to the section (the
-    // innermost level); a press outside closes Settings.
-    let dismiss_fn = |a: &mut App, tx: &mut rune::Tx| {
-        if tx.by_keys() && subpage::active(a).is_some() {
-            subpage::leave(a, subpage::After::Back);
+struct Layout {
+    rail: f32,
+    inset: f32,
+    width: f32,
+}
+
+fn layout(app: &App, tk: &Tk) -> Layout {
+    let w = rune::memo::layout_size("sh-root")
+        .map(|[width, _]| width)
+        .filter(|w| *w > 0.)
+        .unwrap_or(if app.shell.window_w > 0. {
+            app.shell.window_w
         } else {
-            subpage::leave(a, subpage::After::Close);
-        }
+            1440.
+        });
+    let rail = (w * 0.23).clamp(tk.r(16.25), tk.r(23.)).min(w * 0.32);
+    let inset = (w * 0.045)
+        .clamp(tk.r(1.25), tk.r(4.))
+        .min((w - rail - tk.r(40.)) * 0.5)
+        .max(tk.r(1.));
+    Layout {
+        rail,
+        inset,
+        width: (w - rail - 2. * inset).clamp(0., tk.r(54.)),
+    }
+}
+
+/// Root sections and forms share a title baseline, even when a back link
+/// occupies the space above a nested form.
+fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
+    let top = tk.r(if crate::shell::window_h(app) >= 900. {
+        3.75
+    } else {
+        2.75
+    });
+    let key = if back.is_some() {
+        "set-form-heading"
+    } else {
+        "set-heading"
     };
-    let page = subpage::active(app);
-    // `bg-background/60 dark:bg-background/64 backdrop-blur-xs`.
-    layer.push(
-        el().key("set-backdrop")
-            .pin(Some(0.0), Some(inset), Some(0.0), Some(0.0))
-            .fill(tk.background.alpha(if tk.dark { 0.64 } else { 0.6 }))
-            .scrim_blur(4.0)
-            .role("none")
-            .on_press(close_fn),
-    );
-    let mut overlays: Vec<El> = Vec::new();
-    let body = section_body(app, tk, sec, &mut overlays);
-    let narrow = mw < tk.r(45.0);
-    let rail = rail(app, tk, sec, narrow);
+    let mut head = col()
+        .w_full()
+        .mb(tk.r(2.))
+        .child(row().w_full().h(top).center_y().children(back))
+        .child(
+            text(title)
+                .key(key)
+                .w_full()
+                .font(tk.px(tk.r(1.5), 500.))
+                .color(tk.fg)
+                .role("heading")
+                .level(1)
+                .wrap(),
+        );
+    if let Some(d) = description {
+        head = head.child(
+            text(d)
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .wrap_anywhere()
+                .mt(tk.r(0.375)),
+        );
+    }
+    head
+}
+
+pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let sec = current(app);
+    let metrics = layout(app, tk);
+    let body = section_body(app, tk, sec, layer);
     let book = app
         .reports
         .books
@@ -795,113 +864,66 @@ pub fn modal(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     };
     let content = col()
         .w_full()
-        .padding(tk.r(if narrow { 1.0 } else { 1.75 }))
+        .items_center()
+        .px(metrics.inset)
+        .pb(tk.r(4.))
         .child(
             col()
                 .w_full()
-                .max_w(tk.r(52.0))
-                .min_w(0.0)
-                .child(
-                    col()
-                        .w_full()
-                        .gap(tk.r(0.25))
-                        .mb(tk.r(1.5))
-                        .child(
-                            text(heading)
-                                .wrap()
-                                .w_full()
-                                .font(tk.tlg(600.0).lh(tk.r(1.625)))
-                                .color(tk.fg)
-                                .role("heading")
-                                .level(2),
-                        )
-                        .child(
-                            text(description)
-                                .font(tk.tsm(400.0))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .max_w(tk.r(48.0)),
-                        ),
-                )
+                .min_w(0.)
+                .max_w(metrics.width)
+                .child(self::heading(app, tk, heading, Some(description), None))
                 .child(body),
         );
     let mut scroll = col()
         .key(format!("set-body-{}", SECTIONS[sec].slug))
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+        .grow(1.)
+        .min_h(0.)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .child(content);
-    // A sub-page covers the section's content area. The section stays mounted underneath,
-    // inert and out of the accessibility tree, so its scroll position is there on Back.
-    let mut area = col().key("set-content").w_full().grow(1.0).min_h(0.0);
-    let crumb = page.map(|k| subpage::title(app, k));
-    if let Some(k) = page {
+    let mut area = col()
+        .key("app-main")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .role("main")
+        .label(t("settings:page.title"));
+    // Keep the parent scroll position while editing a nested form.
+    if let Some(k) = subpage::active(app) {
         scroll = scroll.inert().a11y_hidden();
-        area = area
-            .child(scroll)
-            .child(subpage::view(app, tk, k, &mut overlays));
+        area = area.child(scroll).child(subpage::view(app, tk, k, layer));
     } else {
         area = area.child(scroll);
     }
-    let mut main = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .child(header(tk, sec, crumb));
-    if narrow && page.is_none() {
-        main = main.child(
-            col()
-                .w_full()
-                .padding(tk.r(0.75))
-                .child(search_box(app, tk)),
-        );
-        if !app.settings.query.text.trim().is_empty() {
-            area = search_results(app, tk)
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .px(tk.r(0.75));
-        }
-    }
-    main = main.child(area);
-    let mut surface = row()
-        .key("set-dialog")
-        .w(mw)
-        .h(mh)
-        .fill(tk.background)
-        .role("dialog")
-        .label(t("settings:page.title"))
-        .modal_tx(true, dismiss_fn)
-        .child(rail)
-        .child(main);
-    if framed {
-        surface = surface
-            .radius(tk.r(1.0))
-            .border(1.0, tk.border)
-            .border_layout()
-            .clip_rounded(tk.r(1.0))
-            .box_shadow(Shadow {
-                y: 25.0,
-                blur: 50.0,
-                spread: -12.0,
-                color: Color::BLACK.alpha(0.4),
-                ..Shadow::default()
-            });
-    }
-    layer.push(
-        row()
-            .key("set-layer")
-            .pin(Some(0.0), Some(inset), Some(0.0), Some(0.0))
-            .center()
-            .child(surface),
-    );
-    layer.extend(overlays);
     dialogs::mount(app, tk, layer);
+    row()
+        .key("set-page")
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .child(rail(app, tk, sec, metrics.rail))
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .h_full()
+                .pt(40.)
+                .fill(tk.background)
+                .radius(tk.r(0.875))
+                .clip_rounded(tk.r(0.875))
+                .border(1., tk.border.alpha(tk.border.a * 0.6))
+                .child(area),
+        )
+        .child(
+            el().key("titlebar")
+                .absolute(0., 0.)
+                .w_full()
+                .h(40.)
+                .window_drag(),
+        )
 }
 
 fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
@@ -922,259 +944,238 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
     }
 }
 
-/// `SettingsModalBody` header: `h-12 border-b ps-5 pe-2`, the breadcrumb and the close button.
-/// On a sub-page the breadcrumb reads Settings › <section> › <page>, the section crumb going
-/// back.
-fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
-    let page_open = page.is_some();
-    let label = t(&format!("settings:nav.section.{}.label", SECTIONS[sec].key));
-    let close_label = t("settings:page.close");
-    let chevron = || ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg.alpha(0.7)).a11y_hidden();
-    let mut crumbs = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(tk.r(0.375))
-        .center_y()
-        .role("navigation")
-        .label(t("settings:page.title"))
-        .child(
-            text(t("settings:page.title"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg),
-        )
-        .child(chevron());
-    crumbs = match page {
-        Some(p) => crumbs
-            .child(subpage::crumb(tk, sec))
-            .child(chevron())
-            .child(text(p).font(tk.tsm(500.0)).color(tk.fg).truncate()),
-        None => crumbs.child(
-            text(label.clone())
-                .font(tk.tsm(500.0))
-                .color(tk.fg)
-                .truncate(),
-        ),
-    };
-    // On a sub-page the breadcrumb starts with its one back control (Escape does the same).
-    if page_open {
-        let back = format!("{} · {label}", t("common:actions.back"));
-        crumbs = row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(tk.r(0.5))
-            .center_y()
-            .child(
-                crate::ui::icon_button(tk, "set-page-back", &I::CHEVRON_LEFT, &back)
-                    .help(format!("{back} (Esc)"))
-                    .on_press(|a: &mut App| subpage::leave(a, subpage::After::Back)),
-            )
-            .child(crumbs);
-    }
-    row()
-        .w_full()
-        .h(tk.r(3.0))
-        .pl(if page_open { tk.r(0.75) } else { tk.r(1.25) })
-        .pr(tk.r(0.5))
-        .gap(tk.r(0.75))
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
-        .child(crumbs)
-        .child(
-            crate::ui::icon_button(tk, "set-close", &I::X, &close_label)
-                .help(format!("{close_label} (Esc)"))
-                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
-        )
-}
-
-/// Per-layer backend counts on the rail (`counts`).
-fn counts(app: &App) -> [usize; SECTIONS.len()] {
-    let list: Vec<model::Backend> = app
-        .read("ui.backends.settings.list")
-        .and_then(|v| v["backends"].as_array())
-        .map(|a| a.iter().map(model::backend_from_row).collect())
-        .unwrap_or_default();
-    let mut c = [0usize; SECTIONS.len()];
-    c[BITCOIN] = model::for_layer(&list, model::Layer::Bitcoin).len();
-    c[LIGHTNING] = model::for_layer(&list, model::Layer::Lightning).len();
-    c[LIQUID] = model::for_layer(&list, model::Layer::Liquid).len();
-    c[MARKET] = list.iter().filter(|b| b.net_kind == model::Net::Fx).count();
-    c
-}
-
-fn search_box(app: &App, tk: &Tk) -> El {
-    let field = controls::input(
-        tk,
-        &app.settings.query,
-        "settings-find",
-        &t("settings:nav.findLabel"),
-        &t("settings:nav.find"),
-        false,
-        true,
-        tk.r(2.25),
-        false,
-        |a| &mut a.settings.query,
-    );
-    let mut bar = row()
-        .w_full()
-        .center_y()
-        .gap(tk.r(0.25))
-        .child(col().grow(1.0).min_w(0.0).child(field));
-    if !app.settings.query.text.is_empty() {
-        bar = bar.child(
-            crate::ui::icon_button(tk, "settings-find-clear", &I::X, &t("common:actions.reset"))
-                .on_press(|a: &mut App| a.settings.query = Default::default()),
-        );
-    }
-    bar
-}
-
-fn search_results(app: &App, tk: &Tk) -> El {
-    let mut list = col().w_full().gap(tk.r(0.25)).key("settings-matches");
-    let matches = search::matching(app, &app.settings.query.text);
-    if matches.is_empty() {
-        return list.child(controls::muted(tk, t("settings:nav.noMatches")));
-    }
-    for hit in matches {
-        let slug = hit.href.trim_start_matches("/settings/").to_owned();
-        list = list.child(
-            col()
-                .key(format!("settings-find-{slug}"))
-                .w_full()
-                .gap(tk.r(0.125))
-                .padding(tk.r(0.5))
-                .radius(tk.r(0.5))
-                .role("link")
-                .label(hit.title.clone())
-                .description(hit.subtitle.clone())
-                .focusable(true)
-                .hover(tk.row_hover)
-                .child(
-                    text(hit.title)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .wrap_anywhere()
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(hit.subtitle)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap_anywhere()
-                        .a11y_hidden(),
-                )
-                .on_press(move |a: &mut App| {
-                    a.settings.query = Default::default();
-                    open_section(a, &slug);
-                }),
-        );
-    }
-    list
-}
-
-/// `SettingsSidebarNav`: grouped rows on the sidebar surface; an icon rail below `md`.
-fn rail(app: &App, tk: &Tk, active: usize, narrow: bool) -> El {
-    let counts = counts(app);
-    let ink = tk.sidebar_fg;
-    let muted = tk.sidebar_muted_fg;
-    let mut groups = col().w_full().gap(tk.r(1.125));
+fn navigation(app: &App, tk: &Tk, active: usize) -> El {
+    let mut groups = col().w_full().gap(tk.r(1.25));
     for g in GROUPS {
         let items: Vec<usize> = (0..SECTIONS.len())
-            .filter(|&i| SECTIONS[i].group == g && (app.prefs.developer_tools || !dev_only(i)))
+            .filter(|&i| SECTIONS[i].group == g && visible(app, i))
             .collect();
         if items.is_empty() {
             continue;
         }
         let heading = t(&format!("settings:nav.group.{g}"));
-        let mut list = col().w_full().gap(tk.r(0.125));
+        let mut list = col()
+            .w_full()
+            .gap(tk.r(0.125))
+            .role("group")
+            .label(heading.clone())
+            .child(
+                text(heading)
+                    .font(tk.txs(500.))
+                    .color(tk.sidebar_muted_fg)
+                    .px(tk.r(0.5))
+                    .mb(tk.r(0.25)),
+            );
         for i in items {
             let label = t(&format!("settings:nav.section.{}.label", SECTIONS[i].key));
             let on = i == active;
-            let mut r = row()
+            let mut item = rail_link(tk, SECTIONS[i].icon, label, on)
                 .key(format!("set-nav-{}", SECTIONS[i].slug))
-                .w_full()
-                .h(tk.r(2.0))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .center_y()
-                .radius(tk.r(0.375))
-                .role("link")
-                .label(label.clone())
-                .help(label.clone())
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    // From a sub-page any section (its own too) leaves the page first.
-                    a.settings.query = Default::default();
-                    if subpage::active(a).is_some() {
-                        subpage::leave(a, subpage::After::Section(i));
-                    } else {
-                        open_index(a, i);
-                    }
-                });
+                .on_press(move |a: &mut App| subpage::leave(a, subpage::After::Section(i)));
             if on {
-                r = r.fill(tk.background).checked(true);
-            } else {
-                r = r.hover(tk.row_hover);
+                item = item.fill(tk.row_active).checked(true);
             }
-            if narrow {
-                r = r.justify_center().child(
-                    ic(SECTIONS[i].icon, tk.r(1.0), if on { ink } else { muted }).a11y_hidden(),
-                );
-            } else {
-                r = r.child(
-                    text(label)
-                        .font(tk.tsm(500.0))
-                        .color(if on { ink } else { muted })
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                );
-                if counts[i] > 0 {
-                    r = r.child(
-                        text(counts[i].to_string())
-                            .font(tk.txs(400.0).features("'tnum' 1"))
-                            .color(muted),
-                    );
-                }
-            }
-            list = list.child(r);
+            list = list.child(item);
         }
-        let mut gcol = col()
-            .w_full()
-            .gap(tk.r(0.25))
-            .role("group")
-            .label(heading.clone());
-        if !narrow {
-            gcol = gcol.child(
-                text(heading)
-                    .font(tk.txs(500.0))
-                    .color(muted.alpha(0.8))
-                    .px(tk.r(0.5)),
-            );
-        }
-        groups = groups.child(gcol.child(list));
+        groups = groups.child(list);
     }
-    let mut rail = col()
-        .key("set-rail")
-        .w(if narrow { tk.r(3.5) } else { tk.r(14.5) })
-        .h_full()
-        .fill(tk.chrome)
-        .border_sides([0.0, 1.0, 0.0, 0.0], tk.border)
-        .border_layout()
+    groups
+}
+
+fn rail_link(tk: &Tk, icon: &'static Icon, label: String, on: bool) -> El {
+    row()
+        .w_full()
+        .min_h(tk.r(2.))
         .px(tk.r(0.5))
-        .py(tk.r(0.75))
+        .py(tk.r(0.25))
+        .gap(tk.r(0.5))
+        .center_y()
+        .radius(tk.r(0.5))
+        .role("link")
+        .label(label.clone())
+        .focusable(true)
+        .hover(tk.row_hover)
+        .child(
+            ic(
+                icon,
+                tk.r(1.),
+                if on {
+                    tk.sidebar_fg
+                } else {
+                    tk.sidebar_muted_fg
+                },
+            )
+            .a11y_hidden(),
+        )
+        .child(
+            text(label)
+                .font(tk.tsm(if on { 500. } else { 400. }))
+                .color(tk.sidebar_fg)
+                .wrap_anywhere()
+                .grow(1.)
+                .min_w(0.),
+        )
+}
+
+fn matches_query(app: &App) -> Vec<search::Result> {
+    let query = app.settings.query.text.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = search::matching(app, &query);
+    hits.sort_by_key(|hit| {
+        let title = hit.title.to_lowercase();
+        (
+            title != query,
+            !title.starts_with(&query),
+            !title.contains(&query),
+        )
+    });
+    hits
+}
+
+fn jump(app: &mut App, href: &str) {
+    if let Some(slug) = href.strip_prefix("/settings/") {
+        open_section(app, slug);
+    }
+}
+
+fn clear_query(app: &mut App) {
+    app.settings.query = Default::default();
+    app.settings.query_selection = 0;
+}
+
+fn search_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !matches!(ev.key, Key::Up | Key::Down | Key::Enter) {
+        return false;
+    }
+    let hits = matches_query(app);
+    let count = hits.len();
+    if count == 0 {
+        return true;
+    }
+    let selected = app.settings.query_selection.min(count - 1);
+    if ev.key == Key::Enter {
+        jump(app, &hits[selected].href);
+    } else {
+        let step = if ev.key == Key::Down { 1 } else { count - 1 };
+        app.settings.query_selection = (selected + step) % count;
+        tx.scroll_into_view(format!("set-result-{}", app.settings.query_selection));
+    }
+    true
+}
+
+fn results_list(app: &App, tk: &Tk) -> El {
+    let hits = matches_query(app);
+    let mut list = col().w_full().gap(tk.r(0.25));
+    if hits.is_empty() {
+        return list.child(
+            text(t("settings:nav.noMatches"))
+                .font(tk.tsm(400.))
+                .color(tk.sidebar_muted_fg)
+                .px(tk.r(0.5))
+                .wrap(),
+        );
+    }
+    for (n, hit) in hits.into_iter().enumerate() {
+        let mut item = col()
+            .w_full()
+            .gap(tk.r(0.15))
+            .padding(tk.r(0.5))
+            .key(format!("set-result-{n}"))
+            .radius(tk.r(0.5))
+            .hover(tk.row_hover)
+            .role("link")
+            .label(format!("{} · {}", hit.title, hit.subtitle))
+            .focusable(true)
+            .on_press(move |a: &mut App| jump(a, &hit.href))
+            .child(
+                text(hit.title)
+                    .font(tk.tsm(500.))
+                    .color(tk.sidebar_fg)
+                    .wrap_anywhere(),
+            )
+            .child(
+                text(hit.subtitle)
+                    .font(tk.txs(400.))
+                    .color(tk.sidebar_muted_fg)
+                    .wrap_anywhere(),
+            );
+        if n == app.settings.query_selection {
+            item = item.fill(tk.row_active);
+        }
+        list = list.child(item);
+    }
+    list
+}
+
+fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
+    let searching = !app.settings.query.text.trim().is_empty();
+    let mut input = rune_kit::TextInput::new(&app.settings.query)
+        .label(t("settings:nav.findLabel"))
+        .placeholder(t("settings:nav.find"))
+        .plain()
+        .height(tk.r(2.))
+        .leading_icon(&I::SEARCH)
+        .leading_icon_size(tk.r(1.))
+        .text_style(tk.tsm(500.))
+        .on_edit(|a: &mut App| &mut a.settings.query)
+        .on_change(|a: &mut App, tx: &mut Tx| {
+            a.settings.query_selection = 0;
+            tx.scroll_to_instant("set-hits", 0., 0.);
+        })
+        .on_key(search_key);
+    if !app.settings.query.text.is_empty() {
+        input = input
+            .clear_button()
+            .clear_button_label(t("common:actions.reset"))
+            .on_action(|a: &mut App, _| clear_query(a));
+    } else if !app.settings.query.focused {
+        input = input.trailing(
+            text(crate::shell::sidebar::shortcut("K", false))
+                .font(tk.tkbd())
+                .color(tk.sidebar_muted_fg)
+                .a11y_hidden(),
+        );
+    }
+    let input = input
+        .build(&tk.kit())
+        .key("set-search")
+        .w_full()
+        .radius(tk.r(0.375))
+        .hover(tk.row_hover)
+        .focus_within_ring(1.5, -1.5, tk.sidebar_fg);
+    col()
+        .key("set-rail")
+        .w(width)
+        .h_full()
+        .pt(40.)
+        .px(tk.r(0.625))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
-        .gap(tk.r(1.0));
-    if !narrow {
-        rail = rail.child(search_box(app, tk));
-        if !app.settings.query.text.trim().is_empty() {
-            groups = search_results(app, tk);
-        }
-    }
-    rail.child(groups.grow(1.0).min_h(0.0).scroll(ScrollSpec {
-        stick_bottom: false,
-    }))
+        .child(
+            rail_link(tk, &I::ARROW_LEFT, t("settings:nav.back"), false)
+                .key("set-close")
+                .mb(tk.r(1.))
+                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
+        )
+        .child(input.mb(tk.r(1.125)))
+        .child(
+            col()
+                .key(if searching { "set-hits" } else { "set-groups" })
+                .w_full()
+                .min_h(0.)
+                .grow(1.)
+                .pb(tk.r(1.25))
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(if searching {
+                    results_list(app, tk)
+                } else {
+                    navigation(app, tk, active)
+                }),
+        )
 }
 
 // ---- Scenes ----
@@ -1288,6 +1289,7 @@ fn add_cert_dialog(
 }
 
 fn open_scene(a: &mut App, i: usize) {
+    a.onboarding.identity.get_or_insert_with(Default::default);
     a.shell.settings_open = true;
     a.shell.settings_section = i;
     prime(a);
@@ -1296,6 +1298,11 @@ fn open_scene(a: &mut App, i: usize) {
 /// Named states for `--scene` (headless snapshots and the parity harness).
 pub const SCENES: &[crate::app::Scene] = &[
     ("settings-appearance", |a| open_scene(a, APPEARANCE)),
+    ("settings-search-clipboard", |a| {
+        open_scene(a, PRIVACY);
+        crate::i18n::set_lang(a.prefs.lang);
+        a.settings.query = rune::TextEdit::new(t("settings:privacy.clipboardLabel"));
+    }),
     ("settings-market", |a| open_scene(a, MARKET)),
     ("settings-book", |a| {
         open_scene(a, BOOK);
@@ -1426,7 +1433,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         aiform::open_edit(a, "ollama");
         subpage::rebase(a);
     }),
-    // Sub-pages (owner request: flows open as pages inside the modal, not stacked dialogs).
+    // Nested forms replace the section pane.
     ("settings-page-backend-add", |a| {
         open_scene(a, BITCOIN);
         backend::open_add(a, Some("bitcoin"));
@@ -1968,8 +1975,310 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_honours_section_guards_and_unsaved_form_changes() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        a.prefs.developer_tools = false;
+        a.locked = false;
+        open_section(&mut a, "bitcoin#addBackend");
+        assert!(a.settings.backend.open);
+        a.settings.backend.name.text = "unsaved".into();
+        a.settings.query.text = "lightning".into();
+        assert!(
+            matches_query(&a)
+                .iter()
+                .all(|r| !r.href.starts_with("/settings/lightning"))
+        );
+        open_section(&mut a, "lightning#addBackend");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(current(&a), BITCOIN);
+        a.settings.query.text = "clipboard".into();
+        let hit = matches_query(&a).remove(0);
+        assert_eq!(hit.href, "/settings/privacy#clearClipboard");
+        jump(&mut a, &hit.href);
+        assert!(matches!(a.settings.discard, Some(subpage::After::Link(_))));
+        back(&mut a);
+        assert!(a.settings.backend.open);
+        assert_eq!(a.settings.backend.name.text, "unsaved");
+        jump(&mut a, &hit.href);
+        subpage::discard_confirmed(&mut a);
+        assert_eq!(current(&a), PRIVACY);
+        assert_eq!(
+            a.settings.pending_anchor.map(|p| p.0),
+            Some("clearClipboard")
+        );
+        assert!(a.settings.query.text.is_empty());
+    }
+
+    fn settings_runtime(size: (f32, f32)) -> rune::Runtime<App> {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
+        });
+        let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
+        });
+        rt.state.locked = false;
+        rt.state.route = crate::app::Route("/transactions?test=1".into());
+        rt
+    }
+
+    #[test]
+    fn section_and_form_titles_keep_the_same_position_and_width() {
+        for size in [(980., 700.), (1440., 960.)] {
+            let mut rt = settings_runtime(size);
+            rt.state.prefs.developer_tools = true;
+            let heading = |rt: &mut rune::Runtime<App>, key: &str| {
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                let [x, y, w, _] = rt
+                    .elements()
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .rect;
+                [x, y, w]
+            };
+            rt.state.navigate("/settings/appearance");
+            let reference = heading(&mut rt, "set-heading");
+            assert!(reference[2] > size.0 * 0.5);
+            for (i, section) in SECTIONS.iter().enumerate() {
+                if visible(&rt.state, i) {
+                    rt.update(|a, _| assert!(open_index(a, i)));
+                    assert_eq!(
+                        heading(&mut rt, "set-heading"),
+                        reference,
+                        "{}",
+                        section.slug
+                    );
+                }
+            }
+            rt.update(|a, _| {
+                assert!(open_index(a, BITCOIN));
+                backend::open_add(a, Some("electrum"));
+            });
+            assert_eq!(heading(&mut rt, "set-form-heading"), reference);
+        }
+    }
+
+    #[test]
+    fn settings_owns_the_window_and_returns_to_the_calling_route() {
+        let size = (980., 700.);
+        let mut rt = settings_runtime(size);
+        rt.state.back.push(crate::app::Route("/overview".into()));
+        rt.state.forward.push(crate::app::Route("/reports".into()));
+        rt.state.navigate("/settings/appearance");
+        let frame = |rt: &mut rune::Runtime<App>| {
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+        };
+        frame(&mut rt);
+        let elements = rt.elements();
+        let rect = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("set-page"))
+            .unwrap()
+            .rect;
+        assert_eq!(rect, [0., 0., size.0, size.1]);
+        assert!(!elements.iter().any(|e| matches!(
+            e.key.as_deref(),
+            Some("set-dialog" | "set-backdrop" | "sh-settings" | "page-panel")
+        )));
+        let key = |rt: &mut rune::Runtime<App>, key| {
+            rt.key(KeyEvent {
+                key,
+                mods: Default::default(),
+            });
+            frame(rt);
+        };
+        key(&mut rt, Key::Command('k'));
+        key(&mut rt, Key::Text("privacy".into()));
+        assert!(rt.state.shell.popup.is_none());
+        let next = matches_query(&rt.state)[1].href.clone();
+        key(&mut rt, Key::Down);
+        key(&mut rt, Key::Enter);
+        let anchor = next.split_once('#').unwrap().1;
+        assert_eq!(rt.state.settings.pending_anchor.map(|p| p.0), Some(anchor));
+        key(&mut rt, Key::Command('f'));
+        key(&mut rt, Key::Text("clipboard".into()));
+        assert_eq!(rt.state.settings.query.text, "clipboard");
+        key(&mut rt, Key::Enter);
+        assert_eq!(current(&rt.state), PRIVACY);
+        assert!(rt.state.settings.query.text.is_empty());
+        rt.click("set-nav-appearance");
+        frame(&mut rt);
+        assert_eq!(current(&rt.state), APPEARANCE);
+        rt.click("set-close");
+        frame(&mut rt);
+        assert!(!rt.state.shell.settings_open);
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+        assert_eq!(rt.state.back[0].0, "/overview");
+        assert_eq!(rt.state.forward[0].0, "/reports");
+    }
+
+    fn shortcut(rt: &mut rune::Runtime<App>, key: char, shift: bool) {
+        rt.key(KeyEvent {
+            key: Key::Command(key),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                logo: cfg!(target_os = "macos"),
+                shift,
+                ..Default::default()
+            },
+        });
+        rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn native_shortcuts_respect_focused_edits_and_wait_for_discard() {
+        use crate::native::intent::Intent;
+
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p"}), None),
+        );
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        rt.key(KeyEvent {
+            key: Key::Text("draft".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        assert_eq!(rt.state.settings.backend.name.selected(), "draft");
+        assert!(rt.state.settings.discard.is_none());
+
+        rt.state.busy.syncing = true;
+        shortcut(&mut rt, 'r', false);
+        assert!(!rt.state.shell.sync_card_open);
+        rt.state.busy.syncing = false;
+        shortcut(&mut rt, '1', false);
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Navigate("/overview")))
+        );
+        assert_eq!(rt.state.route.path(), "/transactions");
+        assert!(rt.state.back.is_empty());
+        rt.click("set-discard-cancel");
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.discard.is_none());
+        assert_eq!(rt.state.settings.backend.name.text, "draft");
+
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', true);
+        assert!(rt.state.wallets.add.deferred.is_none());
+        assert_eq!(rt.state.route.path(), "/transactions");
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Action("add-wallet")))
+        );
+        shortcut(&mut rt, '1', false);
+        rt.click("set-discard-ok");
+        rt.frame(1. / 60.);
+        assert!(!showing(&rt.state));
+        assert_eq!(rt.state.route.path(), "/connections");
+        assert_eq!(rt.state.wallets.add.deferred, Some("descriptor"));
+        rt.state.go_back();
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+
+        rt.state.navigate("/settings/privacy");
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, '1', false);
+        assert_eq!(rt.state.route.path(), "/overview");
+        assert!(!showing(&rt.state));
+    }
+
+    #[test]
+    fn welcome_drops_settings_shortcuts_links_and_menu_even_with_a_cached_profile() {
+        use crate::native::menu;
+
+        let mut rt = settings_runtime((980., 700.));
+        crate::onboarding::enter_welcome_with(&mut rt.state, false);
+        rt.state.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"stale"}), None),
+        );
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, ',', false);
+        shortcut(&mut rt, 'k', false);
+        assert!(rt.state.shell.popup.is_none());
+        assert!(!rt.state.shell.settings_open);
+        assert!(!menu::MenuState::of(&rt.state).enabled(menu::Gate::Workspace));
+        rt.update(|a, tx| {
+            menu::fire(a, tx, menu::OPEN_SETTINGS);
+            menu::fire(a, tx, "kassiber:settings:data");
+            a.navigate("/settings/book");
+        });
+        rt.frame(1. / 60.);
+        assert!(crate::onboarding::shows(&rt.state));
+        assert!(!rt.state.shell.settings_open);
+        assert!(rt.state.settings.pending_anchor.is_none());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("set-page"))
+        );
+        step(&mut rt.state);
+        assert!(!rt.state.settings.was_open);
+        assert!(rt.state.settings.busy.is_empty());
+        rt.state.onboarding.identity = Some(Default::default());
+        assert!(!showing(&rt.state));
+    }
+
+    #[test]
+    fn history_keys_step_out_of_settings_and_lock_drops_the_draft() {
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.back.push(crate::app::Route("/overview".into()));
+        rt.state.forward.push(crate::app::Route("/reports".into()));
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.state.settings.query = rune::TextEdit::new("market");
+        rt.state.go_forward();
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+        rt.state.go_back();
+        assert!(rt.state.settings.query.text.is_empty());
+        assert!(rt.state.settings.backend.open);
+        rt.state.go_back();
+        assert!(!rt.state.settings.backend.open);
+        assert!(showing(&rt.state));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Command('['),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(!showing(&rt.state));
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.state.settings.backend.name.text = "draft".into();
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Command('l'),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.locked);
+        assert!(!rt.state.settings.backend.open);
+        assert!(rt.state.settings.backend.name.text.is_empty());
+        rt.state.navigate("/settings/privacy");
+        assert!(!rt.state.shell.settings_open);
+    }
+
+    #[test]
     fn a_late_book_snapshot_only_opens_the_requested_page_once() {
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         let reply = crate::scene_reply(
             json!({
                 "activeWorkspaceId":"w", "activeProfileId":"p",

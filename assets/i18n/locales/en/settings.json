@@ -164,6 +164,7 @@
     "copy": "Copy {{label}}"
   },
   "nav": {
+    "back": "Back to app",
     "ariaLabel": "Settings sections",
     "find": "Search …",
     "findLabel": "Search settings",
@@ -232,6 +233,7 @@
     }
   },
   "bookPage": {
+    "discardPrompt": "Discard changes to book settings?",
     "name": "Book name",
     "country": "Country and currency",
     "taxYear": "Tax year",

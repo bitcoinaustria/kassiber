@@ -449,10 +449,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                         &t("chrome:network.addConnection"),
                         true,
                     )
-                    .on_press(|s: &mut App| {
-                        s.shell.popup = None;
-                        s.shell.settings_open = true;
-                    }),
+                    .on_press(crate::settings::open),
                 ),
         );
     } else {
@@ -531,10 +528,6 @@ fn panel(app: &App, tk: &Tk) -> El {
             };
             let subtitle = format!("{} · {state_text}", protocol_label(b));
             let url = b["url"].as_str().unwrap_or_default().trim().to_owned();
-            let open_settings = |s: &mut App| {
-                s.shell.popup = None;
-                s.shell.settings_open = true;
-            };
             // The name, and in the demo its **Sample** tag (the demo's amber flask).
             let mut name_line = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
                 crate::ui::oneline::revealed(display.to_owned(), crate::ui::oneline::Cut::Middle)
@@ -584,12 +577,12 @@ fn panel(app: &App, tk: &Tk) -> El {
                     .role("button")
                     .label(format!("{display} {subtitle}"))
                     .focusable(true)
-                    .on_press(open_settings);
+                    .on_press(crate::settings::open);
                 endpoint = endpoint
                     .role("button")
                     .label(url.clone())
                     .focusable(true)
-                    .on_press(open_settings);
+                    .on_press(crate::settings::open);
             }
             let mut r = row()
                 .key(format!("sh-net-row{i}"))

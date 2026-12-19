@@ -121,6 +121,7 @@ mod tests {
     #[test]
     fn only_a_single_wasm_reaches_inspection_and_drops_never_run_code() {
         let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.privacy = Privacy::Normal;
         super::super::super::open_index(&mut a, super::super::super::EXTENSIONS);
         let dir = tempfile::tempdir().unwrap();

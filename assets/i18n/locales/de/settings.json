@@ -164,6 +164,7 @@
     "copy": "{{label}} kopieren"
   },
   "nav": {
+    "back": "Zurück zur App",
     "ariaLabel": "Einstellungsbereiche",
     "find": "Suchen …",
     "findLabel": "Einstellungen durchsuchen",
@@ -232,6 +233,7 @@
     }
   },
   "bookPage": {
+    "discardPrompt": "Änderungen an den Bucheinstellungen verwerfen?",
     "name": "Buchname",
     "country": "Land und Währung",
     "taxYear": "Steuerjahr",
