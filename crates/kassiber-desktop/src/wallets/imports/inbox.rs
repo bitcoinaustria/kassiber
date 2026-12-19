@@ -1,4 +1,4 @@
-//! Local read-only inspection. Only numbered results appear on screen. For an explicit
+//! Local inspection, reviewed batch application and single-file setup. Only numbered results appear on screen. For an explicit
 //! selection the daemon checks the original bytes again before opening file setup.
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,6 +17,8 @@ use crate::ui::{
     ic, tag,
 };
 
+mod batch;
+
 const KIND: &str = "ui.wallets.inbox_preview";
 const SELECT: &str = "ui.wallets.inbox_select";
 const TAG: &str = "wallets.inbox.preview";
@@ -33,6 +35,10 @@ pub(super) struct State {
     show_alternatives: bool,
     show_details: bool,
     completed: Vec<usize>,
+    plan: Option<batch::Plan>,
+    plan_scope: Option<serde_json::Value>,
+    receipt: Option<batch::Receipt>,
+    pub(super) applying: Option<Ticket>,
     failed: bool,
     hover: bool,
 }
@@ -88,10 +94,10 @@ fn active(app: &App) -> bool {
 
 impl State {
     pub(super) fn previewing(&self) -> bool {
-        self.preview.is_some()
+        self.preview.is_some() || self.applying.is_some()
     }
     fn busy(&self) -> bool {
-        self.picker.is_some() || self.ticket.is_some()
+        self.picker.is_some() || self.ticket.is_some() || self.applying.is_some()
     }
     fn has_selection(&self) -> bool {
         self.busy() || self.preview.is_some() || self.failed
@@ -102,7 +108,10 @@ pub(super) fn dismiss(app: &mut App) -> bool {
     if app.route.path() != "/imports" || !app.wallets.imports.inbox.has_selection() {
         return false;
     }
-    app.wallets.imports.inbox = State::default();
+    let inbox = &mut app.wallets.imports.inbox;
+    if inbox.applying.is_none() && inbox.plan.take().is_none() {
+        *inbox = State::default();
+    }
     true
 }
 
@@ -173,7 +182,7 @@ fn pick(app: &mut App, tx: &mut Tx, folder: bool) {
 
 fn setup(app: &mut App, index: usize) {
     let inbox = &app.wallets.imports.inbox;
-    if !active(app) || inbox.busy() {
+    if !active(app) || inbox.busy() || inbox.plan.is_some() {
         return;
     }
     let Some(item) = inbox
@@ -316,6 +325,9 @@ fn selected(app: &mut App, index: usize, r: &Reply) -> Option<()> {
 }
 
 pub(super) fn reply(app: &mut App, tag: &str, r: &Reply) {
+    if batch::reply(app, tag, r) {
+        return;
+    }
     if tag != TAG
         || !app
             .wallets
@@ -810,6 +822,9 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
             }),
         );
     }
+    if let Some(action) = batch::action(app, tk, preview) {
+        header = header.child(action);
+    }
     let mut section = col().w_full().gap(tk.r(0.75)).child(header);
     if preview.truncated {
         section = section.child(
@@ -823,49 +838,63 @@ fn results(app: &App, cx: &Cx<App>, tk: &Tk, preview: &Preview) -> El {
         section = section.child(result_row(app, cx, tk, item, bounds));
     }
     if count > PAGE {
-        let pages = count.div_ceil(PAGE);
-        let mut controls = row().w_full().center_y().justify_between();
-        for (next, key) in [
-            (page.checked_sub(1), "connections:inbox.previous"),
-            (
-                (page + 1 < pages).then_some(page + 1),
-                "common:actions.next",
-            ),
-        ] {
-            let b = button(
-                tk,
-                key,
-                Variant::Outline,
-                Size::Xs,
-                None,
-                &t(key),
-                next.is_some(),
-            );
-            controls = controls.child(if let Some(p) = next {
-                b.on_press(move |a: &mut App| a.wallets.imports.inbox.page = p)
-            } else {
-                b
-            });
-            if key == "connections:inbox.previous" {
-                controls = controls.child(
-                    text(tr(
-                        "connections:inbox.page",
-                        &[
-                            ("page", &(page + 1).to_string()),
-                            ("total", &pages.to_string()),
-                        ],
-                    ))
-                    .font(tk.tsm(500.))
-                    .color(tk.fg),
-                );
-            }
-        }
-        section = section.child(controls);
+        section = section.child(pager(tk, page, count, false));
     }
     if let Some(details) = filtered_files(tk, preview, inbox.show_details, count == 0) {
         section = section.child(details);
     }
     section
+}
+
+fn pager(tk: &Tk, page: usize, count: usize, plan_mode: bool) -> El {
+    let pages = count.div_ceil(PAGE);
+    let mut controls = row().w_full().center_y().justify_between();
+    for (next, key) in [
+        (page.checked_sub(1), "connections:inbox.previous"),
+        (
+            (page + 1 < pages).then_some(page + 1),
+            "common:actions.next",
+        ),
+    ] {
+        let b = button(
+            tk,
+            key,
+            Variant::Outline,
+            Size::Xs,
+            None,
+            &t(key),
+            next.is_some(),
+        );
+        controls = controls.child(if let Some(p) = next {
+            b.on_press(move |a: &mut App| {
+                let st = &mut a.wallets.imports.inbox;
+                if plan_mode {
+                    if let Some(plan) = &mut st.plan {
+                        plan.page = p;
+                    }
+                } else {
+                    st.page = p;
+                }
+            })
+        } else {
+            b
+        });
+        if key == "connections:inbox.previous" {
+            controls = controls.child(
+                text(tr(
+                    "connections:inbox.page",
+                    &[
+                        ("page", &(page + 1).to_string()),
+                        ("total", &pages.to_string()),
+                    ],
+                ))
+                .font(tk.tsm(500.))
+                .color(tk.fg),
+            );
+        }
+    }
+
+    controls
 }
 
 /// Non-actionable files never consume a result slot. Group identical
@@ -940,6 +969,9 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             .font(tk.tsm(400.))
             .color(tk.muted_fg)
             .wrap();
+    }
+    if let Some(plan) = batch::view(app, cx, tk) {
+        return plan;
     }
     let mut controls = row()
         .key("inbox-actions")
@@ -1050,6 +1082,11 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             });
     }
     let mut body = col().key("inbox-body").w_full().gap(tk.r(0.75)).child(drop);
+    if let Some(receipt) = &st.receipt
+        && !app.prefs.hide_sensitive()
+    {
+        body = body.child(receipt.view(tk));
+    }
     if st.failed {
         body = body.child(
             text(t("connections:inbox.error"))
@@ -1108,6 +1145,11 @@ fn complementary_exports(app: &mut App) {
         {"index":5,"format":"bitvavo_csv","status":"duplicate","reason":"identical","duplicate_of":4}
         ],"truncated":false
     })).expect("synthetic complementary sources"));
+}
+
+pub(super) fn scene_plan(app: &mut App) {
+    scene_coverage(app);
+    batch::scene(app);
 }
 
 pub(super) fn scene_sparrow(app: &mut App) {
@@ -1180,6 +1222,143 @@ mod tests {
         );
     }
 
+    const PLAN: &str = "ui.wallets.inbox_plan";
+    const APPLY: &str = "ui.wallets.inbox_apply";
+
+    fn proposed() -> Value {
+        json!({"token":"verified","items":[
+            {"index":1,"format":"cointracking_csv","label":"Original wallet","new_wallet":false,"crypto":false,"imported":3,"updated":1,"skipped":4},
+            {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":true,"crypto":false,"imported":5,"updated":0,"skipped":0}
+        ],"review":[2]})
+    }
+
+    fn folder() -> App {
+        let mut a = start();
+        complementary_exports(&mut a);
+        a.wallets.imports.inbox.paths = vec!["private-path".to_string()];
+        completed(&mut a, 4);
+        a
+    }
+
+    #[test]
+    fn folder_sends_hidden_alternatives_but_only_approved_files_once() {
+        let mut a = folder();
+        batch::request(&mut a);
+        let scope = a.expected_scope();
+        let refs = json!([{"index":1,"digest":"example-1"},{"index":2,"digest":"example-2"},{"index":3,"digest":"example-3"}]);
+        assert_eq!(
+            a.sent,
+            vec![(
+                PLAN.to_string(),
+                json!({"paths":["private-path"],"expected_scope":scope,"files":refs})
+            )]
+        );
+        deliver(&mut a, PLAN, proposed());
+        batch::toggle(&mut a, None);
+        batch::apply(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        batch::toggle(&mut a, None);
+        batch::toggle(&mut a, Some(3));
+        batch::apply(&mut a);
+        assert!(dismiss(&mut a));
+        batch::apply(&mut a);
+        assert_eq!(a.sent.len(), 2);
+        assert_eq!(
+            a.sent[1],
+            (
+                APPLY.to_owned(),
+                json!({"paths":["private-path"],"expected_scope":scope,"files":refs,"token":"verified","selected":[1],"confirm":true})
+            )
+        );
+        deliver(
+            &mut a,
+            APPLY,
+            json!({"items":[{"index":1,"batch_id":"run"}],"imported":3,"updated":1,"skipped":4,"journals":{"status":"failed","error":{"message":"Journal unavailable"}}}),
+        );
+        assert_eq!(a.wallets.imports.inbox.completed, vec![4, 1]);
+        assert!(a.wallets.imports.inbox.receipt.is_some());
+        assert!(a.shell.journals_failed.is_some());
+        assert!(a.sent.iter().any(|(kind, _)| kind == "status"));
+    }
+
+    #[test]
+    fn folder_selection_covers_every_page_and_discards_refused_approval() {
+        let mut a = start();
+        inspect(&mut a, &[PathBuf::from("folder")]);
+        let files=(1..=120).map(|i|json!({"index":i,"format":"cointracking_csv","status":"ready","reason":"recognized","digest":format!("source-{i}")})).collect::<Vec<_>>();
+        deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
+        batch::request(&mut a);
+        let items=(1..=120).map(|i|json!({"index":i,"format":"cointracking_csv","new_wallet":true,"label":format!("History {i}"),"crypto":false,"imported":1,"updated":0,"skipped":0})).collect::<Vec<_>>();
+        deliver(
+            &mut a,
+            PLAN,
+            json!({"token":"verified","items":items,"review":[]}),
+        );
+        batch::toggle(&mut a, None);
+        batch::toggle(&mut a, None);
+        batch::toggle(&mut a, Some(119));
+        batch::apply(&mut a);
+        let selected = a.sent.last().unwrap().1["selected"].as_array().unwrap();
+        assert_eq!(selected.len(), 119);
+        assert!(selected.contains(&json!(120)) && !selected.contains(&json!(119)));
+        let id = pending(&a, APPLY);
+        drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "import_preview_stale");
+        a.pump();
+        assert!(a.wallets.imports.inbox.plan.is_none());
+        assert!(a.wallets.imports.inbox.paths.is_empty());
+        batch::apply(&mut a);
+        assert_eq!(a.sent.iter().filter(|(kind, _)| kind == APPLY).count(), 1);
+    }
+
+    #[test]
+    fn folder_masks_and_rejects_late_or_invalid_plans() {
+        let mut a = folder();
+        a.prefs.privacy = Privacy::HideAmounts;
+        batch::request(&mut a);
+        a.prefs.privacy = Privacy::Normal;
+        a.wallets.imports.inbox.preview.as_mut().unwrap().truncated = true;
+        batch::request(&mut a);
+        assert!(a.sent.is_empty());
+        a.wallets.imports.inbox.preview.as_mut().unwrap().truncated = false;
+        batch::request(&mut a);
+        let mut bad = proposed();
+        bad["items"][0]["index"] = json!(4);
+        deliver(&mut a, PLAN, bad);
+        assert!(a.wallets.imports.inbox.plan.is_none());
+        batch::request(&mut a);
+        a.prefs.privacy = Privacy::HideAmounts;
+        deliver(&mut a, PLAN, proposed());
+        assert!(a.wallets.imports.inbox.plan.is_none());
+        a.prefs.privacy = Privacy::Normal;
+        batch::request(&mut a);
+        crate::wallets::on_leave(&mut a, "/imports");
+        deliver(&mut a, PLAN, proposed());
+        assert!(!a.wallets.imports.inbox.has_selection());
+        assert!(a.sent.iter().all(|(kind, _)| kind != APPLY));
+    }
+
+    #[test]
+    fn leaving_drops_private_files_but_keeps_submitted_journal_followup() {
+        let mut a = folder();
+        batch::request(&mut a);
+        deliver(&mut a, PLAN, proposed());
+        a.prefs.privacy = Privacy::HideAmounts;
+        batch::apply(&mut a);
+        assert!(a.sent.iter().all(|(kind, _)| kind != APPLY));
+        a.prefs.privacy = Privacy::Normal;
+        batch::apply(&mut a);
+        crate::wallets::on_leave(&mut a, "/imports");
+        assert!(a.wallets.imports.inbox.paths.is_empty());
+        deliver(
+            &mut a,
+            APPLY,
+            json!({"items":[{"index":1},{"index":3}],"imported":8,"updated":1,"skipped":4,"journals":{"status":"failed","error":{"message":"Journal unavailable"}}}),
+        );
+        assert!(a.shell.journals_failed.is_some());
+        assert!(!a.wallets.imports.inbox.has_selection());
+        assert!(a.wallets.imports.inbox.receipt.is_none());
+    }
     #[test]
     fn only_a_reviewed_ready_export_hands_a_bound_path_to_setup() {
         let mut a = start();

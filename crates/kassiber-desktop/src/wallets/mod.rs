@@ -311,7 +311,7 @@ pub fn on_leave(app: &mut App, from: &str) {
     }
     if from == "/imports" {
         // `selectedId`, the dialog's source.
-        app.wallets.imports = imports::State::default();
+        imports::leave(app);
     } else if from == "/connections" {
         pro::close(app);
         // `kindFilter`, `statusFilter`, open menus.

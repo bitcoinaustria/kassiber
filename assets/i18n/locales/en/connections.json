@@ -869,6 +869,28 @@
     "time": "Locktime · Unix time"
   },
   "inbox": {
+    "batch": {
+      "plan": "Import plan",
+      "finished": "Import complete",
+      "journal": "Check journal status before reporting.",
+      "running": "Importing selection…",
+      "failed": "Import unconfirmed. Check import runs before trying again.",
+      "create": "Create wallet",
+      "existing": "Existing wallet",
+      "crypto": "BTC + other crypto",
+      "btc": "BTC only",
+      "hidden": "Turn off privacy mode to review the plan.",
+      "empty": "Review each source separately.",
+      "none": "Deselect all",
+      "all": "Select all",
+      "left_one": "{{count}} source left out of this import",
+      "left_other": "{{count}} sources left out of this import",
+      "confirm_one": "Import {{count}} file",
+      "confirm_other": "Import {{count}} files",
+      "new": "{{count}} new",
+      "updated": "{{count}} updated",
+      "skipped": "{{count}} skipped"
+    },
     "matchedWallet": "Matching wallet found in this book. Check the destination.",
     "coveredTogether": "Covered by files {{indices}} together.",
     "useTogether": "Use files {{indices}} together.",

@@ -194,6 +194,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.import_preview",
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
@@ -357,6 +359,8 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.import_preview");
     kinds.push("ui.wallets.inbox_preview");
     kinds.push("ui.wallets.inbox_select");
+    kinds.push("ui.wallets.inbox_plan");
+    kinds.push("ui.wallets.inbox_apply");
     kinds.push("ui.wallets.analyze_file");
     kinds.extend(imports::KINDS);
     kinds.extend(
@@ -1077,7 +1081,10 @@ impl Daemon {
             );
         }
         let mut args = get(request, "args").cloned();
-        if (kind_text == WALLET_INSPECTION
+        if (matches!(
+            kind_text.as_str(),
+            "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply"
+        ) || kind_text == WALLET_INSPECTION
             || kind_text == WALLET_WATCH
             || kind_text == WALLET_CONFIGURATION
             || kind_text == BOOK_EXCHANGE

@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "inbox/batch.rs"]
+pub mod batch;
 #[path = "inbox/detect.rs"]
 mod detect;
 #[path = "inbox/reader.rs"]
@@ -98,10 +100,11 @@ struct Scan<'a> {
     deadline: Instant,
     review: Option<(usize, &'a str)>,
     selected: Option<Selection>,
+    batch: Option<BTreeMap<usize, SelectedFile>>,
 }
 
 impl<'a> Scan<'a> {
-    fn run(paths: &[PathBuf], review: Option<(usize, &'a str)>) -> Self {
+    fn run(paths: &[PathBuf], review: Option<(usize, &'a str)>, batch: bool) -> Self {
         let mut scan = Self {
             files: vec![],
             seen: BTreeMap::new(),
@@ -112,6 +115,7 @@ impl<'a> Scan<'a> {
             deadline: Instant::now() + BUDGET,
             review,
             selected: None,
+            batch: batch.then(BTreeMap::new),
         };
         for path in paths {
             if !scan.reserve_entry() {
@@ -314,15 +318,22 @@ impl<'a> Scan<'a> {
                     }
                     row["digest"] = json!(hash);
                 } else if item.status == "ready" || matches!(item.format, "bank_csv" | "camt053") {
-                    if self.review == Some((index, hash.as_str())) {
-                        self.selected = Some(Selection::File(SelectedFile {
+                    if self.review == Some((index, hash.as_str()))
+                        || (self.batch.is_some() && item.status == "ready")
+                    {
+                        let file = SelectedFile {
                             format: item.format.to_string(),
                             path: path.to_path_buf(),
                             bytes: bytes.to_vec(),
                             tax_table: item.tax_table,
                             parsed: item.parsed,
                             crypto: item.reason == "crypto_history",
-                        }));
+                        };
+                        if let Some(batch) = &mut self.batch {
+                            batch.insert(index, file);
+                        } else {
+                            self.selected = Some(Selection::File(file));
+                        }
                     }
                     row["digest"] = json!(hash);
                 }
@@ -335,7 +346,7 @@ impl<'a> Scan<'a> {
 /// One-based ordinals refer to this intake only. Preserve selection order,
 /// traversing folders in sorted order. No user-controlled text is returned.
 pub fn preview(paths: &[PathBuf]) -> Value {
-    let mut scan = Scan::run(paths, None);
+    let mut scan = Scan::run(paths, None, false);
     scan.truncated |= !scan.overlap.annotate(&mut scan.files, !scan.truncated);
     json!({"files":scan.files,"truncated":scan.truncated})
 }
@@ -359,7 +370,7 @@ pub(crate) fn selection(
     index: usize,
     digest: &str,
 ) -> Result<Selection, AppError> {
-    Scan::run(paths, Some((index, digest)))
+    Scan::run(paths, Some((index, digest)), false)
         .selected
         .ok_or_else(|| super::preview_stale("selection"))
 }

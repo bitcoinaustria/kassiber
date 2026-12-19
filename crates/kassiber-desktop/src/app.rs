@@ -1422,6 +1422,7 @@ impl App {
         if reply.error.is_none()
             && tag != "app.revision"
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.inbox_apply"
             && !kinds::is_private_read(&kind)
             && !kind.starts_with("ui.extensions.")
         {

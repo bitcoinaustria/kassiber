@@ -869,6 +869,28 @@
     "time": "Locktime · Unix-Zeit"
   },
   "inbox": {
+    "batch": {
+      "plan": "Importplan",
+      "finished": "Import abgeschlossen",
+      "journal": "Prüfe vor dem Bericht den Journalstatus.",
+      "running": "Auswahl wird importiert…",
+      "failed": "Import unbestätigt. Prüfe vor einem neuen Versuch die Importläufe.",
+      "create": "Wallet erstellen",
+      "existing": "Bestehende Wallet",
+      "crypto": "BTC + weitere Kryptowerte",
+      "btc": "Nur BTC",
+      "hidden": "Schalte den Privatsphäremodus aus, um den Plan zu prüfen.",
+      "empty": "Prüfe die Quellen einzeln.",
+      "none": "Alle abwählen",
+      "all": "Alle auswählen",
+      "left_one": "{{count}} Quelle bleibt bei diesem Import außen vor",
+      "left_other": "{{count}} Quellen bleiben bei diesem Import außen vor",
+      "confirm_one": "{{count}} Datei importieren",
+      "confirm_other": "{{count}} Dateien importieren",
+      "new": "{{count}} neu",
+      "updated": "{{count}} aktualisiert",
+      "skipped": "{{count}} übersprungen"
+    },
     "matchedWallet": "Passende Wallet im Buch gefunden. Prüfe das Ziel.",
     "coveredTogether": "Schon durch Dateien {{indices}} abgedeckt.",
     "useTogether": "Gemeinsam verwenden · Dateien {{indices}}",

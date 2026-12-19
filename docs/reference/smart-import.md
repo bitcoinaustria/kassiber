@@ -17,7 +17,34 @@ output descriptor and, separately, any BIP329 labels.
 Inspection uses the Rust readers on this computer. It creates no wallet,
 imports no transaction, stores no attachment and sends nothing to a model.
 It starts no OCR, network lookup, price fetch or wallet sync. The result is a
-list of proposals. Each import still needs its own review in the chosen book.
+list of proposals.
+
+## Import a folder with one confirmation
+
+Choose **Import plan** on the desktop after a complete inspection. Kassiber
+tries the eligible exports on a temporary copy of the book in memory. Each
+line shows the file number, asset scope, proposed new or existing wallet
+and how many transactions would be added, updated or skipped. Review the
+destinations. Select all across pages or clear individual files, then
+confirm the selection once. You can go back to set up a file individually.
+On a repeat, the provider can refresh existing prices or metadata. Those
+rows count as updated even when the price stays the same.
+
+The plan uses the covering export or complementary whole files when the
+comparison supports that choice. It leaves out competing versions, uncertain
+wallet matches, incompatible fiat prices, corrections and possible overlaps
+with another wallet in the book. Separate files from the same provider can
+propose separate wallets.
+Use individual setup if they belong to the same account. Bank statements,
+wallet policies and files that need more input keep their own review steps.
+
+Kassiber checks the files and book again when you confirm. If a selected
+import fails or its effect changes, the entire selection rolls back,
+including any new wallets. After success, the desktop shows totals and
+leaves the other sources available. It refreshes journals once after the
+commit. If this step fails, the imports remain saved. Check journal status
+before reporting. Each file has its own import run. If confirmation was
+interrupted, check those runs before trying again.
 
 ## Wallets with a password or passphrase
 
@@ -59,12 +86,13 @@ into a disposable book. The four files illustrate two separate decisions.
    appears in both Blockpit and CoinTracking. Compare the dates, counts and
    overlap warnings. In this example **Blockpit** contains both purchases.
    Smart Import suggests Blockpit and groups the two smaller files under
-   **Show overlapping files**. Choose a new historical wallet and confirm the
-   import. You should see two purchases totaling 0.03 BTC for EUR 800.
+   **Show overlapping files**. Review the new historical wallet in the
+   import plan. The file contributes two purchases totaling 0.03 BTC for EUR 800.
    Importing that file into the same wallet again adds no purchases.
    Importing the competing files into other wallets could double count them.
-2. The other CoinTracking export has four assets. Review it in a separate
-   historical wallet. Smart Import keeps all supported crypto. Follow the
+2. The other CoinTracking export has four assets. Review its separate
+   historical wallet and confirm both exports together. Smart Import keeps
+   all supported crypto. Follow the
    ETH → USDT → BTC trades and BNB fee. The swap prices are missing. Check the original
    records before using that history for tax reporting.
 
@@ -131,8 +159,10 @@ Sometimes two exports cover different years and a third overlaps both.
 If unique movements require several files, the inbox can suggest them
 together in `suggested_sources`. They must cover every movement in the
 group, have no overlaps with each other and keep simultaneous legs together.
-Choose **Show overlapping files** to inspect the remaining exports. Each
-recommended file gets its own destination and confirmation.
+Choose **Show overlapping files** to inspect the remaining exports. The
+folder plan checks destinations before offering a combined confirmation.
+It also holds back exports when the same known provider reference, asset
+and direction appear at different times.
 
 Ready exports and recognized statements include a SHA-256 `digest` of the
 selected bytes. A plain public output descriptor export has a separate
@@ -153,7 +183,8 @@ the same index, eligible status and digest. For a ready export it returns a
 local path and an import preview token bound to the profile, format and file
 contents. The provider reader uses the verified in-memory bytes. A stale
 selection needs a new inspection. A digest alone authorizes no book change.
-Only at this step does the form look for a destination in the active profile.
+Both individual selection and the folder plan look for a destination in
+the active profile.
 It can preselect the one wallet with a still-active import of these exact
 bytes or matching exchange transaction IDs and compatible movement details.
 A tie, a conflicting movement, an incomplete lookup or a narrower asset

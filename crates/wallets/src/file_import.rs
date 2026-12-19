@@ -2136,7 +2136,7 @@ pub fn execute_reviewed(
         None,
         &ledger::Table::default(),
         None,
-        Some(reviewed),
+        Some(&reviewed),
         identity,
     )
 }
@@ -2323,7 +2323,7 @@ fn run(
     column_map: Option<&ledger::ColumnMap>,
     table: &ledger::Table,
     inline: Option<Py>,
-    reviewed: Option<inbox::Reviewed>,
+    reviewed: Option<&inbox::Reviewed>,
     identity: Option<&Identity>,
 ) -> Result<Py, AppError> {
     let mut ids = Ids { identity, at: 0 };
@@ -2380,11 +2380,8 @@ fn run(
     // The file as it was before its rows were read: the run records this
     // snapshot only if the file is unchanged once the rows are in (Codex
     // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file.then(|| {
-        reviewed
-            .as_ref()
-            .map_or_else(|| file_snapshot(&request.file), inbox::Reviewed::snapshot)
-    });
+    let parsed_file = from_file
+        .then(|| reviewed.map_or_else(|| file_snapshot(&request.file), inbox::Reviewed::snapshot));
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),

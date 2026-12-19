@@ -29,6 +29,8 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.import_preview",
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.wallets.ledger_preview",
     "ui.transactions.ledger_template",
     "ui.wallets.analyze_file",
@@ -226,6 +228,16 @@ pub(super) fn handle(
     }
     if kind == "wallets.reveal_descriptor" {
         return reveal_descriptor(daemon, args, request_id);
+    }
+    if matches!(kind, "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply") {
+        let apply = kind == "ui.wallets.inbox_apply";
+        let payload = daemon
+            .book_mut()?
+            .desktop_inbox_batch(&object(args)?, apply)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            apply,
+        ));
     }
     if ["ui.wallets.import_file", "ui.wallets.import_samourai"].contains(&kind) {
         let args = object(args)?;

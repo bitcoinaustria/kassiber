@@ -1651,7 +1651,7 @@ Pro operations follow.
   and, when applicable, the tracked output on that Electrum session.
   Recheck failure stops submission. Never retry a lost response automatically.
 
-The [Smart Import inbox](smart-import.md) uses two local desktop reads.
+The [Smart Import inbox](smart-import.md) starts with local desktop reads.
 `ui.wallets.inbox_preview` accepts `paths`, a list of selected local files or
 folders, and returns numbered results. A `suggested_source` index identifies
 one export covering the other files in its group. Alternatively,
@@ -1676,7 +1676,25 @@ retain the import token. Neither response belongs in the shared cache or
 the agent tool catalog.
 Keep that token through `ui.wallets.import_preview`, `ui.wallets.create` and
 `ui.wallets.import_file`. Each step rechecks the selection. A changed file
-requires another inspection. Creation and import remain separate operations.
+requires another inspection. In this individual flow, creation and import
+remain separate operations.
+
+For whole-file selection, `ui.wallets.inbox_plan` accepts `expected_scope`,
+`paths` and `files` containing each remaining ready export's `index` and
+`digest`, including folded alternatives. It returns a private `token`,
+`items` with file index, format, destination label, new-wallet and crypto
+flags and transaction counts, plus the excluded indices in `review`.
+The desktop mutation `ui.wallets.inbox_apply` takes the same inputs, the
+token, a nonempty `selected` array of distinct proposed indices and
+`confirm: true`. The daemon rebuilds the plan, verifies scope, source
+bindings, book inputs, wallet configuration and effects, then writes the
+selection in one transaction. Each result item includes its `batch_id`.
+Totals use `imported`, `updated` and `skipped`. For both folder operations
+the counts are disjoint. A row refreshed by the provider counts only as
+`updated`, even when the underlying import run also counts it among the
+rows skipped for insertion. The `journals` result
+describes the separate post-commit refresh. A stale plan needs a fresh
+review. Both operations stay outside agent tools and the shared read cache.
 
 `ui.reports.preview_layout` is a scoped, read-only desktop request. It
 takes a report kind, its typed export options and a one-based page number.

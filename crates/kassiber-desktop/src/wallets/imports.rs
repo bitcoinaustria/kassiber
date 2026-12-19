@@ -288,6 +288,14 @@ pub fn poll(_app: &mut App, _tx: &mut Tx) -> bool {
     false
 }
 
+pub(super) fn leave(app: &mut App) {
+    // Drop private paths and unconfirmed plans on navigation. A submitted
+    // write still needs its journal result and a local refresh in this book.
+    let applying = app.wallets.imports.inbox.applying.take();
+    app.wallets.imports = State::default();
+    app.wallets.imports.inbox.applying = applying;
+}
+
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     inbox::reply(app, tag, r);
 }
@@ -300,6 +308,7 @@ pub fn prime(_app: &mut App) {}
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-smart-import", inbox::scene),
+    ("wallets-smart-import-plan", inbox::scene_plan),
     ("wallets-smart-import-hot", inbox::scene_hot),
     ("wallets-smart-import-coverage", inbox::scene_coverage),
     ("wallets-smart-import-sparrow", inbox::scene_sparrow),

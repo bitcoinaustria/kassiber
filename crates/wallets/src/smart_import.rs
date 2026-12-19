@@ -3,7 +3,7 @@ use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::Value;
 use std::path::PathBuf;
 
-fn selected_paths(paths: Option<&Value>) -> Result<Vec<PathBuf>, AppError> {
+pub(crate) fn selected_paths(paths: Option<&Value>) -> Result<Vec<PathBuf>, AppError> {
     let invalid = || {
         AppError::new(
             "validation",

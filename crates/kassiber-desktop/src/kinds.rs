@@ -270,6 +270,8 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.import_preview",
     "ui.wallets.inbox_preview",
     "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
@@ -500,6 +502,7 @@ pub fn is_private_read(kind: &str) -> bool {
         kind,
         "ui.wallets.inbox_preview"
             | "ui.wallets.inbox_select"
+            | "ui.wallets.inbox_plan"
             | "ui.reports.private_origins"
             | "ui.source_funds.bank_lines.p2p"
     )

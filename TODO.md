@@ -85,8 +85,11 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [x] **A3–A4** — Suggest one covering export or complementary whole files,
   infer mixed crypto scope and preselect an unambiguous returning wallet.
   Exercise all six file orders, conflicting terms and repeated ID-less rows.
+- [x] **A3** — Simulate eligible whole exports against the active book,
+  select across pages and confirm once. Recheck sources and book state,
+  commit wallets and imports together and retain individual run IDs.
 - [ ] **A3–A4 + B2** — Add explicit row-group decisions across sources,
-  revision-bound apply, combined receipts, resumable interruption and
+  revision-bound row selection, persistent group receipts, resumable interruption and
   supported undo. Preserve source references across confirmed overlaps.
 - [ ] **B0–B1** — Verify the [tax export fee task](#rust-backend-r5-wallets-and-imports)
   per format. Extend [multi-asset comparison](docs/plan/26-tax-platform-migration.md)

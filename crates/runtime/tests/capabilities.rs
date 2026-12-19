@@ -190,6 +190,8 @@ fn tables_match_python() {
         ("ui.wallets.import_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_preview", "ui.wallets.ledger_preview"),
         ("ui.wallets.inbox_select", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_plan", "ui.wallets.ledger_preview"),
+        ("ui.wallets.inbox_apply", "ui.wallets.import_file"),
         (
             "ui.connections.exchange.create",
             "ui.connections.btcpay.create",

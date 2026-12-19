@@ -182,7 +182,66 @@ impl Index {
         Some(coverage)
     }
 
-    pub(super) fn annotate(self, files: &mut [Value], complete: bool) -> bool {
+    // A changed timestamp can hide a correction from the time-slot
+    // comparison. Never propose both versions of the same provider leg.
+    fn shifted_references(&self) -> BTreeSet<usize> {
+        let mut seen = BTreeMap::new();
+        let mut conflicts = BTreeSet::new();
+        for ((at, asset, direction), group) in &self.slots {
+            for (&index, terms) in group {
+                let Some(t) = terms else { continue };
+                if t.source.is_empty() || t.reference.is_empty() {
+                    continue;
+                }
+                let key = (&t.source, &t.reference, asset, direction);
+                seen.entry(key).or_insert_with(Vec::new).push((at, index));
+            }
+        }
+        for entries in seen.into_values() {
+            if entries.first().map(|e| e.0) != entries.last().map(|e| e.0) {
+                conflicts.extend(entries.into_iter().map(|(_, index)| index));
+            }
+        }
+        conflicts
+    }
+
+    // A movement in a different wallet can be a prior migration. Matching
+    // dates alone never select a target, but they can require a closer look.
+    pub(super) fn book_conflicts(
+        &self,
+        conn: &super::super::Connection,
+        profile: &str,
+        targets: &BTreeMap<usize, String>,
+    ) -> Result<BTreeSet<usize>, kassiber_envelope::AppError> {
+        use crate::database_error;
+        let mut conflicts = self.shifted_references();
+        let mut statement = conn
+            .prepare(
+                "SELECT occurred_at,asset,direction,wallet_id FROM transactions
+             WHERE profile_id=?1 AND COALESCE(excluded,0)=0",
+            )
+            .map_err(database_error)?;
+        let mut rows = statement.query([profile]).map_err(database_error)?;
+        while let Some(row) = rows.next().map_err(database_error)? {
+            let at = (
+                row.get(0).map_err(database_error)?,
+                row.get(1).map_err(database_error)?,
+                row.get(2).map_err(database_error)?,
+            );
+            if let Some(group) = self.slots.get(&at) {
+                let owner: String = row.get(3).map_err(database_error)?;
+                conflicts.extend(
+                    group
+                        .keys()
+                        .filter(|i| targets.get(i) != Some(&owner))
+                        .copied(),
+                );
+            }
+        }
+        Ok(conflicts)
+    }
+
+    pub(super) fn annotate(&self, files: &mut [Value], complete: bool) -> bool {
         let mut pairs = BTreeMap::<(usize, usize), Comparison>::new();
         let mut budget = 40_000usize;
         for group in self.slots.values() {

@@ -158,7 +158,12 @@ fn draft_is_pro_desktop_only() {
 #[test]
 fn the_inbox_accepts_local_paths_only_from_the_native_picker() {
     let catalog = read("crates/ai/src/data/catalog.json");
-    for kind in ["ui.wallets.inbox_preview", "ui.wallets.inbox_select"] {
+    for kind in [
+        "ui.wallets.inbox_preview",
+        "ui.wallets.inbox_select",
+        "ui.wallets.inbox_plan",
+        "ui.wallets.inbox_apply",
+    ] {
         assert!(supported().contains(kind));
         assert!(desktop_allowlist().contains(kind));
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
