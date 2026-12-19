@@ -264,17 +264,28 @@ fn convert_bits(data: &[u32], from: u32, to: u32, pad: bool) -> Option<Vec<u32>>
 
 /// `looksLikeMainnetAddress`: the three mainnet shapes, checksum/witness validated.
 pub fn looks_like_mainnet_address(value: &str) -> bool {
+    bitcoin_address(value, true)
+}
+
+/// Search can also be opened in a testnet, signet or regtest book.
+pub(crate) fn looks_like_bitcoin_address(value: &str) -> bool {
+    bitcoin_address(value, false)
+}
+
+fn bitcoin_address(value: &str, mainnet_only: bool) -> bool {
     let t = value.trim();
-    if t.is_empty() {
+    if !(14..=90).contains(&t.len()) {
         return false;
     }
     if let Some(p) = base58check_payload(t) {
-        return p.len() == 21 && (p[0] == 0x00 || p[0] == 0x05);
+        return p.len() == 21
+            && (matches!(p[0], 0x00 | 0x05) || (!mainnet_only && matches!(p[0], 0x6f | 0xc4)));
     }
     let Some((hrp, data, spec)) = bech32_decode(t) else {
         return false;
     };
-    if hrp != "bc" || data.is_empty() {
+    if (hrp != "bc" && (mainnet_only || !matches!(hrp.as_str(), "tb" | "bcrt"))) || data.is_empty()
+    {
         return false;
     }
     let version = data[0];

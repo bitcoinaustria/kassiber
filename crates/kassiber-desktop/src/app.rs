@@ -1374,9 +1374,9 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep extension payloads and private page drawings in their owning screen only.
+        // Keep search results, extension payloads and private page drawings in their owning screen only.
         if reply.error.is_none()
-            && tag != "app.revision"
+            && !matches!(tag, "app.revision" | "shell.resolve")
             && kind != "ui.reports.preview_layout"
             && !kind.starts_with("ui.extensions.")
         {
@@ -1694,8 +1694,6 @@ impl App {
         sh.run = Default::default();
         sh.journals_failed = None;
         sh.book = None;
-        sh.resolved = None;
-        sh.resolving = None;
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();

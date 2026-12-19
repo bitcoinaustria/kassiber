@@ -304,12 +304,11 @@ impl Open {
 }
 
 /// One tab of the side panel (`RightPanel` details): the active tab's content lives in
-/// `DetailUi::open`; the others are parked here with the label they had.
+/// `DetailUi::open`; the others are parked here.
 pub struct TabSlot {
     pub parked: Option<Box<Open>>,
     /// Kept open (`pinDetail`); a page's preview (false) is replaced by the next row it opens.
     pub pinned: bool,
-    pub label: String,
 }
 
 /// Which panel a request was sent for: its `Open::serial`, the transaction it showed (empty
@@ -443,12 +442,48 @@ pub fn open(app: &mut App, id: &str, tab: &str) {
             app.detail.tabs.push(TabSlot {
                 parked: None,
                 pinned: false,
-                label: String::new(),
             });
             app.detail.active_tab = app.detail.tabs.len() - 1;
         }
     }
     open_inner(app, id, Tab::parse(tab), vec![], None);
+}
+
+/// A search result can match a hidden or parked tab. Preserve that tab's
+/// draft and keep any edited preview before opening a different result.
+pub(crate) fn open_search_result(app: &mut App, id: &str) {
+    let d = &mut app.detail;
+    let matches = |o: &Open| o.id().unwrap_or(&o.query) == id;
+    let existing = if d.open.as_deref().is_some_and(matches) {
+        Some(d.active_tab)
+    } else {
+        d.tabs
+            .iter()
+            .position(|t| t.parked.as_deref().is_some_and(matches))
+    };
+    if let Some(i) = existing {
+        activate(app, i);
+        if crate::assistant::hosts_panel(app) {
+            app.prefs.right_panel_open = true;
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+        }
+        return;
+    }
+    for (i, slot) in d.tabs.iter_mut().enumerate() {
+        let panel = if i == d.active_tab {
+            &d.open
+        } else {
+            &slot.parked
+        };
+        if !slot.pinned
+            && panel
+                .as_ref()
+                .is_some_and(|o| o.saving || o.dirty().count > 0)
+        {
+            slot.pinned = true;
+        }
+    }
+    open(app, id, "details");
 }
 
 /// Opens a row from the Review page (`openDetail`): as `open`, plus the reading the click came
@@ -479,14 +514,8 @@ pub fn review_host(app: &App) -> Option<&ReviewHost> {
     app.detail.open.as_ref().and_then(|o| o.review.as_ref())
 }
 
-/// Moves the active content into its slot (with its tab label).
+/// Moves the active content into its slot.
 fn park_active(app: &mut App) {
-    let label = app
-        .detail
-        .open
-        .as_deref()
-        .map(|o| view::tab_label(app, o))
-        .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
@@ -500,7 +529,6 @@ fn park_active(app: &mut App) {
         ];
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
-        slot.label = label;
         slot.parked = cur;
     }
 }
@@ -553,7 +581,6 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
         app.detail.tabs = vec![TabSlot {
             parked: None,
             pinned: false,
-            label: String::new(),
         }];
         app.detail.active_tab = 0;
     }

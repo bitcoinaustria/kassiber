@@ -657,11 +657,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
     } else {
         brand
     };
-    // The trigger is named by the route's search label ("Search overview"), as `aria-label`.
-    let search_name = match super::search::route_meta(app.route.path()) {
-        Some(id) => t(&format!("chrome:routeMeta.{id}.label")),
-        None => t("chrome:shell.fallback.label"),
-    };
+    let search_name = t("search:global");
     let mut search = nav_button(
         tk,
         "sh-search-row".into(),

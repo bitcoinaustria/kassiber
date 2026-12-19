@@ -1244,12 +1244,10 @@ mod tests {
             super::super::TabSlot {
                 parked: Some(panel("a", true)),
                 pinned: true,
-                label: "A".into(),
             },
             super::super::TabSlot {
                 parked: None,
                 pinned: true,
-                label: "B".into(),
             },
         ];
         app.detail.active_tab = 1;
@@ -1385,12 +1383,10 @@ mod tests {
             super::super::TabSlot {
                 parked: Some(a),
                 pinned: true,
-                label: "A".into(),
             },
             super::super::TabSlot {
                 parked: None,
                 pinned: true,
-                label: "B".into(),
             },
         ];
         app.detail.active_tab = 1;

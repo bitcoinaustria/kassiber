@@ -387,10 +387,27 @@ Settings (Open logs, Resume setup) closes it, as does locking the app, and a
 request for Settings made behind the lock screen is dropped rather than shown
 after unlocking.
 
-The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
-everyday actions with their shortcuts, before anything is typed. The
-palette, its actions, and the workflow shortcuts stay closed while the app is
-locked.
+The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
+actions. Type to search the current book alongside pages and settings.
+Use `wallet` followed by a name, type, network or status to narrow the results
+to wallets, `tx` for transactions, and `>` for pages and settings.
+
+Transactions match IDs, counterparties, wallet names, tags, notes and dates.
+Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
+`200000 sat` matches either direction exactly. A bare year such as `2025`
+searches text and dates. Up to eight transactions appear. Enter opens the
+selected transaction in the side panel on the current page. Search reuses
+an existing tab and keeps edited previews open.
+
+Search uses the current snapshot and local reads only. After typing pauses,
+the palette checks full transaction records for older notes and tags or
+resolves a transaction ID. Paste a complete Bitcoin address to find matching
+wallets using the local Reconcile check. This uses the book's inventory,
+address lists and configured derivation coverage. Multiple matches stay
+visible and a missing match cannot establish that an address is external.
+Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
+Both privacy modes hide wallet and transaction results and suppress those
+search reads. Locking closes the palette and clears its query and results.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the

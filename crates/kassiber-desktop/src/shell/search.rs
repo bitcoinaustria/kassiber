@@ -1,7 +1,7 @@
 //! The ⌘K palette (ShellSearch.tsx + search/appSearch.ts). An empty query shows the launcher
 //! ("Go to", "Quick actions"); a typed one ranks pages, actions, settings, wallets, review
-//! items and transactions from the snapshot, and a txid-like query also asks
-//! `ui.transactions.resolve`. Arrows wrap, Enter runs, Escape closes.
+//! items and transactions from the snapshot. A pause also searches local records for
+//! older notes and tags, exact identifiers or Bitcoin addresses.
 
 use std::rc::Rc;
 
@@ -21,6 +21,7 @@ use crate::ui::ic;
 #[derive(Clone, Debug)]
 pub enum Action {
     Nav(String),
+    Transaction(String),
     Refresh,
     AddWallet,
     ProcessJournals,
@@ -74,6 +75,7 @@ pub struct Item {
     pub label: String,
     pub detail: Option<String>,
     pub shortcut: Option<String>,
+    amount: Option<String>,
     pub icon: &'static Icon,
     pub action: Action,
 }
@@ -91,6 +93,7 @@ fn item(
         label: label.to_owned(),
         detail,
         shortcut,
+        amount: None,
         icon,
         action,
     }
@@ -290,7 +293,17 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
         "/overview" => ("Overview", &["dashboard", "home", "balance", "portfolio"]),
         "/transactions" => (
             "Transactions",
-            &["tx", "counterparty", "account", "amount", "import"],
+            &[
+                "tx",
+                "counterparty",
+                "account",
+                "amount",
+                "import",
+                "umsätze",
+                "zahlungen",
+                "buchungen",
+                "transaktionen",
+            ],
         ),
         "/connections" => (
             "Wallets",
@@ -324,7 +337,21 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
             "Ledger",
             &["journal", "process", "entries", "fees", "basis", "ledger"],
         ),
-        "/reports" => ("Reports", &["csv", "pdf", "xlsx", "tax", "austria", "e1kv"]),
+        "/reports" => (
+            "Reports",
+            &[
+                "csv",
+                "pdf",
+                "xlsx",
+                "tax",
+                "austria",
+                "e1kv",
+                "steuern",
+                "steuerbericht",
+                "export",
+                "berichte",
+            ],
+        ),
         "/exit-tax" => (
             "Exit Tax",
             &[
@@ -382,6 +409,7 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
             "Settings",
             &["preferences", "backends", "providers", "privacy", "lock"],
         ),
+        "/imports" => ("Imports", &["import", "csv", "dateien", "importieren"]),
         "/logs" => ("Logs", &["log", "logs", "error", "daemon", "download"]),
         "/assistant" => ("Assistant", &["chat", "ai", "tools"]),
         "/key-exposure" => (
@@ -449,6 +477,19 @@ fn wallet_fields(c: &crate::model::Connection) -> Vec<String> {
         .join(" ");
     let mut fields = vec![
         c.label.clone(),
+        c.id.clone(),
+        format!(
+            "{} {} {} {} {}",
+            c.label,
+            c.kind,
+            chain_network,
+            c.status,
+            if c.deprecated {
+                "archived archiviert"
+            } else {
+                ""
+            }
+        ),
         c.kind.clone(),
         c.status.clone(),
         chain_network.clone(),
@@ -516,7 +557,25 @@ impl WalletIndex {
             .connections
             .iter()
             .map(|c| {
-                let detail = format!("{} · {}", c.kind, crate::format::btc(c.balance, 8, false));
+                let detail = [
+                    match c.kind.as_str() {
+                        "address" => t("connections:utxos.column.address"),
+                        "descriptor" | "xpub" => {
+                            t("connections:detail.connectionDetails.descriptorMaterial")
+                        }
+                        _ => c.kind.replace('_', " "),
+                    },
+                    c.network.clone().unwrap_or_default(),
+                    if c.deprecated {
+                        t("connections:detail.deprecatedBadge")
+                    } else {
+                        String::new()
+                    },
+                ]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
                 (
                     lowercase(wallet_fields(c)),
                     item(
@@ -538,34 +597,82 @@ impl WalletIndex {
 /// A transaction in both keeps its recent copy, which has the fuller record. Prepared with
 /// large snapshots, otherwise on the first typed search.
 #[derive(Clone, Debug)]
-pub(crate) struct TransactionIndex(Vec<(usize, String)>);
+pub(crate) struct TransactionIndex(Vec<(usize, String, Option<u64>)>);
+
+/// A bare modern year searches dates. An explicit unit always searches sats.
+fn sats(term: &str) -> Option<u64> {
+    let lower = term.to_ascii_lowercase();
+    if lower.len() == 4 && lower.starts_with("20") {
+        return None;
+    }
+    let number = lower
+        .strip_suffix("sats")
+        .or_else(|| lower.strip_suffix("sat"))
+        .unwrap_or(&lower);
+    number
+        .trim_end()
+        .parse::<i64>()
+        .ok()
+        .map(i64::unsigned_abs)
+        .filter(|n| *n <= 2_100_000_000_000_000)
+}
 
 impl TransactionIndex {
     pub(crate) fn new(s: &Snapshot) -> Self {
         let mut seen = std::collections::HashSet::new();
         Self(
+            // Activity arrives oldest first. Retain the source index and put
+            // the newest matches first, preserving the richer recent records.
             s.txs
                 .iter()
-                .chain(&s.activity_txs)
                 .enumerate()
+                .chain(
+                    s.activity_txs
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(i, tx)| (s.txs.len() + i, tx)),
+                )
                 .filter(|(_, tx)| seen.insert(tx.id.as_str()))
                 .map(|(i, tx)| {
                     let hay = format!(
-                        "{} {} {} {} {} {}",
-                        tx.counter, tx.account, tx.tag, tx.tx_type, tx.external_id, tx.note
+                        "{} {} {} {} {} {} {} {} {} {} {} {} {}",
+                        tx.counter,
+                        tx.account,
+                        tx.tag,
+                        tx.tx_type,
+                        tx.external_id,
+                        tx.note,
+                        tx.date,
+                        tx.id,
+                        tx.tags.join(" "),
+                        tx.asset,
+                        tx.kind,
+                        tx.explorer_id.as_deref().unwrap_or(""),
+                        tx.payment_method.as_deref().unwrap_or("")
                     );
-                    (i, hay.to_lowercase())
+                    let amount = (matches!(tx.asset.as_str(), "" | "BTC" | "LBTC" | "L-BTC")
+                        && tx.amount_sat.fract() == 0.0)
+                        .then_some(tx.amount_sat.abs() as u64);
+                    (i, hay.to_lowercase(), amount)
                 })
                 .collect(),
         )
     }
 
     /// The eight best matches as (score, position): best first, ties in snapshot order.
-    fn best(&self, terms: &[String]) -> Vec<(u32, usize)> {
+    fn best(&self, terms: &[String], sats: Option<u64>) -> Vec<(u32, usize)> {
         const LIMIT: usize = 8;
         let mut best: Vec<(u32, usize)> = Vec::with_capacity(LIMIT);
-        for (i, hay) in &self.0 {
-            let s = score(hay, terms);
+        for (i, hay, amount) in &self.0 {
+            let s = if let Some(n) = sats {
+                if *amount != Some(n) {
+                    continue;
+                }
+                3 * terms.len() as u32
+            } else {
+                score(hay, terms)
+            };
             if s == 0 {
                 continue;
             }
@@ -684,16 +791,101 @@ fn fixed_entries(app: &App) -> Entries {
     out
 }
 
-/// A typed query's results: groups in `Group::rank` order, the best match first in each.
-fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<Item> {
-    let terms: Vec<String> = q
-        .to_lowercase()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+/// Explicit prefixes only consume a whole word. "tx…" identifiers stay searchable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Transactions,
+    Wallets,
+    Pages,
+}
+
+fn query(q: &str) -> (Filter, &str) {
+    if let Some(page) = q.strip_prefix('>') {
+        return (Filter::Pages, page.trim());
+    }
+    if let Some((word, rest)) = q.split_once(char::is_whitespace) {
+        if word.eq_ignore_ascii_case("tx") {
+            return (Filter::Transactions, rest.trim());
+        }
+        if word.eq_ignore_ascii_case("wallet") {
+            return (Filter::Wallets, rest.trim());
+        }
+    }
+    (Filter::All, q)
+}
+
+fn transaction(tx: &crate::model::Tx, terms: &[String]) -> Item {
+    let ty = crate::overview::l10n::transaction_type(&tx.tx_type);
+    let date = crate::format::tx_date(&tx.date, tx.conf > 0.);
+    let id = crate::format::compact_id(if tx.external_id.is_empty() {
+        &tx.id
+    } else {
+        &tx.external_id
+    });
+    let matches = |v: &str| {
+        let v = v.to_lowercase();
+        terms.iter().any(|term| v.contains(term))
+    };
+    let label = [&tx.counter, &tx.note, &ty, &id]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or(&id);
+    let hit = std::iter::once(&tx.note)
+        .chain(tx.tags.iter())
+        .chain([&tx.tag, &tx.external_id, &tx.id])
+        .find(|v| *v != label && matches(v))
+        .map(|v| {
+            if v == &tx.external_id || v == &tx.id {
+                crate::format::compact_id(v)
+            } else {
+                v.clone()
+            }
+        })
+        .unwrap_or_default();
+    let detail = unique(
+        [date, tx.account.clone(), hit, ty.clone()]
+            .into_iter()
+            .filter(|v| v != label),
+    )
+    .join(" · ");
+    let mut row = item(
+        Group::Transactions,
+        label,
+        Some(detail),
+        None,
+        &I::ARROW_LEFT_RIGHT,
+        Action::Transaction(tx.id.clone()),
+    );
+    row.amount = Some(match tx.asset.as_str() {
+        "" | "BTC" | "LBTC" | "L-BTC" => {
+            let value = crate::format::signed_msat_btc((tx.amount_sat * 1000.).round() as i128);
+            if tx.asset.starts_with('L') {
+                value.replace('₿', "L-BTC")
+            } else {
+                value
+            }
+        }
+        asset => asset.to_owned(),
+    });
+    row
+}
+
+fn ranked(app: &App, raw: &str, fixed: &Entries, lookup: Option<&Lookup>) -> Vec<Item> {
+    let (filter, q) = query(raw);
+    let extra = lookup.map_or(&[][..], |v| v.rows.as_slice());
+    let resolved = lookup.and_then(|v| v.resolved.as_ref());
+    let lower = q.to_lowercase();
+    let terms: Vec<String> = lower.split_whitespace().map(str::to_owned).collect();
     let mut scored: Vec<(u32, Item)> = Vec::new();
     let mut hit = |fields: &[String], it: &Item| {
-        let s = fields.iter().map(|f| score(f, &terms)).max().unwrap_or(0);
+        let s = if it.label.to_lowercase() == lower {
+            120
+        } else if filter == Filter::Pages && terms.is_empty() {
+            1
+        } else {
+            fields.iter().map(|f| score(f, &terms)).max().unwrap_or(0)
+        };
         if s > 0 {
             scored.push((s, it.clone()));
         }
@@ -734,48 +926,51 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
             );
         }
     }
-    if let Some(snap) = app.snapshot() {
-        let lang = crate::i18n::lang();
-        let mut slot = snap.wallet_search.borrow_mut();
-        let wallets = slot.take().filter(|w| w.lang == lang);
-        let wallets = slot.insert(wallets.unwrap_or_else(|| WalletIndex::new(snap, lang)));
-        for (fields, it) in &wallets.entries {
-            hit(fields, it);
+    let show_book = !app.locked && !app.prefs.hide_sensitive();
+    if show_book && let Some(snap) = app.snapshot() {
+        if matches!(filter, Filter::All | Filter::Wallets) {
+            let lang = crate::i18n::lang();
+            let mut slot = snap.wallet_search.borrow_mut();
+            let wallets = slot.take().filter(|w| w.lang == lang);
+            let wallets = slot.insert(wallets.unwrap_or_else(|| WalletIndex::new(snap, lang)));
+            for (fields, it) in &wallets.entries {
+                hit(fields, it);
+            }
         }
-        let index = snap.search.get_or_init(|| TransactionIndex::new(snap));
-        for (s, i) in index.best(&terms) {
-            let tx = snap
-                .txs
-                .get(i)
-                .unwrap_or_else(|| &snap.activity_txs[i - snap.txs.len()]);
-            let label = if !tx.counter.is_empty() {
-                tx.counter.clone()
-            } else if !tx.account.is_empty() {
-                tx.account.clone()
-            } else {
-                crate::format::compact_id(&tx.external_id)
-            };
-            let detail = format!(
-                "{} · {} · {}",
-                crate::format::tx_date(&tx.date, tx.conf > 0.0),
-                tx.tx_type,
-                crate::format::btc(tx.amount_sat / 1e8, 8, true)
-            );
-            scored.push((
-                s,
-                item(
-                    Group::Transactions,
-                    &label,
-                    Some(detail),
-                    None,
-                    &I::ARROW_LEFT_RIGHT,
-                    Action::Nav(format!("/transactions?tx={}", tx.id)),
-                ),
-            ));
+        if matches!(filter, Filter::All | Filter::Transactions) {
+            let index = snap.search.get_or_init(|| TransactionIndex::new(snap));
+            for (s, i) in index.best(&terms, sats(q)) {
+                let tx = snap
+                    .txs
+                    .get(i)
+                    .unwrap_or_else(|| &snap.activity_txs[i - snap.txs.len()]);
+                let tx = extra.iter().find(|row| row.id == tx.id).unwrap_or(tx);
+                if !tx.id.is_empty() {
+                    let exact =
+                        tx.id.eq_ignore_ascii_case(q) || tx.external_id.eq_ignore_ascii_case(q);
+                    scored.push((if exact { 150 } else { s }, transaction(tx, &terms)));
+                }
+            }
         }
     }
-    if let Some(tx) = resolved
-        && let Some(id) = tx["id"].as_str()
+    if show_book {
+        for tx in extra {
+            if tx.id.is_empty()
+                || scored
+                    .iter()
+                    .any(|(_, it)| matches!(&it.action,Action::Transaction(id) if id==&tx.id))
+            {
+                continue;
+            }
+            scored.push((3 * terms.len() as u32, transaction(tx, &terms)));
+        }
+    }
+    if show_book
+        && let Some(tx) = resolved
+        && let Some(id) = tx["id"].as_str().filter(|id| !id.is_empty())
+        && !scored
+            .iter()
+            .any(|(_, it)| matches!(&it.action,Action::Transaction(v) if v==id))
     {
         let date = crate::format::tx_date(
             tx["date"].as_str().unwrap_or(""),
@@ -800,17 +995,83 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
                 Some(detail),
                 None,
                 &I::ARROW_LEFT_RIGHT,
-                Action::Nav(format!("/transactions?tx={id}")),
+                Action::Transaction(id.to_owned()),
             ),
         ));
     }
-    scored.sort_by(|a, b| a.1.group.rank().cmp(&b.1.group.rank()).then(b.0.cmp(&a.0)));
-    scored.into_iter().map(|(_, i)| i).collect()
+    if show_book
+        && let Some(snapshot) = app.snapshot()
+        && let Some(lookup) = lookup.filter(|v| !v.wallet_ids.is_empty())
+    {
+        for c in &snapshot.connections {
+            if !lookup.wallet_ids.contains(&c.id) {
+                continue;
+            }
+            let href = format!("/connections/{}", c.id);
+            scored.retain(|(_, it)| !matches!(&it.action, Action::Nav(path) if path == &href));
+            scored.push((
+                150,
+                item(
+                    Group::Wallets,
+                    &c.label,
+                    Some(q.to_owned()),
+                    None,
+                    &I::WALLET,
+                    Action::Nav(href),
+                ),
+            ));
+        }
+    }
+    scored.retain(|(_, it)| match filter {
+        Filter::All => true,
+        Filter::Pages => matches!(it.group, Group::Pages | Group::Settings),
+        Filter::Transactions => it.group == Group::Transactions,
+        Filter::Wallets => it.group == Group::Wallets,
+    });
+    // Keep headings unique. Move the best matching group up as a whole.
+    let mut best = [0u32; 7];
+    for (s, it) in &scored {
+        let rank = it.group.rank();
+        let weight = if matches!(
+            it.action,
+            Action::Refresh | Action::FullRescan | Action::ProcessJournals | Action::Lock
+        ) && *s < 120
+        {
+            0
+        } else {
+            *s
+        };
+        best[rank] = best[rank].max(weight);
+    }
+    let broad = q.chars().nth(1).is_none();
+    scored.sort_by_key(|(score, it)| {
+        let r = it.group.rank();
+        (
+            std::cmp::Reverse(if broad { 0 } else { best[r] }),
+            it.group == Group::Actions && best[r] == 0,
+            r,
+            std::cmp::Reverse(*score),
+        )
+    });
+    let mut count = 0;
+    scored
+        .into_iter()
+        .map(|(_, it)| it)
+        .filter(|it| {
+            if it.group != Group::Transactions {
+                return true;
+            }
+            count += 1;
+            count <= 8
+        })
+        .collect()
 }
 
-/// What a list depends on besides the query and the resolved transaction.
+/// Inputs that can change the ranking without a new query or lookup.
 #[derive(PartialEq)]
 struct Scope {
+    hide_sensitive: bool,
+    generation: u64,
     lang: Lang,
     developer_tools: bool,
     ai_features: bool,
@@ -832,8 +1093,7 @@ struct Results {
 pub(super) struct Cache {
     /// `fixed_entries` for a language, developer tools and AI features.
     fixed: Option<((Lang, bool, bool), Entries)>,
-    /// The last list with the query, scope and resolved transaction it came from.
-    last: Option<(String, Scope, Option<Value>, Rc<Results>)>,
+    last: Option<(String, Scope, Rc<Results>)>,
     version: u64,
 }
 
@@ -848,6 +1108,8 @@ impl Cache {
 fn results(app: &App) -> Rc<Results> {
     let q = app.shell.search.text.trim();
     let scope = Scope {
+        hide_sensitive: app.locked || app.prefs.hide_sensitive(),
+        generation: app.book_generation,
         lang: crate::i18n::lang(),
         developer_tools: app.prefs.developer_tools,
         ai_features: app.prefs.ai_features,
@@ -857,18 +1119,11 @@ fn results(app: &App) -> Rc<Results> {
             .map(|b| (b.total().to_bits(), b.journals_needs_processing)),
         snap: app.snapshot().map(|s| s.rev),
     };
-    let resolved = app
-        .shell
-        .resolved
-        .as_ref()
-        .filter(|(rq, _)| rq == q)
-        .map(|(_, tx)| tx);
     let mut cache = app.shell.search_cache.borrow_mut();
     let cache = &mut *cache;
-    if let Some((query, s, r, list)) = &cache.last
+    if let Some((query, s, list)) = &cache.last
         && query == q
         && *s == scope
-        && r.as_ref() == resolved
     {
         return list.clone();
     }
@@ -880,7 +1135,8 @@ fn results(app: &App) -> Rc<Results> {
         let (_, fixed) = cache
             .fixed
             .insert(fixed.unwrap_or_else(|| (key, fixed_entries(app))));
-        ranked(app, q, fixed, resolved)
+        let lookup = app.shell.lookup.as_ref().filter(|v| v.current(app));
+        ranked(app, q, fixed, lookup)
     };
     cache.version += 1;
     let list = Rc::new(Results {
@@ -889,48 +1145,31 @@ fn results(app: &App) -> Rc<Results> {
         items,
     });
     // A snapshot built by hand has revision 0 and may change in place: its list is not kept.
-    cache.last =
-        (scope.snap != Some(0)).then(|| (q.to_owned(), scope, resolved.cloned(), list.clone()));
+    cache.last = (scope.snap != Some(0)).then(|| (q.to_owned(), scope, list.clone()));
     list
 }
 
-/// `chrome:routeMeta.<id>` for the palette's placeholder and label on each route: AppShell's
-/// `ROUTE_META`, the first prefix the path starts with.
-pub(crate) fn route_meta(path: &str) -> Option<&'static str> {
-    const META: [(&str, &str); 23] = [
-        ("/activity", "activity"),
-        ("/connections/", "walletDetail"),
-        ("/connections", "wallets"),
-        ("/books/", "booksOverview"),
-        ("/books", "books"),
-        ("/journals", "ledger"),
-        ("/imports", "imports"),
-        ("/egress", "egress"),
-        ("/logs", "logs"),
-        ("/settings", "settings"),
-        ("/reports", "reports"),
-        ("/chain-analysis", "chainAnalysis"),
-        ("/privacy-mirror", "privacyMirror"),
-        ("/key-exposure", "keyExposure"),
-        ("/exit-tax", "exitTax"),
-        ("/source-of-funds", "sourceOfFunds"),
-        ("/review", "review"),
-        ("/reconcile", "reconcile"),
-        ("/custody-gaps", "custodyGaps"),
-        ("/transfers", "swaps"),
-        ("/transactions", "transactions"),
-        ("/assistant", "assistant"),
-        ("/overview", "overview"),
-    ];
-    META.iter()
-        .find(|(prefix, _)| path.starts_with(prefix))
-        .map(|(_, id)| *id)
+/// A row built before a query, book or privacy change no longer has a valid action.
+fn select(app: &mut App, index: usize, version: u64) {
+    if app.locked || app.shell.popup != Some(Popup::Search) {
+        return;
+    }
+    let list = results(app);
+    if list.version == version
+        && let Some(it) = list.items.get(index)
+    {
+        run(app, it.action.clone());
+    }
 }
 
-pub fn run(app: &mut App, action: Action) {
-    app.shell.popup = None;
+fn run(app: &mut App, action: Action) {
+    if app.shell.popup != Some(Popup::Search) || app.locked {
+        return;
+    }
+    close(app);
     match action {
         Action::Nav(href) => go(app, &href),
+        Action::Transaction(id) => crate::txdetail::open_search_result(app, &id),
         Action::Refresh => app.refresh_book_from_title_bar(false),
         Action::FullRescan => app.refresh_book_from_title_bar(true),
         // As from the app menu: the connection dialog opens once Connections shows.
@@ -941,64 +1180,163 @@ pub fn run(app: &mut App, action: Action) {
     }
 }
 
-/// How long typing must pause before a txid-shaped query is looked up (a typed txid would
-/// otherwise send one lookup per character from the 12th on).
-pub const RESOLVE_DEBOUNCE: f64 = 0.25;
+fn close(app: &mut App) {
+    app.shell.close_popups();
+    app.shell.clear_search_cache();
+    app.shell.search = Default::default();
+}
+
+/// A lookup belongs to one open palette and one version of the active book.
+/// Dropping the ticket on edits, close or reset also discards late replies.
+#[derive(Default)]
+pub(super) struct Lookup {
+    query: String,
+    generation: u64,
+    snapshot: Option<u64>,
+    due: Option<f64>,
+    ticket: Option<crate::app::Ticket>,
+    rows: Vec<crate::model::Tx>,
+    resolved: Option<Value>,
+    wallet_ids: std::collections::HashSet<String>,
+}
+
+impl Lookup {
+    fn new(app: &App) -> Self {
+        Self {
+            query: app.shell.search.text.trim().to_owned(),
+            generation: app.book_generation,
+            snapshot: app.snapshot().map(|s| s.rev),
+            due: Some(app.clock + 0.25),
+            ..Default::default()
+        }
+    }
+
+    fn current(&self, app: &App) -> bool {
+        !app.locked
+            && !app.prefs.hide_sensitive()
+            && app.shell.popup == Some(Popup::Search)
+            && self.query == app.shell.search.text.trim()
+            && self.generation == app.book_generation
+            && self.snapshot == app.snapshot().map(|s| s.rev)
+    }
+}
 
 fn on_change(s: &mut App, tx: &mut Tx) {
     s.shell.search_sel = 0;
     tx.scroll_to_instant("sh-search-scroll", 0.0, 0.0);
-    let q = s.shell.search.text.trim().to_owned();
-    let known = s.shell.resolving.as_ref().is_some_and(|(r, _)| *r == q)
-        || s.shell.resolved.as_ref().is_some_and(|r| r.0 == q);
-    s.shell.resolve_due =
-        (looks_like_txid(&q) && !known).then_some((q, s.clock + RESOLVE_DEBOUNCE));
+    s.shell.clear_search_cache();
 }
 
-/// Every frame: sends the lookup once typing paused (`ui.transactions.resolve`, a local read).
+/// Only the local, cache-only wallet check is available from the palette.
+fn request(raw: &str) -> Option<(&'static str, Value)> {
+    use crate::wallets::add::libs::address_list;
+    let (filter, term) = query(raw);
+    if filter == Filter::Pages || !(3..=160).contains(&term.len()) {
+        return None;
+    }
+    if filter != Filter::Transactions {
+        let address: String = term.split_whitespace().collect();
+        if address_list::looks_like_bitcoin_address(&address) {
+            return Some((
+                "ui.wallets.identify",
+                json!({"addresses":[address],"scan_to_index":0}),
+            ));
+        }
+    }
+    if filter == Filter::Wallets || address_list::classify_key_material(term).is_some() {
+        return None;
+    }
+    if looks_like_txid(term) {
+        return Some(("ui.transactions.resolve", json!({"query":term})));
+    }
+    // The list uses SQL LIKE. Keep wildcards literal by searching those
+    // queries in the snapshot alone, as for exact whole-satoshi amounts.
+    if term.chars().count() < 3
+        || term.contains(['%', '_'])
+        || term.parse::<i64>().is_ok()
+        || sats(term).is_some()
+    {
+        return None;
+    }
+    Some(("ui.transactions.list", json!({"query":term,"limit":8})))
+}
+
+/// Wait until typing pauses. Refreshing a book invalidates the previous answer
+/// even if both snapshots contain the same number of rows.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
-    let Some((q, at)) = app.shell.resolve_due.clone() else {
+    if app.locked || app.shell.popup != Some(Popup::Search) {
+        if app.shell.lookup.is_some() || !app.shell.search.text.is_empty() {
+            app.shell.clear_search_cache();
+            app.shell.search = Default::default();
+        }
+        return false;
+    }
+    if app.prefs.hide_sensitive() || app.shell.search.text.trim().is_empty() {
+        if app.shell.lookup.is_some() {
+            app.shell.clear_search_cache();
+        }
+        return false;
+    }
+    if !app.shell.lookup.as_ref().is_some_and(|v| v.current(app)) {
+        app.shell.clear_search_cache();
+        app.shell.lookup = Some(Lookup::new(app));
+    }
+    let Some(lookup) = app.shell.lookup.as_mut() else {
         return false;
     };
+    let Some(at) = lookup.due else { return false };
     if app.clock < at {
         tx.wake_after(std::time::Duration::from_secs_f64(
             (at - app.clock).max(0.01),
         ));
         return false;
     }
-    app.shell.resolve_due = None;
-    if app.shell.search.text.trim() != q {
-        return false;
+    lookup.due = None;
+    if let Some((kind, args)) = request(&lookup.query) {
+        let ticket = app.send_ticket(kind, args, "shell.resolve");
+        app.shell.lookup.as_mut().unwrap().ticket = Some(ticket);
     }
-    let ticket = app.send_ticket(
-        "ui.transactions.resolve",
-        json!({"query": q}),
-        "shell.resolve",
-    );
-    app.shell.resolving = Some((q, ticket));
     false
 }
 
-/// A lookup's answer, taken only when it answers the newest lookup: an answer for a superseded
-/// query (a shorter prefix, say) is dropped, whatever order the daemon answers in.
 pub fn on_resolve(app: &mut App, r: &Reply) {
-    let current = app
+    if !app
         .shell
-        .resolving
+        .lookup
         .as_ref()
-        .is_some_and(|(_, ticket)| ticket.answers(app));
-    if !current {
+        .is_some_and(|v| v.current(app) && v.ticket.as_ref().is_some_and(|t| t.answers(app)))
+    {
         return;
     }
-    let Some((q, _)) = app.shell.resolving.take() else {
+    let lookup = app.shell.lookup.as_mut().unwrap();
+    lookup.ticket = None;
+    if r.error.is_some() {
         return;
-    };
-    let tx = if r.error.is_some() {
-        Value::Null
-    } else {
-        r.data.get("transaction").cloned().unwrap_or(Value::Null)
-    };
-    app.shell.resolved = Some((q, tx));
+    }
+    match r.kind.as_str() {
+        "ui.transactions.list" => {
+            lookup.rows = r.data["txs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter_map(|row| serde_json::from_value(row.clone()).ok())
+                .collect();
+        }
+        "ui.transactions.resolve" => lookup.resolved = r.data.get("transaction").cloned(),
+        "ui.wallets.identify" => {
+            // Keep each matching wallet once, including ambiguous matches. Never
+            // infer a single owner or retain the report's derivation details.
+            lookup.wallet_ids = r.data["results"][0]["matches"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["wallet_id"].as_str().map(str::to_owned))
+                .collect();
+        }
+        _ => return,
+    }
+    app.shell.search_cache.get_mut().clear();
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1021,7 +1359,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 run(s, action);
             }
         }
-        Key::Escape => s.shell.popup = None,
+        Key::Escape => close(s),
         _ => return false,
     }
     true
@@ -1032,16 +1370,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         return;
     }
     let k = tk.kit();
-    let (placeholder, label) = match route_meta(app.route.path()) {
-        Some(id) => (
-            t(&format!("chrome:routeMeta.{id}.placeholder")),
-            t(&format!("chrome:routeMeta.{id}.label")),
-        ),
-        None => (
-            t("chrome:shell.fallback.placeholder"),
-            t("chrome:shell.fallback.label"),
-        ),
-    };
+    let label = t("search:global");
+    let placeholder = t("search:prompt");
     let input = TextInput::new(&app.shell.search)
         .placeholder(placeholder)
         .label(label.clone())
@@ -1109,7 +1439,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     let seen = (version, active, i == 0, theme.dark, theme.rem.to_bits());
                     rune::memo(row.key(), seen, || match row {
                         ResultRow::Heading(group) => heading(&theme, group, i == 0),
-                        ResultRow::Option(index) => option(&theme, &found.items[index], index, sel),
+                        ResultRow::Option(index) => {
+                            option(&theme, &found.items[index], index, sel, version)
+                        }
                     })
                 },
             )
@@ -1119,7 +1451,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         for (r, &row) in found.rows.iter().enumerate() {
             list = list.child(match row {
                 ResultRow::Heading(group) => heading(tk, group, r == 0),
-                ResultRow::Option(i) => option(tk, &items[i], i, sel).key(row.key()),
+                ResultRow::Option(i) => option(tk, &items[i], i, sel, found.version).key(row.key()),
             });
         }
     }
@@ -1147,12 +1479,28 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .role("dialog")
             .label(label)
             .child(head)
+            .children(app.shell.search.text.trim().is_empty().then(|| {
+                text(t("search:scopes"))
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .px(tk.r(1.125))
+                    .pb(tk.r(0.5))
+                    .truncate()
+            }))
             // An auto-height dialog: the list's own cap is what the window leaves under the head.
             .child(
                 col()
                     .key("sh-search-scroll")
                     .w_full()
-                    .max_h(dialog_max - tk.r(3.0) - 2.0)
+                    .max_h(
+                        dialog_max
+                            - tk.r(if app.shell.search.text.trim().is_empty() {
+                                4.5
+                            } else {
+                                3.
+                            })
+                            - 2.0,
+                    )
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
@@ -1160,11 +1508,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
     )
     .clip_rounded(tk.r(1.0))
-    .modal(true, |s: &mut App| s.shell.popup = None);
-    layer.push(
-        super::window_backdrop("sh-search-backdrop", tk.glass_backdrop)
-            .on_press(|s: &mut App| s.shell.popup = None),
-    );
+    .modal(true, close);
+    layer.push(super::window_backdrop("sh-search-backdrop", tk.glass_backdrop).on_press(close));
     layer.push(super::centered(dialog, win_w, width, top));
 }
 
@@ -1210,8 +1555,7 @@ fn heading(tk: &Tk, group: Group, first: bool) -> El {
         .child(text(group.heading()).font(tk.txs(500.0)).color(tk.muted_fg))
 }
 
-fn option(tk: &Tk, it: &Item, i: usize, sel: usize) -> El {
-    let action = it.action.clone();
+fn option(tk: &Tk, it: &Item, i: usize, sel: usize, version: u64) -> El {
     let active = i == sel;
     // `flex min-h-8 items-center gap-2.5 rounded-lg px-2.5 py-1 text-sm`: icon, title, the
     // detail inline (`max-w-[45%] text-xs`), then the shortcut `Kbd`.
@@ -1235,26 +1579,48 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize) -> El {
         .role("option")
         .checked(active)
         .label(it.label.clone())
-        .help(title_attr)
-        .on_press(move |s: &mut App| run(s, action.clone()))
+        .help(if let Some(amount) = &it.amount {
+            format!("{title_attr} · {amount}")
+        } else {
+            title_attr
+        })
+        .on_press(move |s: &mut App| select(s, i, version))
         .on_hover(move |s: &mut App| s.shell.search_sel = i)
-        .child(ic(it.icon, tk.r(1.0), tk.muted_fg))
-        .child(
-            text(it.label.clone())
-                .font(tk.tsm(400.0))
-                .color(tk.fg)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(d) = &it.detail {
-        r = r.child(
-            text(d.clone())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .truncate()
-                .max_w(tk.r(36.0) * 0.45),
-        );
+        .child(ic(it.icon, tk.r(1.0), tk.muted_fg));
+    let title = text(it.label.clone())
+        .font(tk.tsm(400.))
+        .color(tk.fg)
+        .truncate()
+        .min_w(0.);
+    if it.group == Group::Transactions {
+        let mut lines = col().min_w(0.).grow(1.).child(title);
+        if let Some(d) = &it.detail {
+            lines = lines.child(
+                text(d.clone())
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .truncate(),
+            );
+        }
+        r = r
+            .py(tk.r(0.5))
+            .child(lines)
+            .children(it.amount.as_ref().map(|n| {
+                text(n.clone())
+                    .font(tk.txs(500.).features("'tnum' 1"))
+                    .color(tk.fg)
+            }));
+    } else {
+        r = r.child(title.grow(1.));
+        if let Some(d) = &it.detail {
+            r = r.child(
+                text(d.clone())
+                    .font(tk.txs(400.))
+                    .color(tk.muted_fg)
+                    .truncate()
+                    .max_w(tk.r(36.) * 0.45),
+            );
+        }
     }
     if let Some(sc) = &it.shortcut {
         r = r.child(
@@ -1351,6 +1717,269 @@ mod tests {
     fn frames(rt: &mut rune::Runtime<App>, n: usize) {
         for _ in 0..n {
             rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn inject_lookup(a: &mut App, kind: &str) -> String {
+        let (id, ticket) = crate::app::tests::inject_ticket(a, kind, "shell.resolve");
+        a.shell.lookup = Some(Lookup {
+            ticket: Some(ticket),
+            due: None,
+            ..Lookup::new(a)
+        });
+        id
+    }
+
+    fn resolve(a: &mut App, row: Value) {
+        let kind = "ui.transactions.resolve";
+        let id = inject_lookup(a, kind);
+        crate::app::tests::answer(a, &id, kind, json!({"transaction":row}));
+        a.pump();
+        assert!(a.read(kind).is_none());
+    }
+
+    #[test]
+    fn typing_waits_for_a_pause_and_privacy_cancels_the_lookup() {
+        let size = (920., 500.);
+        let mut rt = rune::App::new(rune::AppSpec::new("search", size, quiet_app, crate::view))
+            .headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.update(|a, tx| {
+            a.sent.clear();
+            a.shell.toggle(Popup::Search);
+            a.shell.search = rune::TextEdit::new("tx office");
+            on_change(a, tx);
+            poll(a, tx);
+            assert!(a.sent.is_empty());
+            a.prefs.privacy = crate::app::Privacy::HideAmounts;
+            a.clock += 1.;
+            poll(a, tx);
+            assert!(a.sent.is_empty());
+            a.prefs.privacy = crate::app::Privacy::Normal;
+            a.shell.search = rune::TextEdit::new("tx invoice");
+            on_change(a, tx);
+            poll(a, tx);
+            assert!(a.sent.is_empty());
+            a.clock += 1.;
+            poll(a, tx);
+            poll(a, tx);
+            assert_eq!(a.sent.len(), 1);
+            assert_eq!(a.sent[0].0, "ui.transactions.list");
+            assert_eq!(a.sent[0].1["query"], "invoice");
+            close(a);
+            assert!(a.shell.lookup.is_none());
+            assert!(a.shell.search.text.is_empty());
+        });
+    }
+
+    #[test]
+    fn address_search_uses_local_identification_and_keeps_each_active_book_match_once() {
+        let mut a = quiet_app();
+        a.overview = book(2);
+        a.shell.toggle(Popup::Search);
+        let address = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
+        let q = format!("wallet {address}");
+        let (kind, args) = request(&q).unwrap();
+        assert_eq!(kind, "ui.wallets.identify");
+        assert_eq!(args["addresses"], json!([address]));
+        assert!(request("wallet 1BoatSLRHtKNngkdXEeobR76b53LETtpyU").is_none());
+        assert!(request("> settings").is_none());
+        assert!(request("tx 123 sats").is_none());
+        a.shell.search = rune::TextEdit::new(&q);
+        let id = inject_lookup(&mut a, kind);
+        crate::app::tests::answer(
+            &mut a,
+            &id,
+            kind,
+            json!({"results":[{
+                "input":address, "type":"address", "ownership_ambiguous":true,
+                "matches":[{"wallet_id":"w1"},{"wallet_id":"other"},{"wallet_id":"w1"},{"wallet_id":"w0"}]
+            }]}),
+        );
+        a.pump();
+        assert!(a.read(kind).is_none());
+        let before = results(&a);
+        let hits = found(&a, Group::Wallets);
+        assert_eq!(
+            hits.iter().map(href).collect::<Vec<_>>(),
+            ["/connections/w0", "/connections/w1"]
+        );
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(found(&a, Group::Wallets).is_empty());
+        select(&mut a, 0, before.version);
+        assert_eq!(a.shell.popup, Some(Popup::Search));
+        close(&mut a);
+        assert!(a.shell.lookup.is_none());
+    }
+
+    #[test]
+    fn transaction_hits_open_in_place_and_never_repeat_or_cross_books() {
+        let mut a = quiet_app();
+        a.route = crate::app::Route("/connections/w".into());
+        a.shell.toggle(Popup::Search);
+        let row = json!({
+            "id":"row1","externalId":"abcdef1234567890","counter":"Rent","account":"Merchant",
+            "tags":["office","monthly"],"date":"2022-08-12 11:23","amountSat":-135
+        });
+        a.overview = Load::Ready(
+            Snapshot::parse(&json!({
+                "txs":[row],
+                "connections":[{"id":"w","label":"Merchant","kind":"address"}]
+            }))
+            .unwrap(),
+        );
+        for q in [
+            "tx Merchant monthly",
+            "tx 2022-08 Rent",
+            "tx row1",
+            "tx 135 sats",
+            "tx 2022",
+        ] {
+            a.shell.search = rune::TextEdit::new(q);
+            assert_eq!(results(&a).items.len(), 1, "{q}");
+            let hits = found(&a, Group::Transactions);
+            assert_eq!(hits[0].label, "Rent");
+            assert!(hits[0].detail.as_ref().unwrap().contains("Merchant"));
+        }
+        a.shell.search = rune::TextEdit::new("Merchant");
+        assert_eq!(results(&a).items[0].group, Group::Wallets);
+        a.shell.search = rune::TextEdit::new("wallet Merchant");
+        assert_eq!(results(&a).items.len(), 1);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        assert!(results(&a).items.is_empty());
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.shell.search = rune::TextEdit::new("> reports");
+        assert_eq!(href(&results(&a).items[0]), "/reports");
+        a.shell.search = rune::TextEdit::new("abcdef1234567890");
+        resolve(&mut a, row);
+        let hits = found(&a, Group::Transactions);
+        assert_eq!(hits.len(), 1);
+        let version = results(&a).version;
+        a.sent.clear();
+        select(&mut a, 0, version);
+        assert_eq!(a.route.0, "/connections/w");
+        assert!(a.detail.open.is_some());
+        assert!(
+            a.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.transactions.resolve" && args["query"] == "row1")
+        );
+        a.reset_book_state();
+        a.sent.clear();
+        a.shell.toggle(Popup::Search);
+        select(&mut a, 0, version);
+        assert!(a.sent.is_empty());
+    }
+
+    #[test]
+    fn search_keeps_a_parked_draft_and_reveals_existing_results() {
+        let mut a = quiet_app();
+        a.route = crate::app::Route("/overview".into());
+        a.prefs.ai_features = true;
+        let search = |a: &mut App, id: &str| {
+            a.shell.toggle(Popup::Search);
+            run(a, Action::Transaction(id.to_owned()));
+        };
+        search(&mut a, "first");
+        crate::txdetail::pin(&mut a);
+        search(&mut a, "draft");
+        let o = a.detail.open.as_mut().unwrap();
+        o.record = Some(json!({"id":"draft","counter":"private counterparty"}));
+        o.draft.note = "pending".into();
+        crate::txdetail::activate(&mut a, 0);
+        search(&mut a, "third");
+        assert_eq!(a.detail.tabs.len(), 3);
+        use crate::app::Privacy;
+        assert_eq!(
+            crate::txdetail::view::slot_label(&a, 1),
+            "private counterparty"
+        );
+        for mode in [Privacy::HideAmounts, Privacy::HideAll] {
+            a.prefs.privacy = mode;
+            assert_eq!(
+                crate::txdetail::view::slot_label(&a, 1),
+                crate::i18n::t("common:field.details")
+            );
+        }
+        a.prefs.privacy = Privacy::Normal;
+        search(&mut a, "draft");
+        assert_eq!(a.detail.note.text, "pending");
+        crate::assistant::open_panel(&mut a);
+        crate::assistant::hide_panel(&mut a);
+        a.sent.clear();
+        search(&mut a, "draft");
+        assert!(crate::assistant::detail_in_view(&a));
+        assert_eq!(a.detail.note.text, "pending");
+        assert!(a.sent.is_empty());
+    }
+
+    #[test]
+    fn old_notes_are_only_delivered_to_the_current_search() {
+        use crate::app::tests::answer;
+        for case in [
+            "open",
+            "masked",
+            "locked",
+            "closed",
+            "changed",
+            "reset",
+            "refresh",
+            "new snapshot",
+        ] {
+            let mut a = quiet_app();
+            a.shell.toggle(Popup::Search);
+            a.shell.search = rune::TextEdit::new("tx invoice");
+            let kind = "ui.transactions.list";
+            assert_eq!(
+                request(&a.shell.search.text),
+                Some((kind, json!({"query":"invoice","limit":8})))
+            );
+            let id = inject_lookup(&mut a, kind);
+            match case {
+                "locked" => a.locked = true,
+                "refresh" => a.book_generation += 1,
+                "new snapshot" => a.overview = book(1),
+                "masked" => a.prefs.privacy = crate::app::Privacy::HideAmounts,
+                "closed" => close(&mut a),
+                "changed" => a.shell.search = rune::TextEdit::new("other"),
+                "reset" => a.reset_book_state(),
+                _ => {}
+            }
+            answer(
+                &mut a,
+                &id,
+                kind,
+                json!({"txs":[{"id":"old","note":"invoice 17","counter":"Shop"}]}),
+            );
+            a.pump();
+            assert!(a.read(kind).is_none());
+            a.shell.search = rune::TextEdit::new("tx invoice");
+            a.prefs.privacy = crate::app::Privacy::Normal;
+            a.locked = false;
+            let txs = found(&a, Group::Transactions);
+            assert_eq!(txs.len(), usize::from(case == "open"), "{case}");
+            if case == "open" {
+                assert!(txs[0].detail.as_ref().unwrap().contains("invoice 17"));
+            }
+        }
+    }
+
+    #[test]
+    fn amounts_match_exact_whole_satoshis() {
+        let mut a = quiet_app();
+        a.overview = Load::Ready(
+            Snapshot::parse(&json!({"txs":[
+                {"id":"12345","amountSat":12345},
+                {"id":"fraction","amountSat":123.001},
+                {"id":"other","amountSat":123,"asset":"ETH"},
+                {"id":"hit","amountSat":-123,"asset":"BTC"}
+            ]}))
+            .unwrap(),
+        );
+        for q in ["123", "123 SAT", "-123sats"] {
+            a.shell.search = rune::TextEdit::new(q);
+            let hits = found(&a, Group::Transactions);
+            assert_eq!(hits.len(), 1);
+            assert!(matches!(&hits[0].action,Action::Transaction(id) if id=="hit"));
         }
     }
 
@@ -1480,19 +2109,24 @@ mod tests {
 
         // A resolved transaction arrives, changes and goes.
         let txid = "0123456789abcdef0123456789abcdef";
+        app.shell.toggle(Popup::Search);
         app.shell.search = rune::TextEdit::new(txid);
         assert!(found(&app, Group::Transactions).is_empty());
-        app.shell.resolved = Some((txid.into(), json!({"id": "one"})));
-        assert!(has(&app, Group::Transactions, "/transactions?tx=one"));
+        resolve(&mut app, json!({"id":"one"}));
+        assert!(
+            matches!(&found(&app,Group::Transactions)[0].action,Action::Transaction(id) if id=="one")
+        );
         let english = found(&app, Group::Transactions);
         crate::i18n::set_lang(Lang::De);
         let german = found(&app, Group::Transactions);
         assert_ne!(english[0].label, german[0].label);
         assert_ne!(english[0].detail, german[0].detail);
         crate::i18n::set_lang(Lang::En);
-        app.shell.resolved = Some((txid.into(), json!({"id": "two"})));
-        assert!(has(&app, Group::Transactions, "/transactions?tx=two"));
-        app.shell.resolved = None;
+        resolve(&mut app, json!({"id":"two"}));
+        assert!(
+            matches!(&found(&app,Group::Transactions)[0].action,Action::Transaction(id) if id=="two")
+        );
+        app.shell.clear_search_cache();
         assert!(found(&app, Group::Transactions).is_empty());
 
         // Developer tools and AI features decide which settings and pages show.
@@ -1564,8 +2198,8 @@ mod tests {
         app.overview = snapshot("Öl");
         let matches = labels(&app);
         assert_eq!(matches.len(), 8);
-        assert_eq!(&matches[..3], ["Öl", "Recent Öl", "Shop Öl 1"]);
-        assert_eq!(matches[7], "Shop Öl 6");
+        assert_eq!(&matches[..3], ["Öl", "Recent Öl", "Shop Öl 9"]);
+        assert_eq!(matches[7], "Shop Öl 4");
         app.overview = snapshot("Water");
         assert_eq!(labels(&app)[0], "Recent Öl");
         app.reset_book_state();
