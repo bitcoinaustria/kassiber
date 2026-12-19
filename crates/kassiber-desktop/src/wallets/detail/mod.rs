@@ -483,7 +483,7 @@ fn send_reads(app: &mut App, id: &str) {
 }
 
 /// Starts every read the page makes on mount for `c` (all local).
-fn load(app: &mut App, c: &Conn) {
+pub(super) fn load(app: &mut App, c: &Conn) {
     let id = c.id.clone();
     // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
     // wallet it was for, and nothing new starts before it.

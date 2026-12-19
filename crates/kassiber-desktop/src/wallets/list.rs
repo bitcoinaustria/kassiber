@@ -420,15 +420,26 @@ fn total_btc(app: &App, conns: &[Conn]) -> f64 {
         .unwrap_or_else(|| conns.iter().map(|c| c.balance).sum())
 }
 
+/// Follow the displayed order, including active filters and collapsed stores.
+fn open_first_result(app: &mut App, tx: &mut Tx) {
+    if app.locked
+        || app.route.path() != "/connections"
+        || app.wallets.list.query.text.trim().is_empty()
+    {
+        return;
+    }
+    let list = prepare_list(app);
+    for row in &list.display_rows {
+        if let DisplayRow::Wallet { conn_idx, .. } = row {
+            app.navigate(&format!("/connections/{}", list.conns[*conn_idx].id));
+            tx.scroll_to_instant("app-main", 0., 0.);
+            break;
+        }
+    }
+}
+
 fn wallet_matches(c: &Conn, query: &str) -> bool {
-    [
-        &c.label,
-        &c.kind,
-        &c.type_label(),
-        &super::conn::category_display(c.category_label()),
-    ]
-    .iter()
-    .any(|v| v.to_lowercase().contains(query))
+    super::tree::matches(c, "", query)
 }
 
 fn group_matches(app: &App, g: &groups::Group, query: &str) -> bool {
@@ -1571,7 +1582,8 @@ fn filters(
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .grow(1.0)
                 .min_w(0.0)
-                .on_edit(|a: &mut App| &mut a.wallets.list.query),
+                .on_edit(|a: &mut App| &mut a.wallets.list.query)
+                .on_submit(open_first_result),
         );
     if !st.query.text.is_empty() {
         field = field.child(
@@ -2773,22 +2785,26 @@ pub fn skeleton(tk: &Tk) -> El {
 /// A chosen period (`?period=`) reads its own coverage (a local read; today's rides with the
 /// overview), again after each book refresh cycle.
 pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
-    if app.route.path() != "/connections" {
+    let listing = app.route.path() == "/connections";
+    if app.locked || (!listing && !super::tree::visible(app)) {
         return false;
     }
     let mut sent = false;
+    if app.wallets.list.groups_generation != Some(app.book_generation) {
+        app.wallets.list.groups_generation = Some(app.book_generation);
+        let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
+        app.wallets.list.groups_ticket = Some(ticket);
+        sent = true;
+    }
+    if !listing {
+        return sent;
+    }
     let list = &mut app.wallets.list;
     if list.last_query != list.query.text {
         list.last_query.clone_from(&list.query.text);
         if !list.last_query.trim().is_empty() {
             list.collapsed.clear();
         }
-        sent = true;
-    }
-    if app.wallets.list.groups_generation != Some(app.book_generation) {
-        app.wallets.list.groups_generation = Some(app.book_generation);
-        let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
-        app.wallets.list.groups_ticket = Some(ticket);
         sent = true;
     }
     let Some(period) = search(app).period else {

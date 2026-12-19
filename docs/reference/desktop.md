@@ -584,6 +584,20 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
+Open a wallet or Lightning node to replace the main sidebar links with
+the current book's wallets. The book switcher stays in place. Choose
+**All wallets** to return to the full table and main navigation. The title
+bar's Back button still follows navigation history. In the folded sidebar,
+select the wallet icon to open the switcher.
+
+With four or more wallets the expanded sidebar includes a local filter.
+Combine a name, store, type or network and press Enter to open the first
+visible match. Switching between wallets or between nodes keeps the selected
+tab. The shortcut beside the filter opens app search. The full table also
+supports multi-word wallet search and Enter respects its filters and sort
+order. These actions read local data only. Both privacy modes hide the
+switcher and clear its search.
+
 The Wallets & sources detail page for a wallet is the wallet's own record, not a
 scoped Overview. Under the header row (refresh and edit/rescan/remove), one
 panel holds its balance, a short fact list (UTXOs, transactions with their

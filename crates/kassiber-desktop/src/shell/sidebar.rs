@@ -92,7 +92,7 @@ fn is_active(path: &str, href: &str) -> bool {
 }
 
 /// A main nav row (`h-8 gap-2 rounded-md p-2 text-sm font-medium`), or a 2 rem square folded.
-fn nav_button(
+pub(crate) fn nav_button(
     tk: &Tk,
     key: String,
     glyph: &'static Icon,
@@ -617,88 +617,8 @@ fn version_line(app: &App, tk: &Tk) -> El {
         )
 }
 
-pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
-    let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
+fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
     let pad = tk.r(0.5);
-
-    // Header: brand and the search row.
-    // SidebarBrand: an `h-8 px-2` row (folded `pl-[calc(1rem-4.5px)]`, inside the header's own
-    // `px-2`) around the `h-7 rounded-md` link that holds the wordmark.
-    let brand = row()
-        .h(tk.r(2.0))
-        .center_y()
-        .pl(if folded { tk.r(1.0) - 4.5 } else { pad })
-        .pr(pad)
-        .child(
-            row()
-                .key("sh-brand")
-                .h(tk.r(1.75))
-                .center_y()
-                .radius(tk.r(0.375))
-                .role("link")
-                .label(t("chrome:shell.overviewLink"))
-                .focusable(true)
-                .on_press(|s: &mut App| go(s, "/overview"))
-                .child(wordmark::animated(
-                    app,
-                    wordmark::Site::Shell,
-                    1.0,
-                    tk.sidebar_fg,
-                    folded,
-                )),
-        );
-    let brand = if app.prefs.alpha_visible && !app.locked {
-        let chip = super::titlebar::alpha_chip(app, tk, layer, folded);
-        // Centred in the brand row, the 13 pt block's bottom lands on the wordmark's baseline
-        // (the R's tail drops below it), as on the lock screen.
-        brand
-            .gap(if folded { 0.0 } else { tk.r(0.375) })
-            .child(chip)
-    } else {
-        brand
-    };
-    // The trigger is named by the route's search label ("Search overview"), as `aria-label`.
-    let search_name = match super::search::route_meta(app.route.path()) {
-        Some(id) => t(&format!("chrome:routeMeta.{id}.label")),
-        None => t("chrome:shell.fallback.label"),
-    };
-    let mut search = nav_button(
-        tk,
-        "sh-search-row".into(),
-        &I::SEARCH,
-        &t("chrome:shell.searchLabel"),
-        app.shell.popup == Some(Popup::Search),
-        folded,
-        false,
-    )
-    .label(search_name.clone())
-    .help(search_name)
-    .on_press(|s: &mut App| s.shell.toggle(Popup::Search));
-    if !folded {
-        search = search.child(
-            row()
-                .h(tk.r(1.25))
-                .min_w(tk.r(1.25))
-                .px(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.25))
-                .fill(tk.sidebar_control)
-                .child(
-                    text(shortcut("K", false))
-                        .font(tk.tkbd())
-                        .color(tk.sidebar_muted_fg),
-                ),
-        );
-    }
-    let header = col()
-        .w_full()
-        .px(pad)
-        .pt(tk.r(0.25))
-        .pb(tk.r(0.25))
-        .gap(tk.r(0.25))
-        .child(brand)
-        .child(search);
-
     // The Main group.
     let mut nav = col().w_full().gap(tk.r(0.25));
     if folded {
@@ -858,8 +778,113 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             .child(if folded { settings } else { settings.w_full() }),
     );
 
+    (content, actions)
+}
+
+pub(crate) fn search_shortcut(tk: &Tk) -> El {
+    row()
+        .h(tk.r(1.25))
+        .min_w(tk.r(1.25))
+        .px(tk.r(0.25))
+        .center()
+        .radius(tk.r(0.25))
+        .fill(tk.sidebar_control)
+        .child(
+            text(shortcut("K", false))
+                .font(tk.tkbd())
+                .color(tk.sidebar_muted_fg),
+        )
+}
+
+pub fn view(app: &App, cx: &rune::Cx<App>, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
+    let width = if folded { tk.r(3.0) } else { tk.r(16.0) };
+    let pad = tk.r(0.5);
+
+    // Header: brand and the search row.
+    // SidebarBrand: an `h-8 px-2` row (folded `pl-[calc(1rem-4.5px)]`, inside the header's own
+    // `px-2`) around the `h-7 rounded-md` link that holds the wordmark.
+    let brand = row()
+        .h(tk.r(2.0))
+        .center_y()
+        .pl(if folded { tk.r(1.0) - 4.5 } else { pad })
+        .pr(pad)
+        .child(
+            row()
+                .key("sh-brand")
+                .h(tk.r(1.75))
+                .center_y()
+                .radius(tk.r(0.375))
+                .role("link")
+                .label(t("chrome:shell.overviewLink"))
+                .focusable(true)
+                .on_press(|s: &mut App| go(s, "/overview"))
+                .child(wordmark::animated(
+                    app,
+                    wordmark::Site::Shell,
+                    1.0,
+                    tk.sidebar_fg,
+                    folded,
+                )),
+        );
+    let brand = if app.prefs.alpha_visible && !app.locked {
+        let chip = super::titlebar::alpha_chip(app, tk, layer, folded);
+        // Centred in the brand row, the 13 pt block's bottom lands on the wordmark's baseline
+        // (the R's tail drops below it), as on the lock screen.
+        brand
+            .gap(if folded { 0.0 } else { tk.r(0.375) })
+            .child(chip)
+    } else {
+        brand
+    };
+    // The trigger is named by the route's search label ("Search overview"), as `aria-label`.
+    let search_name = match super::search::route_meta(app.route.path()) {
+        Some(id) => t(&format!("chrome:routeMeta.{id}.label")),
+        None => t("chrome:shell.fallback.label"),
+    };
+    let mut search = nav_button(
+        tk,
+        "sh-search-row".into(),
+        &I::SEARCH,
+        &t("chrome:shell.searchLabel"),
+        app.shell.popup == Some(Popup::Search),
+        folded,
+        false,
+    )
+    .label(search_name.clone())
+    .help(search_name)
+    .on_press(|s: &mut App| s.shell.toggle(Popup::Search));
+    if !folded {
+        search = search.child(search_shortcut(tk));
+    }
+    let wallet = crate::wallets::tree::sidebar(app, cx, tk, folded, layer);
+    let show_search = folded || wallet.is_none() || !crate::wallets::tree::inline_filter(app);
+    let label = if wallet.is_some() {
+        "connections:dashboard.eyebrow"
+    } else {
+        "nav:section.main"
+    };
+    let header = col()
+        .w_full()
+        .px(pad)
+        .pt(tk.r(0.25))
+        .pb(tk.r(0.25))
+        .gap(tk.r(0.25))
+        .child(brand)
+        .children(show_search.then_some(search));
+
+    let (content, actions) = match wallet {
+        Some(content) => (content, None),
+        None => {
+            let (content, actions) = main_links(app, tk, folded, width);
+            (content, Some(actions))
+        }
+    };
     // SidebarFooter, overridden to `gap-1 p-2` in AppShell.
-    let mut footer = col().w_full().padding(pad).gap(tk.r(0.25)).child(actions);
+    let mut footer = col()
+        .w_full()
+        .padding(pad)
+        .gap(tk.r(0.25))
+        .children(actions);
     // SidebarUpdatePill (`group-data-[collapsible=icon]:hidden`).
     if let Some(pill) = crate::native::update::pill(app, tk).filter(|_| !folded) {
         footer = footer.child(pill);
@@ -895,7 +920,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .h_full()
         .fill(tk.chrome)
         .role("navigation")
-        .label(t("nav:section.main"))
+        .label(t(label))
         .child(header)
         .child(content)
         .child(footer)
