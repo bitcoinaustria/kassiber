@@ -601,13 +601,26 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
-The Wallets & sources detail page for a wallet is the wallet's own record, not a
-scoped Overview. Under the header row (refresh and edit/rescan/remove), one
-panel holds its balance, a short fact list (UTXOs, transactions with their
-date span, last sync and backend) and its monthly booked balance from
-`ui.reports.balance_history` (month-end market value when the app shows fiat;
-months the wallet held nothing in show as zero, and the line stays in bitcoin
-for a range with an unpriced month). When the on-chain inventory and the books
+In Wallets & sources, on-chain wallets open on **Overview**. The balance
+panel shows the wallet's balance, UTXOs, transaction count and date span,
+last sync and backend. Below it, up to four recent transactions open in the
+docked detail panel. **View all** switches to the wallet's Transactions tab.
+Both views show each transaction in its own asset. For swaps between different
+assets, the amount and rate belong to the displayed leg.
+Other sources keep their existing tabs and monthly balance panel.
+
+The chart uses the local booked balances from `ui.reports.balance_history`.
+Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
+Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
+On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as
+history permits. Short histories use daily or hourly points, with hours in
+UTC. The chart starts at the first available balance. A single point stands
+alone. In fiat mode the chart shows market value when every point in the
+range is priced, otherwise it stays in bitcoin. Hiding amounts removes the
+chart and masks transaction amounts and descriptions. Changing the range
+reads only the local book and never starts a sync.
+
+When the on-chain inventory and the books
 disagree, a card compares the two. One Status card sits under the panel: its
 header names the source's mode and state, its first row says how far the
 source reaches with the actions that extend it, and every item that needs
