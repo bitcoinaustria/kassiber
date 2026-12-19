@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Shadow, Tx, col, el, row, text};
+use rune::{Color, El, Icon, Tx, col, el, row, text};
 use rune_kit::Placement;
 
 use super::Popup;
@@ -108,38 +108,10 @@ pub fn select_menu(
     for (v, label) in options {
         let checked = v == current;
         let pick = choose.clone();
-        // `SelectItem`: `py-1.5 pr-8 pl-2 text-sm`, the check at `right-2`.
-        let r = row()
-            .w_full()
-            .h(tk.r(0.375) * 2.0 + tk.r(1.25))
-            .pl(tk.r(0.5))
-            .pr(tk.r(2.0))
-            .center_y()
-            .radius(tk.r(0.25))
-            .hover(tk.accent)
-            .focus_highlight(tk.accent)
-            .role("option")
-            .checked(checked)
-            .label(label.clone())
-            .on_press(move |a: &mut App| {
-                close(a);
-                pick(a, v);
-            })
-            .child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg))
-            .child(
-                row()
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .justify_end()
-                    .center_y()
-                    .pr(tk.r(0.5))
-                    .child(if checked {
-                        ic(&I::CHECK, tk.r(1.0), tk.fg)
-                    } else {
-                        el().size(1.0, 1.0)
-                    }),
-            );
+        let r = crate::ui::popup::option(tk, &label, checked).on_press(move |a: &mut App| {
+            close(a);
+            pick(a, v);
+        });
         p.item(r, format!("{anchor}-opt-{v}"), label, true, checked);
     }
     // Radix's item-aligned position: the current option sits over the trigger.
@@ -398,20 +370,6 @@ pub fn chevron(tk: &Tk, open: bool, size: f32) -> El {
     )
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1` with the glass popover's drop shadow
-/// (transactions/menu.rs, copied: that module is private).
 pub fn menu_surface(tk: &Tk, content: El) -> El {
-    col()
-        .child(content)
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, col().child(content))
 }

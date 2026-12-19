@@ -3,7 +3,7 @@
 //! acquisition sections, the query form, the executed-query strip, the graph/table frame with
 //! its inspector, and the Results card.
 
-use rune::{Color, Cx, El, Shadow, col, el, row, text};
+use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -725,32 +725,8 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     item("ca-tool-mirror", t("chainAnalysis:privacy"), true, |a| {
         crate::shell::go(a, "/privacy-mirror")
     });
-    let shadow = if tk.dark {
-        Shadow {
-            y: 18.0,
-            blur: 44.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.8),
-            ..Shadow::default()
-        }
-    } else {
-        Shadow {
-            y: 16.0,
-            blur: 40.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.55),
-            ..Shadow::default()
-        }
-    };
     let surface = |l: El| {
-        col()
-            .min_h(0.0)
-            .child(l)
-            .padding(tk.r(0.25) + 1.0)
-            .radius(tk.r(0.375))
-            .fill(tk.popover)
-            .border(1.0, tk.fg.alpha(0.10))
-            .box_shadow(shadow)
+        crate::ui::popup::padded_frame(tk, col().min_h(0.).child(l))
             .key("ca-tools-menu")
             .transition(crate::shell::popover_enter(
                 tk,
