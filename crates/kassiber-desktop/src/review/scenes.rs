@@ -79,6 +79,10 @@ fn lengthen_wallet_names(a: &mut App) {
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("review", review),
+    ("review-checking", |a| {
+        clear(a);
+        a.review.rv.readiness = crate::reports::report::model::CoreReadiness::Checking;
+    }),
     // Nothing to review: the centred empty state (the plain demo book, kept clear synthetically).
     ("review-clear", clear),
     ("review-clear-light", |a| {

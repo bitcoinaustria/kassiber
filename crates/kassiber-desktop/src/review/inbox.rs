@@ -11,6 +11,7 @@ use super::{Popup, cards, dialogs, toggle};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
+use crate::reports::report::model::CoreReadiness;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
@@ -24,7 +25,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let snap = rv.q.attention();
     let failed_run = snap.as_ref().and_then(model::Snap::last_error).is_some();
     let attention = snap.as_ref().map_or(0, model::Snap::attention_count);
-    let clear = rv.readiness == crate::reports::report::model::CoreReadiness::Ready
+    let clear = rv.readiness == CoreReadiness::Ready
         && !updating
         && !failed_run
         && app.badges.as_ref().is_some_and(|b| {
@@ -39,21 +40,27 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let mut selection = None;
     let moves = transfers(app, cx, tk, layer, &mut selection);
+    // Keep existing work and recovery actions accessible during a recheck.
+    // On first load the transfer placeholder is still just a loading state.
+    let checking = rv.readiness == CoreReadiness::Checking && !updating;
+    let centered = checking
+        && report.header.is_none()
+        && rv.q.error.is_none()
+        && snap.as_ref().is_none_or(|s| s.count() == 0)
+        && (moves.is_none() || (rv.tr.live.is_none() && rv.tr.loading));
+    let header = report.header.or_else(|| {
+        (checking && !centered).then(|| {
+            crate::reports::ledger::common::inline_status(tk, t("reports:readiness.checking.title"))
+                .key("rv-checking-inline")
+        })
+    });
     let mut page = col()
         .key("review")
         .w_full()
         .padding(tk.page_pad())
         .gap(tk.r(0.65))
         .fill(tk.background)
-        .child(checks(
-            app,
-            tk,
-            layer,
-            clear,
-            attention,
-            report.header,
-            selection,
-        ))
+        .child(checks(app, tk, layer, clear, attention, header, selection))
         .children(report.details);
     if updating {
         page = page.child(
@@ -70,35 +77,46 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    if clear {
-        if let Some(status) = moves {
-            page = page.child(status);
-        }
-        // An owner request over the web's edge-to-edge card, which was easy to miss: the empty
-        // state sits in the middle of the free space, centred, without a card around it.
-        page = page.child(crate::ui::feedback::all_clear(
+    let free_height = || crate::ui::feedback::free_height(app, tk, tk.r(2.65));
+    if centered {
+        page = page.child(
+            col()
+                .key("review-checking")
+                .w_full()
+                .min_h(free_height())
+                .center()
+                .gap(tk.r(1.))
+                .role("status")
+                .live_region(rune::LiveRegion::Polite)
+                .child(kit::spinner(tk, tk.r(2.)).key("rv-checking-spinner"))
+                .child(
+                    text(t("reports:readiness.checking.title"))
+                        .font(tk.tbase(600.))
+                        .color(tk.fg)
+                        .wrap()
+                        .align(rune::Align::Center),
+                ),
+        );
+    } else if clear {
+        page = page.children(moves).child(crate::ui::feedback::all_clear(
             tk,
             "review-clear",
             t("review:inbox.clear.title"),
             t("review:inbox.clear.body"),
             None,
-            crate::ui::feedback::free_height(app, tk, tk.r(2.65)),
+            free_height(),
         ));
-        dialogs::mount(app, tk, layer);
-        if crate::wallets::add::showing(app) {
-            crate::overview::add_connection::dialog(app, cx, tk, layer);
-        }
-        return page;
+    } else {
+        let compact = moves.is_some() && !rv.tr.expanded;
+        let sections = col()
+            .key("rv-sections")
+            .w_full()
+            .max_w(tk.r(if compact { 54. } else { 76. }))
+            .gap(tk.section_gap())
+            .children(moves)
+            .child(cards::section(app, tk, layer, snap.as_ref()).key("rv-causes"));
+        page = page.child(col().w_full().items_center().child(sections));
     }
-    let compact = moves.is_some() && !rv.tr.expanded;
-    let sections = col()
-        .key("rv-sections")
-        .w_full()
-        .max_w(tk.r(if compact { 54. } else { 76. }))
-        .gap(tk.section_gap())
-        .children(moves)
-        .child(cards::section(app, tk, layer, snap.as_ref()).key("rv-causes"));
-    page = page.child(col().w_full().items_center().child(sections));
     dialogs::mount(app, tk, layer);
     if crate::wallets::add::showing(app) {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
@@ -1465,6 +1483,60 @@ fn folding_clears_the_explicit_selection_and_resets_pagination() {
     let list = &app.review.rv.tr;
     assert!(!list.expanded && list.selected.is_empty());
     assert_eq!(list.page, 0);
+}
+
+#[test]
+fn checking_uses_the_clear_state_space_until_there_is_work_or_an_error() {
+    use serde_json::json;
+    let size = (1120., 800.);
+    let spec = rune::AppSpec::new("review", size, crate::app::tests::quiet_app, |app, cx| {
+        let mut layer = vec![];
+        let body = view(app, cx, &app.tk(), &mut layer);
+        rune_kit::root(body, layer)
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.shell.window_h = size.1;
+    rt.state.badges = Some(Default::default());
+    rt.state.review.rv.tr.loading = true;
+    let render = |rt: &mut rune::Runtime<App>| {
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+    };
+    render(&mut rt);
+    let area = rt.presented("review-checking").unwrap().0;
+    let (x, y) = rt.find("rv-checking-spinner").unwrap();
+    assert!((x - size.0 / 2.).abs() < 1.);
+    assert!((y - size.1 / 2.).abs() < 48.);
+    assert!(rt.find("rv-sections").is_none());
+    assert!(rt.find("rv-report").is_none());
+    assert!(rt.find("rv-checks").is_some());
+
+    rt.update(|app, _| {
+        let rv = &mut app.review.rv;
+        rv.tr.loading = false;
+        rv.tr.live = Some(vec![]);
+        rv.q.pages = vec![json!({"summary":{"count":0}})];
+    });
+    render(&mut rt);
+    assert_eq!(rt.presented("review-checking").unwrap().0, area);
+    rt.update(|app, _| app.review.rv.readiness = CoreReadiness::Ready);
+    render(&mut rt);
+    assert_eq!(rt.presented("review-clear").unwrap().0, area);
+    assert!(rt.find("review-checking").is_none());
+
+    rt.update(|app, _| {
+        app.review.rv.readiness = CoreReadiness::Checking;
+        app.review.rv.q.pages = vec![json!({"summary":{"count":1,"attention_count":1}})];
+    });
+    render(&mut rt);
+    assert!(rt.find("rv-quarantine").is_some());
+    assert!(rt.find("rv-checking-inline").is_some());
+    assert!(rt.find("review-checking").is_none());
+    rt.update(|app, _| app.review.rv.readiness = CoreReadiness::Unavailable);
+    render(&mut rt);
+    assert!(rt.find("rv-report").is_some());
+    assert!(rt.find("rv-checking-inline").is_none());
 }
 
 #[test]
