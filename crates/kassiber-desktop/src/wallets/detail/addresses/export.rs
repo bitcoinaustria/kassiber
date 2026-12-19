@@ -550,7 +550,7 @@ mod tests {
         let mut tx = Tx::default();
         a.wallets.detail.addresses.input = TextEdit::new("#42");
         search(&mut a);
-        a.wallets.detail.addresses.due = Some(Instant::now());
+        a.wallets.detail.addresses.due = Some(Instant::now() - std::time::Duration::from_millis(1));
         assert!(super::super::poll(&mut a, &mut tx));
         assert_eq!(
             a.sent.last().unwrap().1["address_page"],
@@ -565,7 +565,7 @@ mod tests {
         super::super::open(&mut a);
         assert_eq!(a.sent.last().unwrap().1["address_page"]["index"], 42);
         a.wallets.detail.addresses.input = TextEdit::default();
-        a.wallets.detail.addresses.due = Some(Instant::now());
+        a.wallets.detail.addresses.due = Some(Instant::now() - std::time::Duration::from_millis(1));
         assert!(super::super::poll(&mut a, &mut tx));
         assert_eq!(a.sent.last().unwrap().1["address_page"]["index"], 0);
     }

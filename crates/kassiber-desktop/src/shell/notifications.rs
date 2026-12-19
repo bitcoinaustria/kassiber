@@ -26,6 +26,7 @@ enum Act {
     Coverage,
     /// The connection whose reported balance differs (the list when several do).
     BalanceChecks,
+    WalletDetails,
 }
 
 struct Condition {
@@ -471,6 +472,17 @@ fn conditions(app: &App) -> Vec<Condition> {
             )),
         });
     }
+    let details = crate::wallets::detail::wallet_issues(app);
+    if !details.is_empty() {
+        out.push(Condition {
+            blocking: false,
+            error: false,
+            title: t("connections:workspace.walletAttention"),
+            body: details.join(" · "),
+            details: vec![],
+            action: Some((t("connections:detail.tabs.details"), Act::WalletDetails)),
+        });
+    }
     // App-level conditions about saved unlock methods (unlockNotifications.ts).
     for (_, title, body, details, action) in crate::secrets::conditions(app) {
         out.push(Condition {
@@ -485,7 +497,7 @@ fn conditions(app: &App) -> Vec<Condition> {
     out
 }
 
-fn act(s: &mut App, a: Act) {
+fn act(s: &mut App, a: Act, tx: &mut rune::Tx) {
     s.shell.popup = None;
     match a {
         Act::ProcessJournals => s.process_journals(),
@@ -503,6 +515,11 @@ fn act(s: &mut App, a: Act) {
                 true,
                 period.as_deref(),
             ))
+        }
+        Act::WalletDetails => {
+            if !crate::wallets::detail::wallet_issues(s).is_empty() {
+                crate::wallets::detail::open_status(s, tx);
+            }
         }
         Act::BalanceChecks => {
             let to =
@@ -758,7 +775,7 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>, running: bool) -> El {
                     &label,
                     true,
                 )
-                .on_press(move |s: &mut App| act(s, a))
+                .on_press(move |s: &mut App, tx: &mut rune::Tx| act(s, a, tx))
             });
             body = body.child(card_with(
                 tk,

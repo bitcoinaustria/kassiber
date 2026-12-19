@@ -105,6 +105,36 @@ pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
 }
 
+/// This title belongs to the in-app toolbar. Keep the native window title generic.
+pub(crate) fn navigation_title(app: &App) -> Option<String> {
+    if accounts::route(app).is_some() {
+        if tree::allowed(app)
+            && let Some(group) = accounts::current(app)
+        {
+            return Some(group.label.clone());
+        }
+        return Some(crate::i18n::t("connections:accounts.all"));
+    }
+    let id = route_id(app)?;
+    let rows = conn::cached_all(app);
+    let c = rows.iter().find(|c| c.id == id)?;
+    if tree::allowed(app) && !c.is_backend() && !focused(app) {
+        return Some(c.label.clone());
+    }
+    if c.is_node() {
+        return node::node_value(app, c).map(|_| {
+            crate::i18n::t(&format!(
+                "connections:node.tabs.{}",
+                app.wallets.node.tab.key()
+            ))
+        });
+    }
+    if c.is_backend() {
+        return None;
+    }
+    detail::navigation_title(app, c)
+}
+
 /// The connection id of a `/connections/<id>` route.
 pub fn route_id(app: &App) -> Option<String> {
     app.route
@@ -179,6 +209,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(page) =
         detail::receive_page(app, cx, tk).or_else(|| detail::payment_page(app, cx, tk, layer))
     {
+        if detail::navigable(app)
+            && let Some(c) = route_id(app).and_then(|id| conn::find(app, &id))
+        {
+            return rune::col()
+                .w_full()
+                .h_full()
+                .child(detail::tabs(app, tk, &c, None).px(tk.page_pad()))
+                .child(rune::col().grow(1.).min_h(0.).w_full().child(page));
+        }
         return page;
     }
     let path = app.route.path();

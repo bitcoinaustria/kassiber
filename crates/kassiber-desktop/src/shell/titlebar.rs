@@ -605,6 +605,19 @@ fn privacy_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     b
 }
 
+pub(crate) fn page_heading(tk: &Tk, key: &'static str, name: String) -> El {
+    text(name.clone())
+        .key(key)
+        .role("heading")
+        .level(1)
+        .font(tk.tsm(600.))
+        .color(tk.fg)
+        .min_w(0.)
+        .shrink()
+        .truncate()
+        .help_when_truncated(name)
+}
+
 /// Locked: the title bar keeps only the Alpha chip, right-aligned.
 fn locked_bar(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
     // Only the alpha chip while locked, at the bar's right end as on Welcome and Setup (never by
@@ -742,6 +755,31 @@ fn tools(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .on_press(move |a: &mut App| a.shell.toggle(popup));
                 menu.item(item, key, name, true, false);
             }
+            if matches!(app.route.path(), "/overview" | "/")
+                && !app.ov.edit.on
+                && !crate::txdetail::view::page_hidden(app)
+                && let Some(snapshot) = app.snapshot()
+            {
+                menu.add(menu_sep(tk));
+                let name = crate::overview::grid::copy::edit_home();
+                let edit = menu_row(tk, "overview-edit", Some(&I::PENCIL), &name, None).on_press(
+                    |a: &mut App, tx: &mut rune::Tx| {
+                        a.shell.popup = None;
+                        crate::overview::grid::enter_edit(a, tx);
+                    },
+                );
+                menu.item(edit, "overview-edit", name, true, false);
+                if app.demo.active.is_none() && !snapshot.needs_first_source() {
+                    let name = t("overview:welcome.addConnectionAria");
+                    let add = menu_row(tk, "add-connection", Some(&I::PLUS), &name, None).on_press(
+                        |a: &mut App| {
+                            a.shell.popup = None;
+                            crate::overview::open_add_connection(a);
+                        },
+                    );
+                    menu.item(add, "add-connection", name, true, false);
+                }
+            }
             menu.mount(
                 tk,
                 layer,
@@ -781,13 +819,17 @@ pub fn view(
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).
     let leading_pad = leading_pad(tk);
-    let leading = row()
-        .key("sh-leading")
-        .w(0.)
-        .grow(1.)
-        .min_w(leading_pad + tk.r(6.75))
+    // The panel starts after the sidebar and has a 1px layout border. In
+    // compact mode the arrows extend beyond the rail, so let them set the width.
+    let folded = super::folded_for(app, narrow);
+    let controls = row()
+        .min_w(if folded {
+            0.
+        } else {
+            super::sidebar::width(tk, folded) + 1. + tk.page_pad()
+        })
         .pl(leading_pad)
-        .pr(tk.r(0.5))
+        .pr(tk.r(0.75))
         .gap(tk.r(0.125))
         .center_y()
         .child(
@@ -816,6 +858,20 @@ pub fn view(
                 .label(t("chrome:shell.forward"))
                 .on_press(|s: &mut App| s.go_forward()),
         );
+    let leading = row()
+        .key("sh-leading")
+        .w(0.)
+        .grow(1.)
+        .min_w(leading_pad + tk.r(6.75))
+        .pr(tk.r(0.5))
+        .center_y()
+        .child(controls)
+        .child(page_heading(
+            tk,
+            "sh-page-title",
+            super::navigation_title(app),
+        ))
+        .children(crate::wallets::detail::archive_flag(app, tk, narrow));
 
     let right = row()
         .key("sh-right")

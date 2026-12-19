@@ -412,7 +412,17 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         return;
     };
     if interval == Interval::Month {
-        if h.workspace && h.initial && series.points.len() > 12 {
+        // The last year can be flat even though an older wallet has a rich history.
+        if h.workspace
+            && h.initial
+            && series.points.len() > 12
+            && series
+                .points
+                .windows(2)
+                .rev()
+                .take(12)
+                .any(|p| p[0].qty != p[1].qty)
+        {
             d.range = Range::Y1;
         }
         h.initial = false;
@@ -558,6 +568,17 @@ mod tests {
         emit(&mut a, "hour", json!([row("2026-12-13T14:00:00Z", 99.)]));
         assert!(a.wallets.detail.history.hours.is_none());
         assert_eq!(a.wallets.detail.history.points(Range::All).len(), 14);
+    }
+
+    #[test]
+    fn flat_recent_year_starts_with_full_history_and_keeps_manual_ranges() {
+        let mut a = new_wallet();
+        let mut months = vec![row("2025-11-01", 0.25), row("2025-12-01", 0.125)];
+        months.extend((1..=12).map(|m| row(&format!("2026-{m:02}-01"), 0.125)));
+        emit(&mut a, "month", json!(months));
+        assert_eq!(a.wallets.detail.range, Range::All);
+        choose(&mut a, Range::Y1);
+        assert_eq!(a.wallets.detail.range, Range::Y1);
     }
 
     #[test]

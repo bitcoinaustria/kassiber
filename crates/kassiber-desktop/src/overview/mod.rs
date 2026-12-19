@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use std::cell::Cell;
 
-use rune::{Cx, El, ImageCache, KeyEvent, TextEdit, Tx, col, row, text};
+use rune::{Cx, El, ImageCache, KeyEvent, TextEdit, Tx, col, text};
 
 use crate::app::{App, Load, Reply};
 use crate::theme::Tk;
@@ -130,6 +130,68 @@ pub fn open_transaction_detail(app: &mut App, id: &str) {
 }
 
 #[test]
+fn overview_keeps_controls_off_the_title_and_first_source_on_the_page() {
+    let size = (2000., 1255.);
+    let spec = rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view);
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.update(|a, _| {
+        a.onboarding.identity = Some(Default::default());
+        a.route = crate::app::Route("/overview".into());
+        a.demo.active = Some(crate::demo::Session {
+            example: crate::demo::Example::Private,
+            data_root: Default::default(),
+            state_root: Default::default(),
+            env: vec![],
+            providers_lost: false,
+        });
+        let data = serde_json::json!({"connections":[{"id":"test"}]});
+        a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
+    });
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let rect = |key| rt.presented(key).unwrap().0;
+    let [x, ..] = rect("sh-page-title");
+    assert!(rt.find("overview-edit").is_none());
+    assert!(rt.find("add-connection").is_none());
+    assert!(rt.find("welcome").is_none());
+    let [left, top, ..] = rect("ov-cell-stats");
+    assert_eq!(left, x);
+    assert_eq!(top - rect("app-main")[1], 24.);
+    rt.click("sh-more");
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_none());
+    rt.click("overview-edit");
+    assert!(rt.state.shell.popup.is_none());
+    rt.frame(1. / 60.);
+    assert!(rt.find("ov-add").is_some());
+    rt.click("overview-done");
+    rt.update(|a, _| a.shell.sync_failed = true);
+    rt.frame(1. / 60.);
+    assert!(rt.find("readiness").is_some());
+    rt.update(|a, _| {
+        a.demo.active = None;
+        a.shell.sync_failed = false;
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_none());
+    assert!(rt.find("overview-edit").is_none());
+    assert!(rt.find("welcome").is_none());
+    rt.click("sh-more");
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_some());
+    rt.click("add-connection");
+    assert!(rt.state.ov.add_open);
+    assert!(rt.state.shell.popup.is_none());
+    rt.update(|a, _| {
+        a.ov.add_open = false;
+        a.overview = Load::Ready(Default::default());
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.presented("add-connection").unwrap().0[1] >= 40.);
+}
+
+#[test]
 fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
     let size = (2000., 1255.);
     let spec = rune::AppSpec {
@@ -154,6 +216,12 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
         a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
     });
     rt.frame(1. / 60.);
+    let anchors = |rt: &rune::Runtime<App>| {
+        let [title_x, title_y, ..] = rt.presented("sh-page-title").unwrap().0;
+        let [left, top, ..] = rt.presented("ov-cell-stats").unwrap().0;
+        [title_x, title_y, left, top]
+    };
+    let initial = anchors(&rt);
     rt.update(|a, tx| {
         tx.animated();
         open_transaction_detail(a, "test");
@@ -186,9 +254,11 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
             })
         };
         let first = cards(&rt);
+        assert_eq!(anchors(&rt), initial, "{button:?}");
         rt.settle_all();
         rt.frame(1. / 60.);
         let last = cards(&rt);
+        assert_eq!(anchors(&rt), initial, "{button:?}");
         assert_eq!(first, last, "{button:?}");
         assert_eq!(last[1][1] > last[0][1], open);
     }
@@ -225,11 +295,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let page = match &app.overview {
         // Each shown widget's frame with the shared loading state, where it will be.
         Load::Idle | Load::Loading => page
-            .child(skeleton_head(tk))
+            .busy(true)
+            .label(crate::i18n::t("common:state.loading"))
             .child(grid::view(app, cx, tk, None, width, layer)),
         Load::Failed(msg) => page.child(notice(tk, msg)),
         Load::Ready(s) => {
-            let mut page = page.child(welcome::view(app, tk, s, width));
+            let mut page = page.children(welcome::view(app, tk, s, width));
             if let Some(node) = crate::onboarding::node::overview(app, tk) {
                 page = page.child(node);
             }
@@ -252,36 +323,6 @@ pub fn chart_block_h(app: &App, tk: &Tk) -> f32 {
 /// The chart header's actions in its tile: expand.
 pub fn chart_actions(app: &App, tk: &Tk, expand: El) -> El {
     grid::chart_actions(app, tk, expand)
-}
-
-/// `ScreenSkeleton`'s header bars; the widgets below show their own loading state.
-fn skeleton_head(tk: &Tk) -> El {
-    let bar = |w: f32, h: f32| {
-        row()
-            .w(w)
-            .h(h)
-            .radius(tk.r(0.375))
-            .fill(tk.muted.alpha(0.7))
-    };
-    row()
-        .key("overview-skeleton")
-        .w_full()
-        .justify_between()
-        .center_y()
-        .label(crate::i18n::t("common:state.loading"))
-        .busy(true)
-        .child(
-            col()
-                .gap(tk.r(0.375))
-                .child(bar(tk.r(8.0), tk.r(1.25)))
-                .child(bar(tk.r(14.0), tk.r(0.75))),
-        )
-        .child(
-            row()
-                .gap(tk.r(0.5))
-                .child(bar(96.0, tk.r(2.0)))
-                .child(bar(112.0, tk.r(2.0))),
-        )
 }
 
 /// `ScreenNotice`.

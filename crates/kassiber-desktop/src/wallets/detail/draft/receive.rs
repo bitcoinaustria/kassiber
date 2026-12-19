@@ -1158,7 +1158,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_switches_pages_without_restarting_the_active_task() {
+    fn wallet_tabs_switch_pages_without_restarting_the_active_task() {
         let size = (1440., 900.);
         let mut rt = rune::App::new(rune::AppSpec::new(
             "wallet navigation",

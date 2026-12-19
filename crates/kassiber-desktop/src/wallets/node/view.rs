@@ -394,13 +394,14 @@ pub fn page(
             .child(crate::wallets::checks::section(app, tk, c));
     };
     let xl = w >= 1280.0;
-    let mut out = shell.child(header).child(hero(app, tk, c, &node, w));
+    let mut out = shell
+        .child(tabs(tk, sm, st.tab))
+        .child(header)
+        .child(hero(app, tk, c, &node, w));
     if let Some(checks) = checks {
         out = out.child(checks);
     }
-    if !crate::wallets::tree::allowed(app) {
-        out = out.child(tabs(tk, sm, st.tab));
-    }
+
     let content = match st.tab {
         Tab::Overview => col()
             .w_full()

@@ -138,7 +138,14 @@
     "reload": "Reload"
   },
   "workspace": {
-    "otherWallets": "Other wallets",
+    "shops": "Shops",
+    "groups": "Wallet groups",
+    "singles": "Individual wallets",
+    "limited": "Listed addresses only",
+    "asOf": "Updated {{when}}",
+    "archivedWithFunds": "Archived with a remaining balance",
+    "balanceGap": "On-chain balance differs from the book",
+    "walletAttention": "Check the current wallet",
     "searchWallets": "Search wallets",
     "switchWallet": "Switch wallet",
     "hideList": "Close wallet menu",
@@ -1399,7 +1406,7 @@
     "sync": {
       "failedFallback": "Connection refresh failed.",
       "missingResult": "{{label}}: no refresh result was returned. Check the connection status.",
-      "backendRequiredTitle": "Offline — wallet sync is off",
+      "backendRequiredTitle": "No wallet backend configured",
       "backendRequiredBody": "Add a backend to sync this wallet. Kassiber will not add one automatically.",
       "addBackend": "Add backend",
       "rescanCoverageFailed": "Could not check whether Bitcoin Core can rescan this wallet.",

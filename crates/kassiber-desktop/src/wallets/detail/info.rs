@@ -74,11 +74,35 @@ fn backend_detail(b: Option<&Value>) -> (String, ui::Val) {
     (format!("{name}{kind}{source}"), ui::Val::Name)
 }
 
-pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
-    let mut out = vec![
-        details(app, tk, c, width),
-        crate::wallets::checks::section(app, tk, c),
-    ];
+pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32, status: Option<El>) -> Vec<El> {
+    let routes = super::actions::provenance_routes(app, c);
+    let mut connection = col()
+        .key("wd-connection-column")
+        .min_w(0.)
+        .gap(tk.section_gap())
+        .children(super::signers::keys_card(app, tk, c))
+        .child(details(app, tk, c));
+    if !routes.is_empty() {
+        connection = connection.child(provenance(app, tk, &routes));
+    }
+    let checks = col()
+        .key("wd-checks-column")
+        .min_w(0.)
+        .gap(tk.section_gap())
+        .children(status)
+        .child(crate::wallets::checks::section(app, tk, c));
+    let mut out = if width >= tk.r(60.) {
+        vec![
+            row()
+                .w_full()
+                .items_start()
+                .gap(tk.section_gap())
+                .child(connection.w(0.).grow(1.))
+                .child(checks.w(0.).grow(1.)),
+        ]
+    } else {
+        vec![connection.w_full(), checks.w_full()]
+    };
     if let Some(p) = imports(app, tk) {
         out.push(p);
     }
@@ -86,18 +110,42 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
     if let Some(sam) = wd.and_then(|w| w.get("samourai")).filter(|x| x.is_object()) {
         out.push(samourai(app, tk, c, sam));
     }
-    let routes = super::actions::provenance_routes(app, c);
-    if !routes.is_empty() {
-        out.push(provenance(app, tk, &routes));
-    }
     out
 }
 
-fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
+// Keep each label beside its value even when the wallet pane spans a desktop.
+fn field(tk: &Tk, label: &str, value: &str, kind: ui::Val, trailing: Option<El>) -> El {
+    let font = match kind {
+        ui::Val::Id => tk.txs(400.).mono(),
+        ui::Val::Number => tk.tsm(400.).features("'tnum' 1"),
+        _ => tk.tsm(400.),
+    };
+    let value = match kind {
+        ui::Val::Id | ui::Val::Name => revealed(value.to_owned(), Cut::Middle),
+        _ => text(value.to_owned()).wrap(),
+    };
+    row()
+        .w_full()
+        .min_w(0.)
+        .min_h(tk.r(1.75))
+        .center_y()
+        .gap(tk.r(0.625))
+        .child(
+            text(label.to_owned())
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .w(tk.r(8.5))
+                .wrap(),
+        )
+        .child(value.font(font).color(tk.fg).min_w(0.).shrink())
+        .children(trailing)
+}
+
+fn details(app: &App, tk: &Tk, c: &Conn) -> El {
     let wd = super::wallet_detail(app, c);
     let mode = super::sync_mode(app, c);
     let mut rows: Vec<El> = vec![];
-    rows.push(ui::detail_row(
+    rows.push(field(
         tk,
         &t("connections:detail.connectionDetails.syncMode"),
         &sync_mode_label(&mode).unwrap_or_else(|| {
@@ -111,7 +159,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         None,
     ));
     let (backend, backend_kind) = backend_detail(wd.and_then(|w| w.get("backend")));
-    rows.push(ui::detail_row(
+    rows.push(field(
         tk,
         &t("connections:detail.connectionDetails.backend"),
         &backend,
@@ -128,7 +176,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     .collect::<Vec<_>>()
     .join(" · ");
     if !acct.is_empty() {
-        rows.push(ui::detail_row(
+        rows.push(field(
             tk,
             &t("connections:detail.connectionDetails.account"),
             &acct,
@@ -136,16 +184,12 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             None,
         ));
     }
-    let chain_network = [
-        wd.and_then(|w| s(w, "chain")),
-        wd.and_then(|w| s(w, "network")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let chain_network = crate::wallets::common::network_name(
+        wd.and_then(|w| s(w, "chain")).or(c.chain.as_deref()),
+        wd.and_then(|w| s(w, "network")).or(c.network.as_deref()),
+    );
     if !chain_network.is_empty() {
-        rows.push(ui::detail_row(
+        rows.push(field(
             tk,
             &t("connections:detail.connectionDetails.network"),
             &chain_network,
@@ -155,7 +199,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     }
     let types = wallet_script_types(app, c);
     if !types.is_empty() {
-        rows.push(ui::detail_row(
+        rows.push(field(
             tk,
             &t("connections:detail.connectionDetails.scriptTypes"),
             &types
@@ -176,7 +220,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         rows.push(super::descriptor::controls(app, tk, c));
     }
     if let Some(g) = c.gap {
-        rows.push(ui::detail_row(
+        rows.push(field(
             tk,
             &t("connections:detail.metric.gapLimit"),
             &count(g),
@@ -185,23 +229,30 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         ));
     }
     if let Some(b) = wd.and_then(|w| s(w, "birthday")) {
-        rows.push(ui::detail_row(
+        rows.push(field(
             tk,
             &t("connections:detail.edit.birthday"),
-            &b.chars().take(10).collect::<String>(),
+            &crate::wallets::coverage::format_day(Some(b))
+                .unwrap_or_else(|| b.chars().take(10).collect()),
             ui::Val::Number,
             None,
         ));
     }
-    rows.push(ui::detail_row(
+    rows.push(field(
         tk,
         &t("connections:detail.connectionDetails.created"),
-        &crate::format::short_date(wd.and_then(|w| s(w, "created_at"))),
+        &wd.and_then(|w| s(w, "created_at"))
+            .map(|date| {
+                crate::settings::certtrust::date_time(date, crate::i18n::lang(), |s| {
+                    crate::localtime::offset_secs(s as i64)
+                })
+            })
+            .unwrap_or_else(|| "—".into()),
         ui::Val::Number,
         None,
     ));
     let copied = app.wallets.detail.is_copied("wd-copy-id", app.clock);
-    rows.push(ui::detail_row(
+    rows.push(field(
         tk,
         &t("connections:detail.connectionDetails.kassiberId"),
         &c.id,
@@ -226,26 +277,11 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         true,
     )
     .on_press(super::actions::open_edit);
-    // `grid gap-x-10 gap-y-3 @3xl/wallet:grid-cols-2`, row-major.
-    let two = width >= tk.r(48.0);
-    let grid: El = if two {
-        let mut g = col().w_full().gap(tk.r(0.75));
-        let mut it = rows.into_iter();
-        loop {
-            let Some(a) = it.next() else { break };
-            let b = it.next();
-            let mut r = row()
-                .w_full()
-                .gap(tk.r(2.5))
-                .center_y()
-                .child(col().grow(1.0).min_w(0.0).child(a));
-            r = r.child(col().grow(1.0).min_w(0.0).children(b));
-            g = g.child(r);
-        }
-        g
-    } else {
-        col().w_full().gap(tk.r(0.75)).children(rows)
-    };
+    let grid = col()
+        .w_full()
+        .gap(tk.r(0.25))
+        .children(rows)
+        .children(super::overview::legacy_hint(app, tk, c).map(|el| el.mt(tk.r(0.375))));
     ui::card(tk)
         .key("wd-connection-details")
         .child(
@@ -253,10 +289,12 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .justify_between()
                 .child(
                     text(t("connections:detail.connectionDetails.title"))
+                        .role("heading")
+                        .level(2)
                         .font(tk.tsm(500.0))
                         .color(tk.fg),
                 )
-                .child(edit.my(-tk.r(0.25))),
+                .child(edit),
         )
         .child(col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(grid))
 }
@@ -633,18 +671,18 @@ fn provenance(app: &App, tk: &Tk, routes: &[Value]) -> El {
             .children(logo)
             .child(
                 value
-                    .font(tk.tsm(if head { 500.0 } else { 400.0 }))
-                    .color(tk.fg),
+                    .font(if head { tk.txs(400.) } else { tk.tsm(400.) })
+                    .color(if head { tk.muted_fg } else { tk.fg })
+                    .min_w(0.)
+                    .shrink(),
             )
     };
-    let mut table = col().w_full();
+    let mut table = col().w_full().px(tk.r(0.5)).py(tk.r(0.375));
     table = table.child(
         row()
             .w_full()
-            .h(tk.r(2.5))
+            .h(tk.r(1.75))
             .center_y()
-            .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-            .border_layout()
             .child(cell(
                 &t("connections:detail.btcpayProvenance.instance"),
                 true,
@@ -688,26 +726,28 @@ fn provenance(app: &App, tk: &Tk, routes: &[Value]) -> El {
         .replace("</em>", "")
         .replace("<code>", "")
         .replace("</code>", "");
-    default_card(
-        tk,
-        ui::card_title(tk, &t("connections:detail.btcpayProvenance.title")),
-        &t("connections:detail.btcpayProvenance.description"),
-        vec![
-            table,
-            row()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.625))
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
+    ui::card(tk)
+        .key("wd-btcpay")
+        .child(
+            ui::strip(tk)
+                .min_h(tk.r(3.) + 1.)
                 .child(
-                    text(footer)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap()
-                        .w_full(),
+                    text(t("connections:detail.btcpayProvenance.title"))
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .role("heading")
+                        .level(2),
+                )
+                .child(
+                    crate::ui::ic(&I::INFO, tk.r(0.9), tk.muted_fg)
+                        .focusable(true)
+                        .label(t("connections:detail.btcpayProvenance.description"))
+                        .help(format!(
+                            "{}\n\n{}",
+                            t("connections:detail.btcpayProvenance.description"),
+                            footer
+                        )),
                 ),
-        ],
-        true,
-    )
+        )
+        .child(table)
 }

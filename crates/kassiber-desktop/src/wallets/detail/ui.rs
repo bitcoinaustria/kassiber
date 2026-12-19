@@ -619,26 +619,32 @@ pub fn status_row(
     details: Vec<El>,
     actions: Vec<El>,
 ) -> El {
-    let mut r = rune::row()
+    let mut body = col()
+        .grow(1.)
+        .min_w(0.)
+        .gap(tk.r(0.25))
+        .child(title)
+        .children(details);
+    if !actions.is_empty() {
+        body = body.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(tk.r(0.375))
+                .mt(tk.r(0.25))
+                .children(actions),
+        );
+    }
+    row()
         .key(key.to_owned())
         .w_full()
-        .px(tk.r(1.0))
+        .px(tk.r(1.))
         .py(tk.r(0.75))
-        .gap(tk.r(0.75))
+        .gap(tk.r(0.625))
         .items_start()
-        .child(crate::ui::ic(glyph, tk.r(1.0), ink).mt(tk.r(0.125)))
-        .child(
-            rune::col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.25))
-                .child(title)
-                .children(details),
-        );
-    if !actions.is_empty() {
-        r = r.child(rune::row().gap(tk.r(0.5)).center_y().children(actions));
-    }
-    r
+        .child(crate::ui::ic(glyph, tk.r(1.), ink).mt(tk.r(0.125)))
+        .child(body)
 }
 
 /// A status row's detail line.

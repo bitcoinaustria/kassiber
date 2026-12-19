@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Color, Cx, El, Key, KeyEvent, Shadow, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -970,7 +970,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// The sync line on the header's left (an owner request; the web's header holds only `Add wallet`):
 /// "Syncing…" while a refresh runs, else the newest successful sync across the sources, with the
 /// exact time on hover, and the failed-source count when any failed.
-pub fn sync_line(app: &App, tk: &Tk) -> El {
+pub fn sync_line(app: &App, tk: &Tk) -> Option<El> {
     let mut r = row()
         .key("wallets-sync-line")
         .gap(tk.r(0.5))
@@ -978,10 +978,12 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
         .min_w(0.0)
         .role("status");
     if app.busy.syncing {
-        return r.child(
-            text(t("chrome:shell.freshness.syncing"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg),
+        return Some(
+            r.child(
+                text(t("chrome:shell.freshness.syncing"))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg),
+            ),
         );
     }
     let sources = app
@@ -995,6 +997,9 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
         .max()
         .map(str::to_owned);
     let failed = sources.iter().filter(|x| x["status"] == "failed").count();
+    if latest.is_none() && failed == 0 {
+        return None;
+    }
     if let Some(at) = latest {
         let when = crate::overview::l10n::relative(&at, crate::format::now_secs())
             .unwrap_or_else(|| crate::format::short_date(Some(&at)));
@@ -1016,7 +1021,7 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
                 .color(tk.alert.solid),
         );
     }
-    r
+    Some(r)
 }
 
 fn header(app: &App, tk: &Tk) -> El {
@@ -1038,7 +1043,7 @@ fn header(app: &App, tk: &Tk) -> El {
                         .role("heading")
                         .level(1),
                 )
-                .child(sync_line(app, tk)),
+                .children(sync_line(app, tk)),
         )
         .child(
             button(
@@ -2033,20 +2038,8 @@ fn filters_menu(
     layer.extend(subs);
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1` with its drop shadow.
 fn menu_surface(tk: &Tk, content: El) -> El {
-    content
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, content)
 }
 
 // ---- Table -----------------------------------------------------------------------------------
@@ -3157,12 +3150,7 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         }
         sent = true;
     }
-    if app.wallets.list.groups_generation != Some(app.book_generation) {
-        app.wallets.list.groups_generation = Some(app.book_generation);
-        let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
-        app.wallets.list.groups_ticket = Some(ticket);
-        sent = true;
-    }
+    sent |= poll_groups(app);
     if app.route.path() != "/connections" {
         return sent;
     }
@@ -3272,6 +3260,16 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+pub(super) fn poll_groups(app: &mut App) -> bool {
+    if app.wallets.list.groups_generation == Some(app.book_generation) {
+        return false;
+    }
+    app.wallets.list.groups_generation = Some(app.book_generation);
+    let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
+    app.wallets.list.groups_ticket = Some(ticket);
+    true
 }
 
 pub fn prime(_app: &mut App) {}

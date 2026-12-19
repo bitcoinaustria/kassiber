@@ -35,7 +35,7 @@ bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
 to see its verified witness and transaction graph. Select the speedometer
 to check RBF options. To spend unconfirmed change, open **UTXOs**. Use
-**Other wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
+the wallet list to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
 a draft in the first. You can review or export the unsigned PSBT. The example
 uses public test keys, fictitious coins and local EUR and USD prices. You
@@ -262,8 +262,8 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- In the wallet sidebar, the arrow expands or collapses the account list.
-  Select a group name to see its shared transaction history and each
+- In the wallet sidebar, select a group to expand or collapse its accounts.
+  Choose **All accounts** in the group to see its shared transaction history and each
   account's share of a known positive total. **All wallets** covers the entire
   book. Scrolling loads older entries while the group and its journal version
   match. Choose **Manage accounts** to change membership, rename the wallet
@@ -282,13 +282,15 @@ receive, spend or inspect its signatures.
 
 ## Wallet details
 
-Opening a wallet replaces the main links in the sidebar with that wallet’s
-views. **All wallets** above the wallet name returns to the list and the main
-navigation. To switch directly, choose another wallet below the views. In
-larger lists, type to filter and press Enter to open the first matching
-wallet. When the sidebar is folded, select the wallet icon above the view
-icons to switch wallets. Switching views in the same wallet keeps the reading position and the
-last valid address search index. Leaving **UTXOs** clears the coin selection.
+Opening a wallet shows its name in the app toolbar and a list of wallets
+in the sidebar. **All wallets** returns to the full list and main navigation.
+Choose a wallet in place. Its tabs appear above the balance. Switching wallets
+keeps the sidebar filter, expanded groups and compatible view. In larger lists,
+type to filter and press Enter to open the first matching wallet. When the
+sidebar is folded, select the wallet icon to switch wallets.
+
+Switching views within one wallet keeps the reading position and the last
+valid address search index. Leaving **UTXOs** clears the coin selection.
 Privacy modes hide the list and keep the view selector available.
 Expand a BTCPay store or an account group to choose a wallet. A wallet that
 receives payments from several stores appears under each one. All entries for that wallet share the same history.
@@ -307,13 +309,20 @@ requests. For optional Electrum updates, see
 Select the balance to switch units. The overview shows the booked balance,
 its history from the first available observation and up to four recent
 transactions. A single balance appears as a point. Short histories use
-hourly or daily buckets. Longer histories open on the past year, with
-shorter ranges and **All** available. The chart uses local book data.
-**Details** holds sync coverage and its controls. Errors, checks and
-warnings about missing history stay visible on the wallet.
+hourly or daily buckets. Longer histories open on the past year if the monthly
+balance changed during that year. Otherwise they open on **All**. The chart uses local book data.
+The bell collects issues for the open wallet. **Details** holds sync
+coverage, recovery actions, balance comparisons and any legacy holdings
+hint. A small warning beside the balance opens the comparison. A scope
+limitation stays beside the last sync time. Archived wallets show a flag
+by the wallet name. Choose **More → Restore wallet** to restore one.
 
 On supported Bitcoin descriptors, both modes show **Addresses** and
-**Signers**. The overview shows the threshold and key count. The saved
+**Signers**. The overview shows the threshold and key count. **Details**
+shows the signing rule and script type with local signer names and master
+fingerprints. Select a key to expand its entry in **Signers**. Compare the
+fingerprint with the device independently. A label does not prove who holds
+a key. The saved
 draft and transaction rows show counts without names or fingerprints.
 Open an individual transaction to see the key labels recorded at each
 local check. **Signers** shows the current rule and key list alongside
@@ -337,7 +346,7 @@ its individual checks, also ten per page. When exactly one active outgoing
 record in this account matches, select its transaction ID to open that
 payment beside the history. Unmatched proposals retain their local checks.
 
-For Austrian books with current journals, the wallet overview can flag
+For Austrian books with current journals, the wallet details can flag
 possible tax-free legacy holdings. Only the book has a calculated tax-free
 amount. The flag does not assign a tax regime to individual coins.
 
@@ -373,7 +382,7 @@ the original bytes. You can paste a continuous address or its grouped form
 into the payment and comparison fields. For grouped addresses in an address
 list, paste one per line.
 
-Choose **Receive** in the wallet sidebar to open a page with the wallet name, QR code, address grouped
+Choose **Receive** beside the wallet tabs to open a page with the wallet name, QR code, address grouped
 in fours, network and receive index. A common BIP84 or BIP48 origin also
 shows the full path. Select the QR code to enlarge it in place. Select it
 again to restore its size. Select the address or **Copy address** to copy
@@ -512,13 +521,13 @@ Physical device and firmware compatibility still needs testing.
 
 ## Send
 
-Choose **Send** in the wallet sidebar or select BTC outputs in **UTXOs** first.
+Choose **Send** beside the wallet tabs or select BTC outputs in **UTXOs** first.
 Automatic selection uses confirmed coins only. To spend an unconfirmed
 output, [select it on its own](#speed-up-an-unconfirmed-transaction).
 The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
-Both sidebars remain available on **Receive** and while editing an unsigned payment.
+The wallet list and tabs remain available on **Receive** and while editing an unsigned payment.
 The assistant panel stays hidden until you leave the page. Switching views or
 wallets discards unsaved edits. Review, signing and submission
 hide the sidebars and keep the account and network in view.

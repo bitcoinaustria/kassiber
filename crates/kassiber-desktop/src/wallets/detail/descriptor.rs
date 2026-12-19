@@ -252,9 +252,8 @@ pub(super) fn controls(a: &App, tk: &Tk, c: &Conn) -> El {
         }))
         .font(tk.txs(500.))
         .color(tk.muted_fg)
-        .truncate()
-        .min_w(0.)
-        .grow(1.),
+        .wrap()
+        .w(tk.r(8.5)),
     );
     let icon = |key, glyph, label| {
         icon_button(

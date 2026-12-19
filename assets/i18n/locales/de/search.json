@@ -1,4 +1,7 @@
 {
+  "global": "Im Buch suchen und Seiten öffnen",
+  "prompt": "Transaktionen, Wallets, Seiten oder Einstellungen suchen …",
+  "scopes": "tx für Transaktionen · wallet für Wallets · > für Seiten",
   "exactTransaction": {
     "title": "Gefundene Transaktion öffnen",
     "detail": "txid stimmt genau überein"

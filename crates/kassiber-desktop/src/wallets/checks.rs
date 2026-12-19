@@ -720,7 +720,7 @@ pub fn section(app: &App, tk: &Tk, c: &Conn) -> El {
     let mut history_btn = button(
         tk,
         "wd-checks-history",
-        Variant::Outline,
+        Variant::Ghost,
         Size::Xs,
         Some(&I::HISTORY),
         &t(if history {
@@ -736,34 +736,44 @@ pub fn section(app: &App, tk: &Tk, c: &Conn) -> El {
         history_btn = history_btn.fill(tk.muted);
     }
     let head = dui::strip(tk)
-        .items_start()
+        .flex_wrap()
+        .justify_between()
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.25))
-                // The Details tab's card heading (Connection details beside it).
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
                 .child(
                     text(t("connections:balanceChecks.title"))
-                        .font(tk.tsm(500.0))
+                        .font(tk.tsm(500.))
                         .color(tk.fg)
-                        .role("heading"),
+                        .role("heading")
+                        .level(2),
                 )
-                .child(line(tk, t("connections:balanceChecks.description"))),
+                .child(
+                    crate::ui::ic(&I::INFO, tk.r(0.9), tk.muted_fg)
+                        .focusable(true)
+                        .label(t("connections:balanceChecks.description"))
+                        .help(t("connections:balanceChecks.description")),
+                ),
         )
         .child(
-            row().gap(tk.r(0.5)).child(history_btn).child(
-                button(
-                    tk,
-                    "wd-checks-add",
-                    Variant::Default,
-                    Size::Xs,
-                    Some(&I::PLUS),
-                    &t("connections:balanceChecks.addButton"),
-                    true,
-                )
-                .on_press(open_add),
-            ),
+            row()
+                .gap(tk.r(0.25))
+                .flex_wrap()
+                .center_y()
+                .child(history_btn)
+                .child(
+                    button(
+                        tk,
+                        "wd-checks-add",
+                        Variant::Outline,
+                        Size::Xs,
+                        Some(&I::PLUS),
+                        &t("connections:balanceChecks.addButton"),
+                        true,
+                    )
+                    .on_press(open_add),
+                ),
         );
     let mut body = col().w_full().px(tk.r(1.0)).pb(tk.r(0.25));
     let rows = card_rows(card);

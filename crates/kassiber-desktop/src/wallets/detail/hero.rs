@@ -39,6 +39,25 @@ pub(super) fn script(app: &App, c: &Conn) -> Option<String> {
     }
 }
 
+pub(super) fn more(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) -> El {
+    let more = icon_button(
+        tk,
+        "wd-more",
+        Variant::Ghost,
+        tk.r(2.0),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        t("connections:detail.moreActions"),
+    )
+    .menu_trigger(app.wallets.detail.menu, |a: &mut App| {
+        a.wallets.detail.menu = !a.wallets.detail.menu
+    });
+    if app.wallets.detail.menu {
+        super::dialogs::menu(app, tk, layer, c);
+    }
+    more
+}
+
 pub fn header(
     app: &App,
     cx: &mut Cx<App>,
@@ -70,11 +89,12 @@ pub fn header(
         .flex_wrap()
         .child(text(sub).font(tk.txs(400.0)).color(tk.muted_fg).truncate());
     let archived = super::actions::is_deprecated(app, c);
-    let warning = (super::overview::active(c)
+    let home = super::overview::active(c)
         && app.wallets.detail.tab == super::Tab::Overview
-        && !super::signers::inline(app))
-    .then(|| crate::wallets::sources::coverage_warning(app, c))
-    .flatten();
+        && !super::signers::inline(app);
+    let warning = home
+        .then(|| crate::wallets::sources::coverage_warning(app, c))
+        .flatten();
     // An archived wallet is not expected to keep up: no Behind beside its name.
     if let Some(live) = super::super::watch::status(app, tk) {
         meta = meta.child(live);
@@ -83,7 +103,19 @@ pub fn header(
     {
         meta = meta.child(p);
     }
-    if let Some(label) = warning {
+    if archived && !crate::wallets::tree::allowed(app) {
+        meta = meta.child(
+            text(t("connections:detail.archive.rowTitle"))
+                .font(tk.txs(450.))
+                .color(tk.muted_fg),
+        );
+    }
+    if let Some((label, limited)) = warning {
+        let (icon, ink, short) = if limited {
+            (&I::INFO, tk.muted_fg, t("connections:workspace.limited"))
+        } else {
+            (&I::TRIANGLE_ALERT, tk.warn.text, label.clone())
+        };
         meta = meta.child(
             row()
                 .key("wd-coverage-warning")
@@ -97,11 +129,11 @@ pub fn header(
                 .gap(tk.r(0.35))
                 .max_w(tk.r(24.))
                 .shrink()
-                .child(crate::ui::ic(&I::TRIANGLE_ALERT, tk.r(0.9), tk.warn.text))
+                .child(crate::ui::ic(icon, tk.r(0.9), ink))
                 .child(
-                    revealed(label, Cut::End)
+                    revealed(short, Cut::End)
                         .font(tk.txs(500.))
-                        .color(tk.warn.text)
+                        .color(ink)
                         .shrink(),
                 )
                 .on_press(|a: &mut App| super::overview::select(a, super::Tab::Details)),
@@ -113,6 +145,7 @@ pub fn header(
             .last_sync_at
             .as_deref()
             .and_then(|ts| crate::overview::l10n::relative(ts, crate::format::now_secs()))
+            .map(|when| tr("connections:workspace.asOf", &[("when", &when)]))
             .unwrap_or_default();
         let backend = detail
             .and_then(|w| s(&w["backend"], "name"))
@@ -131,21 +164,6 @@ pub fn header(
             );
         }
     }
-    if archived {
-        meta = meta.child(
-            row()
-                .h(tk.r(1.25))
-                .px(tk.r(0.375))
-                .radius(tk.r(0.375))
-                .fill(tk.muted)
-                .center_y()
-                .child(
-                    text(t("connections:detail.deprecatedBadge"))
-                        .font(tk.t2xs(500.0))
-                        .color(tk.fg),
-                ),
-        );
-    }
     let back = icon_button(
         tk,
         "wd-back",
@@ -157,7 +175,7 @@ pub fn header(
     )
     .role("link")
     .on_press(|a: &mut App| a.navigate("/connections"));
-    let in_sidebar = !c.is_backend() && crate::wallets::tree::expanded(app, cx);
+    let named_in_title = !c.is_backend() && crate::wallets::tree::allowed(app);
     let left = row()
         .key("wd-identity")
         .min_w(0.0)
@@ -166,13 +184,14 @@ pub fn header(
         .center_y()
         .children((c.is_backend() || !crate::wallets::tree::allowed(app)).then_some(back))
         .children(
-            (!in_sidebar).then(|| crate::wallets::common::asset_badge(app, cx, tk, c, None, true)),
+            (!named_in_title)
+                .then(|| crate::wallets::common::asset_badge(app, cx, tk, c, None, true)),
         )
         .child(
             col()
                 .items_start()
                 .shrink()
-                .child({
+                .children((!named_in_title).then(|| {
                     let title = crate::wallets::accounts::parent(app, &c.id).map_or_else(
                         || c.label.clone(),
                         |(g, _)| format!("{}  /  {}", g.label, c.label),
@@ -186,31 +205,17 @@ pub fn header(
                             .level(1)
                             .shrink()
                     } else {
-                        let name = super::overview::title(app, c, title, in_sidebar);
-                        if crate::wallets::tree::allowed(app) {
-                            crate::wallets::tree::title(tk, name, font)
-                        } else {
-                            super::overview::view_picker(app, tk, c, layer, &name, font)
-                        }
+                        super::overview::view_picker(app, tk, c, layer, &title, font)
                     }
-                })
-                .child(meta.mt(tk.r(0.25))),
+                }))
+                .children(home.then(|| balance(app, tk, c, BalanceLayout::Summary).0))
+                .child(if named_in_title && !home {
+                    meta
+                } else {
+                    meta.mt(tk.r(0.25))
+                }),
         );
-    let more = icon_button(
-        tk,
-        "wd-more",
-        Variant::Ghost,
-        tk.r(2.0),
-        &I::ELLIPSIS,
-        tk.r(1.0),
-        t("connections:detail.moreActions"),
-    )
-    .menu_trigger(app.wallets.detail.menu, |a: &mut App| {
-        a.wallets.detail.menu = !a.wallets.detail.menu
-    });
-    if app.wallets.detail.menu {
-        super::dialogs::menu(app, tk, layer, c);
-    }
+    let more = more(app, tk, layer, c);
     let show_balance = super::overview::active(c)
         && (app.wallets.detail.tab != super::Tab::Overview || super::signers::inline(app));
     // Keep room for the name and view selector when the assistant narrows the wallet pane.
@@ -371,12 +376,13 @@ pub(super) fn asset_amount(c: &Conn) -> String {
 
 pub(super) enum BalanceLayout {
     Hero,
+    Summary,
     Right,
     Inline,
 }
 
 pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (El, f32) {
-    let compact = !matches!(layout, BalanceLayout::Hero);
+    let compact = !matches!(layout, BalanceLayout::Hero | BalanceLayout::Summary);
     let hide = app.prefs.hide_sensitive();
     let (cur, rate) = super::fiat(app);
     let missing = super::rate_missing(app);
@@ -413,7 +419,9 @@ pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (E
         .max(rune::text::measure(&small, &[], small_style, None).0);
     let balance = match layout {
         BalanceLayout::Right => col().items_end(),
-        BalanceLayout::Inline => row().gap(tk.r(0.6)).center_y().flex_wrap(),
+        BalanceLayout::Summary | BalanceLayout::Inline => {
+            row().gap(tk.r(0.6)).center_y().flex_wrap()
+        }
         BalanceLayout::Hero => col().child(
             text(t("connections:detail.metric.balance"))
                 .font(tk.txs(500.0))
@@ -455,6 +463,32 @@ pub(super) fn balance(app: &App, tk: &Tk, c: &Conn, layout: BalanceLayout) -> (E
             .mt(tk.r(0.25)),
     );
 
+    let balance = if let Some(label) = super::notices::balance_hint(app, c) {
+        row()
+            .min_w(0.)
+            .shrink()
+            .gap(tk.r(0.25))
+            .center_y()
+            .child(balance)
+            .child(
+                crate::ui::button::surface(
+                    tk,
+                    row()
+                        .key("wd-balance-warning")
+                        .size(tk.r(1.75), tk.r(1.75))
+                        .center(),
+                    Variant::Ghost,
+                )
+                .role("button")
+                .focusable(true)
+                .label(label.clone())
+                .help(label)
+                .child(crate::ui::ic(&I::TRIANGLE_ALERT, tk.r(1.), tk.warn.text))
+                .on_press(super::open_status),
+            )
+    } else {
+        balance
+    };
     (balance, amount_w)
 }
 pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {

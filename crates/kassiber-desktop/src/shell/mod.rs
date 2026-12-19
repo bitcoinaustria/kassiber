@@ -115,6 +115,7 @@ pub struct ShellUi {
     pub search: TextEdit,
     search_cache: std::cell::RefCell<search::Cache>,
     pub search_sel: usize,
+    search_text_ticket: Option<(String, crate::app::Ticket)>,
     /// The last `ui.transactions.resolve` answer for a txid-like query: (query, transaction).
     pub resolved: Option<(String, Value)>,
     /// The txid lookup in flight; only its own answer is taken.
@@ -163,6 +164,7 @@ impl Default for ShellUi {
             search: TextEdit::new(""),
             search_cache: Default::default(),
             search_sel: 0,
+            search_text_ticket: None,
             resolved: None,
             resolving: None,
             resolve_due: None,
@@ -193,14 +195,16 @@ impl ShellUi {
 
     pub(crate) fn clear_search_cache(&mut self) {
         self.search_cache.get_mut().clear();
+        self.search_text_ticket = None;
+        self.resolved = None;
+        self.resolving = None;
+        self.resolve_due = None;
     }
 
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Search) {
-            self.resolved = None;
-            self.resolving = None;
-            self.resolve_due = None;
+            self.clear_search_cache();
             self.search = TextEdit::new("");
             self.search.focused = true;
             self.search_sel = 0;
@@ -252,6 +256,7 @@ impl ShellUi {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "shell.search_text" => search::on_text(app, r),
         "shell.resolve" => search::on_resolve(app, r),
         "shell.switch_profile" => books::on_switched(app, r),
         "shell.select_project" => books::on_project_selected(app, r),
@@ -454,6 +459,17 @@ pub(crate) fn context_title(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
 }
 
+/// In-app heading and main accessibility label. Wallet titles respect the privacy setting.
+fn navigation_title(app: &App) -> String {
+    match app.route.path() {
+        path if crate::wallets::owns(path) => {
+            crate::wallets::navigation_title(app).unwrap_or_else(|| page_title(path).to_owned())
+        }
+        "/" => page_title("/overview").to_owned(),
+        path => page_title(path).to_owned(),
+    }
+}
+
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
 pub fn page_title(path: &str) -> &'static str {
@@ -558,33 +574,9 @@ pub fn toggle_nav(app: &mut App, narrow: bool) {
     }
 }
 
-/// `.kb-glass-popover`: popover fill, a hairline in the foreground at 10 %, a soft drop shadow.
+/// Standard popovers reserve the border outside their list padding.
 pub(crate) fn glass(tk: &Tk, content: El) -> El {
-    let shadow = if tk.dark {
-        Shadow {
-            y: 18.0,
-            blur: 44.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.8),
-            ..Shadow::default()
-        }
-    } else {
-        Shadow {
-            y: 16.0,
-            blur: 40.0,
-            spread: -18.0,
-            color: Color::BLACK.alpha(0.55),
-            ..Shadow::default()
-        }
-    };
-    // `.kb-glass-popover`: color-mix(popover 18%, popover at 80 %) = popover at 83.6 %, over a
-    // 12 px backdrop blur (saturate(1.14) isn't available and is left out).
-    content
-        .radius(tk.r(0.375))
-        .frost(tk.popover.alpha(0.836), 12.0)
-        .border(1.0, tk.fg.alpha(0.10))
-        .border_layout()
-        .box_shadow(shadow)
+    crate::ui::popup::frame(tk, content).border_layout()
 }
 
 // ---- Glass overlay motion ----
@@ -955,8 +947,7 @@ pub(crate) fn mount_menu_at(
     layer.push(anchored(tk, surface, anchor, placement, offset));
 }
 
-/// A dropdown menu row (`rounded-sm px-2 py-1.5 text-sm`, accent on hover).
-/// The book switcher uses extra space between each project icon and its label.
+/// The book switcher keeps extra space after its project icon.
 pub(crate) fn menu_row_spaced(
     tk: &Tk,
     key: impl Into<String>,
@@ -964,33 +955,7 @@ pub(crate) fn menu_row_spaced(
     label: &str,
     shortcut: Option<&str>,
 ) -> El {
-    let mut r = row()
-        .key(key.into())
-        .w_full()
-        // `px-2 py-1.5`: one text-sm line makes it 2 rem tall, a wrapped label grows it.
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.25))
-        .hover(tk.accent)
-        .focus_highlight(tk.accent)
-        .role("menuitem")
-        .label(label.to_owned())
-        .focusable(true)
-        .child(ic(glyph, tk.r(1.0), tk.muted_fg).mr(tk.r(0.5)))
-        .child(
-            text(label.to_owned())
-                .font(tk.tsm(400.0))
-                .color(tk.fg)
-                .wrap_anywhere()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(s) = shortcut {
-        r = r.child(menu_shortcut(tk, s));
-    }
-    r
+    menu_row(tk, key, Some(glyph), label, shortcut).gap(tk.r(1.))
 }
 
 pub(crate) fn menu_row(
@@ -1003,12 +968,11 @@ pub(crate) fn menu_row(
     let mut r = row()
         .key(key.into())
         .w_full()
-        // `px-2 py-1.5`: one text-sm line makes it 2 rem tall, a wrapped label grows it.
-        .px(tk.r(0.5))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.5))
+        .px(tk.r(0.625))
+        .py(tk.r(0.4375))
+        .gap(tk.r(0.625))
         .center_y()
-        .radius(tk.r(0.25))
+        .radius(tk.r(0.4375))
         .hover(tk.accent)
         .focus_highlight(tk.accent)
         .role("menuitem")
@@ -1218,7 +1182,7 @@ fn page_body(
                 .label(if app.locked {
                     t("chrome:shell.lockKassiber")
                 } else {
-                    page_title(app.route.path()).to_owned()
+                    navigation_title(app)
                 })
                 .grow(1.0)
                 .min_w(0.0)
