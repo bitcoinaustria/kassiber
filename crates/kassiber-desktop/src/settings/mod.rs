@@ -2157,10 +2157,20 @@ mod tests {
             let id = backend::submit_save(&mut a, "ui.backends.create", json!({}), None);
             let intent = Intent::Navigate("/reports");
             dispatch(&mut a, &intent);
-            assert_eq!(a.settings.discard, Some(subpage::After::Native(intent)));
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
             if case == "cancel" {
                 back(&mut a);
+                assert_eq!(a.settings.discard, Some(subpage::After::Back));
+                back(&mut a);
                 assert!(a.settings.discard.is_none());
+                assert!(a.settings.pending_navigation.is_none());
             }
             a.deliver_as(
                 "settings.backend_save",
@@ -2232,13 +2242,15 @@ mod tests {
             &mut a,
             subpage::After::Native(crate::native::intent::Intent::Action("process-journals")),
         );
-        assert!(a.settings.discard.is_some());
+        assert!(a.settings.pending_navigation.is_some());
+        assert!(a.settings.discard.is_none());
         a.sent.clear();
         a.deliver_as(
             "settings.backend_save",
             &id,
             crate::scene_reply(json!({}), None),
         );
+        subpage::poll(&mut a, &mut Tx::default());
         let position = |name| a.sent.iter().position(|(kind, _)| kind == name).unwrap();
         assert!(position("ui.wallets.create") < position("ui.journals.process"));
     }
@@ -2277,8 +2289,10 @@ mod tests {
                 &old,
                 crate::scene_reply(json!({}), error),
             );
+            subpage::poll(&mut a, &mut Tx::default());
             assert!(a.settings.backend.open && a.settings.backend.saving);
             assert!(a.settings.backend.test_log.is_empty());
+            assert_eq!(a.toasts.last().unwrap().body.as_deref(), error);
             assert_eq!(
                 a.toasts.last().unwrap().tone,
                 if error.is_some() {
@@ -2287,7 +2301,14 @@ mod tests {
                     ToastTone::Success
                 }
             );
-            assert_eq!(a.settings.discard, Some(subpage::After::Native(intent)));
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
             let wallet = a.sent.iter().find(|(kind, _)| kind == "ui.wallets.create");
             assert_eq!(
                 wallet.map(|(_, args)| &args["backend"]),
@@ -2298,6 +2319,7 @@ mod tests {
                 &new,
                 crate::scene_reply(json!({}), None),
             );
+            subpage::poll(&mut a, &mut Tx::default());
             assert!(!showing(&a));
             assert_eq!(a.route.path(), "/reports");
             assert!(a.settings.backend_saves.is_empty());

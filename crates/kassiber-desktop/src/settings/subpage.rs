@@ -70,14 +70,16 @@ impl After {
         )
     }
 
-    // Recheck at confirmation too. A refresh may have started under the prompt.
-    fn allowed(&self, app: &App) -> bool {
+    fn in_scope(&self, app: &App) -> bool {
         !self.journal_link()
             || (super::showing(app)
                 && crate::native::intent::has_workspace(app)
-                && !app.switching()
-                && !app.busy.syncing
-                && !app.busy.processing)
+                && !app.switching())
+    }
+
+    // Recheck at confirmation too. A refresh may have started under the prompt.
+    fn allowed(&self, app: &App) -> bool {
+        self.in_scope(app) && !(self.journal_link() && (app.busy.syncing || app.busy.processing))
     }
 }
 
@@ -318,19 +320,14 @@ pub fn leave(app: &mut App, after: After) {
         finish(app, after);
         return;
     }
-    let dirty = changes(app) > 0;
     let backend = &app.settings.backend;
-    // A preset can be unchanged while Connect & save still needs its test
-    // ticket. An incoming link must not act as an explicit Cancel.
-    if backend.open
-        && backend.saving
-        && (backend.save_after_test || !dirty)
-        && matches!(after, After::Native(_) | After::Link(_))
-    {
+    // Wait through both the test and the write. Only an explicit exit
+    // should offer to discard a draft while its save is still pending.
+    if backend.open && backend.saving && matches!(after, After::Native(_) | After::Link(_)) {
         defer(app, after);
         return;
     }
-    if dirty {
+    if changes(app) > 0 {
         app.settings.select = None;
         app.settings.discard = Some(after);
         return;
@@ -357,15 +354,21 @@ pub(super) fn saved(app: &mut App) {
 
 /// "Discard" in the prompt.
 pub fn discard_confirmed(app: &mut App) {
-    if let Some(after) = app.settings.discard.take()
-        && after.allowed(app)
-    {
-        if super::current(app) == super::BOOK {
-            crate::reports::books::settings::close_page(app);
+    let Some(after) = app.settings.discard.take() else {
+        return;
+    };
+    if !after.allowed(app) {
+        if after.in_scope(app) {
+            // Still our journal link, but busy. Keep the draft and ask again when idle.
+            defer(app, after);
         }
-        close_page(app);
-        finish(app, after);
+        return;
     }
+    if super::current(app) == super::BOOK {
+        crate::reports::books::settings::close_page(app);
+    }
+    close_page(app);
+    finish(app, after);
 }
 
 fn finish(app: &mut App, after: After) {

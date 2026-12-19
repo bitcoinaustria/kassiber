@@ -1432,7 +1432,8 @@ fn saved_backend(app: &mut App, r: &Reply) {
         } else {
             (ToastTone::Success, "settings:backendModal.saved")
         };
-        app.toast(tone, &t(key), None, None);
+        let reason = r.error.clone().filter(|e| !e.trim().is_empty());
+        app.toast(tone, &t(key), reason, None);
     }
     if r.error.is_none() {
         super::refresh_backends(app);
@@ -1538,6 +1539,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+fn test_failure_reason(log: &str) -> Option<String> {
+    // HTTP probes append content type and sample size after the status.
+    let mut lines = log.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .clone()
+        .find_map(|line| {
+            line.strip_prefix("< HTTP ")
+                .map(|status| format!("HTTP {status}"))
+        })
+        .or_else(|| lines.next_back().map(str::to_owned))
+}
+
 fn after_test(app: &mut App, ok: bool) {
     let f = &mut app.settings.backend;
     if f.save_after_test {
@@ -1547,10 +1560,11 @@ fn after_test(app: &mut App, ok: bool) {
             f.save_after_test = false;
             f.saving = false;
             if app.settings.pending_navigation.is_some() {
+                let reason = test_failure_reason(&f.test_log);
                 app.toast(
                     ToastTone::Error,
                     &t("settings:backendModal.saveError"),
-                    None,
+                    reason,
                     None,
                 );
             }
@@ -3038,6 +3052,16 @@ mod new_backend_certificate_tests {
     }
 
     #[test]
+    fn failed_http_test_reports_status_instead_of_sample_size() {
+        let log = "< HTTP 403 Forbidden\n< content-type: text/plain\n< body: 15 bytes sampled";
+        assert_eq!(
+            test_failure_reason(log).as_deref(),
+            Some("HTTP 403 Forbidden")
+        );
+        assert_eq!(test_failure_reason(" \n"), None);
+    }
+
+    #[test]
     fn unchanged_preset_waits_for_connect_and_save_unless_explicitly_cancelled() {
         use crate::native::intent::Intent;
         use crate::settings::subpage::{self, After};
@@ -3079,7 +3103,7 @@ mod new_backend_certificate_tests {
                 &id,
                 reply(
                     "ui.backends.electrum.test",
-                    json!({"ok":case != "test failed"}),
+                    json!({"ok":case != "test failed", "logs":["Opening connection", "Certificate expired", " "]}),
                 ),
             );
             subpage::poll(&mut app, &mut tx);
@@ -3101,11 +3125,17 @@ mod new_backend_certificate_tests {
             }
             assert_eq!(app.busy.processing, case != "cancel", "{case}");
             if case.ends_with("failed") {
-                assert!(
-                    app.toasts
-                        .iter()
-                        .any(|toast| toast.tone == ToastTone::Error)
-                );
+                let toast = app
+                    .toasts
+                    .iter()
+                    .find(|toast| toast.tone == ToastTone::Error)
+                    .unwrap();
+                let reason = if case == "test failed" {
+                    "Certificate expired"
+                } else {
+                    "Failed"
+                };
+                assert_eq!(toast.body.as_deref(), Some(reason));
             }
         }
     }

@@ -394,17 +394,23 @@ a save. Incoming links wait for **Connect & save** to finish its connection
 test and any resulting write. Back or Cancel during the test stops the
 pending save and shows a notice. A write already sent can still finish
 after you leave the editor. A notification shows its result without closing
-another editor. If the current editor saves successfully while the discard
+another editor. If navigation is pending when the test or write fails, the
+notification includes the available error detail. Privacy mode hides this
+detail. If the current editor saves successfully while the discard
 prompt is open, navigation continues to the requested destination.
 The Sync All Wallets and Process Journals menu items and shortcuts are disabled
 while Settings fills the window. The `kassiber://workflow/process-journals`
 link returns to the main window before starting work so progress is visible.
 During a Book settings preview or save, Settings keeps the latest navigation
 destination for that book. If sync or journal processing starts while the
-journal link is waiting, the link waits for that job to finish too. Changing
-books cancels the pending navigation. Cancelling a discard prompt also
-cancels its link. A new journal link received while a job is already running
-leaves Settings and its drafts in place. Open it again after the job finishes.
+journal link is waiting, the link waits for that job to finish too. If the
+job starts during the discard prompt, Settings keeps the draft and asks
+again once the job finishes if there are still edits. Once you confirm
+discard and leave Settings, a failure to start journal processing does
+not restore those edits. Changing books cancels the pending navigation.
+Cancelling a discard prompt also cancels its link. A new journal link
+received while a job is already running leaves Settings and its drafts
+in place. Open it again after the job finishes.
 
 Each section keeps its `/settings/<slug>` route for links, the native menu,
 app search and `kassiber://` intents. Opening logs, resuming setup or locking

@@ -315,6 +315,15 @@ fn busy_journal_link_cannot_close_settings_or_discard_a_draft() {
                 .iter()
                 .any(|(kind, _)| kind == "ui.journals.process")
         );
+        app.busy.syncing = false;
+        app.busy.processing = false;
+        crate::settings::subpage::poll(&mut app, &mut Tx::default());
+        assert_eq!(app.settings.discard.is_some(), !busy_before_link);
+        if !busy_before_link {
+            assert_eq!(app.settings.backend.name.text, "Edited");
+            crate::settings::subpage::discard_confirmed(&mut app);
+            assert!(app.busy.processing);
+        }
     }
 }
 
