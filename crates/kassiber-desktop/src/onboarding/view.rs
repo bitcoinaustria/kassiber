@@ -22,7 +22,6 @@ use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
 const SM: f32 = 640.0;
-const MD: f32 = 768.0;
 const LG: f32 = 1024.0;
 
 fn win(app: &App) -> (f32, f32) {
@@ -42,8 +41,7 @@ fn win(app: &App) -> (f32, f32) {
     (w, h)
 }
 
-/// `WindowFrame` for a screen that draws no shell: the title bar row (window chrome on macOS,
-/// the alpha notice at its right end) and the page on the inset panel.
+/// Welcome and setup share the window-wide light behind the drag region.
 pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     cx.web_focus();
     crate::shell::wordmark::observe(app, cx);
@@ -52,54 +50,31 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         // Secondary text stays readable over the dawn light behind these screens.
         tk.muted_fg = rune::color::hex("#b4b4b8").expect("hex");
     }
-    let (w, h) = win(app);
-    let mut bar = row()
-        .key("titlebar")
-        .w_full()
-        .h(40.0)
-        .center_y()
-        .justify_end()
-        // The alpha chip ends where the Windows caption buttons start (`Cx::chrome_insets`).
-        .pr(tk.r(0.75) + cx.chrome_insets().trailing)
-        .fill(tk.chrome)
-        .window_drag();
-    if app.prefs.alpha_visible {
-        bar = bar.child(crate::shell::titlebar::alpha_chip(app, &tk, layer));
-    }
-    let wide = w >= MD;
-    let gutter = if wide { tk.r(0.375) } else { 0.0 };
-    let panel_h = (h - 40.0 - gutter).max(tk.r(20.0));
-    let page = page(app, &tk, layer, panel_h - 2.0);
-    // The dawn light behind the start page and setup (`crate::art`), inside the border.
-    let (field_w, field_h) = (w - 2.0 * gutter - 2.0, panel_h - 2.0);
-    let light = crate::art::welcome_light(app, &tk, field_w, field_h, [gutter + 1.0, 41.0])
-        .map(|l| crate::art::backdrop(app, field_w, field_h, &l));
-    let panel = col()
-        .key("onb-panel")
-        .w_full()
-        .h_full()
-        .fill(tk.background)
-        .radius(if wide { tk.r(1.0) } else { 0.0 })
-        .border(
-            if wide { 1.0 } else { 0.0 },
-            tk.border.alpha(tk.border.a * 0.7),
-        )
-        .border_layout()
-        .clip_rounded(if wide { tk.r(1.0) } else { 0.0 })
-        .children(light)
-        .child(page);
-    let body = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(gutter)
-        .pb(gutter)
-        .child(panel);
+    let (w, h) = cx.window_size();
+    let bar = crate::shell::titlebar::entry(app, &tk, cx.chrome_insets(), layer);
+    let panel_h = (h - crate::shell::titlebar::ENTRY_INSET).max(0.);
+    let body = page(app, &tk, layer, panel_h);
+    let light =
+        crate::art::welcome_light(app, &tk, w, h).map(|l| crate::art::backdrop(app, w, h, &l));
+    let rail = app.onboarding.flow == Flow::Setup
+        && app.onboarding.import_selection.is_none()
+        && rail_shown(app);
     let mut root = col()
         .key("sh-root")
         .w_full()
         .h_full()
-        .fill(tk.chrome)
+        .fill(tk.background)
+        .children(light)
+        .children(rail.then(|| {
+            crate::art::veil(
+                &tk,
+                el().absolute(0., 0.)
+                    .w(RAIL_W)
+                    .h_full()
+                    .border_sides([0., 1., 0., 0.], tk.border.alpha(tk.border.a * 0.7))
+                    .a11y_hidden(),
+            )
+        }))
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.shell.window_w = r[2];
             s.shell.window_h = r[3];
@@ -586,21 +561,16 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
                     .font(tk.tsm(400.0))
                     .color(i.ink3),
             );
-        let side = crate::art::veil(
-            tk,
-            col()
-                .key("onb-rail")
-                .w(RAIL_W)
-                .h(panel_h)
-                .px(tk.r(1.0))
-                .pt(top)
-                .pb(tk.r(1.5))
-                .gap(tk.r(2.0))
-                .border_sides([0.0, 1.0, 0.0, 0.0], hairline)
-                .border_layout(),
-        )
-        .child(mark)
-        .child(f::rail(tk, &labels, &summaries, ui));
+        let side = col()
+            .key("onb-rail")
+            .w(RAIL_W)
+            .h(panel_h)
+            .px(tk.r(1.0))
+            .pt(top)
+            .pb(tk.r(1.5))
+            .gap(tk.r(2.0))
+            .child(mark)
+            .child(f::rail(tk, &labels, &summaries, ui));
         return row()
             .key("onb-setup")
             .w_full()

@@ -203,16 +203,21 @@ mode and network issues also show a network icon in the bar.
 On macOS the window uses an overlay
 title bar with the traffic lights in that row; only the bar's empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
-presses. Full-window surfaces (dialogs, sheets, the lock screen) start below
-the bar so it stays reachable. In full screen the traffic lights are gone and
+presses. Dialogs and sheets start below the bar so it stays reachable.
+In full screen the traffic lights are gone and
 the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
-buttons at its trailing edge. Linux keeps its native decorated frame, and the
-row is an in-app toolbar. Screens outside the shell
-(setup, loading, the error boundary) and the lock and import-restore screens use
-the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen is one glass card about the book it opens, a little
-above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+buttons at its trailing edge. On Linux the desktop can provide a separate
+frame. Where Rune draws the buttons it follows the desktop's button layout.
+
+On the start screen, during setup and while locked, the sky fills the
+window behind the window controls. The top 40 pt remain a transparent
+drag area. The optional alpha chip leaves room for any window buttons
+on the right using the inset reported by Rune. The setup sidebar
+extends to the top edge on wide windows.
+
+The lock screen shows one glass card a little above centre with a small
+wordmark, the book's name as the heading and whether it is encrypted. Under
 that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
@@ -220,8 +225,8 @@ sits over a full-width Unlock button, with "Use Touch ID instead" under it when
 Touch ID can be used; a plaintext book gets an Open books button. One reserved
 line under the button shows a refusal, or a Caps Lock note while the passphrase
 is typed. Open other books and Try the demo sit in a tray along the card's foot,
-the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
-screen and in setup. Open other books only clears the UI session and returns to
+with the app version at the bottom of the window.
+Open other books only clears the UI session and returns to
 the start screen; it deletes no books. While the native Touch ID prompt is open,
 the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
@@ -247,15 +252,19 @@ the new book's passphrase the same way.
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
 inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
-It is dimmed behind text and appears nowhere else, never behind book data. The
-lock shows the night side; a refused unlock dims it for a moment. When the books
+The light dims behind text and stays off book pages. A reflection crosses
+the horizon once when Welcome, the lock screen or the first setup step
+opens. On Welcome and the lock screen a pixel meteor occasionally crosses
+one outer margin when there is room. The horizon stays cached between
+passes. An unlock attempt stops the meteor and a refusal briefly dims the
+light. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
 0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
 sits low behind the step and rises a little with each step; the step's column
 stays clear of it from the top to just under its content. Light
 mode prints it in muted orange. The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
-reduced motion the unlock is a short crossfade.
+reduced motion the sky stays still and the unlock is a short crossfade.
 
 Continuous animations follow the display's refresh rate while the window has
 focus, including the dawn light, assistant animations and loading glyphs.

@@ -12,11 +12,11 @@
 //! - **Setup**: the limb lower, behind the card's glass, rising a little with each step.
 //! - **Start**: the limb as the website's hero.
 //!
-//! Everything drawn is a pure function of `app.clock` and the moments things started (an unlock,
-//! a refusal, a step change). The poll asks for each display frame only while one
-//! of those moves on screen. A hidden window only rechecks visibility.
+//! Entry catches the rim once. The lock and Welcome occasionally have a meteor in the margins.
+//! The poll follows the display only while light moves. Hidden windows recheck visibility.
 
 pub mod field;
+mod sky;
 
 use crate::gpu::Frost;
 use rune::{Color, El, Shadow, Tx, el};
@@ -50,6 +50,7 @@ const START_LIFT: f32 = 0.2;
 #[derive(Default)]
 pub struct State {
     pub field: field::Field,
+    sky: sky::Sky,
     /// When the books opened: the sunrise plays from here.
     sunrise: Option<f64>,
     /// When a refusal showed on the lock screen.
@@ -167,7 +168,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         app.dawn.sunrise = None;
         changed = true;
     }
-    let moving = animates(app, now);
+    let moving = sky::poll(app, tx) || animates(app, now);
     if app.dawn.moving && !moving {
         // The frame that lands.
         changed = true;
@@ -204,18 +205,10 @@ fn lock_gain(app: &App, now: f64) -> f32 {
     }
 }
 
-/// A rect in window points as a rect in the panel's (`panel` its window rect).
-fn local(r: [f32; 4], panel: [f32; 4]) -> [f32; 4] {
-    [r[0] - panel[0], r[1] - panel[1], r[2], r[3]]
-}
-
-/// The lock screen's night side; the hole sits on the wordmark and the field.
+/// The lock card and the sky both use window coordinates.
 pub fn lock_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
     let (cx, cy) = match app.dawn.content {
-        Some(c) if app.shell.panel_rect[2] > 0.0 => {
-            let c = local(c, app.shell.panel_rect);
-            (c[0] + c[2] / 2.0, c[1] + c[3] / 2.0)
-        }
+        Some(c) => (c[0] + c[2] / 2.0, c[1] + c[3] / 2.0),
         _ => (w / 2.0, h * 0.42),
     };
     Light {
@@ -248,13 +241,9 @@ fn setup_lift(app: &App, now: f64) -> f32 {
 
 /// Setup's limb, low behind the step: the step's column is clear of it from the top to just
 /// under its content, so the light never runs behind text and shows beside and below the step.
-fn setup_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Light {
+fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
     let (x0, x1, bottom) = match app.dawn.step_column {
-        Some(r) => (
-            r[0] - origin[0],
-            r[0] - origin[0] + r[2],
-            r[1] - origin[1] + r[3],
-        ),
+        Some(r) => (r[0], r[0] + r[2], r[1] + r[3]),
         // Before the first layout: the column where `onboarding::view::setup` puts it.
         None => {
             let rail = if crate::onboarding::view::rail_shown(app) {
@@ -279,11 +268,11 @@ fn setup_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Light {
     }
 }
 
-/// Welcome's light over its `w × h` page panel (its top-left at `origin` in the window): the
+/// Welcome's light over its `w × h` window: the
 /// start page's hero or setup's limb; None for the opened-folder panel.
-pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Option<Light> {
+pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32) -> Option<Light> {
     if setup_step(app).is_some() {
-        return Some(setup_light(app, tk, w, h, origin));
+        return Some(setup_light(app, tk, w, h));
     }
     let o = &app.onboarding;
     if !crate::onboarding::shows(app) || o.import_selection.is_some() {
@@ -292,8 +281,8 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Op
     // Keep the light clear of the wordmark and actions, wherever they laid out.
     let hole = match app.dawn.hero {
         Some(r) => Hole {
-            x: r[0] - origin[0] + r[2].min(640.0) / 2.0,
-            y: r[1] - origin[1] + r[3] / 2.0,
+            x: r[0] + r[2].min(640.0) / 2.0,
+            y: r[1] + r[3] / 2.0,
             rx: (r[2].min(640.0) * 0.75).max(320.0),
             ry: (r[3] * 0.8).max(180.0),
             column: false,
@@ -358,33 +347,26 @@ pub fn glass(tk: &Tk, e: El, base: &str, tint: f32) -> El {
 
 /// The light behind a site: the field pinned over its container, `w × h` points.
 pub fn backdrop(app: &App, w: f32, h: f32, light: &Light) -> El {
-    app.dawn.field.el(w, h, light)
+    if reduced(app) || sunrise_shows(app) {
+        return app.dawn.field.el(w, h, light);
+    }
+    let light = Light {
+        sweep: app.dawn.sky.sweep,
+        ..*light
+    };
+    app.dawn
+        .field
+        .el(w, h, &light)
+        .children(sky::meteor(app, w, h, light.ink))
 }
 
-/// The lock screen's page panel, `w × h` points inside its border: the window below the title
-/// bar, inset by the shell's gutter.
-pub fn lock_panel_size(app: &App, tk: &Tk) -> (f32, f32) {
-    let g = tk.r(0.375);
-    (
-        (app.shell.window_w - 2.0 * g - 2.0).max(1.0),
-        (app.shell.window_h - TITLEBAR - g - 2.0).max(1.0),
-    )
-}
-
-/// The shell's title bar row.
-const TITLEBAR: f32 = 40.0;
-
-/// The sunrise while it plays, in the window's overlay layer exactly where the lock's page panel
-/// stood (so it covers the sidebar too): the light, and the lock's wordmark where it was; then
-/// the app fades in. None once it ended.
+/// Keep the same full-window sky and wordmark position until the app fades in.
 pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
     if !sunrise_shows(app) {
         return None;
     }
     let e = elapsed(app, app.dawn.sunrise, app.clock)?;
-    let (w, h) = lock_panel_size(app, tk);
-    let g = tk.r(0.375);
-    let origin = [g + 1.0, TITLEBAR + 1.0];
+    let (w, h) = (app.shell.window_w.max(1.), app.shell.window_h.max(1.));
     let (light, opacity) = if reduced(app) {
         (
             Light::night(LOCK_LIFT, ink(tk)),
@@ -409,19 +391,15 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
     let mark_w = crate::shell::wordmark::columns(pro) as f32 * MARK_CELL;
     let mark_h = crate::shell::wordmark::ROWS as f32 * MARK_CELL;
     let (mx, my) = match app.dawn.mark {
-        Some(m) => (m[0] - origin[0], m[1] - origin[1]),
+        Some(m) => (m[0], m[1]),
         None => ((w - mark_w) / 2.0, h * 0.42 - mark_h),
     };
     let sun_x = ((mx + mark_w / 2.0) / w).clamp(0.2, 0.8);
     let light = Light { sun_x, ..light };
     Some(
         el().key("dawn-sunrise")
-            .pin(Some(g), Some(TITLEBAR), Some(g), Some(g))
-            .radius(tk.r(1.0))
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(tk.background)
-            .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-            .border_layout()
-            .clip_rounded(tk.r(1.0))
             .opacity(opacity)
             .a11y_hidden()
             .child(backdrop(app, w, h, &light))
@@ -453,8 +431,7 @@ pub fn rng(seed: u32) -> impl FnMut() -> f64 {
 
 // ---- Scenes -------------------------------------------------------------------------------------
 
-/// The lock screen without a book behind it: an identity stands in, so the shell (not
-/// onboarding) draws, and the lock covers its page panel.
+/// A stand-in identity routes the scene to the locked shell.
 fn locked(a: &mut App) {
     a.onboarding.identity = Some(crate::onboarding::model::Identity {
         name: "Satoshi".into(),
@@ -546,7 +523,74 @@ mod tests {
         rt.state.dawn.field.stats().0
     }
 
-    /// The lock's night side is a still frame: once it settles it draws and asks for nothing.
+    #[test]
+    fn entry_sky_reaches_all_window_edges_behind_the_alpha_chip() {
+        for scene in ["art-lock", "onboarding-start", "onboarding-essentials"] {
+            let (_, apply) = SCENES
+                .iter()
+                .chain(crate::onboarding::SCENES)
+                .find(|(name, _)| *name == scene)
+                .unwrap();
+            let mut rt = runtime(*apply);
+            rt.state.prefs.alpha_visible = true;
+            // Simulate the Windows caption, a single Wayland close button,
+            // macOS traffic lights and a separate system frame.
+            let caption = 3. * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+            for (left, right) in [(0., caption), (0., 46.), (80., 0.), (0., 0.)] {
+                rt.set_chrome_insets(rune::ChromeInsets::new(left, right, 40.));
+                rt.frame(1. / 60.);
+                rt.frame(1. / 60.);
+                let elements = rt.elements();
+                let rect = |key| {
+                    elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .unwrap()
+                        .rect
+                };
+                assert_eq!(rect("dawn-field"), [0., 0., 1440., 900.], "{scene}");
+                let [x, y, w, h] = rect("sh-alpha");
+                assert!(x > left && y >= 0. && w > 0. && y + h <= 40., "{scene}");
+                let gap = 1440. - right - x - w;
+                assert!(
+                    (8. ..=16.).contains(&gap),
+                    "{scene}: gap {gap}, inset {right}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_meteor_reuses_the_settled_horizon_and_leaves_no_trail() {
+        let mut rt = runtime(locked);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.dawn.sky.sweep.is_some());
+        commits_over(&mut rt, 2.);
+        let drawn = renders(&rt);
+        rt.frame(11.5);
+        assert!(sky::meteor(&rt.state, 1280., 800., Ink::Night).is_some());
+        assert!(sky::meteor(&rt.state, 480., 640., Ink::Night).is_none());
+        assert!(rt.state.dawn.sky.sweep.is_none());
+        assert!(commits_over(&mut rt, 0.1) > 0);
+        assert_eq!(renders(&rt), drawn);
+        commits_over(&mut rt, 1.);
+        assert!(sky::meteor(&rt.state, 1280., 800., Ink::Night).is_none());
+        assert_eq!(commits_over(&mut rt, 0.5), 0);
+    }
+
+    #[test]
+    fn no_sky_motion_with_reduced_motion_or_during_an_attempt() {
+        let mut rt = runtime(locked);
+        rt.state.dawn.force_reduced = true;
+        rt.frame(0.2);
+        assert!(!rt.state.dawn.moving);
+        rt.state.dawn.force_reduced = false;
+        rt.state.lock.submitting = true;
+        rt.frame(0.2);
+        assert!(!rt.state.dawn.moving);
+    }
+
+    /// There are no frame requests between passes.
     #[test]
     fn a_still_lock_wakes_no_frames() {
         let mut rt = runtime(locked);
