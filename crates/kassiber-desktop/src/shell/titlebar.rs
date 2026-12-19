@@ -815,7 +815,19 @@ pub fn view(
             bar_button(tk, "sh-forward", &I::ARROW_RIGHT, &back_label(true), false)
                 .label(t("chrome:shell.forward"))
                 .on_press(|s: &mut App| s.go_forward()),
-        );
+        )
+        .children(super::navigation_title(app).map(|name| {
+            text(name)
+                .key("sh-page-title")
+                .role("heading")
+                .level(1)
+                .font(tk.tsm(600.))
+                .color(tk.fg)
+                .ml(tk.r(0.625))
+                .min_w(0.)
+                .shrink()
+                .truncate()
+        }));
 
     let right = row()
         .key("sh-right")

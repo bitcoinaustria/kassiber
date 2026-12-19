@@ -259,7 +259,7 @@ pub(crate) fn focused(app: &App) -> bool {
 /// for keyboard, mouse and trackpad navigation.
 pub(crate) fn task_back(app: &mut App) -> bool {
     if !focused(app) && !add::showing(app) {
-        return false;
+        return imports::back_from_plan(app);
     }
     if app.shell.popup.is_some() || app.shell.settings_open {
         app.shell.close_popups();

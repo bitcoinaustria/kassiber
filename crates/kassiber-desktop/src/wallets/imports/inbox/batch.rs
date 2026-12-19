@@ -392,33 +392,9 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
         .gap(tk.r(0.875))
         .instant_changes()
         .transition(rune::Transition::none());
-    let back = button(
-        tk,
-        "inbox-plan-back",
-        Variant::Ghost,
-        Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &t("common:actions.back"),
-        true,
-    )
-    .on_press(|a: &mut App| {
-        dismiss(a);
-    });
-    let mut head = row()
-        .center_y()
-        .flex_wrap()
-        .gap(tk.r(0.5))
-        .w_full()
-        .child(back)
-        .child(
-            text(t("connections:inbox.batch.plan"))
-                .font(tk.tbase(600.))
-                .color(tk.fg)
-                .role("heading"),
-        );
     if app.prefs.hide_sensitive() {
         return Some(
-            body.child(head).child(
+            body.child(
                 text(t("connections:inbox.batch.hidden"))
                     .font(tk.tsm(400.))
                     .color(tk.muted_fg),
@@ -427,7 +403,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
     }
     if plan.items.is_empty() {
         return Some(
-            body.child(head).child(
+            body.child(
                 text(t("connections:inbox.batch.empty"))
                     .font(tk.tsm(400.))
                     .color(tk.muted_fg)
@@ -436,7 +412,6 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
         );
     }
     let selected = plan.selected.len();
-    let all = selected == plan.items.len();
     let mut totals = Counts::default();
     for e in plan
         .items
@@ -447,22 +422,6 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
         totals.updated += e.counts.updated;
         totals.skipped += e.counts.skipped;
     }
-    head = head.child(row().grow(1.)).child(
-        button(
-            tk,
-            "inbox-plan-all",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &t(if all {
-                "connections:inbox.batch.none"
-            } else {
-                "connections:inbox.batch.all"
-            }),
-            true,
-        )
-        .on_press(|a: &mut App| toggle(a, None)),
-    );
     let mut panel = crate::ui::surface(tk).w_full();
     for (i, e) in plan
         .items
@@ -476,7 +435,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
         }
         panel = panel.child(line(app, cx, tk, e, plan.selected.contains(&e.index)));
     }
-    body = body.child(head).child(panel);
+    body = body.child(panel);
     if plan.items.len() > PAGE {
         body = body.child(pager(tk, plan.page, plan.items.len(), true));
     }
@@ -504,6 +463,20 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
                 .wrap(),
         );
     }
+    let select_all = button(
+        tk,
+        "inbox-plan-all",
+        Variant::Ghost,
+        Size::Sm,
+        None,
+        &t(if selected == plan.items.len() {
+            "connections:inbox.batch.none"
+        } else {
+            "connections:inbox.batch.all"
+        }),
+        true,
+    )
+    .on_press(|a: &mut App| toggle(a, None));
     let mut confirm = button(
         tk,
         "inbox-plan-apply",
@@ -523,7 +496,13 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
                 .center_y()
                 .gap(tk.r(1.))
                 .child(summary)
-                .child(confirm),
+                .child(
+                    row()
+                        .center_y()
+                        .gap(tk.r(0.375))
+                        .child(select_all)
+                        .child(confirm),
+                ),
         ),
     )
 }

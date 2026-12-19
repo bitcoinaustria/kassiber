@@ -457,6 +457,15 @@ pub(crate) fn context_title(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
 }
 
+/// Routes that place their heading in the title bar. Pages with an interactive
+/// title (for example the year picker) retain that control in their work area.
+fn navigation_title(app: &App) -> Option<String> {
+    match app.route.path() {
+        "/imports" => Some(crate::wallets::imports::title(app)),
+        _ => None,
+    }
+}
+
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
 pub fn page_title(path: &str) -> &'static str {
@@ -1221,7 +1230,7 @@ fn page_body(
                 .label(if app.locked {
                     t("chrome:shell.lockKassiber")
                 } else {
-                    page_title(app.route.path()).to_owned()
+                    navigation_title(app).unwrap_or_else(|| page_title(app.route.path()).to_owned())
                 })
                 .grow(1.0)
                 .min_w(0.0)

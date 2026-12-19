@@ -93,6 +93,18 @@ fn active(app: &App) -> bool {
 }
 
 impl State {
+    pub(super) fn reviewing(&self) -> bool {
+        self.plan.is_some()
+    }
+
+    pub(super) fn title(&self) -> String {
+        t(if self.reviewing() || self.applying.is_some() {
+            "connections:inbox.batch.plan"
+        } else {
+            "connections:inbox.title"
+        })
+    }
+
     pub(super) fn previewing(&self) -> bool {
         self.preview.is_some() || self.applying.is_some()
     }
@@ -1510,6 +1522,41 @@ mod tests {
                 .iter()
                 .any(|(k, _)| matches!(k.as_str(), "ui.wallets.create" | "ui.wallets.import_file"))
         );
+    }
+
+    #[test]
+    #[cfg(feature = "tooling")]
+    fn navigation_returns_to_the_same_sources_before_consuming_history() {
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            ..rune::AppSpec::new("Kassiber", (980., 700.), start, crate::view)
+        });
+        let mut rt = spec.headless_runtime((980., 700.), rune::Env::new(true, 1.));
+        rt.state.onboarding.identity = Some(Default::default());
+        rt.state.back = vec![Route("/connections".into())];
+        complementary_exports(&mut rt.state);
+        rt.state.wallets.imports.inbox.show_alternatives = true;
+        batch::scene(&mut rt.state);
+        let render = |rt: &mut rune::Runtime<App>| {
+            rt.invalidate();
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.accessibility_json().to_string()
+        };
+        let tree = render(&mut rt);
+        assert!(tree.contains(&t("connections:inbox.batch.plan")));
+        assert!(!tree.contains(&t("connections:inbox.title")));
+        rt.click("inbox-plan-all");
+        assert!(render(&mut rt).contains(&t("connections:inbox.batch.all")));
+        rt.click("sh-back");
+        assert!(render(&mut rt).contains(&t("connections:inbox.title")));
+        let inbox = &rt.state.wallets.imports.inbox;
+        assert!(inbox.plan.is_none() && inbox.preview.is_some() && inbox.show_alternatives);
+        rt.click("sh-back");
+        assert_eq!(rt.state.route.path(), "/connections");
     }
 
     #[test]

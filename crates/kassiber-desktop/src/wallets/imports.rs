@@ -1,11 +1,5 @@
-//! The Imports page: local file inspection and manual connection sources by category. The page header
-//! (heading, the watch-only note, back to Wallets & sources), the category tabs, and a grid of
-//! source tiles. A whole tile is the action: choosing a ready source opens the Add connection
-//! dialog on its setup step; a planned one is shown dimmed with its "Planned" tag.
-//!
-//! Redesigned with the button overhaul (docs/buttons.md): the web version's card around a list of
-//! bordered cards, each with its own Setup button and a "Selected" state that meant nothing here,
-//! became one level of tiles.
+//! Local file inspection, folder import and the manual connection catalog.
+//! The title bar identifies the current step and owns Back.
 
 use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
@@ -173,46 +167,12 @@ fn tile(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
-    let sm = app.shell.window_w <= 0.0 || app.shell.window_w >= 640.0;
-    let back_label = t("review:imports.connections");
-    let back = crate::ui::button::button(
-        tk,
-        "imports-back",
-        crate::ui::button::Variant::Outline,
-        crate::ui::button::Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &back_label,
-        true,
-    )
-    .on_press(|a: &mut App| a.navigate("/connections"));
-    let intro = col().grow(1.0).min_w(0.0).max_w(tk.r(48.0)).child(
-        text(t("connections:inbox.title"))
-            .font(tk.tbase(600.0))
-            .color(tk.fg)
-            .role("heading"),
-    );
-    let header = if sm {
-        row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .items_start()
-            .justify_between()
-            .child(intro)
-            .child(back)
-    } else {
-        col()
-            .w_full()
-            .gap(tk.r(0.625))
-            .child(intro)
-            .child(row().child(back))
-    };
     let page = col()
         .key("imports-page")
         .w_full()
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background)
-        .child(header.key("imports-header"))
         .child(inbox::view(app, cx, tk));
     if app.wallets.imports.inbox.previewing() {
         return page;
@@ -286,6 +246,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
 
 pub fn poll(_app: &mut App, _tx: &mut Tx) -> bool {
     false
+}
+
+pub(crate) fn title(app: &App) -> String {
+    app.wallets.imports.inbox.title()
+}
+
+pub(crate) fn has_plan(app: &App) -> bool {
+    app.route.path() == "/imports" && app.wallets.imports.inbox.reviewing()
+}
+
+pub(super) fn back_from_plan(app: &mut App) -> bool {
+    has_plan(app) && inbox::dismiss(app)
 }
 
 pub(super) fn leave(app: &mut App) {
