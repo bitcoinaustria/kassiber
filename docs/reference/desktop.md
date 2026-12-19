@@ -401,7 +401,9 @@ an existing tab and keeps edited previews open.
 
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
-resolves a transaction ID. Paste a complete Bitcoin address to find matching
+resolves a transaction ID. Search terms can match different fields on the
+same transaction, including a wallet name and an older tag. The eight-result
+limit applies after matching all terms. Paste a complete Bitcoin address to find matching
 wallets using the local Reconcile check. This uses the book's inventory,
 address lists and configured derivation coverage. Multiple matches stay
 visible and a missing match cannot establish that an address is external.

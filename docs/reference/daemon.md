@@ -329,6 +329,12 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
+The command palette calls `ui.transactions.list` with `match_all_terms: true`
+and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
+must occur literally in a field or tag on the same transaction. The filter
+applies before counting and paging and is bound to the cursor. Omitting the
+flag preserves the usual single-pattern search.
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display

@@ -1249,8 +1249,7 @@ fn request(raw: &str) -> Option<(&'static str, Value)> {
     if looks_like_txid(term) {
         return Some(("ui.transactions.resolve", json!({"query":term})));
     }
-    // The list uses SQL LIKE. Keep wildcards literal by searching those
-    // queries in the snapshot alone, as for exact whole-satoshi amounts.
+    // Keep wildcard-like input and exact whole-satoshi amounts local to the snapshot.
     if term.chars().count() < 3
         || term.contains(['%', '_'])
         || term.parse::<i64>().is_ok()
@@ -1258,7 +1257,10 @@ fn request(raw: &str) -> Option<(&'static str, Value)> {
     {
         return None;
     }
-    Some(("ui.transactions.list", json!({"query":term,"limit":8})))
+    Some((
+        "ui.transactions.list",
+        json!({"query":term,"match_all_terms":true,"limit":8}),
+    ))
 }
 
 /// Wait until typing pauses. Refreshing a book invalidates the previous answer
@@ -1927,11 +1929,14 @@ mod tests {
         ] {
             let mut a = quiet_app();
             a.shell.toggle(Popup::Search);
-            a.shell.search = rune::TextEdit::new("tx invoice");
+            a.shell.search = rune::TextEdit::new("tx shop invoice");
             let kind = "ui.transactions.list";
             assert_eq!(
                 request(&a.shell.search.text),
-                Some((kind, json!({"query":"invoice","limit":8})))
+                Some((
+                    kind,
+                    json!({"query":"shop invoice","match_all_terms":true,"limit":8})
+                ))
             );
             let id = inject_lookup(&mut a, kind);
             match case {
@@ -1952,7 +1957,7 @@ mod tests {
             );
             a.pump();
             assert!(a.read(kind).is_none());
-            a.shell.search = rune::TextEdit::new("tx invoice");
+            a.shell.search = rune::TextEdit::new("tx shop invoice");
             a.prefs.privacy = crate::app::Privacy::Normal;
             a.locked = false;
             let txs = found(&a, Group::Transactions);
