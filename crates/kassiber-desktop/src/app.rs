@@ -1374,9 +1374,11 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep search results, extension payloads and private page drawings in their owning screen only.
+        // Keep extension payloads and private page drawings in their owning screen only.
         if reply.error.is_none()
-            && !matches!(tag, "app.revision" | "shell.resolve")
+            && tag != "app.revision"
+            // Search replies belong only to the open palette.
+            && tag != "shell.resolve"
             && kind != "ui.reports.preview_layout"
             && !kind.starts_with("ui.extensions.")
         {
