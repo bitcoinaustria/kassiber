@@ -1437,7 +1437,9 @@ privacy rules are in
   On macOS the event thread publishes one host-only pasteboard item with
   the concealed and transient nspasteboard.org types. The
   `kassiber-clipboard` worker handles timed clearing. Windows and Linux use
-  Rune's `copy_secret`. **Settings → Privacy → Clear clipboard after copy**
+  Rune's `copy_secret`. The descriptor viewer waits for Rune to confirm the
+  copy before showing success. It cancels a still-pending write after five
+  seconds or when the view is dismissed. **Settings → Privacy → Clear clipboard after copy**
   (`clearClipboard`) sets the 30-second clear. Locking the session and
   quitting clear a copy that is still held.
 - **Hide amounts while the screen is shared** (`hideAmountsWhileScreenShared`

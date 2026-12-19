@@ -1304,9 +1304,12 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   clipboard history and cloud clipboard. On Linux it carries
   `x-kde-passwordManagerHint=secret`, which Klipper and history tools that read
   the hint honor; other history tools may still record it. With **Clear
-  clipboard after copy** (on by default) a copy is cleared after 30 seconds,
-  but only if the clipboard still holds it (compared by change count, so a
-  later copy by the user is never cleared). A copy still held is also cleared
+  clipboard after copy** (on by default) Kassiber requests clearing after
+  30 seconds if the clipboard still holds its copy. On macOS a fresh random ID
+  identifies the item when Kassiber records its change count. Kassiber checks
+  that count again just before clearing. AppKit has no atomic conditional clear,
+  so a simultaneous copy in another app during that final gap can be lost.
+  A copy still held is also cleared
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
   copy is held for 24 hours and then cleared if unchanged. The public output

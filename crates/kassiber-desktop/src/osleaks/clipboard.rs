@@ -35,11 +35,12 @@ pub const CLEAR_DELAY: Duration = crate::settings::effects::CLIPBOARD_CLEAR_DELA
 /// How long Windows and Linux keep a copy when clearing is off (see the module docs).
 pub const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The pasteboard types a macOS copy carries: the text, then the two nspasteboard.org markers.
-pub const MAC_TYPES: [&str; 3] = [
+/// The text, the two nspasteboard.org markers and a fresh, content-free copy ID.
+pub const MAC_TYPES: [&str; 4] = [
     "public.utf8-plain-text",
     "org.nspasteboard.ConcealedType",
     "org.nspasteboard.TransientType",
+    "org.kassiber.copy-id",
 ];
 /// The clipboard format Rune's secret copy adds on Windows.
 pub const WINDOWS_MARKS: [&str; 1] = ["ExcludeClipboardContentFromMonitorProcessing"];
@@ -123,23 +124,29 @@ pub fn copy(app: &App, tx: &mut Tx, value: impl Into<String>) {
     write(tx, value.into(), plan);
 }
 
+pub(crate) enum Publication {
+    Complete(bool),
+    Queued(rune::SecretCopy),
+}
+
 /// A public descriptor reveals the entire account. Keep this explicit
 /// handoff local and time bounded even if ordinary copies are kept.
-pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) -> bool {
+pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) -> Publication {
     write(tx, value.to_owned(), plan(Platform::current(), true))
 }
 
-fn write(tx: &mut Tx, value: String, plan: Plan) -> bool {
+fn write(tx: &mut Tx, value: String, plan: Plan) -> Publication {
     let value = zeroize::Zeroizing::new(value);
     if crate::persist::file::tooling_run() {
         RECORDED.with(|r| r.borrow_mut().push(plan));
-        return true;
+        return Publication::Complete(true);
     }
     match plan.writer {
-        Writer::Pasteboard { .. } => native::publish(&value, plan.clear_after),
+        Writer::Pasteboard { .. } => {
+            Publication::Complete(native::publish(&value, plan.clear_after))
+        }
         Writer::RuneSecret { .. } => {
-            let _ = tx.copy_secret(value.to_string(), plan.clear_after.unwrap_or(KEEP));
-            true
+            Publication::Queued(tx.copy_secret(value.to_string(), plan.clear_after.unwrap_or(KEEP)))
         }
     }
 }
@@ -167,8 +174,7 @@ pub struct Held {
 }
 
 /// What the worker does with a held copy at `now` when the pasteboard's change count is
-/// `current`: (still held, clear now). A changed count means the user copied something else,
-/// which is never cleared.
+/// `current`: (still held, clear now). A changed count retires the timer.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // macOS-only path (and its tests)
 pub fn expire(held: Option<Held>, now: std::time::Instant, current: isize) -> (Option<Held>, bool) {
     match held {
@@ -232,10 +238,11 @@ mod native {
     fn tick() {
         let mut h = held();
         let pb = general();
-        let (keep, clear) = expire(*h, Instant::now(), unsafe { change_count(pb) });
+        let current = unsafe { change_count(pb) };
+        let (keep, clear) = expire(*h, Instant::now(), current);
         *h = keep;
         if clear {
-            unsafe { clear_contents(pb) };
+            unsafe { clear_if_current(pb, current) };
         }
     }
 
@@ -261,9 +268,7 @@ mod native {
         let mut h = held();
         let Some(copy) = h.take() else { return };
         let pb = general();
-        if unsafe { change_count(pb) } == copy.count {
-            unsafe { clear_contents(pb) };
-        }
+        unsafe { clear_if_current(pb, copy.count) };
     }
 
     fn general() -> *mut AnyObject {
@@ -274,16 +279,41 @@ mod native {
         unsafe { msg_send![pb, changeCount] }
     }
 
-    unsafe fn clear_contents(pb: *mut AnyObject) {
-        let _: isize = unsafe { msg_send![pb, clearContents] };
+    // AppKit has no conditional clear. Check immediately before clearing,
+    // including after the timer's decision to expire a copy.
+    unsafe fn clear_if_current(pb: *mut AnyObject, count: isize) {
+        if unsafe { change_count(pb) } == count {
+            let _: isize = unsafe { msg_send![pb, clearContents] };
+        }
     }
 
-    /// Stage all three representations privately before replacing the pasteboard.
+    /// Do not adopt another application's change count if it wrote between
+    /// writeObjects and our first read. Only read the private copy ID.
+    unsafe fn published_count(pb: *mut AnyObject, expected: &NSString) -> Result<isize, ()> {
+        unsafe {
+            let count = change_count(pb);
+            let actual: Option<Retained<NSString>> =
+                msg_send![pb, stringForType: &*NSString::from_str(MAC_TYPES[3])];
+            if actual.as_deref() == Some(expected) && change_count(pb) == count {
+                Ok(count)
+            } else {
+                Err(())
+            }
+        }
+    }
+
+    /// Stage all representations privately before replacing the pasteboard.
     unsafe fn write_board(pb: *mut AnyObject, text: &str) -> Result<isize, ()> {
         autoreleasepool(|_| unsafe {
             let item: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+            let uuid: Retained<AnyObject> = msg_send![class!(NSUUID), UUID];
+            let id: Retained<NSString> = msg_send![&*uuid, UUIDString];
             for (i, ty) in MAC_TYPES.iter().enumerate() {
-                let value = NSString::from_str(if i == 0 { text } else { "" });
+                let value = match i {
+                    0 => NSString::from_str(text),
+                    3 => id.clone(),
+                    _ => NSString::from_str(""),
+                };
                 let ty = NSString::from_str(ty);
                 let ok: Bool = msg_send![&*item, setString: &*value, forType: &*ty];
                 if !ok.as_bool() {
@@ -291,12 +321,18 @@ mod native {
                 }
             }
             let items = NSArray::from_slice(&[&*item]);
-            let _: isize = msg_send![pb, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+            let prepared: isize =
+                msg_send![pb, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
             let ok: Bool = msg_send![pb, writeObjects: &*items];
-            if !ok.as_bool() {
-                return Err(());
+            if ok.as_bool()
+                && let Ok(count) = published_count(pb, &id)
+            {
+                return Ok(count);
             }
-            Ok(change_count(pb))
+            // A failed readback must not leave an untracked copy in the
+            // generation AppKit granted us. Never adopt a later generation.
+            clear_if_current(pb, prepared);
+            Err(())
         })
     }
 
@@ -322,7 +358,14 @@ mod native {
                 let text: Option<Retained<NSString>> =
                     msg_send![&*pb, stringForType: &*NSString::from_str(MAC_TYPES[0])];
                 assert_eq!(text.map(|t| t.to_string()).as_deref(), Some("bc1qtest"));
-                clear_contents(raw);
+                let old_id: Retained<NSString> =
+                    msg_send![&*pb, stringForType: &*NSString::from_str(MAC_TYPES[3])];
+                let replacement = write_board(raw, "next").expect("replace");
+                assert!(published_count(raw, &old_id).is_err());
+                clear_if_current(raw, count);
+                assert_eq!(change_count(raw), replacement);
+                clear_if_current(raw, replacement);
+                assert_ne!(change_count(raw), replacement);
                 assert_ne!(change_count(raw), count);
                 let _: () = msg_send![&*pb, releaseGlobally];
             });
