@@ -988,6 +988,11 @@ stored with an English reason whatever the app's language, like accepted and
 entered prices. `/quarantine` and `kassiber://quarantine`
 open Review, and the native menu's Review item keeps Quarantine's shortcut.
 
+Review also lists stored report blockers, including unresolved loan
+collateral. It reads stored data on entry and after the book changes.
+The all-clear state requires an explicit ready result for the current book.
+The sidebar count still measures the journal and transfer queues.
+
 Reports shows one tax year from `ui.reports.capital_gains`: whether it can be
 filed, its result and how that result is built, and the files that carry it.
 It lists no rows; those stay on Transactions. Proceeds, cost basis, and
@@ -1003,15 +1008,20 @@ Rows dated before 2022 have no crypto field in any year. 2022 is reported
 whole under the new rules, as if the taxpayer opted for them for January and
 February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
 screen does not recognise reads as generic, never as Austrian. While the
-completeness read is still loading, the readiness pill says so and nothing is
+completeness read is still loading, the readiness notice says so and nothing is
 marked Provisional; a failed read or one without completeness stays
 "Completeness unknown". The page also reads the core's report barrier
 (`ui.report.blockers`, the same maintained read as the report): its own checks
 name the specific cause first, but the year never reads "Ready for reports"
 while the core answers `ready: false`, has not answered, or failed to answer;
 the notice then shows the core's first blocker (a pending Silent Payments scan,
-for example) and how many more there are. When a readiness notice names a
-blocker, the header pill is hidden rather than repeating it.
+for example) and how many more there are. The notice wraps above the metrics.
+When collateral is the only blocker, the notice links to the affected
+transaction. A refresh failure links to Wallets & sources to check the
+connection, since that failure may be known only to the current report
+request. With several blockers, open Review to see stored blockers and
+the number of unresolved collateral groups. The collateral entry in Review
+and any PDF preview blocked by collateral link to the same transaction.
 
 The breakdown card starts with a compact annual summary. An Austrian book
 shows E 1kv fields 172, 174 and 176 with the core's cent amounts. KZ 801

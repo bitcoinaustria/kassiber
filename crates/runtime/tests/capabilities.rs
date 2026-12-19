@@ -188,6 +188,7 @@ fn tables_match_python() {
         ),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
+        ("ui.report.blockers.snapshot", "ui.journals.snapshot"),
         // Linking an existing wallet to a BTCPay store: operator, like its setup.
         (
             "ui.connections.btcpay.attach",

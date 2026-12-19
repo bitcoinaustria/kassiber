@@ -26,6 +26,7 @@ struct FakeBook {
     written: Vec<Value>,
     audits: Vec<Value>,
     auto_sync: Option<Value>,
+    blockers: Option<Value>,
     previewed: Option<Result<Value, String>>,
     in_scope: bool,
     context: (Value, Value),
@@ -97,6 +98,9 @@ impl Book for FakeBook {
     }
     fn report_blockers(&mut self, auto_sync: Option<&Value>) -> Result<Value, ToolError> {
         self.reads.push("ui.report.blockers".into());
+        if let Some(snapshot) = &self.blockers {
+            return Ok(snapshot.clone());
+        }
         Ok(dict([("ready", Value::Bool(auto_sync.is_none()))]))
     }
     fn dataset_preview(&mut self, _arguments: &Value) -> Result<Value, ToolError> {
@@ -161,6 +165,7 @@ fn book() -> FakeBook {
         written: Vec::new(),
         audits: Vec::new(),
         auto_sync: None,
+        blockers: None,
         previewed: None,
         in_scope: true,
         context: (s("w1"), s("p1")),
@@ -1519,6 +1524,109 @@ fn dataset_imports_are_bound_to_the_completed_preview() {
             .contains(&"ui.chain_analysis.datasets.import:gui".to_string()),
         "{:?}",
         fake.reads
+    );
+}
+
+#[test]
+fn failed_refresh_attaches_only_the_sync_blocker_to_other_tools() {
+    let mut fake = book();
+    fake.auto_sync = Some(dict([("ok", Value::Bool(false))]));
+    let snapshot = dict([
+        ("ready", Value::Bool(false)),
+        (
+            "blockers",
+            Value::List(vec![
+                dict([
+                    ("id", s("loan_return_unresolved")),
+                    ("group_count", 3.into()),
+                    ("transaction_id", s("collateral-row")),
+                ]),
+                dict([
+                    ("id", s("sync_failed")),
+                    ("severity", s("blocking")),
+                    ("sources", Value::List(vec![s("source-row")])),
+                ]),
+            ]),
+        ),
+        ("health", dict([("label", s("book-label"))])),
+    ]);
+    fake.blockers = Some(snapshot.clone());
+    let result = run(&mut fake, &mut empty(), "ui.rates.coverage", empty(), true);
+    let attachment = get(&result, "auto_report_blockers").unwrap();
+    assert_eq!(
+        get(attachment, "data"),
+        Some(&dict([
+            ("ready", Value::Bool(false)),
+            (
+                "blockers",
+                Value::List(vec![dict([
+                    ("id", s("sync_failed")),
+                    ("severity", s("blocking")),
+                ])])
+            ),
+        ]))
+    );
+
+    let direct = run(
+        &mut fake,
+        &mut empty(),
+        "ui.report.blockers",
+        empty(),
+        false,
+    );
+    assert_eq!(
+        get(get(&direct, "envelope").unwrap(), "data"),
+        Some(&snapshot)
+    );
+    assert!(get(&direct, "auto_report_blockers").is_none());
+}
+
+#[test]
+fn automatic_readiness_keeps_the_warning_and_reserves_collateral_details_for_direct_calls() {
+    let mut fake = book();
+    let snapshot = dict([
+        ("ready", Value::Bool(false)),
+        (
+            "blockers",
+            Value::List(vec![dict([
+                ("id", s("loan_return_unresolved")),
+                ("daemon_kind", s("ui.loans.list")),
+                ("transaction_id", s("collateral-row")),
+                ("group_count", 3.into()),
+            ])]),
+        ),
+    ]);
+    fake.blockers = Some(snapshot.clone());
+    let mut state = dict([(
+        "advertised_tools",
+        Value::List(vec![s("ui_report_blockers")]),
+    )]);
+    let mut records = Vec::new();
+    let context = kassiber_ai::executor::run_auto_reads(
+        &[kassiber_ai::planner::AutoRead {
+            name: "ui.report.blockers",
+            arguments: empty(),
+        }],
+        &mut Runtime {
+            data_root: "/data",
+            state: &mut state,
+        },
+        &mut fake,
+        &mut |record| records.push(record),
+        &|| false,
+    )
+    .unwrap();
+    for output in [context, model_output(&Value::List(records))] {
+        assert!(output.contains("loan_return_unresolved"));
+        assert!(output.contains("ui.loans.list"));
+        assert!(!output.contains("group_count"));
+        assert!(!output.contains("transaction_id"));
+        assert!(!output.contains("collateral-row"));
+    }
+    let direct = run(&mut fake, &mut state, "ui_report_blockers", empty(), false);
+    assert_eq!(
+        get(get(&direct, "envelope").unwrap(), "data"),
+        Some(&snapshot)
     );
 }
 

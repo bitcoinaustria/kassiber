@@ -413,11 +413,17 @@ document bytes, backend identities, descriptors, xpubs, and raw importer JSON
 are removed before provider context. The kind is AI-only and intentionally
 absent from the desktop invoke allowlist.
 
-`ui.report.blockers` (read, arguments ignored) is the core's report-readiness
-barrier: `ready` and the `blockers` that hold the book's reports back. It is
-a maintained read like `ui.reports.capital_gains` (a book whose report-read
-refresh policy is on may refresh first; nothing else leaves the machine). The
-AI tools and the desktop Reports page read it.
+`ui.report.blockers` returns the core's `ready` verdict and the book's
+`blockers`. By default this is a maintained read like
+`ui.reports.capital_gains`. A book whose report-read refresh policy is on
+may refresh first. Desktop Review uses `ui.report.blockers.snapshot` to read
+stored state without maintenance. Older daemons reject this distinct request,
+and Review then shows readiness as unavailable. The Reports page and AI tools
+keep their existing refresh policies. The collateral blocker includes the
+number of unresolved groups in `group_count` and the `transaction_id` of
+the first group's invalid entry or latest unmatched return.
+Strict report failures with code `loan_return_unresolved` include the first
+such target in `details.transaction_id`.
 
 `ui.transfers.dismissals.list` reads the profile's transfer-candidate
 dismissals (`include_expired`, `limit` up to 500) with both legs' full ids,
@@ -471,7 +477,10 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. Chat requires explicit consent for the first profile list
+categories. Its readiness section omits the collateral blocker's
+`group_count` and `transaction_id`.
+
+Chat requires explicit consent for the first profile list
 or book-set overview per answer, including in full access mode. Both reads
 are limited to the original workspace and keep every book boundary visible.
 The consent record has `can_allow_session: false`. An explicit

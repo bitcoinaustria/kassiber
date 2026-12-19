@@ -1573,6 +1573,13 @@ external services and import new transactions. Automatic refresh results are
 redacted before they enter AI/UI tool metadata; exact backend URLs are not sent
 to the provider. If any source refresh row fails, the maintenance/report-blocker
 path returns a blocking `sync_failed` item instead of saying reports are ready.
+For other tools, the `auto_report_blockers` attachment includes only the readiness
+flag and the sync failure's ID, severity, title, explanation and suggested action.
+It omits source lists, collateral links and other readiness details.
+A later `ui_report_blockers` call in the same turn reads the current stored
+blockers. It skips an already attempted refresh and can omit a failure recorded
+only in the earlier response. A later `ready: true` therefore does not rule
+out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
@@ -2402,6 +2409,13 @@ Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
 also consent-gated and invalidate journals. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
 marks automatically or add graph addresses to the AI loan tools.
+For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
+the number of unresolved groups and the first affected transaction's internal
+ID so the assistant can look up the entry. Automatic context reads of the
+same tool keep the warning and suggested action and omit both fields. The
+readiness section of `ui_review_worklist` applies the same restriction whether
+requested explicitly or included by default. Changing a loan still requires
+separate consent.
 
 Suggestion seeding (`ui_btcpay_provenance_suggest`, `ui_source_funds_suggest`)
 is consent-gated too: both upsert unreviewed link rows and commit, so neither

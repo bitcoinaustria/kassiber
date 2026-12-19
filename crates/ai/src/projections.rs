@@ -315,6 +315,45 @@ pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     }
 }
 
+fn blocker_summary(item: &Value) -> Value {
+    only(item, &["id", "severity", "title", "detail", "daemon_kind"])
+}
+
+/// Automatic context and the worklist keep the collateral warning and its
+/// action. Only a direct ui.report.blockers call gets the drill-down fields.
+pub fn readiness_summary(mut snapshot: Value, limit: usize) -> Value {
+    if let Some(Value::List(items)) = get(&snapshot, "blockers") {
+        let rows = items
+            .iter()
+            .take(limit)
+            .map(|item| {
+                if get(item, "id") == Some(&s("loan_return_unresolved")) {
+                    blocker_summary(item)
+                } else {
+                    item.clone()
+                }
+            })
+            .collect();
+        set(&mut snapshot, "blockers", Value::List(rows));
+    }
+    snapshot
+}
+
+/// An unrelated read only needs the outcome of its failed refresh. Keep the
+/// full readiness snapshot, including collateral links, for ui.report.blockers.
+pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
+    let mut result = only(snapshot, &["ready"]);
+    if let Some(Value::List(items)) = get(snapshot, "blockers") {
+        let failures = items
+            .iter()
+            .filter(|item| get(item, "id") == Some(&s("sync_failed")))
+            .map(blocker_summary)
+            .collect();
+        set(&mut result, "blockers", Value::List(failures));
+    }
+    result
+}
+
 /// `snapshot_to_dict_for_ai(snapshot)` plus the capabilities and the
 /// connection block without its id (`_lightning_node_snapshot_payload_for_ai`),
 /// from the operator's full projection. Fields are kept by name, so the
@@ -2174,6 +2213,37 @@ mod tests {
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn worklist_keeps_the_collateral_warning_without_its_drill_down() {
+        let warning = dict([
+            ("id", s("loan_return_unresolved")),
+            ("severity", s("blocking")),
+            ("title", s("Review collateral returns")),
+            ("detail", s("Check unlinked returns")),
+            ("daemon_kind", s("ui.loans.list")),
+        ]);
+        let mut full = warning.clone();
+        set(&mut full, "group_count", 3.into());
+        set(&mut full, "transaction_id", s("collateral-row"));
+        let other = dict([
+            ("id", s("sync_failed")),
+            ("counts", dict([("sources", 2.into())])),
+        ]);
+        let snapshot = dict([
+            ("ready", Value::Bool(false)),
+            (
+                "blockers",
+                Value::List(vec![full, other.clone(), dict([("id", s("third"))])]),
+            ),
+        ]);
+        let result = readiness_summary(snapshot, 2);
+        assert_eq!(get(&result, "ready"), Some(&Value::Bool(false)));
+        assert_eq!(
+            get(&result, "blockers"),
+            Some(&Value::List(vec![warning, other]))
+        );
     }
 
     #[test]
