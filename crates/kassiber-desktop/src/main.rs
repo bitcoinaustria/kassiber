@@ -210,7 +210,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
     // Overlays (popovers, menus, dialogs, sheets, tooltips) mount above everything.
     let mut layer: Vec<El> = Vec::new();
     // Welcome (`/` without an identity) draws its own frame, without the shell.
-    if onboarding::shows(app) && !settings::showing(app) {
+    if onboarding::shows(app) {
         let body = onboarding::root(app, cx, &mut layer);
         return rune_kit::root(body, layer)
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
@@ -349,7 +349,7 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // A suspended page must not consume input or run shortcuts behind Settings.
     if settings::showing(app) {
-        return settings::on_key(app, ev, tx);
+        return settings::on_key(app, ev, tx) || native::on_key(app, ev, tx);
     }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)

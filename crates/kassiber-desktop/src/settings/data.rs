@@ -269,7 +269,7 @@ pub fn review_point(app: &mut App, id: &str) {
         return;
     }
     super::open_section(app, "data#backup");
-    if !app.shell.settings_open || super::current(app) != super::DATA {
+    if !super::showing(app) || super::current(app) != super::DATA {
         return;
     }
     reset(app);
@@ -1000,6 +1000,7 @@ mod tests {
         assert_eq!(p, &json!({"restore_point":id,"write_actions":[action]}));
         assert!(messages[0].tool_calls.is_empty());
         let mut app = quiet_app();
+        app.onboarding.identity = Some(Default::default());
         app.locked = true;
         review_point(&mut app, id);
         assert!(app.settings.backup.point.is_none());

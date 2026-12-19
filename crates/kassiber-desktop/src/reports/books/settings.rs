@@ -2240,6 +2240,7 @@ mod reseed_tests {
         use crate::settings::{self, subpage};
 
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         settings::open_section(&mut a, "book");
         form(&mut a).page = true;
         seed(&mut a, saved("FIFO"));

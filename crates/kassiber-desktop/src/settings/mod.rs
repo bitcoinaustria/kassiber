@@ -381,11 +381,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// The work of `poll` that needs no `Tx` (also run by `prime`).
 fn step(app: &mut App) -> bool {
-    if app.locked
-        || app.prefs.hide_sensitive()
-        || !app.shell.settings_open
-        || current(app) != EXTENSIONS
-    {
+    if app.shell.settings_open && !available(app) {
+        close(app);
+    }
+    if app.prefs.hide_sensitive() || !app.shell.settings_open || current(app) != EXTENSIONS {
         app.settings.extensions.clear_if_active();
     }
     if !app.shell.settings_open {
@@ -521,7 +520,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     extensions::on_reply(app, tag, r);
     if tag == "app.profiles"
         && r.error.is_none()
-        && app.shell.settings_open
+        && showing(app)
         && current(app) == BOOK
         && !app.reports.books.form.page
     {
@@ -597,8 +596,18 @@ pub fn refresh_backends(app: &mut App) {
     );
 }
 
+// Use the same identity gate as Welcome. The profiles snapshot can still be loading.
+fn available(app: &App) -> bool {
+    app.onboarding.identity.is_some() && !app.locked && app.onboarding.import_root_error.is_none()
+}
+
 pub fn showing(app: &App) -> bool {
-    app.shell.settings_open && !app.locked && app.onboarding.import_root_error.is_none()
+    app.shell.settings_open && available(app)
+}
+
+/// Reopen the last visible section from the shell or command palette.
+pub fn open(app: &mut App) {
+    open_index(app, current(app));
 }
 
 /// Leave one level at a time, keeping the return route and history intact.
@@ -667,7 +676,7 @@ pub fn open_index(app: &mut App, i: usize) -> bool {
 /// Check the destination before prompting. Keep the whole link for a
 /// confirmed discard, including any row or form it requested.
 fn open_target(app: &mut App, i: usize, link: Option<&str>) -> bool {
-    if app.locked || !visible(app, i) || app.settings.discard.is_some() {
+    if !available(app) || !visible(app, i) || app.settings.discard.is_some() {
         return false;
     }
     if app.shell.settings_open {
@@ -726,6 +735,9 @@ pub fn prime(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         step(app);
+        if !showing(app) {
+            return;
+        }
         app.pump();
         let settled = app
             .pending
@@ -1277,6 +1289,7 @@ fn add_cert_dialog(
 }
 
 fn open_scene(a: &mut App, i: usize) {
+    a.onboarding.identity.get_or_insert_with(Default::default);
     a.shell.settings_open = true;
     a.shell.settings_section = i;
     prime(a);
@@ -1964,6 +1977,7 @@ mod tests {
     #[test]
     fn search_honours_section_guards_and_unsaved_form_changes() {
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.developer_tools = false;
         a.locked = false;
         open_section(&mut a, "bitcoin#addBackend");
@@ -2108,28 +2122,119 @@ mod tests {
         assert_eq!(rt.state.forward[0].0, "/reports");
     }
 
-    #[test]
-    fn native_navigation_waits_for_discard_before_changing_history() {
-        use crate::native::intent::{Intent, dispatch};
+    fn shortcut(rt: &mut rune::Runtime<App>, key: char, shift: bool) {
+        rt.key(KeyEvent {
+            key: Key::Command(key),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                logo: cfg!(target_os = "macos"),
+                shift,
+                ..Default::default()
+            },
+        });
+        rt.frame(1. / 60.);
+    }
 
-        let mut a = crate::app::tests::quiet_app();
-        a.onboarding.identity = Some(Default::default());
-        a.route = crate::app::Route("/transactions".into());
-        a.reads.insert(
+    #[test]
+    fn native_shortcuts_respect_focused_edits_and_wait_for_discard() {
+        use crate::native::intent::Intent;
+
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.reads.insert(
             "ui.profiles.snapshot".into(),
             crate::scene_reply(json!({"activeProfileId":"p"}), None),
         );
-        open_section(&mut a, "bitcoin#addBackend");
-        a.settings.backend.name.text = "draft".into();
-        dispatch(&mut a, &Intent::Navigate("/reports"));
-        assert_eq!(a.route.path(), "/transactions");
-        assert!(a.back.is_empty());
-        assert!(a.settings.discard.is_some());
-        subpage::discard_confirmed(&mut a);
-        assert!(!showing(&a));
-        assert_eq!(a.route.path(), "/reports");
-        a.go_back();
-        assert_eq!(a.route.path(), "/transactions");
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        rt.key(KeyEvent {
+            key: Key::Text("draft".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', false);
+        assert_eq!(rt.state.settings.backend.name.selected(), "draft");
+        assert!(rt.state.settings.discard.is_none());
+
+        rt.state.busy.syncing = true;
+        shortcut(&mut rt, 'r', false);
+        assert!(!rt.state.shell.sync_card_open);
+        rt.state.busy.syncing = false;
+        shortcut(&mut rt, '1', false);
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Navigate("/overview")))
+        );
+        assert_eq!(rt.state.route.path(), "/transactions");
+        assert!(rt.state.back.is_empty());
+        rt.click("set-discard-cancel");
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.discard.is_none());
+        assert_eq!(rt.state.settings.backend.name.text, "draft");
+
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, 'a', true);
+        assert!(rt.state.wallets.add.deferred.is_none());
+        assert_eq!(rt.state.route.path(), "/transactions");
+        assert_eq!(
+            rt.state.settings.discard,
+            Some(subpage::After::Native(Intent::Action("add-wallet")))
+        );
+        shortcut(&mut rt, '1', false);
+        rt.click("set-discard-ok");
+        rt.frame(1. / 60.);
+        assert!(!showing(&rt.state));
+        assert_eq!(rt.state.route.path(), "/connections");
+        assert_eq!(rt.state.wallets.add.deferred, Some("descriptor"));
+        rt.state.go_back();
+        assert_eq!(rt.state.route.0, "/transactions?test=1");
+
+        rt.state.navigate("/settings/privacy");
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, '1', false);
+        assert_eq!(rt.state.route.path(), "/overview");
+        assert!(!showing(&rt.state));
+    }
+
+    #[test]
+    fn welcome_drops_settings_shortcuts_links_and_menu_even_with_a_cached_profile() {
+        use crate::native::menu;
+
+        let mut rt = settings_runtime((980., 700.));
+        crate::onboarding::enter_welcome_with(&mut rt.state, false);
+        rt.state.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"stale"}), None),
+        );
+        rt.frame(1. / 60.);
+        shortcut(&mut rt, ',', false);
+        shortcut(&mut rt, 'k', false);
+        assert!(rt.state.shell.popup.is_none());
+        assert!(!rt.state.shell.settings_open);
+        assert!(!menu::MenuState::of(&rt.state).enabled(menu::Gate::Workspace));
+        rt.update(|a, tx| {
+            menu::fire(a, tx, menu::OPEN_SETTINGS);
+            menu::fire(a, tx, "kassiber:settings:data");
+            a.navigate("/settings/book");
+        });
+        rt.frame(1. / 60.);
+        assert!(crate::onboarding::shows(&rt.state));
+        assert!(!rt.state.shell.settings_open);
+        assert!(rt.state.settings.pending_anchor.is_none());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("set-page"))
+        );
+        step(&mut rt.state);
+        assert!(!rt.state.settings.was_open);
+        assert!(rt.state.settings.busy.is_empty());
+        rt.state.onboarding.identity = Some(Default::default());
+        assert!(!showing(&rt.state));
     }
 
     #[test]
@@ -2173,6 +2278,7 @@ mod tests {
     #[test]
     fn a_late_book_snapshot_only_opens_the_requested_page_once() {
         let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
         let reply = crate::scene_reply(
             json!({
                 "activeWorkspaceId":"w", "activeProfileId":"p",

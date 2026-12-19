@@ -387,12 +387,14 @@ select a match. Enter opens the selected result, initially the first.
 Choosing a setting reveals and highlights its row. Escape, `Cmd/Ctrl+[`,
 Alt+Left and the mouse Back button step out one level at a time. They
 clear a search, return from a form or Book review, then leave Settings.
-Leaving an edited form or Book settings asks before discarding changes.
+Leaving an edited form or Book settings asks before discarding changes,
+including when you use a page shortcut or Cmd/Ctrl+Shift+A to add a wallet.
 Cancelling keeps the draft.
 
 Each section keeps its `/settings/<slug>` route for links, the native menu,
 app search and `kassiber://` intents. Opening logs, resuming setup or locking
-the app closes Settings. Requests made while locked are dropped.
+the app closes Settings. Settings requires an open book. Requests made
+while locked or on Welcome are dropped.
 
 The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
 everyday actions with their shortcuts, before anything is typed. The

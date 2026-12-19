@@ -144,7 +144,7 @@ pub static ENTRIES: &[Entry] = &[
         Place::App,
         Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
-        Always,
+        Workspace,
     ),
     // File
     item(
@@ -316,7 +316,7 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.group.general"),
         None,
-        Always,
+        Workspace,
     ),
     sep(SETTINGS),
     item(
@@ -324,42 +324,42 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.section.privacy.label"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:display",
         SETTINGS,
         Text::Key("chrome:header.display"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:security",
         SETTINGS,
         Text::Key("onboarding:steps.security"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:backends",
         SETTINGS,
         Text::Key("chrome:nativeMenu.syncBackends"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:ai",
         SETTINGS,
         Text::Key("nav:book.assistant"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:data",
         SETTINGS,
         Text::Key("chrome:nativeMenu.localData"),
         None,
-        Always,
+        Workspace,
     ),
     // Window: Rune's Minimize (⌘M), then Zoom · — · Bring Main Window to Front. Rune's Close
     // stays below them (Rune can't drop a standard item); File › Close Window takes its ⌘W.
@@ -422,7 +422,7 @@ pub static ENTRIES: &[Entry] = &[
         FILE,
         Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
-        Always,
+        Workspace,
     ),
     sep(FILE),
     item(
@@ -599,7 +599,7 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.group.general"),
         None,
-        Always,
+        Workspace,
     ),
     sep(SETTINGS),
     item(
@@ -607,42 +607,42 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.section.privacy.label"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:display",
         SETTINGS,
         Text::Key("chrome:header.display"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:security",
         SETTINGS,
         Text::Key("onboarding:steps.security"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:backends",
         SETTINGS,
         Text::Key("chrome:nativeMenu.syncBackends"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:ai",
         SETTINGS,
         Text::Key("nav:book.assistant"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:data",
         SETTINGS,
         Text::Key("chrome:nativeMenu.localData"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         MINIMIZE,
@@ -739,7 +739,7 @@ impl MenuState {
         MenuState {
             ai_features: app.prefs.ai_features,
             developer_tools: app.prefs.developer_tools,
-            has_workspace: has_workspace(app),
+            has_workspace: app.onboarding.identity.is_some() && has_workspace(app),
             locked: app.locked,
             lang: app.prefs.lang,
         }
@@ -894,6 +894,15 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     else {
         return false;
     };
+    // Navigation uses the discard guard. Keep other workflows off the suspended
+    // page, and leave window shortcuts to Rune as before.
+    if crate::settings::showing(app) {
+        match intent_for_id(e.id) {
+            Some(Intent::Navigate(_) | Intent::OpenSettings(_) | Intent::Action("add-wallet")) => {}
+            Some(_) => return true,
+            None => return false,
+        }
+    }
     if state.enabled(e.gate) {
         fire(app, tx, e.id);
     }
