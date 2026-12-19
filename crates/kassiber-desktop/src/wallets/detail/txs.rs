@@ -17,6 +17,46 @@ use crate::wallets::conn::Conn;
 
 /// `PAGE_SIZE`.
 pub const PAGE: usize = 25;
+pub(super) const PREVIEW: usize = 4;
+
+pub(super) fn load(app: &mut App) {
+    let ticket = app.send_ticket(
+        "ui.transactions.list",
+        serde_json::json!({"wallet": app.wallets.detail.wallet, "limit": super::RECENT_LIMIT}),
+        "wallets.detail.txs",
+    );
+    let d = &mut app.wallets.detail;
+    d.tx_first = Some(ticket);
+    d.tx_fetch = None;
+    d.tx_cursor = None;
+    d.txs = Read::Loading;
+}
+
+pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
+    let d = &app.wallets.detail;
+    if !d
+        .tx_first
+        .as_ref()
+        .is_some_and(|ticket| ticket.answers(app))
+    {
+        return;
+    }
+    let current = d.generation == app.book_generation
+        && crate::wallets::route_id(app).as_deref() == Some(&d.wallet);
+    let d = &mut app.wallets.detail;
+    d.tx_first = None;
+    if current
+        && r.kind == "ui.transactions.list"
+        && r.error.is_none()
+        && r.data["filters"]["wallet"] == d.wallet
+        && let Some(rows) = r.data["txs"].as_array()
+    {
+        d.txs = Read::Ready(rows.clone());
+        d.tx_cursor = super::next_cursor(r);
+    } else {
+        d.txs = Read::Failed(t("connections:detail.recentTransactions.unavailable"));
+    }
+}
 
 /// Shows the next `PAGE` rows: from the rows already read, and once those run out, the
 /// wallet's next page from the daemon (the cursor of the first read, its filters unchanged).
@@ -61,7 +101,7 @@ pub(super) fn on_more(app: &mut App, r: &crate::app::Reply) {
     }
     let d = &mut app.wallets.detail;
     d.tx_fetch = None;
-    if r.error.is_some() {
+    if r.error.is_some() || r.data["filters"]["wallet"] != d.wallet {
         // The cursor stays: the next scroll to the bottom asks again.
         return;
     }
@@ -86,7 +126,7 @@ fn tab_count(tk: &Tk, n: f64) -> El {
         .color(tk.muted_fg)
 }
 
-pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
+pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let d = &app.wallets.detail;
     let tx_count = c
         .transaction_count
@@ -103,42 +143,55 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
     } else {
         inv.and_then(super::hero::active_count)
     };
-    // The shared segmented control, keeping the tab roles; a tab's count follows its name.
+    // Keep a single keyboard group when a docked panel splits the strip.
+    let mut tracks = col()
+        .key("wd-tabs")
+        .w_full()
+        .items_start()
+        .gap(tk.r(0.25))
+        .role("tablist")
+        .label(t("connections:detail.tabs.label"))
+        .focus_group();
     let mut items = Vec::new();
+    let mut used = 4.;
     for tab in Tab::ALL {
-        let name = t(&format!("connections:detail.tabs.{}", tab.key()));
-        let mut trig = crate::ui::segment(
-            tk,
-            &format!("wd-tab-{}", tab.key()),
-            name.clone(),
-            d.tab == tab,
-        )
-        .gap(tk.r(0.375))
-        .role("tab")
-        .label(match tab {
-            Tab::Transactions => format!("{name} {}", count(tx_count)),
-            Tab::Coins if tracked && utxo_active.is_some() => {
-                format!("{name} {}", count(utxo_active.unwrap_or(0.0)))
-            }
-            _ => name.clone(),
-        })
-        .on_press(move |a: &mut App| a.wallets.detail.tab = tab);
-        match tab {
-            Tab::Transactions => trig = trig.child(tab_count(tk, tx_count)),
-            Tab::Coins => {
-                if let (true, Some(n)) = (tracked, utxo_active) {
-                    trig = trig.child(tab_count(tk, n));
-                }
-            }
-            Tab::Details => {}
+        if tab != tab.for_connection(c) {
+            continue;
         }
-        items.push(trig);
+        let name = t(&format!("connections:detail.tabs.{}", tab.key()));
+        let n = match tab {
+            Tab::Transactions => Some(tx_count),
+            Tab::Coins if tracked => utxo_active,
+            _ => None,
+        };
+        let w = rune::text::measure(&name, &[], tk.txs(500.), None).0.ceil()
+            + tk.r(1.25)
+            + 2.
+            + n.map_or(0., |v| {
+                tk.r(0.375)
+                    + rune::text::measure(&count(v), &[], tk.txs(400.).features("'tnum' 1"), None)
+                        .0
+                        .ceil()
+            });
+        if !items.is_empty() && used + w > width {
+            tracks =
+                tracks.child(crate::ui::segmented(tk, std::mem::take(&mut items)).role("none"));
+            used = 4.;
+        }
+        used += w;
+        let selected = d.tab.for_connection(c) == tab;
+        let label = n.map_or_else(|| name.clone(), |v| format!("{name} {}", count(v)));
+        let item = crate::ui::segment(tk, &format!("wd-tab-{}", tab.key()), name, selected)
+            .gap(tk.r(0.375))
+            .role("tab")
+            .label(label)
+            .a11y_selected(selected)
+            .focus_selected(selected)
+            .on_press(move |a: &mut App| super::overview::select(a, tab))
+            .children(n.map(|v| tab_count(tk, v)));
+        items.push(item);
     }
-    row().w_full().child(
-        crate::ui::segmented(tk, items)
-            .role("tablist")
-            .focus_group(),
-    )
+    tracks.child(crate::ui::segmented(tk, items).role("none"))
 }
 
 /// One row of the table, as `toDashboardTransaction` shapes it.
@@ -174,39 +227,6 @@ fn short_txid(v: &str) -> String {
     format!("{head}…{tail}")
 }
 
-/// `transactionTypeLabel`: the daemon's English type labels map to the bundle; tags show as is.
-fn type_label(v: &str) -> String {
-    let key = match v {
-        "Buy" => "buy",
-        "Deposit" => "deposit",
-        "Income" => "income",
-        "Wages" => "wages",
-        "Mining" => "mining",
-        "Staking" => "staking",
-        "Interest" => "interest",
-        "Airdrop" => "airdrop",
-        "Hard fork" => "hardFork",
-        "Acquired" => "acquired",
-        "LN invoice" => "lnInvoice",
-        "Channel close" => "channelClose",
-        "Sell" => "sell",
-        "Withdrawal" => "withdrawal",
-        "Spend" => "spend",
-        "Gift" => "gift",
-        "Donation" => "donation",
-        "Lost" => "lost",
-        "Stolen" => "stolen",
-        "Expense" => "expense",
-        "LN payment" => "lnPayment",
-        "Channel open" => "channelOpen",
-        "Transfer" => "transfer",
-        "Swap" => "swap",
-        "Fee" => "fee",
-        _ => return v.to_owned(),
-    };
-    t(&format!("transactions:type.{key}"))
-}
-
 fn parse_row(tx: &Value) -> RowData {
     let ty = s(tx, "type").unwrap_or("");
     let amount_sat = f(tx, "amountSat").unwrap_or(0.0);
@@ -230,19 +250,29 @@ fn parse_row(tx: &Value) -> RowData {
         "outgoing"
     };
     let tag = s(tx, "tag").unwrap_or("");
-    let tags: Vec<&str> = if tag.is_empty() {
-        vec![ty]
-    } else {
-        tag.split(',')
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .collect()
-    };
-    let type_label = match tags.first().filter(|x| !x.is_empty()) {
-        Some(tg) => type_label(tg),
-        None => t(&format!("overview:txFlow.{flow}")),
+    // The daemon also puts a display fallback in "tag" when no metadata tags exist.
+    // A real tag can have the same spelling, including the literal word "outbound".
+    let first = tag
+        .split(',')
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or(ty);
+    let untagged = tx
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    let waiting = s(tx, "quarantineReason") == Some("pending_onchain_confirmation")
+        && s(tx, "reviewStatus").is_none_or(str::is_empty)
+        && f(tx, "conf").unwrap_or(0.) == 0.;
+    let type_label = match first {
+        "Review" if waiting && untagged => t(&format!("overview:txFlow.{flow}")),
+        "" => t(&format!("overview:txFlow.{flow}")),
+        "outbound" | "inbound" | "Unlabeled" if untagged => t(&format!("overview:txFlow.{flow}")),
+        "Review" if untagged => t("transactions:classification.review"),
+        _ => crate::overview::l10n::transaction_type(first),
     };
     let status = match s(tx, "queueStatus") {
+        Some("review") if waiting => "pending",
         Some("review") => "review",
         Some("pending") => "pending",
         Some("failed") => "failed",
@@ -338,14 +368,12 @@ fn amount_ink(tk: &Tk, flow: &str) -> Color {
     }
 }
 
-/// The Transactions tab: skeleton while loading, the table, or the empty state.
+/// The first rows on Overview and the paged Transactions table share a single read.
 pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let d = &app.wallets.detail;
-    let rows: Vec<Value> = match &d.txs {
-        Read::Ready(v) => v.clone(),
-        _ => app.snapshot().map(|_| vec![]).unwrap_or_default(),
-    };
-    if d.txs.loading() && rows.is_empty() {
+    let preview = d.tab.for_connection(c) == Tab::Overview;
+    let rows = d.txs.ready().map(Vec::as_slice).unwrap_or_default();
+    if d.txs.loading() {
         return ui::card(tk).child(
             col()
                 .w_full()
@@ -356,10 +384,145 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .child(ui::skeleton(tk, Some(width * 0.66), tk.r(2.0))),
         );
     }
+    if matches!(d.txs, Read::Failed(_)) {
+        return ui::helper(tk, &t("connections:detail.recentTransactions.unavailable"))
+            .key("wd-activity-failed")
+            .py(tk.r(0.75));
+    }
+    if preview && rows.is_empty() {
+        return row()
+            .key("wd-activity-first")
+            .w_full()
+            .gap(tk.r(0.95))
+            .center_y()
+            .py(tk.r(0.95))
+            .child(
+                row()
+                    .size(tk.r(2.2), tk.r(2.2))
+                    .center()
+                    .radius(tk.r(1.1))
+                    .fill(tk.muted)
+                    .child(ic(&I::ARROW_LEFT_RIGHT, tk.r(1.1), tk.muted_fg)),
+            )
+            .child(
+                text(t("connections:detail.recentTransactions.first"))
+                    .font(tk.tsm(400.))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .grow(1.)
+                    .w(0.),
+            );
+    }
+    if preview {
+        return recent(app, tk, &rows[..rows.len().min(PREVIEW)], width);
+    }
     if rows.is_empty() {
         return empty(app, tk);
     }
-    table(app, tk, c, &rows, width)
+    table(app, tk, c, rows, width)
+}
+
+fn flow_tile(tk: &Tk, flow: &str) -> El {
+    use crate::ui::table as tb;
+    let (fb, ff, fr) = flow_chip(tk, flow);
+    // The direction tile in the leading slot, then the type.
+    let glyph = match flow {
+        "incoming" => &I::ARROW_DOWN_RIGHT,
+        "outgoing" => &I::ARROW_UP_RIGHT,
+        _ => &I::ARROW_LEFT_RIGHT,
+    };
+    row()
+        .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
+        .center()
+        .radius(tk.r(0.375))
+        .fill(fb)
+        .border(1.0, fr)
+        .border_layout()
+        .a11y_hidden()
+        .child(ic(glyph, tk.r(0.875), ff))
+}
+
+fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
+    use crate::ui::table as tb;
+    let hide = app.prefs.hide_sensitive();
+    let (currency, _) = super::fiat(app);
+    let mut list = col().key("wd-latest").w_full();
+    let narrow = width < tk.r(37.);
+    for (index, tx) in rows.iter().enumerate() {
+        let r = parse_row(tx);
+        let id = r.id.clone();
+        let label = row_label(&r, hide, &currency);
+        let selected = !id.is_empty() && app.detail.open.as_ref().and_then(|o| o.id()) == Some(&id);
+        let item = tb::interactive(tb::tr(tk, index + 1 == rows.len()), tk, selected)
+            .key(format!("wd-tx-{id}"))
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"))
+            .gap(tk.r(if narrow { 0.6 } else { 0.85 }))
+            .py(tk.r(0.7))
+            .px(tk.r(0.65))
+            .child(flow_tile(tk, r.flow));
+        let title = if hide {
+            sensitive(r.counterparty.clone(), tk.tsm(540.), tk.fg, true).truncate()
+        } else {
+            tb::cell_text(r.counterparty.clone(), tk.tsm(540.), tk.fg)
+        };
+        let mut line = row()
+            .w_full()
+            .min_w(0.)
+            .gap(tk.r(0.45))
+            .center_y()
+            .child(title.shrink());
+        let mut sub = row().w_full().min_w(0.).gap(tk.r(0.45)).center_y().child(
+            tb::cell_text(
+                r.date.clone(),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+            )
+            .shrink(),
+        );
+        if !hide && (!narrow || r.status == "confirmed") {
+            sub = sub
+                .child(text("·").font(tk.txs(450.)).color(tk.muted_fg))
+                .child(tb::cell_text(r.type_label, tk.txs(450.), tk.muted_fg).shrink());
+        }
+        if let Some(state) = status_chip(tk, r.status) {
+            if narrow {
+                sub = sub.child(state);
+            } else {
+                line = line.child(state);
+            }
+        }
+        let amount = btc(r.amount_btc, 8, r.amount_btc != 0.);
+        let mut values = col().items_end().gap(tk.r(0.18)).child(sensitive(
+            amount,
+            tk.tsm(560.).features("'tnum' 1"),
+            amount_ink(tk, r.flow),
+            hide,
+        ));
+        if let Some(v) = r.fiat {
+            values = values.child(sensitive(
+                crate::format::fiat(v.abs(), r.fiat_cur.as_deref().unwrap_or(&currency)),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+                hide,
+            ));
+        }
+        let item = item
+            .child(
+                col()
+                    .w(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk.r(0.19))
+                    .child(line)
+                    .child(sub),
+            )
+            .child(values);
+        list = list.child(item);
+    }
+    list
 }
 
 fn empty(app: &App, tk: &Tk) -> El {
@@ -424,6 +587,22 @@ fn empty(app: &App, tk: &Tk) -> El {
                     ),
                 ),
         )
+}
+
+fn status_chip(tk: &Tk, status: &str) -> Option<El> {
+    use crate::ui::table::{Tone, chip};
+    let tone = match status {
+        "confirmed" => return None,
+        "pending" => Tone::Warning,
+        "review" => Tone::Info,
+        _ => Tone::Danger,
+    };
+    Some(chip(
+        tk,
+        tone,
+        None,
+        t(&format!("overview:txStatus.{status}")),
+    ))
 }
 
 fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
@@ -537,7 +716,6 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     let n = visible.len();
     for (i, r) in visible.into_iter().enumerate() {
         let id = r.id.clone();
-        let (fb, ff, fr) = flow_chip(tk, r.flow);
         let tr0 = tb::tr(tk, i + 1 == n)
             .key(format!("wd-tx-{}", r.id))
             .min_h(tk.r(2.75))
@@ -554,21 +732,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             ),
         );
         if show_type {
-            // The direction tile in the leading slot, then the type.
-            let glyph = match r.flow {
-                "incoming" => &I::ARROW_DOWN_RIGHT,
-                "outgoing" => &I::ARROW_UP_RIGHT,
-                _ => &I::ARROW_LEFT_RIGHT,
-            };
-            let tile = row()
-                .size(tk.r(tb::LEAD), tk.r(tb::LEAD))
-                .center()
-                .radius(tk.r(0.375))
-                .fill(fb)
-                .border(1.0, fr)
-                .border_layout()
-                .a11y_hidden()
-                .child(ic(glyph, tk.r(0.875), ff));
+            let tile = flow_tile(tk, r.flow);
             tr_ = tr_.child(
                 row()
                     .w(w_type)
@@ -577,7 +741,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
                     .center_y()
                     .min_w(0.0)
                     .child(tile)
-                    .child(tb::cell_text(r.type_label.clone(), tk.tsm(400.0), tk.fg)),
+                    .child(sensitive(r.type_label.clone(), tk.tsm(400.0), tk.fg, hide).truncate()),
             );
         }
         let desc = if hide {
@@ -620,21 +784,7 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         if show_status {
             // A chip only while the transaction needs a look; a confirmed one shows none.
             let cell = row().w(w_status).pl(tk.r(0.5)).pr(tk.r(1.0)).min_w(0.0);
-            let tone = match r.status {
-                "pending" => Some(tb::Tone::Warning),
-                "review" => Some(tb::Tone::Info),
-                "confirmed" => None,
-                _ => Some(tb::Tone::Danger),
-            };
-            tr_ = tr_.child(match tone {
-                Some(tone) => cell.child(tb::chip(
-                    tk,
-                    tone,
-                    None,
-                    t(&format!("overview:txStatus.{}", r.status)),
-                )),
-                None => cell,
-            });
+            tr_ = tr_.child(cell.children(status_chip(tk, r.status)));
         }
         body = body.child(tr_);
     }
@@ -723,7 +873,7 @@ fn row_label(r: &RowData, hide: bool, cur: &str) -> String {
     format!(
         "{} {} {} {} {} {}",
         r.date,
-        r.type_label,
+        mask(r.type_label.clone()),
         mask(r.counterparty.clone()),
         mask(btc(r.amount_btc, 8, r.amount_btc != 0.0)),
         mask(value),
@@ -741,8 +891,80 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn waiting_for_confirmation_keeps_explicit_review_status() {
+        let mut tx = json!({"queueStatus":"review","tag":"Review","tags":[],"quarantineReason":"pending_onchain_confirmation","amountSat":-1000});
+        let row = parse_row(&tx);
+        assert_eq!(row.status, "pending");
+        assert_eq!(row.type_label, t("overview:txFlow.outgoing"));
+        tx["reviewStatus"] = json!("review");
+        assert_eq!(parse_row(&tx).status, "review");
+    }
+
+    #[test]
+    fn localize_daemon_directions_only_when_there_are_no_real_tags() {
+        for (tag, amount, flow) in [
+            ("outbound", -220_000, "outgoing"),
+            ("inbound", 5, "incoming"),
+        ] {
+            let mut tx = json!({"tag":tag, "amountSat":amount, "tags":[]});
+            assert_eq!(
+                parse_row(&tx).type_label,
+                t(&format!("overview:txFlow.{flow}"))
+            );
+            tx["tags"] = json!([tag]);
+            assert_eq!(parse_row(&tx).type_label, tag);
+        }
+        let review = json!({"tag":"Review", "tags":[]});
+        assert_eq!(
+            parse_row(&review).type_label,
+            t("transactions:classification.review")
+        );
+    }
+
     fn rows(ids: std::ops::Range<usize>) -> Vec<Value> {
         ids.map(|i| json!({"id": format!("t{i}")})).collect()
+    }
+
+    #[test]
+    fn recent_rows_ignore_superseded_reads_and_reject_other_wallets() {
+        use crate::app::tests::{answer, drop_answers, quiet_app};
+        let mut a = quiet_app();
+        a.route = crate::app::Route("/connections/w".into());
+        a.wallets.detail.wallet = "w".into();
+        a.wallets.detail.generation = a.book_generation;
+        load(&mut a);
+        let first = a.pending.keys().next().unwrap().clone();
+        load(&mut a);
+        let second = a.pending.keys().find(|k| **k != first).unwrap().clone();
+        drop_answers(&mut a);
+        let kind = "ui.transactions.list";
+        answer(
+            &mut a,
+            &second,
+            kind,
+            json!({"filters":{"wallet":"w"}, "txs":rows(1..5)}),
+        );
+        answer(
+            &mut a,
+            &first,
+            kind,
+            json!({"filters":{"wallet":"w"}, "txs":rows(0..1)}),
+        );
+        a.pump();
+        assert_eq!(a.wallets.detail.txs.ready().unwrap(), &rows(1..5));
+        assert!(a.read(kind).is_none());
+        load(&mut a);
+        let id = a.pending.keys().next().unwrap().clone();
+        drop_answers(&mut a);
+        answer(
+            &mut a,
+            &id,
+            kind,
+            json!({"filters":{"wallet":"other"}, "txs":rows(2..7)}),
+        );
+        a.pump();
+        assert!(matches!(a.wallets.detail.txs, Read::Failed(_)));
     }
 
     fn fetches(app: &App) -> Vec<Value> {

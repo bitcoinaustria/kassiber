@@ -1376,7 +1376,13 @@ impl App {
         let reply = Rc::new(reply);
         // Keep extension payloads and private page drawings in their owning screen only.
         if reply.error.is_none()
-            && tag != "app.revision"
+            && !matches!(
+                tag,
+                "app.revision"
+                    | "wallets.detail.history"
+                    | "wallets.detail.txs"
+                    | "wallets.detail.txs_more"
+            )
             && kind != "ui.reports.preview_layout"
             && !kind.starts_with("ui.extensions.")
         {

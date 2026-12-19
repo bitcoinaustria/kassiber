@@ -20,6 +20,7 @@ mod hero;
 mod history;
 mod info;
 mod notices;
+mod overview;
 mod txs;
 pub mod ui;
 
@@ -45,15 +46,24 @@ pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Overview,
     Transactions,
     Coins,
     Details,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Transactions, Tab::Coins, Tab::Details];
+    pub const ALL: [Tab; 4] = [Tab::Overview, Tab::Transactions, Tab::Coins, Tab::Details];
+    fn for_connection(self, c: &Conn) -> Self {
+        if self == Tab::Overview && !overview::active(c) {
+            Tab::Transactions
+        } else {
+            self
+        }
+    }
     pub fn key(self) -> &'static str {
         match self {
+            Tab::Overview => "overview",
             Tab::Transactions => "transactions",
             Tab::Coins => "coins",
             Tab::Details => "details",
@@ -64,6 +74,9 @@ impl Tab {
 /// `BalanceRange`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
+    H24,
+    D7,
+    D30,
     Y1,
     Y3,
     #[default]
@@ -71,9 +84,19 @@ pub enum Range {
 }
 
 impl Range {
-    pub const ALL: [Range; 3] = [Range::Y1, Range::Y3, Range::All];
-    pub fn months(self) -> Option<usize> {
+    pub const ALL: [Range; 6] = [
+        Range::H24,
+        Range::D7,
+        Range::D30,
+        Range::Y1,
+        Range::Y3,
+        Range::All,
+    ];
+    pub fn buckets(self) -> Option<usize> {
         match self {
+            Range::H24 => Some(24),
+            Range::D7 => Some(7),
+            Range::D30 => Some(30),
             Range::Y1 => Some(12),
             Range::Y3 => Some(36),
             Range::All => None,
@@ -81,6 +104,9 @@ impl Range {
     }
     pub fn key(self) -> &'static str {
         match self {
+            Range::H24 => "24h",
+            Range::D7 => "7d",
+            Range::D30 => "30d",
             Range::Y1 => "1y",
             Range::Y3 => "3y",
             Range::All => "all",
@@ -236,9 +262,10 @@ pub struct State {
     pub generation: u64,
     pub tab: Tab,
     pub txs: Read<Vec<Value>>,
+    tx_first: Option<crate::app::Ticket>,
     pub dash: Read<Value>,
     pub utxos: Read<Value>,
-    pub history: Read<Value>,
+    history: history::History,
     pub imports: Vec<Value>,
     pub wallets: Read<Vec<Value>>,
     pub backends: Vec<Value>,
@@ -428,10 +455,9 @@ impl State {
             generation: k.generation,
             txs: k.txs,
             tx_cursor: k.tx_cursor,
-            tx_fetch: k.tx_fetch,
             dash: k.dash,
             utxos: k.utxos,
-            history: k.history,
+            history: k.history.leave(),
             imports: k.imports,
             wallets: k.wallets,
             backends: k.backends,
@@ -454,21 +480,13 @@ impl State {
 
 fn send_reads(app: &mut App, id: &str) {
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
-    app.send(
-        "ui.transactions.list",
-        json!({"wallet": id, "limit": RECENT_LIMIT}),
-        "wallets.detail.txs",
-    );
+    txs::load(app);
     app.send(
         "ui.transactions.dashboard",
         json!({"wallet": id, "period": "all", "timezone": "UTC"}),
         "wallets.detail.dash",
     );
-    app.send(
-        "ui.reports.balance_history",
-        json!({"wallet": id, "interval": "month", "limit": HISTORY_LIMIT}),
-        "wallets.detail.history",
-    );
+    history::load(app);
     app.send(
         "ui.wallets.utxos",
         json!({"wallet": id}),
@@ -651,7 +669,11 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         load(app, &c);
         changed = true;
     } else {
-        changed |= follow_generation(app);
+        changed |= follow_generation(app) || history::resume(app);
+        if app.wallets.detail.txs.loading() && app.wallets.detail.tx_first.is_none() {
+            txs::load(app);
+            changed = true;
+        }
     }
 
     if let Some((_, until)) = app.wallets.detail.copied
@@ -730,21 +752,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or_default()
             })
         }
-        "wallets.detail.txs" => {
-            d.txs = read_of(r, |v| {
-                v.get("txs")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-            });
-            d.tx_cursor = next_cursor(r);
-            // A page asked for after the rows this read replaced would follow the old ones.
-            d.tx_fetch = None;
-        }
+        "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
-        "wallets.detail.history" => d.history = read_of(r, Value::clone),
+        history::TAG => history::reply(app, r),
         "wallets.detail.utxos" => d.utxos = read_of(r, Value::clone),
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r
@@ -824,9 +836,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    page = page
-        .child(hero::header(app, cx, tk, layer, c))
-        .child(hero::hero(app, tk, c, width));
+    let tab = app.wallets.detail.tab.for_connection(c);
+    page = page.child(hero::header(app, cx, tk, layer, c));
+    if overview::active(c) {
+        page = page.child(txs::tabs(app, tk, c, width));
+    }
+    if tab == Tab::Overview || !overview::active(c) {
+        page = page.child(hero::hero(app, tk, c, width).key("wd-wallet-balance"));
+    }
     // Status: how far the source reaches and the one action that fixes it, then each item that
     // needs attention (no backend, the sync error, a balance check, review and prices) as one
     // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
@@ -870,9 +887,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     for n in notes.cards {
         page = page.child(n);
     }
-    page = page.child(txs::tabs(app, tk, c));
-    page = match app.wallets.detail.tab {
-        Tab::Transactions => page.child(txs::panel(app, tk, c, width)),
+    if !overview::active(c) {
+        page = page.child(txs::tabs(app, tk, c, width));
+    }
+    page = match tab {
+        Tab::Overview => page.child(overview::activity(app, tk, c, width)),
+        Tab::Transactions => page.child(txs::panel(app, tk, c, width).key("wd-transactions")),
         Tab::Coins => page.children(coins::panel(app, tk, width)),
         Tab::Details => page.children(info::panel(app, tk, c, width)),
     };
