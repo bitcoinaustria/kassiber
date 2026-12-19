@@ -172,6 +172,8 @@ pub struct Open {
     pub commercial: Option<Value>,
     pub select: Option<Select>,
     pub rename: Option<(String, Option<String>)>,
+    /// The attachment label and selection while this panel is parked.
+    parked_rename: Option<TextEdit>,
     pub links_open: bool,
     pub links_error: Option<String>,
     pub explorer_open: bool,
@@ -258,6 +260,7 @@ impl Open {
             commercial: None,
             select: None,
             rename: None,
+            parked_rename: None,
             links_open: false,
             links_error: None,
             explorer_open: false,
@@ -490,8 +493,8 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
             .position(|t| t.parked.as_deref().is_some_and(matches))
     };
     // Protect edited previews even when switching to an existing tab. Otherwise
-    // the next row click can reuse the parked preview. Partial tags and split
-    // payouts are outside the metadata draft.
+    // the next row click can reuse the parked preview. Attachment renames,
+    // partial tags and split payouts are outside the metadata draft.
     let active_inputs =
         !d.tag.text.is_empty() || d.split_fields().iter().any(|text| !text.is_empty());
     for (i, slot) in d.tabs.iter_mut().enumerate() {
@@ -502,6 +505,7 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
                 o.saving
                     || o.dirty().count > 0
                     || o.pending_review()
+                    || o.rename.is_some()
                     || o.busy.split
                     || o.split_asset != DEFAULT_SPLIT_ASSET
                     || o.split_policy != DEFAULT_SPLIT_POLICY
@@ -566,6 +570,11 @@ fn park_active(app: &mut App) {
         o.confirmation = None;
         o.split_text = app.detail.split_fields().map(str::to_owned);
         o.tag_text = std::mem::take(&mut app.detail.tag.text);
+        if o.rename.is_some() {
+            let mut edit = std::mem::take(&mut app.detail.rename);
+            edit.focused = false;
+            o.parked_rename = Some(edit);
+        }
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
         slot.parked = cur;
@@ -807,19 +816,22 @@ pub fn sync_edits(app: &mut App, d: &Draft) {
 
 /// Restore inputs outside the draft, starting empty for a new panel.
 fn restore_panel_inputs(app: &mut App) {
-    let (tag, [out, payout, counterparty, notes]) = app
+    let (tag, rename, [out, payout, counterparty, notes]) = app
         .detail
         .open
         .as_mut()
         .map(|o| {
             (
                 std::mem::take(&mut o.tag_text),
+                // A rename may have completed while its panel was parked.
+                o.parked_rename.take().filter(|_| o.rename.is_some()),
                 std::mem::take(&mut o.split_text),
             )
         })
         .unwrap_or_default();
     let ui = &mut app.detail;
     ui.tag = TextEdit::new(tag);
+    ui.rename = rename.unwrap_or_default();
     ui.split_out = TextEdit::new(out);
     ui.split_payout = TextEdit::new(payout);
     ui.split_counterparty = TextEdit::new(counterparty);
@@ -1343,6 +1355,64 @@ mod split_tests {
         open_search_result(&mut app, "edited");
         assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
         assert_eq!(app.detail.note.text, "pending");
+    }
+
+    #[test]
+    fn search_keeps_attachment_renames_with_active_and_parked_previews() {
+        for parked in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "details");
+            pin(&mut app);
+            open(&mut app, "edited", "details");
+            let o = app.detail.open.as_mut().unwrap();
+            o.record = Some(json!({"id":"edited"}));
+            o.attachments = Some(vec![json!({"id":"x","label":"Original"})]);
+            actions::start_rename(&mut app, "x", "Original");
+            app.detail.rename.set_selection(0, 8);
+            app.detail.rename.insert("Invoice A");
+            app.detail.rename.set_selection(0, 7);
+            if parked {
+                activate(&mut app, 0);
+                assert!(app.detail.rename.text.is_empty());
+            }
+            open_search_result(&mut app, "next");
+            assert_eq!(app.detail.tabs.len(), 3);
+            assert!(app.detail.rename.text.is_empty());
+            actions::start_rename(&mut app, "y", "Invoice B");
+            open_search_result(&mut app, "edited");
+            assert_eq!(app.detail.rename.text, "Invoice A");
+            assert_eq!(app.detail.rename.selected(), "Invoice");
+            actions::commit_rename(&mut app);
+            let (kind, args) = app.sent.last().unwrap();
+            assert_eq!(kind, "ui.attachments.rename");
+            assert_eq!(args["attachment"], "x");
+            assert_eq!(args["label"], "Invoice A");
+
+            open_search_result(&mut app, "next");
+            on_reply(
+                &mut app,
+                "txd.rename",
+                &crate::scene_reply(json!({"attachment":{"id":"x","label":"Invoice A"}}), None),
+            );
+            assert_eq!(app.detail.rename.text, "Invoice B");
+            open_search_result(&mut app, "edited");
+            assert!(app.detail.open.as_ref().unwrap().rename.is_none());
+            assert!(app.detail.rename.text.is_empty());
+            close(&mut app);
+            assert_eq!(app.detail.rename.text, "Invoice B");
+        }
+    }
+
+    #[test]
+    fn cancelled_attachment_rename_leaves_the_preview_replaceable() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "old", "details");
+        actions::start_rename(&mut app, "x", "Original");
+        app.detail.open.as_mut().unwrap().rename = None;
+        open_search_result(&mut app, "next");
+        assert_eq!(app.detail.tabs.len(), 1);
+        assert!(app.detail.rename.text.is_empty());
+        assert!(!app.detail.rename.focused);
     }
 
     #[test]
