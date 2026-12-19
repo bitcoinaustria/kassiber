@@ -1,5 +1,6 @@
 //! One read-only activity list. Existing review workspaces own all decisions.
 mod detail;
+mod missing;
 mod route;
 mod scenes;
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
     },
 };
 use rune::{Cx, El, col, row, text};
-pub(super) use scenes::{sample, sample_open, sample_route};
+pub(super) use scenes::{sample, sample_missing, sample_open, sample_route};
 use serde_json::{Value, json};
 const PAGE: usize = 25;
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub struct State {
     expanded: Option<usize>,
     group: Option<usize>,
     selected_group: Option<Value>,
+    page_version: Option<(Value, Value)>,
     show_all: bool,
     folded: bool,
 }
@@ -43,12 +45,19 @@ fn current(a: &App) -> bool {
 }
 fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     let p = &mut a.custody.economics;
+    p.page_version = p.data.as_ref().filter(|_| offset > 0).map(page_version);
     p.selected_group = group.and_then(|i| p.data.as_ref()?.get("annual")?.get(i).cloned());
     p.offset = offset;
     p.expanded = None;
     p.group = group;
     p.data = None;
     p.failed = false;
+}
+fn page_version(data: &Value) -> (Value, Value) {
+    (
+        data["input_version"].clone(),
+        data["wallet_search"]["graph_revision"].clone(),
+    )
 }
 pub(super) fn poll(a: &mut App) -> bool {
     if !current(a) {
@@ -90,8 +99,11 @@ pub(super) fn on_reply(a: &mut App, _: &str, r: &Reply) {
         p.failed = true;
         return;
     }
-    if let Some(i) = p.group
-        && r.data["annual"].get(i) != p.selected_group.as_ref()
+    if p.page_version
+        .as_ref()
+        .is_some_and(|version| version != &page_version(&r.data))
+        || p.group
+            .is_some_and(|i| r.data["annual"].get(i) != p.selected_group.as_ref())
     {
         *p = State::default();
         return;
@@ -218,7 +230,16 @@ fn flow(tk: &Tk, event: &Value, horizontal: bool) -> El {
 }
 fn badge(tk: &Tk, v: &Value) -> El {
     let pct = s(v, "effective_premium_pct");
-    let (label, color) = if v["estimated"] == true {
+    let (label, color) = if v["kind"] == "wallet_path" {
+        (
+            crate::i18n::tc(
+                "review:economics.hops",
+                v["hops"].as_u64().unwrap_or_default() as usize,
+                &[],
+            ),
+            tk.sky.text,
+        )
+    } else if v["estimated"] == true {
         (pay("estimateOnly"), tk.muted_fg)
     } else if v["partial"] == true {
         (l("partial"), tk.muted_fg)
@@ -247,10 +268,19 @@ fn badge(tk: &Tk, v: &Value) -> El {
     };
     text(label).font(c::tnum(tk.tsm(500.))).color(color).wrap()
 }
-fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32) -> El {
+fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
     let wide = width >= tk.r(52.);
     let open = p.expanded == Some(i);
     let mut stamp = date(s(v, "occurred_at"));
+    if v["kind"] == "wallet_path"
+        && let (Some(a), Some(b)) = (
+            format::Day::parse(s(v, "occurred_at")),
+            format::Day::parse(s(v, "received_at")),
+        )
+        && a.iso() != b.iso()
+    {
+        stamp = format!("{} – {}", a.numeric_ui(), b.numeric_ui());
+    }
     if let Some(path) = p.data.as_ref().and_then(|d| route::lookup(v, d)) {
         stamp.push_str(" · ");
         stamp.push_str(&route::count(path));
@@ -304,10 +334,16 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32) -> El {
         .focus_highlight(tk.accent)
         .on_press(move |a: &mut App| a.custody.economics.expanded = (!open).then_some(i));
     if open {
-        outer = outer.fill(tk.card).radius(tk.r(0.65)).child(btn).child(
+        let content = if v["kind"] == "wallet_path" {
+            missing::view(tk, v, width, dev)
+        } else {
             detail::view(tk, v, p.data.as_ref().unwrap(), width)
-                .key(format!("economics-detail-{i}")),
-        );
+        };
+        outer = outer
+            .fill(tk.card)
+            .radius(tk.r(0.65))
+            .child(btn)
+            .child(content.key(format!("economics-detail-{i}")));
     } else {
         outer = outer.child(btn)
     }
@@ -443,6 +479,10 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             crate::i18n::tc("review:payments.inactive", n as usize, &[]),
         ));
     }
+    let limited = data["wallet_search"]["limited"] == true && p.group.is_none();
+    if limited && total > 0 {
+        page = page.child(hint(tk, l("pathLimited")));
+    }
     if total == 0 {
         return page.child(c::centered(
             tk,
@@ -450,14 +490,14 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             &I::ARROW_RIGHT_LEFT,
             tk.muted_fg,
             l("empty"),
-            l("emptyHint"),
+            l(if limited { "pathLimited" } else { "emptyHint" }),
             None,
             h,
         ));
     }
     let mut rows = col().w_full();
     for (i, event) in events.iter().enumerate() {
-        rows = rows.child(entry(tk, event, i, p, width))
+        rows = rows.child(entry(tk, event, i, p, width, app.prefs.developer_tools))
     }
     let mut head = line(tk).child(
         strong(tk, format!("{} · {}", l("activity"), format::count(total)))
@@ -759,6 +799,19 @@ mod tests {
         );
         assert!(a.custody.economics.data.is_none());
         assert!(a.custody.economics.group.is_none());
+    }
+    #[test]
+    fn new_graph_evidence_restarts_paging_even_when_book_inputs_are_unchanged() {
+        let mut a = book();
+        let mut data = json!({"input_version":1,"events":[{"kind":"wallet_path"}],"wallet_search":{"graph_revision":12}});
+        assert!(poll(&mut a));
+        respond(&mut a, data.clone());
+        move_to(&mut a, 25, None);
+        assert!(poll(&mut a));
+        data["wallet_search"]["graph_revision"] = json!(13);
+        respond(&mut a, data);
+        assert_eq!(a.custody.economics.offset, 0);
+        assert!(a.custody.economics.data.is_none());
     }
     #[test]
     fn late_prices_cannot_populate_a_hidden_or_refreshed_book() {

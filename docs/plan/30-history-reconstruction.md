@@ -20,8 +20,10 @@ exchange trades and linked transfers. The [economic comparison](../reference/dae
 connects existing events across wallets and rails using exact same-wallet
 movements within 24 hours per hop. It also shows isolated splits and merges,
 stops at competing matches and compares known end amounts on linear paths.
-These paths remain advisory. Missing-wallet discovery, arbitrary shared
-allocations and unresolved intermediary review remain open for F3–F4.
+For unlinked Bitcoin movements the [missing-wallet search](../reference/local-chain-analysis.md#missing-wallets-in-matches)
+can also trace one to three exact spends between known endpoints across
+longer periods. These paths remain advisory. Broader intermediary discovery,
+shared allocations and unresolved intermediary review remain open for F3–F4.
 
 [Bank statement matching](../reference/bank-statements.md#matching-and-review)
 already supports a unique outgoing payment and an existing inbound BTC buy

@@ -92,3 +92,18 @@ pub(in crate::custody) fn sample_open(a: &mut App) {
     data["events"] = json!([swap, buy]);
     data["total"] = json!(2);
 }
+
+pub(in crate::custody) fn sample_missing(a: &mut App) {
+    sample(a, Some(0));
+    let data = a.custody.economics.data.as_mut().unwrap();
+    let path = json!({"id":"path:cg_sample","gap_id":"cg_sample","kind":"wallet_path","status":"possible",
+        "occurred_at":"2026-03-19T13:20:22Z","received_at":"2026-09-11T08:02:09Z","asset":"BTC",
+        "out":{"amount":"0.00997","msat":"997000000","asset":"BTC","rail":"bitcoin","transaction_id":"send"},
+        "in":{"amount":"0.00987","msat":"987000000","asset":"BTC","rail":"bitcoin","transaction_id":"receive"},
+        "hops":3,"balances_msat":["997000000","996000000","995000000","987000000"],
+        "difference_msat":"10000000","competing":false,"fees":[]});
+    let events = data["events"].as_array_mut().unwrap();
+    events.insert(0, path);
+    data["total"] = json!(events.len());
+    data["wallet_search"] = json!({"found":1,"limited":false,"max_hops":3});
+}

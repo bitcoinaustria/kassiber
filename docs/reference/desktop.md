@@ -986,6 +986,13 @@ amount. A partial view shows up to 12 nearby steps. An unresolved match
 stops that branch and leaves earlier steps visible. These [local suggestions](daemon.md#transfer-pairs-and-exchange-economics)
 leave the book unchanged.
 
+**Missing wallet?** appears inline when a known Bitcoin outflow and a later
+receipt are connected by up to three locally observed spends. Expand the row
+to see each amount in sats. Select either endpoint to open its transaction.
+Developer tools also offer **Review gap** for the corresponding custody case.
+The search is automatic and local. The owner of the intervening funds and
+the reason for any difference remain open. No wallet or transfer is created.
+
 **Matches → Transfers** (`/transfers?section=tools`) opens on **Linked**.
 The suggestions shortcut opens **Needs you** for questions and candidates.
 **Linked** shows

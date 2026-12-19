@@ -31,6 +31,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("matches-split", |a| super::economics::sample_route(a, true)),
     ("matches-open", super::economics::sample_open),
+    ("matches-wallet-path", super::economics::sample_missing),
     ("matches-estimate", |a| super::economics::sample(a, Some(5))),
     ("custody", |a| go(a, super::route::TOOLS)),
     ("custody-light", |a| {

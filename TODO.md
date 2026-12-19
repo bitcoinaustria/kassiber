@@ -143,8 +143,11 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [x] **F3–F4** — Reconstruct [possible sequences](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
   of existing purchases, swaps, transfers and sales. Include exact isolated
   splits and merges, competing matches and overall rates in Matches and agent reads.
-- [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
-  with intermediary discovery, mediated Bisq exceptions, explicit allocation
+- [x] **F3** — Trace [one to three observed Bitcoin spends](docs/reference/local-chain-analysis.md#missing-wallets-in-matches)
+  between known endpoints of open one-to-one gaps. Show possible missing
+  wallets inline in Matches and in the same local CLI and agent reads.
+- [ ] **F3–F4** — Extend [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
+  with branched intermediary discovery, mediated Bisq exceptions, explicit allocation
   review and dismissal. Preserve unresolved legs when evidence is missing.
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
   navigation, rendering and memory. Extend loaded transaction pages with
