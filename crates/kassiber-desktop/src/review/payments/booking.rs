@@ -8,7 +8,7 @@ use list::{heading, toolbar};
 pub(super) enum Choice {
     One(usize),
     Batch,
-    Retract(usize),
+    Retract,
 }
 
 pub(super) struct Plan {
@@ -36,10 +36,13 @@ fn trade(m: &Value, platform: &str) -> Option<Value> {
 
 fn selection(p: &State, choice: Choice) -> Option<Plan> {
     let platform = p.platform.unwrap_or("unknown");
-    let (data, ops) = match choice {
+    let (version, ops) = match choice {
         Choice::One(i) => {
             let data = p.result.as_ref()?;
-            (data, vec![trade(arr(data, "movements").get(i)?, platform)?])
+            (
+                data["input_version"].as_u64()?,
+                vec![trade(arr(data, "movements").get(i)?, platform)?],
+            )
         }
         Choice::Batch => {
             let data = p.batch.as_ref()?;
@@ -54,27 +57,26 @@ fn selection(p: &State, choice: Choice) -> Option<Plan> {
                     trade(&r["movement"], platform)
                 })
                 .collect::<Option<Vec<_>>>()?;
-            (data, ops)
+            (data["input_version"].as_u64()?, ops)
         }
-        Choice::Retract(i) => {
-            let data = p.history.as_ref()?;
-            let record = arr(data, "trades").get(i)?;
+        Choice::Retract => {
+            let (version, record) = p.withdrawal.as_ref()?;
             let op = record.get("retract_operation")?;
             if op["type"] != "p2p_retract" || op["transaction_id"] != record["transaction_id"] {
                 return None;
             }
-            (data, vec![op.clone()])
+            (*version, vec![op.clone()])
         }
     };
     if !model::bounded_review(&ops)
         || p.revisit
             .as_ref()
-            .is_some_and(|id| ops[0]["transaction_id"] != *id)
+            .is_some_and(|(id, expected)| ops[0]["transaction_id"] != *id || *expected != version)
     {
         return None;
     }
     Some(Plan {
-        version: data["input_version"].as_u64()?,
+        version,
         choice,
         ops,
         artifact: None,
@@ -126,6 +128,10 @@ pub(super) fn confirm(a: &mut App) {
 
 pub(super) fn cancel(a: &mut App) {
     if current(a).is_some_and(|p| p.pending.is_none()) {
+        if edit(a).withdrawal.is_some() {
+            a.navigate(crate::custody::route::HOME);
+            return;
+        }
         let p = edit(a);
         p.error = None;
         p.plan = None;
@@ -166,7 +172,7 @@ pub(super) fn reply(p: &mut State, key: &str, r: &Reply) {
         return;
     }
     let saved = match plan.choice {
-        Choice::Retract(_) => label("retracted"),
+        Choice::Retract => label("retracted"),
         Choice::One(_) if plan.ops[0]["trade"]["amount"].is_null() => label("estimateSaved"),
         _ => tc("review:payments.booked", plan.ops.len(), &[]),
     };
@@ -185,7 +191,7 @@ pub(super) fn reply(p: &mut State, key: &str, r: &Reply) {
                     rows.remove(*i);
                 }
             }
-            Choice::Retract(_) => (),
+            Choice::Retract => (),
         }
     }
     *p = State {
@@ -199,23 +205,18 @@ pub(super) fn reply(p: &mut State, key: &str, r: &Reply) {
 }
 
 pub(super) fn success(tk: &Tk, p: &State, message: &str) -> El {
-    let mut actions = row()
-        .flex_wrap()
-        .center_y()
-        .gap(tk.r(0.5))
-        .child(
-            button(
-                tk,
-                "rc-new",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::PLUS),
-                &label("new"),
-                true,
-            )
-            .on_press(|a: &mut App| choose(a, Source::Manual)),
+    let mut actions = row().flex_wrap().center_y().gap(tk.r(0.5)).child(
+        button(
+            tk,
+            "rc-new",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::PLUS),
+            &label("new"),
+            true,
         )
-        .child(list::history_button(tk));
+        .on_press(|a: &mut App| choose(a, Source::Manual)),
+    );
     if let Some(lines) = &p.lines {
         actions = actions.child(
             button(
@@ -249,7 +250,7 @@ pub(super) fn view(tk: &Tk, p: &State, plan: &Plan, wide: bool) -> El {
         return c::inline_status(tk, label("preparing"));
     };
     let n = plan.ops.len();
-    let retract = matches!(plan.choice, Choice::Retract(_));
+    let retract = matches!(plan.choice, Choice::Retract);
     let estimate = !retract && plan.ops[0]["trade"]["amount"].is_null();
     let (title, action, detail) = if retract {
         (
@@ -279,8 +280,8 @@ pub(super) fn view(tk: &Tk, p: &State, plan: &Plan, wide: bool) -> El {
         .skip(plan.page * list::PAGE)
         .take(list::PAGE)
     {
-        let trade = if let Choice::Retract(idx) = plan.choice {
-            &p.history.as_ref().unwrap()["trades"][idx]
+        let trade = if retract {
+            &p.withdrawal.as_ref().unwrap().1
         } else {
             &op["trade"]
         };

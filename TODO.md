@@ -134,10 +134,16 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [x] **F0** — Search around an approximate P2P trade date without payment
   evidence and estimate eligible movements from local historical quotes.
 - [x] **F1–F2** — Save selected facts, confirm eligible trades in a batch,
-  retract estimates and show annual premiums with coverage after Review’s
+  retract estimates and show annual premiums with coverage after the
   [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
+- [x] **F2** — Unify exchange trades, payment matches, estimates, swaps and
+  transfers under **Transactions → Matches**. Share [economic comparisons](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
+  across desktop, CLI and agent reads. Separate recorded fees, unexplained
+  differences, local quotes and current journal results.
 - [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
   with Bisq return exclusions, ambiguous intermediaries and an unresolved leg.
+  The current adjacent-step hint covers a unique equal amount in the same
+  wallet within 24 hours. Multi-hop allocation and competing paths remain open.
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
   navigation, rendering and memory. Extend loaded transaction pages with
   bounded whole-history summaries, inline answers for unknowns and undo.

@@ -327,7 +327,6 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/transfers", "nav:book.swaps"),
     ("/journals", "nav:book.ledger"),
     ("/review/address", "review:checks.address"),
-    ("/review/payments", "review:payments.title"),
     ("/review/exports", "review:checks.exports"),
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
@@ -378,9 +377,17 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
         "/reconcile" => Some(
             match query {
                 "?mode=tools" => "/review/exports",
-                "?mode=payments" => "/review/payments",
-                "?mode=payments&source=file" => "/review/payments?source=file",
+                "?mode=payments" => crate::custody::route::PAYMENT,
+                "?mode=payments&source=file" => crate::custody::route::STATEMENT,
                 _ => "/review/address",
+            }
+            .into(),
+        ),
+        "/review/payments" => Some(
+            if query == "?source=file" {
+                crate::custody::route::STATEMENT
+            } else {
+                crate::custody::route::PAYMENT
             }
             .into(),
         ),
@@ -465,14 +472,20 @@ fn navigation_title(app: &App) -> String {
         path if crate::wallets::owns(path) => {
             crate::wallets::navigation_title(app).unwrap_or_else(|| page_title(path).to_owned())
         }
-        "/transfers"
-            if matches!(
+        "/transfers" => match app.route.0.as_str() {
+            crate::custody::route::HOME => t("nav:book.swaps"),
+            crate::custody::route::PAYMENT | crate::custody::route::STATEMENT => {
+                t("review:payments.title")
+            }
+            _ if matches!(
                 crate::custody::current_view(app),
                 crate::custody::route::View::Advanced { .. }
             ) =>
-        {
-            t("review:transfersPage.advanced.title")
-        }
+            {
+                t("review:transfersPage.advanced.title")
+            }
+            _ => t("review:transfersPage.title"),
+        },
         "/" => page_title("/overview").to_owned(),
         path => page_title(path).to_owned(),
     }

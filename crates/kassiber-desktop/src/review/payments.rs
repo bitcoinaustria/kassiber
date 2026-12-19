@@ -25,8 +25,7 @@ mod list;
 
 pub(super) const LIMIT: usize = 250;
 
-pub(super) const ROUTE: &str = "/review/payments";
-const FILE_ROUTE: &str = "/review/payments?source=file";
+pub(super) use crate::custody::route::{PAYMENT as ROUTE, STATEMENT as FILE_ROUTE};
 const COMPARE: &str = "ui.source_funds.bank_lines.p2p";
 const SEARCH: &str = "review.payments.compare";
 const LINES: &str = "review.payments.lines";
@@ -43,6 +42,12 @@ enum Source {
     Estimate,
     File,
     Saved,
+}
+
+struct EstimateLookup {
+    id: String,
+    retract: bool,
+    version: u64,
 }
 
 #[derive(Default)]
@@ -65,14 +70,13 @@ pub(super) struct State {
     checked: BTreeSet<usize>,
     page: usize,
     open_page: usize,
-    market_group: Option<usize>,
-    show_all_groups: bool,
-    history: Option<Value>,
+    lookup: Option<EstimateLookup>,
+    withdrawal: Option<(u64, Value)>,
     plan: Option<booking::Plan>,
     saved: Option<String>,
     platform: Option<&'static str>,
     show_platforms: bool,
-    revisit: Option<String>,
+    revisit: Option<(String, u64)>,
     expanded: Option<usize>,
     show_excluded: bool,
     radius: Option<u8>,
@@ -109,9 +113,8 @@ impl State {
         self.checked.clear();
         self.page = 0;
         self.open_page = 0;
-        self.market_group = None;
-        self.show_all_groups = false;
-        self.history = None;
+        self.lookup = None;
+        self.withdrawal = None;
         self.plan = None;
         self.saved = None;
         self.show_platforms = false;
@@ -155,8 +158,12 @@ impl Line {
     }
 }
 
-pub(super) fn active(app: &App) -> bool {
+pub(crate) fn active(app: &App) -> bool {
     matches!(app.route.0.as_str(), ROUTE | FILE_ROUTE)
+}
+
+pub(crate) fn close(app: &mut App) {
+    app.review.payments = None;
 }
 
 fn available(app: &App) -> bool {
@@ -176,6 +183,65 @@ fn reset(app: &mut App, source: Source) {
         source,
         ..Default::default()
     });
+}
+
+/// A row in the overview is never a review operation. Look up the current
+/// estimate again, keeping transaction and receipt IDs out of navigation.
+pub(crate) fn open_estimate(app: &mut App, tx_id: &str, retract: bool, version: u64) {
+    if tx_id.is_empty()
+        || app.route.0 != crate::custody::route::HOME
+        || app.locked
+        || app.switching()
+        || app.prefs.hide_sensitive()
+    {
+        return;
+    }
+    crate::custody::open_payment(app);
+    if !available(app) {
+        return;
+    }
+    reset(app, Source::Manual);
+    if current(app).is_some_and(ready) {
+        edit(app).lookup = Some(EstimateLookup {
+            id: tx_id.into(),
+            retract,
+            version,
+        });
+        request(app, COMPARE, json!({"history":true}), HISTORY);
+    } else {
+        edit(app).error = Some("changed");
+    }
+}
+
+fn resolve_estimate(app: &mut App, history: &Value) {
+    let Some(EstimateLookup {
+        id,
+        retract,
+        version,
+    }) = edit(app).lookup.take()
+    else {
+        return;
+    };
+    let mut matches = arr(history, "trades")
+        .iter()
+        .filter(|v| v["transaction_id"] == id);
+    let Some(trade) = matches.next().filter(|row| {
+        history["input_version"].as_u64() == Some(version)
+            && matches.next().is_none()
+            && row["amount"].is_null()
+            && row["retract_operation"]["type"] == "p2p_retract"
+            && row["retract_operation"]["transaction_id"] == id
+            && !s(&row["retract_operation"], "receipt_id").is_empty()
+    }) else {
+        edit(app).error = Some("changed");
+        return;
+    };
+    if retract {
+        edit(app).withdrawal = Some((version, trade.clone()));
+        booking::prepare(app, booking::Choice::Retract);
+    } else {
+        list::recheck(app, trade, version);
+    }
 }
 
 /// Consume the private Smart Import reply without retaining a path or bank text.
@@ -204,7 +270,7 @@ pub(crate) fn open_statement(app: &mut App, rows: &Value) {
     }
 }
 
-pub(super) fn poll(app: &mut App) -> bool {
+pub(crate) fn poll(app: &mut App) -> bool {
     if !available(app) {
         return app.review.payments.take().is_some();
     }
@@ -413,6 +479,7 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
     if matches!(key, PLAN | APPLY) {
         booking::reply(p, key, r);
     } else if r.error.is_some() {
+        p.lookup = None;
         p.error = Some(match key {
             FILE if r.error_detail["details"]["reason"] == "bank_statement_account_required" => {
                 "accountRequired"
@@ -425,17 +492,17 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
             _ => "error",
         });
     } else if key == HISTORY {
-        if r.data["annual"].is_array() && r.data["trades"].is_array() {
-            p.history = Some(r.data.clone());
-        } else {
-            p.error = Some("historyError");
-        }
+        resolve_estimate(app, &r.data);
     } else if key == BATCH {
         list::receive(p, &r.data);
     } else if key == SEARCH {
         if r.data["advisory_only"] == true {
             let mut result = r.data.clone();
-            if let Some(id) = &p.revisit {
+            if let Some((id, version)) = &p.revisit {
+                if result["input_version"].as_u64() != Some(*version) {
+                    p.error = Some("changed");
+                    return;
+                }
                 // A payment added from History belongs to this exact estimate.
                 // Keep other movements visible without offering an unrelated write.
                 if let Some(rows) = result["movements"].as_array_mut() {
@@ -474,7 +541,7 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
     }
 }
 
-pub(super) fn escape(a: &mut App) -> bool {
+pub(crate) fn escape(a: &mut App) -> bool {
     let Some(p) = current(a) else { return false };
     if p.show_platforms {
         edit(a).show_platforms = false;
@@ -622,7 +689,7 @@ fn manual(tk: &Tk, p: &State) -> El {
     col()
         .w_full()
         .gap(tk.r(0.9))
-        .children(p.revisit.as_ref().map(|id| {
+        .children(p.revisit.as_ref().map(|(id, _)| {
             hint(
                 tk,
                 tr(
@@ -1209,12 +1276,8 @@ fn source_link(tk: &Tk, source: Source) -> El {
     .on_press(move |a: &mut App| choose(a, source))
 }
 
-pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
-    let page = col()
-        .key("rc-payments")
-        .w_full()
-        .min_w(0.)
-        .gap(tk.card_gap());
+pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
+    let page = c::shell(tk).key("rc-payments").min_w(0.);
     if app.prefs.hide_sensitive() {
         return page.child(hint(tk, label("hidden")));
     }
@@ -1223,12 +1286,28 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     };
     let width = crate::shell::content_width(app, cx, tk);
     let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
-    if let Some(plan) = &p.plan {
+    if p.plan.is_none() {
+        body = body.child(
+            row().child(
+                button(
+                    tk,
+                    "rc-matches",
+                    Variant::Ghost,
+                    Size::Sm,
+                    Some(&I::ARROW_LEFT),
+                    &t("review:transfersPage.backToMatches"),
+                    true,
+                )
+                .on_press(|a: &mut App| a.navigate(crate::custody::route::HOME)),
+            ),
+        );
+    }
+    if p.lookup.is_some() {
+        body = body.child(c::inline_status(tk, t("sourceFunds:case.loading")));
+    } else if let Some(plan) = &p.plan {
         body = body.child(booking::view(tk, p, plan, width >= tk.r(45.)));
     } else if let Some(message) = &p.saved {
         body = body.child(booking::success(tk, p, message));
-    } else if let Some(history) = &p.history {
-        body = body.child(list::history(tk, p, history, width >= tk.r(45.)));
     } else if p.pending.is_some() && p.lines.is_some() {
         body = body
             .key("rc-payment-scanning")
@@ -1335,9 +1414,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             })
             .map(|s| source_link(tk, s)),
         );
-        body = body
-            .child(entry)
-            .child(links.child(list::history_button(tk)));
+        body = body.child(entry).child(links);
     }
     if let Some(key) = p.error {
         body = body.child(
@@ -1349,7 +1426,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .wrap(),
         );
     }
-    if p.saved.is_none() && p.plan.is_none() && p.history.is_none() && p.batch.is_none() {
+    if p.saved.is_none() && p.plan.is_none() && p.lookup.is_none() && p.batch.is_none() {
         body = body.child(hint(tk, label("local")));
     }
     page.child(row().w_full().justify_center().child(body))
@@ -1358,7 +1435,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
 /// Synthetic example with one priced send and one excluded own transfer.
 pub(super) fn estimate_scene(a: &mut App, results: bool) {
     a.navigate(ROUTE);
-    super::prime(a);
+    crate::custody::prime(a);
     choose(a, Source::Estimate);
     let p = edit(a);
     p.booking = TextEdit::new("2025-03-08");
@@ -1426,7 +1503,7 @@ fn sample_batch() -> (Value, Value) {
 
 pub(super) fn batch_scene(a: &mut App) {
     a.navigate(ROUTE);
-    super::prime(a);
+    crate::custody::prime(a);
     reset(a, Source::File);
     let p = edit(a);
     let (rows, batch) = sample_batch();
@@ -1439,32 +1516,6 @@ pub(super) fn batch_scene(a: &mut App) {
     );
     p.bind();
     list::receive(p, &batch);
-}
-
-pub(super) fn history_scene(a: &mut App, filtered: bool) {
-    estimate_scene(a, true);
-    let p = edit(a);
-    let mut estimate = p.result.take().unwrap()["movements"][0]["operation"]["trade"].clone();
-    estimate["platform"] = json!("cash");
-    estimate["transaction_id"] = json!("example-sale");
-    estimate["retract_operation"] =
-        json!({"type":"p2p_retract","transaction_id":"example-sale","receipt_id":"example"});
-    let (_, batch) = sample_batch();
-    p.market_group = filtered.then_some(2);
-    let booked = |i: usize, platform: &str| {
-        let mut trade = batch["results"][i]["movement"]["operation"]["trade"].clone();
-        trade["platform"] = json!(platform);
-        trade["transaction_id"] = json!(format!("example-p2p-{i}"));
-        trade
-    };
-    p.history = Some(
-        json!({"input_version":4,"trades":[booked(5,"robosats"),booked(4,"bisq"),booked(2,"peach"),estimate,booked(0,"bisq")],"annual":[
-            {"year":2025,"platform":"robosats","side":"buy","currency":"EUR","average_premium_percent":"-0.60","priced_count":1,"count":1,"estimate_count":0},
-            {"year":2025,"platform":"peach","side":"buy","currency":"EUR","average_premium_percent":"3.45","priced_count":1,"count":1,"estimate_count":0},
-            {"year":2025,"platform":"bisq","side":"sell","currency":"EUR","average_premium_percent":"1.82","priced_count":2,"count":2,"estimate_count":0},
-            {"year":2025,"platform":"cash","side":"sell","currency":"EUR","average_premium_percent":null,"priced_count":0,"count":0,"estimate_count":1}
-        ]}),
-    );
 }
 
 #[cfg(test)]

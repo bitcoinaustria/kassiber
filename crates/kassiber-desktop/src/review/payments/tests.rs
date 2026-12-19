@@ -190,8 +190,34 @@ fn privacy_navigation_and_edits_revoke_pending_comparisons() {
         a.prefs.privacy = Privacy::Normal;
         poll(&mut a);
     }
-    crate::review::on_leave(&mut a, "/review/payments");
+    a.onboarding.identity = Some(Default::default());
+    crate::shell::on_leave(&mut a);
+    a.navigate(crate::custody::route::HOME);
     assert!(a.review.payments.is_none());
+}
+
+#[test]
+fn navigation_revokes_statement_and_estimate_requests_even_before_poll() {
+    let mut a = app();
+    a.onboarding.identity = Some(Default::default());
+    let (rows, batch) = sample_batch();
+    open_statement(&mut a, &rows);
+    assert_eq!(a.route.0, FILE_ROUTE);
+    a.navigate(crate::custody::route::HOME);
+    a.go_back();
+    assert_eq!(a.route.0, FILE_ROUTE);
+    assert!(a.review.payments.is_none());
+    poll(&mut a);
+    respond(&mut a, COMPARE, batch);
+    let p = current(&a).unwrap();
+    assert!(p.lines.is_none() && p.batch.is_none());
+    a.navigate(crate::custody::route::HOME);
+    open_estimate(&mut a, "private-tx", true, 4);
+    assert_eq!(a.route.0, ROUTE);
+    assert!(!a.route.0.contains("private-tx"));
+    respond(&mut a, COMPARE, json!({"input_version":4,"trades":[]}));
+    assert_eq!(current(&a).unwrap().error, Some("changed"));
+    assert!(!a.sent.iter().any(|(kind, _)| kind == "ui.review.plan"));
 }
 fn preview(a: &App) -> Value {
     let args = &a.sent.last().unwrap().1;
@@ -293,23 +319,45 @@ fn changed_selection_and_hidden_previews_cannot_be_applied() {
 #[test]
 fn an_estimate_can_be_retracted_or_completed_only_for_its_movement() {
     let mut a = app();
+    a.onboarding.identity = Some(Default::default());
+    a.navigate(crate::custody::route::HOME);
     let retract =
         json!({"type":"p2p_retract","transaction_id":"example-p2p-2","receipt_id":"example"});
-    edit(&mut a).history = Some(json!({"input_version":4,"trades":[{
+    let history = json!({"input_version":4,"trades":[{"transaction_id":"other"},{
         "transaction_id":"example-p2p-2","booking_date":"2025-03-15","currency":"EUR","platform":"cash",
         "amount":null,"estimated_market_value":"395.00","retract_operation":retract
-    }]}));
-    booking::prepare(&mut a, booking::Choice::Retract(0));
+    }]});
+    crate::custody::open_estimate(&mut a, "example-p2p-2", true, 3);
+    respond(&mut a, COMPARE, history.clone());
+    assert_eq!(current(&a).unwrap().error, Some("changed"));
+    assert!(!a.sent.iter().any(|(kind, _)| kind == "ui.review.plan"));
+    a.navigate(crate::custody::route::HOME);
+    crate::custody::open_estimate(&mut a, "example-p2p-2", true, 4);
+    assert_eq!(a.sent.last().unwrap().1["history"], true);
+    respond(&mut a, COMPARE, history.clone());
     assert_eq!(a.sent.last().unwrap().1["operations"], json!([retract]));
     let artifact = preview(&a);
     respond(&mut a, "ui.review.plan", artifact);
     assert!(escape(&mut a));
-    list::recheck(&mut a, 0);
+    assert_eq!(a.route.0, crate::custody::route::HOME);
+    crate::custody::open_estimate(&mut a, "example-p2p-2", false, 4);
+    respond(&mut a, COMPARE, history);
     let p = current(&a).unwrap();
     assert!(p.amount.text.is_empty());
     assert_eq!(p.booking.text, "2025-03-15");
     assert_eq!(p.platform, Some("cash"));
     let (_, batch) = sample_batch();
+    let stale = pending(&mut a, COMPARE, SEARCH);
+    answer(
+        &mut a,
+        &stale,
+        COMPARE,
+        json!({"advisory_only":true,"input_version":5,"movements":[batch["results"][2]["movement"]]}),
+    );
+    a.pump();
+    let p = current(&a).unwrap();
+    assert_eq!(p.error, Some("changed"));
+    assert!(p.result.is_none());
     let id = pending(&mut a, COMPARE, SEARCH);
     answer(
         &mut a,

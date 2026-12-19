@@ -1004,7 +1004,7 @@
     "configureTechnical": "Configure appendix"
   },
   "bank": {
-    "retention": "Import saves the entire statement file outside the encrypted database. Use Review → Tools → Find a P2P trade for a local preview.",
+    "retention": "Import saves the entire statement file outside the encrypted database. Use Transactions → Matches → Match payment for a local preview.",
     "title": "Bank evidence",
     "description": "Attach a bank line to a purchase as evidence. Only unambiguous exact matches are suggested.",
     "import": "Import statement",

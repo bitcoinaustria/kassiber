@@ -60,7 +60,14 @@ pub fn leaves(from: &str, to: &str) -> bool {
 /// (routes a handler sets directly, e.g. after deleting a connection). Idempotent; true when a
 /// page was left.
 pub fn on_leave(app: &mut App) -> bool {
-    let to = app.route.path().to_owned();
+    // The pairings workspace has separate tasks under one sidebar route.
+    // Drop a payment preview even on a quick Back / Forward between frames.
+    let to = if crate::custody::owns(app.route.path()) {
+        crate::custody::route::task(&app.route.0)
+    } else {
+        app.route.path()
+    }
+    .to_owned();
     if app.shell.page.is_empty() {
         app.shell.page = to;
         return false;
@@ -69,7 +76,7 @@ pub fn on_leave(app: &mut App) -> bool {
         return false;
     }
     let from = std::mem::replace(&mut app.shell.page, to);
-    leave_page(app, &from);
+    leave_page(app, from.split('?').next().unwrap_or(&from));
     true
 }
 

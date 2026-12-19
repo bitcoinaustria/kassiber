@@ -20,46 +20,53 @@ fn sub(list: &[crate::app::Scene], name: &str, a: &mut App) {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
-    ("custody", |a| go(a, "/transfers")),
+    ("matches", |a| go(a, super::route::HOME)),
+    ("matches-list", |a| super::economics::sample(a, None)),
+    ("matches-buy", |a| super::economics::sample(a, Some(0))),
+    ("matches-sale", |a| super::economics::sample(a, Some(1))),
+    ("matches-layer", |a| super::economics::sample(a, Some(2))),
+    ("matches-swap", |a| super::economics::sample(a, Some(3))),
+    ("matches-estimate", |a| super::economics::sample(a, Some(5))),
+    ("custody", |a| go(a, super::route::TOOLS)),
     ("custody-light", |a| {
         a.prefs.theme = ThemeMode::Light;
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
     }),
     ("custody-de", |a| {
         a.prefs.lang = Lang::De;
         crate::i18n::set_lang(Lang::De);
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
     }),
     ("custody-needs", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.tab = Some(super::page::StatusTab::Needs);
     }),
     ("custody-menu", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.popup = Some(super::page::Popup::Menu);
     }),
     ("custody-menu-dev", |a| {
         dev(a);
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.popup = Some(super::page::Popup::Menu);
     }),
     ("custody-filter", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.popup = Some(super::page::Popup::Filter);
     }),
     // On the variant book (`tmp/variant.sh`): a pair unlinked, a suggestion set aside.
     ("custody-unlinked", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.tab = Some(super::page::StatusTab::Unlinked);
     }),
     ("custody-setaside", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.tab = Some(super::page::StatusTab::SetAside);
     }),
     // The demo book has nothing unlinked: three linked moves shown as recently unlinked, so the
     // card's rows (the table kit's stacked route) can be checked headless.
     ("custody-unlinked-synthetic", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         let rows: Vec<super::model::Unlinked> = a
             .custody
             .page
@@ -86,7 +93,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.custody.page.tab = Some(super::page::StatusTab::Unlinked);
     }),
     ("custody-unlinked-menu", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.tab = Some(super::page::StatusTab::Unlinked);
         if let Some(r) = a.custody.page.unlinked.first() {
             a.custody.page.popup = Some(super::page::Popup::Held(format!(
@@ -96,41 +103,41 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
     }),
     ("custody-row-menu", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::open_first_row_menu(a);
     }),
     ("custody-strip", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::inject_note(a, true);
     }),
     ("custody-toast", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::inject_note(a, false);
     }),
     ("custody-synthetic-holds", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::inject_synthetic_holds(a);
     }),
     ("custody-synthetic-holds-dev", |a| {
         dev(a);
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::inject_synthetic_holds(a);
     }),
     // Long wallet names (the real name kept at the end) on the table and on the held cards,
     // to check that they cut instead of pushing the amounts and buttons out.
     ("custody-long-names", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::lengthen_wallet_names(a);
     }),
     ("custody-long-names-de", |a| {
         a.prefs.lang = Lang::De;
         crate::i18n::set_lang(Lang::De);
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::lengthen_wallet_names(a);
     }),
     ("custody-long-names-holds", |a| {
         dev(a);
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         super::page::inject_synthetic_holds(a);
         super::page::lengthen_wallet_names(a);
     }),
@@ -148,7 +155,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
     }),
     ("custody-filtered", |a| {
-        go(a, "/transfers");
+        go(a, super::route::TOOLS);
         a.custody.page.filter = Some(super::model::Filter::Reviewed);
         a.custody.page.year = Some(2024);
     }),

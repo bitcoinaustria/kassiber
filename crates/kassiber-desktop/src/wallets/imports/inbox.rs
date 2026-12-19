@@ -1751,7 +1751,7 @@ mod tests {
                 {"position":3,"booking_date":"2025-04-04","amount":"200.00","currency":"EUR"}
             ]}),
         );
-        assert_eq!(a.route.0, "/review/payments?source=file");
+        assert_eq!(a.route.0, crate::custody::route::STATEMENT);
         let bank_calls = a
             .sent
             .iter()

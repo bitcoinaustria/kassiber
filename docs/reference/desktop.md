@@ -405,7 +405,7 @@ another row. Closing it restores the wider layout. A sheet over the page
 leaves the layout underneath unchanged.
 
 Use the diagonal arrows to expand the table in **Transactions**, **Wallets &
-sources**, **Transfers → Linked**, **Journals → Ledger entries**
+sources**, **Matches → Transfers → Linked**, **Journals → Ledger entries**
 or **Network Monitor**. The frame and surrounding summaries give way to the
 rows. Filters stay active and Network Monitor keeps security warnings visible
 above the table. In a wallet's **Addresses** view, expand **Receive** or
@@ -564,7 +564,7 @@ to see duplicate and omitted files. Public output descriptors open a
 prefilled watch-only review with sync off.
 Review the date ranges and suggested sources. Smart Import includes
 supported crypto automatically when setting up a mixed export. Open
-**Review → Tools → Find a P2P trade** to compare a payment manually.
+**Transactions → Matches → Match payment** to compare a payment manually.
 If the payment is lost, choose **Search without a payment record**. Set an
 approximate date, currency and window, then search for a sale or purchase.
 The [historical estimate](bank-statements.md#compare-a-missing-p2p-trade)
@@ -577,12 +577,10 @@ An approximate value marked ≈ represents an estimate. The selection covers
 unique matches across all pages. Open an unmatched payment separately or
 preview and confirm the selected trades together.
 
-**P2P history** puts estimates first. Add the actual payment when you find
-it or withdraw the estimate. The chart compares booked trades with local
-market prices. Bars extend left for discounts and right for premiums.
-Only trades with a comparison price contribute to the average. Select a
-bar to see the bookings for that year, platform, side and currency. Select
-it again to clear the filter. Saving a statement as evidence is separate.
+Saved estimates appear with the other trades in **Matches**. Select one
+to add the actual payment or withdraw the estimate. Both actions check
+the current record and show a preview before confirmation. Leaving the
+payment form discards the preview. Saving a statement as evidence is separate.
 
 **Transactions → Timeline** arranges the filtered transaction pages already
 loaded in this book by wallet and UTC year, month or day. Time runs left to
@@ -968,9 +966,21 @@ book. An empty preferences file opens Welcome.
 }
 ```
 
-Review collects decisions that need the owner. **Transactions → Transfers**
-(`/transfers`, also reached from `/swaps` and `/custody-gaps`) opens on
-**Needs you** when questions or suggestions are waiting. **Linked** shows
+Review collects decisions that need the owner. **Transactions → Matches**
+(`/transfers`, also reached from `/swaps`) brings together purchases,
+sales, transfers and swaps. A payment matched to a Bitcoin movement appears
+once, alongside trades from exchanges. The comparison uses local prices.
+The execution rate, the effective rate including known costs, and the
+market rate can differ. A difference from market price can include spread or
+timing and does not establish a fee. The average compares effective rates
+for purchases and sales by year, provider, side, asset and currency. An
+estimate or a trade without a comparable rate contributes no premium.
+Only current, unambiguous journal entries supply booked basis or gain.
+Missing prices or stale journals leave the remaining observations visible.
+
+**Matches → Transfers** (`/transfers?section=tools`) opens on **Linked**.
+The suggestions shortcut opens **Needs you** for questions and candidates.
+**Linked** shows
 the transfer history, counts and value moved between wallets in the display
 currency. **Unlinked by you** and **Set aside** appear when they have entries.
 The toolbar offers **Link manually** and, when needed, **Recalculate journals**.
@@ -1112,13 +1122,13 @@ matches, then the kind and treatment it records), marks the suggestions it
 matches with a Rule chip and fills in its terms when they are linked; deleting
 one asks first.
 
-**Transactions** reveals Transfers. **Reports** reveals Journals, Source of
+**Transactions** reveals Matches. **Reports** reveals Journals, Source of
 funds and Exit Tax. **Analysis** expands to Privacy Mirror, Key Exposure
 and Chain Analysis. Developer tools enable Exit Tax and show Network Monitor
 next to Logs. Open the Assistant from the side panel or search for the full
 page. The existing page shortcuts and direct links still work.
 
-**Review → Tools** (the **…** menu) opens manual linking or a payment, address or tax export check,
+**Review → Tools** (the **…** menu) opens Matches, manual linking, address checks or tax export checks,
 even with an empty inbox. Search also recognizes Reconcile. **Review with AI**
 asks the assistant to group related evidence and prepare a batch for approval.
 When several exact transfers qualify, Review folds them together. With no

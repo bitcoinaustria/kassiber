@@ -281,16 +281,9 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("review-reconcile", |a| reconcile(a, false)),
     ("review-reconcile-payments", |a| {
         a.navigate(super::payments::ROUTE);
-        super::prime(a);
+        crate::custody::prime(a);
     }),
     ("review-p2p-batch", super::payments::batch_scene),
-    ("review-p2p-history", |a| {
-        super::payments::history_scene(a, false)
-    }),
-    ("review-p2p-history-filtered", |a| {
-        a.prefs.theme = ThemeMode::Light;
-        super::payments::history_scene(a, true)
-    }),
     ("review-p2p-estimate", |a| {
         super::payments::estimate_scene(a, false)
     }),

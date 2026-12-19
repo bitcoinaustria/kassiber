@@ -1,4 +1,4 @@
-//! Compact, paged statement selection and read-only confirmed trade history.
+//! Compact, paged statement selection and payment approval.
 use super::*;
 use crate::review::{display_date, kit::checkbox};
 
@@ -250,24 +250,6 @@ fn new_search(tk: &Tk) -> El {
     .on_press(|a: &mut App| choose(a, Source::Manual))
 }
 
-pub(super) fn history_button(tk: &Tk) -> El {
-    button(
-        tk,
-        "rc-history",
-        Variant::Ghost,
-        Size::Sm,
-        Some(&I::CHART_COLUMN),
-        &label("history"),
-        true,
-    )
-    .on_press(|a: &mut App| {
-        if current(a).is_some_and(ready) {
-            reset(a, Source::Manual);
-            request(a, COMPARE, json!({"history":true}), HISTORY);
-        }
-    })
-}
-
 fn side(v: &Value) -> String {
     label(if s(v, "side") == "sell" {
         "sale"
@@ -276,13 +258,7 @@ fn side(v: &Value) -> String {
     })
 }
 
-pub(super) fn recheck(a: &mut App, i: usize) {
-    let Some(trade) = current(a)
-        .and_then(|p| p.history.as_ref())
-        .and_then(|h| arr(h, "trades").get(i))
-    else {
-        return;
-    };
+pub(super) fn recheck(a: &mut App, trade: &Value, version: u64) {
     let date = TextEdit::new(s(trade, "booking_date"));
     let currency = TextEdit::new(s(trade, "currency"));
     let platform = PLATFORMS
@@ -295,7 +271,7 @@ pub(super) fn recheck(a: &mut App, i: usize) {
     p.booking = date;
     p.currency = currency;
     p.platform = platform;
-    p.revisit = Some(id);
+    p.revisit = Some((id, version));
 }
 
 // Keep the daemon's original indices through grouping and pagination. All
@@ -560,9 +536,6 @@ pub(super) fn batch(tk: &Tk, p: &State, data: &Value, wide: bool) -> El {
         ),
     )
 }
-
-mod history;
-pub(super) use history::history;
 
 #[cfg(test)]
 #[test]

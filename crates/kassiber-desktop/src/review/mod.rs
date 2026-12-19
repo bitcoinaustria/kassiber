@@ -7,7 +7,8 @@
 //! - `state`: what the Review screen reads and decides (reads, refetches, decisions, dialogs).
 //! - `inbox` / `cards` / `dialogs`: the Review screen's view (Review.tsx, ReviewTransfers.tsx,
 //!   the quarantine cause panel, the waiting list, the fix and proposal dialogs).
-//! - `reconcile` / `tools` / `payments`: ownership checks, tax exports and P2P payments.
+//! - `reconcile` / `tools`: ownership checks and tax exports.
+//! - `payments`: payment comparisons opened from Matches or Smart Import.
 
 mod batch;
 mod cards;
@@ -17,7 +18,7 @@ pub(crate) mod kit;
 mod links;
 mod links_scenes;
 pub mod model;
-mod payments;
+pub(crate) mod payments;
 pub(crate) use payments::open_statement;
 mod reconcile;
 mod scenes;
@@ -65,10 +66,7 @@ pub struct Ui {
 
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
-    matches!(
-        path,
-        "/review" | "/review/payments" | "/review/address" | "/review/exports"
-    )
+    matches!(path, "/review" | "/review/address" | "/review/exports")
 }
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
@@ -116,7 +114,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Keep an active verification alive. Discard transient payment data whenever the check closes.
+/// Keep an active verification alive. Matches closes its own payment forms.
 pub fn on_leave(app: &mut App, from: &str) {
     app.review.popup = None;
     if from != "/review" {
@@ -124,7 +122,6 @@ pub fn on_leave(app: &mut App, from: &str) {
             app.review.rc = reconcile::State::default();
         }
         app.review.tools.file_error = None;
-        app.review.payments = None;
     }
 }
 
@@ -162,9 +159,6 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if dialogs::escape(app) {
-            return true;
-        }
-        if payments::escape(app) {
             return true;
         }
     }

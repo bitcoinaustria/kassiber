@@ -1430,8 +1430,8 @@ impl App {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
-            // Hardware setup and reviewed PSBTs belong only to the open
-            // dialog. Never retain their payloads in the shared read cache.
+            // Screen-local replies also include payment estimates, which
+            // use the same daemon kind as the ordinary transfer list.
             if !matches!(
                 kind.as_str(),
                 "ui.books.exchange"
@@ -1445,7 +1445,8 @@ impl App {
             ) && !tag.starts_with("wallets.pro.")
                 && !matches!(
                     tag,
-                    "wallets.detail.draft"
+                    "custody.economics.list"
+                        | "wallets.detail.draft"
                         | "wallets.detail.fees"
                         | "wallets.detail.mempool"
                         | "wallets.detail.history"

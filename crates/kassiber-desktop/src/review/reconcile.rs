@@ -457,15 +457,12 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::reports::ledger::common as c;
     let tools = app.route.path() == "/review/exports";
-    let payments = super::payments::active(app);
-    let actions = if tools || payments {
+    let actions = if tools {
         None
     } else {
         verify_actions(app, tk, layer)
     };
-    let content = if payments {
-        super::payments::view(app, cx, tk)
-    } else if tools {
+    let content = if tools {
         col()
             .key("rc-tools-panel")
             .w_full()

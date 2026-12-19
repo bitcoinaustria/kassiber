@@ -12,7 +12,7 @@
     "egress": "Network Monitor",
     "sourceFunds": "Mittelherkunft",
     "custodyGaps": "Fehlende Wallets",
-    "swaps": "Übertragungen",
+    "swaps": "Zuordnungen",
     "activity": "Aktivität",
     "logs": "Logs",
     "exitTax": "Wegzugsbesteuerung",

@@ -388,7 +388,7 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
     t_sw = if sw_alert {
         t_sw.glyph_ink(amber).link(
             t("transactions:workbench.aria.openPairingCandidates"),
-            |a: &mut App| a.navigate("/transfers"),
+            crate::custody::open_suggestions,
         )
     } else {
         t_sw.button(

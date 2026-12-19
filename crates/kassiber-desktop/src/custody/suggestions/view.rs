@@ -614,7 +614,7 @@ fn bulk_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, exact: usize) {
 
 /// The page on its Needs-you list with the suggestions read.
 fn needs(a: &mut App) {
-    a.navigate("/transfers");
+    crate::custody::open_tools(a);
     crate::custody::prime(a);
     a.custody.page.tab = Some(crate::custody::page::StatusTab::Needs);
     // The card asks for its read while drawing; start it as the first frame would.

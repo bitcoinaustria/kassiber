@@ -1019,7 +1019,7 @@ personal financial data:
   reads a signed manual payment, an existing bank line or a selected
   local row without saving a payment or attachment. Smart Import checks
   the statement again on selection and passes only position, booking date,
-  signed amount and currency to Review for up to 250 rows. **Find payments**
+  signed amount and currency to **Match payment** for up to 250 rows. **Find payments**
   compares those rows locally. Its agent tool accepts
   no file and returns only normalized payment facts, local movement
   references, amounts, dates, comparison prices and review warnings.
@@ -1028,6 +1028,14 @@ personal financial data:
   A retraction or metadata correction leaves earlier receipts in book
   history and backups. This route never attaches the file or saves unrelated
   rows, account numbers, counterparties or remittance text.
+- **Transactions → Matches** reads the active book and local price cache.
+  The [economic comparison](daemon.md#transfer-pairs-and-exchange-economics)
+  is available to authorized assistant and MCP callers. It includes local
+  transaction references, dates, assets, amounts, recognized providers,
+  fees, price comparisons, possible adjacent steps and current journal
+  figures. Raw import fields, wallet labels, bank lines, receipt operations
+  and wallet configuration stay out of this read. Opening the page starts
+  no provider request. Either privacy mode hides the comparison.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.

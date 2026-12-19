@@ -137,7 +137,7 @@ banking text, decision or payment in the book. Nothing enters a backup or
 undo history from this read. **Import statement** separately retains the
 entire file outside SQLCipher. Use manual entry to avoid providing a file.
 
-On the desktop open **Review → Tools → Find a P2P trade**. Enter a signed
+On the desktop open **Transactions → Matches → Match payment**. Enter a signed
 amount without grouping, currency and booking date, select a stored line or
 preview a statement locally. **Find payments** in Smart Import compares up to
 250 booked lines together, even for a CSV without an account label. Each
@@ -146,7 +146,7 @@ the group or leave individual payments out. This works without opening a
 source-of-funds case. The separate statement attachment in Source of Funds
 retains the file as evidence. Privacy mode hides the comparison.
 When the payment amount is lost, select **Search without a payment record**
-in Review. Search around an approximate date for sends (sale) or receipts
+in **Match payment**. Search around an approximate date for sends (sale) or receipts
 (purchase). The desktop starts at ±7 days and offers the same day or a radius
 of 3, 7, 14 or 31 days. CLI and agent requests default to ±3 days.
 The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts `line_id`,
@@ -205,7 +205,7 @@ and effects before confirming the unchanged artifact with `review apply`.
   fiat value together, including when a cached rate was already available.
   The total prices the principal. Check any separate fiat fees independently.
   The payment is reserved against reuse. Revert the whole booking through
-  transaction history. To restore it, check the payment again in Review
+  transaction history. To restore it, check the payment again in Matches
   because another trade may now use it.
 - With no amount, saving records the quoted estimate and its source in the
   review receipt only. This supplies no journal price, trade classification,

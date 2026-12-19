@@ -1168,7 +1168,10 @@ mod tests {
         for (route, key) in [
             ("/", "nav:book.overview"),
             ("/transactions?year=2024", "nav:book.transactions"),
-            ("/review/payments", "review:payments.title"),
+            (crate::custody::route::HOME, "nav:book.swaps"),
+            (crate::custody::route::PAYMENT, "review:payments.title"),
+            (crate::custody::route::STATEMENT, "review:payments.title"),
+            (crate::custody::route::TOOLS, "review:transfersPage.title"),
             (
                 "/transfers?section=advanced",
                 "review:transfersPage.advanced.title",

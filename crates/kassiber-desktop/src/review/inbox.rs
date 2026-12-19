@@ -219,9 +219,9 @@ fn checks(
             ),
             (
                 "rv-payment",
-                &I::LANDMARK,
-                "review:payments.title",
-                super::payments::ROUTE,
+                &I::ARROW_LEFT_RIGHT,
+                "nav:book.swaps",
+                crate::custody::route::HOME,
             ),
             (
                 "rv-address",

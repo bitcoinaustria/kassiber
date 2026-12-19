@@ -354,7 +354,7 @@
       "placeholder": "Paste addresses or transaction ids…"
     },
     "swaps": {
-      "label": "Search swaps and transfers",
+      "label": "Search matches",
       "placeholder": "Search wallet, asset pair, txid…"
     },
     "custodyGaps": {

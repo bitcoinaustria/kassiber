@@ -15,12 +15,16 @@ an approximate date and direction can locate candidate movements. A cached
 quote supplies an advisory market value. A separate review now records
 minimal selected facts, supports one approval for up to 250 eligible payments
 and provides annual premium coverage. Estimates can be withdrawn and have
-no accounting effect. Intermediary path discovery remains separate work.
+no accounting effect. **Transactions → Matches** now places these alongside
+exchange trades and linked transfers. The [economic comparison](../reference/daemon.md#transfer-pairs-and-exchange-economics)
+can show an adjacent step when an equal amount arrives and leaves the same
+wallet once within a day. It leaves allocation and missing-wallet discovery
+for F3–F4.
 
 [Bank statement matching](../reference/bank-statements.md#matching-and-review)
 already supports a unique outgoing payment and an existing inbound BTC buy
 with a known matching fiat value. A user who lost the trade export may have
-only a bank debit and an unexplained receipt. Add a separate route for that
+only a bank debit and an unexplained receipt. **Match payment** handles that
 case. Preserve the existing exact matcher, rejected pairs and evidence-only
 semantics. Reuse [custody components](../reference/custody-components.md)
 and [resolution](../reference/custody-resolution.md) for missing wallets,

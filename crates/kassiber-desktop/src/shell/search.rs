@@ -354,19 +354,6 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
                 "steuerexport",
             ],
         ),
-        "/review/payments" => (
-            "Find a P2P trade",
-            &[
-                "reconcile",
-                "abgleich",
-                "bank",
-                "statement",
-                "payment",
-                "kontoauszug",
-                "zahlung",
-                "revolut",
-            ],
-        ),
         "/review" => (
             "Review",
             &[
@@ -384,8 +371,25 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
             &["egress", "network", "privacy", "telemetry", "hosts"],
         ),
         "/transfers" => (
-            "Transfers",
+            "Matches",
             &[
+                "reconcile",
+                "abgleich",
+                "bank",
+                "statement",
+                "payment",
+                "kontoauszug",
+                "zahlung",
+                "revolut",
+                "p2p",
+                "pairings",
+                "kauf",
+                "verkauf",
+                "purchase",
+                "sale",
+                "premium",
+                "übertragungen",
+                "zuordnungen",
                 "swap",
                 "swaps",
                 "transfer",
@@ -1380,7 +1384,6 @@ fn page_icon(href: &str) -> &'static Icon {
     match href {
         "/review/address" => &I::FINGERPRINT,
         "/review/exports" => &I::ARROW_LEFT_RIGHT,
-        "/review/payments" => &I::LANDMARK,
         "/overview" => &I::GAUGE,
         "/transactions" | "/transfers" | "/chain-analysis" | "/custody-gaps" => {
             &I::ARROW_LEFT_RIGHT
@@ -1480,10 +1483,12 @@ mod tests {
         let mut a = quiet_app();
         a.onboarding.identity = Some(Default::default());
         for (q, route) in [
-            ("bank", "/review/payments"),
+            ("bank", "/transfers"),
+            ("p2p", "/transfers"),
+            ("zuordnungen", "/transfers"),
             ("blockpit", "/review/exports"),
             ("txid", "/review/address"),
-            ("reconcile", "/review/payments"),
+            ("reconcile", "/transfers"),
         ] {
             a.shell.search = rune::TextEdit::new(q);
             assert!(has(&a, Group::Pages, route), "{q}");
@@ -1491,7 +1496,12 @@ mod tests {
         for (old, new) in [
             ("/reconcile", "/review/address"),
             ("/reconcile?mode=tools", "/review/exports"),
-            ("/reconcile?mode=payments", "/review/payments"),
+            ("/reconcile?mode=payments", crate::custody::route::PAYMENT),
+            ("/review/payments", crate::custody::route::PAYMENT),
+            (
+                "/review/payments?source=file",
+                crate::custody::route::STATEMENT,
+            ),
         ] {
             a.navigate(old);
             assert_eq!(a.route.0, new);
