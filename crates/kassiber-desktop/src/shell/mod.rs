@@ -52,6 +52,7 @@ pub(crate) fn animation_delay(
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Wallets,
     Search,
     Books,
     UserMenu,
@@ -110,12 +111,7 @@ pub struct ShellUi {
     pub search: TextEdit,
     search_cache: std::cell::RefCell<search::Cache>,
     pub search_sel: usize,
-    /// The last `ui.transactions.resolve` answer for a txid-like query: (query, transaction).
-    pub resolved: Option<(String, Value)>,
-    /// The txid lookup in flight; only its own answer is taken.
-    pub resolving: Option<(String, crate::app::Ticket)>,
-    /// A txid-shaped query waiting for typing to pause: (query, app-clock time it is sent).
-    pub resolve_due: Option<(String, f64)>,
+    lookup: Option<search::Lookup>,
     pub books_filter: TextEdit,
     pub books_sel: usize,
     pub switching_profile: Option<String>,
@@ -158,9 +154,7 @@ impl Default for ShellUi {
             search: TextEdit::new(""),
             search_cache: Default::default(),
             search_sel: 0,
-            resolved: None,
-            resolving: None,
-            resolve_due: None,
+            lookup: None,
             books_filter: TextEdit::new(""),
             books_sel: 0,
             switching_profile: None,
@@ -187,12 +181,14 @@ impl ShellUi {
     }
 
     pub(crate) fn clear_search_cache(&mut self) {
+        self.lookup = None;
         self.search_cache.get_mut().clear();
     }
 
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Search) {
+            self.clear_search_cache();
             self.search = TextEdit::new("");
             self.search.focused = true;
             self.search_sel = 0;
@@ -449,10 +445,11 @@ pub fn go(app: &mut App, href: &str) {
 /// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
 /// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
-    if app.prefs.nav_collapsed {
-        return true;
-    }
-    narrow(app, cx) && !app.shell.nav_peek
+    folded_for(app, narrow(app, cx))
+}
+
+pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
+    app.prefs.nav_collapsed || (narrow && !app.shell.nav_peek)
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
@@ -1179,7 +1176,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     layer.extend(crate::art::sunrise_overlay(app, tk));
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
-        body = body.child(sidebar::view(app, tk, folded, layer));
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
     } else {
         body = body.pl(tk.r(0.375));
     }

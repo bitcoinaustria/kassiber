@@ -24,6 +24,16 @@ fn sheet_at(w: f32) -> bool {
     w > 0.0 && w < SHEET_BELOW
 }
 
+pub(crate) fn slot_label(app: &App, i: usize) -> String {
+    let d = &app.detail;
+    let open = if i == d.active_tab {
+        d.open.as_deref()
+    } else {
+        d.tabs.get(i).and_then(|s| s.parked.as_deref())
+    };
+    open.map(|o| tab_label(app, o)).unwrap_or_default()
+}
+
 /// `hostedDetailLabel`: hidden when sensitive, else counterparty (`counter`), else a short id
 /// (`txnId || id`, `first8…last4`).
 pub(crate) fn tab_label(app: &App, o: &Open) -> String {
@@ -222,11 +232,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
     for i in 0..n {
         let slot = app.detail.tabs.get(i);
         let is_active = i == active;
-        let label = if is_active {
-            tab_label(app, o)
-        } else {
-            slot.map(|s| s.label.clone()).unwrap_or_default()
-        };
+        let label = slot_label(app, i);
         let preview = !slot.is_some_and(|s| s.pinned);
         tabs = tabs.child(panel_tab(app, tk, i, label, is_active, preview));
     }

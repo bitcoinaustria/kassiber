@@ -1376,7 +1376,14 @@ impl App {
         let reply = Rc::new(reply);
         // Keep extension payloads, wallet material and private page drawings in their owning screen only.
         if reply.error.is_none()
-            && tag != "app.revision"
+            && !matches!(
+                tag,
+                "app.revision"
+                    | "shell.resolve"
+                    | "wallets.detail.history"
+                    | "wallets.detail.txs"
+                    | "wallets.detail.txs_more"
+            )
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
@@ -1696,8 +1703,6 @@ impl App {
         sh.run = Default::default();
         sh.journals_failed = None;
         sh.book = None;
-        sh.resolved = None;
-        sh.resolving = None;
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();

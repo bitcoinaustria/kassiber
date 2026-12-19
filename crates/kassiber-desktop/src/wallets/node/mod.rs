@@ -109,6 +109,15 @@ fn current(app: &App) -> Option<Conn> {
     super::conn::find(app, &id).filter(Conn::is_node)
 }
 
+pub(super) fn switch(app: &mut App, id: &str, tab: Tab) {
+    app.wallets.node = State {
+        conn_id: Some(id.to_owned()),
+        tab,
+        asked: std::mem::take(&mut app.wallets.node.asked),
+        ..State::default()
+    };
+}
+
 /// Keeps the state bound to the shown connection; expires the "Copied" label; reads the
 /// balance checks (local, docs/reference/balance-checkpoints.md) a node's warning leads to.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
@@ -120,11 +129,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed |= crate::wallets::checks::poll(app, &c);
     }
     if app.wallets.node.conn_id.as_deref() != Some(id.as_str()) {
-        app.wallets.node = State {
-            conn_id: Some(id),
-            asked: std::mem::take(&mut app.wallets.node.asked),
-            ..State::default()
-        };
+        switch(app, &id, Tab::default());
         changed = true;
     }
     if let Some((_, until)) = app.wallets.node.copied {

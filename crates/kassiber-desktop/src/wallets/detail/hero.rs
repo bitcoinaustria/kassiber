@@ -394,7 +394,8 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         .and_then(|b| s(b, "name"))
         .map(|n| (n.to_owned(), Cut::Middle))
         .unwrap_or((source, Cut::End));
-    let has_history = super::history::has_history(app);
+    let has_history =
+        !hide && (super::history::has_history(app) || app.wallets.detail.history.failed());
     // `grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)]`: the fact column takes 19 rem, or what
     // its amount needs (its padding and border around it). An amount that would take the
     // chart's half stacks the chart below instead.

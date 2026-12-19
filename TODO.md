@@ -2484,8 +2484,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Finish folding the old review pages into Review and its neighbours: the
   sidebar's Tools group is gone (its pages sit under Extras), but paired-transfer
   history still lives on Transfers rather than as a Transactions
-  filter, matching rules are not in book settings yet, and the address/txid
-  ownership lookup is not reachable from Search.
+  filter and matching rules are not in book settings yet. [Search](docs/reference/desktop.md)
+  now finds matching wallets for a Bitcoin address and opens recorded
+  transactions by txid. Full txid ownership analysis remains in Reconcile.
 - [x] Give held own-wallet sends a next step that can fix them on Review. The
   quarantine catalog files `recorded_transfer_authority_conflict` and the
   `ownership_transfer_{amount,conservation}_mismatch` reasons under

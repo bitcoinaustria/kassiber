@@ -1,4 +1,7 @@
 {
+  "global": "Search the book and open pages",
+  "prompt": "Search transactions, wallets, pages or settings …",
+  "scopes": "tx for transactions · wallet for wallets · > for pages",
   "exactTransaction": {
     "title": "Open exact transaction",
     "detail": "Exact txid match"

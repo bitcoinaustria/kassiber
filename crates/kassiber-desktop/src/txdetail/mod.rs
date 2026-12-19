@@ -213,6 +213,8 @@ pub struct Open {
 }
 
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const DEFAULT_SPLIT_ASSET: &str = "BTC";
+const DEFAULT_SPLIT_POLICY: &str = "carrying-value";
 
 impl Open {
     fn visible_in_book(&self, app: &App) -> bool {
@@ -271,8 +273,8 @@ impl Open {
             acq_preview: None,
             acq_scope: None,
             acq_error: None,
-            split_asset: "BTC".into(),
-            split_policy: "carrying-value".into(),
+            split_asset: DEFAULT_SPLIT_ASSET.into(),
+            split_policy: DEFAULT_SPLIT_POLICY.into(),
             split_error: None,
             split_msg: None,
             split_text: Default::default(),
@@ -304,12 +306,11 @@ impl Open {
 }
 
 /// One tab of the side panel (`RightPanel` details): the active tab's content lives in
-/// `DetailUi::open`; the others are parked here with the label they had.
+/// `DetailUi::open`; the others are parked here.
 pub struct TabSlot {
     pub parked: Option<Box<Open>>,
     /// Kept open (`pinDetail`); a page's preview (false) is replaced by the next row it opens.
     pub pinned: bool,
-    pub label: String,
 }
 
 /// Which panel a request was sent for: its `Open::serial`, the transaction it showed (empty
@@ -382,6 +383,17 @@ pub struct DetailUi {
     pub split_notes: TextEdit,
 }
 
+impl DetailUi {
+    fn split_fields(&self) -> [&str; 4] {
+        [
+            &self.split_out.text,
+            &self.split_payout.text,
+            &self.split_counterparty.text,
+            &self.split_notes.text,
+        ]
+    }
+}
+
 impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
@@ -443,12 +455,53 @@ pub fn open(app: &mut App, id: &str, tab: &str) {
             app.detail.tabs.push(TabSlot {
                 parked: None,
                 pinned: false,
-                label: String::new(),
             });
             app.detail.active_tab = app.detail.tabs.len() - 1;
         }
     }
     open_inner(app, id, Tab::parse(tab), vec![], None);
+}
+
+/// A search result can match a hidden or parked tab. Preserve that tab's
+/// draft and keep any edited preview before opening a different result.
+pub(crate) fn open_search_result(app: &mut App, id: &str) {
+    let d = &mut app.detail;
+    let matches = |o: &Open| o.id().unwrap_or(&o.query) == id;
+    let existing = if d.open.as_deref().is_some_and(matches) {
+        Some(d.active_tab)
+    } else {
+        d.tabs
+            .iter()
+            .position(|t| t.parked.as_deref().is_some_and(matches))
+    };
+    if let Some(i) = existing {
+        activate(app, i);
+        if crate::assistant::hosts_panel(app) {
+            app.prefs.right_panel_open = true;
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+        }
+        return;
+    }
+    // Split payouts have their own form and submission, outside the metadata draft.
+    let active_split = d.split_fields().iter().any(|text| !text.is_empty());
+    for (i, slot) in d.tabs.iter_mut().enumerate() {
+        let active = i == d.active_tab;
+        let panel = if active { &d.open } else { &slot.parked };
+        if !slot.pinned
+            && panel.as_ref().is_some_and(|o| {
+                o.saving
+                    || o.dirty().count > 0
+                    || o.busy.split
+                    || o.split_asset != DEFAULT_SPLIT_ASSET
+                    || o.split_policy != DEFAULT_SPLIT_POLICY
+                    || (active && active_split)
+                    || o.split_text.iter().any(|text| !text.is_empty())
+            })
+        {
+            slot.pinned = true;
+        }
+    }
+    open(app, id, "details");
 }
 
 /// Opens a row from the Review page (`openDetail`): as `open`, plus the reading the click came
@@ -479,28 +532,15 @@ pub fn review_host(app: &App) -> Option<&ReviewHost> {
     app.detail.open.as_ref().and_then(|o| o.review.as_ref())
 }
 
-/// Moves the active content into its slot (with its tab label).
+/// Moves the active content into its slot.
 fn park_active(app: &mut App) {
-    let label = app
-        .detail
-        .open
-        .as_deref()
-        .map(|o| view::tab_label(app, o))
-        .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
         o.confirmation = None;
-        let d = &app.detail;
-        o.split_text = [
-            d.split_out.text.clone(),
-            d.split_payout.text.clone(),
-            d.split_counterparty.text.clone(),
-            d.split_notes.text.clone(),
-        ];
+        o.split_text = app.detail.split_fields().map(str::to_owned);
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
-        slot.label = label;
         slot.parked = cur;
     }
 }
@@ -553,7 +593,6 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
         app.detail.tabs = vec![TabSlot {
             parked: None,
             pinned: false,
-            label: String::new(),
         }];
         app.detail.active_tab = 0;
     }
@@ -1181,6 +1220,39 @@ pub fn pump_until(app: &mut App, done: fn(&App) -> bool) {
 #[cfg(test)]
 mod split_tests {
     use super::*;
+
+    #[test]
+    fn search_keeps_active_and_parked_split_previews() {
+        for parked in [false, true] {
+            for edit in ["payout", "asset", "policy", "saving"] {
+                let mut app = crate::app::tests::quiet_app();
+                open(&mut app, "first", "tax");
+                pin(&mut app);
+                open(&mut app, "split", "tax");
+                let o = app.detail.open.as_mut().unwrap();
+                let serial = o.serial;
+                match edit {
+                    "payout" => app.detail.split_payout = TextEdit::new("0.125"),
+                    "asset" => o.split_asset = "LBTC".into(),
+                    "policy" => o.split_policy = "taxable".into(),
+                    "saving" => o.busy.split = true,
+                    _ => unreachable!(),
+                }
+                if parked {
+                    activate(&mut app, 0);
+                }
+                open_search_result(&mut app, "other");
+                assert_eq!(app.detail.tabs.len(), 3, "{edit}, parked={parked}");
+                assert!(app.detail.split_payout.text.is_empty());
+                open_search_result(&mut app, "split");
+                let o = app.detail.open.as_ref().unwrap();
+                assert_eq!(o.serial, serial);
+                if edit == "payout" {
+                    assert_eq!(app.detail.split_payout.text, "0.125");
+                }
+            }
+        }
+    }
 
     /// The split card's inputs belong to their panel: another pinned transaction starts empty,
     /// and switching back brings each panel's own amounts (a save never pairs one panel's

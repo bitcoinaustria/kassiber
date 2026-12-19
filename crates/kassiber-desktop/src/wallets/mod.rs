@@ -39,6 +39,7 @@ pub mod reimport;
 pub mod sources;
 pub mod store_link;
 pub mod store_methods;
+pub(crate) mod tree;
 
 use rune::{Cx, El, KeyEvent, Tx};
 
@@ -48,6 +49,7 @@ use crate::theme::Tk;
 /// This area's UI state (`app.wallets`).
 #[derive(Default)]
 pub struct Ui {
+    tree: tree::State,
     pub list: list::State,
     account_groups: account_groups::State,
     pub imports: imports::State,
@@ -111,6 +113,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
 /// True when anything changed.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    tree::poll(app);
     let mut changed = add::poll(app, tx);
     if !owns(app.route.path()) {
         return changed;
@@ -144,6 +147,9 @@ pub fn on_leave(app: &mut App, from: &str) {
         app.wallets.detail.wallet.clear();
         l.popup = None;
     } else if from.starts_with("/connections/") {
+        if route_id(app).is_none() {
+            app.wallets.tree = Default::default();
+        }
         app.wallets.detail.leave();
         // The Coverage card's dialogs, file check and import result; its read stays.
         let s = &mut app.wallets.sources;

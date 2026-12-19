@@ -34,6 +34,14 @@
     "title": "Wallets",
     "addWallet": "Add wallet"
   },
+  "sidebar": {
+    "shops": "Shops",
+    "singles": "Individual wallets",
+    "switchWallet": "Switch wallet",
+    "hideList": "Close wallet menu",
+    "all": "All wallets",
+    "more": "Show more"
+  },
   "metrics": {
     "totalBalance": "Total balance",
     "walletBalance": "Wallet balance",
@@ -361,22 +369,32 @@
     },
     "recentTransactions": {
       "title": "Recent transactions",
+      "first": "Your first transaction will appear here once it’s recorded in this wallet.",
+      "unavailable": "Couldn’t load the transactions.",
+      "more": "View all",
       "empty": "No transactions imported for this wallet yet.",
       "refreshNow": "Refresh now",
       "importFile": "Import file"
     },
     "balanceHistory": {
       "title": "Balance history",
+      "empty": "No bookings in this period.",
+      "failed": "Couldn’t load the balance history.",
       "asOf": "As of {{month}}",
       "since": "since {{month}}",
       "rangeLabel": "Balance history range",
       "range": {
+        "24h": "24h",
+        "7d": "7D",
+        "30d": "30D",
         "1y": "1Y",
         "3y": "3Y",
         "all": "All"
       }
     },
     "tabs": {
+      "label": "Wallet views",
+      "overview": "Overview",
       "transactions": "Transactions",
       "coins": "Coins",
       "details": "Details"

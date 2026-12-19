@@ -387,10 +387,27 @@ Settings (Open logs, Resume setup) closes it, as does locking the app, and a
 request for Settings made behind the lock screen is dropped rather than shown
 after unlocking.
 
-The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
-everyday actions with their shortcuts, before anything is typed. The
-palette, its actions, and the workflow shortcuts stay closed while the app is
-locked.
+The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
+actions. Type to search the current book alongside pages and settings.
+Use `wallet` followed by a name, type, network or status to narrow the results
+to wallets, `tx` for transactions, and `>` for pages and settings.
+
+Transactions match IDs, counterparties, wallet names, tags, notes and dates.
+Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
+`200000 sat` matches either direction exactly. A bare year such as `2025`
+searches text and dates. Up to eight transactions appear. Enter opens the
+selected transaction in the side panel on the current page. Search reuses
+an existing tab and keeps edited previews open.
+
+Search uses the current snapshot and local reads only. After typing pauses,
+the palette checks full transaction records for older notes and tags or
+resolves a transaction ID. Paste a complete Bitcoin address to find matching
+wallets using the local Reconcile check. This uses the book's inventory,
+address lists and configured derivation coverage. Multiple matches stay
+visible and a missing match cannot establish that an address is external.
+Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
+Both privacy modes hide wallet and transaction results and suppress those
+search reads. Locking closes the palette and clears its query and results.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the
@@ -584,13 +601,43 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
-The Wallets & sources detail page for a wallet is the wallet's own record, not a
-scoped Overview. Under the header row (refresh and edit/rescan/remove), one
-panel holds its balance, a short fact list (UTXOs, transactions with their
-date span, last sync and backend) and its monthly booked balance from
-`ui.reports.balance_history` (month-end market value when the app shows fiat;
-months the wallet held nothing in show as zero, and the line stays in bitcoin
-for a range with an unpriced month). When the on-chain inventory and the books
+Open a wallet or Lightning node to replace the main sidebar links with
+the current book's wallets. The book switcher stays in place. Choose
+**All wallets** to return to the full table and main navigation. The title
+bar's Back button still follows navigation history. In the folded sidebar,
+select the wallet icon to open the switcher.
+
+With four or more wallets the expanded sidebar includes a local filter.
+Combine a name, store, type or network and press Enter to open the first
+visible match. Switching between wallets or between nodes keeps the selected
+tab. After a switch or refresh, the wallet page ignores late results from
+the previous wallet or refresh. The shortcut beside the filter opens app
+search. The full table also supports multi-word wallet search and Enter
+respects its filters and sort order. These actions read local data only.
+Both privacy modes hide the switcher and clear its search.
+
+In Wallets & sources, on-chain wallets open on **Overview**. The balance
+panel shows the wallet's balance, UTXOs, transaction count and date span,
+last sync and backend. Below it, up to four recent transactions open in the
+docked detail panel. **View all** switches to the wallet's Transactions tab.
+Both views show each transaction in its own asset. For swaps between different
+assets, the amount and rate belong to the displayed leg.
+Other sources keep their existing tabs and monthly balance panel.
+
+The chart uses the local booked balances from `ui.reports.balance_history`.
+If an unresolved collateral return blocks the report, the chart explains
+the hold and links to Review.
+Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
+Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
+On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as
+history permits. Short histories use daily or hourly points, with hours in
+UTC. The chart starts at the first available balance. A single point stands
+alone. In fiat mode the chart shows market value when every point in the
+range is priced, otherwise it stays in bitcoin. Hiding amounts removes the
+chart and masks transaction amounts and descriptions. Changing the range
+reads only the local book and never starts a sync.
+
+When the on-chain inventory and the books
 disagree, a card compares the two. One Status card sits under the panel: its
 header names the source's mode and state, its first row says how far the
 source reaches with the actions that extend it, and every item that needs
