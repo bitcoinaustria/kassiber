@@ -269,7 +269,7 @@ pub fn review_point(app: &mut App, id: &str) {
         return;
     }
     super::open_section(app, "data#backup");
-    if !app.shell.settings_open || super::current(app) != super::DATA {
+    if !super::showing(app) || super::current(app) != super::DATA {
         return;
     }
     reset(app);
@@ -539,8 +539,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -569,8 +568,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             };
             let info = col()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .gap(tk.r(0.25))
                 .child(
                     text(tc(
@@ -697,8 +695,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -749,8 +746,7 @@ fn backup(app: &App, tk: &Tk) -> El {
     if let Some(e) = &b.error {
         let row_ = col()
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
+            .py(tk.r(0.9375))
             .child(error_line(tk, e.clone()));
         g = g.row(super::controls::dismissable(
             tk,
@@ -767,7 +763,6 @@ fn backup(app: &App, tk: &Tk) -> El {
         if !b.saved.is_empty() {
             content = col().w_full().child(content).child(
                 crate::toastopen::links(tk, &b.saved, |a| format!("set-backup-{}", a.id))
-                    .px(tk.r(1.0))
                     .pb(tk.r(0.75))
                     .mt(tk.r(-0.375)),
             );
@@ -1005,6 +1000,7 @@ mod tests {
         assert_eq!(p, &json!({"restore_point":id,"write_actions":[action]}));
         assert!(messages[0].tool_calls.is_empty());
         let mut app = quiet_app();
+        app.onboarding.identity = Some(Default::default());
         app.locked = true;
         review_point(&mut app, id);
         assert!(app.settings.backup.point.is_none());

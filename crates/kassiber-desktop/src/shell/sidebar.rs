@@ -835,10 +835,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         folded,
         false,
     )
-    .on_press(|s: &mut App| {
-        s.shell.settings_open = true;
-        s.shell.popup = None;
-    });
+    .on_press(crate::settings::open);
     actions = actions.child(
         // `mt-1 -mx-2 border-t border-sidebar-border/60 px-2 pt-1`: the rule spans the footer.
         col()

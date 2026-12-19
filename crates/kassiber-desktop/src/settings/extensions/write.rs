@@ -184,6 +184,7 @@ mod tests {
 
     fn recovery() -> (App, String) {
         let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
         a.prefs.privacy = Privacy::Normal;
         assert!(open_index(&mut a, EXTENSIONS));
         assert!(submit(

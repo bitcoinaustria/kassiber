@@ -168,7 +168,7 @@ pub(super) fn rows(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Settings, switch
                 .w_full()
                 .center_y()
                 .py(tk.r(1.0))
-                .px(tk.r(1.0))
+                .px(if f.page { 0. } else { tk.r(1.0) })
                 .gap(tk.r(0.5))
                 .child(
                     labels
@@ -241,7 +241,13 @@ pub(super) fn rows(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Settings, switch
                     Panel::Holding => holding_section(app, tk, f, c, switched),
                     Panel::Review => review_section(app, tk, f),
                 };
-                group = group.child(col().w_full().px(tk.r(1.0)).pb(tk.r(1.0)).child(editor));
+                group = group.child(
+                    col()
+                        .w_full()
+                        .px(if f.page { 0. } else { tk.r(1.0) })
+                        .pb(tk.r(1.0))
+                        .child(editor),
+                );
             }
             box_rows = box_rows.row(group);
         }

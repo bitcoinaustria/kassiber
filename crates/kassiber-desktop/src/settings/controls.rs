@@ -1,4 +1,4 @@
-//! The settings building blocks (SettingsControls.tsx): the hairline group box with divided
+//! The settings building blocks (SettingsControls.tsx): section headings and divided
 //! rows, the row (name + explanation left, control right), the fixed-width select, switches,
 //! buttons, copy rows, the folding disclosure, inputs and the glass dialog frame.
 
@@ -39,9 +39,9 @@ pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
         .wrap_anywhere()
 }
 
-/// A paragraph inside a group box (`px-4 py-3 text-sm`).
+/// An inline message aligned with the preference rows.
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
-    col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(
+    col().w_full().py(tk.r(0.9375)).child(
         text(s.into())
             .font(tk.tsm(400.0))
             .color(color)
@@ -94,8 +94,7 @@ fn anchor_key(anchor: &str) -> String {
     format!("set-anchor-{anchor}")
 }
 
-/// The settings list box (`SettingsGroup`): optional title (`text-sm font-semibold`) and actions
-/// above, `divide-y rounded-lg border bg-background` box, footer note (`px-1 text-xs`) below.
+/// A section heading, optional actions, divided rows and an optional note.
 pub struct Group {
     pub title: Option<String>,
     pub actions: Vec<El>,
@@ -153,15 +152,21 @@ impl Group {
             }
         }
         if self.title.is_some() || !self.actions.is_empty() {
-            let mut head = row().w_full().gap(tk.r(0.75)).justify_between().items_end();
+            let mut head = row()
+                .w_full()
+                .min_h(tk.r(2.))
+                .gap(tk.r(0.75))
+                .justify_between()
+                .center_y();
             head = head.child(match self.title {
                 Some(tt) => text(tt)
-                    .font(tk.tsm(500.0))
-                    .color(tk.muted_fg)
-                    .wrap()
+                    .font(tk.tsm(600.0))
+                    .color(tk.fg)
                     .shrink()
                     .role("heading")
-                    .level(3),
+                    .wrap()
+                    .min_w(0.)
+                    .level(2),
                 None => el(),
             });
             if !self.actions.is_empty() {
@@ -169,12 +174,15 @@ impl Group {
             }
             c = c.child(head);
         }
-        c = c.child(boxed(tk, self.rows));
+        let mut list = col().w_full();
+        for r in self.rows {
+            list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
+        }
+        c = c.child(list);
         if let Some(f) = self.footer {
             c = c.child(
                 col()
                     .w_full()
-                    .px(tk.r(0.25))
                     .child(f.font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
             );
         }
@@ -182,28 +190,7 @@ impl Group {
     }
 }
 
-/// `divide-y overflow-hidden rounded-lg border bg-background`.
-pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
-    let mut b = col()
-        .w_full()
-        .radius(tk.r(0.75))
-        .fill(tk.background)
-        .border(1.0, tk.border)
-        .border_layout()
-        .clip_rounded(tk.r(0.75));
-    for (i, r) in rows.into_iter().enumerate() {
-        b = b.child(if i == 0 {
-            r
-        } else {
-            r.border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-        });
-    }
-    b
-}
-
-/// `SettingsRow`: `px-4 py-3`, label (`text-sm font-medium leading-none`) over its description
-/// (`text-sm text-muted-foreground`, `space-y-0.5`), controls right (`gap-2`, `gap-6` between).
+/// A label above its description on the left, controls aligned to the right.
 pub fn srow(
     app: &App,
     tk: &Tk,
@@ -240,9 +227,8 @@ pub fn srow_a(
         row().center_y()
     }
     .w_full()
-    .px(tk.r(1.0))
-    .py(tk.r(0.875))
-    .gap(tk.r(if stacked { 0.625 } else { 1.25 }))
+    .py(tk.r(0.9375))
+    .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
     if !controls.is_empty() {
         r = r.child(row().gap(tk.r(0.5)).center_y().children(controls));

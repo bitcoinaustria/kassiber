@@ -2887,10 +2887,8 @@ Remaining:
   `custody/kit.rs` `menu_of` sets `.w` on rows while the surface may now be
   wider. Still cut outside dropdowns (German): AI preset
   cards, journals sort button, overview goal value, assistant picker hints and
-  reasoning column. Headless scenes never learn the window size
-  (`shell.window_w` stays 0), so window-sized surfaces render at their
-  fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
-  network popover (`network`, `overflow-network`) at 2 pt.
+  reasoning column. In headless scenes `shell.window_w` can stay 0, so the
+  network popover (`network`, `overflow-network`) renders at 2 pt.
 - [ ] Wallets list quick actions, after "Add to store…" and the row menu: a
   store's own menu "Remove store…" (its routes, mapped links and the wallets
   setup created, with a plan of what goes) and a member's "Remove from store";
