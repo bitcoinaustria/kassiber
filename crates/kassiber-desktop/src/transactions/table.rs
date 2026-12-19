@@ -1736,6 +1736,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(inset)
+        .on_layout(move |a: &mut App, rect: [f32; 4]| {
+            // A header filter loses its anchor when the column disappears.
+            let next = cols(rect[2] - 2. * inset, a.prefs.scale);
+            if (next.stacked && a.txs.popup == Some(Popup::StatusHeader))
+                || (!next.network && a.txs.popup == Some(Popup::NetworkHeader))
+            {
+                a.txs.popup = None;
+            }
+        })
         .pb(if ui.expanded { 0.0 } else { tk.r(1.0) })
         // `tabIndex={0}`: the region is a Tab stop on the web.
         .focusable(true)

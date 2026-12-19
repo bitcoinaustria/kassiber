@@ -1071,6 +1071,20 @@ mod switch_tests {
                 assert_eq!(*original.get_or_insert(width), width);
             }
         }
+        for (popup, width) in [(Popup::NetworkHeader, 1030.), (Popup::StatusHeader, 620.)] {
+            rt.update(|a, _| a.txs.popup = Some(popup));
+            rt.frame(1. / 60.);
+            assert!(rt.state.txs.popup.is_some());
+            rt.set_viewport((width, size.1), 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            assert!(rt.state.txs.popup.is_none());
+            rt.set_viewport(size, 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+        }
         // Switching to a larger font at the same width must also drop optional columns.
         rt.update(|a, _| {
             a.prefs.lang = crate::i18n::Lang::De;
