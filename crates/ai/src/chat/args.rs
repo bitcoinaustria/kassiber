@@ -754,6 +754,9 @@ pub fn validate(args: &Value) -> Result<Validated, AppError> {
         .filter(|options| kassiber_envelope::truthy(options))
         .cloned()
         .unwrap_or_else(|| Value::Dict(Vec::new()));
+    // Only the daemon can resume a native session. A supplied cursor could
+    // replay hidden tool results from an earlier, broader disclosure.
+    crate::pyval::pop(&mut options, "provider_session_id");
     if persist == Value::Bool(false) {
         // Incognito: a CLI provider is asked not to save its own session,
         // and no provider session cursor is kept.
@@ -854,6 +857,20 @@ mod tool_loop_tests {
 
     fn file() -> Value {
         Value::List(vec![dict([("token", s("grant-1"))])])
+    }
+
+    #[test]
+    fn chat_options_cannot_resume_a_private_provider_session() {
+        let options = dict([
+            ("provider_session_id", s("old")),
+            ("fast_mode", Value::Bool(true)),
+        ]);
+        let validated = validate(&args(&[("options", options)])).unwrap();
+        assert_eq!(get(&validated.options, "provider_session_id"), None);
+        assert_eq!(
+            get(&validated.options, "fast_mode"),
+            Some(&Value::Bool(true))
+        );
     }
 
     /// Analyze, map, plan and apply plus the reads around them, and the

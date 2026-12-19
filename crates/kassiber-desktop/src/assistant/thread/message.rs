@@ -240,6 +240,9 @@ pub(super) struct Log<'a> {
 /// A call the user has to see: consent, errors, denials, applied changes and input requests stay
 /// as cards after the work timeline rather than folding into it.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
+    if crate::assistant::stream::book_set_read(&c.name) && c.status == ToolStatus::Pending {
+        return false;
+    }
     matches!(
         c.status,
         ToolStatus::AwaitingConsent | ToolStatus::Error

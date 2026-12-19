@@ -1689,6 +1689,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_long_cash_flow(a);
     }),
+    ("assistant-panel-books", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_books(a);
+    }),
     ("assistant-thread-visuals", |a| {
         scene_model(a);
         scene_page(a);

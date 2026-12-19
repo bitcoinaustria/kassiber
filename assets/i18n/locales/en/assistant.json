@@ -1,4 +1,14 @@
 {
+  "bookScope": {
+    "ask": "Share all books with {{provider}} for this answer?",
+    "provider": "the assistant",
+    "include": "Include all books",
+    "stay": "Current book only",
+    "included": "Included all books",
+    "stayed": "Used the current book only",
+    "checking": "Checking the current book",
+    "checked": "Checked the current book"
+  },
   "page": {
     "heading": "What needs reviewing today?",
     "conversationLabel": "Assistant conversation",

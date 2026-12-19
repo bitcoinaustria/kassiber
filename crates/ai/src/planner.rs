@@ -399,31 +399,6 @@ pub fn latest_user_message(messages: &[Value]) -> PyStr {
     PyStr::new()
 }
 
-/// The phrases that make a question an explicit book-set request
-/// (`cross_book_read_allowed` and the book-set auto-read).
-pub const CROSS_BOOK_PHRASES: [&str; 14] = [
-    "all books",
-    "book set",
-    "books set",
-    "treasury",
-    "across books",
-    "workspace overview",
-    "alle bücher",
-    "alle buecher",
-    "buchset",
-    "buch-set",
-    "über alle bücher",
-    "ueber alle buecher",
-    "gesamtvermögen",
-    "gesamtvermoegen",
-];
-
-/// `cross_book_read_allowed` for the latest user message.
-pub fn cross_book_read_allowed(messages: &[Value]) -> bool {
-    let latest = kassiber_pytext::lower(&lossy(&latest_user_message(messages)));
-    has_any(&latest, &CROSS_BOOK_PHRASES)
-}
-
 struct Plan {
     planned: Vec<AutoRead>,
     seen: HashSet<String>,
@@ -629,10 +604,6 @@ pub fn planned_auto_reads(system_prompt_kind: Option<&str>, messages: &[Value]) 
         ],
     ) {
         plan.add("ui.review.worklist", dict([("limit", int(10))]));
-    }
-
-    if has_any(text, &CROSS_BOOK_PHRASES) {
-        plan.add_empty("ui.profiles.snapshot");
     }
 
     if has_any(

@@ -1680,6 +1680,12 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   workspace health, next-action guidance, capital-gains reports, and allowlisted
   skill references. If the selected provider is remote or TEE, those tool
   results are sent to that provider as chat context.
+  Chat starts with the active book. Reading the book list or book-set
+  overview requires explicit permission for that answer, including in Full
+  Access. Both reads stay in the original workspace. Kassiber never reuses
+  the native provider session after granting access. The visible
+  conversation, including any figures already quoted, remains in chat
+  history according to the user's history settings.
 - **Failed tool calls can be read back by the same chat.**
   `ui_diagnostics_recent_failures` sends the selected provider, or an MCP
   agent, this chat's (or this MCP server's) recorded failures for the open

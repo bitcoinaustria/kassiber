@@ -36,6 +36,13 @@ const ONCE_ONLY: [&str; 6] = [
 
 const APPROVALS: [&str; 5] = ["required", "auto", "full_access", "session", "not_needed"];
 
+pub fn book_set_read(name: &str) -> bool {
+    matches!(
+        name,
+        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
+    )
+}
+
 /// `aiChatNotices`: the recognised notices in `v`, once each, in the canonical order.
 pub fn notices(v: &Value) -> Vec<String> {
     let Some(list) = v.as_array() else {
@@ -322,6 +329,7 @@ pub fn consent_request(d: &Value) -> Option<Consent> {
         reversible: d["reversible"].as_bool() == Some(true),
         egresses: d["egresses"].as_bool() == Some(true),
         can_allow_session: d["can_allow_session"].as_bool() != Some(false)
+            && !book_set_read(name)
             && !ONCE_ONLY.contains(&name),
     })
 }
@@ -615,6 +623,13 @@ mod tests {
 
     #[test]
     fn consent_requests_respect_once_only_tools() {
+        for name in ["ui.profiles.snapshot", "ui.workspace.overview.snapshot"] {
+            let card = consent_request(
+                &json!({"call_id": "books", "name": name, "can_allow_session": true}),
+            )
+            .unwrap();
+            assert!(!card.can_allow_session);
+        }
         let r = consent_request(&json!({"call_id": "c", "name": "ui.review.apply"})).unwrap();
         assert!(!r.can_allow_session);
         assert!(!r.reversible && !r.egresses);
