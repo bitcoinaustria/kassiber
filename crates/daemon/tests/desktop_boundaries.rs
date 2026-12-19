@@ -129,3 +129,13 @@ fn extension_pages_are_local_desktop_only() {
         assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
     }
 }
+
+#[test]
+fn address_ranges_stay_out_of_assistant_and_mcp_tools() {
+    let kind = "ui.wallets.addresses";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+}

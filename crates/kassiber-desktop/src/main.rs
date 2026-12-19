@@ -27,6 +27,7 @@ mod localtime;
 mod logos;
 mod model;
 mod native;
+// Publish private files using the same no-replacement rules as managed exports.
 mod nav;
 #[path = "../../store/src/new_export.rs"]
 #[rustfmt::skip]

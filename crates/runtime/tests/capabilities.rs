@@ -261,6 +261,7 @@ fn tables_match_python() {
         ("ui.wallets.groups.save", "ui.attachments.add"),
         ("ui.wallets.groups.dissolve", "ui.attachments.add"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
+        ("ui.wallets.addresses", "ui.wallets.utxos"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),
         ("ui.wallets.checkpoints.import", "ui.attachments.add"),

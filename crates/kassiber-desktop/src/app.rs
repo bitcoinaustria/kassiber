@@ -1387,6 +1387,7 @@ impl App {
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"
+            && kind != "ui.wallets.addresses"
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {

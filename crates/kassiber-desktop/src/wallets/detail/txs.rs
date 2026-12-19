@@ -155,7 +155,9 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let mut items = Vec::new();
     let mut used = 4.;
     for tab in Tab::ALL {
-        if tab != tab.for_connection(c) {
+        if tab != tab.for_connection(c)
+            || (tab == Tab::Addresses && !super::addresses::available(app, c))
+        {
             continue;
         }
         let name = t(&format!("connections:detail.tabs.{}", tab.key()));
@@ -187,7 +189,7 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             .label(label)
             .a11y_selected(selected)
             .focus_selected(selected)
-            .on_press(move |a: &mut App| super::overview::select(a, tab))
+            .on_press(move |a: &mut App| super::select_tab(a, tab))
             .children(n.map(|v| tab_count(tk, v)));
         items.push(item);
     }

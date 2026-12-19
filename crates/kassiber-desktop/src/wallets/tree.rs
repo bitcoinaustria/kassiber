@@ -123,7 +123,7 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
     } else {
         detail::load(a, &to);
         if !from.is_node() {
-            a.wallets.detail.tab = tab;
+            detail::select_tab(a, tab);
         }
     }
 }

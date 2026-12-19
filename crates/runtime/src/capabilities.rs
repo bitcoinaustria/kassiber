@@ -177,6 +177,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.sources.groups
     ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
+    ui.wallets.addresses
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list

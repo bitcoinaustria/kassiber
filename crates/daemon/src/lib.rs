@@ -162,6 +162,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
     "ui.wallets.checkpoints.list",
+    "ui.wallets.addresses",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
     "ui.wallets.checkpoints.import",
@@ -351,6 +352,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
     // Rust only: advertised after every kind Python had.
     kinds.extend(kassiber_wallets::account_groups::KINDS);
     kinds.extend(checkpoints::KINDS);
+    kinds.push("ui.wallets.addresses");
     kinds.extend(extensions::KINDS);
     kinds.extend(kassiber_node::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
@@ -995,11 +997,13 @@ impl Daemon {
             return Ok((Some(record), false));
         }
         let mut args = get(request, "args").cloned();
-        if kind_text == "ui.wallets.output_descriptor"
-            && args
-                .as_ref()
-                .and_then(|a| get(a, "expected_scope"))
-                .is_none()
+        if matches!(
+            kind_text.as_str(),
+            "ui.wallets.output_descriptor" | "ui.wallets.addresses"
+        ) && args
+            .as_ref()
+            .and_then(|a| get(a, "expected_scope"))
+            .is_none()
         {
             return Err(AppError::new("validation", "Expected book scope is required").into());
         }
@@ -1355,7 +1359,7 @@ impl Daemon {
                 false,
             ));
         }
-        if checkpoints::KINDS.contains(&kind_text.as_str()) {
+        if kind_text == "ui.wallets.addresses" || checkpoints::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
             }

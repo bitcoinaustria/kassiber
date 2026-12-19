@@ -227,6 +227,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
     "ui.wallets.groups.dissolve",
+    "ui.wallets.addresses",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -475,6 +476,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.workspace.overview.snapshot"
             | "ui.wallets.utxos"
             | "ui.wallets.groups.options"
+            | "ui.wallets.addresses"
     ) || kind.ends_with(".list")
         || kind.ends_with(".snapshot")
         || kind.ends_with(".summary")

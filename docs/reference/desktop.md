@@ -711,6 +711,23 @@ Unsupported file/BTCPay/Lightning-style sources show an unsupported state, and
 Liquid sources show an unblind blocker unless Kassiber has descriptor material
 that can unblind outputs locally.
 
+On an active Bitcoin descriptor wallet, open **Addresses** to browse the
+receive and change branches independently. This requires a bound book, matching
+account branches and a fresh local BDK observation from an Electrum sync.
+The tab is hidden while sensitive details are hidden. Enter an index such as
+`42` or `#42` to jump both lists to that row. Clear the field to start at zero.
+Scrolling loads 50 more entries on that branch. Copy takes the full address.
+**Not observed** means the local snapshot has no output for that address.
+An address beyond the scan horizon may already have been used. Browsing
+neither reserves addresses nor changes the sync range.
+
+**Export CSV** lets you choose either branch and any inclusive range of up
+to 1,000 addresses between indices 0 and 2147483647, including rows outside
+the current view. The file records the network, branch name and number, index,
+address, observed and unspent output counts, and balance in whole satoshis.
+Choose a new `.csv` file. Anyone who sees it can link the addresses and
+balances. A changed observer snapshot requires reopening the tab.
+
 Overview leads with one readiness pill that names what holds the book back
 (sources, stale journals, open review, custody gaps, missing prices) and opens
 where that is dealt with; stale journals it reprocesses in place. Then three

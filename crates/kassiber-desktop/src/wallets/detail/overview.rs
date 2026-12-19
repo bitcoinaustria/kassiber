@@ -18,12 +18,6 @@ pub(super) fn active(c: &Conn) -> bool {
         )
 }
 
-pub(super) fn select(app: &mut App, tab: Tab) {
-    let d = &mut app.wallets.detail;
-    d.tab = tab;
-    d.hist_hover = None;
-}
-
 pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     let mut header = row()
         .key("wd-activity-header")
@@ -54,7 +48,7 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 &I::ARROW_RIGHT,
                 true,
             )
-            .on_press(|a: &mut App| select(a, Tab::Transactions)),
+            .on_press(|a: &mut App| super::select_tab(a, Tab::Transactions)),
         );
     }
     col()

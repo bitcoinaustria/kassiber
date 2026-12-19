@@ -1263,6 +1263,15 @@ mode remains available on such unusual no-PAM systems.
 
 ## Operating-system surfaces
 
+The desktop's [wallet address browser](desktop.md) derives receive and
+change addresses locally from the last successful BDK sync, including
+addresses outside the scanned range. It makes no backend request. Address
+pages stay in the open tab, outside the shared read cache, assistant and
+MCP tools. Closing the tab or hiding sensitive details discards the pages
+and pending export. **Export CSV** writes a plaintext file only after you
+choose a new destination. Keep it private. It links up to 1,000 addresses
+to one wallet and includes their observed activity and local balances.
+
 The desktop app hands some data to the operating system. These rules keep book
 data from spreading through those channels. None of them make a network
 request; all are local system calls, and tooling runs (tests, headless scenes,
