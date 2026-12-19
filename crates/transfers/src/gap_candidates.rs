@@ -7,7 +7,7 @@ use kassiber_store::rusqlite::{params, params_from_iter};
 use std::collections::BTreeSet;
 
 const SELECT: &str = "SELECT t.id,t.profile_id,t.wallet_id,w.label AS wallet_label,w.kind AS wallet_kind,t.occurred_at,t.direction,t.asset,t.amount,t.fee,t.amount_includes_fee,t.excluded,t.kind,t.kind_override,t.privacy_boundary,t.external_id,t.raw_json,w.config_json AS wallet_config_json FROM transactions t JOIN wallets w ON w.id=t.wallet_id";
-const STRUCTURED: &str = "LOWER(COALESCE(t.privacy_boundary,'')) IN ('coinjoin','payjoin','whirlpool') OR LOWER(COALESCE(w.kind,'')) IN ('samourai','samourai-whirlpool','whirlpool') OR LOWER(COALESCE(t.kind,'')) IN ('badbank','coinjoin','postmix','premix','samourai_badbank','samourai_deposit','samourai_postmix','samourai_premix','samourai_tx0','whirlpool_mix','whirlpool_tx0') OR LOWER(COALESCE(w.config_json,'')) LIKE '%\"samourai\"%'";
+pub(super) const STRUCTURED: &str = "LOWER(COALESCE(t.privacy_boundary,'')) IN ('coinjoin','payjoin','whirlpool') OR LOWER(COALESCE(w.kind,'')) IN ('samourai','samourai-whirlpool','whirlpool') OR LOWER(COALESCE(t.kind,'')) IN ('badbank','coinjoin','postmix','premix','samourai_badbank','samourai_deposit','samourai_postmix','samourai_premix','samourai_tx0','whirlpool_mix','whirlpool_tx0') OR LOWER(COALESCE(w.config_json,'')) LIKE '%\"samourai\"%'";
 
 fn internal(message: impl Into<String>) -> AppError {
     AppError::new("internal_error", message)

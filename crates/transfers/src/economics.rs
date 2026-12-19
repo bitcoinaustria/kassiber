@@ -3,6 +3,7 @@
 mod fees;
 mod links;
 mod prices;
+mod routes;
 mod trades;
 use super::{dict, get, records, rows, AppError, Connection, Result, Scope, Value};
 use crate::sql::error;
@@ -107,6 +108,9 @@ struct Observation {
     at: String,
     wallet: String,
     rail: String,
+    network: Option<String>,
+    inbound: bool,
+    boundary: bool,
     provider: &'static str,
     principal: i64,
     fee: i64,
@@ -122,10 +126,10 @@ impl Observation {
             return None;
         }
         let at = field(row, "occurred_at");
-        let rail = if matches!(asset, "BTC" | "LBTC") {
-            review::protocol_scope(row).0
+        let (rail, _, network) = if matches!(asset, "BTC" | "LBTC") {
+            review::protocol_scope(row)
         } else {
-            "external".to_owned()
+            ("external".to_owned(), None, Some(String::new()))
         };
         Some(Self {
             id: field(row, "id").into(),
@@ -137,6 +141,10 @@ impl Observation {
                 String::new()
             },
             rail,
+            network,
+            inbound: row["direction"] == "inbound",
+            boundary: row["boundary"] == 1
+                || !matches!(field(row, "direction"), "inbound" | "outbound"),
             provider: provider(row),
             principal,
             fee,
@@ -153,6 +161,7 @@ impl Observation {
 }
 
 struct Event {
+    boundary: bool,
     body: Json,
     premium: Option<Decimal>,
 }
@@ -161,6 +170,7 @@ impl Event {
         Self {
             body,
             premium: None,
+            boundary: false,
         }
     }
 }
@@ -183,6 +193,7 @@ fn read(
         return Err(AppError::new("validation", "Invalid book currency"));
     }
     let (history, inactive) = history(conn, scope)?;
+    let escrow = bank_statements::p2p::escrow_ids(conn, scope.profile_id)?;
     let links = links::load(conn, scope, fresh)?;
     let linked = links
         .iter()
@@ -200,34 +211,44 @@ fn read(
     // Keep private import payloads local to the source adapters. No wallet configuration,
     // free-form labels, statement lines or raw evidence are projected.
     let txs=rows(conn,
-        "SELECT t.id,t.wallet_id,upper(t.asset) AS asset,t.direction,t.amount,t.fee,t.amount_includes_fee,
+        &format!("SELECT t.id,t.wallet_id,upper(t.asset) AS asset,t.direction,t.amount,t.fee,t.amount_includes_fee,
+                lower(t.external_id) AS external_id,
+                (coalesce(t.privacy_boundary,'')<>'' OR lower(w.kind)='bisq' OR {}
+                  OR length(cast(coalesce(t.raw_json,'') AS BLOB))>262144
+                  OR coalesce(t.payment_hash,'') IN (SELECT payment_hash FROM transactions
+                    WHERE profile_id=?1 AND excluded=0 AND payment_hash<>''
+                    GROUP BY payment_hash HAVING count(*)>1)) AS boundary,
+                CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.chain') END AS chain,
+                CASE WHEN json_valid(w.config_json) THEN json_extract(w.config_json,'$.network') END AS network,
                 t.occurred_at,w.kind AS wallet_kind,t.pricing_method,t.pricing_provider,t.pricing_source_kind,
                 upper(t.fiat_currency) AS fiat_currency,t.fiat_value_exact,t.fiat_rate_exact,
                 lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
-                CASE WHEN t.pricing_source_kind='exchange_execution' AND length(cast(t.raw_json AS BLOB))<=262144 THEN t.raw_json END AS raw_json,
+                CASE WHEN length(cast(t.raw_json AS BLOB))<=262144 THEN
+                    CASE WHEN t.pricing_source_kind='exchange_execution' THEN t.raw_json
+                        WHEN upper(t.asset) IN ('BTC','LBTC') AND json_valid(t.raw_json) THEN
+                        json_object('chain',json_extract(t.raw_json,'$.chain'),'network',json_extract(t.raw_json,'$.network'))
+                    END END AS raw_json,
                 m.component_id
          FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
          LEFT JOIN custody_component_transaction_memberships m ON m.transaction_id=t.id AND m.profile_id=t.profile_id
-         WHERE t.profile_id=? AND t.workspace_id=? AND t.excluded=0 ORDER BY t.occurred_at DESC,t.id",
+         WHERE t.profile_id=?1 AND t.workspace_id=?2 AND t.excluded=0 ORDER BY t.occurred_at DESC,t.id",crate::gap_candidates::STRUCTURED),
          params![scope.profile_id,scope.workspace_id])?;
     for tx in txs {
         let row = codec::to_json(&tx);
         let id = field(&row, "id");
         let is_link = linked.contains(id);
         let trade = history.get(id);
-        if !is_link
+        let other = !is_link
             && trade.is_none()
             && (!matches!(field(&row, "kind"), "buy" | "sell")
                 || !row["component_id"].is_null()
-                || row["pricing_method"] == "p2p_payment")
-        {
-            continue;
-        }
-        let Some(obs) = Observation::new(&row) else {
-            skipped += usize::from(!is_link);
+                || row["pricing_method"] == "p2p_payment");
+        let Some(mut obs) = Observation::new(&row) else {
+            skipped += usize::from(!other && !is_link);
             continue;
         };
-        if !is_link {
+        obs.boundary |= escrow.contains(field(&row, "external_id"));
+        if !is_link && !other {
             if let Some(event) = trades::trade(conn, &mut cache, &currency, &obs, &row, &tx, trade)?
             {
                 events.push(event)
@@ -250,7 +271,7 @@ fn read(
             field(&e.body, "id").to_owned(),
         )
     });
-    links::routes(&mut events, &observations);
+    let graph = routes::Graph::build(&events, &observations);
     if fresh {
         trades::journal(conn, scope, &currency, &mut events)?;
     }
@@ -261,26 +282,23 @@ fn read(
         }
     }
     let annual = annual.finish();
+    let mut selected: Vec<_> = (0..events.len()).collect();
     if let Some(i) = index {
         let group = annual
             .get(i)
             .ok_or_else(|| AppError::new("validation", "Unknown annual group"))?;
-        events.retain(|e| {
+        selected.retain(|&i| {
+            let e = &events[i];
             ["provider", "kind", "asset", "currency"]
                 .iter()
                 .all(|&k| e.body[k] == group[k])
                 && field(&e.body, "occurred_at").get(..4) == group["year"].as_str()
         });
     }
-    let total = events.len();
-    let page: Vec<_> = events
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|event| event.body)
-        .collect();
+    let total = selected.len();
+    let (page, routes) = graph.page(&events, selected.into_iter().skip(offset).take(limit));
     let next = offset.saturating_add(page.len());
     codec::from_json(&json!({"input_version":version,"currency":currency,"journal_current":fresh,
-        "events":page,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
+        "events":page,"routes":routes,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))
 }

@@ -1032,8 +1032,10 @@ personal financial data:
   The [economic comparison](daemon.md#transfer-pairs-and-exchange-economics)
   is available to authorized assistant and MCP callers. It includes local
   transaction references, dates, assets, amounts, recognized providers,
-  fees, price comparisons, possible adjacent steps and current journal
-  figures. Raw import fields, wallet labels, bank lines, receipt operations
+  fees, price comparisons, possible sequences and current journal
+  figures. A sequence can include up to 12 events from the same book,
+  including events outside the selected annual group or page. The wallet,
+  network and escrow checks stay local. Raw import fields, wallet labels, bank lines, receipt operations
   and wallet configuration stay out of this read. Opening the page starts
   no provider request. Either privacy mode hides the comparison.
 - Counterparty IBANs are stored masked only; the own account is stored in

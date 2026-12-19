@@ -391,7 +391,8 @@ closed. Admin work always consumes a fresh, challenge-bound authorization for
 one operation and does not upgrade the lease.
 
 `transfers list --economics` and `ui.transfers.list` with `economics: true`
-use the existing `read` grant. They use local prices. Fetching new prices
+use the existing `read` grant. They compare local prices and reconstruct
+possible sequences from existing movements. Fetching new prices
 requires `operator` and recording a reviewed pair requires `accounting_decisions`.
 
 `mcp call` is `read` as a command, but one command line can run any external

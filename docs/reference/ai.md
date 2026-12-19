@@ -2095,8 +2095,11 @@ does no sync or journal processing.
 Compare execution and effective rates with the available market rate.
 Identify estimates explicitly. Missing prices stay unknown. A premium or
 discount alone cannot establish a fee, acquisition basis or realized gain.
-Treat possible adjacent legs as leads. Use the journal and tax tools for
-booked results.
+Use each event's `route_index` to read possible sequences from this page's
+`routes`. Follow step IDs in `next` for splits and merges. Preserve open
+ends and truncation. These steps can include events outside the current
+filter. Never count them again or infer ownership. Use the journal and tax
+tools for booked results.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the
 model would otherwise have to guess them, and each guess is a real error class:

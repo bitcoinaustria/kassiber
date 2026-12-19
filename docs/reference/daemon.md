@@ -479,7 +479,7 @@ still planned and validated in full.
 With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
 as `kassiber --machine transfers list --economics`. It cannot be combined with
 `priced: true` or `include_unlinked: true`. The response data contains
-`input_version`, `currency`, `journal_current`, `events`, `annual`, `total`,
+`input_version`, `currency`, `journal_current`, `events`, `routes`, `annual`, `total`,
 `skipped`, `inactive_count` and `next_offset`. The two counts distinguish
 unusable observations or links from outdated P2P decisions. Missing or stale journals leave the booked
 figures unavailable. The comparison can still use the local observations.
@@ -515,12 +515,42 @@ comparable price. To inspect one group, pass its zero-based position in
 continuing. The event page, total and next offset follow the filter.
 The annual summaries remain complete.
 
-The read uses stored prices and leaves review decisions, journals and
-report readiness unchanged. A `possible_previous` or `possible_next` leg
-indicates a possible sequence without establishing a transfer or ownership.
-The hint requires one incoming and one later outgoing event for that exact
-wallet, asset and amount within 24 hours. Partial matches and saved estimates
-are excluded.
+**Possible sequences.** An event's zero-based `route_index` selects an entry
+in this response's `routes`. The read constructs paths before filtering and
+paging, so a step may come from another page or annual group. Count only
+`events` for activity totals. Each route has `status: "possible"`, chronological
+`steps`, and `branched` and `truncated` flags. A step's `next` lists the IDs
+of its direct successors in this view. Follow those links when a path
+branches. A branch can split into several payments or combine several credits.
+The read shares complete paths across rows and limits longer paths to a
+neighborhood of 12 events around the selected row. Inspect other events
+for the rest. Route indices are local to one response.
+
+For example, a EUR purchase of USDT may precede a USDT to BTC conversion
+and a transfer to Lightning. Existing matched events supply each conversion
+or wallet change. The read compares a credit with a strictly later debit
+within 24 hours of that credit, including the observed outgoing fee once.
+The wallet, asset and applicable Bitcoin rail and network must agree.
+One-to-one matches require a unique equal amount in both directions. These
+also populate `possible_previous` and `possible_next`. A split or merge
+requires the entire opposite window of 2–11 movements to balance exactly.
+Each child must see only that parent. An equally balanced alternative
+blocks a direct match. The read never searches arbitrary subsets.
+
+Other observed movements can rule out a match without becoming steps.
+Shared or partial allocations, estimates, undated or reversed movements,
+privacy boundaries, repeated payment hashes and known Bisq escrow legs
+cannot bridge events. A step can have `open_before` or `open_after`, or a
+standalone event can have `route_open`. Values are `competing` for competing
+matches, `unordered` for ambiguous order and `unavailable` for an ineligible
+counterpart. Missing evidence can also leave a path with no neighbor.
+
+On a complete linear view with no open match, `effective_rate` divides a
+known fiat payment by the crypto quantity at the opposite end. The object
+includes `currency`, `asset`, decimal `amount` and `display_amount` rounded
+to two places for rates of one or more. This comparison uses the observed
+endpoints. It establishes no fee, ownership, lot allocation or taxable gain.
+The read leaves review decisions, journals and report readiness unchanged.
 
 `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two

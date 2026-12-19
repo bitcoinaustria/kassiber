@@ -430,7 +430,7 @@ ORDER BY coalesce(nullif(t.confirmed_at,''),t.occurred_at),t.id LIMIT ?7";
 /// An escrow deposit or payout can still be present after unpairing. The
 /// importer records both transaction IDs on every Bisq leg. A cleared hold
 /// also remains a reason to inspect the trade if its legs are rolled back.
-fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
+pub fn escrow_ids(conn: &Connection, profile: &str) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     for row in rows(
         conn,

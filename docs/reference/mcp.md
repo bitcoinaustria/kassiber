@@ -226,7 +226,10 @@ the `read` grant for local purchase, sale and swap analysis. Continue with
 `next_offset` until null, restarting if `input_version` changes. Select a
 group with its zero-based `annual_index` and keep that filter while paging.
 Use the annual summaries once across all pages. Keep estimates, price differences
-and recorded fees separate. The call leaves the book unchanged.
+and recorded fees separate. An event's `route_index` selects a [possible
+sequence](daemon.md#transfer-pairs-and-exchange-economics) from this page's
+`routes`. Steps can repeat events from other pages. Preserve unresolved
+ends, branches and truncation. The call leaves the book unchanged.
 
 Annotations are truthful so hosts can prompt appropriately: `readOnlyHint` is
 true exactly for read-only tools; `destructiveHint` marks writes Kassiber

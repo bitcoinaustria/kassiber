@@ -160,3 +160,151 @@ fn stablecoin_path_is_only_a_candidate_and_requires_independent_prices() {
     assert_eq!(out["events"][0]["out_market_value"], "8000");
     assert_eq!(out["events"][0]["effective_premium_pct"], "25.00");
 }
+
+fn multihop(c: &Connection) {
+    c.execute_batch("UPDATE transactions SET asset='USDT',amount=1000000000000000,fee=0 WHERE id IN ('send','buy');
+      UPDATE transactions SET amount=5100000000 WHERE id='recv';
+      INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES ('c','w','p','private label 3','custom','2025-01-01');
+      INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at) VALUES
+         ('debit','w','p','b','debit','BTC','outbound',5000000000,100000000,'2025-02-02T11:05:00Z','withdrawal','2025-02-01'),
+         ('credit','w','p','c','credit','BTC','inbound',5000000000,0,'2025-02-02T11:06:00Z','deposit','2025-02-01');").unwrap();
+    pair(c, json!({}));
+    let args = json!({"tx_out":"debit","tx_in":"credit","kind":"manual"});
+    execute(c, &SCOPE, "transfers.pair", &from_json(&args).unwrap()).unwrap();
+}
+
+#[test]
+fn route_uses_settlement_and_fee_inclusive_debit_across_filters() {
+    let (_d, b) = book();
+    let c = b.connection();
+    multihop(c);
+    let all = read(c, json!({}));
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["routes"].as_array().unwrap().len(), 1, "{all}");
+    let route = &all["routes"][0];
+    assert_eq!(route["steps"].as_array().unwrap().len(), 3, "{route}");
+    assert_eq!(route["steps"][0]["id"], "trade:buy");
+    assert_eq!(route["steps"][2]["fees"][0]["amount"], "0.001");
+    assert_eq!(
+        route["effective_rate"],
+        json!({"amount":"204000","display_amount":"204000.00","asset":"BTC","currency":"EUR"})
+    );
+    for args in [
+        json!({"limit":1}),
+        json!({"limit":1,"offset":1}),
+        json!({"annual_index":0}),
+    ] {
+        let page = read(c, args);
+        assert_eq!(page["annual"], all["annual"]);
+        assert_eq!(page["events"][0]["route_index"], 0);
+        assert_eq!(page["routes"], all["routes"]);
+    }
+    c.execute_batch(
+        "UPDATE transactions SET occurred_at='2025-02-02T11:05:00.000001Z' WHERE id='debit'",
+    )
+    .unwrap();
+    let page = read(c, json!({}));
+    assert!(page["events"][0]["route_index"].is_null());
+    assert_eq!(page["routes"][0]["steps"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn decoys_stop_at_the_ambiguous_hop_even_when_they_are_not_trades() {
+    let (_d, b) = book();
+    let c = b.connection();
+    multihop(c);
+    c.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at) VALUES
+        ('decoy','w','p','b','private decoy','BTC','outbound',5100000000,0,'2025-02-01T11:08:00Z','withdrawal','2025-02-01');").unwrap();
+    let out = read(c, json!({}));
+    let route = &out["routes"][0];
+    assert_eq!(route["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(route["steps"][1]["open_after"], "competing");
+    assert!(route["effective_rate"].is_null());
+    assert!(!out.to_string().contains("decoy"));
+    for change in [
+        "occurred_at='2025-02-05T12:00:00Z'",
+        "occurred_at='2025-02-01T11:08:00Z',excluded=1",
+        "excluded=0,raw_json='{\"network\":\"regtest\"}'",
+    ] {
+        c.execute_batch(&format!(
+            "UPDATE transactions SET {change} WHERE id='decoy'"
+        ))
+        .unwrap();
+        assert_eq!(
+            read(c, json!({}))["routes"][0]["steps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}
+
+#[test]
+fn isolated_exact_splits_and_merges_do_not_allocate_basis_or_choose_between_paths() {
+    for merge in [false, true] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute_batch("DELETE FROM transactions WHERE id!='buy';
+           INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at) VALUES
+           ('x','w','p','a','x','BTC','outbound',6000000000,0,'2025-02-01T11:00:00Z','sell','2025-02-01'),
+           ('y','w','p','a','y','BTC','outbound',4000000000,0,'2025-02-01T11:30:00Z','sell','2025-02-01');").unwrap();
+        if merge {
+            c.execute_batch("UPDATE transactions SET direction='inbound',kind='buy' WHERE id<>'buy';
+            UPDATE transactions SET direction='outbound',kind='sell',occurred_at='2025-02-01T12:00:00Z' WHERE id='buy';").unwrap();
+        }
+        let out = read(c, json!({}));
+        let r = &out["routes"][0];
+        assert_eq!(r["branched"], true, "{out}");
+        assert!(r["effective_rate"].is_null());
+        assert_eq!(
+            r["steps"][0]["next"].as_array().unwrap().len(),
+            if merge { 1 } else { 2 }
+        );
+        assert!(!out.to_string().contains("possible_previous"));
+        c.execute_batch("UPDATE transactions SET amount=amount+1 WHERE id='y'")
+            .unwrap();
+        assert_eq!(read(c, json!({}))["routes"], json!([]));
+        c.execute_batch("UPDATE transactions SET amount=amount-1 WHERE id='y';
+            INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at)
+            SELECT 'rival','w','p','a','rival','BTC',direction,10000000000,0,occurred_at,kind,created_at FROM transactions WHERE id='x'").unwrap();
+        assert_eq!(read(c, json!({}))["routes"], json!([]));
+    }
+}
+
+#[test]
+fn privacy_unordered_or_shared_legs_cannot_bridge_two_trades() {
+    for change in [
+        "privacy_boundary='coinjoin'",
+        "occurred_at='2025-02-01T11:00:00Z'",
+        "occurred_at='1970-01-01T00:00:00Z'",
+    ] {
+        let (_d, b) = book();
+        let c = b.connection();
+        c.execute_batch(&format!(
+            "UPDATE transactions SET amount=1000000000, {change} WHERE id='buy'"
+        ))
+        .unwrap();
+        pair(c, json!({}));
+        assert_eq!(read(c, json!({}))["routes"], json!([]));
+    }
+}
+
+#[test]
+fn matching_never_crosses_bisq_returns_repeated_hashes_or_mixed_rails() {
+    for change in [
+        "UPDATE transactions SET external_id='blocked' WHERE id='buy';
+         UPDATE transactions SET external_id='bisq:trade', raw_json='{\"bisq_payout_txid\":\"BLOCKED\"}' WHERE id='recv'",
+        "UPDATE transactions SET payment_hash='private hash' WHERE id IN ('buy','recv')",
+        "UPDATE transactions SET raw_json='{\"chain\":\"lightning\"}' WHERE id='buy'",
+        "UPDATE transactions SET occurred_at='2025-02-01T10:59:00Z' WHERE id='recv'",
+    ] {
+        let (_d,b) = book();
+        let c=b.connection();
+        c.execute_batch("UPDATE transactions SET amount=1000000000 WHERE id='buy'").unwrap();
+        pair(c,json!({}));
+        assert_eq!(read(c,json!({}))["routes"].as_array().unwrap().len(),1);
+        c.execute_batch(change).unwrap();
+        assert_eq!(read(c,json!({}))["routes"],json!([]),"{change}");
+    }
+}

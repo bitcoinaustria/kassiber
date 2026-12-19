@@ -151,43 +151,10 @@ pub(super) fn event(
         body["benchmark"] = json!(out.map(|q| q.detail));
         body["in_benchmark"] = json!(incoming.map(|q| q.detail));
     }
-    Ok(Some(Event::new(body)))
-}
-
-// A possible adjacent trade in the same wallet, never an ownership or
-// lot-selection claim. Ambiguous equal-amount flows deliberately stay apart.
-pub(super) fn routes(events: &mut [Event], obs: &BTreeMap<String, Observation>) {
-    let mut entries = BTreeMap::new();
-    for (i, event) in events.iter().enumerate() {
-        let body = &event.body;
-        if body["partial"] == true || body["estimated"] == true {
-            continue;
-        }
-        for key in ["in", "out"] {
-            let leg = &body[key];
-            let Some(tx) = obs.get(field(leg, "transaction_id")) else {
-                continue;
-            };
-            let Some(t) = instant(&tx.at) else { continue };
-            let (ins, outs) = entries
-                .entry((&tx.wallet, &tx.asset, field(leg, "msat").to_owned()))
-                .or_insert_with(|| (Vec::new(), Vec::new()));
-            if key == "in" {
-                ins.push((i, t))
-            } else {
-                outs.push((i, t))
-            }
-        }
-    }
-    for (ins, outs) in entries.values() {
-        if let ([(i, start)], [(j, end)]) = (ins.as_slice(), outs.as_slice()) {
-            if i == j || end <= start || end.saturating_sub(*start) > 86_400_000_000 {
-                continue;
-            }
-            for (here, there, key) in [(*i, *j, "possible_next"), (*j, *i, "possible_previous")] {
-                let target = &events[there].body;
-                events[here].body[key] = json!({"id":target["id"],"out":target["out"],"in":target["in"],"occurred_at":target["occurred_at"]});
-            }
-        }
-    }
+    let mut event = Event::new(body);
+    event.boundary = matches!(
+        field(row, "review_kind"),
+        "coinjoin" | "whirlpool" | "payjoin"
+    );
+    Ok(Some(event))
 }

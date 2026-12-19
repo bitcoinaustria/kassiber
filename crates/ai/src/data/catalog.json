@@ -2601,7 +2601,7 @@
     "properties": {
      "economics": {
       "type": "boolean",
-      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Treat possible_previous and possible_next as leads only. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
+      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Use each event’s route_index in routes for possible steps and branches. Leave open ends unresolved. Never count steps twice or treat a path as ownership. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
      },
      "limit": {
       "type": "integer",

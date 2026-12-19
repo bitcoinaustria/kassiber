@@ -102,6 +102,7 @@ pub(super) fn trade(
     Ok(Some(Event {
         body,
         premium: effective_pct,
+        boundary: false,
     }))
 }
 

@@ -836,3 +836,40 @@ fn p2p_bulk_does_not_replace_owner_prices_or_assume_an_overflow_has_no_competito
     assert_eq!(both["results"][0]["status"], "ambiguous");
     assert_eq!(both["selected_count"], 0);
 }
+
+#[test]
+fn economics_route_is_the_same_local_lead_through_cli_daemon_ai_and_mcp() {
+    let mut book = Sandbox::book(BOOK);
+    mcp_ready(&mut book);
+    book.sql("UPDATE wallets SET label='PRIVATE-WALLET';
+      INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,raw_json,created_at) VALUES
+      ('sale1','w','p','kraken','s1','BTC','outbound',1200000000,0,'2025-03-05T11:00:00Z','sell','{\"label\":\"SENTINEL\"}','2025-01-01'),
+      ('sale2','w','p','kraken','s2','BTC','outbound',800000000,0,'2025-03-05T12:00:00Z','sell','{}','2025-01-01');");
+    let page = matches(&book);
+    assert_eq!(
+        page["routes"][0]["steps"][0]["next"],
+        json!(["trade:sale1", "trade:sale2"])
+    );
+    let args = json!({"economics":true});
+    let ai = ai_request(&book, "ui_transfers_list", args.clone(), true, false);
+    assert_eq!(ai["envelope"]["data"]["routes"], page["routes"], "{ai}");
+    let meta = json!({"io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    let answers = serve(
+        &book,
+        &[
+            json!({"id":"init","jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"id":"flow","jsonrpc":"2.0","method":"tools/call","params":{"_meta":meta,"name":"transfers_list","arguments":args}}),
+        ],
+    );
+    assert!(
+        answers.iter().any(|a| a.contains("branched")
+            && a.contains("trade:sale2")
+            && a.contains("trade:buy1")),
+        "{answers:?}"
+    );
+    for private in ["PRIVATE-WALLET", "SENTINEL"] {
+        assert!(!ai.to_string().contains(private));
+        assert!(answers.iter().all(|a| !a.contains(private)));
+    }
+}

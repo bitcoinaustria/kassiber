@@ -208,8 +208,11 @@ Use `ui_transfers_list` with `{"economics":true,"limit":25}`. Continue with
 `input_version`. To inspect one group, pass its zero-based position in
 `annual` as `annual_index` (CLI `--annual-index`). Keep that index while
 paging and check that the group still matches. Read `annual` once for all
-pages. Treat `possible_previous` and `possible_next` as leads, and never
-count them as extra trades.
+pages. Use each event's `route_index` to select a possible path from the
+same response's `routes`. Follow `next` IDs for branches. Preserve
+`truncated`, `open_before`, `open_after` and `route_open` when explaining
+gaps. Treat the steps as leads. They can span pages and filters. Never
+count them as extra trades or allocate lots from a proposed path.
 
 Preserve the asset and currency of each comparison. Distinguish the
 execution rate from the effective rate after fees. A positive premium
