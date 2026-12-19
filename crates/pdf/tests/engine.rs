@@ -105,6 +105,15 @@ fn contents_and_running_title_link_across_page_rotations() {
     let Value::Dict(fields) = &mut report else {
         unreachable!()
     };
+    let Value::Dict(meta) = &mut fields
+        .iter_mut()
+        .find(|(k, _)| k == &"meta".into())
+        .unwrap()
+        .1
+    else {
+        unreachable!()
+    };
+    meta.push(("kassiber_commit".into(), s("abc1234")));
     let Value::List(sections) = &mut fields
         .iter_mut()
         .find(|(k, _)| k == &"sections".into())
@@ -149,6 +158,13 @@ fn contents_and_running_title_link_across_page_rotations() {
     }
     // The running title and external project credit are separate links.
     assert!(bytes.matches("/Subtype/Link").count() >= 13);
+    assert!(bytes.contains("JetBrainsMono"));
+    assert_eq!(
+        bytes
+            .matches("/URI(https://github.com/bitcoinaustria/kassiber)")
+            .count(),
+        1
+    );
 }
 
 #[test]

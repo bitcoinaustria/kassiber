@@ -38,10 +38,12 @@ root, `reports/kassiber-audit-package-<YYYYmmdd-HHMMSS>[-N]`:
   `authored_custody_evidence`, the filed-report sections, review history,
   `custody_ai_assistance`, `review_workflow_receipts`,
   `schema_migration_audits`, `transactions`, `summary`,
-  `excluded_sensitive_material`) plus `package`: `schema_version`,
+  `excluded_sensitive_material`), the seven-character `kassiber_commit`
+  when the build is known, and `package`: `schema_version`,
   `generated_at`, the five options, `evidence_files`, `url_references` and
   `warnings`. Written as `json.dumps(json_ready(manifest), indent=2,
-  sort_keys=True)` and a newline: ASCII-escaped, byte-identical to Python.
+  sort_keys=True)` and a newline. Apart from the build identifier the
+  ASCII-escaped manifest stays byte-identical to Python.
 - `evidence/<safe id>-<sha256(id)[:12]>-<safe name>`: a copy of each managed
   file the scope names (direct evidence, and with review state the evidence
   of reviewed links and their root sources). Names keep CPython `str.isalnum`

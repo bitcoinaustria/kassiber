@@ -355,6 +355,11 @@ reads either book the same way.
   generation time and journal version where applicable on the left,
   page count on the right. Only the last page links to the public
   [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
+  The seven-character build commit shown in the app appears beside that
+  link in PDFs and previews.
+  The commit identifies the software that generated the document. It cannot
+  authenticate a file or prove the accuracy of the figures. Builds without
+  a known commit omit the identifier from all formats.
 - **Charts:** few and quiet: a balance line (market value solid, cost basis
   dashed, quantity thin on a second axis) and monthly bars (gain/loss,
   inflow/outflow). Axes step on round values (1, 2, 2.5 or 5 times a power of
@@ -381,7 +386,8 @@ verification appendix (Verify, Acquisitions, Disposals, Control, Evidence,
 Quarantined) keeps its formulas. Headers and totals use the PDF palette.
 Verification inputs remain neutral, passes are teal, coarse checks amber
 and failures red. Report sheets have orange tabs, a printed Kassiber header
-with the sheet name and a page counter. They print one A4 page wide with
+with the sheet name and a page counter. The printed footer and the workbook's
+`kassiber_commit` property identify the build. They print one A4 page wide with
 frozen rows repeated at the top. Wide tables use landscape orientation.
 Import templates stay separate.
 
@@ -420,6 +426,9 @@ directory. Single-table exports (transactions, capital gains) stay one file.
 - `manifest.json` lists `schema` (`kassiber.report/1`), report kind, book
   (workspace and profile labels), period, fiat, country, generated at, journal
   input version and every file with columns, row count and SHA-256.
+  CSV bundles, source-of-funds bundles and audit packages include the build
+  in the top-level `kassiber_commit` field of their manifests. Individual
+  CSV files keep their existing columns and rows.
 
 The new layout replaces today's CSVs outright; there is no legacy option.
 
@@ -454,10 +463,10 @@ column names except the unit suffixes and the added `status` above, and every
   blockers and review gates refuse an export exactly as today.
 - Privacy: no descriptors, xpubs, addresses lists or wallet configuration in
   any export; wallet labels only.
-- Reproducibility: byte-identical output across runs and processes for a
-  fixed `generated_at`; PDF metadata dates come from the report, fonts and
-  templates are embedded, and the Typst world is sealed (no system fonts,
-  files, packages or network).
+- Reproducibility: byte-identical output across runs and processes of the
+  same build for a fixed `generated_at`. PDF metadata dates come from the
+  report, fonts and templates are embedded, and the Typst world is sealed
+  (no system fonts, files, packages or network).
 
 ## Implementation
 

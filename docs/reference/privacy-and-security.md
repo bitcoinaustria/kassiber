@@ -98,6 +98,11 @@ before sharing. A recipient who opens an external link in a PDF viewer
 sends the transaction ID to the explorer through their browser, independently
 of Kassiber's desktop preferences.
 
+Report PDFs and workbooks identify the Kassiber build by its seven-character
+source commit when known. The PDF prints it beside the link and leaves it
+out of the URL. CSV bundles, audit packages and source-of-funds bundles
+include it in their manifests. Standalone CSV files omit it.
+
 The desktop [source-of-funds overview](source-of-funds-review.md#pdf-layouts)
 omits all transaction IDs by default. If you include the target ID, only
 an existing link to the matching public explorer can appear with it.

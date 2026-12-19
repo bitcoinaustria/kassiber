@@ -413,6 +413,11 @@ verification appendix. The CSV export is a ZIP of machine-format tables
 (`summary.csv`, one file per table, `manifest.json`; exact decimals, ISO dates,
 `snake_case` headers): `--file report.csv` writes `report.zip`.
 
+When known, the seven-character Kassiber build commit appears in the final
+PDF footer and workbook print footers. Look for `kassiber_commit` in workbook
+properties and bundle manifests. It identifies the generating software and
+cannot authenticate a report. Standalone CSV files omit it.
+
 ```bash
 kassiber reports export-pdf --file report.pdf
 kassiber reports export-csv --file report.csv
