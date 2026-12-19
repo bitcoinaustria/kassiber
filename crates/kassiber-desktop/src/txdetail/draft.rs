@@ -513,14 +513,18 @@ pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
         pricing_source_kind,
         pricing_quality,
         manual_currency,
-        manual_price,
-        manual_value,
         manual_source,
         review_status,
         taxable,
         excluded,
         kind
     );
+    // A blank counterpart on an edited price is intentional. Refresh
+    // both fields together so the next save cannot submit a stale rate.
+    if draft.manual_price == old.manual_price && draft.manual_value == old.manual_value {
+        out.manual_price = fresh.manual_price.clone();
+        out.manual_value = fresh.manual_value.clone();
+    }
     out
 }
 
@@ -616,9 +620,11 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     args
 }
 
-/// `isPricingMissing`.
+/// Fee-only debits can have a reviewed rate without a sale total.
 pub fn pricing_missing(d: &Draft, r: &Value) -> bool {
-    d.pricing_source_kind.is_none() || d.pricing_quality == "missing" || f(r, "eur").is_none()
+    d.pricing_source_kind.is_none()
+        || d.pricing_quality == "missing"
+        || (f(r, "eur").is_none() && f(r, "rate").is_none_or(|rate| rate <= 0.0))
 }
 
 #[cfg(test)]
@@ -682,6 +688,35 @@ mod tests {
         d.pricing_source_kind = Some("manual_override".into());
         let a = save_args("t1", &d, &base, &[], Value::Null);
         assert_eq!(a["fiat_value"], json!("472.27"));
+    }
+
+    #[test]
+    fn a_reviewed_rate_needs_no_second_price_warning() {
+        let mut r = row();
+        r["pricingSourceKind"] = json!("manual_override");
+        r["pricingQuality"] = json!("exact");
+        r["eur"] = Value::Null;
+        assert!(!pricing_missing(&baseline(&r), &r));
+        r["pricingQuality"] = json!("missing");
+        assert!(pricing_missing(&baseline(&r), &r));
+        r["pricingQuality"] = json!("exact");
+        r["rate"] = Value::Null;
+        assert!(pricing_missing(&baseline(&r), &r));
+    }
+
+    #[test]
+    fn refreshing_does_not_add_a_rate_to_a_reviewed_total() {
+        let base = baseline(&row());
+        let mut edited = base.clone();
+        edited.manual_price.clear();
+        edited.manual_value = "650,00".into();
+        edited.pricing_source_kind = Some("manual_override".into());
+        let mut fresh = base.clone();
+        fresh.manual_price = "64000".into();
+        let rebased = rebase(&base, &fresh, &edited);
+        let args = save_args("t1", &rebased, &fresh, &[], Value::Null);
+        assert_eq!(args["fiat_rate"], Value::Null);
+        assert_eq!(args["fiat_value"], "650.00");
     }
 
     #[test]

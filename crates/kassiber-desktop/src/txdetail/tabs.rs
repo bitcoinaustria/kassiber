@@ -71,6 +71,10 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
                 ("currency", &o.draft.manual_currency),
             ],
         )
+    } else if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
+        && !o.draft.manual_value.is_empty()
+    {
+        t("transactions:pricing.automatic")
     } else if let Some(rt) = f(r, "rate").filter(|x| *x != 0.0) {
         tr(
             "transactions:details.perBtc",
@@ -737,18 +741,9 @@ pub fn set_manual_exact(a: &mut App) {
 }
 
 fn on_price(a: &mut App, _tx: &mut Tx) {
-    let amount = a
-        .detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
-        .map(draft::amount_btc)
-        .unwrap_or(0.0);
-    let v = match draft::parse_decimal(&a.detail.price.text) {
-        Some(p) if amount > 0.0 => format!("{:.2}", p * amount),
-        _ => String::new(),
-    };
-    a.detail.value = rune::TextEdit::new(v);
+    // Send only the authored side. The daemon knows whether the wallet
+    // amount includes a fee and derives the other side in exact decimals.
+    a.detail.value = rune::TextEdit::new("");
     if let Some(o) = a.detail.open.as_mut() {
         o.draft.pricing_source_kind = Some("manual_override".into());
         o.draft.pricing_quality = "exact".into();
@@ -757,20 +752,7 @@ fn on_price(a: &mut App, _tx: &mut Tx) {
 }
 
 fn on_value(a: &mut App, _tx: &mut Tx) {
-    let amount = a
-        .detail
-        .open
-        .as_ref()
-        .and_then(|o| o.record.as_ref())
-        .map(draft::amount_btc)
-        .unwrap_or(0.0);
-    let p = match draft::parse_decimal(&a.detail.value.text) {
-        Some(v) if amount > 0.0 => format!("{:.2}", v / amount),
-        _ => String::new(),
-    };
-    let mut e = rune::TextEdit::new(p);
-    e.focused = false;
-    a.detail.price = e;
+    a.detail.price = rune::TextEdit::new("");
     if let Some(o) = a.detail.open.as_mut() {
         o.draft.pricing_source_kind = Some("manual_override".into());
         o.draft.pricing_quality = "exact".into();
@@ -887,7 +869,6 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         .w_full()
         .gap(tk.r(1.0))
         .child(cards);
-    let amount = draft::amount_btc(r);
     if o.draft.pricing_source_kind.as_deref() == Some("manual_override") {
         let field =
             |label: &str, edit: &rune::TextEdit, key: &'static str, ph: Option<String>| -> El {
@@ -987,12 +968,10 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                     )),
                             )
                             .child(
-                                text(tr(
-                                    "transactions:pricing.calculatedFromAmount",
-                                    &[("amount", &draft::btc_amount(amount))],
-                                ))
-                                .font(tk.txs(400.0))
-                                .color(tk.muted_fg),
+                                text(t("transactions:pricing.manualBasis"))
+                                    .font(tk.txs(400.0))
+                                    .color(tk.muted_fg)
+                                    .wrap(),
                             ),
                     )
                     .child(super::widgets::badge(
@@ -1026,7 +1005,11 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 &t("transactions:pricing.pricePerBtc"),
                                 &app.detail.price,
                                 "txd-manual-price",
-                                Some(t("transactions:pricing.manualPricePlaceholder")),
+                                Some(t(if app.detail.value.text.is_empty() {
+                                    "transactions:pricing.manualPricePlaceholder"
+                                } else {
+                                    "transactions:pricing.automatic"
+                                })),
                             ),
                         )
                         .grow(1.0),
@@ -1038,7 +1021,11 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 &t("transactions:pricing.totalValue"),
                                 &app.detail.value,
                                 "txd-manual-value",
-                                Some(t("transactions:pricing.manualValuePlaceholder")),
+                                Some(t(if app.detail.price.text.is_empty() {
+                                    "transactions:pricing.manualValuePlaceholder"
+                                } else {
+                                    "transactions:pricing.automatic"
+                                })),
                             ),
                         )
                         .grow(1.0),
@@ -1264,7 +1251,11 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         );
     }
     let q_pricing = super::header::quarantine(app, o, r).is_some_and(|q| q.target == Tab::Pricing);
-    if draft::pricing_missing(&o.draft, r) && !has_provenance && !q_pricing {
+    if choice != "manual_override"
+        && draft::pricing_missing(&o.draft, r)
+        && !has_provenance
+        && !q_pricing
+    {
         let amber = rune::color::hex("#f59e0b").unwrap();
         let mut buttons = row().gap(tk.r(0.5)).mt(tk.r(0.75)).flex_wrap();
         if host_settings {
