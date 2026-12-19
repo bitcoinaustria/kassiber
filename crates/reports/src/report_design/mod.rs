@@ -1023,7 +1023,8 @@ fn paper_rows(table: &Table, lang: Lang, private: bool) -> Vec<Value> {
         .collect()
 }
 
-fn pdf_block(block: &Block, lang: Lang, private: bool) -> Value {
+fn pdf_block(block: &Block, doc: &Document) -> Value {
+    let lang = doc.lang;
     match block {
         // One typeface per key/value block: values are DM Sans throughout.
         Block::Facts(rows) => obj([
@@ -1063,10 +1064,16 @@ fn pdf_block(block: &Block, lang: Lang, private: bool) -> Value {
                     items
                         .iter()
                         .map(|k| {
+                            let headline = (doc.kind == "austrian_e1kv")
+                                .then(|| austrian::pdf_headline(k, lang))
+                                .flatten();
+                            let (label, amount, detail) = headline.unwrap_or_else(|| {
+                                (k.label.as_str(), k.value.display(lang), k.detail.clone())
+                            });
                             obj([
-                                ("label", s(k.label.as_str())),
-                                ("value", s(k.value.display(lang))),
-                                ("detail", s(k.detail.as_str())),
+                                ("label", s(label)),
+                                ("value", s(amount)),
+                                ("detail", s(detail)),
                                 ("tone", s(if k.accent { "accent" } else { "ink" })),
                             ])
                         })
@@ -1101,7 +1108,7 @@ fn pdf_block(block: &Block, lang: Lang, private: bool) -> Value {
                             .collect(),
                     ),
                 ),
-                ("rows", Value::List(paper_rows(t, lang, private))),
+                ("rows", Value::List(paper_rows(t, lang, doc.privacy_mode))),
                 ("total", t.total.as_ref().map(row).unwrap_or(Value::Null)),
                 ("note", s(t.note.as_str())),
             ])
@@ -1282,11 +1289,7 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
                             (
                                 "blocks",
                                 Value::List(
-                                    section
-                                        .blocks
-                                        .iter()
-                                        .map(|b| pdf_block(b, lang, doc.privacy_mode))
-                                        .collect(),
+                                    section.blocks.iter().map(|b| pdf_block(b, doc)).collect(),
                                 ),
                             ),
                         ])
