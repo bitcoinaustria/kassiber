@@ -793,6 +793,23 @@ pub(super) fn preview_layout(
     if !matches!(request, Value::Dict(v) if v.len() == 3) {
         return Err(invalid());
     }
+    if text(request, "report") == "transaction_confirmation" {
+        use report_design::confirmation::Amounts;
+        let amounts = match get(options, "amounts") {
+            None if fields.len() == 4 => Amounts::Original,
+            Some(Value::Str(mode)) if fields.len() == 5 => match mode.as_str() {
+                Some("original") => Amounts::Original,
+                Some("both") => Amounts::Both,
+                Some("eur") => Amounts::EuroOnly,
+                _ => return Err(invalid()),
+            },
+            _ => return Err(invalid()),
+        };
+        if page != 1 {
+            return Err(invalid());
+        }
+        return report_design::confirmation::sheet(conn, options, sources, amounts);
+    }
     if text(request, "report") == "source_funds" {
         if fields.len() != 2 {
             return Err(invalid());

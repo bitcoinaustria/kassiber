@@ -84,6 +84,16 @@ freshly drawn pages to the desktop, which displays them as inert images.
 The preview accepts only report selections. It cannot open PDF bytes, file
 paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
+For a transaction receipt the service also returns the PDF it just generated
+in memory. **Save PDF…** writes it only to a new file chosen by the user.
+The receipt discloses amounts, times, a stable booking reference and a
+transaction ID when the typed TXID matches the on-chain evidence and there
+is no payment hash or off-chain marker. A recipient can use that ID
+to look up public blockchain activity even in **EUR only** mode, which
+omits the original quantity, fee and total debit. The receipt omits wallet
+labels, balances, addresses, notes, Lightning payment hashes and provider
+IDs. Generating it makes no external request.
+
 **Open** hands a saved file or a managed attachment to the system's default
 application on request. That application has its own permissions and network
 policy.

@@ -252,7 +252,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
     let left = left.child(tabs).child(add);
     let mut right = row().gap(tk.r(0.125)).center_y();
     if let Some(r) = &o.record {
-        right = right.children(super::header::record_actions(app, tk, r, true));
+        right = right.children(super::header::record_actions(app, tk, o, r, true));
     }
     let preview = !app.detail.tabs.get(active).is_some_and(|s| s.pinned);
     if preview && o.id().is_some() {
@@ -973,7 +973,6 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             panel = panel
                 .child(body(app, cx, tk, o, r, layer, width))
                 .child(footer(app, tk, o));
-            super::dialogs::mount(app, tk, o, layer);
         }
     }
     let Some(w) = width else {
@@ -1007,8 +1006,11 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
                         .modal(true, super::close),
                 ),
         );
+        // Nested dialogs must sit above the sheet and its backdrop.
+        super::dialogs::mount(app, tk, o, layer);
         return None;
     };
+    super::dialogs::mount(app, tk, o, layer);
     // `border-l`: a CSS border, so the panel's content starts after it.
     let outer = row()
         .key("txd-dock")

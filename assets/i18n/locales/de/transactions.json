@@ -1,4 +1,16 @@
 {
+  "confirmation": {
+    "title": "Transaktionsbestätigung",
+    "amounts": "Beträge auf dem Beleg",
+    "original": "Original",
+    "both": "{{asset}} + EUR",
+    "euro": "Nur EUR",
+    "preview": "Transaktionsbestätigung als PDF ansehen",
+    "disclosure": "Die PDF enthält Betrag und Zeitpunkte. Über eine enthaltene Transaktions-ID können andere die Zahlung auf der Blockchain nachschlagen.",
+    "save": "PDF speichern …",
+    "failed": "Für diesen Eintrag ist keine Bestätigung verfügbar. Prüfe den Buchungsstatus und das Netzwerk.",
+    "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
+  },
   "collateral": {
     "post": "Kreditsicherheit",
     "retry": "Kreditsicherheit erneut prüfen",

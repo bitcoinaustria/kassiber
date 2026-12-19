@@ -392,13 +392,44 @@ pub fn preview(
 /// Compile `document` and write its PDF.
 pub fn render(document: Document<'_>) -> Result<Rendered, String> {
     let (world, paged, created) = layout(document)?;
+    encode(&world, &paged, created)
+}
+
+/// A single sheet and its in-memory preview must come from the very same layout.
+pub fn render_sheet(document: Document<'_>) -> Result<(Vec<u8>, String), String> {
+    if document.template != REPORT {
+        return Err("Expected a report".into());
+    }
+    let (world, paged, created) = layout(document)?;
+    if paged.pages().len() != 1 {
+        return Err("Expected one page".into());
+    }
+    let rendered = encode(&world, &paged, created)?;
+    let (width, height) = rendered.pages[0];
+    if !rendered.off_page.is_empty()
+        || (width - 595.28).abs() > 0.1
+        || (height - 841.89).abs() > 0.1
+    {
+        return Err("Expected a complete portrait A4 page".into());
+    }
+    Ok((
+        rendered.bytes,
+        typst_svg::svg(&paged.pages()[0], &Default::default()),
+    ))
+}
+
+fn encode(
+    world: &SealedWorld,
+    paged: &PagedDocument,
+    created: Datetime,
+) -> Result<Rendered, String> {
     let options = typst_pdf::PdfOptions {
         ident: Smart::Auto,
         creator: Smart::Custom(Some("Kassiber".into())),
         timestamp: Some(typst_pdf::Timestamp::new_utc(created)),
         ..Default::default()
     };
-    let bytes = typst_pdf::pdf(&paged, &options).map_err(|errors| describe(&world, &errors))?;
+    let bytes = typst_pdf::pdf(paged, &options).map_err(|errors| describe(world, &errors))?;
     let pages = paged
         .pages()
         .iter()
