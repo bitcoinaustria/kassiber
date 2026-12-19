@@ -389,6 +389,29 @@ fn shared(operation: &mut Value, undo: bool, seen: &mut BTreeSet<String>) -> Res
     Ok(())
 }
 
+fn p2p_operations(operations: &[Value]) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    for op in operations {
+        let valid = if get(op, "type") == Some(&s("p2p_retract")) {
+            operations.len() == 1
+                && exact(op, &["type", "transaction_id", "receipt_id"])
+                && matches!(get(op, "receipt_id"), Some(Value::Str(_)))
+        } else {
+            get(op, "type") == Some(&s("p2p_trade"))
+                && exact(op, &["type", "transaction_id", "platform", "trade"])
+                && matches!(get(op, "trade"), Some(Value::Dict(_)))
+        };
+        let distinct =
+            matches!(get(op,"transaction_id"),Some(Value::Str(id)) if !id.is("") && ids.insert(id));
+        if !valid || !distinct {
+            return Err(error(
+                "Review distinct P2P trades together or retract one estimate separately",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn normalize(operations: &Value) -> Result<Value> {
     if !matches!(operations, Value::List(operations) if (1..=MAX_EXACT_PAIRS).contains(&operations.len()))
     {
@@ -405,6 +428,14 @@ pub fn normalize(operations: &Value) -> Result<Value> {
     else {
         unreachable!("encoded operation list")
     };
+    // P2P operations are rebuilt against the same snapshot on preview and
+    // apply. Keep them separate so other edits cannot change the evidence.
+    if operations.iter().any(|op| {
+        matches!(get(op, "type"),Some(Value::Str(k)) if k.is("p2p_trade") || k.is("p2p_retract"))
+    }) {
+        p2p_operations(&operations)?;
+        return Ok(Value::List(operations));
+    }
     if operations.len() > MAX_OPERATIONS
         || operations.iter().any(|op| get(op, "exact_match").is_some())
     {

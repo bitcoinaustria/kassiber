@@ -345,7 +345,11 @@ pub fn suggest_for_book(
     }
     let by_id: BTreeMap<&str, &Buy> = buys.iter().map(|b| (b.id.as_str(), b)).collect();
     let (mut suggestions, mut unmatched) = (Vec::new(), Vec::new());
-    for outcome in suggest(&lines, &buys, &decisions(conn, scope)?) {
+    let mut reserved = decisions(conn, scope)?;
+    if !lines.is_empty() {
+        super::p2p::reserve_lines(conn, scope, &mut reserved)?;
+    }
+    for outcome in suggest(&lines, &buys, &reserved) {
         match outcome {
             Outcome::Pair { line, buy, reasons } if transaction.is_none_or(|tx| tx == buy) => {
                 let b = by_id[buy.as_str()];
@@ -418,6 +422,19 @@ pub fn resolve_pairs(
         return Err(invalid("Name at least one bank line and one transaction"));
     }
     let tables = super::store::tables_present(conn)?;
+    if tables {
+        let mut reserved = Decisions::default();
+        super::p2p::reserve_lines(conn, scope, &mut reserved)?;
+        if lines.iter().any(|id| reserved.accepted_lines.contains(id))
+            || transactions
+                .iter()
+                .any(|id| reserved.accepted_buys.contains(id))
+        {
+            return Err(invalid(
+                "This payment or purchase is already used by a P2P trade",
+            ));
+        }
+    }
     let mut line_rows = Vec::new();
     for id in lines {
         let sql = format!("SELECT {} FROM bank_statement_lines l JOIN bank_statement_imports i ON i.id=l.import_id WHERE l.profile_id=? AND l.id=?", super::store::LINE_COLUMNS);

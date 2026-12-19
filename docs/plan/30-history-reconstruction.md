@@ -12,9 +12,10 @@ implements the initial F0–F2 investigation. It includes manual entry,
 transient CLI and desktop row selection, existing bank lines, local premium previews
 and conservative exclusions across rails. When the payment is unavailable,
 an approximate date and direction can locate candidate movements. A cached
-quote supplies an advisory market value. Durable minimal evidence, trade
-confirmation, comparable annual summaries and intermediary path discovery
-remain separate work. The preview cannot change accounting.
+quote supplies an advisory market value. A separate review now records
+minimal selected facts, supports one approval for up to 250 eligible payments
+and provides annual premium coverage. Estimates can be withdrawn and have
+no accounting effect. Intermediary path discovery remains separate work.
 
 [Bank statement matching](../reference/bank-statements.md#matching-and-review)
 already supports a unique outgoing payment and an existing inbound BTC buy

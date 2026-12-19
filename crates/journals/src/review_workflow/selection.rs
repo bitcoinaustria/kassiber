@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 pub(super) enum Batch {
     Explicit(Value),
+    Payments(Value),
     Exact {
         limit: usize,
         finding: Option<Finding>,
@@ -58,6 +59,14 @@ impl Batch {
         let [op] = items.as_slice() else {
             return explicit();
         };
+        if get(op, "type") == Some(&s("p2p_batch")) {
+            if review_operations::canonical(operations)?.len()
+                > review_operations::MAX_ARTIFACT_BYTES
+            {
+                return Err(invalid_input("P2P selector exceeds the size limit"));
+            }
+            return Ok(Self::Payments(op.clone()));
+        }
         let exact = get(op, "type") == Some(&s("pair_exact"));
         let query = get(op, "investigation");
         let prices = get(op, "type") == Some(&s("accept_coarse_prices")) && query.is_some();
@@ -134,6 +143,17 @@ impl Batch {
     ) -> Result<Value, Error> {
         let operations = match self {
             Self::Explicit(ops) => return Ok(ops),
+            Self::Payments(selector) => {
+                let ops = kassiber_transactions::bank_statements::p2p::expand_batch(
+                    conn,
+                    &kassiber_transactions::Scope {
+                        workspace_id: scope.workspace_id,
+                        profile_id: scope.profile_id,
+                    },
+                    &selector,
+                )?;
+                return Ok(review_operations::normalize(&ops)?);
+            }
             Self::Prices { reason, finding } => {
                 let ids = finding.resolve(conn, scope, as_of)?;
                 vec![dict([

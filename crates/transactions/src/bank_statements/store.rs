@@ -242,7 +242,7 @@ fn import_payload(row: &Value) -> Value {
     )
 }
 
-fn sorted_json(value: &Value) -> Result<String> {
+pub(super) fn sorted_json(value: &Value) -> Result<String> {
     let options = kassiber_pyjson::Options {
         sort_keys: true,
         ..Default::default()
@@ -351,7 +351,7 @@ pub fn import_statement(
                 .iter()
                 .take(50)
                 .map(|(at, why)| dict([("position", int(*at)), ("reason", s(why.as_str()))]));
-            dict([
+            let mut result = dict([
                 ("dry_run", Value::Bool(request.dry_run)),
                 ("already_imported", Value::Bool(already)),
                 ("format", s(format)),
@@ -381,7 +381,11 @@ pub fn import_statement(
                 ),
                 ("import", import),
                 ("document", document),
-            ])
+            ]);
+            if request.dry_run {
+                kassiber_envelope::set(&mut result, "payment_rows", super::p2p::picker(lines));
+            }
+            result
         };
         if let Some(found) = existing.first() {
             let document = crate::documents::get_document(

@@ -1259,6 +1259,12 @@ with the current input version. The planner selects up to that many eligible
 pairs ordered by outbound ID, inbound ID and kind. It returns explicit
 `pair` operations. The selector cannot appear in an apply artifact.
 
+For [P2P reconstruction](bank-statements.md#confirm-estimate-or-undo),
+use a dedicated plan with up to 250 eligible `p2p_trade` operations, one
+`p2p_batch` selector or a single `p2p_retract`. Payment confirmation prices
+the principal and sets the trade kind. Saving or retracting a market
+estimate leaves all journal inputs and readiness criteria unchanged.
+
 To narrow a batch to one investigation finding, copy the exact filters and
 the returned `finding_id` into `investigation` on a single `pair_exact` or
 `accept_coarse_prices` operation. Use the same input version. The planner

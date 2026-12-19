@@ -374,3 +374,399 @@ fn p2p_is_a_transient_scoped_comparison_across_cli_daemon_and_mcp() {
     assert_eq!(row["premium_percent"], Value::Null);
     assert_eq!(row["reasons"], json!(["no_benchmark"]));
 }
+
+fn request(book: &Sandbox, kind: &str, args: Value) -> Value {
+    let output = book.daemon(&[json!({"request_id":"p2p","kind":kind,"args":args})]);
+    serde_json::from_str(&output[0]).unwrap()
+}
+
+fn review(book: &Sandbox, version: &Value, operations: Value) -> Value {
+    let response = request(
+        book,
+        "ui.review.plan",
+        json!({"operations":operations,"expected_input_version":version,"expected_scope":{"workspace_id":"w","profile_id":"p"}}),
+    );
+    assert!(response["data"]["digest"].is_string(), "{response}");
+    response["data"].clone()
+}
+
+fn commit_review(book: &Sandbox, artifact: &Value, key: &str) -> Value {
+    request(
+        book,
+        "ui.review.apply",
+        json!({"artifact":artifact,"idempotency_key":key,"expected_scope":{"workspace_id":"w","profile_id":"p"}}),
+    )
+}
+
+fn p2p_history(book: &Sandbox) -> Value {
+    let result = book
+        .machine(&["source-funds", "bank-lines", "p2p", "--history"])
+        .json();
+    assert!(result["data"]["trades"].is_array(), "{result}");
+    result["data"].clone()
+}
+
+#[test]
+fn p2p_estimate_is_retractable_and_never_a_price_or_a_payment() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    let preview = request(
+        &book,
+        "ui.source_funds.bank_lines.p2p",
+        json!({"estimate":"sell","currency":"EUR","booking_date":"2025-03-03"}),
+    );
+    let op = &movement(&preview["data"], "sale")["operation"];
+    let artifact = review(&book, &preview["data"]["input_version"], json!([op]));
+    assert_eq!(artifact["before"], artifact["after"]);
+    assert_eq!(p2p_history(&book)["trades"], json!([]));
+    let saved = commit_review(&book, &artifact, "estimate");
+    assert!(saved["data"]["id"].is_string(), "{saved}");
+    let history = p2p_history(&book);
+    assert_eq!(
+        history["trades"][0]["estimated_market_value"], "940.00",
+        "{history}"
+    );
+    assert!(history["trades"][0]["amount"].is_null());
+    assert_eq!(history["annual"][0]["estimate_count"], 1);
+    assert_eq!(history["annual"][0]["count"], 0);
+    assert_eq!(book.query_strings("SELECT id FROM transactions WHERE id='sale' AND kind_override IS NULL AND fiat_value_exact IS NULL"),["sale"]);
+    let undo = review(
+        &book,
+        &history["input_version"],
+        json!([history["trades"][0]["retract_operation"]]),
+    );
+    assert!(commit_review(&book, &undo, "undo")["data"]["id"].is_string());
+    assert_eq!(p2p_history(&book)["trades"], json!([]));
+    assert!(commit_review(&book, &artifact, "stale")["data"]["id"].is_null());
+}
+
+#[test]
+fn p2p_batch_books_actual_fiat_once_and_rechecks_evidence() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    let buy = json!({"amount":"-1000","currency":"EUR","booking_date":"2025-03-03"});
+    let sell = json!({"amount":"1000","currency":"EUR","booking_date":"2025-03-03"});
+    let batch = |payments: Value| {
+        book.machine(&[
+            "source-funds",
+            "bank-lines",
+            "p2p",
+            "--payments",
+            &payments.to_string(),
+        ])
+        .json()["data"]
+            .clone()
+    };
+    let repeated = batch(json!([buy, sell, sell]));
+    assert!(
+        repeated["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "ambiguous" && r["movement"].is_null()),
+        "{repeated}"
+    );
+    book.sql("UPDATE transactions SET excluded=1 WHERE id='decoy'; UPDATE transactions SET pricing_source_kind='market',fiat_value_exact='940',fiat_currency='EUR' WHERE id='receipt'");
+    let data = batch(json!([buy, sell]));
+    let mut ops = Vec::new();
+    for row in data["results"].as_array().unwrap() {
+        assert_eq!(row["status"], "unique", "{row}");
+        let mut op = row["movement"]["operation"].clone();
+        op["platform"] = json!("cash");
+        ops.push(op);
+    }
+    let artifact = review(&book, &data["input_version"], json!(ops));
+    book.sql("UPDATE rates_cache SET rate_exact='47001' WHERE rate_exact='47000'");
+    assert!(commit_review(&book, &artifact, "changed")["data"]["id"].is_null());
+    assert!(book
+        .query_strings("SELECT id FROM transactions WHERE kind_override IS NOT NULL")
+        .is_empty());
+    book.sql("UPDATE rates_cache SET rate_exact='47000' WHERE rate_exact='47001'");
+    let saved = commit_review(&book, &artifact, "actual");
+    assert!(saved["data"]["id"].is_string(), "{saved}");
+    assert_eq!(
+        commit_review(&book, &artifact, "actual")["data"],
+        saved["data"]
+    );
+    assert_eq!(book.query_strings("SELECT kind_override || ':' || fiat_value_exact FROM transactions WHERE pricing_method='p2p_payment' ORDER BY id"),["buy:1000.00","sell:1000.00"]);
+    let history = p2p_history(&book);
+    assert_eq!(history["annual"].as_array().unwrap().len(), 2, "{history}");
+    for group in history["annual"].as_array().unwrap() {
+        assert_eq!(group["average_premium_percent"], "6.38");
+        assert_eq!(group["platform"], "cash");
+    }
+    assert_eq!(
+        request(&book, "ui.source_funds.bank_lines.p2p", buy.clone())["data"]["payment_used"],
+        true
+    );
+    let event = saved["data"]["operations"][0]["result"]["history_event_id"]
+        .as_str()
+        .unwrap();
+    let partial = book
+        .machine(&[
+            "metadata",
+            "records",
+            "history",
+            "revert",
+            "--transaction",
+            "receipt",
+            "--event",
+            event,
+            "--field",
+            "pricing_method",
+        ])
+        .json();
+    assert_ne!(partial["data"]["updated"], true);
+    assert_eq!(
+        request(&book, "ui.source_funds.bank_lines.p2p", buy.clone())["data"]["payment_used"],
+        true
+    );
+    let undo = book
+        .machine(&[
+            "metadata",
+            "records",
+            "history",
+            "revert",
+            "--transaction",
+            "receipt",
+            "--event",
+            event,
+        ])
+        .json();
+    assert_eq!(
+        p2p_history(&book)["trades"].as_array().unwrap().len(),
+        1,
+        "{undo}"
+    );
+    assert_eq!(
+        request(&book, "ui.source_funds.bank_lines.p2p", buy)["data"]["payment_used"],
+        false
+    );
+    let reversal = undo["data"]["history_event_id"].as_str().unwrap();
+    let edits = book
+        .machine(&[
+            "metadata",
+            "records",
+            "history",
+            "list",
+            "--transaction",
+            "receipt",
+        ])
+        .json();
+    let events = edits["data"]["events"].as_array().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e["id"] == event && e["revert_scope"] == "whole"));
+    assert!(events
+        .iter()
+        .any(|e| e["id"] == reversal && e["revert_scope"] == "recompare"));
+    let restored = book
+        .machine(&[
+            "metadata",
+            "records",
+            "history",
+            "revert",
+            "--transaction",
+            "receipt",
+            "--event",
+            reversal,
+        ])
+        .json();
+    assert_ne!(restored["data"]["updated"], true);
+    assert_eq!(p2p_history(&book)["trades"].as_array().unwrap().len(), 1);
+}
+
+fn ai_request(book: &Sandbox, name: &str, args: Value, full: bool, consent: bool) -> Value {
+    let mut state = json!({"provider_kind":"remote","provider_on_device":false,"scope_workspace_id":"w","scope_profile_id":"p","provider_full_access":full});
+    if consent {
+        state["consented_call_ids"] = json!(["test"]);
+    }
+    let result = request(
+        book,
+        "test.ai_tool",
+        json!({"state":state,"call_id":"test","name":name,"arguments":args}),
+    );
+    serde_json::from_str(
+        result["data"]["output"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{result}")),
+    )
+    .unwrap()
+}
+
+#[test]
+fn p2p_selector_expands_only_the_compared_trades_across_a_large_batch() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    book.sql("WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<249)
+    INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,created_at)
+    SELECT 'tx-'||i,'w','p','btc','bulk-'||i,'BTC','inbound',2000000000,0,0,date('2023-01-01', '+'||i||' days')||'T12:00:00Z','deposit','2023' FROM n;
+    INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at,granularity)
+    SELECT 'BTC-EUR',replace(occurred_at,'12:00','11:59'),47000,'47000','manual','2023','minute' FROM transactions WHERE id LIKE 'tx-%';");
+    let payments: Vec<_> = book
+        .query_strings(
+            "SELECT date(occurred_at) FROM transactions WHERE id LIKE 'tx-%' ORDER BY occurred_at",
+        )
+        .into_iter()
+        .map(|day| json!({"amount":"-1000","currency":"EUR","booking_date":day}))
+        .collect();
+    let result = request(
+        &book,
+        "ui.source_funds.bank_lines.p2p",
+        json!({"days":0,"payments":payments}),
+    );
+    let data = &result["data"];
+    assert_eq!(data["selected_count"], 250);
+    let mut selector = json!({"type":"p2p_batch","platform":"peach","days":0,"payments":payments,"expected_fingerprint":data["expected_fingerprint"],"except_transaction_ids":["tx-100"]});
+    let args = json!({"operations":[selector],"expected_input_version":data["input_version"]});
+    assert_ne!(
+        ai_request(&book, "ui_review_plan", args.clone(), false, false)["ok"],
+        true
+    );
+    let plan = ai_request(&book, "ui_review_plan", args, true, false);
+    assert_eq!(plan["ok"], true, "{plan}");
+    let artifact = plan["envelope"]["data"].clone();
+    assert_eq!(artifact["operations"].as_array().unwrap().len(), 249);
+    assert!(artifact["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|op| op["type"] == "p2p_trade" && op["transaction_id"] != "tx-100"));
+    selector["expected_fingerprint"] = json!("changed");
+    let stale = request(
+        &book,
+        "ui.review.plan",
+        json!({"operations":[selector],"expected_input_version":data["input_version"]}),
+    );
+    assert!(stale["data"]["digest"].is_null());
+    let apply = json!({"artifact":artifact,"idempotency_key":"large"});
+    assert_ne!(
+        ai_request(&book, "ui_review_apply", apply.clone(), true, false)["ok"],
+        true
+    );
+    assert!(p2p_history(&book)["trades"].as_array().unwrap().is_empty());
+    let saved = ai_request(&book, "ui_review_apply", apply, true, true);
+    assert_eq!(saved["ok"], true, "{saved}");
+    let history = p2p_history(&book);
+    assert_eq!(history["annual"][0]["count"], 249);
+    assert_eq!(history["annual"][0]["average_premium_percent"], "6.38");
+    assert_eq!(
+        book.query_strings(
+            "SELECT id FROM transactions WHERE id LIKE 'tx-%' AND kind_override IS NULL"
+        ),
+        ["tx-100"]
+    );
+}
+
+#[test]
+fn p2p_confirmed_line_is_reserved_and_only_selected_facts_enter_the_receipt() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    let file = book.path("SENTINEL.csv");
+    std::fs::write(&file, STATEMENT).unwrap();
+    let imported = book
+        .machine(&[
+            "documents",
+            "import-statement",
+            "--file",
+            file.to_str().unwrap(),
+            "--account",
+            "AT611904300234573201",
+        ])
+        .json();
+    assert_eq!(imported["data"]["lines_new"], 2);
+    let line =
+        &book.query_strings("SELECT id FROM bank_statement_lines WHERE amount='-1000.00'")[0];
+    let compared = ai_request(
+        &book,
+        "ui_source_funds_bank_lines_p2p",
+        json!({"line_id":line}),
+        true,
+        false,
+    );
+    assert_eq!(compared["ok"], true, "{compared}");
+    let data = &compared["envelope"]["data"];
+    let op = &movement(data, "receipt")["operation"];
+    let plan = ai_request(
+        &book,
+        "ui_review_plan",
+        json!({"operations":[op],"expected_input_version":data["input_version"]}),
+        true,
+        false,
+    );
+    assert_eq!(plan["ok"], true, "{plan}");
+    let artifact = &plan["envelope"]["data"];
+    let original = book.query_strings("SELECT id FROM bank_statement_lines WHERE amount='-500.00'");
+    book.sql("UPDATE bank_statement_lines SET amount='-999.00' WHERE amount='-1000.00'");
+    assert!(commit_review(&book, artifact, "altered")["data"]["id"].is_null());
+    book.sql("UPDATE bank_statement_lines SET amount='-1000.00' WHERE amount='-999.00'");
+    let saved = commit_review(&book, artifact, "chosen");
+    assert_eq!(saved["data"]["status"], "verified", "{saved}");
+    let receipt = book
+        .query_strings("SELECT receipt_json FROM review_workflow_receipts")
+        .join("");
+    assert!(receipt.contains(line));
+    assert!(!receipt.contains(&original[0]));
+    let history = ai_request(
+        &book,
+        "ui_source_funds_bank_lines_p2p",
+        json!({"history":true}),
+        true,
+        false,
+    );
+    assert_eq!(
+        history["envelope"]["data"]["trades"][0]["line_id"], *line,
+        "{history}"
+    );
+    for data in [receipt, history.to_string(), compared.to_string()] {
+        for raw in SENTINELS {
+            assert!(!data.contains(raw));
+        }
+    }
+    let reuse = book
+        .machine(&[
+            "source-funds",
+            "bank-lines",
+            "accept",
+            "--line",
+            line,
+            "--transaction",
+            "buy1",
+        ])
+        .json();
+    assert_ne!(reuse["data"]["state"], "accepted");
+}
+
+#[test]
+fn p2p_automatic_selection_checks_the_unrounded_premium() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    for (paid, count) in [("1128", 1), ("1128.01", 0), ("752", 1), ("751.99", 0)] {
+        let response = request(
+            &book,
+            "ui.source_funds.bank_lines.p2p",
+            json!({"payments":[{"amount":paid,"currency":"EUR","booking_date":"2025-03-03"}]}),
+        );
+        assert_eq!(response["data"]["selected_count"], count, "{response}");
+    }
+}
+
+#[test]
+fn p2p_bulk_does_not_replace_owner_prices_or_assume_an_overflow_has_no_competitors() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    let sell = json!({"amount":"940","currency":"EUR","booking_date":"2025-03-03"});
+    let compare = |items: Value| {
+        request(
+            &book,
+            "ui.source_funds.bank_lines.p2p",
+            json!({"payments":items,"days":3}),
+        )["data"]
+            .clone()
+    };
+    book.sql("UPDATE transactions SET pricing_source_kind='manual_override',fiat_value_exact='941.00',fiat_currency='EUR' WHERE id='sale'");
+    assert_eq!(compare(json!([sell]))["selected_count"], 0);
+    book.sql("UPDATE transactions SET pricing_source_kind='fmv_provider' WHERE id='sale';
+      WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<200)
+      INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,created_at)
+      SELECT 'other-'||i,'w','p','btc','bulk-'||i,'BTC','outbound',2000000000,0,0,'2025-03-08T11:00:00Z','withdrawal','2025' FROM n");
+    assert_eq!(compare(json!([sell]))["selected_count"], 1);
+    let both = compare(json!([sell,{"amount":"950","currency":"EUR","booking_date":"2025-03-06"}]));
+    assert_eq!(both["results"][1]["status"], "unavailable");
+    assert_eq!(both["results"][0]["status"], "ambiguous");
+    assert_eq!(both["selected_count"], 0);
+}

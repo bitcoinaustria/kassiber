@@ -1692,7 +1692,7 @@ impl Worker {
     }
 }
 
-/// Exact transfers and accepted price IDs can be thousands of tokens. Keep one immutable,
+/// Exact transfers, P2P trades and accepted prices can be thousands of tokens. Keep one immutable,
 /// redacted daemon result on this turn's stack. The owner sees the complete
 /// plan. The provider receives counts, effects and a single-use reference.
 fn compact_batch_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value> {
@@ -1713,6 +1713,8 @@ fn compact_batch_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value>
                 && get(op, "exact_match") == Some(&Value::Bool(true))
         }) {
         ("exact_transfers", ops.len())
+    } else if crate::review::payment_batch(ops) {
+        ("p2p_trades", ops.len())
     } else if let [op] = ops.as_slice() {
         let Some(Value::List(ids)) = get(op, "transaction_ids") else {
             return None;
@@ -1819,6 +1821,19 @@ mod tests {
         let mut expired = call(digest);
         resolve_batch_plan(&mut expired, slot.as_ref());
         assert!(expired.argument_error.is_some());
+        let trade = dict([
+            ("type", s("p2p_trade")),
+            ("trade", dict([("amount", s("-940.00"))])),
+        ]);
+        set(&mut plan, "operations", Value::List(vec![trade; 250]));
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
+        let output = model_copy(&copy);
+        assert!(
+            output.contains("p2p_trades") && output.contains("250") && !output.contains("940.00")
+        );
+        let mut ok = call(s("a".repeat(64)));
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
+        assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
         set(
             &mut plan,
             "operations",

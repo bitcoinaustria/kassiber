@@ -528,7 +528,13 @@ fn ai_counterparty(v: &Value) -> Value {
 /// counterparty only when it names a curated exchange, and no remittance
 /// text, bank references or file-derived plan.
 pub fn ai_projection(value: &Value) -> Value {
-    const DROPPED: &[&str] = &["remittance", "bank_reference", "end_to_end_id", "preview"];
+    const DROPPED: &[&str] = &[
+        "remittance",
+        "bank_reference",
+        "end_to_end_id",
+        "preview",
+        "payment_rows",
+    ];
     match value {
         Value::List(items) => Value::List(items.iter().map(ai_projection).collect()),
         Value::Dict(pairs) => Value::Dict(

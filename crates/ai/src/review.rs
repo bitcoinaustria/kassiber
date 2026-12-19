@@ -236,6 +236,27 @@ pub fn operations(args: &Value) -> Option<&Value> {
     }
 }
 
+pub(crate) fn payment_batch(ops: &[Value]) -> bool {
+    (2..=250).contains(&ops.len())
+        && ops.iter().all(|op| {
+            get(op, "type") == Some(&s("p2p_trade"))
+                && matches!(
+                    get(op, "trade").and_then(|v| get(v, "amount")),
+                    Some(Value::Str(_))
+                )
+        })
+}
+
+/// Only expanded payment plans have a larger replay envelope. Plan inputs
+/// and all other calls still use the standard provider argument cap.
+pub(crate) fn artifact_limit(artifact: &Value) -> usize {
+    if matches!(get(artifact, "operations"), Some(Value::List(ops)) if payment_batch(ops)) {
+        1_000_000
+    } else {
+        crate::validate::MAX_ARGUMENT_CHARS
+    }
+}
+
 /// The checks an AI-planned artifact passes before it reaches the model: it
 /// must fit a later `ui.review.apply` call and contain nothing the result
 /// redaction would change.
@@ -248,7 +269,7 @@ pub fn check_planned_artifact(payload: &Value) -> Result<(), AppError> {
         .map_err(|error| AppError::new("internal_error", error.to_string()))?
         .chars()
         .count();
-    if size > 65_536 {
+    if size > artifact_limit(payload) {
         return Err(AppError::new(
             "validation",
             "Review artifact exceeds the AI tool argument limit",

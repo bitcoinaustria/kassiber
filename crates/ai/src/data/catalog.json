@@ -5979,6 +5979,9 @@
           "custody_component",
           "unpair",
           "pair_exact",
+          "p2p_trade",
+          "p2p_retract",
+          "p2p_batch",
           "pair",
           "dismiss_pair",
           "undismiss_pair",
@@ -5992,6 +5995,35 @@
          ]
         },
         "limit": { "type":"integer", "minimum":1, "maximum":250, "description":"Only for pair_exact. Use it alone in a plan. The preview binds the selected IDs and terms." },
+        "payments": {"type":"array","minItems":1,"maxItems":250,"items":{"type":"object","additionalProperties":false,"properties":{"line_id":{"type":"string"},"amount":{"type":"string"},"currency":{"type":"string"},"booking_date":{"type":"string"}}}},
+        "days": {"type":"integer","minimum":0,"maximum":31},
+        "platform": {"type":"string","enum":["unknown","cash","peach","robosats","hodlhodl","bisq","other"]},
+        "receipt_id": {"type":"string"},
+        "trade": {
+         "type":"object",
+         "description":"Copy the entire returned p2p_trade operation. A null amount saves a retractable market estimate only. A real amount confirms the trade and sets the total fiat value.",
+         "additionalProperties":false,
+         "properties":{
+          "side":{"type":"string","enum":["buy","sell"]},
+          "amount":{"type":["string","null"]},
+          "currency":{"type":"string"},
+          "booking_date":{"type":"string"},
+          "days":{"type":"integer","minimum":0,"maximum":31},
+          "line_id":{"type":["string","null"]},
+          "observation":{"type":"string"},
+          "previous":{"type":["string","null"]},
+          "principal_msat":{"type":"string"},
+          "fee_msat":{"type":"string"},
+          "asset":{"type":"string"},
+          "occurred_at":{"type":["string","null"]},
+          "confirmed_at":{"type":["string","null"]},
+          "premium_percent":{"type":["string","null"]},
+          "estimated_market_value":{"type":["string","null"]},
+          "benchmark":{"type":["object","null"],"additionalProperties":false,"properties":{
+           "rate":{"type":"string"},"source":{"type":"string"},"timestamp":{"type":"string"},"granularity":{"type":"string"},"quality":{"type":"string"}
+          }}
+         }
+        },
         "investigation": {
          "type": "object",
          "description": "Use one operation only. Repeat the ui_review_cases investigation filters plus finding_id to select the entire live group across pages. pair_exact requires limit and matches either leg, using only eligible pairs. accept_coarse_prices requires reason and prior owner agreement on those approximate prices. No transaction_ids. Refresh stale findings. Never drop the filter to retry.",
@@ -6048,7 +6080,7 @@
         "expected_fingerprint": {
          "type": "string",
          "minLength": 1,
-         "description": "For unpair only: the case's pair.pair_fingerprint, unchanged, as the user confirmed it. A pair revised or replaced since is refused with review_case_changed; read the case again and ask the user again."
+         "description": "For p2p_batch copy expected_fingerprint from the compared payments. For unpair only: the case's pair.pair_fingerprint, unchanged, as the user confirmed it. A pair revised or replaced since is refused with review_case_changed; read the case again and ask the user again."
         },
         "fiat_rate": {
          "type": "string",
@@ -9121,11 +9153,13 @@
   {
    "name": "ui.source_funds.bank_lines.p2p",
    "wire_name": "ui_source_funds_bank_lines_p2p",
-   "description": "Preview possible P2P trades for one bank line by line_id or a signed manual amount, fiat currency and booking_date (YYYY-MM-DD). A debit is negative. Without a payment use estimate, currency and an approximate booking_date. Estimated market value is a local price reference only. Actual payment, fees in fiat and premium remain unknown. Show competing payments, exclusions and unknowns. Read only. Never infer ownership, basis or a trade, or accept a preview as evidence.",
+   "description": "Read only. Compare a stored line_id or signed amount, currency and booking_date (YYYY-MM-DD). Negative for a buy. Without payment use estimate, currency and approximate date. Market value alone establishes no payment, ownership, basis or premium. Use history alone for saved decisions. Explain conflicts. Only plan trades the owner identifies. Copy an operation to ui_review_plan or compare payments and plan one p2p_batch with identical payments, days and returned expected_fingerprint. Only unique matches expand. Use except_transaction_ids for omissions. Use one consent for the exact plan.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "history": {"type":"boolean","enum":[true]},
+     "payments": {"type":"array","minItems":1,"maxItems":250,"items":{"type":"object","additionalProperties":false,"properties":{"line_id":{"type":"string"},"amount":{"type":"string"},"currency":{"type":"string"},"booking_date":{"type":"string"}}}},
      "line_id": {
       "type": "string"
      },

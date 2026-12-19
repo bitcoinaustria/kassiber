@@ -1019,10 +1019,15 @@ personal financial data:
   reads a signed manual payment, an existing bank line or a selected
   local row without saving a payment or attachment. Smart Import checks
   the statement again on selection and passes only position, booking date,
-  signed amount and currency to Review for up to 20 rows. **Find payments**
-  compares those rows locally until a possible trade, error or cancellation. Its agent tool accepts
+  signed amount and currency to Review for up to 250 rows. **Find payments**
+  compares those rows locally. Its agent tool accepts
   no file and returns only normalized payment facts, local movement
   references, amounts, dates, comparison prices and review warnings.
+  A separate confirmed review keeps the selected facts, platform, quote
+  provenance and optional stored line ID in the book's review receipt.
+  A retraction or metadata correction leaves earlier receipts in book
+  history and backups. This route never attaches the file or saves unrelated
+  rows, account numbers, counterparties or remittance text.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.
