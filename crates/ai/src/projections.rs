@@ -319,9 +319,9 @@ fn blocker_summary(item: &Value) -> Value {
     only(item, &["id", "severity", "title", "detail", "daemon_kind"])
 }
 
-/// The worklist includes readiness by default. Keep the collateral warning
-/// and its action, leaving the drill-down fields for ui.report.blockers.
-pub fn worklist_readiness(mut snapshot: Value, limit: usize) -> Value {
+/// Automatic context and the worklist keep the collateral warning and its
+/// action. Only a direct ui.report.blockers call gets the drill-down fields.
+pub fn readiness_summary(mut snapshot: Value, limit: usize) -> Value {
     if let Some(Value::List(items)) = get(&snapshot, "blockers") {
         let rows = items
             .iter()
@@ -2238,7 +2238,7 @@ mod tests {
                 Value::List(vec![full, other.clone(), dict([("id", s("third"))])]),
             ),
         ]);
-        let result = worklist_readiness(snapshot, 2);
+        let result = readiness_summary(snapshot, 2);
         assert_eq!(get(&result, "ready"), Some(&Value::Bool(false)));
         assert_eq!(
             get(&result, "blockers"),

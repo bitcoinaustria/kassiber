@@ -117,7 +117,7 @@ pub fn execute(book: &mut dyn Book, args: &Value) -> Result<Value, AppError> {
     if chosen.contains(&"readiness") {
         let readiness = section((|| {
             let blockers =
-                kassiber_ai::projections::worklist_readiness(book.report_blockers(None)?, rows);
+                kassiber_ai::projections::readiness_summary(book.report_blockers(None)?, rows);
             let next = crate::workspace_reads::execute(book, "ui.next_actions", None)?;
             Ok(dict([
                 ("report_blockers", blockers),

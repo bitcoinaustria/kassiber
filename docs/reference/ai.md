@@ -2409,12 +2409,13 @@ Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
 also consent-gated and invalidate journals. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
 marks automatically or add graph addresses to the AI loan tools.
-For `loan_return_unresolved`, `ui_report_blockers` includes the number of
-unresolved groups and the first affected transaction's internal ID. The
-assistant can use this to look up the entry. The readiness section of
-`ui_review_worklist` keeps the warning and suggested action but omits those
-two fields, whether requested explicitly or included by default. Changing a
-loan still requires separate consent.
+For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
+the number of unresolved groups and the first affected transaction's internal
+ID so the assistant can look up the entry. Automatic context reads of the
+same tool keep the warning and suggested action and omit both fields. The
+readiness section of `ui_review_worklist` applies the same restriction whether
+requested explicitly or included by default. Changing a loan still requires
+separate consent.
 
 Suggestion seeding (`ui_btcpay_provenance_suggest`, `ui_source_funds_suggest`)
 is consent-gated too: both upsert unreviewed link rows and commit, so neither

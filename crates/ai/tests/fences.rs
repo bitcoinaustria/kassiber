@@ -1567,12 +1567,67 @@ fn failed_refresh_attaches_only_the_sync_blocker_to_other_tools() {
         ]))
     );
 
-    let direct = run(&mut fake, &mut empty(), "ui.report.blockers", empty(), true);
+    let direct = run(
+        &mut fake,
+        &mut empty(),
+        "ui.report.blockers",
+        empty(),
+        false,
+    );
     assert_eq!(
         get(get(&direct, "envelope").unwrap(), "data"),
         Some(&snapshot)
     );
     assert!(get(&direct, "auto_report_blockers").is_none());
+}
+
+#[test]
+fn automatic_readiness_keeps_the_warning_and_reserves_collateral_details_for_direct_calls() {
+    let mut fake = book();
+    let snapshot = dict([
+        ("ready", Value::Bool(false)),
+        (
+            "blockers",
+            Value::List(vec![dict([
+                ("id", s("loan_return_unresolved")),
+                ("daemon_kind", s("ui.loans.list")),
+                ("transaction_id", s("collateral-row")),
+                ("group_count", 3.into()),
+            ])]),
+        ),
+    ]);
+    fake.blockers = Some(snapshot.clone());
+    let mut state = dict([(
+        "advertised_tools",
+        Value::List(vec![s("ui_report_blockers")]),
+    )]);
+    let mut records = Vec::new();
+    let context = kassiber_ai::executor::run_auto_reads(
+        &[kassiber_ai::planner::AutoRead {
+            name: "ui.report.blockers",
+            arguments: empty(),
+        }],
+        &mut Runtime {
+            data_root: "/data",
+            state: &mut state,
+        },
+        &mut fake,
+        &mut |record| records.push(record),
+        &|| false,
+    )
+    .unwrap();
+    for output in [context, model_output(&Value::List(records))] {
+        assert!(output.contains("loan_return_unresolved"));
+        assert!(output.contains("ui.loans.list"));
+        assert!(!output.contains("group_count"));
+        assert!(!output.contains("transaction_id"));
+        assert!(!output.contains("collateral-row"));
+    }
+    let direct = run(&mut fake, &mut state, "ui_report_blockers", empty(), false);
+    assert_eq!(
+        get(get(&direct, "envelope").unwrap(), "data"),
+        Some(&snapshot)
+    );
 }
 
 #[test]
