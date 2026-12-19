@@ -63,6 +63,9 @@ pub(super) struct State {
     batch: Option<Value>,
     checked: BTreeSet<usize>,
     page: usize,
+    open_page: usize,
+    market_group: Option<usize>,
+    show_all_groups: bool,
     history: Option<Value>,
     plan: Option<booking::Plan>,
     saved: Option<String>,
@@ -104,6 +107,9 @@ impl State {
         self.batch = None;
         self.checked.clear();
         self.page = 0;
+        self.open_page = 0;
+        self.market_group = None;
+        self.show_all_groups = false;
         self.history = None;
         self.plan = None;
         self.saved = None;
@@ -269,6 +275,7 @@ fn compare_all(app: &mut App) {
             p.selected = None;
             p.checked.clear();
             p.page = 0;
+            p.open_page = 0;
             p.batch = None;
             request(app, COMPARE, json!({"payments":payments,"days":3}), BATCH);
         }
@@ -788,17 +795,21 @@ fn line_list(tk: &Tk, p: &State) -> El {
 }
 
 fn icon(tk: &Tk, coin: bool) -> El {
+    asset_icon(tk, coin, 2.35)
+}
+
+fn asset_icon(tk: &Tk, coin: bool, size: f32) -> El {
     let (glyph, fill) = if coin {
         (&I::BITCOIN, tk.chart_btc)
     } else {
         (&I::LANDMARK, tk.sky.solid)
     };
     row()
-        .size(tk.r(2.35), tk.r(2.35))
-        .radius(tk.r(1.2))
+        .size(tk.r(size), tk.r(size))
+        .radius(tk.r(size * 0.51))
         .center()
         .fill(fill)
-        .child(ic(glyph, tk.r(1.25), rune::Color::WHITE))
+        .child(ic(glyph, tk.r(size * 0.532), rune::Color::WHITE))
         .a11y_hidden()
 }
 
@@ -1220,7 +1231,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     } else if let Some(message) = &p.saved {
         body = body.child(booking::success(tk, p, message));
     } else if let Some(history) = &p.history {
-        body = body.child(list::history(tk, p, history));
+        body = body.child(list::history(tk, p, history, width >= tk.r(45.)));
     } else if p.pending.is_some() && p.lines.is_some() {
         body = body
             .key("rc-payment-scanning")
@@ -1289,7 +1300,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .child(actions),
         );
     } else if let Some(batch) = &p.batch {
-        body = body.child(list::batch(tk, p, batch));
+        body = body.child(list::batch(tk, p, batch, width >= tk.r(45.)));
     } else {
         let mut entry = surface(tk)
             .key("rc-payment-entry")
@@ -1433,7 +1444,7 @@ pub(super) fn batch_scene(a: &mut App) {
     list::receive(p, &batch);
 }
 
-pub(super) fn history_scene(a: &mut App) {
+pub(super) fn history_scene(a: &mut App, filtered: bool) {
     estimate_scene(a, true);
     let p = edit(a);
     let mut estimate = p.result.take().unwrap()["movements"][0]["operation"]["trade"].clone();
@@ -1442,13 +1453,21 @@ pub(super) fn history_scene(a: &mut App) {
     estimate["retract_operation"] =
         json!({"type":"p2p_retract","transaction_id":"example-sale","receipt_id":"example"});
     let (_, batch) = sample_batch();
-    let mut buy = batch["results"][2]["movement"]["operation"]["trade"].clone();
-    buy["platform"] = json!("peach");
-    buy["transaction_id"] = json!("example-p2p-2");
-    p.history = Some(json!({"input_version":4,"trades":[buy,estimate],"annual":[
-        {"year":2025,"platform":"peach","side":"buy","currency":"EUR","average_premium_percent":"3.45","priced_count":1,"count":1,"estimate_count":0},
-        {"year":2025,"platform":"cash","side":"sell","currency":"EUR","average_premium_percent":null,"priced_count":0,"count":0,"estimate_count":1}
-    ]}));
+    p.market_group = filtered.then_some(2);
+    let booked = |i: usize, platform: &str| {
+        let mut trade = batch["results"][i]["movement"]["operation"]["trade"].clone();
+        trade["platform"] = json!(platform);
+        trade["transaction_id"] = json!(format!("example-p2p-{i}"));
+        trade
+    };
+    p.history = Some(
+        json!({"input_version":4,"trades":[booked(5,"robosats"),booked(4,"bisq"),booked(2,"peach"),estimate,booked(0,"bisq")],"annual":[
+            {"year":2025,"platform":"robosats","side":"buy","currency":"EUR","average_premium_percent":"-0.60","priced_count":1,"count":1,"estimate_count":0},
+            {"year":2025,"platform":"peach","side":"buy","currency":"EUR","average_premium_percent":"3.45","priced_count":1,"count":1,"estimate_count":0},
+            {"year":2025,"platform":"bisq","side":"sell","currency":"EUR","average_premium_percent":"1.82","priced_count":2,"count":2,"estimate_count":0},
+            {"year":2025,"platform":"cash","side":"sell","currency":"EUR","average_premium_percent":null,"priced_count":0,"count":0,"estimate_count":1}
+        ]}),
+    );
 }
 
 #[cfg(test)]

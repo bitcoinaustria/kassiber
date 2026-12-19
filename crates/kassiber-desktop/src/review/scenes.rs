@@ -278,7 +278,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::prime(a);
     }),
     ("review-p2p-batch", super::payments::batch_scene),
-    ("review-p2p-history", super::payments::history_scene),
+    ("review-p2p-history", |a| {
+        super::payments::history_scene(a, false)
+    }),
+    ("review-p2p-history-filtered", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::history_scene(a, true)
+    }),
     ("review-p2p-estimate", |a| {
         super::payments::estimate_scene(a, false)
     }),
