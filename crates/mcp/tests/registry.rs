@@ -173,6 +173,15 @@ fn frozen_residuals(definition: &mut Value) {
             choices.retain(|v| *v != s(choice));
         }
     }
+    // Rust accepts up to 250 exact matches. The frozen client supported
+    // ordinary plans of up to 50 operations only.
+    fn check_batch_limit(properties: &mut Value) {
+        let limit = at(properties, "operations")
+            .and_then(|ops| at(ops, "maxItems"))
+            .unwrap();
+        assert_eq!(*limit, Value::Int(250.into()));
+        *limit = Value::Int(50.into());
+    }
     let name = match get(definition, "name") {
         Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
         _ => return,
@@ -201,6 +210,20 @@ fn frozen_residuals(definition: &mut Value) {
         );
         *required = Value::List(vec![s("target_transaction")]);
     }
+    if name == "review_plan" {
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing plan description");
+        };
+        let bulk = concat!(
+            r#"For a large book use operations [{"type":"pair_exact","limit":100}] "#,
+            "to expand the current eligible transfers locally without copying rows. ",
+            "Up to 50 ordinary operations, or a separate batch of up to 250 exact_match pairs. ",
+            "Use smaller batches if the tool size limit requires it. "
+        );
+        let text = description.as_str().unwrap();
+        assert!(text.contains(bulk));
+        *description = text.replace(bulk, "").into();
+    }
     let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
         return;
     };
@@ -217,20 +240,55 @@ fn frozen_residuals(definition: &mut Value) {
         }
     }
     let properties = if name == "review_plan" {
+        check_batch_limit(properties);
         match at(properties, "operations")
             .and_then(|v| at(v, "items"))
             .and_then(|v| at(v, "properties"))
         {
             Some(items) => {
+                assert!(list(field(field(items, "type"), "enum")).contains(&s("pair_exact")));
+                assert_eq!(field(field(items, "exact_match"), "type"), &s("boolean"));
+                assert_eq!(
+                    field(field(items, "limit"), "maximum"),
+                    &Value::Int(250.into())
+                );
+                assert_eq!(
+                    list(field(field(items, "investigation"), "required")),
+                    &[s("finding_id")]
+                );
+                assert_eq!(
+                    field(field(items, "except_transaction_ids"), "uniqueItems"),
+                    &Value::Bool(true)
+                );
+                drop_choice(items, "type", "pair_exact");
+                let Some(Value::Str(description)) =
+                    at(items, "transaction_ids").and_then(|v| at(v, "description"))
+                else {
+                    panic!("missing coarse price selection guidance");
+                };
+                let all = "Without transaction_ids or investigation the plan names every such case in the book.";
+                let text = description.as_str().unwrap();
+                assert!(text.contains(all));
+                *description = text
+                    .replace(all, "Omit to accept every such case; the plan names them.")
+                    .into();
                 drop_choice(items, "type", "classify_pair_residual");
                 drop_choice(items, "type", "channel_close");
                 drop_choice(items, "type", "shared_residual_classification");
                 drop_choice(items, "type", "undo_shared_residual");
                 if let Value::Dict(fields) = items {
                     fields.retain(|(k, _)| {
-                        !["close_fee_msat", "txids", "amount_msat"]
-                            .iter()
-                            .any(|key| *k == Key::from(*key))
+                        ![
+                            "close_fee_msat",
+                            "txids",
+                            "amount_msat",
+                            "exact_match",
+                            "limit",
+                            "investigation",
+                            "except_transaction_ids",
+                        ]
+                        .iter()
+                        .any(|key| *k == Key::from(*key))
                     });
                 }
                 drop_choice(items, "classification", "network_fee");
@@ -275,6 +333,7 @@ fn frozen_residuals(definition: &mut Value) {
         // The preview's attested fees, passed back unchanged.
         "review_apply" => {
             if let Some(artifact) = at(properties, "artifact").and_then(|v| at(v, "properties")) {
+                check_batch_limit(artifact);
                 for side in ["before", "after"] {
                     if let Some(Value::Dict(fields)) =
                         at(artifact, side).and_then(|v| at(v, "properties"))
