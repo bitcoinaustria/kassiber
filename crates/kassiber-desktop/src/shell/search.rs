@@ -3,6 +3,7 @@
 //! items and transactions from the snapshot. A pause also searches local records for
 //! older notes and tags, exact identifiers or Bitcoin addresses.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rune::{Color, El, Icon, Key, KeyEvent, Tx, col, row, text};
@@ -1086,11 +1087,21 @@ struct Results {
     version: u64,
     items: Vec<Item>,
     rows: Vec<ResultRow>,
+    selected: Cell<usize>,
+    reveal: Cell<bool>,
 }
 
 impl Results {
-    fn selection(&self, index: usize) -> usize {
-        index.min(self.items.len().saturating_sub(1))
+    fn selection_in(&self, items: &[Item]) -> usize {
+        let index = self.selected.get();
+        self.items
+            .get(index)
+            .and_then(|selected| {
+                items
+                    .iter()
+                    .position(|it| it.group == selected.group && it.action == selected.action)
+            })
+            .unwrap_or_else(|| index.min(items.len().saturating_sub(1)))
     }
 }
 
@@ -1100,6 +1111,7 @@ pub(super) struct Cache {
     /// `fixed_entries` for a language, developer tools and AI features.
     fixed: Option<((Lang, bool, bool), Entries)>,
     last: Option<(String, Scope, Rc<Results>)>,
+    rerank: bool,
     version: u64,
 }
 
@@ -1107,6 +1119,7 @@ impl Cache {
     /// Drops the list (a book reset or lock); `fixed` holds nothing of a book.
     pub(super) fn clear(&mut self) {
         self.last = None;
+        self.rerank = false;
     }
 }
 
@@ -1130,6 +1143,8 @@ fn results(app: &App) -> Rc<Results> {
     if let Some((query, s, list)) = &cache.last
         && query == q
         && *s == scope
+        && !cache.rerank
+        && scope.snap != Some(0)
     {
         return list.clone();
     }
@@ -1144,14 +1159,30 @@ fn results(app: &App) -> Rc<Results> {
         let lookup = app.shell.lookup.as_ref().filter(|v| v.current(app));
         ranked(app, q, fixed, lookup)
     };
+    // Both delayed replies and snapshot refreshes can reorder the same query.
+    // Resolve the highlighted action once per rebuild, before painting or Enter.
+    let (selected, reveal) = match &cache.last {
+        Some((query, previous, list))
+            if query == q && previous.hide_sensitive == scope.hide_sensitive =>
+        {
+            let index = list.selection_in(&items);
+            (
+                index,
+                !items.is_empty() && (list.reveal.get() || index != list.selected.get()),
+            )
+        }
+        _ => (0, false),
+    };
+    cache.rerank = false;
     cache.version += 1;
     let list = Rc::new(Results {
         version: cache.version,
         rows: result_rows(&items),
         items,
+        selected: Cell::new(selected),
+        reveal: Cell::new(reveal),
     });
-    // A snapshot built by hand has revision 0 and may change in place: its list is not kept.
-    cache.last = (scope.snap != Some(0)).then(|| (q.to_owned(), scope, list.clone()));
+    cache.last = Some((q.to_owned(), scope, list.clone()));
     list
 }
 
@@ -1201,7 +1232,7 @@ pub(super) struct Lookup {
     snapshot: Option<u64>,
     due: Option<f64>,
     ticket: Option<crate::app::Ticket>,
-    reveal_selection: bool,
+    records_unavailable: bool,
     rows: Vec<crate::model::Tx>,
     resolved: Option<Value>,
     wallet_ids: std::collections::HashSet<String>,
@@ -1229,7 +1260,6 @@ impl Lookup {
 }
 
 fn on_change(s: &mut App, tx: &mut Tx) {
-    s.shell.search_sel = 0;
     tx.scroll_to_instant("sh-search-scroll", 0.0, 0.0);
     s.shell.clear_search_cache();
 }
@@ -1287,15 +1317,15 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     if !app.shell.lookup.as_ref().is_some_and(|v| v.current(app)) {
-        app.shell.clear_search_cache();
         app.shell.lookup = Some(Lookup::new(app));
+    }
+    let list = results(app);
+    if list.reveal.replace(false) {
+        tx.scroll_into_view(ResultRow::Option(list.selected.get()).key());
     }
     let Some(lookup) = app.shell.lookup.as_mut() else {
         return false;
     };
-    if std::mem::take(&mut lookup.reveal_selection) {
-        tx.scroll_into_view(ResultRow::Option(app.shell.search_sel).key());
-    }
     let Some(at) = lookup.due else { return false };
     if app.clock < at {
         tx.wake_after(std::time::Duration::from_secs_f64(
@@ -1320,24 +1350,24 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
     {
         return;
     }
-    app.shell.lookup.as_mut().unwrap().ticket = None;
+    let lookup = app.shell.lookup.as_mut().unwrap();
+    lookup.ticket = None;
     if r.error.is_some() {
+        lookup.records_unavailable = r.kind == "ui.transactions.list";
         return;
     }
-    // A delayed hit can outrank the highlighted result. Follow its action across
-    // the reordering so Enter still opens what the user selected.
-    let before = results(app);
-    let index = before.selection(app.shell.search_sel);
-    let lookup = app.shell.lookup.as_mut().unwrap();
     match r.kind.as_str() {
         "ui.transactions.list" => {
-            lookup.rows = r.data["txs"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let Some(rows) = r.data["txs"].as_array() else {
+                lookup.records_unavailable = true;
+                return;
+            };
+            lookup.rows = rows
+                .iter()
                 .take(8)
                 .filter_map(|row| serde_json::from_value(row.clone()).ok())
                 .collect();
+            lookup.records_unavailable = lookup.rows.len() < rows.len().min(8);
         }
         "ui.transactions.resolve" => lookup.resolved = r.data.get("transaction").cloned(),
         "ui.wallets.identify" => {
@@ -1352,19 +1382,7 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
         }
         _ => return,
     }
-    app.shell.search_cache.get_mut().clear();
-    let after = results(app);
-    app.shell.search_sel = before
-        .items
-        .get(index)
-        .and_then(|selected| {
-            after
-                .items
-                .iter()
-                .position(|it| it.group == selected.group && it.action == selected.action)
-        })
-        .unwrap_or_else(|| after.selection(index));
-    app.shell.lookup.as_mut().unwrap().reveal_selection = app.shell.search_sel != index;
+    app.shell.search_cache.get_mut().rerank = true;
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1376,12 +1394,14 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return false;
             }
             let step = if ev.key == Key::Down { 1 } else { n - 1 };
-            s.shell.search_sel = (list.selection(s.shell.search_sel) + step) % n;
-            tx.scroll_into_view(ResultRow::Option(s.shell.search_sel).key());
+            let index = (list.selected.get() + step) % n;
+            list.selected.set(index);
+            list.reveal.set(false);
+            tx.scroll_into_view(ResultRow::Option(index).key());
         }
         Key::Enter => {
             let list = results(s);
-            if let Some(item) = list.items.get(list.selection(s.shell.search_sel)) {
+            if let Some(item) = list.items.get(list.selected.get()) {
                 run(s, item.action.clone());
             }
         }
@@ -1389,6 +1409,21 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
+}
+
+fn hint(app: &App) -> Option<&'static str> {
+    if app.shell.search.text.trim().is_empty() {
+        Some("search:scopes")
+    } else if app
+        .shell
+        .lookup
+        .as_ref()
+        .is_some_and(|v| v.current(app) && v.records_unavailable)
+    {
+        Some("search:recordsUnavailable")
+    } else {
+        None
+    }
 }
 
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
@@ -1420,8 +1455,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg))
         .child(input);
     let found = results(app);
+    let hint = hint(app);
     let items = &found.items;
-    let sel = found.selection(app.shell.search_sel);
+    let sel = found.selected.get();
     // `min-h-0 flex-1 overflow-y-auto px-2 pb-2`; groups `not-first:mt-2`.
     let mut list = col()
         .key("sh-search-list")
@@ -1429,7 +1465,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .px(tk.r(0.5))
         .pb(tk.r(0.5))
         .role("listbox");
-    if items.is_empty() {
+    if items.is_empty() && hint.is_none() {
         list = list.child(
             col()
                 .w_full()
@@ -1505,8 +1541,8 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .role("dialog")
             .label(label)
             .child(head)
-            .children(app.shell.search.text.trim().is_empty().then(|| {
-                text(t("search:scopes"))
+            .children(hint.map(|key| {
+                text(t(key))
                     .font(tk.txs(400.))
                     .color(tk.muted_fg)
                     .px(tk.r(1.125))
@@ -1518,15 +1554,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 col()
                     .key("sh-search-scroll")
                     .w_full()
-                    .max_h(
-                        dialog_max
-                            - tk.r(if app.shell.search.text.trim().is_empty() {
-                                4.5
-                            } else {
-                                3.
-                            })
-                            - 2.0,
-                    )
+                    .max_h(dialog_max - tk.r(if hint.is_some() { 4.5 } else { 3. }) - 2.0)
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
                     })
@@ -1611,7 +1639,13 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize, version: u64) -> El {
             title_attr
         })
         .on_press(move |s: &mut App| select(s, i, version))
-        .on_hover(move |s: &mut App| s.shell.search_sel = i)
+        .on_hover(move |s: &mut App| {
+            let list = results(s);
+            if list.version == version {
+                list.selected.set(i);
+                list.reveal.set(false);
+            }
+        })
         .child(ic(it.icon, tk.r(1.0), tk.muted_fg));
     let title = text(it.label.clone())
         .font(tk.tsm(400.))
@@ -1955,7 +1989,7 @@ mod tests {
         let mut tx = Tx::default();
         on_key(&mut a, &press(Key::Down), &mut tx);
         assert_eq!(
-            results(&a).items[a.shell.search_sel].action,
+            results(&a).items[results(&a).selected.get()].action,
             Action::Transaction("b".into())
         );
 
@@ -1966,13 +2000,65 @@ mod tests {
             json!({"txs":[{"id":"old","note":"office invoice"}]}),
         );
         a.pump();
-        assert_eq!(a.shell.search_sel, 2);
+        assert_eq!(results(&a).selected.get(), 2);
         on_key(&mut a, &press(Key::Enter), &mut tx);
         assert!(
             a.sent
                 .iter()
                 .any(|(kind, args)| kind == "ui.transactions.resolve" && args["query"] == "b")
         );
+    }
+
+    #[test]
+    fn snapshot_refresh_follows_the_selected_wallet_without_a_lookup() {
+        for poll_first in [true, false] {
+            let mut a = quiet_app();
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.overview = book(2);
+            a.shell.toggle(Popup::Search);
+            a.shell.search = rune::TextEdit::new("wallet Alpha Echo");
+            assert!(request(&a.shell.search.text).is_none());
+            let mut tx = Tx::default();
+            poll(&mut a, &mut tx);
+            on_key(&mut a, &press(Key::Down), &mut tx);
+            assert_eq!(href(&results(&a).items[1]), "/connections/w1");
+            a.book_generation += 1;
+            a.overview = Load::Ready(
+                Snapshot::parse(&json!({"connections":[
+                    {"id":"w1","label":"Alpha Echo 1","kind":"descriptor"},
+                    {"id":"w0","label":"Alpha Echo 0","kind":"descriptor"}
+                ]}))
+                .unwrap(),
+            );
+            if poll_first {
+                poll(&mut a, &mut tx);
+                assert_eq!(results(&a).selected.get(), 0);
+            }
+            on_key(&mut a, &press(Key::Enter), &mut tx);
+            assert_eq!(a.route.0, "/connections/w1");
+        }
+    }
+
+    #[test]
+    fn a_full_record_refusal_is_distinct_from_no_matches() {
+        let mut a = quiet_app();
+        a.shell.toggle(Popup::Search);
+        a.shell.search = rune::TextEdit::new("tx office invoice");
+        let kind = "ui.transactions.list";
+        let id = inject_lookup(&mut a, kind);
+        crate::app::tests::refuse(&mut a, &id, "validation");
+        a.pump();
+        assert_eq!(hint(&a), Some("search:recordsUnavailable"));
+        assert!(a.read(kind).is_none());
+        a.shell.search = rune::TextEdit::new("tx other");
+        assert_eq!(hint(&a), None);
+        let id = inject_lookup(&mut a, kind);
+        crate::app::tests::answer(&mut a, &id, kind, json!({"txs":[]}));
+        a.pump();
+        assert_eq!(hint(&a), None);
     }
 
     #[test]
@@ -1987,13 +2073,13 @@ mod tests {
         a.shell.search = rune::TextEdit::new("wallet Alpha Echo");
         let mut tx = Tx::default();
         on_key(&mut a, &press(Key::Up), &mut tx);
-        assert_eq!(a.shell.search_sel, 2);
+        assert_eq!(results(&a).selected.get(), 2);
 
         a.overview = book(2);
         on_key(&mut a, &press(Key::Down), &mut tx);
-        assert_eq!(a.shell.search_sel, 0);
+        assert_eq!(results(&a).selected.get(), 0);
         on_key(&mut a, &press(Key::Up), &mut tx);
-        assert_eq!(a.shell.search_sel, 1);
+        assert_eq!(results(&a).selected.get(), 1);
         a.overview = book(1);
         on_key(&mut a, &press(Key::Enter), &mut tx);
         assert_eq!(a.route.0, "/connections/w0");
@@ -2111,7 +2197,7 @@ mod tests {
             on_key(a, &press(Key::Up), tx);
         });
         frames(&mut rt, 30);
-        assert_eq!(rt.state.shell.search_sel, last);
+        assert_eq!(results(&rt.state).selected.get(), last);
         assert_eq!(
             label(&rt, last).as_deref(),
             Some(first.items[last].label.as_str())
@@ -2128,7 +2214,7 @@ mod tests {
         let last = second.items.len() - 1;
         assert!(last >= VIRTUAL_FROM);
         assert_ne!(second.items[0].label, first.items[0].label);
-        assert_eq!(rt.state.shell.search_sel, 0);
+        assert_eq!(results(&rt.state).selected.get(), 0);
         assert_eq!(rt.scroll_offset_f64("sh-search-scroll").unwrap().1, 0.0);
         assert_eq!(
             label(&rt, 0).as_deref(),
@@ -2164,7 +2250,7 @@ mod tests {
         // The same state gives the same list, whatever is selected.
         app.shell.search = rune::TextEdit::new("review");
         let kept = results(&app).version;
-        app.shell.search_sel = 1;
+        results(&app).selected.set(1);
         assert_eq!(results(&app).version, kept);
 
         // The badges alone, with the query held: the review queue and its count.

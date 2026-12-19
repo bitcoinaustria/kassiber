@@ -396,14 +396,17 @@ Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
 `200000 sat` matches either direction exactly. A bare year such as `2025`
 searches text and dates. Up to eight transactions appear. Enter opens the
-selected transaction in the side panel on the current page. If more matches
-arrive, the same transaction stays selected while it remains in the list.
-Search reuses an existing tab and keeps edited previews open. Unfinished
-tags stay with their original transaction.
+selected transaction in the side panel on the current page. When the book
+refreshes or more matches arrive, the same result stays selected while it
+remains in the list. Search brings an existing tab back into view and keeps
+edited previews open, including unfinished tags, acquisition classifications
+and BTCPay review choices.
 
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
-resolves a transaction ID. Search terms can match different fields on the
+resolves a transaction ID. If the full-record search fails, for example
+with an older daemon, the palette warns that matches may be missing and
+keeps the snapshot results available. Search terms can match different fields on the
 same transaction, including a wallet name and an older tag. The eight-result
 limit applies after matching all terms. Paste a complete Bitcoin address to find matching
 wallets using the local Reconcile check. This uses the book's inventory,

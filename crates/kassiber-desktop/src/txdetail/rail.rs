@@ -730,6 +730,32 @@ fn compact(id: &str) -> String {
     }
 }
 
+fn default_commercial_kind(payment: &Value) -> &'static str {
+    match (s(payment, "record_type"), s(payment, "origin_kind")) {
+        ("payout", "refund") => "refund",
+        ("payout", _) => "expense",
+        _ => "income",
+    }
+}
+
+/// One choice applies to every editable match in the panel. Selecting the
+/// default only leaves the panel unchanged if all of those matches agree.
+pub(super) fn commercial_kind_changed(o: &Open) -> bool {
+    let Some(kind) = o.commercial_kind.as_deref() else {
+        return false;
+    };
+    let Some(matches) = o
+        .commercial
+        .as_ref()
+        .and_then(|data| data["btcpay"].as_array())
+    else {
+        return true;
+    };
+    matches.iter().any(|m| {
+        s(&m["link"], "state") != "reviewed" && kind != default_commercial_kind(&m["payment"])
+    })
+}
+
 /// Hidden entirely when the row has no BTCPay match.
 pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
     let data = o.commercial.as_ref()?;
@@ -989,16 +1015,10 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 )
                 .child(row().child(b));
         } else {
-            let default = if payout {
-                if payment.is_some_and(|p| s(p, "origin_kind") == "refund") {
-                    "refund"
-                } else {
-                    "expense"
-                }
-            } else {
-                "income"
-            };
-            let kind = o.commercial_kind.clone().unwrap_or_else(|| default.into());
+            let kind = o
+                .commercial_kind
+                .clone()
+                .unwrap_or_else(|| default_commercial_kind(&m["payment"]).into());
             let opts: Vec<&str> = if payout {
                 vec!["refund", "expense", "transfer", "none"]
             } else {

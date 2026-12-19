@@ -306,6 +306,18 @@ impl Open {
     pub fn dirty(&self) -> draft::Dirty {
         draft::diff(&self.draft, &self.base)
     }
+
+    /// Acquisition and commercial reviews have their own actions outside Save.
+    fn pending_review(&self) -> bool {
+        self.busy.acq
+            || self.acq_preview.is_some()
+            || self
+                .acq_kind
+                .as_ref()
+                .is_some_and(|kind| kind != &self.base.kind)
+            || self.busy.commercial
+            || rail::commercial_kind_changed(self)
+    }
 }
 
 /// One tab of the side panel (`RightPanel` details): the active tab's content lives in
@@ -489,6 +501,7 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
             && panel.as_ref().is_some_and(|o| {
                 o.saving
                     || o.dirty().count > 0
+                    || o.pending_review()
                     || o.busy.split
                     || o.split_asset != DEFAULT_SPLIT_ASSET
                     || o.split_policy != DEFAULT_SPLIT_POLICY
@@ -502,6 +515,12 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
     }
     if let Some(i) = existing {
         activate(app, i);
+        // A narrow Source of funds view can hide this exact sheet to show a trace.
+        if let Some(o) = &app.detail.open
+            && app.provenance.sof.deferred_sheet == Some(o.serial)
+        {
+            app.provenance.sof.deferred_sheet = None;
+        }
         if crate::assistant::hosts_panel(app) {
             app.prefs.right_panel_open = true;
             crate::assistant::set_front(app, crate::assistant::Front::Detail);
@@ -1236,6 +1255,78 @@ pub fn pump_until(app: &mut App, done: fn(&App) -> bool) {
 #[cfg(test)]
 mod split_tests {
     use super::*;
+
+    #[test]
+    fn search_reveals_the_selected_deferred_sheet_on_source_of_funds() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route(crate::provenance::sof::ROUTE.into());
+        app.shell.window_w = SHEET_BELOW - 1.0;
+        open(&mut app, "traced", "details");
+        pin(&mut app);
+        let serial = app.detail.open.as_ref().unwrap().serial;
+        app.provenance.sof.deferred_sheet = Some(serial);
+        open_search_result(&mut app, "traced");
+        assert_eq!(app.provenance.sof.deferred_sheet, None);
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+
+        app.provenance.sof.deferred_sheet = Some(serial);
+        open(&mut app, "another", "details");
+        open_search_result(&mut app, "another");
+        assert_eq!(app.provenance.sof.deferred_sheet, Some(serial));
+        open_search_result(&mut app, "traced");
+        assert_eq!(app.provenance.sof.deferred_sheet, None);
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+    }
+
+    #[test]
+    fn search_preserves_pending_reviews_but_reuses_unchanged_previews() {
+        for edit in [
+            "kind",
+            "reset",
+            "preview",
+            "acq_busy",
+            "commercial",
+            "commercial_busy",
+            "defaults",
+        ] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "tax");
+            pin(&mut app);
+            open(&mut app, "review", "tax");
+            let o = app.detail.open.as_mut().unwrap();
+            let serial = o.serial;
+            o.base.kind = Some("income".into());
+            o.draft.kind = o.base.kind.clone();
+            o.commercial = Some(json!({"btcpay": [
+                {"link":{"state":"reviewed"}},
+                {"link":{"state":"suggested"},"payment":{"record_type":"payout","origin_kind":"refund"}}
+            ]}));
+            match edit {
+                "kind" => o.acq_kind = Some(Some("buy".into())),
+                "reset" => o.acq_kind = Some(None),
+                "preview" => o.acq_preview = Some(json!({})),
+                "acq_busy" => o.busy.acq = true,
+                "commercial" => o.commercial_kind = Some("expense".into()),
+                "commercial_busy" => o.busy.commercial = true,
+                "defaults" => {
+                    o.acq_kind = Some(o.base.kind.clone());
+                    o.commercial_kind = Some("refund".into());
+                }
+                _ => unreachable!(),
+            }
+            if edit == "commercial" || edit == "reset" {
+                activate(&mut app, 0);
+            }
+            open_search_result(&mut app, "next");
+            if edit == "defaults" {
+                assert_eq!(app.detail.tabs.len(), 2);
+            } else {
+                assert_eq!(app.detail.tabs.len(), 3, "{edit}");
+                open_search_result(&mut app, "review");
+                assert_eq!(app.detail.open.as_ref().unwrap().serial, serial, "{edit}");
+            }
+        }
+    }
 
     #[test]
     fn search_existing_tab_protects_the_preview_from_the_next_row_click() {
