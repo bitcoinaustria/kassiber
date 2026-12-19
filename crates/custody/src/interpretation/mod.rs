@@ -59,6 +59,19 @@ pub fn observation_ids(row: &Value) -> impl Iterator<Item = String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A wallet delta can be exact for balances without proving the payment.
+/// A zero stored fee on a gross send can mean the source never split it.
+pub fn confirmation_has_unsplit_debit(row: &Value) -> bool {
+    if row["direction"] != "outbound" {
+        return false;
+    }
+    let raw = crate::graph::transfer_object_ref(&row["raw_json"]);
+    row["observation_fee_attribution"] == "implicit_wallet_delta"
+        || raw.field("component")["fee_attribution"] == "implicit_wallet_delta"
+        || (row["fee"] == 0
+            && (truth(&row["amount_includes_fee"]) || amount_time::fee_included(row)))
+}
+
 /// A transaction confirmation can disclose only an explicitly typed id
 /// that agrees with the physical scope. Conflict detection can retain a
 /// txid despite an off-chain marker. Such an id must stay private, even

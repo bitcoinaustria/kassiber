@@ -180,7 +180,13 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
         .and_then(decode_pdf);
     let Some(p) = preview_mut(a) else { return };
     p.eur_available = r.data["eur_available"] == true;
-    p.error = pdf.is_none().then_some("transactions:confirmation.failed");
+    p.error = pdf.is_none().then_some(
+        if r.error_detail["code"] == "transaction_confirmation_unsplit_debit" {
+            "transactions:confirmation.unsplitDebit"
+        } else {
+            "transactions:confirmation.failed"
+        },
+    );
     p.pdf = pdf.map(Rc::from);
     p.viewer = viewer;
 }
@@ -309,7 +315,7 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         .child(row().child(
             crate::ui::segmented(tk, choices).label(t("transactions:confirmation.amounts")),
         ));
-    if p.error != Some("transactions:confirmation.failed") {
+    if p.error.is_none() || p.pdf.is_some() {
         content = content.child(p.viewer.embedded(
             tk,
             controls,
@@ -541,6 +547,26 @@ mod tests {
             assert!(p.amounts == mode);
             assert_eq!(a.sent.last().unwrap().1["options"]["amounts"], expected);
         }
+    }
+
+    #[test]
+    fn an_unsplit_debit_explains_why_no_receipt_can_be_saved() {
+        let mut a = setup();
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        open(&mut a, serial);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == TAG)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "transaction_confirmation_unsplit_debit");
+        a.pump();
+        let p = preview_mut(&mut a).unwrap();
+        assert_eq!(p.error, Some("transactions:confirmation.unsplitDebit"));
+        assert!(p.pdf.is_none() && !p.eur_available);
     }
 
     #[test]

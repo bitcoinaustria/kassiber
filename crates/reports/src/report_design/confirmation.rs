@@ -51,8 +51,10 @@ fn document(
         "SELECT t.id,t.direction,t.amount,t.fee,t.amount_includes_fee,t.asset,
           t.fiat_currency,t.fiat_rate_exact,t.fiat_rate,t.fiat_value_exact,t.fiat_value,
           t.occurred_at,t.confirmed_at,t.external_id_kind,t.external_id,t.payment_hash,t.raw_json,
-          w.kind AS wallet_kind,w.config_json AS wallet_config_json
+          w.kind AS wallet_kind,w.config_json AS wallet_config_json,
+          o.fee_attribution AS observation_fee_attribution
         FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
+        LEFT JOIN chain_observation_provenance o ON o.transaction_id=t.id
         WHERE t.id=? AND t.workspace_id=? AND t.profile_id=? AND t.excluded=0
           AND t.confirmed_at IS NOT NULL AND t.direction IN ('inbound','outbound')
           AND lower(trim(coalesce(t.kind,''))) NOT IN ('fee','lost','stolen')
@@ -159,6 +161,13 @@ fn build(
         _ => tr("Unspecified", "Nicht angegeben"),
     };
     let test = matches!(network, Some("test" | "testnet4" | "signet" | "regtest"));
+    if kassiber_custody::interpretation::confirmation_has_unsplit_debit(&row) {
+        kassiber_custody::journal_support::clear_memos();
+        return Err(AppError::new(
+            "transaction_confirmation_unsplit_debit",
+            "Only the total debit is known. A confirmation requires the payment amount before fees.",
+        ));
+    }
     let txid = kassiber_custody::interpretation::confirmation_txid(&row);
     let method = if review::is_platform_row(&row) {
         tr("Platform", "Plattform")

@@ -97,6 +97,42 @@ fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
 }
 
 #[test]
+fn a_gross_debit_cannot_be_confirmed_as_a_payment_in_any_currency() {
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    c.execute_batch("UPDATE transactions SET confirmed_at=occurred_at, fiat_currency='EUR', fee=0 WHERE id='out'").unwrap();
+    let exports = root.path().join("exports");
+    let mut args = request("out", "en");
+    let mut options = get(&args, "options").unwrap().clone();
+    // A send with a separate zero fee still has an exact principal.
+    assert!(sheet(c, &args).is_ok());
+    for evidence in [
+        "UPDATE transactions SET amount_includes_fee=1 WHERE id='out'",
+        r#"UPDATE transactions SET raw_json='{"_kassiber_fee_included":true}' WHERE id='out'"#,
+        r#"UPDATE transactions SET raw_json='{"component":{"fee_attribution":"implicit_wallet_delta"}}' WHERE id='out'"#,
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,
+         graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+         VALUES('out','ws','p','cold',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed')",
+    ] {
+        c.execute_batch(&format!("SAVEPOINT evidence; {evidence}")).unwrap();
+        for mode in ["original", "both", "eur"] {
+            kassiber_envelope::set(&mut options, "amounts", s(mode));
+            kassiber_envelope::set(&mut args, "options", options.clone());
+            assert_eq!(sheet(c, &args).unwrap_err().code, "transaction_confirmation_unsplit_debit", "{evidence}, {mode}");
+            let error = kassiber_reports::export_request::execute(
+                c, "ui.reports.export_transaction_confirmation_pdf", &options, &exports, &Fixed,
+            ).unwrap_err();
+            assert_eq!(error.code, "transaction_confirmation_unsplit_debit");
+        }
+        c.execute_batch("ROLLBACK TO evidence; RELEASE evidence").unwrap();
+    }
+    assert!(!exports.exists());
+}
+
+#[test]
 fn confirmation_is_one_local_sheet_for_the_requested_leg() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("book"), None).unwrap();

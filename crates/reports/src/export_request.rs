@@ -299,7 +299,11 @@ fn execute_admitted(
             &sheet.generated_at,
         )
         .map_err(|_| failed())?;
-        kassiber_store::layout::write_export(&target, &sheet.pdf).map_err(|_| failed())?;
+        // A directory sync can fail after the complete file was published.
+        kassiber_store::layout::write_export(&target, &sheet.pdf).map_err(|_| {
+            failed()
+                .with_hint("Check the book's reports directory for a saved PDF before retrying.")
+        })?;
         return Ok(dict([
             ("format", s("pdf")),
             ("scope", s("transaction_confirmation")),

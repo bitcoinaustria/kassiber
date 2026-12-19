@@ -89,6 +89,10 @@ in memory. **Save PDF…** writes it only to a new file chosen by the user.
 An authorized assistant or MCP report export saves a new receipt in the
 book's managed reports directory. The tool returns the file type, page
 count, byte count and save status without the path or document contents.
+If saving is interrupted, check the selected location or the book's reports
+directory before retrying. The complete file can already be there even
+when the app has not acknowledged the save. Another managed export creates
+a separate copy.
 The receipt discloses amounts, times, a stable booking reference and a
 transaction ID when the typed TXID matches the on-chain evidence and there
 is no payment hash or off-chain marker. A recipient can use that ID

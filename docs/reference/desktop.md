@@ -491,6 +491,10 @@ page to a new local file. The action requires visible amounts and a saved
 entry in the active book. The service checks the confirmation time and
 excludes pending, failed, quarantined, excluded and fee-only entries.
 An original or reviewed classification of lost or stolen also rules out a receipt.
+A send needs a known payment amount before fees. If the wallet reports only
+its net change, or the debit includes an unspecified fee, Kassiber cannot
+confirm the amount sent in any currency. A fee-inclusive debit with a
+stored fee of zero is treated as unsplit.
 A paired transaction uses the selected wallet entry. The sheet shows UTC
 times. By default it shows the original payment amount, any recorded fee
 and, for an outgoing payment, the total debit. Choose **BTC + EUR** for a

@@ -410,7 +410,9 @@ For a confirmed incoming or outgoing payment, use `ui_reports_export`
 with `report=transaction_confirmation`, `format=pdf`, the exact book entry
 ID in `transaction` and `language` (`en`, `de`, `de-DE` or `de-CH`).
 Use `amounts=original` by default. Choose `both` or `eur` only when the
-entry has a stored EUR valuation. Even an EUR-only receipt can include a
+entry has a stored EUR valuation. A gross debit with an unknown fee cannot
+confirm the amount sent. After a save error, ask the user to check the book's
+reports directory before trying again. Even a EUR-only receipt can include a
 public on-chain transaction ID. An authorized export saves one local PDF
 and returns metadata only. The user can also preview it in transaction details.
 

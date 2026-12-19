@@ -9,6 +9,7 @@
     "disclosure": "Die PDF enthält Betrag und Zeitpunkte. Über eine enthaltene Transaktions-ID können andere die Zahlung auf der Blockchain nachschlagen.",
     "save": "PDF speichern …",
     "failed": "Für diesen Eintrag ist keine Bestätigung verfügbar. Prüfe den Buchungsstatus und das Netzwerk.",
+    "unsplitDebit": "Nur die gesamte Abbuchung ist bekannt. Für eine Bestätigung braucht Kassiber den Zahlungsbetrag ohne Gebühr.",
     "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
   },
   "collateral": {
