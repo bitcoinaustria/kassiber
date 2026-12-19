@@ -410,7 +410,7 @@ fn scenes_are_accessible_and_translated() {
     let mut ran = 0;
     let mut sizes: Vec<usize> = Vec::new();
     let mut named_total = 0;
-    // The long-value wallet scenes (`wallets::scene_page`) only mean something on their page:
+    // The demo-dependent scenes (`wallets::scene_page`) only mean something on their page:
     // the wallets list, or a demo wallet's page (`wallets::detail::scene_wallet`). The launcher's
     // default book (`kassiber init`, flagged by `KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) has no
     // wallet nor a book identity, so every app route there draws Welcome: those scenes are

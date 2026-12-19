@@ -212,8 +212,11 @@ fn birthday_of(app: &App, c: &Conn) -> String {
 
 // ---- Sync -----------------------------------------------------------------------------------
 
-/// `onSync`: the Refresh button, Full rescan, and the empty states' Refresh. Network egress.
+/// `onSync`: the wallet refresh command, Full rescan, and the empty states' Refresh. Network egress.
 pub fn sync(app: &mut App, force_full: bool) {
+    if crate::wallets::holds_draft(app) || crate::wallets::watch::running(app) {
+        return;
+    }
     let Some(c) = conn(app) else { return };
     if super::exchange_kind(app, &c).is_some() {
         // Exchange wallets sync from their exchange through the sync card's own request.

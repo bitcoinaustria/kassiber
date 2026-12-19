@@ -737,25 +737,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let fetching = !e.in_flight.is_empty();
 
     // ---- Toolbar: the filter on the left, Refresh (the page's one action) on the right.
-    let k = crate::txdetail::widgets::form_kit(tk);
-    let mut query = rune_kit::TextInput::new(&e.query)
+    let query = crate::ui::fields::search_input(
+        tk,
+        crate::ui::fields::clearable_search(
+            &e.query,
+            |a: &mut App| &mut a.reports.diag.egress.query,
+            None,
+        )
         .label(t("review:egress.queryPlaceholder"))
-        .placeholder(t("review:egress.queryPlaceholder"))
-        .height(tk.r(2.25))
-        .text_style(tk.tsm(400.0))
-        .leading_icon(&I::SEARCH);
-    if !e.query.text.is_empty() {
-        query = query.clear_button();
-    }
-    let query = query
-        .on_edit(|a: &mut App| &mut a.reports.diag.egress.query)
-        .build(&k)
-        .key("eg-query".to_owned())
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .w(tk.r(20.0))
-        .min_w(tk.r(9.0))
-        .shrink();
+        .placeholder(t("review:egress.queryPlaceholder")),
+    )
+    .key("eg-query".to_owned())
+    .w(tk.r(20.0))
+    .min_w(tk.r(9.0))
+    .shrink();
     let mut refresh = crate::ui::button::button_busy(
         tk,
         "eg-refresh",
@@ -913,28 +908,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
 
     // ---- The ledger: the table, rows unfolding into their details; destinations beside it
     // once there are any (a press filters the table to one).
-    let win = rune::memo::layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        });
+    let width = crate::shell::content_width(app, cx, tk);
     let aside_w = tk.r(22.0);
-    let side = win >= 1720.0 && !dests.is_empty();
-    let nav = if crate::shell::nav_folded(app, cx) {
-        tk.r(3.0)
-    } else {
-        tk.r(16.0)
-    };
-    let avail = win
-        - nav
-        - tk.r(0.375)
-        - 2.0
-        - 2.0 * tk.page_pad()
-        - 2.0
-        - if side { tk.card_gap() + aside_w } else { 0.0 };
+    let side = width >= tk.r(88.) && !dests.is_empty();
+    let avail = width - 2. - if side { tk.card_gap() + aside_w } else { 0. };
     let least = columns(tk, &filtered).1.max(760.0);
     let (table_w, overflow) = crate::ui::table::fit(avail, least);
     let grid = table(app, tk, &records, &filtered, table_w).w(table_w);

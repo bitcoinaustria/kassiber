@@ -341,6 +341,28 @@ pub fn needs_attention(app: &App, c: &Conn) -> bool {
             .any(|(_, warn)| *warn)
 }
 
+/// Keep gaps in scanned history visible by the name even when the full
+/// coverage panel is on Details. An empty wallet has its own first-use state.
+pub(super) fn coverage_warning(app: &App, c: &Conn) -> Option<String> {
+    let st = &app.wallets.sources;
+    if st.wallet != c.id {
+        return None;
+    }
+    let cov = coverage_of(st, &c.id)?;
+    cov["scan_warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|code| !matches!(*code, "never_synced" | "no_transactions"))
+        .map(scan_warning)
+        .or_else(|| {
+            facts(cov, crate::format::now_secs())
+                .into_iter()
+                .find_map(|(fact, warn)| warn.then_some(fact))
+        })
+}
+
 /// Whether the wallet's coverage carries a "No activity after…" statement, which the More menu
 /// can clear.
 pub fn attested(app: &App, c: &Conn) -> bool {
@@ -1093,8 +1115,17 @@ mod tests {
         };
         set(&mut app, json!([]));
         assert!(!needs_attention(&app, &c));
+        assert!(coverage_warning(&app, &c).is_none());
+        set(&mut app, json!(["no_transactions", "never_synced"]));
+        assert!(coverage_warning(&app, &c).is_none());
         set(&mut app, json!(["history_starts_after_first_funding"]));
         assert!(needs_attention(&app, &c));
+        assert_eq!(
+            coverage_warning(&app, &c),
+            Some(scan_warning("history_starts_after_first_funding"))
+        );
+        app.wallets.sources.wallet = "other".into();
+        assert!(coverage_warning(&app, &c).is_none());
     }
 
     /// Codex review B2: an existing coinos v3 wallet still finds its file source (a newer export,

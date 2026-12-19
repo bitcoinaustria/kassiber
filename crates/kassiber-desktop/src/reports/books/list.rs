@@ -2,7 +2,7 @@
 //! New book set action, then one card per book set with its books as rows.
 
 use rune::{El, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune_kit::Placement;
 use serde_json::json;
 
 use super::kit::{self, badge_secondary, preview_badge};
@@ -12,7 +12,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, form_kit, icon_button, spinner};
+use crate::txdetail::widgets::{Size, Variant, button, icon_button, spinner};
 use crate::ui::{ic, surface};
 
 /// `openBook`: switch at once and land on its Overview (nothing for the open book, or while a
@@ -164,17 +164,17 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let b = &app.reports.books;
     let mut actions = row().gap(tk.r(0.75)).center_y();
     if p.profile_count() > model::BOOK_FILTER_THRESHOLD {
-        let input = TextInput::new(&b.query)
-            .placeholder(t("onboarding:books.filter.placeholder"))
-            .label(t("onboarding:books.filter.placeholder"))
-            .leading_icon(&I::SEARCH)
-            .height(tk.r(2.0))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.reports.books.query)
-            .build(&form_kit(tk))
+        let input = crate::ui::fields::clearable_search(
+            &b.query,
+            |a: &mut App| &mut a.reports.books.query,
+            None,
+        )
+        .placeholder(t("onboarding:books.filter.placeholder"))
+        .label(t("onboarding:books.filter.placeholder"));
+        let input = crate::ui::fields::search_input(tk, input)
             .key("books-filter")
             .w(tk.r(14.0));
-        actions = actions.child(crate::txdetail::widgets::field(tk, input));
+        actions = actions.child(input);
     }
     actions = actions.child(
         button(
@@ -541,7 +541,7 @@ fn book_row(
         .gap(tk.r(0.125))
         .child(name_line)
         .child(
-            text(facts.join(" · "))
+            text(facts.join("\u{a0}· "))
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .truncate(),

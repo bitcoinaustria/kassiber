@@ -221,7 +221,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let width = cx
         .layout_size("overview")
         .map(|[w, _]| w - 2.0 * gutter)
-        .unwrap_or(1100.0);
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
     let page = match &app.overview {
         // Each shown widget's frame with the shared loading state, where it will be.
         Load::Idle | Load::Loading => page
@@ -238,7 +238,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     grid::mount_menu(app, tk, layer);
     goal::mount_sheet(app, tk, layer);
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         add_connection::dialog(app, cx, tk, layer);
     }
     page

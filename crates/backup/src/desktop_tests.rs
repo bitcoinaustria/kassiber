@@ -63,6 +63,9 @@ impl Target {
                 imported,
                 expires: Instant::now() + Duration::from_secs(600),
                 incoming: dict::<&str>([]),
+                comparison: Value::List(vec![]),
+                unverified_local: false,
+                replaces_versions: false,
                 unavailable: true,
             }),
         }

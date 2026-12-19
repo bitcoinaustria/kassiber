@@ -107,6 +107,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let width = page_width(app, cx, tk);
     let hidden = app.prefs.hide_sensitive();
     let (comp, pending) = completeness(app);
+    let core = core_readiness(app);
     let readiness = model::readiness(
         &report,
         report.row_count,
@@ -114,7 +115,7 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         comp.as_ref(),
         pending,
         blocking_source_count(app),
-        &core_readiness(app),
+        &core,
         &crate::wallets::checks::readiness_diffs(app),
     );
     // Sources that do not reach the period end make the figures provisional, as an unknown
@@ -123,21 +124,28 @@ pub fn page(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         || coverage_provisional(app.reports.report.coverage.as_ref().map(|(_, l, _)| l));
     let mut page = lc::shell(tk)
         .key("rep-page")
-        .child(header(app, cx, tk, layer, &report, year));
+        .child(header(app, cx, tk, layer, &report, year).key("rep-heading"));
     // Coverage and readiness can still change the height of the page.
     // Keep the returned payment confirmation above those moving rows.
     if let Some(pdf) = &ui.funds_pdf {
         page = page.child(super::print::saved_card(app, tk, pdf, layer, "rep", &[]));
     }
-    page = page.child(metrics(
-        app,
-        cx,
-        tk,
-        &report,
-        &readiness,
-        hidden,
-        provisional,
-    ));
+    if let Some((glyph, ink)) = readiness_signal(tk, &readiness) {
+        use super::blockers::{Action, notice};
+        let action = readiness
+            .collateral
+            .map(Action::Collateral)
+            .or_else(|| readiness.href.map(Action::Route));
+        page = page.child(notice(
+            tk,
+            "rep-readiness",
+            &readiness.title,
+            &readiness.detail,
+            action,
+            Some(crate::ui::ic(glyph, tk.r(1.), ink.unwrap_or(tk.muted_fg))),
+        ));
+    }
+    page = page.child(metrics(app, cx, tk, &report, hidden, provisional));
     if let Some(n) = coverage_notice(app, tk) {
         page = page.child(n);
     }
@@ -218,14 +226,15 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
-    // A toolbar menu, so a button with its chevron after the label (docs/buttons.md); it keeps
-    // the select's semantics: named "Tax year", valued by the period.
     let period = report.period_of(year);
-    let trigger =
-        crate::ui::button::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
-            .role("combobox")
-            .label(t("reports:page.taxYear"))
-            .a11y_value(period.clone());
+    let name = format!("{} · {period}", crate::shell::page_title(app.route.path()));
+    let trigger = crate::shell::context_title(tk, "rep-year", &name, tk.tlg(600.), open)
+        .role("combobox")
+        .disabled(locked)
+        .focusable(!locked)
+        .label(t("reports:page.taxYear"))
+        .a11y_value(period.clone())
+        .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger
     } else {
@@ -304,20 +313,10 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
 
 // ---- Stat tiles -----------------------------------------------------------------------------
 
-/// The headline figures as the home screen's stat tiles (an owner request, as on Wallets,
-/// Transactions, Transfers and Journals): the readiness tile only while something stands
-/// between the book and its reports (it links to the fix), then proceeds, cost basis, the
-/// gain or loss and, for Austrian books, the indicative tax. "Provisional" marks the figures a
-/// held row or a gap can still move.
-fn metrics(
-    app: &App,
-    cx: &Cx<App>,
-    tk: &Tk,
-    r: &Report,
-    readiness: &model::Readiness,
-    hidden: bool,
-    provisional: bool,
-) -> El {
+/// The tiles below the full-width readiness notice show proceeds, cost basis,
+/// gain or loss and, for Austrian books, the indicative tax. "Provisional"
+/// marks figures that a held row or a gap can still change.
+fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, r: &Report, hidden: bool, provisional: bool) -> El {
     use crate::overview::grid::stat::{Stat, row_of};
     let cur = &r.fiat;
     let money = |v: f64| format::fiat(v, cur);
@@ -325,26 +324,6 @@ fn metrics(
     let provisional_label = t("reports:metrics.provisional");
     let provisional_help = t("reports:metrics.provisionalHelp");
     let mut stats = Vec::new();
-    if let Some((glyph, ink)) = readiness_signal(tk, readiness) {
-        let mut s = Stat::new(
-            "rep-readiness",
-            glyph,
-            t("overview:birdsEye.metric.readiness"),
-            readiness.title.clone(),
-        )
-        .line(readiness.detail.clone())
-        .help(readiness.detail.clone());
-        if let Some(c) = ink {
-            s = s.ink(c).glyph_ink(c);
-        }
-        if let Some(href) = readiness.href {
-            s = s.link(
-                format!("{}: {}", readiness.title, readiness.detail),
-                move |a: &mut App| a.navigate(href),
-            );
-        }
-        stats.push(s);
-    }
     // The line under a basis figure: "Provisional" (a signal) or what the figure covers.
     let basis_line = |s: Stat, quiet: String| {
         if provisional {

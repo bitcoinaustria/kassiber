@@ -338,15 +338,31 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             ("format", Value::Str(format.clone())),
         ])));
     };
+    // Never discard a requested wallet restriction on a book-wide export.
+    for field in ["wallet", "wallets"] {
+        if get(arguments, field).is_some() && report.is("austrian_e1kv") {
+            return Err(AppError::new("validation", "Austrian tax exports cover the whole book. Remove wallet filters or choose a portfolio summary."));
+        }
+    }
     let allowed: &[&str] = match kind {
         "ui.reports.export_pdf" | "ui.reports.export_csv" => &["wallet", "draft", "privacy_mode"],
         // The book's tax year, resolved by the core like the Reports page's.
-        "ui.reports.export_summary_pdf" => &["wallet", "year", "draft", "privacy_mode"],
+        "ui.reports.export_summary_pdf" => &[
+            "wallet",
+            "wallets",
+            "year",
+            "include_snapshot",
+            "draft",
+            "privacy_mode",
+        ],
         "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
-        "ui.reports.export_austrian_e1kv_pdf"
-        | "ui.reports.export_austrian_e1kv_xlsx"
-        | "ui.reports.export_austrian_e1kv_csv" => &["year", "draft", "privacy_mode"],
+        "ui.reports.export_austrian_e1kv_pdf" => {
+            &["year", "include_snapshot", "draft", "privacy_mode"]
+        }
+        "ui.reports.export_austrian_e1kv_xlsx" | "ui.reports.export_austrian_e1kv_csv" => {
+            &["year", "draft", "privacy_mode"]
+        }
         "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" => {
             &["departure_date", "destination", "draft", "privacy_mode"]
         }
@@ -384,18 +400,17 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             .position(|(key, _)| *key == Key::from("wallet"))
         {
             let (_, wallet) = forwarded.remove(index);
-            if matches!(wallet, Value::Str(_))
-                && !forwarded
+            if !matches!(wallet, Value::Str(ref v) if !v.is(""))
+                || forwarded
                     .iter()
                     .any(|(key, _)| *key == Key::from("wallets"))
             {
-                forwarded.push((
-                    Key::from("wallets"),
-                    Value::List(vec![get(arguments, "wallet")
-                        .cloned()
-                        .unwrap_or(Value::Null)]),
+                return Err(AppError::new(
+                    "validation",
+                    "Select one wallet or a list of wallets.",
                 ));
             }
+            forwarded.push((Key::from("wallets"), Value::List(vec![wallet])));
         }
     }
     let forwarded = Value::Dict(forwarded);

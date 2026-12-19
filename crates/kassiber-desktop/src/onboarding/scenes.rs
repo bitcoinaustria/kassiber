@@ -209,6 +209,21 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-node-overview", |a| node_overview(a, "syncing")),
     ("onboarding-node-ready", |a| node_overview(a, "synced")),
     ("onboarding-start", welcome),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-join", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "join")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-compare", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "compare")
+    }),
+    #[cfg(all(feature = "pro", feature = "tooling"))]
+    ("onboarding-copy", |a| {
+        welcome(a);
+        crate::settings::devices::sample(a, "preview")
+    }),
     ("onboarding-demo-choice", |a| {
         welcome(a);
         a.demo.chooser = Some("onb-demo");

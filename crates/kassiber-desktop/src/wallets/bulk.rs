@@ -207,15 +207,17 @@ pub fn leave(state: &mut State) {
     }
 }
 
-pub fn escape(app: &mut App) -> bool {
-    if app
-        .wallets
+pub(super) fn reviewing(app: &App) -> bool {
+    app.wallets
         .list
         .bulk
         .review
         .as_ref()
-        .is_none_or(|r| r.dismissed)
-    {
+        .is_some_and(|r| !r.dismissed)
+}
+
+pub fn escape(app: &mut App) -> bool {
+    if !reviewing(app) {
         return false;
     }
     close(app);

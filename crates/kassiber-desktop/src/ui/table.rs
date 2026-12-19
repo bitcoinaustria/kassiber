@@ -190,6 +190,11 @@ pub fn head(tk: &Tk) -> Node {
         .role("row")
 }
 
+/// A quiet header within a card that already separates the table from its toolbar.
+pub fn transaction_head(tk: &Tk) -> Node {
+    head(tk).fill(tk.card).h(tk.r(HEAD_H)).center_y()
+}
+
 /// A header cell `w` wide (None: the flexible column), its label or control inside.
 pub fn th(tk: &Tk, w: Option<f32>, right: bool, content: Node) -> Node {
     let c = hrow()
@@ -203,6 +208,16 @@ pub fn th(tk: &Tk, w: Option<f32>, right: bool, content: Node) -> Node {
         None => c.grow(1.0).w(0.0),
     };
     if right { c.justify_end() } else { c }
+}
+
+/// Intrinsic text width in the same font and scale as the rendered cell.
+/// Leave one logical pixel for rounding at fractional scale factors.
+pub fn text_width(value: &str, style: rune::TextStyle) -> f32 {
+    rune::text::measure(value, &[], style, None).0.ceil() + 1.0
+}
+
+pub fn header_width(tk: &Tk, key: &str) -> f32 {
+    text_width(&crate::i18n::t(key), tk.tsm(500.0))
 }
 
 /// A header label: `text-sm font-medium text-muted-foreground`, cut with a tooltip.

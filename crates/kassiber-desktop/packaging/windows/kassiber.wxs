@@ -46,6 +46,8 @@
       </Component>
       <Component Id="App" Guid="*" Win64="yes">
         <File Id="KassiberUi" Source="$(var.Stage)\kassiber-ui.exe" KeyPath="yes" />
+        <File Id="HardwareLicense" Source="$(var.Stage)\ASYNC-HWI-LICENSE.txt" />
+        <File Id="LifeHashLicense" Source="$(var.Stage)\BC-LIFEHASH-LICENSE.txt" />
         <!-- kassiber:// deep links (Tauri's deep-link plugin registered the same keys). -->
         <RegistryKey Root="HKCR" Key="kassiber">
           <RegistryValue Type="string" Value="URL:kassiber" />

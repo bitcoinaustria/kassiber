@@ -42,6 +42,7 @@ impl SortKey {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Sort,
     Filters,
     FiltersSub(&'static str),
 }
@@ -127,6 +128,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn invalidate(&mut self) {
+        self.cache.get_mut().entry = None;
+    }
+
     pub(super) fn groups(&self) -> Option<&Value> {
         self.groups.as_ref()
     }
@@ -186,14 +191,6 @@ pub fn kind_options() -> Vec<&'static str> {
         v.push("Liquid");
     }
     v
-}
-
-fn win_w(app: &App) -> f32 {
-    if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    }
 }
 
 /// A BTC balance in the book's currency at its market rate, as the wallet detail hero values it
@@ -375,6 +372,19 @@ fn tax_free(app: &App) -> Option<&Value> {
         .filter(|v| v.is_object())
 }
 
+/// The snapshot identifies wallets but only quantifies the whole book.
+pub(super) fn has_legacy_holdings(app: &App, id: &str) -> bool {
+    !app.locked
+        && !app.prefs.hide_sensitive()
+        && tax_free(app).is_some_and(|v| {
+            v["status"] == "current"
+                && v["wallets"].as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| r["walletId"] == id && r["hasTaxFreeBalance"] == true)
+                })
+        })
+}
+
 /// Wallet ids with a tax-free balance, when the tax-free column shows (`taxFreeBalanceIsCurrent`).
 fn tax_free_ids(app: &App) -> Option<HashSet<&str>> {
     let tfb = tax_free(app)?;
@@ -420,15 +430,12 @@ fn total_btc(app: &App, conns: &[Conn]) -> f64 {
         .unwrap_or_else(|| conns.iter().map(|c| c.balance).sum())
 }
 
-fn wallet_matches(c: &Conn, query: &str) -> bool {
-    [
-        &c.label,
-        &c.kind,
-        &c.type_label(),
-        &super::conn::category_display(c.category_label()),
-    ]
-    .iter()
-    .any(|v| v.to_lowercase().contains(query))
+fn wallet_matches(app: &App, c: &Conn, query: &str) -> bool {
+    let group = super::accounts::parent(app, &c.id).map_or("", |(g, _)| g.label.as_str());
+    super::tree::matches(c, group, query)
+        || super::conn::category_display(c.category_label())
+            .to_lowercase()
+            .contains(query)
 }
 
 fn group_matches(app: &App, g: &groups::Group, query: &str) -> bool {
@@ -478,6 +485,8 @@ struct ListKey {
     sort: Option<(SortKey, bool)>,
     group_by_store: bool,
     collapsed: BTreeSet<String>,
+    account_folds: BTreeSet<String>,
+    accounts_current: bool,
     archive_open: bool,
     lang: crate::i18n::Lang,
 }
@@ -498,6 +507,8 @@ impl ListKey {
             sort: st.sort,
             group_by_store: st.group_by_store,
             collapsed: st.collapsed.clone(),
+            account_folds: app.wallets.accounts.collapsed.clone(),
+            accounts_current: app.wallets.accounts.current(app),
             archive_open: st.archive_open,
             lang: crate::i18n::lang(),
         }
@@ -519,11 +530,18 @@ impl ListKey {
             && self.lang == crate::i18n::lang()
             && self.route_search == search(app)
             && self.collapsed == st.collapsed
+            && self.account_folds == app.wallets.accounts.collapsed
+            && self.accounts_current == app.wallets.accounts.current(app)
     }
 }
 
 #[derive(Clone)]
 enum DisplayRow {
+    Accounts {
+        id: String,
+        first: usize,
+        shown: usize,
+    },
     GroupHeader {
         group_idx: usize,
         members_empty: bool,
@@ -550,6 +568,7 @@ enum DisplayRow {
 impl DisplayRow {
     fn key(&self, conns: &[Conn], groups: &[groups::Group]) -> String {
         match self {
+            DisplayRow::Accounts { id, .. } => format!("wallets-accounts-{id}"),
             DisplayRow::GroupHeader { group_idx, .. } => {
                 format!("wallets-vgroup-{}", groups[*group_idx].key)
             }
@@ -583,6 +602,7 @@ struct PreparedList {
     needs_count: usize,
     has_archive: bool,
     shown_indices: Vec<usize>,
+    wallet_count: usize,
     all_groups: Vec<groups::Group>,
     tax_col: bool,
     tax_ids: HashSet<String>,
@@ -696,14 +716,14 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
             let c = &conns[idx];
             let store = linked.get(c.id.as_str());
             (st.server.is_empty() || store.is_some())
-                && (!searching || store == Some(&true) || wallet_matches(c, &query))
+                && (!searching || store == Some(&true) || wallet_matches(app, c, &query))
         });
     }
 
     let direct: BTreeSet<&str> = if searching {
         shown_indices
             .iter()
-            .filter(|&&idx| wallet_matches(&conns[idx], &query))
+            .filter(|&&idx| wallet_matches(app, &conns[idx], &query))
             .map(|&idx| conns[idx].id.as_str())
             .collect()
     } else {
@@ -835,12 +855,46 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
             .unwrap_or_default(),
         last,
     };
-    let n = rest.len();
-    display_rows.extend(
-        rest.into_iter()
-            .enumerate()
-            .map(|(i, ci)| wallet(ci, i + 1 == n)),
-    );
+    // Count each named wallet once even when expanded, and count each
+    // settlement source once across stores. Keep the flat list fast.
+    let wallet_count;
+    if app.wallets.accounts.groups.is_empty() || !app.wallets.accounts.current(app) {
+        let n = rest.len();
+        wallet_count = n + grouped.len();
+        display_rows.extend(
+            rest.into_iter()
+                .enumerate()
+                .map(|(i, ci)| wallet(ci, i + 1 == n)),
+        );
+    } else {
+        let indices: HashMap<_, _> = rest.iter().map(|&i| (conns[i].id.as_str(), i)).collect();
+        let other = wallet_blocks(rest.iter().map(|&i| &conns[i]), st.sort, |id| {
+            super::accounts::parent(app, id).map(|(group, _)| group)
+        });
+        wallet_count = other.len() + grouped.len();
+        for (i, block) in other.iter().enumerate() {
+            let members = match block {
+                WalletBlock::Group(g, members) => {
+                    display_rows.push(DisplayRow::Accounts {
+                        id: g.group.clone(),
+                        first: indices[members[0].id.as_str()],
+                        shown: members.len(),
+                    });
+                    if app.wallets.accounts.collapsed.contains(&g.group) {
+                        continue;
+                    }
+                    members.as_slice()
+                }
+                WalletBlock::Single(c) => std::slice::from_ref(c),
+            };
+            for (j, c) in members.iter().enumerate() {
+                display_rows.push(wallet(
+                    indices[c.id.as_str()],
+                    i + 1 == other.len() && j + 1 == members.len(),
+                ));
+            }
+        }
+    }
     if !archive_indices.is_empty() {
         display_rows.push(DisplayRow::ArchiveToggle {
             count: archive_indices.len(),
@@ -861,6 +915,7 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         needs_count,
         has_archive,
         shown_indices,
+        wallet_count,
         all_groups,
         tax_col,
         tax_ids,
@@ -881,7 +936,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.section_gap())
         .fill(tk.background);
     let Some(_) = snapshot(app) else {
-        return page.child(skeleton(tk));
+        return page.child(skeleton(tk).key("wallets-loading"));
     };
     let prepared = prepare_list(app);
     // The summary always describes today. Only the table and filters follow the period.
@@ -890,10 +945,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         app,
         tk,
         layer,
-        prepared.shown_indices.len(),
-        &prepared.all_groups,
-        prepared.needs_count,
-        prepared.has_archive,
+        crate::shell::content_width(app, cx, tk),
+        &prepared,
     );
     super::detail::mount_list_dialog(app, tk, layer);
     bulk::mount(app, tk, layer);
@@ -903,12 +956,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page.child(header(app, tk))
         .child(summary)
         .children(period_failure(app, tk))
+        .children(super::accounts::list_failure(app, tk))
         .child(
             surface(tk)
+                .key("wallets-table-surface")
                 .w_full()
                 .clip_rounded(tk.r(0.75))
                 .child(filter_header)
-                .child(table(app, cx, tk, &prepared)),
+                .child(table(app, cx, tk, &prepared, layer)),
         )
 }
 
@@ -964,38 +1019,49 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
     r
 }
 
-/// `WalletsDashboardHeader`: the sync line, then a right-aligned `Add wallet` (`size="sm" h-8 gap-2 min-w-[112px]`).
 fn header(app: &App, tk: &Tk) -> El {
-    let label = t("connections:dashboard.addWallet");
+    use crate::ui::button::{Size, Variant, button};
     row()
         .w_full()
         .justify_between()
         .center_y()
-        .gap(tk.r(1.0))
-        .child(sync_line(app, tk))
+        .flex_wrap()
+        .gap(tk.r(0.75))
         .child(
-            crate::ui::button::button(
+            col()
+                .items_start()
+                .gap(tk.r(0.18))
+                .child(
+                    text(t("connections:workspace.all"))
+                        .font(tk.tlg(600.))
+                        .color(tk.fg)
+                        .role("heading")
+                        .level(1),
+                )
+                .child(sync_line(app, tk)),
+        )
+        .child(
+            button(
                 tk,
                 "wallets-add",
-                crate::ui::button::Variant::Default,
-                crate::ui::button::Size::Sm,
+                Variant::Default,
+                Size::Sm,
                 Some(&I::PLUS),
-                &label,
+                &t("common:actions.add"),
                 true,
             )
-            .min_w(112.0)
             .on_press(|a: &mut App| super::add::open(a, None)),
         )
 }
 
-/// `CurrencyToggleText`: the amount names the control, the switch it makes is its tooltip.
+/// Both amounts switch the same preference, so each balance is one tab stop.
 fn currency_toggle(
     app: &App,
     tk: &Tk,
-    key: &str,
-    s: String,
-    style: rune::TextStyle,
-    color: Color,
+    key: String,
+    top: String,
+    bottom: String,
+    weight: f32,
 ) -> El {
     let hint = t(if app.prefs.currency == Currency::Btc {
         "chrome:currencyToggleText.showFiat"
@@ -1003,14 +1069,15 @@ fn currency_toggle(
         "chrome:currencyToggleText.showBitcoin"
     });
     let hidden = app.prefs.hide_sensitive();
-    row()
-        .key(key.to_owned())
+    col()
+        .key(key)
+        .items_end()
         .radius(tk.r(0.125))
         .role("button")
         .label(if hidden {
             crate::ui::hidden_amount()
         } else {
-            s.clone()
+            format!("{top} · {bottom}")
         })
         .help(hint)
         .focusable(true)
@@ -1021,15 +1088,23 @@ fn currency_toggle(
                 Currency::Btc
             };
         })
-        .child(sensitive(s, style, color, hidden))
+        .child(sensitive(
+            top,
+            tk.tsm(weight).features("'tnum' 1"),
+            tk.fg,
+            hidden,
+        ))
+        .child(sensitive(
+            bottom,
+            tk.txs(400.).features("'tnum' 1"),
+            tk.muted_fg,
+            hidden,
+        ))
 }
 
-/// The top stats (`WalletsMetricGrid`) as the home screen's stat tiles (an owner request): the
-/// balance with its trend, the tax-free split where the book has one, the transaction count, and
-/// only while something is wrong the sync and failure tiles ("Up to date 13/13" and "Needs
-/// attention 0" say nothing; the header's "Last synced" line keeps the sync state in view).
+/// Balance and trend first, with current coverage and review links alongside.
 fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64) -> El {
-    use crate::overview::grid::stat::{Stat, row_of};
+    use crate::overview::grid::stat::Stat;
     let fiat_mode = app.prefs.currency == Currency::Fiat;
     let missing = rate_missing(app);
     let fiat_unavailable = fiat_mode && missing;
@@ -1115,44 +1190,53 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64) -> El {
         "chrome:currencyToggleText.showFiat"
     });
     let shown = balance_text.clone();
-    let mut stats = vec![
-        Stat::custom(
-            "wallets-metric-balance",
-            &I::BITCOIN,
-            t("connections:metrics.walletBalance"),
-            &shown,
-            move |style| {
-                // The amount is the currency toggle (`CurrencyToggleText`), in the tile's figure style.
-                row()
-                    .key("wallets-metric-balance-toggle")
-                    .min_w(0.0)
-                    .radius(corner)
-                    .role("button")
-                    .label(if hidden {
-                        crate::ui::hidden_amount()
+    let counterpart = if fiat_mode {
+        Some(format!("₿ {}", format_btc8(total)))
+    } else {
+        (!missing).then(|| fiat_value(app, total))
+    };
+    let other_style = tk.tbase(500.).features("'tnum' 1");
+    let muted = tk.muted_fg;
+    let gap = tk.r(0.65);
+    let balance = Stat::custom(
+        "wallets-metric-balance",
+        &I::BITCOIN,
+        t("connections:metrics.walletBalance"),
+        &shown,
+        move |style| {
+            // The amount is the currency toggle (`CurrencyToggleText`), in the tile's figure style.
+            row()
+                .key("wallets-metric-balance-toggle")
+                .gaps(gap, gap * 0.25)
+                .flex_wrap()
+                .center_y()
+                .min_w(0.0)
+                .radius(corner)
+                .role("button")
+                .label(if hidden {
+                    crate::ui::hidden_amount()
+                } else {
+                    balance_text.clone()
+                })
+                .help(hint)
+                .focusable(true)
+                .on_press(|a: &mut App| {
+                    a.prefs.currency = if a.prefs.currency == Currency::Btc {
+                        Currency::Fiat
                     } else {
-                        balance_text.clone()
-                    })
-                    .help(hint)
-                    .focusable(true)
-                    .on_press(|a: &mut App| {
-                        a.prefs.currency = if a.prefs.currency == Currency::Btc {
-                            Currency::Fiat
-                        } else {
-                            Currency::Btc
-                        };
-                    })
-                    .child(
-                        sensitive(balance_text, style, fg, hidden)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0),
-                    )
-            },
-        )
-        .line(balance_detail)
-        .spark(series, orange),
-    ];
+                        Currency::Btc
+                    };
+                })
+                .child(sensitive(balance_text, style, fg, hidden).single_line())
+                .children(
+                    counterpart
+                        .map(|value| sensitive(value, other_style, muted, hidden).single_line()),
+                )
+        },
+    )
+    .line(balance_detail)
+    .spark(series, orange);
+    let mut stats = Vec::new();
     if let Some(tfb) = tax_free(app) {
         let status = tax_free_status(tfb);
         let current = status == "current";
@@ -1240,14 +1324,41 @@ fn metrics(app: &App, cx: &Cx<App>, tk: &Tk, conns: &[Conn], total: f64) -> El {
             }),
         );
     }
-    row_of(
-        app,
-        cx,
-        tk,
-        "wallets-metrics",
-        t("connections:metrics.walletBalance"),
-        stats,
-    )
+    let width = cx
+        .layout_size("wallets-summary")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
+    let wide = width >= tk.r(46.);
+    let main_w = if wide {
+        width - tk.card_gap() - (width * 0.38).clamp(tk.r(20.), tk.r(30.))
+    } else {
+        width
+    };
+    let mut facts = surface(tk).padding(tk.r(0.45)).min_w(0.).justify_center();
+    for (i, stat) in stats.into_iter().enumerate() {
+        if i > 0 {
+            facts = facts.child(el().w_full().h(1.).fill(tk.border));
+        }
+        facts = facts.child(stat.compact(app, tk));
+    }
+    let container = if wide { row().items_stretch() } else { col() };
+    container
+        .key("wallets-summary")
+        .w_full()
+        .gap(tk.card_gap())
+        .role("region")
+        .label(t("connections:metrics.walletBalance"))
+        .child(if wide {
+            balance.primary(app, tk, main_w)
+        } else {
+            balance.primary(app, tk, main_w).w_full()
+        })
+        .child(if wide {
+            facts.w(0.).grow(1.)
+        } else {
+            facts.w_full()
+        })
 }
 
 // ---- Coverage ----------------------------------------------------------------------------
@@ -1378,26 +1489,41 @@ fn close_popup(a: &mut App) {
     a.wallets.list.popup = None;
 }
 
+/// Enter follows the same row as a click, respecting filters, sort order and folded groups.
+fn open_first_result(app: &mut App, tx: &mut Tx) {
+    if app.wallets.list.query.text.trim().is_empty() {
+        return;
+    }
+    let list = prepare_list(app);
+    for row in &list.display_rows {
+        if let DisplayRow::Wallet {
+            conn_idx, member, ..
+        } = row
+        {
+            let parent = member.map(|(i, _)| list.all_groups[i].key.as_str());
+            super::tree::open(app, &list.conns[*conn_idx].id, parent);
+            tx.scroll_to_instant("app-main", 0., 0.);
+            return;
+        }
+    }
+}
+
 /// `WalletsFilters`: the heading, its count, the Filters menu and the active chips.
-fn filters(
-    app: &App,
-    tk: &Tk,
-    layer: &mut Vec<El>,
-    count: usize,
-    groups: &[groups::Group],
-    needs_count: usize,
-    has_archive: bool,
-) -> El {
+fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &PreparedList) -> El {
+    let count = prepared.wallet_count;
+    let groups = &prepared.all_groups;
+    let needs_count = prepared.needs_count;
+    let has_archive = prepared.has_archive;
     let st = &app.wallets.list;
     let active = st.status.is_some() as usize
         + st.kind.is_some() as usize
         + usize::from(!st.server.is_empty())
         + usize::from(st.archived_only);
-    let sm = win_w(app) >= 640.0;
+    let sm = width >= tk.r(40.);
     let menu_label = t("connections:filters.menu");
-    let open = st.popup.is_some();
+    let open = matches!(st.popup, Some(Popup::Filters | Popup::FiltersSub(_)));
     use crate::ui::button::{Size, Variant};
-    // The label shows from 640 pt; narrower, the trigger is the icon alone.
+    // The label gives way to an icon on narrow pages.
     let trigger = if sm {
         crate::ui::button::button(
             tk,
@@ -1426,7 +1552,6 @@ fn filters(
             Some(Popup::Filters)
         }
     });
-    let count_badge = crate::ui::count(tk, count, if sm { tk.tbase(400.0) } else { tk.tsm(400.0) });
     // "Needs action": only sources behind, failed or never imported (for the route's period).
     let cov = search(app);
     let needs_label = match cov.period.as_deref() {
@@ -1456,17 +1581,11 @@ fn filters(
         .gap(tk.r(0.5))
         .center_y()
         .child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(
-                    text(t("connections:filters.heading"))
-                        .font(if sm { tk.tbase(500.0) } else { tk.tsm(500.0) })
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(2),
-                )
-                .child(count_badge),
+            text(tc("connections:filters.entries", count, &[]))
+                .font(if sm { tk.tbase(500.) } else { tk.tsm(500.) })
+                .color(tk.fg)
+                .role("heading")
+                .level(2),
         );
     if open {
         filters_menu(app, tk, layer, groups, has_archive);
@@ -1550,28 +1669,21 @@ fn filters(
     } else {
         "connections:manage.search"
     });
-    let mut field = row()
+    let mut field = crate::ui::fields::search_frame(tk)
         .min_w(tk.r(7.5))
         .grow(1.0)
         .max_w(tk.r(18.0))
-        .h(tk.r(2.0))
-        .center_y()
-        .gap(tk.r(0.5))
-        .px(tk.r(0.625))
-        .radius(tk.r(0.5))
-        .border(1.0, if st.query.focused { tk.fg } else { tk.border })
-        .border_layout()
-        .child(ic(&I::SEARCH, tk.r(0.95), tk.muted_fg))
         .child(
-            rune::text_input(&st.query, tk.tsm(400.0))
+            rune::text_input(&st.query, tk.tsm(500.0))
                 .key("wallets-search")
                 .single_line()
                 .label(query_label.clone())
-                .placeholder(query_label, tk.muted_fg)
+                .placeholder(query_label, tk.sidebar_muted_fg)
                 .caret(tk.fg, tk.primary.alpha(0.3))
                 .grow(1.0)
                 .min_w(0.0)
-                .on_edit(|a: &mut App| &mut a.wallets.list.query),
+                .on_edit(|a: &mut App| &mut a.wallets.list.query)
+                .on_submit(open_first_result),
         );
     if !st.query.text.is_empty() {
         field = field.child(
@@ -1594,6 +1706,7 @@ fn filters(
     head = head.child(trigger);
     if !groups.is_empty() {
         let mut views = row()
+            .key("wallets-grouping")
             .center_y()
             .padding(tk.r(0.125))
             .radius(tk.r(0.5))
@@ -1946,6 +2059,23 @@ fn on_sort(a: &mut App, key: SortKey) {
     });
 }
 
+fn sort_button(app: &App, tk: &Tk, label: &str, key: SortKey, right: bool, short: bool) -> El {
+    let sort = app.wallets.list.sort;
+    let state = sort.filter(|(k, _)| *k == key).map(|(_, asc)| asc);
+    // The table kit's sortable header label (the same glyphs and hover as every table).
+    let compact =
+        (key == SortKey::Transactions && short).then(|| t("connections:table.columns.txShort"));
+    crate::ui::table::sort_label(
+        tk,
+        format!("wallets-sort-{key:?}"),
+        compact.as_deref().unwrap_or(label),
+        label.to_owned(),
+        state,
+        right,
+    )
+    .on_press(move |a: &mut App| on_sort(a, key))
+}
+
 /// `SortableHead`: the label button (`text-xs sm:text-sm font-medium text-muted-foreground`)
 /// with the sort glyph (shown when active).
 fn sort_head(
@@ -1957,18 +2087,7 @@ fn sort_head(
     w: f32,
     px: (f32, f32),
 ) -> El {
-    let sort = app.wallets.list.sort;
-    let state = sort.filter(|(k, _)| *k == key).map(|(_, asc)| asc);
-    // The table kit's sortable header label (the same glyphs and hover as every table).
-    let b = crate::ui::table::sort_label(
-        tk,
-        format!("wallets-sort-{key:?}"),
-        label,
-        label.to_owned(),
-        state,
-        right,
-    )
-    .on_press(move |a: &mut App| on_sort(a, key));
+    let b = sort_button(app, tk, label, key, right, w < tk.r(7.));
     let cell = row()
         .w(w)
         .h(tk.r(crate::ui::table::HEAD_H) - 1.0)
@@ -1977,31 +2096,37 @@ fn sort_head(
         .center_y()
         .min_w(0.0)
         .child(b);
-    let _ = app;
     if right { cell.justify_end() } else { cell }
 }
 
 /// Reserve space for the actual headers and amounts. Give names the remaining
 /// space, keeping the decorative share bars short even on a wide screen.
 fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Vec<f32> {
-    let mut w = vec![
-        0.0,
-        (table_w * 0.085).clamp(tk.r(5.5), tk.r(9.0)),
-        table_w * 0.10,
-        (table_w * 0.20).clamp(tk.r(11.5), tk.r(18.0)),
-        if lg {
-            (table_w * 0.09).min(tk.r(9.0))
-        } else {
-            0.0
-        },
-    ];
-    if tax_col {
-        w.push(table_w * 0.075);
+    let compact = !lg && table_w < tk.r(56.);
+    let mut pct: Vec<f32> = if compact && tax_col {
+        vec![29., 11., 9., 21., 0., 13., 17.]
+    } else if compact {
+        vec![35., 13., 10., 23., 0., 19.]
+    } else if tax_col {
+        vec![33.0, 8.0, 7.0, 17.0, 17.0, 6.0, 12.0]
+    } else {
+        vec![35.0, 10.0, 8.0, 18.0, 17.0, 12.0]
+    };
+    if !lg {
+        pct[4] = 0.0;
     }
-    w.push(table_w * 0.125);
+    let sum: f32 = pct.iter().sum();
+    let mut w: Vec<f32> = pct.iter().map(|p| table_w * p / sum).collect();
     let mut labels: Vec<(String, bool)> = vec![
         (t("connections:filters.kind"), true),
-        (t("connections:table.columns.transactions"), true),
+        (
+            t(if compact {
+                "connections:table.columns.txShort"
+            } else {
+                "connections:table.columns.transactions"
+            }),
+            true,
+        ),
         (t("connections:coverage.column"), true),
         (t("connections:table.columns.composition"), false),
     ];
@@ -2029,7 +2154,8 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Ve
         }
         w[k] = w[k].max(need);
     }
-    w[0] = (table_w - w[1..].iter().sum::<f32>()).max(tk.r(16.25));
+    w[0] =
+        (table_w - w[1..].iter().sum::<f32>()).max(if compact { tk.r(10.5) } else { tk.r(16.25) });
     w
 }
 
@@ -2071,6 +2197,91 @@ fn fitted_width(avail: f32, w: &[f32]) -> f32 {
     avail.max(w.iter().sum::<f32>())
 }
 
+enum WalletBlock<'a> {
+    Single(&'a Conn),
+    Group(&'a super::accounts::Group, Vec<&'a Conn>),
+}
+
+impl WalletBlock<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Self::Single(c) => &c.label,
+            Self::Group(g, _) => &g.label,
+        }
+    }
+
+    // Only for comparing the displayed BTC column with the existing source
+    // rows. Never reconstruct a total from whichever accounts passed a filter.
+    fn sort_balance(&self) -> Option<f64> {
+        match self {
+            Self::Single(c) => Some(c.balance),
+            Self::Group(g, members) if members.len() == g.accounts.len() => {
+                g.balance_msat.map(|n| n as f64 / 100_000_000_000.0)
+            }
+            Self::Group(..) => None,
+        }
+    }
+}
+
+// Rows have already been filtered and sorted. Keep accounts together at
+// their first match for account-only columns. For name and balance, sort
+// the visible wallet headers alongside single sources by their own values.
+fn wallet_blocks<'a>(
+    rows: impl Iterator<Item = &'a Conn> + Clone,
+    sort: Option<(SortKey, bool)>,
+    parent: impl Fn(&str) -> Option<&'a super::accounts::Group>,
+) -> Vec<WalletBlock<'a>> {
+    let order: HashMap<_, _> = rows
+        .clone()
+        .enumerate()
+        .map(|(i, c)| (c.id.as_str(), (i, c)))
+        .collect();
+    let mut blocks = Vec::new();
+    let mut emitted = std::collections::BTreeSet::new();
+    for c in rows {
+        let Some(g) = parent(&c.id) else {
+            blocks.push(WalletBlock::Single(c));
+            continue;
+        };
+        if !emitted.insert(&g.group) {
+            continue;
+        }
+        let mut members: Vec<_> = g
+            .accounts
+            .iter()
+            .filter_map(|m| order.get(m.wallet.as_str()).map(|(_, c)| *c))
+            .collect();
+        if !matches!(sort, None | Some((SortKey::Kind, true))) {
+            members.sort_by_key(|c| order[c.id.as_str()].0);
+        }
+        blocks.push(WalletBlock::Group(g, members));
+    }
+    if !emitted.is_empty()
+        && let Some((key @ (SortKey::Label | SortKey::Balance), asc)) = sort
+    {
+        let archived = |v: &WalletBlock| matches!(v, WalletBlock::Single(c) if c.deprecated && c.balance <= 0.);
+        if key == SortKey::Label {
+            let label = |b: &WalletBlock| CollationKey::new(b.label());
+            if asc {
+                blocks.sort_by_cached_key(|b| (archived(b), label(b)));
+            } else {
+                blocks.sort_by_cached_key(|b| (archived(b), std::cmp::Reverse(label(b))));
+            }
+        } else {
+            blocks.sort_by(|a, b| {
+                archived(a).cmp(&archived(b)).then_with(|| {
+                    match (a.sort_balance(), b.sort_balance()) {
+                        (Some(x), Some(y)) if asc => x.total_cmp(&y),
+                        (Some(x), Some(y)) => y.total_cmp(&x),
+                        (x, y) => x.is_none().cmp(&y.is_none()),
+                    }
+                })
+            });
+        }
+    }
+    blocks
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_display_row(
     app: &App,
@@ -2087,6 +2298,14 @@ fn build_display_row(
     let conns = &prepared.conns;
     let store_groups = &prepared.all_groups;
     match row_spec {
+        DisplayRow::Accounts { id, first, shown } => {
+            let Some((group, _)) =
+                super::accounts::parent(app, &conns[*first].id).filter(|(g, _)| g.group == *id)
+            else {
+                return el();
+            };
+            super::accounts::header(app, tk, group, *shown, bal_w)
+        }
         DisplayRow::GroupHeader {
             group_idx,
             members_empty,
@@ -2181,7 +2400,8 @@ fn build_display_row(
                 .child(text(label).font(tk.tsm(500.0)).color(tk.muted_fg))
                 .on_press(|a: &mut App, tx: &mut Tx| {
                     a.wallets.list.archive_open = !a.wallets.list.archive_open;
-                    // Expanding a narrow table can move the toggle into a new scroll viewport.
+                    // Rebuilding this row inside the virtual list can take
+                    // another layout pass after the scroll request.
                     tx.scroll_into_view("wallets-archive");
                     if tx.focus_visible() {
                         tx.focus_when_shown("wallets-archive", true);
@@ -2195,23 +2415,110 @@ fn build_display_row(
     }
 }
 
-fn table(app: &App, cx: &mut Cx<App>, tk: &Tk, prepared: &Rc<PreparedList>) -> El {
+/// On narrow pages the rows show their own metadata. Keep all sort options
+/// in one menu and the current direction visible next to it.
+fn compact_sort(app: &App, tk: &Tk, tax_col: bool, layer: &mut Vec<El>) -> El {
+    use crate::ui::kit_menu::{self, Entry, Item};
+    let options = [
+        (SortKey::Label, "connections:table.columns.connection"),
+        (SortKey::Kind, "connections:filters.kind"),
+        (
+            SortKey::Transactions,
+            "connections:table.columns.transactions",
+        ),
+        (SortKey::Coverage, "connections:coverage.column"),
+        (SortKey::TaxFree, "connections:table.columns.taxFree"),
+        (SortKey::Balance, "connections:table.columns.balance"),
+    ];
+    let current = app.wallets.list.sort;
+    let open = app.wallets.list.popup == Some(Popup::Sort);
+    if open {
+        let entries = options
+            .into_iter()
+            .filter(|(k, _)| tax_col || *k != SortKey::TaxFree)
+            .map(|(key, label)| {
+                let item = Item::new(t(label)).checked(current.is_some_and(|(k, _)| k == key));
+                Entry::Item(item.on_select(move |a| {
+                    on_sort(a, key);
+                    close_popup(a);
+                }))
+            })
+            .collect();
+        kit_menu::mount(
+            tk,
+            layer,
+            "wallets-sort-menu",
+            "wallets-sort",
+            Placement::BottomStart,
+            4.,
+            tk.r(13.),
+            entries,
+            Rc::new(close_popup),
+        );
+    }
+    let label = t("common:actions.sort");
+    let mut bar = row()
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.75))
+        .px(tk.r(0.5))
+        .py(tk.r(0.25));
+    bar = bar.child(
+        crate::ui::button::button(
+            tk,
+            "wallets-sort",
+            crate::ui::button::Variant::Ghost,
+            crate::ui::button::Size::Xs,
+            Some(&I::CHEVRON_DOWN),
+            &label,
+            true,
+        )
+        .menu_trigger(open, move |a: &mut App| {
+            a.wallets.list.popup = (!open).then_some(Popup::Sort)
+        }),
+    );
+    if let Some((key, _)) = current
+        && let Some((_, name)) = options.iter().find(|(k, _)| *k == key)
+    {
+        bar = bar.child(sort_button(app, tk, &t(name), key, false, false));
+    }
+    bar
+}
+
+fn table(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    prepared: &Rc<PreparedList>,
+    layer: &mut Vec<El>,
+) -> El {
     let tax_col = prepared.tax_col;
     let balance_width = prepared.balance_width(app, tk);
-    let sm = win_w(app) >= 640.0;
-    let pad_x = if sm { tk.card_pad() } else { tk.r(0.75) };
-    // Measure the card, since the sidebar can use a sizeable part of a laptop screen.
+    // Use the available card width, including with a docked assistant.
     let card_w = cx
         .layout_size("wallets-table-wrap")
         .map(|[w, _]| w)
-        .unwrap_or(1100.0);
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
+    let sm = card_w >= tk.r(40.);
+    let pad_x = if sm { tk.card_pad() } else { tk.r(0.75) };
     let actions_w = tk.r(super::store_link::MORE_REM);
-    let available = (card_w - 2.0 * pad_x - actions_w).max(tk.r(52.0));
+    let available = (card_w - 2.0 * pad_x - actions_w).max(0.);
     let mut w = columns(tk, available, tax_col, true, balance_width);
     // Drop the optional composition bars before pushing amounts off screen.
-    let lg = available >= tk.r(64.0) && w.iter().sum::<f32>() <= available + 0.5;
+    let lg = app.wallets.list.popup != Some(Popup::Sort)
+        && available >= tk.r(64.0)
+        && w.iter().sum::<f32>() <= available + 0.5;
     if !lg {
         w = columns(tk, available, tax_col, false, balance_width);
+    }
+    // When even the compact columns no longer fit, keep names and
+    // balances side by side and flow the remaining facts under the name.
+    let stacked =
+        w.iter().sum::<f32>() > available + 0.5 || app.wallets.list.popup == Some(Popup::Sort);
+    if stacked {
+        let balance = *w.last().unwrap();
+        w = vec![(available - balance).max(tk.r(9.)), balance];
     }
     let table_w = fitted_width(available, &w) + actions_w;
     let overflow = table_w > (card_w - 2.0 * pad_x) + 0.5;
@@ -2220,83 +2527,87 @@ fn table(app: &App, cx: &mut Cx<App>, tk: &Tk, prepared: &Rc<PreparedList>) -> E
         .fill(tk.muted.alpha(0.5))
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .border_layout();
-    let mut i = 0;
-    let mut next = || {
-        let x = w[i];
-        i += 1;
-        x
-    };
-    head = head.child(sort_head(
-        app,
-        tk,
-        &t("connections:table.columns.connection"),
-        SortKey::Label,
-        false,
-        next(),
-        (tk.r(0.5), tk.r(1.5)),
-    ));
-    head = head.child(sort_head(
-        app,
-        tk,
-        &t("connections:filters.kind"),
-        SortKey::Kind,
-        false,
-        next(),
-        (tk.r(0.5), tk.r(0.5)),
-    ));
-    head = head.child(sort_head(
-        app,
-        tk,
-        &t("connections:table.columns.transactions"),
-        SortKey::Transactions,
-        true,
-        next(),
-        (tk.r(0.5), tk.r(0.5)),
-    ));
-    head = head.child(sort_head(
-        app,
-        tk,
-        &t("connections:coverage.column"),
-        SortKey::Coverage,
-        false,
-        next(),
-        (tk.r(0.5), tk.r(0.5)),
-    ));
-    let comp_w = next();
-    if lg {
-        head = head.child(
-            row()
-                .w(comp_w)
-                .h(tk.r(2.5) - 1.0)
-                .px(tk.r(0.5))
-                .center_y()
-                .justify_end()
-                .child(crate::ui::table::th_text(
-                    tk,
-                    t("connections:table.columns.composition"),
-                )),
-        );
-    }
-    if tax_col {
+    if stacked {
+        head = head.child(compact_sort(app, tk, tax_col, layer));
+    } else {
+        let mut i = 0;
+        let mut next = || {
+            let x = w[i];
+            i += 1;
+            x
+        };
         head = head.child(sort_head(
             app,
             tk,
-            &t("connections:table.columns.taxFree"),
-            SortKey::TaxFree,
+            &t("connections:table.columns.connection"),
+            SortKey::Label,
+            false,
+            next(),
+            (tk.r(0.5), tk.r(1.5)),
+        ));
+        head = head.child(sort_head(
+            app,
+            tk,
+            &t("connections:filters.kind"),
+            SortKey::Kind,
+            false,
+            next(),
+            (tk.r(0.5), tk.r(0.5)),
+        ));
+        head = head.child(sort_head(
+            app,
+            tk,
+            &t("connections:table.columns.transactions"),
+            SortKey::Transactions,
+            true,
+            next(),
+            (tk.r(0.5), tk.r(0.5)),
+        ));
+        head = head.child(sort_head(
+            app,
+            tk,
+            &t("connections:coverage.column"),
+            SortKey::Coverage,
+            false,
+            next(),
+            (tk.r(0.5), tk.r(0.5)),
+        ));
+        let comp_w = next();
+        if lg {
+            head = head.child(
+                row()
+                    .w(comp_w)
+                    .h(tk.r(2.5) - 1.0)
+                    .px(tk.r(0.5))
+                    .center_y()
+                    .justify_end()
+                    .child(crate::ui::table::th_text(
+                        tk,
+                        t("connections:table.columns.composition"),
+                    )),
+            );
+        }
+        if tax_col {
+            head = head.child(sort_head(
+                app,
+                tk,
+                &t("connections:table.columns.taxFree"),
+                SortKey::TaxFree,
+                true,
+                next(),
+                (tk.r(0.5), tk.r(0.5)),
+            ));
+        }
+        head = head.child(sort_head(
+            app,
+            tk,
+            &t("connections:table.columns.balance"),
+            SortKey::Balance,
             true,
             next(),
             (tk.r(0.5), tk.r(0.5)),
         ));
     }
-    head = head.child(sort_head(
-        app,
-        tk,
-        &t("connections:table.columns.balance"),
-        SortKey::Balance,
-        true,
-        next(),
-        (tk.r(0.5), tk.r(0.5)),
-    ));
     let bal_w = w[w.len() - 1];
     let scale = cx.env().scale;
     let virtualize =
@@ -2352,10 +2663,10 @@ fn table(app: &App, cx: &mut Cx<App>, tk: &Tk, prepared: &Rc<PreparedList>) -> E
         body
     };
     let table = col().w(table_w).child(head).child(body);
-    // Long lists virtualize against `app-main`'s vertical scroll when no horizontal scroll is
-    // needed; when narrow cards overflow sideways, a bounded `scroll_xy` viewport serves both.
+    // Keep a bounded scroll area for the taller stacked rows. Only the
+    // smallest viewports still need to pan horizontally.
     let label = t("connections:filters.heading");
-    let table = if virtualize && !overflow {
+    let table = if virtualize && !overflow && !stacked {
         crate::nav::swipe_area(
             col()
                 .key("wallets-table-scroll")
@@ -2380,7 +2691,7 @@ fn table(app: &App, cx: &mut Cx<App>, tk: &Tk, prepared: &Rc<PreparedList>) -> E
                 .child(table),
             "wallets-table-scroll",
             label,
-            true,
+            overflow,
             true,
         )
     } else {
@@ -2421,12 +2732,27 @@ fn wallet_row_at(
     let hidden = app.prefs.hide_sensitive();
     let hide_shares = app.prefs.hide_shares();
     let backend = c.is_backend();
+    let account = if member.is_none() {
+        super::accounts::parent(app, &c.id).map(|(_, account)| account)
+    } else {
+        None
+    };
+    let missing = account.is_some_and(|acc| acc.balance_msat.is_none());
+    let balance = account
+        .and_then(|acc| acc.balance_msat)
+        .map_or(c.balance, |n| n as f64 / 1e11);
     let pct = if total > 0.0 {
-        c.balance / total * 100.0
+        balance / total * 100.0
     } else {
         0.0
     };
     let mut meta: Vec<String> = Vec::new();
+    if let Some(acc) = account {
+        if !hidden && let Some(n) = acc.index {
+            meta.push(format!("#{n}"));
+        }
+        meta.push(acc.policy());
+    }
     // A backend's endpoint gets its own line, cut in the middle (host and port stay); the
     // rest of the metadata carries counts, which wrap rather than cut.
     let endpoint = c.endpoint.clone().filter(|_| backend);
@@ -2455,6 +2781,8 @@ fn wallet_row_at(
         t("connections:table.share.firstParty")
     } else if hidden {
         t("connections:table.share.hidden")
+    } else if missing {
+        t("connections:accounts.incomplete")
     } else if overlap {
         t("connections:table.balanceOverlap")
     } else if pct < 0.1 {
@@ -2500,6 +2828,42 @@ fn wallet_row_at(
         );
     }
     let category = super::conn::category_display(c.category_label());
+    let stacked = w.len() == 2;
+    if stacked {
+        meta.insert(0, category.clone());
+        if let Some((_, m)) = member {
+            let extra = groups::additional_methods(m, &category);
+            if !extra.is_empty() {
+                meta.push(extra);
+            }
+        }
+        if !backend {
+            meta.push(tc(
+                "transactions:workbench.meta.txCount",
+                c.transaction_count.unwrap_or_default() as usize,
+                &[],
+            ));
+        }
+        if c.coverage.is_some() {
+            name_col = name_col.child(coverage_cell(app, tk, c));
+        }
+        if tax_col && !backend {
+            name_col = name_col.child(sensitive(
+                format!(
+                    "{} · {}",
+                    t("connections:table.columns.taxFree"),
+                    t(if has_tax_free {
+                        "common:answer.yes"
+                    } else {
+                        "common:answer.no"
+                    })
+                ),
+                tk.txs(400.),
+                tk.muted_fg,
+                hidden,
+            ));
+        }
+    }
     if let Some((_, m)) = member {
         name_col = name_col.child(groups::member_line(tk, m, meta));
     } else if !meta.is_empty() {
@@ -2518,17 +2882,22 @@ fn wallet_row_at(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .gap(tk.r(groups::BADGE_GAP))
+        .gap(tk.r(if account.is_some() {
+            0.5
+        } else {
+            groups::BADGE_GAP
+        }))
         .center_y()
-        .child(asset_badge_at(
-            app,
-            scale,
-            tk,
-            c,
-            None,
-            false,
-            member.map(|(_, m)| m),
-        ))
+        .child(if let Some(acc) = account {
+            let marker = if !hidden && (acc.stale || missing) {
+                ic(&I::CIRCLE_ALERT, tk.r(0.92), tk.warn.text)
+            } else {
+                crate::ui::dot(tk.r(0.55), super::accounts::account_color(app, tk, &c.id))
+            };
+            row().size(tk.r(1.95), tk.r(1.95)).center().child(marker)
+        } else {
+            asset_badge_at(app, scale, tk, c, None, false, member.map(|(_, m)| m))
+        })
         .child(name_col);
     // `<td class="p-2 align-middle">`: the cell's own vertical-align beats the row's `align-top`.
     let cell = |w: f32, pl: f32, pr: f32| row().w(w).pl(pl).pr(pr).py(tk.r(0.5)).center_y();
@@ -2554,7 +2923,8 @@ fn wallet_row_at(
             .border_layout();
     }
     let id = c.id.clone();
-    r = r.on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}")));
+    let store = member.map(|(key, _)| key.to_owned());
+    r = r.on_press(move |a: &mut App| super::tree::open(a, &id, store.as_deref()));
     let id = c.id.clone();
     r = r.on_secondary_press(move |a: &mut App, p: rune::PointerPress, _: &mut Tx| {
         a.wallets.list.row_menu = Some(super::store_link::Menu {
@@ -2562,106 +2932,124 @@ fn wallet_row_at(
             at: super::store_link::Anchor::Pointer(p.x, p.y),
         });
     });
-    let lead = tk.r(if member.is_some() {
+    let lead = tk.r(if account.is_some() {
+        2.25
+    } else if member.is_some() {
         groups::MEMBER_INDENT
     } else {
         0.5
     });
     r = r.child(cell(next(), lead, tk.r(0.5)).child(name_row));
-    // Kind: a muted label.
-    // The tag gives way in a narrow Kind column ("Infrastructure" at 1100 pt): it cuts and
-    // shows its whole label on hover.
-    let mut kind = col()
-        .min_w(0.0)
-        .shrink()
-        .gap(tk.r(0.125))
-        .child(crate::ui::tag(tk, tk.muted_fg, None, &category));
-    if let Some((_, m)) = member {
-        let extra = groups::additional_methods(m, &category);
-        if !extra.is_empty() {
-            kind = kind.child(crate::ui::table::cell_text(
-                extra,
-                tk.txs(400.0),
-                tk.muted_fg,
-            ));
-        }
-    }
-    r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(kind));
-    r = r.child(
-        cell(next(), tk.r(0.5), tk.r(0.5))
-            .justify_end()
-            .child(if backend {
-                crate::ui::table::dash(tk)
-            } else {
-                text(crate::format::count(
-                    c.transaction_count.unwrap_or(0.0) as usize
-                ))
-                .font(tk.tsm(500.0).features("'tnum' 1"))
-                .color(tk.fg)
-            }),
-    );
-    r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
-    let comp_w = next();
-    if lg {
-        // A real source is an endpoint (cut in the middle); the fallback is a label (cut at
-        // the end).
-        let (source, how) = match c.sync_source.clone() {
-            Some(s) => (s, Cut::Middle),
-            None => (t("connections:table.backendEndpoint"), Cut::End),
-        };
-        let content = if backend {
-            crate::ui::oneline::line(source.clone(), how)
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-        } else {
-            let track_w = comp_w - 2.0 * tk.r(0.5);
-            let mut bar = row()
-                .w(track_w)
-                .h(tk.r(0.5))
-                .radius(tk.r(0.25))
-                .fill(tk.muted)
-                .clip_rounded(tk.r(0.25));
-            if !hide_shares {
-                bar = bar.child(
-                    el().w(track_w * (pct.max(1.5) / 100.0).min(1.0) as f32)
-                        .h_full()
-                        .radius(tk.r(0.25))
-                        .fill(tk.primary),
-                );
+    if !stacked {
+        // Kind: a muted label.
+        // The tag gives way in a narrow Kind column ("Infrastructure" at 1100 pt): it cuts and
+        // shows its whole label on hover.
+        let mut kind = col()
+            .min_w(0.0)
+            .shrink()
+            .gap(tk.r(0.125))
+            .child(crate::ui::tag(tk, tk.muted_fg, None, &category));
+        if let Some((_, m)) = member {
+            let extra = groups::additional_methods(m, &category);
+            if !extra.is_empty() {
+                kind = kind.child(crate::ui::table::cell_text(
+                    extra,
+                    tk.txs(400.0),
+                    tk.muted_fg,
+                ));
             }
-            bar
-        };
-        // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
-        // backend's hover shows its whole sync source above what the cell means.
-        let tip = if backend {
-            row().help(source).help_row(comp_title)
-        } else {
-            row().help(comp_title)
-        };
-        r = r.child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(tip.shrink().child(content)));
-    }
-    if tax_col {
+        }
+        r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(kind));
         r = r.child(
             cell(next(), tk.r(0.5), tk.r(0.5))
                 .justify_end()
                 .child(if backend {
-                    text("—").font(tk.tsm(400.0)).color(tk.muted_fg)
+                    crate::ui::table::dash(tk)
                 } else {
-                    sensitive(
-                        t(if has_tax_free {
-                            "common:answer.yes"
-                        } else {
-                            "common:answer.no"
-                        }),
-                        tk.tsm(500.0),
-                        if has_tax_free { tk.fg } else { tk.muted_fg },
-                        hidden,
-                    )
+                    text(crate::format::count(
+                        c.transaction_count.unwrap_or(0.0) as usize
+                    ))
+                    .font(tk.tsm(500.0).features("'tnum' 1"))
+                    .color(tk.fg)
                 }),
         );
+        r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
+        let comp_w = next();
+        if lg {
+            // A real source is an endpoint (cut in the middle); the fallback is a label (cut at
+            // the end).
+            let (source, how) = match c.sync_source.clone() {
+                Some(s) => (s, Cut::Middle),
+                None => (t("connections:table.backendEndpoint"), Cut::End),
+            };
+            let content = if backend {
+                crate::ui::oneline::line(source.clone(), how)
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+            } else {
+                let track_w = comp_w - 2.0 * tk.r(0.5);
+                let mut bar = row()
+                    .w(track_w)
+                    .h(tk.r(0.5))
+                    .radius(tk.r(0.25))
+                    .fill(tk.muted)
+                    .clip_rounded(tk.r(0.25));
+                if !hide_shares && !missing {
+                    bar = bar.child(
+                        el().w(track_w * (pct.max(1.5) / 100.0).min(1.0) as f32)
+                            .h_full()
+                            .radius(tk.r(0.25))
+                            .fill(if account.is_some() {
+                                super::accounts::account_color(app, tk, &c.id)
+                            } else {
+                                tk.primary
+                            }),
+                    );
+                }
+                bar
+            };
+            // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
+            // backend's hover shows its whole sync source above what the cell means.
+            let tip = if backend {
+                row().help(source).help_row(comp_title)
+            } else {
+                row().help(comp_title)
+            };
+            r = r.child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(tip.shrink().child(content)));
+        }
+        if tax_col {
+            r = r.child(
+                cell(next(), tk.r(0.5), tk.r(0.5))
+                    .justify_end()
+                    .child(if backend {
+                        text("—").font(tk.tsm(400.0)).color(tk.muted_fg)
+                    } else {
+                        sensitive(
+                            t(if has_tax_free {
+                                "common:answer.yes"
+                            } else {
+                                "common:answer.no"
+                            }),
+                            tk.tsm(500.0),
+                            if has_tax_free { tk.fg } else { tk.muted_fg },
+                            hidden,
+                        )
+                    }),
+            );
+        }
     }
     let (top, bottom) = balance_lines(app, c);
-    let bal = if backend {
+    let bal = if let Some(acc) = account {
+        if let Some(n) = acc.balance_msat {
+            account_balance(app, tk, &key, n)
+        } else if hidden {
+            text(crate::ui::hidden_amount())
+                .font(tk.tsm(500.))
+                .color(tk.muted_fg)
+        } else {
+            crate::ui::table::dash(tk)
+        }
+    } else if backend {
         col()
             .items_end()
             .child(
@@ -2675,24 +3063,7 @@ fn wallet_row_at(
                     .color(tk.muted_fg),
             )
     } else {
-        col()
-            .items_end()
-            .child(currency_toggle(
-                app,
-                tk,
-                &format!("wallets-bal-{key}"),
-                top,
-                tk.tsm(500.0).features("'tnum' 1"),
-                tk.fg,
-            ))
-            .child(currency_toggle(
-                app,
-                tk,
-                &format!("wallets-bal2-{key}"),
-                bottom,
-                tk.txs(400.0).features("'tnum' 1"),
-                tk.muted_fg,
-            ))
+        currency_toggle(app, tk, format!("wallets-bal-{key}"), top, bottom, 500.)
     };
     r.child(cell(next(), tk.r(0.5), tk.r(0.5)).justify_end().child(bal))
         .child(row().center_y().child(super::store_link::more(
@@ -2706,35 +3077,36 @@ fn wallet_row_at(
 
 /// A store's summed balance, in the rows' two-line form (the user's currency on top).
 fn group_balance(app: &App, tk: &Tk, key: &str, btc: f64) -> El {
+    group_lines(app, tk, key, btc, format!("₿ {}", format_btc8(btc)))
+}
+pub(super) fn account_balance(app: &App, tk: &Tk, key: &str, msat: i64) -> El {
+    group_lines(
+        app,
+        tk,
+        key,
+        msat as f64 / 1e11,
+        super::accounts::value(msat),
+    )
+}
+fn group_lines(app: &App, tk: &Tk, key: &str, btc: f64, bitcoin: String) -> El {
     let fiat = if rate_missing(app) {
         "—".to_owned()
     } else {
         fiat_value(app, btc)
     };
-    let bitcoin = format!("₿ {}", format_btc8(btc));
     let (top, bottom) = if app.prefs.currency == Currency::Fiat {
         (fiat, bitcoin)
     } else {
         (bitcoin, fiat)
     };
-    col()
-        .items_end()
-        .child(currency_toggle(
-            app,
-            tk,
-            &format!("wallets-group-bal-{key}"),
-            top,
-            tk.tsm(600.0).features("'tnum' 1"),
-            tk.fg,
-        ))
-        .child(currency_toggle(
-            app,
-            tk,
-            &format!("wallets-group-bal2-{key}"),
-            bottom,
-            tk.txs(400.0).features("'tnum' 1"),
-            tk.muted_fg,
-        ))
+    currency_toggle(
+        app,
+        tk,
+        format!("wallets-group-bal-{key}"),
+        top,
+        bottom,
+        600.,
+    )
 }
 
 /// `ScreenSkeleton titleWidth="w-32" metricCount={3}`.
@@ -2746,7 +3118,7 @@ pub fn skeleton(tk: &Tk) -> El {
             .radius(tk.r(0.375))
             .fill(tk.muted.alpha(0.7))
     };
-    let mut metrics = row().w_full().gap(tk.card_gap());
+    let mut metrics = row().w_full().flex_wrap().gap(tk.card_gap());
     for _ in 0..3 {
         metrics = metrics.child(
             surface(tk)
@@ -2759,7 +3131,7 @@ pub fn skeleton(tk: &Tk) -> El {
     }
     let mut list = surface(tk).w_full().padding(tk.r(1.0)).gap(tk.r(0.75));
     for _ in 0..8 {
-        list = list.child(bar(tk.r(40.0), tk.r(1.0)));
+        list = list.child(bar(0., tk.r(1.)).w_full().max_w(tk.r(40.)));
     }
     col()
         .w_full()
@@ -2773,7 +3145,7 @@ pub fn skeleton(tk: &Tk) -> El {
 /// A chosen period (`?period=`) reads its own coverage (a local read; today's rides with the
 /// overview), again after each book refresh cycle.
 pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
-    if app.route.path() != "/connections" {
+    if !super::tree::area(app) {
         return false;
     }
     let mut sent = false;
@@ -2790,6 +3162,9 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
         app.wallets.list.groups_ticket = Some(ticket);
         sent = true;
+    }
+    if app.route.path() != "/connections" {
+        return sent;
     }
     let Some(period) = search(app).period else {
         return sent;
@@ -2827,6 +3202,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             return;
         }
         app.wallets.list.groups_ticket = None;
+        // The list keeps its previous groups on failure. Navigation falls back to actual connections.
         app.wallets.list.groups_failed = r.error.is_some();
         if r.error.is_none() {
             let list = &mut app.wallets.list;
@@ -2884,7 +3260,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 app.wallets.list.popup = Some(Popup::Filters);
                 return true;
             }
-            Some(Popup::Filters) => {
+            Some(Popup::Filters | Popup::Sort) => {
                 app.wallets.list.popup = None;
                 return true;
             }
@@ -3122,6 +3498,29 @@ fn scene_store_lightning(a: &mut App, mode: StoreLn) {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-bitbox", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::BitBox, false)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-bitbox-review", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::BitBox, true)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-trezor", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::Trezor, false)
+    }),
+    #[cfg(feature = "tooling")]
+    ("wallets-setup-trezor-review", |a| {
+        super::pro::scene_hardware(a, super::usb::Device::Trezor, true)
+    }),
+    ("wallets-pro-connect", super::pro::scene_connect),
+    ("wallets-pro-device", super::pro::scene_device),
+    ("wallets-pro-airgap", super::pro::scene_air),
+    ("wallets-pro", super::pro::scene),
+    ("wallets-pro-keys", super::pro::scene_keys),
+    ("wallets-setup-review", super::pro::scene_review),
+    ("wallets-pro-usb", super::pro::scene_usb),
     ("wallets-list-stores", scene_stores),
     ("wallets-list-paired", |a| {
         scene_stores(a);
@@ -3359,6 +3758,122 @@ mod tests {
     }
 
     #[test]
+    fn grouped_wallets_sort_on_the_displayed_name_and_complete_balance() {
+        let group: super::super::accounts::Group = serde_json::from_value(serde_json::json!({
+            "group":"g","network":"regtest","label":"Treasury","balance_msat":70000000000i64,
+            "accounts":[
+                {"wallet":"B","name":"B","available":true},
+                {"wallet":"A","name":"A","available":true}
+            ]
+        }))
+        .unwrap();
+        let mut rows = vec![];
+        for (name, btc) in [("A", 0.3), ("B", 0.4), ("Cash", 0.5), ("Reserve", 0.6)] {
+            let mut c = conn(name, "descriptor", "bitcoin");
+            c.balance = btc;
+            rows.push(c);
+        }
+        let parent = |id: &str| matches!(id, "A" | "B").then_some(&group);
+        let labels = |blocks: &[WalletBlock]| {
+            blocks
+                .iter()
+                .map(|b| b.label().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let name = wallet_blocks(rows.iter(), Some((SortKey::Label, true)), parent);
+        assert_eq!(labels(&name), ["Cash", "Reserve", "Treasury"]);
+        let balance = wallet_blocks(rows.iter(), Some((SortKey::Balance, false)), parent);
+        assert_eq!(labels(&balance), ["Treasury", "Reserve", "Cash"]);
+        let filtered = wallet_blocks(rows[1..].iter(), Some((SortKey::Balance, false)), parent);
+        assert_eq!(labels(&filtered), ["Reserve", "Cash", "Treasury"]);
+        assert_eq!(filtered[2].sort_balance(), None);
+        let default = wallet_blocks(
+            rows.iter().filter(|c| c.id != "Cash"),
+            Some((SortKey::Kind, true)),
+            parent,
+        );
+        assert_eq!(labels(&default), ["Treasury", "Reserve"]);
+        let WalletBlock::Group(_, members) = &default[0] else {
+            panic!()
+        };
+        assert_eq!(
+            members.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["B", "A"]
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "pro")]
+    fn prepared_rows_follow_account_collapses_and_book_changes() {
+        let mut a = crate::app::tests::quiet_app();
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(
+                serde_json::json!({"activeProfileId":"p","activeWorkspaceId":"w"}),
+                None,
+            ),
+        );
+        a.reads.insert(
+            "ui.overview.snapshot".into(),
+            crate::scene_reply(
+                serde_json::json!({"connections":[
+                    {"id":"ops","label":"A","kind":"descriptor"},
+                    {"id":"reserve","label":"B","kind":"descriptor"}
+                ]}),
+                None,
+            ),
+        );
+        super::super::accounts::scene_tree(&mut a);
+        let expanded = prepare_list(&a);
+        assert_eq!(expanded.wallet_count, 1);
+        let [
+            DisplayRow::Accounts { id, shown: 2, .. },
+            DisplayRow::Wallet { .. },
+            DisplayRow::Wallet { .. },
+        ] = expanded.display_rows.as_slice()
+        else {
+            panic!("missing account rows")
+        };
+        a.wallets.accounts.collapsed.insert(id.clone());
+        let folded = prepare_list(&a);
+        assert_eq!(folded.wallet_count, 1);
+        assert!(matches!(
+            folded.display_rows.as_slice(),
+            [DisplayRow::Accounts { .. }]
+        ));
+        a.book_generation += 1;
+        assert_eq!(prepare_list(&a).wallet_count, 2);
+    }
+
+    #[test]
+    fn kind_sort_groups_by_category_then_type_then_label() {
+        let v = [
+            conn("b", "descriptor", "liquid"),
+            conn("Z", "address", "bitcoin"),
+            conn("a", "descriptor", "bitcoin"),
+        ];
+        let mut order = [0, 1, 2];
+        sort_indices(&v, &mut order, SortKey::Kind, true, &HashSet::new());
+        let labels = order.map(|i| v[i].label.as_str());
+        // On-chain before Liquid; Address list before Wallet export.
+        assert_eq!(labels, ["Z", "a", "b"]);
+    }
+
+    /// A table whose columns fit its card is exactly as wide as the card, so it doesn't
+    /// scroll (R1-BUG-01: rounding the column sum up made 1942 pt read as 1943).
+    #[test]
+    fn a_table_that_fits_does_not_scroll() {
+        let tk = Tk::new(false, 1.0);
+        for avail in [1080.0_f32, 1100.0, 1337.5, 1942.0, 2400.0] {
+            for (tax, lg) in [(false, true), (true, true), (false, false)] {
+                let w = columns(&tk, avail, tax, lg, 0.0);
+                let table_w = fitted_width(avail, &w);
+                let (_, overflow) = crate::ui::table::fit(avail, table_w);
+                assert!(!overflow, "{avail} pt (tax {tax}, lg {lg}) -> {table_w} pt");
+            }
+        }
+    }
+    #[test]
     fn archived_wallets_with_balance_or_errors_are_visible_and_search_finds_empty_ones() {
         let mut a = crate::app::tests::quiet_app();
         let mut empty = conn("Old savings", "descriptor", "bitcoin");
@@ -3404,6 +3919,17 @@ mod tests {
     }
 
     #[test]
+    fn compact_wallet_table_keeps_normal_balances_in_view() {
+        let _fonts = rune::text::with_fonts(crate::FONTS, (crate::sans_stack(), crate::MONO));
+        let tk = Tk::new(false, 1.);
+        for tax in [false, true] {
+            let w = columns(&tk, 678., tax, false, 99.);
+            assert!(w.iter().sum::<f32>() <= 679., "{w:?}");
+            assert!(w.last().unwrap() >= &115.);
+        }
+    }
+
+    #[test]
     fn store_search_respects_shared_rows_and_server_scope() {
         let mut app = crate::app::tests::quiet_app();
         set_rows(
@@ -3443,8 +3969,9 @@ mod tests {
     /// is on top, so it never runs into Composition: the table scrolls instead (R3-SPEC-01).
     #[test]
     fn a_large_balance_widens_its_column() {
-        // Keep both width measurements on the same fonts while other tests start windows.
-        let _fonts = rune::text::with_fonts(crate::FONTS, (crate::SANS, crate::MONO));
+        // Keep both measurements on the app's fonts while parallel headless
+        // tests initialize their own runtimes.
+        let _fonts = rune::text::with_fonts(crate::FONTS, (crate::sans_stack(), crate::MONO));
         let tk = Tk::new(false, 1.0);
         let mut app = crate::app::tests::quiet_app();
         app.overview = crate::app::Load::Ready(
@@ -3615,6 +4142,122 @@ mod tests {
     }
 
     #[test]
+    fn wallet_facts_keep_their_width_beside_balance_with_chat() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Cold storage","balance":13.23390378}
+        ]));
+        rt.set_viewport((2000., 1255.), 1.);
+        rt.update(|a, _| {
+            a.prefs.scale = 1.1;
+            a.prefs.ai_features = true;
+            crate::assistant::hide_panel(a);
+            a.reads.get_mut("ui.overview.snapshot").unwrap().data["taxFreeBalance"] =
+                serde_json::json!({"taxFreeQuantitySats":952428691,"taxableQuantitySats":371396687});
+        });
+        rt.frame(1. / 60.);
+        for open in [true, false, true] {
+            rt.click("sh-side-panel");
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            // Check the first presented frame as well as the settled layout.
+            for _ in 0..2 {
+                let els = rt.elements();
+                let rect = |k: &str| {
+                    els.iter()
+                        .find(|e| e.key.as_deref() == Some(k))
+                        .unwrap_or_else(|| panic!("missing {k}"))
+                        .rect
+                };
+                let [x, _, w, _] = rect("wallets-summary");
+                let [bx, _, bw, _] = rect("wallets-metric-balance");
+                let [fx, fy, fw, fh] = rect("wallets-metric-taxfree");
+                let [tx, ty, tw, _] = rect("wallets-metric-transactions");
+                assert!(
+                    fx > bx + bw && fw >= 320. && fx + fw <= x + w + 1.,
+                    "summary {w}, balance {bw}, facts {fw}"
+                );
+                assert!(ty >= fy + fh && tx == fx && tw == fw);
+                if open {
+                    assert!(x + w <= rect("asst-dock")[0]);
+                }
+                rt.settle_all();
+                rt.frame(1. / 60.);
+            }
+        }
+    }
+
+    #[test]
+    fn wallet_cards_reflow_when_chat_opens_resizes_and_closes() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Cold storage","balance":1234.12345678}
+        ]));
+        let mut original = None;
+        for dock in [0., 480., 800., 0.] {
+            rt.update(|a, _| {
+                a.prefs.ai_features = true;
+                if dock > 0. {
+                    crate::assistant::open_panel(a);
+                } else {
+                    crate::assistant::hide_panel(a);
+                }
+            });
+            if dock == 800. {
+                rt.update(|_, tx| tx.focus("asst-resize", true));
+                rt.frame(0.);
+                rt.key(rune::KeyEvent {
+                    key: Key::End,
+                    mods: Default::default(),
+                });
+            }
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("missing {k}"))
+                    .rect
+            };
+            let [x, _, w, _] = rect("wallets-summary");
+            let [bx, by, bw, bh] = rect("wallets-metric-balance");
+            let [fx, fy, fw, fh] = rect("wallets-metric-transactions");
+            if dock == 800. {
+                assert!(rt.find("wallets-sort").is_some());
+                let [mx, _, mw, _] = rect("wallets-bal-cold");
+                assert!(mx + mw <= x + w);
+                rt.click("wallets-sort");
+                rt.frame(1. / 60.);
+                rt.click("wallets-sort-menu-item2");
+                rt.frame(1. / 60.);
+                assert_eq!(
+                    rt.state.wallets.list.sort,
+                    Some((SortKey::Transactions, false))
+                );
+                rt.click("wallets-sort-Transactions");
+                rt.frame(1. / 60.);
+                assert_eq!(
+                    rt.state.wallets.list.sort,
+                    Some((SortKey::Transactions, true))
+                );
+            }
+            if dock > 0. {
+                let [dx, _, dw, _] = rect("asst-dock");
+                assert!((dw - dock).abs() < 1. && x + w <= dx);
+                let [ax, _, aw, _] = rect("wallets-more-cold");
+                assert!(ax + aw <= x + w);
+            }
+            assert!(bx >= x - 1. && bx + bw <= x + w + 1.);
+            assert!(fh > 20. && fx + fw <= x + w + 1.);
+            if dock > 0. {
+                assert!(fy >= by + bh, "facts below balance at {w}");
+            } else {
+                assert!(fx >= bx + bw, "facts beside balance at {w}");
+                assert_eq!(*original.get_or_insert(w), w);
+            }
+        }
+    }
+
+    #[test]
     fn store_wallets_and_invoice_records_align_their_logos_at_any_balance() {
         let mut rt = wallet_view(serde_json::json!([
             {"id":"ark","kind":"custom","label":"Ark","balance":0.001},
@@ -3677,6 +4320,7 @@ mod tests {
             for _ in 0..4 {
                 rt.frame(1. / 120.);
             }
+            rt.update(|_, tx| assert_eq!(tx.focused(), Some("wallets-archive")));
             assert_eq!(rt.state.wallets.list.archive_open, open);
             assert!(rt.find("wallets-archive").is_some());
             if open {
@@ -3773,24 +4417,27 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert_eq!(counts(&rt.state), (2, 3, 3));
 
-        // A narrow table needs both axes. The last rows must still mount when
-        // the table, rather than the enclosing page, becomes the scroll viewport.
-        rt.set_viewport((680.0, 760.0), 1.0);
-        for _ in 0..4 {
-            rt.frame(1.0 / 120.0);
+        // Compact rows fit at 680 pt. At very small widths even the
+        // name and balance need both axes. Reach the last rows in both layouts.
+        for (width, overflow) in [(680., false), (360., true)] {
+            rt.set_viewport((width, 760.0), 1.0);
+            for _ in 0..4 {
+                rt.frame(1.0 / 120.0);
+            }
+            let scroll = "wallets-table-scroll";
+            rt.update(|_, tx| tx.scroll_to_instant(scroll, 1000.0, 10000.0));
+            for _ in 0..4 {
+                rt.frame(1.0 / 120.0);
+            }
+            let (x, y) = rt.scroll_offset_f64(scroll).unwrap();
+            assert_eq!(x > 0., overflow, "table offset {x}, {y} at {width}");
+            assert!(y > 0., "table offset {x}, {y} at {width}");
+            assert!(rt.find("wallets-group-shop").is_none());
+            assert!(rt.elements().iter().any(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("wallets-row-"))
+            }));
         }
-        let scroll = "wallets-table-scroll";
-        rt.update(|_, tx| tx.scroll_to_instant(scroll, 1000.0, 10000.0));
-        for _ in 0..4 {
-            rt.frame(1.0 / 120.0);
-        }
-        let (x, y) = rt.scroll_offset_f64(scroll).unwrap();
-        assert!(x > 0.0 && y > 0.0, "table offset {x}, {y}");
-        assert!(rt.find("wallets-group-shop").is_none());
-        assert!(rt.elements().iter().any(|e| {
-            e.key
-                .as_deref()
-                .is_some_and(|k| k.starts_with("wallets-row-"))
-        }));
     }
 }

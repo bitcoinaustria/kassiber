@@ -11,14 +11,31 @@ description = "Kassiber's native desktop app, built with Rune"
 [workspace]
 
 # Rune's agent tooling (headless `--snap`, `--tree`, `--script`, `--scene`, ...) is on for development
-# and the parity harness, and off in shipped builds: packaging builds with `--no-default-features`
+# and the parity harness, and off in shipped builds: packaging builds with `--no-default-features --features pro`
 # (packaging/macos/build-app.sh), which also drops the scene table, so a release binary refuses
 # every headless argument.
 [features]
-default = ["tooling"]
+pro = ["dep:psbt-v2"]
+default = ["tooling", "pro"]
 tooling = ["rune/tooling"]
 
 [dependencies]
+# USB transports are native desktop capabilities. Never enable the discovery
+# service (automatic polling), emulator transports or network PIN unlock.
+async-hwi = { version = "=0.0.35", default-features = false, features = ["bitbox", "coldcard", "jade", "rustls-no-provider", "ledger", "specter"] }
+trezor-client = { version = "=0.1.6", default-features = false, features = ["bitcoin"] }
+tokio = { version = "1", features = ["rt", "time"] }
+bitcoin = { version = "0.32", features = ["base64"] }
+# LifeHash v2 for local recognition of public master fingerprints.
+bc-lifehash = "=0.1.0"
+qr_code = { version = "=2.0.0", default-features = false }
+# Rust Bitcoin's BIP370 codec and the BC-UR transport. QR images can also be
+# opened locally on hosts without the native camera capture service.
+psbt-v2 = { version = "=0.4.0", optional = true }
+ur = { version = "=0.5.2" }
+minicbor = { version = "2", features = ["alloc"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+quircs = { version = "=0.10.3" }
 kassiber-extension-sdk = { path = "../extension-sdk" }
 # Opt into native windowing, accessibility, editing, image decoding and the camera preview.
 # Keep CPU fallback, retained rendering and layer effects (including privacy blur). The graph's
@@ -55,6 +72,7 @@ security-framework-sys = "2.17.0"
 windows-native-keyring-store = "1.0.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+v4l = { version = "=0.14.0" }
 zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]

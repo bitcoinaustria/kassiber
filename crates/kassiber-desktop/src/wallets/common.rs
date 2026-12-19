@@ -9,6 +9,28 @@ use crate::i18n::t;
 use crate::logos::{self, RailLogo};
 use crate::theme::Tk;
 
+pub(super) fn network_name(chain: Option<&str>, network: Option<&str>) -> String {
+    let chain = match chain {
+        Some("bitcoin") => "Bitcoin",
+        Some("liquid") => "Liquid",
+        other => other.unwrap_or_default(),
+    };
+    let network = match network {
+        Some("bitcoin" | "main" | "mainnet") if chain == "Bitcoin" => "Mainnet",
+        Some("mainnet" | "liquid" | "liquidv1") if chain == "Liquid" => "Mainnet",
+        Some("testnet") => "Testnet",
+        Some("testnet4") => "Testnet4",
+        Some("regtest") => "Regtest",
+        Some("signet") => "Signet",
+        other => other.unwrap_or_default(),
+    };
+    [chain, network]
+        .into_iter()
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// A connection's status as a label in its ink (`ConnectionStatusPill`); `synced` renders
 /// nothing when `hide_when_synced`.
 pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> {
@@ -16,6 +38,7 @@ pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> 
         return None;
     }
     let (_, ink, _) = status_style(tk, status);
+    let ink = if status == "synced" { tk.muted_fg } else { ink };
     let label = t(&format!("chrome:connectionStatus.{status}"));
     Some(crate::ui::tag(tk, ink, None, label))
 }
@@ -183,6 +206,11 @@ pub fn asset_badge_at(
         logos::role::ASSET_BADGE_SM
     };
     let (art, side) = (tk.r(art), tk.r(slot));
+    if rail.is_none()
+        && let Some(mark) = super::marks::badge(app, tk, c, side)
+    {
+        return mark;
+    }
     // Only Core Lightning's light artwork needs its brand's dark tile behind it.
     let fill: Option<Color> = core_ln.then(|| h("#09090b"));
     // Keep every asset's artwork the same size as the bitcoin coin.

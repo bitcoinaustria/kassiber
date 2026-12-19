@@ -197,25 +197,7 @@ pub fn field(tk: &Tk, l: &str, control: El) -> El {
 }
 
 fn frame(tk: &Tk, key: &str) -> El {
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
-    row()
-        .key(key.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .border_layout()
-        .fill(fill)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
+    crate::ui::fields::editor(tk, row().key(key.to_owned()).w_full())
 }
 
 /// shadcn `Input`, `h` tall (h-9 by default, h-8 / h-10 where the route says so).
@@ -232,6 +214,7 @@ pub fn input(
         .key(format!("{key}-field"))
         .single_line()
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(l.to_owned())
         .on_edit(access)
@@ -240,7 +223,7 @@ pub fn input(
     frame(tk, key).h(hgt).px(tk.r(0.75)).center_y().child(f)
 }
 
-/// The search input (`pl-9`, a Search glyph at `left-3`).
+/// A search row with a stable key for the editor.
 pub fn search_input(
     tk: &Tk,
     key: &str,
@@ -249,10 +232,11 @@ pub fn search_input(
     placeholder: &str,
     access: EditFn,
 ) -> El {
-    let f = text_input(edit, tk.tsm(400.0))
+    let f = text_input(edit, tk.tsm(500.0))
         .key(format!("{key}-field"))
         .single_line()
-        .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .placeholder(placeholder.to_owned(), tk.sidebar_muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(l.to_owned())
         .role("searchbox")
@@ -262,13 +246,10 @@ pub fn search_input(
         // A placeholder wider than the field stops at its edge instead of running under the
         // buttons beside it.
         .clip_rounded(0.0);
-    frame(tk, key)
-        .h(tk.r(2.0))
-        .pl(tk.r(0.75))
-        .pr(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg).a11y_hidden())
+    crate::ui::fields::search_frame(tk)
+        .key(key.to_owned())
+        .w_full()
+        .min_w(0.)
         .child(f)
 }
 
@@ -284,6 +265,7 @@ pub fn textarea(tk: &Tk, key: &str, edit: &TextEdit, l: &str, access: EditFn) ->
         .px(tk.r(0.75))
         .py(tk.r(0.5))
         .min_h(inner_min_h)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(l.to_owned())
         .on_edit(access)
@@ -299,7 +281,7 @@ pub fn textarea(tk: &Tk, key: &str, edit: &TextEdit, l: &str, access: EditFn) ->
             stick_bottom: false,
         })
         .child(f);
-    frame(tk, key).clip_rounded(tk.r(0.375)).child(scroll)
+    frame(tk, key).child(scroll)
 }
 
 /// shadcn `Checkbox` with its label as one control (`flex items-center gap-2 text-sm`).
@@ -439,7 +421,7 @@ pub fn toggle(a: &mut App, p: Popup) {
     };
 }
 
-/// `SelectTrigger` (`h` tall, `rounded-md border border-input px-3`, chevron at 50 %).
+/// Form select with a trailing chevron.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
@@ -449,34 +431,13 @@ pub fn select_trigger(
     open: bool,
     hgt: f32,
 ) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, Color::TRANSPARENT)
-    };
-    row()
+    crate::ui::fields::select(tk)
         .key(key.to_owned())
         .w_full()
         .min_w(0.0)
         .h(hgt)
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
-        .hover(hover)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
         .role("combobox")
         .label(l.to_owned())
         .a11y_value(value.to_owned())

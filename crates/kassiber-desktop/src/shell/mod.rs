@@ -2,7 +2,7 @@
 //! (ui-tauri/src/components/kb/AppShell.tsx and friends.)
 //!
 //! Layout follows the web shell: a 40 pt title bar over a body row of the sidebar (16 rem, or a
-//! 3 rem icon rail) and the page panel, a rounded card inset 0.375 rem from the right and
+//! 3 rem icon rail), and the page panel, inset 0.375 rem from the right and
 //! bottom. Popups (menus, popovers, the search palette) are one at a time (`ShellUi::popup`)
 //! and mount into the overlay layer above everything.
 
@@ -11,6 +11,7 @@ pub(crate) mod crash;
 mod keys;
 pub(crate) mod maint;
 mod network;
+pub(crate) use network::offline;
 mod notifications;
 pub(crate) mod overlays;
 pub(crate) mod progress;
@@ -52,12 +53,16 @@ pub(crate) fn animation_delay(
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Wallets,
     Search,
     Books,
-    UserMenu,
+    Tools,
     RefreshMenu,
+    RailSupport,
+    RailExtras,
     Notifications,
     Network,
+    NetworkStatus,
     Theme,
     Privacy,
     Alpha,
@@ -121,7 +126,7 @@ pub struct ShellUi {
     pub switching_profile: Option<String>,
     pub books_error: Option<String>,
     pub settings_open: bool,
-    /// The Settings modal's selected section (index into `settings::SECTIONS`).
+    /// The Settings page's selected section (index into `settings::SECTIONS`).
     pub settings_section: usize,
     pub recent: Vec<Recent>,
     /// The open book's key (`app::book_key`), None while it is unknown (a switch, the lock).
@@ -193,6 +198,9 @@ impl ShellUi {
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Search) {
+            self.resolved = None;
+            self.resolving = None;
+            self.resolve_due = None;
             self.search = TextEdit::new("");
             self.search.focused = true;
             self.search_sel = 0;
@@ -361,12 +369,11 @@ pub fn route_guard(app: &App, path: &str) -> Option<String> {
 }
 
 /// The web router's redirects (`routeTree.tsx`), applied by `App::navigate`: the target to land
-/// on instead, or None to navigate as asked. `/settings[/<slug>]` opens the Settings modal over
-/// the Overview, as `openSettingsOverOverview` does.
+/// on instead, or None to navigate as asked. Settings keeps the return route intact.
 pub fn redirect(app: &mut App, to: &str) -> Option<String> {
     let path = to.split(['?', '#']).next().unwrap_or(to);
     let query = &to[path.len()..];
-    // The guards first (`/settings/lightning` is the Settings modal's own to refuse).
+    // The guards first (`/settings/lightning` is the Settings page's own to refuse).
     if !path.starts_with("/settings")
         && let Some(target) = route_guard(app, path)
     {
@@ -389,7 +396,7 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
         "/diagnostics" => Some("/logs".into()),
         p if p == "/settings" || p.starts_with("/settings/") => {
             // `<slug>`, `<slug>#<anchor>` (a setting-level search result) or a legacy `#<slug>`;
-            // the page under the modal stays (`useSettingsModalNavigation`).
+            // the return route stays out of the history stack.
             crate::settings::open_section(
                 app,
                 to.strip_prefix("/settings")
@@ -406,6 +413,46 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
 pub const DEV_LOCKED: &[&str] = &["/activity", "/custody-gaps", "/exit-tax"];
 /// Routes whose rows disappear without developer tools.
 pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
+
+/// A page's own selector doubles as its heading. Callers supply the popup semantics.
+pub(crate) fn context_title(
+    tk: &Tk,
+    key: &'static str,
+    name: &str,
+    font: rune::TextStyle,
+    open: bool,
+) -> El {
+    row()
+        .key(key)
+        .min_w(0.)
+        .shrink()
+        .center_y()
+        .gap(tk.r(0.35))
+        .px(tk.r(0.35))
+        .mx(-tk.r(0.35))
+        .py(tk.r(0.125))
+        .radius(tk.r(0.4))
+        .fill(if open {
+            tk.row_active
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(tk.row_hover)
+        .role("button")
+        .label(name.to_owned())
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(2., 0., tk.ring)
+        .child(
+            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+                .font(font)
+                .color(tk.fg)
+                .role("heading")
+                .level(1)
+                .shrink(),
+        )
+        .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
+}
 
 /// The translated title of a route, in the current language. Interned so callers keep the
 /// `&'static str` they had before localization (at most a few dozen strings per language).
@@ -449,10 +496,15 @@ pub fn go(app: &mut App, href: &str) {
 /// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
 /// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
-    if app.prefs.nav_collapsed {
-        return true;
+    folded_for(app, narrow(app, cx))
+}
+
+pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
+    if narrow {
+        !app.shell.nav_peek
+    } else {
+        app.prefs.nav_collapsed
     }
-    narrow(app, cx) && !app.shell.nav_peek
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
@@ -468,9 +520,33 @@ pub fn narrow_now(app: &App) -> bool {
     narrow_at(app, app.shell.window_w)
 }
 
+fn dock_width(app: &App) -> f32 {
+    if crate::wallets::focused(app) {
+        0.
+    } else {
+        crate::assistant::docked_width(app) + crate::txdetail::docked_width(app)
+    }
+}
+
 fn narrow_at(app: &App, w: f32) -> bool {
-    let panel = crate::assistant::docked_width(app) + crate::txdetail::docked_width(app);
-    w > 0.0 && w < 1100.0 + panel
+    w > 0.0 && w < 1100.0 + dock_width(app)
+}
+
+/// Width inside the scrolling page's gutters. The dock shares page-panel with
+/// app-main. Only estimate the sidebar and dock before the first layout.
+pub(crate) fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
+    let width = cx
+        .layout_size("app-main")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| {
+            let win = cx
+                .layout_size("sh-root")
+                .map_or(app.shell.window_w, |[w, _]| w);
+            let win = if win > 0. { win } else { 1440. };
+            win - sidebar::width(tk, nav_folded(app, cx)) - dock_width(app) - tk.r(0.375) - 2.
+        });
+    (width - 2. * tk.page_pad()).max(0.)
 }
 
 /// The toggle: in a narrow window it opens the rail only for now.
@@ -880,7 +956,7 @@ pub(crate) fn mount_menu_at(
 }
 
 /// A dropdown menu row (`rounded-sm px-2 py-1.5 text-sm`, accent on hover).
-/// A DropdownMenuItem whose icon carries `mr-2` (the user menu's items).
+/// The book switcher uses extra space between each project icon and its label.
 pub(crate) fn menu_row_spaced(
     tk: &Tk,
     key: impl Into<String>,
@@ -1064,9 +1140,50 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     // opens without an autofocus control focuses itself. Rune's default is AppKit's, where
     // Return only presses rows, links and the default button.
     cx.web_focus();
+    if crate::settings::showing(app) {
+        return frame(app, cx, tk, page, None, layer);
+    }
     wordmark::observe(app, cx);
     let is_narrow = narrow(app, cx);
     let folded = nav_folded(app, cx);
+    let task = crate::wallets::focused(app);
+    let (body, bar) = if task && !crate::wallets::detail::navigable(app) {
+        (
+            page,
+            titlebar::wallet_task(app, tk, cx.chrome_insets(), layer),
+        )
+    } else {
+        (
+            page_body(app, cx, tk, page, layer, folded, task),
+            titlebar::view(app, tk, cx.chrome_insets(), is_narrow, layer),
+        )
+    };
+    frame(app, cx, tk, body, Some(bar), layer)
+}
+
+fn page_body(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    page: El,
+    layer: &mut Vec<El>,
+    folded: bool,
+    task: bool,
+) -> El {
+    // Wallet navigation replaces the main links inside the same sidebar.
+    let mut body = row().w_full().grow(1.0).min_h(0.0);
+    if !app.locked {
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
+    } else {
+        body = body.pl(tk.r(0.375));
+    }
+    let column = crate::wallets::page_column(app, task)
+        .grow(1.)
+        .min_w(0.)
+        .h_full();
+    if task {
+        return body.child(column.w(0.).child(page));
+    }
     let main_content = if app.onboarding.import_root_error.is_some() {
         overlays::import_root_screen(app, tk)
     } else if app.locked {
@@ -1097,6 +1214,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             // The docked transaction detail panel sits beside the scrolling page (both screens).
             let main = col()
                 .key("app-main")
+                .role("main")
+                .label(if app.locked {
+                    t("chrome:shell.lockKassiber")
+                } else {
+                    page_title(app.route.path()).to_owned()
+                })
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
@@ -1123,6 +1246,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             } else {
                 main
             };
+            let main = crate::wallets::detail::track_position(app, main);
             // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
             let main = crate::nav::swipe_area(main);
             // The assistant's approval notice and closed bar sit under the page's scroll.
@@ -1177,21 +1301,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     }
     // The books just opened: the sunrise over where the lock stood, then the page fades in.
     layer.extend(crate::art::sunrise_overlay(app, tk));
-    let mut body = row().w_full().grow(1.0).min_h(0.0);
-    if !app.locked {
-        body = body.child(sidebar::view(app, tk, folded, layer));
-    } else {
-        body = body.pl(tk.r(0.375));
-    }
-    body = body.child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .h_full()
-            .pr(tk.r(0.375))
-            .pb(tk.r(0.375))
-            .child(panel),
-    );
+    body = body.child(column.pr(tk.r(0.375)).pb(tk.r(0.375)).child(panel));
     if app.prefs.right_panel_open
         && app.prefs.ai_features
         && !app.locked
@@ -1199,6 +1309,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     {
         body = body.child(crate::assistant::right_panel(app, cx, tk));
     }
+    body
+}
+
+fn frame(
+    app: &App,
+    cx: &mut Cx<App>,
+    tk: &Tk,
+    body: El,
+    bar: Option<El>,
+    layer: &mut Vec<El>,
+) -> El {
     // A press outside a non-modal popover (on anything that isn't a control) closes it; only
     // while one is open, so the window isn't a pressable group otherwise.
     let non_modal_open = matches!(
@@ -1215,14 +1336,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             s.shell.window_h = r[3];
         })
         .child(skip_link(app, tk, layer))
-        .child(titlebar::view(
-            app,
-            tk,
-            cx.chrome_insets(),
-            folded,
-            is_narrow,
-            layer,
-        ))
+        .children(bar)
         .child(body);
     // The mouse's Back and Forward buttons go back and forward anywhere (`crate::nav`). That
     // makes the root pressable: named "Close" while a press on it closes a popover, otherwise
@@ -1246,9 +1360,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     }
     if !app.locked {
         search::mount(app, tk, layer);
-    }
-    if app.shell.settings_open {
-        crate::settings::modal(app, cx, tk, layer);
     }
     sidebar::donate_dialog(app, tk, layer);
     overlays::toasts(app, tk, layer);

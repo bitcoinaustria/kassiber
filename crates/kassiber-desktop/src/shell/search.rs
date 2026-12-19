@@ -21,6 +21,7 @@ use crate::ui::ic;
 #[derive(Clone, Debug)]
 pub enum Action {
     Nav(String),
+    WalletHit(String, Option<u32>, Option<String>),
     Refresh,
     AddWallet,
     ProcessJournals,
@@ -538,7 +539,7 @@ impl WalletIndex {
 /// A transaction in both keeps its recent copy, which has the fuller record. Prepared with
 /// large snapshots, otherwise on the first typed search.
 #[derive(Clone, Debug)]
-pub(crate) struct TransactionIndex(Vec<(usize, String)>);
+pub(crate) struct TransactionIndex(Vec<(usize, String, f64)>);
 
 impl TransactionIndex {
     pub(crate) fn new(s: &Snapshot) -> Self {
@@ -554,18 +555,39 @@ impl TransactionIndex {
                         "{} {} {} {} {} {}",
                         tx.counter, tx.account, tx.tag, tx.tx_type, tx.external_id, tx.note
                     );
-                    (i, hay.to_lowercase())
+                    (i, hay.to_lowercase(), tx.amount_sat.abs())
                 })
                 .collect(),
         )
     }
 
     /// The eight best matches as (score, position): best first, ties in snapshot order.
-    fn best(&self, terms: &[String]) -> Vec<(u32, usize)> {
+    fn best(&self, terms: &[String], hide_amounts: bool) -> Vec<(u32, usize)> {
         const LIMIT: usize = 8;
         let mut best: Vec<(u32, usize)> = Vec::with_capacity(LIMIT);
-        for (i, hay) in &self.0 {
-            let s = score(hay, terms);
+        let sats = match terms {
+            [number] => number
+                .strip_suffix("sat")
+                .unwrap_or(number)
+                .parse::<i64>()
+                .ok(),
+            [number, unit] if unit == "sat" => number.parse::<i64>().ok(),
+            _ => None,
+        }
+        .map(i64::unsigned_abs)
+        .filter(|n| *n <= 2_100_000_000_000_000);
+        if hide_amounts && sats.is_some() {
+            return best;
+        }
+        for (i, hay, amount) in &self.0 {
+            let s = if let Some(n) = sats {
+                if *amount != n as f64 {
+                    continue;
+                }
+                3 * terms.len() as u32
+            } else {
+                score(hay, terms)
+            };
             if s == 0 {
                 continue;
             }
@@ -743,7 +765,7 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
             hit(fields, it);
         }
         let index = snap.search.get_or_init(|| TransactionIndex::new(snap));
-        for (s, i) in index.best(&terms) {
+        for (s, i) in index.best(&terms, app.prefs.hide_sensitive()) {
             let tx = snap
                 .txs
                 .get(i)
@@ -759,7 +781,11 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
                 "{} · {} · {}",
                 crate::format::tx_date(&tx.date, tx.conf > 0.0),
                 tx.tx_type,
-                crate::format::btc(tx.amount_sat / 1e8, 8, true)
+                if app.prefs.hide_sensitive() {
+                    "••••".to_owned()
+                } else {
+                    crate::format::btc(tx.amount_sat / 1e8, 8, true)
+                }
             );
             scored.push((
                 s,
@@ -804,6 +830,43 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
             ),
         ));
     }
+    if !app.prefs.hide_sensitive()
+        && let Some(snapshot) = app.snapshot()
+        && let Some(rows) = resolved.and_then(|v| v["matches"].as_array())
+    {
+        for r in rows {
+            let Some(c) = snapshot.connections.iter().find(|c| r["wallet"] == c.id) else {
+                continue;
+            };
+            let index = r["index"]
+                .as_u64()
+                .filter(|n| *n < 1 << 31)
+                .map(|n| n as u32);
+            let point = r["outpoint"].as_str().map(str::to_owned);
+            let value = point
+                .as_deref()
+                .or_else(|| r["address"].as_str())
+                .unwrap_or_default();
+            let detail = if let Some(label) = r["label"].as_str() {
+                format!("{label} · {value}")
+            } else if let Some(n) = r["amount_msat"].as_i64() {
+                format!("{} sat · {value}", n / 1000)
+            } else {
+                value.to_owned()
+            };
+            scored.push((
+                100,
+                item(
+                    Group::Wallets,
+                    &c.label,
+                    Some(detail),
+                    None,
+                    &I::WALLET,
+                    Action::WalletHit(c.id.clone(), index, point),
+                ),
+            ));
+        }
+    }
     scored.sort_by(|a, b| a.1.group.rank().cmp(&b.1.group.rank()).then(b.0.cmp(&a.0)));
     scored.into_iter().map(|(_, i)| i).collect()
 }
@@ -811,6 +874,7 @@ fn ranked(app: &App, q: &str, fixed: &Entries, resolved: Option<&Value>) -> Vec<
 /// What a list depends on besides the query and the resolved transaction.
 #[derive(PartialEq)]
 struct Scope {
+    hide_amounts: bool,
     lang: Lang,
     developer_tools: bool,
     ai_features: bool,
@@ -848,6 +912,7 @@ impl Cache {
 fn results(app: &App) -> Rc<Results> {
     let q = app.shell.search.text.trim();
     let scope = Scope {
+        hide_amounts: app.prefs.hide_sensitive(),
         lang: crate::i18n::lang(),
         developer_tools: app.prefs.developer_tools,
         ai_features: app.prefs.ai_features,
@@ -861,7 +926,7 @@ fn results(app: &App) -> Rc<Results> {
         .shell
         .resolved
         .as_ref()
-        .filter(|(rq, _)| rq == q)
+        .filter(|(rq, _)| rq == q && !app.prefs.hide_sensitive())
         .map(|(_, tx)| tx);
     let mut cache = app.shell.search_cache.borrow_mut();
     let cache = &mut *cache;
@@ -931,6 +996,9 @@ pub fn run(app: &mut App, action: Action) {
     app.shell.popup = None;
     match action {
         Action::Nav(href) => go(app, &href),
+        Action::WalletHit(id, index, point) => {
+            crate::wallets::detail::search_hit(app, &id, index, point)
+        }
         Action::Refresh => app.refresh_book_from_title_bar(false),
         Action::FullRescan => app.refresh_book_from_title_bar(true),
         // As from the app menu: the connection dialog opens once Connections shows.
@@ -941,8 +1009,7 @@ pub fn run(app: &mut App, action: Action) {
     }
 }
 
-/// How long typing must pause before a txid-shaped query is looked up (a typed txid would
-/// otherwise send one lookup per character from the 12th on).
+/// Wait until typing pauses before asking the daemon for local matches.
 pub const RESOLVE_DEBOUNCE: f64 = 0.25;
 
 fn on_change(s: &mut App, tx: &mut Tx) {
@@ -951,11 +1018,11 @@ fn on_change(s: &mut App, tx: &mut Tx) {
     let q = s.shell.search.text.trim().to_owned();
     let known = s.shell.resolving.as_ref().is_some_and(|(r, _)| *r == q)
         || s.shell.resolved.as_ref().is_some_and(|r| r.0 == q);
-    s.shell.resolve_due =
-        (looks_like_txid(&q) && !known).then_some((q, s.clock + RESOLVE_DEBOUNCE));
+    s.shell.resolve_due = (!s.prefs.hide_sensitive() && (2..=160).contains(&q.len()) && !known)
+        .then_some((q, s.clock + RESOLVE_DEBOUNCE));
 }
 
-/// Every frame: sends the lookup once typing paused (`ui.transactions.resolve`, a local read).
+/// Resolve transaction IDs separately from address, label and outpoint matches.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some((q, at)) = app.shell.resolve_due.clone() else {
         return false;
@@ -970,11 +1037,22 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if app.shell.search.text.trim() != q {
         return false;
     }
-    let ticket = app.send_ticket(
-        "ui.transactions.resolve",
-        json!({"query": q}),
-        "shell.resolve",
-    );
+    if app.locked || app.prefs.hide_sensitive() || app.shell.popup != Some(Popup::Search) {
+        return false;
+    }
+    let ticket = if looks_like_txid(&q) {
+        app.send_ticket(
+            "ui.transactions.resolve",
+            json!({"query":q}),
+            "shell.resolve",
+        )
+    } else {
+        app.send_ticket(
+            "ui.wallets.inspection",
+            json!({"action":"search","query":crate::ui::address::ungroup(&q).as_deref().unwrap_or(&q)}),
+            "shell.resolve",
+        )
+    };
     app.shell.resolving = Some((q, ticket));
     false
 }
@@ -993,8 +1071,10 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
     let Some((q, _)) = app.shell.resolving.take() else {
         return;
     };
-    let tx = if r.error.is_some() {
+    let tx = if r.error.is_some() || app.prefs.hide_sensitive() || app.locked {
         Value::Null
+    } else if r.kind == "ui.wallets.inspection" {
+        r.data.clone()
     } else {
         r.data.get("transaction").cloned().unwrap_or(Value::Null)
     };
@@ -1031,7 +1111,6 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.shell.popup != Some(Popup::Search) {
         return;
     }
-    let k = tk.kit();
     let (placeholder, label) = match route_meta(app.route.path()) {
         Some(id) => (
             t(&format!("chrome:routeMeta.{id}.placeholder")),
@@ -1045,23 +1124,17 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let input = TextInput::new(&app.shell.search)
         .placeholder(placeholder)
         .label(label.clone())
-        .plain()
-        .height(tk.r(3.0))
-        .text_style(tk.tbase(400.0))
         .on_edit(|s: &mut App| &mut s.shell.search)
         .on_change(on_change)
-        .on_key(on_key)
-        .build(&k)
+        .on_key(on_key);
+    let input = crate::ui::fields::search_input(tk, input)
         .key("sh-search-input")
         .grow(1.0);
-    // `flex h-12 items-center gap-2.5 px-4`: the icon and a `text-base` input, no rule below.
     let head = row()
         .w_full()
         .h(tk.r(3.0))
-        .px(tk.r(1.0))
-        .gap(tk.r(0.625))
+        .px(tk.r(0.5))
         .center_y()
-        .child(ic(&I::SEARCH, tk.r(1.0), tk.muted_fg))
         .child(input);
     let found = results(app);
     let items = &found.items;
@@ -1351,6 +1424,35 @@ mod tests {
     fn frames(rt: &mut rune::Runtime<App>, n: usize) {
         for _ in 0..n {
             rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn wallet_hits_follow_the_query_and_do_not_leak_into_masked_results() {
+        let mut a = quiet_app();
+        a.overview = book(2);
+        a.prefs.privacy = crate::app::Privacy::Normal;
+        a.shell.search = rune::TextEdit::new("invoice");
+        a.shell.resolved = Some((
+            "invoice".into(),
+            json!({"matches":[{"wallet":"w1","address":"abc","label":"Invoice","index":12},{"wallet":"other","index":9}]}),
+        ));
+        let hits = found(&a, Group::Wallets);
+        assert_eq!(hits.len(), 1);
+        assert!(matches!(&hits[0].action,Action::WalletHit(id,Some(12),None) if id=="w1"));
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        assert!(found(&a, Group::Wallets).is_empty());
+        a.shell.toggle(Popup::Search);
+        assert!(a.shell.resolved.is_none());
+    }
+    #[test]
+    fn amounts_match_exact_whole_satoshis() {
+        let idx = TransactionIndex(vec![(0, "12345".into(), 12345.), (1, "".into(), 123.)]);
+        for terms in [vec!["123".into()], vec!["123".into(), "sat".into()]] {
+            assert!(idx.best(&terms, true).is_empty());
+            let hits = idx.best(&terms, false);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].1, 1);
         }
     }
 

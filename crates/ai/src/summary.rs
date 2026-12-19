@@ -134,6 +134,7 @@ fn component_effect(name: &str, arguments: &Value, action: &PyStr) -> Result<PyS
 pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr, AppError> {
     let name = tool.name.as_str();
     Ok(match name {
+        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot" => PyStr::from("Include all books in this workspace for this answer only?"),
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
             .py(&stripped(arguments,"attachment_id").unwrap_or_default())
@@ -515,6 +516,7 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 .py(&map_text(report, |report| report.replace('_', " ")))
                 .push(" as ")
                 .py(&map_text(format, kassiber_pytext::upper))
+                .push(if boolean(arguments,"include_snapshot")==Some(true) && format.is("pdf") && (report.is("austrian_e1kv") || report.is("summary")) {" including current holdings"}else{""})
                 .done(),
             _ => text("Export report artifact"),
         },

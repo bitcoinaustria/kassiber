@@ -475,14 +475,14 @@
     "rule": "The chat's next turn after one that ran out of rounds is told which calls that turn made and how each ended."
   },
   {
-    "id": "R67-cross-book-phrase",
-    "file": "crates/ai/src/planner.rs",
-    "find": "    \"all books\",\n",
-    "replace": "    \"all bookz\",\n",
+    "id": "R67-cross-book-consent",
+    "file": "crates/ai/src/chat/turn.rs",
+    "find": "return book_decision;",
+    "replace": "return book_decision.or(Some(\"allow_once\"));",
     "expect_failing": [
-      "cross_book_reads_need_an_explicit_book_set_phrase"
+      "book_scope_is_one_explicit_decision_even_in_full_access"
     ],
-    "rule": "An explicit book-set phrase such as 'all books' allows cross-book reads."
+    "rule": "Only the user's decision in this answer can authorize reads of other books, even with full access."
   },
   {
     "id": "R67-receipt",

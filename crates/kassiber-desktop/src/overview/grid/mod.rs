@@ -68,12 +68,12 @@ impl Geo {
     pub fn new(tk: &Tk, width: f32) -> Geo {
         // The app's card gap (`Tk::card_gap`) between tiles, across and down.
         let gap = tk.card_gap();
-        // An even count, so two Medium tiles always fill a row and nothing strands a column.
+        // A single column on narrow pages, otherwise an even count, so two Medium tiles always fill a row and nothing strands a column.
         // Six columns from a 1 510 pt page (the 1 920 pt window, or 1 728 pt with the sidebar
         // collapsed), so the default's right column of Recent transactions over Holdings by
         // Source holds wherever a tile can stay at least 15 rem wide.
         let fit = ((width + gap) / (tk.r(MIN_COL) + gap)).floor() as i32;
-        let cols = (fit / 2 * 2).clamp(2, 6) as u8;
+        let cols = (fit / 2 * 2).clamp(1, 6) as u8;
         let col_w = ((width - f32::from(cols - 1) * gap) / f32::from(cols)).max(1.0);
         // At least 1 pt, the floor the row heights clamp to: a page squeezed behind the maximized
         // side panel is narrower than one column.

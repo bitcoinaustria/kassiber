@@ -3,7 +3,6 @@
 //! processed entries worklist with search, a date sort, the active-filter strip and pages of 8.
 
 use rune::{Color, Cx, El, TextEdit, col, row, text};
-use rune_kit::TextInput;
 use serde_json::Value;
 
 use super::common::{self as c, Tone, sens, tnum};
@@ -381,7 +380,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let _ = layer;
     let data = match &app.reports.ledger.journals.events {
         Load::Idle | Load::Loading => {
-            return c::screen_skeleton(tk, tk.r(13.0), c::win_w(app, cx) >= 1536.0).padding(0.0);
+            return c::screen_skeleton(tk, tk.r(13.0), c::page_w(app, cx, tk) >= tk.r(78.))
+                .padding(0.0);
         }
         Load::Failed(e) => {
             let msg = if e.is_empty() {
@@ -415,7 +415,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .unwrap_or_default();
     let ui = &app.reports.ledger.journals.table;
     let shown = filtered(&rows, ui, &owner);
-    let wide = c::win_w(app, cx) >= 1024.0;
+    let wide = c::page_w(app, cx, tk) >= tk.r(54.);
     let needs = summary["needsJournals"].as_bool().unwrap_or(false);
 
     // What the tab lists (Process journals sits in the page header, on both tabs).
@@ -496,22 +496,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     );
 
     // Card header: title and its line, the search on the right (below it when narrow).
-    let k = w::form_kit(tk);
-    let search = w::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        TextInput::new(&ui.search)
-            .placeholder(t("journals:reportable.searchPlaceholder"))
-            .label(t("journals:reportable.searchPlaceholder"))
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .height(tk.r(2.0))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.reports.ledger.journals.table.search)
-            .on_change(|a: &mut App, _| a.reports.ledger.journals.table.page = 0)
-            .build(&k)
-            .key("lg-rep-search"),
+        crate::ui::fields::clearable_search(
+            &ui.search,
+            |a: &mut App| &mut a.reports.ledger.journals.table.search,
+            Some(|a: &mut App| a.reports.ledger.journals.table.page = 0),
+        )
+        .placeholder(t("journals:reportable.searchPlaceholder"))
+        .label(t("journals:reportable.searchPlaceholder")),
     )
-    .radius(tk.r(0.375));
+    .key("lg-rep-search");
     let detail = summary["freshnessReason"].as_str().unwrap_or("");
     let desc = tr(
         "journals:review.tableDescription.detail",

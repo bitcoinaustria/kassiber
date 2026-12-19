@@ -536,7 +536,11 @@ pub fn error_notice(tk: &Tk, provider: &str, e: &ErrorInfo) -> El {
 
 /// `<code>` inside the guide's lists.
 fn code(tk: &Tk, s: &str) -> El {
-    text(s.to_owned()).font(tk.txs(400.0).mono()).color(tk.fg)
+    // Wraps in its column: Bitfinex's permission names run past half the dialog.
+    text(s.to_owned())
+        .font(tk.txs(400.0).mono())
+        .color(tk.fg)
+        .wrap()
 }
 
 /// `ExchangeApiSetupPanel`.
@@ -579,7 +583,7 @@ pub fn panel(
         for it in items {
             // A permission name stays verbatim; a locale key is explanatory prose.
             let item = if it.starts_with("connections:") {
-                text(t(it)).font(tk.txs(400.0)).color(tk.fg)
+                text(t(it)).font(tk.txs(400.0)).color(tk.fg).wrap()
             } else {
                 code(tk, it)
             };

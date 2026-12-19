@@ -140,6 +140,8 @@ plutil -lint -s "$contents/Info.plist"
 printf 'APPL????' > "$contents/PkgInfo"
 
 cp "$rune_bin" "$contents/MacOS/kassiber-ui"
+cp "$here/../licenses/ASYNC-HWI-LICENSE" "$contents/Resources/ASYNC-HWI-LICENSE"
+cp "$here/../licenses/BC-LIFEHASH-LICENSE" "$contents/Resources/BC-LIFEHASH-LICENSE"
 strip -x "$contents/MacOS/kassiber-ui"
 chmod 755 "$contents/MacOS/kassiber-ui"
 cp "$crate/packaging/icons/icon.icns" "$contents/Resources/icon.icns"

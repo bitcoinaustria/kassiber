@@ -20,6 +20,7 @@ fn clear(a: &mut App) {
         b.journals_needs_processing = false;
     }
     a.review.rv.tr.live = Some(Vec::new());
+    a.review.rv.readiness = crate::reports::report::model::CoreReadiness::Ready;
 }
 
 fn reconcile(a: &mut App, tools: bool) {

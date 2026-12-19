@@ -65,4 +65,4 @@ case "$(uname -s)" in
 esac
 
 cd crates/kassiber-desktop
-env "${build_env[@]}" cargo build --release --locked --no-default-features
+env "${build_env[@]}" cargo build --release --locked --no-default-features --features pro

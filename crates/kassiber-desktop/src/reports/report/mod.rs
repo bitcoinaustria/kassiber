@@ -13,6 +13,7 @@
 //! Exports run only from a press and write into the book's `exports/reports` folder. PDF exports
 //! offer a separate copy action. Other formats prompt for a copy immediately.
 
+pub(crate) mod blockers;
 mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
@@ -36,6 +37,7 @@ use crate::theme::Tk;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
     Year,
+    ExportYear,
     AuditScope,
     AuditCase,
     /// The wealth statement's cutoff-date calendar popover.
@@ -197,6 +199,8 @@ pub struct Ui {
     pub queue: VecDeque<Option<i32>>,
     pub wallets: Option<Vec<WalletChoice>>,
     pub wallets_requested: bool,
+    wallet_filter: rune::TextEdit,
+    wallet_draft: Vec<String>,
     /// A successful read stays cached across visits. A failure only blocks its own visit.
     wallet_request: Option<(u64, crate::app::Ticket)>,
     wallet_error: bool,
@@ -209,7 +213,8 @@ pub struct Ui {
     pub popup: Option<Popup>,
     /// Selected format while the export dialog is open.
     pub dialog: Option<Fmt>,
-    pub no_cover: bool,
+    pub summary_snapshot: bool,
+    pub tax_snapshot: bool,
     /// Opt in per visit to sharing book and wallet labels and transaction IDs.
     pub include_identifiers: bool,
     pub hidden_by_preview: bool,
@@ -262,6 +267,8 @@ impl Ui {
                 selected.retain(|id| choices.iter().any(|w| &w.id == id));
             }
         }
+        self.wallet_draft
+            .retain(|id| choices.iter().any(|w| &w.id == id));
         self.wallets = Some(choices);
     }
 
@@ -295,7 +302,10 @@ impl Ui {
         self.status = None;
         self.funds_pdf = None;
         self.dialog_press = None;
-        self.no_cover = false;
+        self.wallet_filter = rune::TextEdit::new("");
+        self.wallet_draft.clear();
+        self.summary_snapshot = false;
+        self.tax_snapshot = false;
         self.include_identifiers = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
@@ -879,7 +889,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
         Fmt::SummaryPdf => {
             let a = json!({
                 "year": year,
-                "include_snapshot": !ui.no_cover,
+                "include_snapshot": ui.summary_snapshot,
                 "wallets":ui.summary_wallets,
             });
             ("ui.reports.export_summary_pdf", a)
@@ -904,7 +914,10 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             "ui.reports.export_austrian_e1kv_xlsx",
             json!({"year": year}),
         ),
-        Fmt::Pdf if austrian => ("ui.reports.export_austrian_e1kv_pdf", json!({"year": year})),
+        Fmt::Pdf if austrian => (
+            "ui.reports.export_austrian_e1kv_pdf",
+            json!({"year": year,"include_snapshot":ui.tax_snapshot}),
+        ),
         Fmt::Csv => ("ui.reports.export_csv", json!({})),
         Fmt::Xlsx => ("ui.reports.export_xlsx", json!({})),
         Fmt::Pdf => ("ui.reports.export_pdf", json!({})),
@@ -1994,7 +2007,7 @@ mod transient_tests {
         assert_eq!(kind, "ui.reports.export_summary_pdf");
         assert_eq!(
             args,
-            json!({"year": 2024, "include_snapshot": true, "wallets":[]})
+            json!({"year": 2024, "include_snapshot": false,"wallets":[]})
         );
         // A wallet pick and the cover choice ride along; still no hand-built range.
         ui.wallets = Some(vec![
@@ -2010,11 +2023,11 @@ mod transient_tests {
             },
         ]);
         ui.summary_wallets = vec!["b".into()];
-        ui.no_cover = true;
+        ui.summary_snapshot = true;
         let (_, args) = request(&ui, Fmt::SummaryPdf, 2025, true, false);
         assert_eq!(
             args,
-            json!({"year": 2025, "include_snapshot": false, "wallets": ["b"]})
+            json!({"year": 2025, "include_snapshot": true, "wallets": ["b"]})
         );
         // Draft retry forwards `draft: true`.
         let (kind, args) = request(&ui, Fmt::YearHandoff, 2025, true, true);
@@ -2039,7 +2052,10 @@ mod transient_tests {
         ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
-        assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));
+        assert_eq!(
+            args,
+            json!({"year": 2025, "privacy_mode": true,"include_snapshot":false})
+        );
         let (kind, args) = request(&ui, Fmt::YearHandoff, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_year_handoff");
         assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));

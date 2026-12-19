@@ -742,7 +742,7 @@ fn profiles_scope(state: &Value) -> Result<PyStr, ToolError> {
     if get(state, "cross_book_read_allowed") != Some(&Value::Bool(true)) {
         return Err(AppError::new(
             "validation",
-            "A profile list requires an explicit all-books request",
+            "Reading other books requires consent for this answer",
         )
         .into());
     }
@@ -1065,6 +1065,18 @@ pub fn read_for_ai(
         };
         let payload = book.read(kind, &empty, "gui")?;
         return match name {
+            // The daemon status includes database-wide counts. The assistant
+            // gets active-book counts from workspace.health instead.
+            "status" if get(state, crate::failures::STATE_CHAT_TURN).is_some() => Ok(only(
+                &payload,
+                &[
+                    "version",
+                    "schema_version",
+                    "database_encrypted",
+                    "current_workspace",
+                    "current_profile",
+                ],
+            )),
             "ui.profiles.snapshot" => profiles_for_ai(&payload, &workspace.expect("checked above")),
             _ => Ok(payload),
         };
@@ -1163,24 +1175,12 @@ pub fn read_for_ai(
             Err(error) => Err(journal_verify_error(error)),
         },
         "ui.workspace.overview.snapshot" => {
-            if get(state, "cross_book_read_allowed") == Some(&Value::Bool(false)) {
-                return Err(AppError::new(
-                    "validation",
-                    "A book-set overview requires an explicit all-books request",
-                )
-                .into());
-            }
+            let frozen = profiles_scope(state)?;
             let requested = match get(arguments, "workspace_id") {
                 Some(Value::Str(text)) => Some(kassiber_pytext::strip_py(text)),
                 _ => None,
             };
-            let outside = match (&requested, get(state, "scope_workspace_id")) {
-                (None, _) => true,
-                (Some(requested), _) if requested.code_points().next().is_none() => true,
-                (Some(requested), Some(Value::Str(frozen))) => requested != frozen,
-                _ => false,
-            };
-            if outside {
+            if requested.as_ref() != Some(&frozen) {
                 return Err(AppError::new(
                     "validation",
                     "The AI book-set overview is limited to the chat's original workspace",
@@ -1215,6 +1215,11 @@ pub fn read_for_ai(
                 .into());
             }
             book.read(kind, &empty, "gui")
+        }
+        "ui.transactions.extremes" if get(state, crate::failures::STATE_CHAT_TURN).is_some() => {
+            let mut args = arguments.clone();
+            set(&mut args, "byMagnitude", Value::Bool(true));
+            book.read(kind, &args, "gui")
         }
         "ui.transactions.graph" => {
             refuse_unknown(arguments, &["transaction"], "AI transaction graph")?;
@@ -1651,6 +1656,12 @@ fn marked(mut marker: Vec<(Key, Value)>, rest: Vec<(&str, Value)>) -> Value {
 /// itself, the book-set overview once per book.
 pub fn partial_basis_for_ai(kind: &str, mut payload: Value) -> Value {
     fn assets(book: &mut Value) {
+        if let Some(mut fiat @ Value::Dict(_)) = get(book, "fiat").cloned() {
+            if !flag(&field(&fiat, "completeness"), "costBasisComplete") {
+                fiat = nulled(fiat, &["eurUnrealized", "eurRealizedYTD"]);
+                set(book, "fiat", fiat);
+            }
+        }
         let Some(Value::List(mut items)) = get(book, "otherAssets").cloned() else {
             return;
         };

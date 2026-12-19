@@ -185,6 +185,21 @@ fn go(a: &mut App, path: &str) {
 
 pub const SCENES: &[super::Scene] = &[
     ("reports-activity", |a| go(a, "/activity")),
+    #[cfg(all(feature = "tooling", feature = "pro"))]
+    ("reports-activity-sync", |a| {
+        go(a, "/activity");
+        activity::inject_sample(a);
+        let s = &mut a.reports.diag.act;
+        s.expanded.clear();
+        for (event, key) in s.events.iter_mut().zip([
+            "review:activity.sampleLabel",
+            "review:activity.sampleRate",
+            "review:activity.sampleGift",
+        ]) {
+            event["summary"] = serde_json::json!(crate::i18n::t_in(key, a.prefs.lang));
+        }
+        activity::transfer::sample(a);
+    }),
     ("reports-activity-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         go(a, "/activity");

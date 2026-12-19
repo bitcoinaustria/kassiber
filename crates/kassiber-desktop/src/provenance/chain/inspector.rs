@@ -219,7 +219,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, stacked: bool) -> Option<El
             fact(tk, &t("chainAnalysis:kind"), &json!(n.kind)),
             fact(tk, &t("chainAnalysis:txid"), &json!(n.txid)),
             fact(tk, &t("chainAnalysis:outpoint"), &json!(n.outpoint)),
-            fact(tk, &t("chainAnalysis:address"), &json!(n.address)),
+            fact(
+                tk,
+                &t("chainAnalysis:address"),
+                &json!(n.address.as_deref().map(crate::ui::address::grouped)),
+            ),
             fact(
                 tk,
                 &t("chainAnalysis:network"),

@@ -2,15 +2,16 @@
 //! tolerantly (each field validated on its own; a missing or invalid one keeps its default, as
 //! the web store's `merge` does), written deterministically, and the schema migrations.
 //!
-//! File shape (`schemaVersion` 1):
-//! `{"schemaVersion": 1, "ui": {<kb.ui field names>}, "lastRoute": "/connections",
+//! File shape (`schemaVersion` 2):
+//! `{"schemaVersion": 2, "ui": {<kb.ui field names>}, "lastRoute": "/connections",
 //!   "window": {"x", "y", "width", "height", "maximized"}}`.
 //! No secrets, amounts, txids, xpubs, descriptors or paths: book-scoped entries are keyed by a
 //! hash of the book's data root, routes keep only their first path segment.
-//! `identity` (the Welcome gate) is kept without paths: an opened folder is named by its book key,
+//! `launchBook` (the Welcome gate) is kept without paths: an opened folder is named by its book key,
 //! its path lives only in the approved-projects file (`onboarding::projects`).
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
@@ -18,7 +19,7 @@ use crate::app::{Currency, DEFAULT_SCALE, Privacy, ThemeMode};
 use crate::i18n::Lang;
 use crate::overview::holdings_model::HoldingsView;
 
-pub const SCHEMA_VERSION: u64 = 1;
+pub const SCHEMA_VERSION: u64 = 2;
 pub(super) const BACKUP_SETTING: &str = "excludeUnencryptedFromBackups";
 
 /// `appLockPolicy`.
@@ -107,6 +108,7 @@ pub struct UiPrefs {
     pub chat_modes: BTreeMap<String, &'static str>,
     /// `bookChartPeriods`: book key → period key (`auto`, `30days` … `all`, a year).
     pub book_periods: BTreeMap<String, String>,
+    pub wallet_options: BTreeMap<String, String>,
     /// `tableSorts`: table → remembered sort (`None` = deliberately unsorted). Absent tables
     /// keep their own default.
     pub table_sorts: BTreeMap<&'static str, Option<Sort>>,
@@ -118,9 +120,8 @@ pub struct UiPrefs {
     pub overview_layout: crate::overview::grid::model::Layout,
     /// Rune only: the page to reopen (first path segment).
     pub last_route: Option<String>,
-    /// `identity`: who setup made the app for, without paths (`onboarding::model::Identity`);
-    /// None shows Welcome.
-    pub identity: Option<crate::onboarding::model::Identity>,
+    /// The minimum needed to reopen the last book. None shows Welcome.
+    pub launch_book: Option<crate::onboarding::model::LaunchBook>,
     /// `firstSyncDone`: book identity key → its first sync finished.
     pub first_sync_done: BTreeMap<String, bool>,
     /// Rune only (`touchIdAsked`): the books (`book_key`) whose lock screen already offered
@@ -177,22 +178,18 @@ impl Default for UiPrefs {
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             book_periods: BTreeMap::new(),
+            wallet_options: Default::default(),
             table_sorts: BTreeMap::new(),
             holdings_view: HoldingsView::default(),
             overview_layout: Default::default(),
             last_route: None,
-            identity: None,
+            launch_book: None,
             first_sync_done: BTreeMap::new(),
             touch_id_asked: Default::default(),
             touch_id_saved: Default::default(),
             star_prompt: Default::default(),
         }
     }
-}
-
-/// A book identity key (`bookIdentityKey`): a data root's hash, or `id:<workspace>/<profile>`.
-fn is_identity_key(k: &str) -> bool {
-    is_book_key(k) || (k.starts_with("id:") && k.len() > 3 && k.chars().count() <= 2 * MAX_NAME + 4)
 }
 
 // ---- Normalizers (the web store's) ----------------------------------------------------------------
@@ -408,16 +405,36 @@ impl UiPrefs {
                 .take(MAX_PROFILES)
                 .collect(),
             book_periods,
+            wallet_options: ui["walletOptions"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| {
+                    let value = v.as_str()?;
+                    if k.len() != 64
+                        || !k.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !(value == "unlock"
+                            || value.strip_prefix("check:").is_some_and(|s| {
+                                (1..=7).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+                            })
+                            || matches!(value.as_bytes(), [b'1'..=b'9', b'0'..=b'5']))
+                    {
+                        return None;
+                    }
+                    Some((k.clone(), value.to_owned()))
+                })
+                .take(16384)
+                .collect(),
             table_sorts,
             holdings_view: HoldingsView::from_json(&ui["holdingsView"]),
             overview_layout: crate::overview::grid::model::Layout::from_json(&ui["overviewLayout"]),
             last_route: doc["lastRoute"].as_str().and_then(route_root),
-            identity: crate::onboarding::model::Identity::from_json(&ui["identity"]),
+            launch_book: crate::onboarding::model::LaunchBook::from_json(&ui["launchBook"]),
             first_sync_done: ui["firstSyncDone"]
                 .as_object()
                 .into_iter()
                 .flatten()
-                .filter(|(k, v)| is_identity_key(k) && v.as_bool() == Some(true))
+                .filter(|(k, v)| is_book_key(k) && v.as_bool() == Some(true))
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
@@ -536,6 +553,9 @@ impl UiPrefs {
             "assistantChatPermissionModes".into(),
             json!(self.chat_modes),
         );
+        if !self.wallet_options.is_empty() {
+            ui.insert("walletOptions".into(), json!(self.wallet_options));
+        }
         ui.insert("bookChartPeriods".into(), json!(self.book_periods));
         let mut sorts = Map::new();
         for (table, sort) in &self.table_sorts {
@@ -547,10 +567,17 @@ impl UiPrefs {
         }
         ui.insert("tableSorts".into(), Value::Object(sorts));
         ui.insert(
-            "identity".into(),
-            self.identity.as_ref().map_or(Value::Null, |i| i.to_json()),
+            "launchBook".into(),
+            self.launch_book
+                .as_ref()
+                .map_or(Value::Null, |i| i.to_json()),
         );
-        ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
+        let synced: BTreeMap<_, _> = self
+            .first_sync_done
+            .iter()
+            .filter(|(k, _)| is_book_key(k))
+            .collect();
+        ui.insert("firstSyncDone".into(), json!(synced));
         ui.insert("touchIdAsked".into(), json!(self.touch_id_asked));
         ui.insert("touchIdSaved".into(), json!(self.touch_id_saved));
         ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
@@ -626,13 +653,14 @@ pub struct Migrated {
 
 /// One migration per schema version, from that version to the next (`MIGRATIONS[v]` takes a
 /// version-`v` document). Add one and bump `SCHEMA_VERSION` to change the shape.
-const MIGRATIONS: [fn(Value) -> Value; SCHEMA_VERSION as usize] = [from_v0];
+type Migration = fn(Value, Option<&Path>) -> Value;
+const MIGRATIONS: [Migration; SCHEMA_VERSION as usize] = [from_v0, from_v1];
 
 /// v0: a `kb.ui`-shaped object without `schemaVersion` (flat, or zustand's
 /// `{"state": {...}, "version": n}` envelope). Applies the web's own legacy merges (the hide
 /// boolean → privacy mode, the two old panel widths → one, `overviewChartPeriods` →
 /// `bookChartPeriods`) and drops what never belongs on disk (`notifications`, `identity`).
-fn from_v0(raw: Value) -> Value {
+fn from_v0(raw: Value, _: Option<&Path>) -> Value {
     let mut ui = match raw.get("state") {
         Some(Value::Object(s)) => s.clone(),
         _ => raw.as_object().cloned().unwrap_or_default(),
@@ -678,8 +706,54 @@ fn from_v0(raw: Value) -> Value {
     doc
 }
 
+/// Discard cached identities even if the cached encryption flag is stale.
+fn from_v1(mut doc: Value, root: Option<&Path>) -> Value {
+    doc["schemaVersion"] = json!(2);
+    let Some(ui) = doc["ui"].as_object_mut() else {
+        return doc;
+    };
+    let old = ui.remove("identity").unwrap_or(Value::Null);
+    ui.remove("launchBook");
+    let label = |k: &str| {
+        old[k]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 200)
+    };
+    let mut synced = ui
+        .remove("firstSyncDone")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    if let (Some(name), Some(workspace)) = (label("name"), label("workspace")) {
+        let target = match &old["importedProject"] {
+            Value::Null => Some("launch"),
+            project => project["bookKey"].as_str().filter(|k| is_book_key(k)),
+        };
+        if let Some(target) = target {
+            ui.insert(
+                "launchBook".into(),
+                json!({
+                    "target": target,
+                    "encrypted": old["encrypted"] == true || old["databaseMode"] == "sqlcipher",
+                    "customBackend": old["backendSetupMode"] == "custom",
+                }),
+            );
+            // Only the remembered default book can be matched to a legacy name key.
+            let profile = label("profile").unwrap_or(name);
+            if target == "launch"
+                && synced.get(&format!("id:{workspace}/{profile}")) == Some(&Value::Bool(true))
+            {
+                synced.insert(book_key(root), Value::Bool(true));
+            }
+        }
+    }
+    synced.retain(|key, done| is_book_key(key) && *done == true);
+    ui.insert("firstSyncDone".into(), Value::Object(synced));
+    doc
+}
+
 /// Brings any file's JSON to the current schema.
-pub fn migrate(raw: Option<Value>) -> Migrated {
+pub fn migrate(root: Option<&Path>, raw: Option<Value>) -> Migrated {
     let Some(raw) = raw.filter(Value::is_object) else {
         return Migrated {
             doc: json!({}),
@@ -701,7 +775,7 @@ pub fn migrate(raw: Option<Value>) -> Migrated {
     }
     let mut doc = raw;
     for step in &MIGRATIONS[version as usize..] {
-        doc = step(doc);
+        doc = step(doc, root);
     }
     if !doc["ui"].is_object() {
         doc["ui"] = json!({});
@@ -760,6 +834,12 @@ mod tests {
             agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
+            wallet_options: [
+                ("a".repeat(64), "12".into()),
+                ("c".repeat(64), "unlock".into()),
+                ("d".repeat(64), "check:20999".into()),
+            ]
+            .into(),
             book_periods: [(
                 book_key(Some(std::path::Path::new("/b"))),
                 "2024".to_owned(),
@@ -783,16 +863,19 @@ mod tests {
                 l
             },
             last_route: Some("/connections".into()),
-            identity: Some(crate::onboarding::model::Identity {
-                name: "Private".into(),
-                workspace: "My Books".into(),
-                profile: "Private".into(),
-                country: "AT".into(),
-                encrypted: true,
-                imported: Some(book_key(Some(std::path::Path::new("/b")))),
-                ..Default::default()
-            }),
-            first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
+            launch_book: Some(
+                crate::onboarding::model::Identity {
+                    name: "Private".into(),
+                    workspace: "My Books".into(),
+                    profile: "Private".into(),
+                    country: "AT".into(),
+                    encrypted: true,
+                    imported: Some(book_key(Some(std::path::Path::new("/b")))),
+                    ..Default::default()
+                }
+                .launch_book(),
+            ),
+            first_sync_done: [(book_key(None), true)].into(),
             touch_id_asked: [book_key(Some(std::path::Path::new("/books/a/data")))].into(),
             touch_id_saved: [book_key(Some(std::path::Path::new("/books/b/data")))].into(),
             star_prompt: crate::star::Prompt {
@@ -977,9 +1060,9 @@ mod tests {
             "notifications": [{"title": "Sync failed", "body": "secret-ish"}],
             "identity": {"name": "My Books", "importedProject": {"dataRoot": "/Users/me/x"}},
         }, "version": 2});
-        let m = migrate(Some(raw));
+        let m = migrate(None, Some(raw));
         assert!(m.rewrite && !m.read_only);
-        assert_eq!(m.doc["schemaVersion"], 1);
+        assert_eq!(m.doc["schemaVersion"], SCHEMA_VERSION);
         assert!(
             m.doc["ui"].get("notifications").is_none() && m.doc["ui"].get("identity").is_none()
         );
@@ -992,19 +1075,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_sync_marker_follows_only_the_launch_root_and_invalid_imports_reopen_nothing() {
+        let root = Some(Path::new("/example/data"));
+        let mut old = json!({"schemaVersion":1, "ui":{
+            "identity":{"name":"Personal","workspace":"Group","profile":"Book"},
+            "firstSyncDone":{"id:Group/Book":true,"id:Other/Old":true}
+        }});
+        for launch in [None, root] {
+            let prefs = UiPrefs::read(&migrate(launch, Some(old.clone())).doc);
+            let id = prefs.launch_book.unwrap().resume();
+            assert!(id.imported.is_none());
+            assert_eq!(prefs.first_sync_done, [(book_key(launch), true)].into());
+        }
+        old["ui"]["identity"]["importedProject"] = json!({"dataRoot":"/invalid"});
+        let prefs = UiPrefs::read(&migrate(root, Some(old)).doc);
+        assert!(prefs.launch_book.is_none() && prefs.first_sync_done.is_empty());
+    }
+
+    #[test]
     fn current_files_load_without_rewrite_and_newer_ones_stay_untouched() {
-        let m = migrate(Some(json!({"schemaVersion": 1, "ui": {"theme": "light"}})));
+        let m = migrate(
+            None,
+            Some(json!({"schemaVersion": SCHEMA_VERSION, "ui": {"theme": "light"}})),
+        );
         assert!(!m.rewrite && !m.read_only);
         assert_eq!(UiPrefs::read(&m.doc).theme, ThemeMode::Light);
-        let m = migrate(Some(
-            json!({"schemaVersion": 99, "ui": {"theme": "light", "newThing": 1}}),
-        ));
+        let m = migrate(
+            None,
+            Some(json!({"schemaVersion": 99, "ui": {"theme": "light", "newThing": 1}})),
+        );
         assert!(m.read_only && !m.rewrite);
         assert_eq!(UiPrefs::read(&m.doc).theme, ThemeMode::Light);
         // Not an object, or a broken `ui`: defaults.
-        assert_eq!(migrate(Some(json!([1, 2]))).doc, json!({}));
+        assert_eq!(migrate(None, Some(json!([1, 2]))).doc, json!({}));
         assert_eq!(
-            UiPrefs::read(&migrate(Some(json!({"schemaVersion": 1, "ui": 5}))).doc),
+            UiPrefs::read(&migrate(None, Some(json!({"schemaVersion": 1, "ui": 5}))).doc),
             UiPrefs::default()
         );
     }

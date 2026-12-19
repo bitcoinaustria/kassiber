@@ -405,7 +405,8 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
         return None;
     }
     const MARK_CELL: f32 = crate::shell::overlays::LOCK_MARK_CELL;
-    let mark_w = crate::shell::wordmark::COLUMNS as f32 * MARK_CELL;
+    let pro = app.prefs.experimental_pro;
+    let mark_w = crate::shell::wordmark::columns(pro) as f32 * MARK_CELL;
     let mark_h = crate::shell::wordmark::ROWS as f32 * MARK_CELL;
     let (mx, my) = match app.dawn.mark {
         Some(m) => (m[0] - origin[0], m[1] - origin[1]),
@@ -426,7 +427,7 @@ pub fn sunrise_overlay(app: &App, tk: &Tk) -> Option<El> {
             .child(backdrop(app, w, h, &light))
             .child(
                 el().absolute(mx, my)
-                    .child(crate::shell::wordmark::wordmark(MARK_CELL, tk.fg, false)),
+                    .child(crate::shell::wordmark::wordmark(MARK_CELL, tk.fg, pro)),
             ),
     )
 }

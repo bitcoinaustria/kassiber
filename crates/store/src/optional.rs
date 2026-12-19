@@ -35,12 +35,37 @@ pub const PROVIDER_TRADE_HOLDS: &str = "provider_trade_holds";
 pub const MERCHANT_EVIDENCE: &str = "merchant_evidence";
 /// The owner's shared-transaction answers (`shared_answers`).
 pub const SHARED_ANSWERS: &str = "shared_answers";
-/// Every group and the table whose presence marks it started.
-const GROUPS: &[(&str, &str)] = &[
+/// Opt-in book history for cooperating replicas.
+pub(crate) const REVISION_LOOKUP: &str = "book_revision_lookup";
+pub const BOOK_REVISIONS: &str = "book_revisions";
+/// Explicit Bitcoin account groups. Never a source of funds.
+pub const BITCOIN_ACCOUNTS: &str = "bitcoin_accounts";
+/// Wallet-local label revisions and signature verification records.
+pub const BITCOIN_SIGNERS: &str = "bitcoin_signers";
+/// Concurrent offline proposals and wallet-local organization metadata.
+pub const BITCOIN_WORKSPACE: &str = "bitcoin_workspace";
+/// The original offline signing slot, kept for existing books.
+pub const BITCOIN_PROPOSALS: &str = "bitcoin_proposals";
+// A separate index-only group admits earlier books with signer events.
+// It joins on the next explicit signer write, never on a display read.
+const BITCOIN_SIGNER_LOOKUP: &str = "bitcoin_signer_lookup";
+/// Optional wallet checks, export history and key metadata.
+pub const BITCOIN_CHECKS: &str = "bitcoin_checks";
+/// Every group and the object whose presence marks it started. Append only:
+/// this order determines the bit assignments for device copies.
+pub(crate) const GROUPS: &[(&str, &str)] = &[
+    (BOOK_REVISIONS, "book_revisions"),
+    (BITCOIN_WORKSPACE, "bitcoin_pending"),
+    (BITCOIN_PROPOSALS, "bitcoin_proposals"),
+    (BITCOIN_SIGNERS, "bitcoin_signer_events"),
+    (BITCOIN_SIGNER_LOOKUP, "idx_bitcoin_signer_txid"),
+    (BITCOIN_ACCOUNTS, "bitcoin_account_memberships"),
     (BANK_STATEMENTS, "bank_statement_lines"),
     (PROVIDER_TRADE_HOLDS, "provider_trade_holds"),
     (MERCHANT_EVIDENCE, "merchant_evidence_records"),
+    (REVISION_LOOKUP, "idx_revision_by_device"),
     (SHARED_ANSWERS, "shared_transaction_answers"),
+    (BITCOIN_CHECKS, "bitcoin_wallet_checks"),
 ];
 
 fn fixture() -> &'static Value {
@@ -54,7 +79,7 @@ pub(crate) fn objects(group: &str) -> &'static [Value] {
     fixture()[group].as_array().expect("optional schema group")
 }
 
-fn presence_table(group: &str) -> &'static str {
+fn presence_object(group: &str) -> &'static str {
     GROUPS
         .iter()
         .find(|(name, _)| *name == group)
@@ -65,8 +90,15 @@ fn presence_table(group: &str) -> &'static str {
 /// Whether this book has started using `group`.
 pub fn present(conn: &Connection, group: &str) -> Result<bool> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-        [presence_table(group)],
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type=? AND name=?)",
+        [
+            if matches!(group, BITCOIN_SIGNER_LOOKUP | REVISION_LOOKUP) {
+                "index"
+            } else {
+                "table"
+            },
+            presence_object(group),
+        ],
         |r| r.get(0),
     )
     .map_err(map_sqlite_error)
@@ -84,6 +116,9 @@ pub fn ensure(conn: &Connection, group: &str) -> Result<()> {
             };
             conn.execute_batch(&create).map_err(map_sqlite_error)?;
         }
+    }
+    if group == BITCOIN_SIGNERS {
+        ensure(conn, BITCOIN_SIGNER_LOOKUP)?;
     }
     Ok(())
 }
@@ -158,6 +193,110 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let book = crate::Book::create(root.path(), None).unwrap();
         (root, book)
+    }
+
+    #[test]
+    fn bitcoin_accounts_are_opt_in_atomic_and_checked_on_reopen() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        assert!(!present(conn, BITCOIN_ACCOUNTS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_ACCOUNTS).unwrap());
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        ensure(&tx, BITCOIN_ACCOUNTS).unwrap();
+        tx.commit().unwrap();
+        crate::schema::verify(conn).unwrap();
+        conn.execute_batch("DROP INDEX idx_bitcoin_accounts_group")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
+    }
+
+    #[test]
+    fn wallet_checks_follow_encrypted_book_backups_and_wallet_deletion() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        let pass = Some("disposable test passphrase");
+        let source = crate::Book::create(root.path(), pass).unwrap();
+        let conn = source.connection();
+        assert!(!present(conn, BITCOIN_CHECKS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_CHECKS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_CHECKS).unwrap());
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_CHECKS).unwrap();
+        tx.execute_batch(
+            "INSERT INTO workspaces(id,label,created_at) VALUES('ws','Test','2026');
+            INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Test','2026');
+            INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+            VALUES('w','ws','p','Test','descriptor','{}','2026');
+            INSERT INTO bitcoin_wallet_checks VALUES('w','p','revision','test history')",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let mut target = crate::Book::create(copy.path(), pass).unwrap();
+        source.hot_backup(&mut target).unwrap();
+        drop(target);
+        assert!(crate::Book::open(copy.path(), Default::default()).is_err());
+        let restored = crate::Book::open(
+            copy.path(),
+            crate::OpenOptions {
+                passphrase: pass,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let db = restored.connection();
+        assert_eq!(
+            db.query_row("SELECT history FROM bitcoin_wallet_checks", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "test history"
+        );
+        db.execute("DELETE FROM wallets WHERE id='w'", []).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM bitcoin_wallet_checks", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn signer_history_is_optional_atomic_and_checked_on_reopen() {
+        let (_root, book) = book();
+        let conn = book.connection();
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        {
+            let tx = crate::write_transaction(conn).unwrap();
+            ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        }
+        assert!(!present(conn, BITCOIN_SIGNERS).unwrap());
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        tx.commit().unwrap();
+        crate::schema::verify(conn).unwrap();
+        assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_names")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_txid")
+            .unwrap();
+        crate::schema::verify(conn).unwrap();
+        let tx = crate::write_transaction(conn).unwrap();
+        ensure(&tx, BITCOIN_SIGNERS).unwrap();
+        tx.commit().unwrap();
+        assert!(present(conn, BITCOIN_SIGNER_LOOKUP).unwrap());
+        crate::schema::verify(conn).unwrap();
+        conn.execute_batch("DROP INDEX idx_bitcoin_signer_events_wallet")
+            .unwrap();
+        assert!(crate::schema::verify(conn).is_err());
     }
 
     #[test]

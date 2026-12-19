@@ -45,7 +45,7 @@ fn dialog(tk: &Tk, layer: &mut Vec<El>, key: &str, width: f32, content: El, clos
 
 /// `dialog` with its own `max-w` (`sm:max-w-lg` is 32 rem; `max-w-3xl!` 48 rem).
 #[allow(clippy::too_many_arguments)]
-fn dialog_capped(
+pub(super) fn dialog_capped(
     tk: &Tk,
     layer: &mut Vec<El>,
     key: &str,
@@ -164,6 +164,7 @@ pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     if o.explorer_open {
         explorer(app, tk, o, r, layer);
     }
+    super::confirmation::mount(app, tk, o, layer);
     if o.links_open {
         links(app, tk, o, layer);
     }
@@ -282,8 +283,7 @@ fn close_explorer(a: &mut App) {
 fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     use super::widgets::{Size, Variant, button, field, field_label, form_kit};
     let mut k = form_kit(tk);
-    // `font-mono text-xs` (TextArea draws in the kit's `ui` type).
-    k.ty.ui = tk.txs(400.0).mono();
+    k.metrics.text_area = Some(crate::ui::fields::area(tk, tk.txs(400.).mono()));
     let (urls, errors) = parse_links(&app.detail.links.text);
     // `Textarea min-h-32 font-mono text-xs`.
     let area = field(
@@ -859,7 +859,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
     if !reason.to_lowercase().contains("transfer_fee_implausible") {
         return None;
     }
-    let k = tk.kit();
+    let k = crate::ui::fields::form_kit(tk);
     let asset = opt_s(r, "asset").unwrap_or_else(|| "BTC".into());
     let outbound = draft::amount_btc(r);
     let (out_err, pay_err) = super::actions::split_errors(app, outbound);
@@ -880,7 +880,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
             .grow(1.0)
             .min_w(0.0)
             .child(text(label).font(tk.txs(500.0)).color(tk.fg))
-            .child(i.build(&k).key(key))
+            .child(crate::ui::fields::field(tk, i.build(&k).key(key)))
     };
     let mut out_field = input(
         &app.detail.split_out,

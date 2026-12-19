@@ -524,7 +524,6 @@ fn labelled(tk: &Tk, label: &str, field: El) -> El {
         .child(field)
 }
 
-/// shadcn `Input` (`h-9 rounded-md border-input px-3 md:text-sm`, `dark:bg-input/30`).
 #[allow(clippy::too_many_arguments)]
 fn input<F>(
     tk: &Tk,
@@ -539,7 +538,7 @@ fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
-    let k = crate::txdetail::widgets::form_kit(tk);
+    let k = crate::ui::fields::form_kit(tk);
     let style = if mono {
         tk.tsm(400.0).mono()
     } else {
@@ -553,11 +552,10 @@ where
         .text_style(style)
         .disabled(!enabled)
         .on_edit(on_edit);
-    let e = crate::txdetail::widgets::field(tk, i.build(&k).key(key).w_full());
-    if enabled { e } else { e.opacity(0.5) }
+    crate::ui::fields::field(tk, i.build(&k).key(key).w_full())
 }
 
-/// shadcn `SelectTrigger` (`h-9 w-full rounded-md border-input px-3 text-sm`, chevron).
+/// Form select with a trailing chevron.
 fn select_trigger(
     app: &App,
     tk: &Tk,
@@ -568,20 +566,10 @@ fn select_trigger(
     sel: Sel,
 ) -> El {
     let open = app.custody.comps.popup == Some(Popup::Select(sel.clone()));
-    let mut r = row()
+    let mut r = crate::ui::fields::select(tk)
         .key(key)
         .w_full()
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .fill(if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
         .role("combobox")
         .label(label.to_owned())
         .focusable(enabled)
@@ -597,11 +585,7 @@ fn select_trigger(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg).opacity(0.5));
     if enabled {
         r = crate::ui::popup::trigger(
-            r.hover(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.5)
-            } else {
-                tk.accent
-            }),
+            r,
             crate::ui::popup::Kind::Listbox,
             open,
             move |a: &mut App| super::toggle(a, Popup::Select(sel.clone())),
@@ -2341,7 +2325,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
     }
 
     // Evidence and notes.
-    let k = crate::txdetail::widgets::form_kit(tk);
+    let k = crate::ui::fields::form_kit(tk);
     let notes_label = t("review:swap.components.form.notes");
     let mut notes = TextArea::new(&f.notes)
         .label(notes_label.clone())
@@ -2351,7 +2335,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
     if enabled {
         notes = notes.on_edit(|a: &mut App| &mut a.custody.comps.form.as_mut().unwrap().notes);
     }
-    let notes = crate::txdetail::widgets::field(
+    let notes = crate::ui::fields::field(
         tk,
         notes.build(&k).key("cc-notes").min_h(tk.r(5.0)).w_full(),
     );

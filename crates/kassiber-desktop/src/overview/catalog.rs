@@ -41,6 +41,39 @@ pub static CATEGORIES: &[Category] = &[
     },
 ];
 
+// Device-only sources have no historical import format. The picker adds these
+// alongside the existing hardware entries when external signers are available.
+const fn device(id: &'static str, name: &'static str, icon: &'static [u8]) -> Source {
+    Source {
+        id,
+        title: Label::Name(name),
+        description: "connections:pro.launch",
+        category: "wallets",
+        planned: false,
+        dev_only: false,
+        path_label: None,
+        format_label: None,
+        details: "connections:pro.launch",
+        art: Art::File(icon, "svg", true),
+        size: Size::Natural,
+        frame: Frame::Default,
+        docs_href: None,
+    }
+}
+
+pub static DEVICES: &[Source] = &[
+    device(
+        "jade",
+        "Blockstream Jade",
+        include_bytes!("../../../../assets/logos/integrations/jade.svg"),
+    ),
+    device(
+        "specter-diy",
+        "Specter DIY",
+        include_bytes!("../../../../assets/logos/integrations/specter-diy.svg"),
+    ),
+];
+
 pub static SOURCES: &[Source] = &[
     Source {
         id: "descriptor",

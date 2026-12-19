@@ -44,6 +44,7 @@ mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
+mod transaction_hex;
 mod transactions;
 mod txdetail;
 mod ui;
@@ -216,6 +217,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
     }
     let page = match app.route.path() {
+        _ if settings::showing(app) => settings::page(app, &tk, &mut layer),
         "/overview" | "/" => overview::view(app, cx, &tk, &mut layer),
         "/transactions" => transactions::view(app, cx, &tk, &mut layer),
         // Dev harnesses, in tooling builds only: the graph section full-page
@@ -293,6 +295,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= reports::poll(app, tx);
     changed |= assistant::poll(app, tx);
     changed |= txdetail::follow_generation(app);
+    changed |= txdetail::confirmation::poll(app, tx);
     changed |= txdetail::collateral::poll(app);
     changed |= txdetail::graph::poll(app, tx);
     changed |= custody::poll(app, tx);
@@ -345,6 +348,11 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // The full-window settings page owns keyboard input. A suspended screen
+    // must not react to its shortcuts or consume input meant for a form.
+    if settings::showing(app) {
+        return settings::on_key(app, ev, tx);
+    }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
         || settings::on_key(app, ev, tx)
@@ -728,7 +736,10 @@ static SCENES: &[crate::app::Scene] = &[
         a.shell.search.focused = true;
     }),
     ("books", |a| a.shell.toggle(shell::Popup::Books)),
-    ("user-menu", |a| a.shell.toggle(shell::Popup::UserMenu)),
+    ("user-menu", |a| {
+        a.prefs.nav_collapsed = true;
+        a.shell.toggle(shell::Popup::Books)
+    }),
     ("refresh-menu", |a| {
         a.shell.toggle(shell::Popup::RefreshMenu)
     }),

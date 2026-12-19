@@ -369,7 +369,8 @@ fn action_width(tk: &Tk, c: &Value) -> f32 {
     } else {
         "review:inbox.transfers.pair"
     });
-    let text_w = label.chars().count() as f32 * tk.r(0.75) * 0.56;
+    // Measured in the button's font: a character estimate is narrower than macOS draws it.
+    let text_w = rune::text::measure(&label, &[], tk.txs(500.0), None).0 + 1.0;
     let icon = if review {
         0.0
     } else {
@@ -742,7 +743,8 @@ fn candidate_row(
                 .child(date)
                 .child(route)
                 .child(amount)
-                .child(col().w(tk.r(10.0)).min_w(tk.r(10.0)).child(kind))
+                // As the Review page: room for the evidence line without an orphaned word.
+                .child(col().w(tk.r(14.0)).min_w(tk.r(14.0)).child(kind))
                 .child(actions),
         )
     } else {

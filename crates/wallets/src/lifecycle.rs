@@ -305,6 +305,7 @@ fn list(conn: &Connection, profile: &str) -> Result<Py, AppError> {
             ("created_at", s(w.created_at)),
         ]));
     }
+    crate::draft::accounts::annotate(conn, profile, &mut out)?;
     Ok(Py::List(out))
 }
 /// `repo.accounts.resolve_account(...)["id"]`: exact id, then code, then a
@@ -557,6 +558,12 @@ pub(crate) fn execute_with_creation_source(
         }
     }
 }
+fn btcpay(config: &Value) -> bool {
+    config["sync_source"] == "btcpay"
+        || ["btcpay_lightning", "btcpay_provenance"]
+            .iter()
+            .any(|k| !config[*k].is_null())
+}
 fn write(
     conn: &kassiber_store::WriteLock<'_>,
     operation: Operation,
@@ -588,6 +595,8 @@ fn write(
             let id = identity.id;
             let created_at = identity.created_at;
             conn.execute("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES(?,?,?,?,?,?,?,?)",params![id,workspace_id,profile_id,account,label,kind,config::stored_json(&config),created_at]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,false)}else{database_error(e)})?;
+            kassiber_store::revisions::connection(conn, &profile_id, &id, "add", btcpay(&config))
+                .map_err(database_error)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &id)?)
         }
@@ -691,6 +700,16 @@ fn write(
             }
             let label = label.unwrap_or_else(|| w.label.clone());
             conn.execute("UPDATE wallets SET label=?,account_id=?,config_json=? WHERE id=?",params![label,account,config::stored_json(&config),w.id]).map_err(|e|if matches!(e,kassiber_store::rusqlite::Error::SqliteFailure(ref e,_) if e.code==kassiber_store::rusqlite::ErrorCode::ConstraintViolation){conflict(conn,&profile_id,&label,true)}else{database_error(e)})?;
+            if config != w.config || account != w.account_id || label != w.label {
+                kassiber_store::revisions::connection(
+                    conn,
+                    &profile_id,
+                    &w.id,
+                    "update",
+                    btcpay(&config) || btcpay(&w.config),
+                )
+                .map_err(database_error)?;
+            }
             refresh(conn, &w, &config)?;
             invalidate_journals(conn, &profile_id)?;
             details(&load(conn, &profile_id, &w.id)?)
@@ -711,6 +730,14 @@ fn write(
             if count != 0 && !cascade {
                 return Err(AppError::new("conflict",format!("Wallet '{}' has {count} transaction(s); pass --cascade to delete them too",w.label)).with_hint("Use --cascade to remove the wallet and all associated transactions/journal entries.").with_details(dict([("transactions",Py::from(count))])));
             }
+            kassiber_store::revisions::connection(
+                conn,
+                &profile_id,
+                &w.id,
+                "remove",
+                btcpay(&w.config),
+            )
+            .map_err(database_error)?;
             conn.execute("DELETE FROM wallets WHERE id=?", [&w.id])
                 .map_err(database_error)?;
             for source in ["onchain_wallet", "btcpay_wallet", "btcpay_provenance"] {

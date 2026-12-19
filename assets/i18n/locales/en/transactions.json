@@ -1,4 +1,16 @@
 {
+  "confirmation": {
+    "title": "Transaction confirmation",
+    "amounts": "Receipt amounts",
+    "original": "Original",
+    "both": "{{asset}} + EUR",
+    "euro": "EUR only",
+    "preview": "Preview transaction confirmation PDF",
+    "disclosure": "The PDF includes the amount and times. If it includes a transaction ID, others can look up the payment on the blockchain.",
+    "save": "Save PDF…",
+    "failed": "No confirmation is available for this entry. Check its status and network.",
+    "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
+  },
   "collateral": {
     "retry": "Review collateral again",
     "post": "Loan collateral",
@@ -47,6 +59,7 @@
     "layerTransition": "Bitcoin swap"
   },
   "detailHeader": {
+    "openChainAnalysis": "Open in Chain Analysis",
     "back": "Back to previous transaction",
     "valueThen": "FMV then",
     "valueNow": "marked now",
@@ -360,11 +373,13 @@
       "moveCount_other": "{{count}} moves",
       "inflow": "inflow",
       "outflow": "outflow",
-      "unpairedUnknown": "unpaired unknown",
+      "unpairedUnknown": "Unpaired count unavailable",
       "unpairedAndPaired": "{{unpaired}} unpaired · {{paired}} paired",
       "unpaired": "{{count}} unpaired",
       "paired": "{{count}} paired",
-      "reviewAndPending": "{{review}} review · {{pending}} pending"
+      "toReview": "{{count}} to review",
+      "pending": "{{count}} pending",
+      "failed": "{{count}} failed"
     },
     "aria": {
       "showIncoming": "Show incoming transactions",
@@ -656,7 +671,7 @@
     "included": "Included",
     "includedYes": "Included",
     "includedNo": "Excluded",
-    "technical": "Technical graph",
+    "technical": "Technical details",
     "inputCount": "Inputs",
     "outputCount": "Outputs",
     "networkFee": "Network fee",
@@ -836,7 +851,7 @@
     "autoSetting": {
       "heading": "Transaction details",
       "label": "Fill in transaction details from the wallet's backend",
-      "on": "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
+      "on": "Opening a transaction asks the wallet’s backend for missing spent amounts. Expanding the hex view can also retrieve missing bytes from your own Electrum server by transaction ID.",
       "off": "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
       "fixed": "On. Without a preference file it cannot be changed here.",
       "failed": "The setting could not be saved."
@@ -917,8 +932,8 @@
         "addsInputs_other": "the amounts of {{count}} spent inputs, and with them the fee and fee rate.",
         "sendsTo": "“{{button}}” sends the transaction id {{txid}}, and for missing input amounts the ids of the transactions it spends, to the first of these that answers:",
         "asks": "“{{button}}” sends the transaction id {{txid}} to {{first}} first{{rest}}. That server sees your IP address; the approval covers this transaction only.",
-        "asksMore_one": ", then if needed {{count}} other configured backend (Network & data sources lists it)",
-        "asksMore_other": ", then if needed {{count}} other configured backends (Network & data sources lists them)",
+        "asksMore_one": ", then if needed {{count}} other configured backend (listed in Technical details)",
+        "asksMore_other": ", then if needed {{count}} other configured backends (listed in Technical details)",
         "footnote": "That server sees your IP address and when you asked. The approval covers this transaction only; the next one asks again.",
         "contactsNone": "No configured {{chain}} backend matches this transaction's network ({{network}}). “{{button}}” would report that without contacting anything.",
         "offline": "Offline mode is on, so the lookup is switched off and nothing is sent. Turn on “{{online}}” in the title bar's connection panel to use it.",
@@ -1267,6 +1282,7 @@
       "linked": "Linked"
     },
     "banner": {
+      "inMempool": "In mempool · Waiting for the first block confirmation. No further signature needed.",
       "journalQuarantine": "Journal quarantine",
       "missingFiatPrice": "Missing fiat price",
       "noPricingSource": "No pricing source",

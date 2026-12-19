@@ -54,7 +54,7 @@
       "subtitle": "Refresh local report-ready journal state"
     },
     "sync-wallets": {
-      "title": "Refresh book set",
+      "title": "Refresh active book",
       "subtitle": "Sync sources, rates, and journals"
     },
     "add-wallet": {

@@ -430,6 +430,9 @@
       "encrypted": {
         "title": "Encrypted by default"
       },
+      "externalSigning": {
+        "title": "External signing only"
+      },
       "watchOnly": {
         "title": "Watch-only"
       }

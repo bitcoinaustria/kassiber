@@ -1,7 +1,7 @@
 //! The period nav (PeriodPicker + PeriodYearMenu + Export) and the workbench card: six metric
 //! tiles and the flow chart (TransactionWorkbench.tsx).
 
-use rune::{Color, Cx, El, Shadow, col, el, oklch, row, text};
+use rune::{Color, Cx, El, col, el, oklch, row, text};
 use rune_kit::{Placement, popover};
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -
     }
 }
 
-/// The sticky row over the page: period chips and year menu left, Export (or, expanded, the
+/// Page controls: period chips and year menu left, Export (or, expanded, the
 /// table's actions) right.
 pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
@@ -75,26 +75,30 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         segments.push(chip);
     }
-    let mut pill = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(crate::ui::segmented(tk, segments).focus_group());
+    let mut pill = row().gap(tk.r(0.85)).center_y();
     let years = ui.years();
+    let title = crate::shell::page_title(app.route.path());
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
-        let label = match resolved {
-            Period::Year(y) => y.to_string(),
-            _ => t("common:period.year"),
+        let name = match resolved {
+            Period::Year(y) => format!("{title} · {y}"),
+            _ => title.to_owned(),
         };
-        // PeriodYearMenu: a toolbar menu trigger; the chosen year is its label.
-        let trigger = crate::ui::button::trigger(tk, "txs-year-trigger", None, &label, true)
-            .label(t("common:period.yearMenuAria"))
-            .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
-                a.txs.popup = if a.txs.popup == Some(Popup::Year) {
-                    None
-                } else {
-                    Some(Popup::Year)
-                }
-            });
+        let trigger = crate::shell::context_title(
+            tk,
+            "txs-year-trigger",
+            &name,
+            tk.tlg(600.),
+            ui.popup == Some(Popup::Year),
+        )
+        .help(t("common:period.yearMenuAria"))
+        .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
+        .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
+            a.txs.popup = if a.txs.popup == Some(Popup::Year) {
+                None
+            } else {
+                Some(Popup::Year)
+            }
+        });
         let this_year = today().y;
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
@@ -134,7 +138,20 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         }
         pill = pill.child(trigger);
+    } else {
+        pill = pill.child(
+            text(title)
+                .font(tk.tlg(600.))
+                .color(tk.fg)
+                .role("heading")
+                .level(1),
+        );
     }
+    pill = pill.child(
+        crate::ui::segmented(tk, segments)
+            .key("txs-ranges")
+            .focus_group(),
+    );
     let right = if ui.expanded {
         super::table::actions(app, tk, layer)
     } else {
@@ -163,15 +180,6 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .fill(tk.background)
-        .sticky_top(0.0)
-        .stuck_shadow(Shadow {
-            y: 6.0,
-            blur: 12.0,
-            spread: -6.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.12 }),
-            ..Shadow::default()
-        })
         .role("toolbar")
         .label(t("transactions:period.auto"))
         // A page narrowed by the detail panel scrolls the chips sideways rather than pushing
@@ -409,13 +417,18 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
             )
             .ink(amber)
             .glyph_ink(amber)
-            .line(tr(
-                "transactions:workbench.meta.reviewAndPending",
-                &[
-                    ("review", &format::count(review)),
-                    ("pending", &format::count(pending)),
-                ],
-            ))
+            .line(
+                [
+                    (review, "transactions:workbench.meta.toReview"),
+                    (pending, "transactions:workbench.meta.pending"),
+                    (failed, "transactions:workbench.meta.failed"),
+                ]
+                .into_iter()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, key)| tc(key, count, &[]))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            )
             .fade(fade)
             .link(
                 t("transactions:workbench.aria.showReviewQueue"),

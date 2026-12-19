@@ -149,7 +149,7 @@ pub fn close_top(app: &mut App) -> bool {
     false
 }
 
-/// The small dialogs that still overlay the modal: the rate-rebuild and yes/no confirmations
+/// The small dialogs that overlay the page: the rate-rebuild and yes/no confirmations
 /// and the discard prompt of a sub-page.
 pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.settings.market.rebuild_open {

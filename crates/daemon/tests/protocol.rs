@@ -70,7 +70,13 @@ fn ready_comes_first_without_a_request_id() {
         format!(
             "{{\"kind\":\"daemon.ready\",\"schema_version\":1,\"data\":{{\"version\":\"0.22.78\",\"supported_kinds\":[{}]}}}}",
             supported_kinds()
-                .iter()
+                .into_iter()
+                // This session has no desktop opt-ins. Compiled capabilities
+                // must stay out of the greeting until explicitly enabled.
+                .filter(|kind| {
+                    !kassiber_daemon::PRO_KINDS.contains(kind)
+                        && !matches!(*kind, kassiber_daemon::BOOK_EXCHANGE | "ui.onboarding.receive")
+                })
                 .map(|k| format!("\"{k}\""))
                 .collect::<Vec<_>>()
                 .join(",")

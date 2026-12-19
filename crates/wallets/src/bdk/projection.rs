@@ -25,6 +25,24 @@ fn output(output: &TxOut) -> Value {
     json!({"value":output.value.to_sat(),"scriptpubkey":output.script_pubkey.to_hex_string()})
 }
 impl Prepared {
+    /// Project a freshly constructed test wallet through the real record and
+    /// inventory builders, without creating an Electrum client.
+    #[cfg(all(feature = "test-hooks", feature = "pro"))]
+    pub fn from_fixture(mut wallet: Wallet) -> Self {
+        let canonical_txids = wallet
+            .transactions()
+            .map(|tx| tx.tx_node.txid.to_string())
+            .collect();
+        Self {
+            aggregate: wallet.take_staged().expect("new test wallet"),
+            wallet,
+            canonical_txids,
+            retracted_external_ids: BTreeSet::new(),
+            rebuilt: false,
+            full_scan: true,
+        }
+    }
+
     /// Assemble the complete JSON-only observer update. Output inventory is a
     /// full snapshot even when every confirmed transaction record is reused.
     pub fn update(

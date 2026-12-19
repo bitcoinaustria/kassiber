@@ -29,9 +29,17 @@ fn desktop_list(name: &str) -> BTreeSet<String> {
         .unwrap_or_else(|| panic!("{name} not found in the desktop kinds.rs"));
     let body = &text[start..];
     let end = body.find("\n];").expect("list end");
+    let mut pro_only = false;
     body[..end]
         .lines()
         .skip(1)
+        .filter(|line| {
+            if line.trim() == "#[cfg(feature = \"pro\")]" {
+                pro_only = true;
+                return false;
+            }
+            !std::mem::take(&mut pro_only) || cfg!(feature = "pro")
+        })
         .map(|line| line.split("//").next().unwrap_or(""))
         .flat_map(|line| {
             line.split('"')
@@ -117,5 +125,32 @@ fn extension_pages_are_local_desktop_only() {
         assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
         assert!(kassiber_ai::get_tool(kind).is_none());
         assert!(kassiber_mcp::tools::entry_for(&kassiber_pyjson::PyStr::from(kind)).is_none());
+    }
+}
+
+#[test]
+fn draft_is_pro_desktop_only() {
+    for kind in [
+        "ui.wallets.configuration",
+        "ui.wallets.inspection",
+        "ui.wallets.watch",
+        "ui.wallets.draft",
+        "ui.wallets.policy",
+        "ui.wallets.signatures",
+        "ui.wallets.signers",
+        "ui.wallets.broadcast",
+        "ui.wallets.peer",
+        "ui.books.exchange",
+        "ui.onboarding.receive",
+    ] {
+        let enabled = matches!(
+            kind,
+            "ui.wallets.inspection" | "ui.wallets.configuration" | "ui.wallets.watch"
+        ) || cfg!(feature = "pro");
+        assert_eq!(supported().contains(kind), enabled);
+        assert_eq!(desktop_allowlist().contains(kind), enabled);
+        assert!(!desktop_list("AI_RUNTIME_KINDS").contains(kind));
+        assert!(!read("crates/ai/src/data/catalog.json").contains(kind));
+        assert!(!read("crates/daemon/src/ai_tools.rs").contains(kind));
     }
 }

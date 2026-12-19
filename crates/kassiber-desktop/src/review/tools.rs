@@ -5,7 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Placement, TextInput};
+use rune_kit::Placement;
 use serde_json::{Value, json};
 
 use super::kit;
@@ -889,22 +889,19 @@ fn comparison(
     let views = crate::ui::segmented(tk, items)
         .role("radiogroup")
         .label(t("review:reconcile.tools.views.label"));
-    let fk = crate::txdetail::widgets::form_kit(tk);
-    let search = crate::txdetail::widgets::field(
+
+    let search = crate::ui::fields::search_input(
         tk,
-        TextInput::new(&s.query)
-            .label(t("review:reconcile.tools.search"))
-            .placeholder(t("review:reconcile.tools.search"))
-            .height(tk.r(2.0))
-            .width(None)
-            .leading_icon(&I::SEARCH)
-            .leading_icon_size(tk.r(0.875))
-            .text_style(tk.tsm(400.0))
-            .on_edit(|a: &mut App| &mut a.review.tools.query)
-            .on_change(|a: &mut App, _tx: &mut Tx| a.review.tools.limit = PAGE)
-            .build(&fk)
-            .key("rc-tools-search"),
-    );
+        crate::ui::fields::clearable_search(
+            &s.query,
+            |a: &mut App| &mut a.review.tools.query,
+            Some(|a: &mut App| a.review.tools.limit = PAGE),
+        )
+        .label(t("review:reconcile.tools.search"))
+        .placeholder(t("review:reconcile.tools.search"))
+        .width(None),
+    )
+    .key("rc-tools-search");
     top = top.child(
         row()
             .w_full()
@@ -986,7 +983,16 @@ fn wallet_list(app: &App, tk: &Tk, pairs: &[Value], selected: &str, tool: &str, 
         None,
         issues,
     )];
-    for p in pairs {
+    // Paired wallets first, then each unpaired group under one heading (wide), instead of the
+    // same "Not in the … file" line and info mark on every row.
+    let rank = |p: &&Value| match s(p, "state").as_str() {
+        "paired" => 0,
+        "kassiber_only" => 1,
+        _ => 2,
+    };
+    let mut ordered: Vec<&Value> = pairs.iter().collect();
+    ordered.sort_by_key(rank);
+    for p in ordered {
         let names = p["tool_names"]
             .as_array()
             .map(|a| {
@@ -1018,11 +1024,33 @@ fn wallet_list(app: &App, tk: &Tk, pairs: &[Value], selected: &str, tool: &str, 
     } else {
         row().gap(tk.r(0.25))
     };
+    let group_size = |state: &str| pairs.iter().filter(|p| s(p, "state") == state).count();
+    let mut group = String::new();
     for (key, title, detail, pair, count) in entries {
         let on = key == selected;
-        let unpaired = pair.is_some_and(|p| s(p, "state") != "paired");
-        let badge = if unpaired {
+        let state = pair.map(|p| s(p, "state")).unwrap_or_default();
+        let unpaired = pair.is_some() && state != "paired";
+        if wide && unpaired && state != group {
+            group = state.clone();
+            ul = ul.child(
+                text(format!("{} ({})", detail, group_size(&state)))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .px(tk.r(0.625))
+                    .pt(tk.r(0.75))
+                    .pb(tk.r(0.25)),
+            );
+        }
+        let detail = if wide && unpaired {
+            String::new()
+        } else {
+            detail
+        };
+        let badge = if unpaired && !wide {
             ic(&I::INFO, tk.r(1.0), tk.muted_fg)
+        } else if unpaired {
+            el()
         } else if count > 0 {
             amber(count)
         } else {

@@ -79,12 +79,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
                 .w_full()
                 .max_w(width * if page { 0.72 } else { 0.82 })
                 .child(
-                    row()
-                        .w_full()
-                        .radius(tk.r(1.0))
-                        .fill(message_fill(tk))
-                        .border(1.0, tk.input)
-                        .border_layout()
+                    crate::ui::fields::editor(tk, row().w_full())
                         .px(tk.r(0.75))
                         .py(tk.r(0.5))
                         .child(field),
@@ -237,9 +232,21 @@ pub(super) struct Log<'a> {
     pub trailing: bool,
 }
 
+pub(super) fn report_blocked(c: &ToolCall) -> bool {
+    c.status == ToolStatus::Error
+        && (c.name.starts_with("ui.reports.") || c.name == visual::TOOL)
+        && (c.reason.as_deref() == Some("custody_quantity_unresolved")
+            || c.result
+                .as_ref()
+                .is_some_and(|r| r["error"]["code"] == "custody_quantity_unresolved"))
+}
+
 /// A call the user has to see: consent, errors, denials, applied changes and input requests stay
 /// as cards after the work timeline rather than folding into it.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
+    if report_blocked(c) || (approval::books(&c.name) && c.status == ToolStatus::Pending) {
+        return false;
+    }
     matches!(
         c.status,
         ToolStatus::AwaitingConsent | ToolStatus::Error
@@ -783,6 +790,14 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             approval::receipt_card(app, tk, v)
         });
     }
+    let review = super::insights::review(app, tk, m).or_else(|| super::insights::blocked(tk, m));
+    let has_review = review.is_some();
+    if let Some(card) = review {
+        c = c.child(card);
+    }
+    if let Some(card) = super::insights::extremes(app, tk, m) {
+        c = c.child(card);
+    }
     let visuals: Vec<_> = m.tool_calls.iter().filter_map(visual::parse).collect();
     for v in &visuals {
         c = c.child(visual::card(app, tk, v, wide, layer));
@@ -880,7 +895,10 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             answer = answer.child(d);
         }
         c = c.child(answer);
-        let f = facts(m);
+        let mut f = facts(m);
+        if has_review || visuals.iter().any(|v| v.source == "readiness") {
+            f.retain(|(source, _, _)| source != &t("assistant:facts.reportReadiness"));
+        }
         if !f.is_empty() {
             let cards: Vec<El> = f
                 .into_iter()

@@ -20,6 +20,7 @@ pub(crate) enum Zoom {
 pub(crate) struct Viewer {
     page: u64,
     ticket: Option<Ticket>,
+    collateral: Option<String>,
     sheets: Vec<Sheet>,
     detail: Option<(u64, Image)>,
     layout: Option<Layout>,
@@ -183,6 +184,7 @@ impl Viewer {
         Self {
             page,
             ticket: Some(ticket),
+            collateral: None,
             zoom,
             status_pending: previous
                 .is_none_or(|(p, keep_status)| !keep_status || p.layout.is_none()),
@@ -216,6 +218,12 @@ impl Viewer {
         let mut next = Self {
             page: self.page,
             ticket: None,
+            collateral: reply.error.as_ref().and_then(|_| {
+                super::report::model::collateral_target(
+                    &reply.error_detail["code"],
+                    &reply.error_detail["details"],
+                )
+            }),
             zoom: self.zoom,
             sheets: Vec::new(),
             detail: None,
@@ -732,13 +740,61 @@ impl Viewer {
             .min_w(0.)
             .fill(bg)
             .child(top);
+        self.paper(
+            tk,
+            controls,
+            body,
+            width,
+            (height - head_h).max(tk.r(14.)),
+            ready,
+        )
+    }
+
+    pub fn pages(&self) -> Option<u64> {
+        self.layout.as_ref().map(|layout| layout.pages)
+    }
+
+    pub fn embedded(&self, tk: &Tk, controls: Controls, width: f32, height: f32) -> El {
+        let body = col()
+            .key("rep-embedded-paper")
+            .instant_changes()
+            .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+            .size(width, height)
+            .fill(if tk.dark {
+                tk.chrome
+            } else {
+                tk.fg.alpha(0.065)
+            });
+        self.paper(tk, controls, body, width, height, self.ready())
+    }
+
+    fn paper(
+        &self,
+        tk: &Tk,
+        controls: Controls,
+        body: El,
+        width: f32,
+        space: f32,
+        ready: bool,
+    ) -> El {
         if self.failed() {
-            return body
-                .padding(tk.page_pad())
-                .gap(tk.section_gap())
-                .child(crate::ui::error_box(tk, t("reports:print.failed")));
+            return body.padding(tk.page_pad()).gap(tk.section_gap()).child(
+                if let Some(id) = &self.collateral {
+                    use super::report::blockers::{Action, notice};
+                    notice(
+                        tk,
+                        "print-collateral",
+                        &t("reports:readiness.coreBlocked.title"),
+                        &t("reports:readiness.loanReturn"),
+                        Some(Action::Collateral(id.clone())),
+                        None,
+                    )
+                } else {
+                    crate::ui::error_box(tk, t("reports:print.failed"))
+                },
+            );
         }
-        let space = (height - head_h).max(tk.r(14.));
+
         // The report template starts on portrait A4. Use only its paper
         // geometry until the service returns the actual page dimensions.
         let (aspect, natural_width) = self

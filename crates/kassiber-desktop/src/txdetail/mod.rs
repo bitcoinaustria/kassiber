@@ -15,14 +15,19 @@ use crate::i18n::{t, tc};
 use crate::theme::Tk;
 
 pub mod actions;
+#[cfg(feature = "pro")]
+mod bump;
 pub mod collateral;
+pub(crate) mod confirmation;
 pub mod dialogs;
 pub mod draft;
 pub mod graph;
 pub mod header;
+mod hex;
 pub mod linked;
 pub mod rail;
 pub mod scenes;
+mod signatures;
 pub mod tabs;
 pub mod tax;
 pub mod view;
@@ -30,6 +35,7 @@ pub mod widgets;
 
 use draft::Draft;
 pub use scenes::SCENES;
+pub(crate) use signatures::refresh_signatures;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -152,6 +158,11 @@ pub struct Open {
     pub query: String,
     pub tab: Tab,
     pub record: Option<Value>,
+    proofs: signatures::State,
+    confirmation: Option<confirmation::Preview>,
+    hex: Option<hex::State>,
+    #[cfg(feature = "pro")]
+    bump: bump::State,
     pub loading: bool,
     pub error: Option<String>,
     /// Coin trail: ids to go back to.
@@ -213,6 +224,18 @@ pub struct Open {
 static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Open {
+    fn visible_in_book(&self, app: &App) -> bool {
+        !app.locked
+            && !app.prefs.hide_sensitive()
+            && !self.loading
+            && self.generation == Some(app.book_generation)
+            && self.scope.as_ref().is_some_and(|s| {
+                s == &app.expected_scope()
+                    && s["profile_id"].is_string()
+                    && s["workspace_id"].is_string()
+            })
+    }
+
     pub(crate) fn new(query: &str, tab: Tab, trail: Vec<String>) -> Open {
         let empty = draft::baseline(&Value::Null);
         Open {
@@ -223,6 +246,11 @@ impl Open {
             query: query.to_owned(),
             tab,
             record: None,
+            proofs: Default::default(),
+            confirmation: None,
+            hex: None,
+            #[cfg(feature = "pro")]
+            bump: Default::default(),
             loading: true,
             error: None,
             trail,
@@ -475,6 +503,7 @@ fn park_active(app: &mut App) {
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
+        o.confirmation = None;
         let d = &app.detail;
         o.split_text = [
             d.split_out.text.clone(),
@@ -482,6 +511,14 @@ fn park_active(app: &mut App) {
             d.split_counterparty.text.clone(),
             d.split_notes.text.clone(),
         ];
+    }
+    if let Some(o) = cur.as_deref_mut() {
+        o.proofs = Default::default();
+        o.hex = None;
+        #[cfg(feature = "pro")]
+        {
+            o.bump = Default::default();
+        }
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
         slot.label = label;
@@ -658,6 +695,9 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     if let Some(from) = o.follow_from.take().filter(|f| *f != id) {
         o.trail.push(from);
     }
+    o.proofs = Default::default();
+    o.confirmation = None;
+    o.hex = None;
     o.record = Some(record);
     if o.generation.is_none() {
         o.generation = Some(generation);
@@ -805,6 +845,15 @@ pub(super) fn panel_mut<'a>(app: &'a mut App, to: &Target) -> Option<&'a mut Ope
         .find(|o| o.serial == to.panel && (to.tx.is_empty() || o.id() == Some(to.tx.as_str())))
 }
 
+/// A saved draft excludes another proposal. After a successful queue change
+/// recompute the visible transaction's local options on the next poll.
+#[cfg(feature = "pro")]
+pub(crate) fn proposal_changed(app: &mut App) {
+    if let Some(o) = app.detail.open.as_deref_mut() {
+        o.bump = Default::default();
+    }
+}
+
 /// Whether `to` names the panel shown now.
 pub(super) fn is_active(app: &App, to: &Target) -> bool {
     app.detail
@@ -817,6 +866,23 @@ pub(super) fn is_active(app: &App, to: &Target) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("txd.") {
+        return;
+    }
+    if tag == confirmation::TAG {
+        confirmation::reply(app, r);
+        return;
+    }
+    #[cfg(feature = "pro")]
+    if tag == bump::TAG {
+        bump::reply(app, r);
+        return;
+    }
+    if tag == hex::TAG {
+        hex::reply(app, r);
+        return;
+    }
+    if tag == signatures::TAG {
+        signatures::reply(app, r);
         return;
     }
     if tag == "txd.loans" {
@@ -955,11 +1021,15 @@ pub fn follow_generation(app: &mut App) -> bool {
         return false;
     }
     want_loans(app);
+    let proofs = signatures::poll(app);
+    let proofs = hex::poll(app) || proofs;
+    #[cfg(feature = "pro")]
+    let proofs = bump::poll(app) || proofs;
     let Some(o) = app.detail.open.as_mut() else {
         return false;
     };
     if o.generation.is_none_or(|g| g == generation) || o.loading || o.record.is_none() {
-        return false;
+        return proofs;
     }
     o.generation = Some(generation);
     reload(app);
@@ -1010,6 +1080,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     };
     // Nested dialogs take their own keys (Escape closes them via `.modal`).
     if o.links_open
+        || o.confirmation.is_some()
         || o.explorer_open
         || o.explain.is_some()
         || o.reuse.is_some()

@@ -92,7 +92,7 @@ pub fn red_text(tk: &Tk) -> Color {
     if tk.dark { h("#f87171") } else { h("#dc2626") }
 }
 
-/// shadcn `Input` (`h-9 rounded-md border border-input px-3 py-1 text-sm`, dark `bg-input/30`).
+/// Single-line field with optional masking.
 pub fn input(
     tk: &Tk,
     key: &str,
@@ -108,6 +108,7 @@ pub fn input(
         .px(tk.r(0.75))
         .py(tk.r(0.4))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -116,11 +117,55 @@ pub fn input(
     if secure {
         f = f.secure();
     }
-    field_frame(tk, key)
-        .h(tk.r(2.25))
-        .center_y()
-        .clip_rounded(tk.r(0.375))
-        .child(f)
+    field_frame(tk, key).h(tk.r(2.25)).center_y().child(f)
+}
+
+/// Soft-wrap a single address at the visual spaces. Actual characters stay
+/// untouched, so the editor can select, copy and undo normally.
+pub fn address_input(tk: &Tk, key: &str, edit: &TextEdit, label: &str, access: EditFn) -> El {
+    address_editor(tk, key, edit, label, move |a| Some(access(a)))
+}
+pub fn address_editor(
+    tk: &Tk,
+    key: &str,
+    edit: &TextEdit,
+    label: &str,
+    access: impl Fn(&mut App) -> Option<&mut TextEdit> + Copy + 'static,
+) -> El {
+    let field = text_input(edit, tk.tsm(500.).mono())
+        .key(format!("{key}-field"))
+        .placeholder(label.to_owned(), tk.muted_fg)
+        .wrap()
+        .w_full()
+        .min_w(0.)
+        .px(tk.r(0.75))
+        .py(tk.r(0.6))
+        .color(tk.fg)
+        .caret(tk.fg, tk.primary.alpha(0.3))
+        .label(label.to_owned())
+        .on_edit_opt(access)
+        .on_input_change(move |a: &mut App, _| {
+            let Some(value) = access(a) else {
+                return;
+            };
+            if !value.is_composing()
+                && let Some(raw) = crate::ui::address::ungroup(&value.text)
+            {
+                value.amend_text(raw);
+            }
+        });
+    field_frame(tk, key).min_h(tk.r(3.25)).center_y().child(
+        col()
+            .w(0.)
+            .grow(1.)
+            .min_w(0.)
+            .max_h(tk.r(7.5))
+            .key(format!("{key}-scroll"))
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(crate::ui::address::spaced(field, &edit.text)),
+    )
 }
 
 /// `input` that submits its form on Return.
@@ -131,9 +176,9 @@ pub fn input_submit(
     edit: &TextEdit,
     label: &str,
     placeholder: &str,
-    access: EditFn,
+    access: impl Fn(&mut App) -> &mut TextEdit + 'static,
     secure: bool,
-    submit: fn(&mut App),
+    submit: impl Fn(&mut App) + 'static,
 ) -> El {
     let mut f = text_input(edit, tk.tsm(400.0))
         .key(format!("{key}-field"))
@@ -141,6 +186,7 @@ pub fn input_submit(
         .px(tk.r(0.75))
         .py(tk.r(0.4))
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -150,15 +196,10 @@ pub fn input_submit(
     if secure {
         f = f.secure();
     }
-    field_frame(tk, key)
-        .h(tk.r(2.25))
-        .center_y()
-        .clip_rounded(tk.r(0.375))
-        .child(f)
+    field_frame(tk, key).h(tk.r(2.25)).center_y().child(f)
 }
 
-/// shadcn `Textarea` (`min-h-16 rounded-md border border-input px-3 py-2`), here with the
-/// caller's style (`font-mono text-xs` in the edit dialog), hard-wrap for spaceless descriptors,
+/// Multiline editor with hard wrapping for spaceless descriptors,
 /// full-box click targeting, Enter newlines, and bounded vertical scrolling.
 #[allow(clippy::too_many_arguments)]
 pub fn textarea(
@@ -182,6 +223,7 @@ pub fn textarea(
         .py(tk.r(0.5))
         .min_h(inner_min_h)
         .placeholder(placeholder.to_owned(), tk.muted_fg)
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(label.to_owned())
         .on_edit(access)
@@ -197,29 +239,11 @@ pub fn textarea(
             stick_bottom: false,
         })
         .child(f);
-    field_frame(tk, key).clip_rounded(tk.r(0.375)).child(scroll)
+    field_frame(tk, key).child(scroll)
 }
 
-fn field_frame(tk: &Tk, key: &str) -> El {
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
-    row()
-        .key(key.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .border_layout()
-        .fill(fill)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
+pub(super) fn field_frame(tk: &Tk, key: &str) -> El {
+    crate::ui::fields::editor(tk, row().key(key.to_owned()).w_full())
 }
 
 /// shadcn `Label` (`text-sm leading-none font-medium`).
@@ -299,8 +323,7 @@ pub fn checkbox_row(
     r
 }
 
-/// A native `<select>` trigger (`h-9 w-full rounded-md border border-input bg-background px-3
-/// text-sm`), drawn as the platform draws it in Chromium: value left, chevron right.
+/// Form select with a trailing chevron.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
@@ -309,18 +332,12 @@ pub fn select_trigger(
     cut: Cut,
     expanded: bool,
 ) -> El {
-    row()
+    crate::ui::fields::select(tk)
         .key(key.to_owned())
         .w_full()
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(tk.background)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value.to_owned())
@@ -447,11 +464,16 @@ pub fn dialog(
     content: El,
     close: fn(&mut App),
 ) {
-    let win_w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
+    // Use the last laid-out shell width, just as window_h does. A scene or
+    // resize can draw the modal before the window callback updates App.
+    let win_w = rune::memo::layout_size("sh-root")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.0)
+        .unwrap_or(if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        });
     // Never wider than the window less 1 rem each side.
     let width = width.min(win_w - tk.r(2.0));
     let wash = crate::shell::dialog_wash(tk);
@@ -461,7 +483,13 @@ pub fn dialog(
             .role("none"),
     );
     let win_h = crate::shell::window_h(app);
-    let top = crate::shell::dialog_top_centered(tk, win_h, key);
+    let top = if key == "wd-receive-dialog"
+        && let Some([_, h]) = rune::memo::layout_size(key)
+    {
+        crate::shell::dialog_floor(tk) + (crate::shell::dialog_max_h(tk, win_h) - h).max(0.) * 0.5
+    } else {
+        crate::shell::dialog_top_centered(tk, win_h, key)
+    };
     let (border, shadows) = if tk.dark {
         (
             Color::WHITE.alpha(0.08),

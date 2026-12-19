@@ -12,9 +12,31 @@ pub struct ElectrumClient {
     consent: Option<Consent>,
     reader: BufReader<Connection>,
     next_id: u64,
+    changed: bool,
     pub server_version: Value,
 }
 impl ElectrumClient {
+    /// Dedicated one-shot Pro submit. The generic read allowlist stays closed.
+    /// Never reconnect or retry a submission whose outcome may be unknown.
+    #[cfg(feature = "pro")]
+    pub fn submit_payment(mut self, raw: String, deadline: Instant) -> Result<Value> {
+        self.gate
+            .authorize(self.backend.request.clone(), self.consent.clone())
+            .map_err(|e| e.app_error())?;
+        self.batch_chunk(
+            &[("blockchain.transaction.broadcast".into(), json!([raw]))],
+            deadline,
+        )
+        .ok()
+        .flatten()
+        .and_then(|mut replies| replies.pop())
+        .ok_or_else(|| {
+            AppError::new(
+                "broadcast_unknown",
+                "Check the transaction ID before any further attempt.",
+            )
+        })
+    }
     /// Full-header anchor for compatibility history and timestamp caches.
     /// Height alone cannot distinguish a same-height reorg.
     pub fn tip_fingerprint(&mut self, deadline: Instant) -> Option<String> {
@@ -69,6 +91,7 @@ impl ElectrumClient {
             consent,
             reader: BufReader::with_capacity(64 * 1024, connection),
             next_id: 0,
+            changed: false,
             server_version: Value::Null,
         };
         client.server_version = client.call(
@@ -220,6 +243,7 @@ impl ElectrumClient {
                 return Err(self.format_error());
             }
             let Some(id) = message.get("id").and_then(Value::as_u64) else {
+                self.changed |= change_notice(&message);
                 continue;
             };
             let Some((index, method)) = pending.remove(&id) else {
@@ -254,10 +278,80 @@ impl ElectrumClient {
         }
         Ok(Some(results))
     }
+    /// A subscription only lives on this socket. Reconnecting and splitting
+    /// an oversized batch would silently lose previously subscribed scripts.
+    pub fn subscribe_scripts(
+        &mut self,
+        hashes: &[String],
+        deadline: Instant,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        for chunk in hashes.chunks(self.backend.batch_size) {
+            check()?;
+            let calls = chunk
+                .iter()
+                .map(|hash| ("blockchain.scripthash.subscribe".to_owned(), json!([hash])))
+                .collect::<Vec<_>>();
+            let statuses = self
+                .batch_chunk(&calls, deadline)?
+                .ok_or_else(|| self.format_error())?;
+            if !statuses.iter().all(|v| {
+                v.is_null()
+                    || v.as_str()
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            }) {
+                return Err(self.format_error());
+            }
+        }
+        Ok(())
+    }
+
+    /// A notification is only a wake-up hint. Never apply the message as
+    /// wallet data. Partial lines on timeout fail closed to avoid desync.
+    pub fn wait_for_change(&mut self, deadline: Instant) -> Result<bool> {
+        if std::mem::take(&mut self.changed) {
+            return Ok(true);
+        }
+        self.reader.get_mut().set_deadline(Some(deadline));
+        let mut line = Vec::new();
+        match self.reader.by_ref().take(4097).read_until(b'\n', &mut line) {
+            Ok(1..=4096) if line.last() == Some(&b'\n') => {
+                let v: Value = serde_json::from_slice(&line).map_err(|_| self.format_error())?;
+                if !change_notice(&v) {
+                    return Err(self.format_error());
+                }
+                Ok(true)
+            }
+            Err(e)
+                if line.is_empty()
+                    && (matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) || matches!(
+                        e.get_ref()
+                            .and_then(|e| e.downcast_ref::<kassiber_net::Error>()),
+                        Some(kassiber_net::Error::InvalidTimeout)
+                    )) =>
+            {
+                Ok(false)
+            }
+            _ => Err(self.format_error()),
+        }
+    }
     fn format_error(&self) -> AppError {
         app(format!("Backend '{}' did not respond with Electrum-format JSON",self.backend.name))
             .with_hint("Check that the backend URL points to an Electrum server and uses the correct tcp/ssl port.").retryable(true)
     }
+}
+fn change_notice(v: &Value) -> bool {
+    v["id"].is_null()
+        && match v["method"].as_str() {
+            Some("blockchain.headers.subscribe") => v["params"][0]["height"].is_u64(),
+            Some("blockchain.scripthash.subscribe") => v["params"][0]
+                .as_str()
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+            _ => false,
+        }
 }
 fn kassiber_value(value: &Value) -> String {
     kassiber_envelope::py_str(&details(value.clone()))

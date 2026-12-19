@@ -751,6 +751,12 @@ impl Process {
     ) -> Result<Process, DaemonError> {
         let mut c = Command::new(&cmd.program);
         c.envs(env.iter().map(|(k, v)| (k, v)));
+        c.env_remove("KASSIBER_EXPERIMENTAL_PRO_FILE");
+        if cfg!(feature = "pro")
+            && let Some(path) = crate::persist::pro_path()
+        {
+            c.env("KASSIBER_EXPERIMENTAL_PRO_FILE", path);
+        }
         if let Some(root) = data_root {
             c.arg("--data-root").arg(root);
         }

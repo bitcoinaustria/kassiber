@@ -250,6 +250,15 @@ fn de() -> bool {
     lang().is_german()
 }
 
+pub(super) fn exact_amount(value: &Value, asset: &str) -> String {
+    let amount = super::approval::custody_msat(value, asset);
+    if de() {
+        amount.replace(".", ",")
+    } else {
+        amount
+    }
+}
+
 /// Groups and localises a fixed-point number: `1,234.5` / `1.234,5`.
 pub fn number(v: f64, max_digits: usize, min_digits: usize) -> String {
     let s = format!("{:.*}", max_digits, v.abs());
@@ -1591,6 +1600,12 @@ fn tiles(row_or_grid: Vec<El>, tk: &Tk, per_row: usize) -> El {
     c
 }
 
+fn gain(stats: &Value, key: &str) -> Option<f64> {
+    (stats["basis_complete"] == true)
+        .then(|| num(&stats[key]))
+        .flatten()
+}
+
 fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: bool) -> El {
     let p = palette(tk);
     let cur = v.fiat();
@@ -1669,7 +1684,7 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
         );
     let inc = incomplete.then(|| t("assistant:visual.overview.incompleteShort"));
     let signed_fiat = |x: f64| signed(fiat(x.abs()), x);
-    let unrealized = num(&s["unrealized"]);
+    let unrealized = gain(s, "unrealized");
     let pct = unrealized
         .zip(num(&s["cost_basis"]).filter(|c| *c != 0.0))
         .map(|(u, c)| u / c.abs());
@@ -1708,7 +1723,7 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
             app,
             tk,
             t("assistant:visual.overview.realizedYtd"),
-            num(&s["realized_ytd"]).map(signed_fiat),
+            gain(s, "realized_ytd").map(signed_fiat),
             None,
             inc,
         ),
@@ -2890,6 +2905,31 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
         tk,
         3,
     ));
+    let peak = &tot["peak_month"];
+    if let Some(month) = peak["month"].as_str()
+        && peak["volume_msat"].is_number()
+    {
+        let amount = exact_amount(&peak["volume_msat"], "BTC");
+        let month = date(&format!("{month}-01"), "month");
+        c = c.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    text(t("assistant:insights.peak"))
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg),
+                )
+                .child(figure(
+                    app,
+                    format!("{month} · {amount}"),
+                    tk.tsm(600.0),
+                    tk.fg,
+                )),
+        );
+    }
     let rows = v.rows();
     if !rows.is_empty() {
         let max = rows
@@ -3032,6 +3072,8 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
                         .items_center()
                         .fill(if hover == Some(idx) {
                             tk.muted.alpha(tk.muted.a * 0.4)
+                        } else if peak["month"].is_string() && r["bucket"] == peak["month"] {
+                            tk.primary.alpha(0.16)
                         } else {
                             Color::TRANSPARENT
                         })
@@ -3697,11 +3739,11 @@ pub fn table(v: &Visual) -> Table {
                 ],
                 vec![
                     tcell(Some(&col_t("overview.unrealized"))),
-                    fcell(num(&s["unrealized"])),
+                    fcell(gain(s, "unrealized")),
                 ],
                 vec![
                     tcell(Some(&col_t("overview.realizedYtd"))),
-                    fcell(num(&s["realized_ytd"])),
+                    fcell(gain(s, "realized_ytd")),
                 ],
                 vec![
                     tcell(Some(&col_t("overview.btcPrice"))),
@@ -4097,6 +4139,17 @@ mod tests {
             assert!(app.assistant.queued[0].parked.page_off);
             assert_eq!(app.assistant.page_off, !draft.is_empty());
         }
+    }
+
+    #[test]
+    fn old_chats_hide_incomplete_gains_including_csv() {
+        let mut stats =
+            serde_json::json!({"basis_complete":false,"realized_ytd":0.0,"unrealized":123.0});
+        for key in ["realized_ytd", "unrealized"] {
+            assert_eq!(gain(&stats, key), None);
+        }
+        stats["basis_complete"] = true.into();
+        assert_eq!(gain(&stats, "realized_ytd"), Some(0.0));
     }
 
     #[test]

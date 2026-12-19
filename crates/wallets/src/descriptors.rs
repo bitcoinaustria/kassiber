@@ -662,7 +662,7 @@ pub fn load(config: &Value) -> Result<Option<Plan>> {
         return Ok(None);
     }
     let mut synthesize = config.get("synthesize_change") != Some(&Value::Bool(false));
-    if let Some(record) = crate::material::bsms(&descriptor)? {
+    if let Some(record) = crate::material::bsms_for(&descriptor, config)? {
         descriptor = field(&record, "descriptor");
         if change.is_empty() {
             change = field(&record, "change_descriptor");
@@ -1339,8 +1339,13 @@ mod tests {
             serde_json::from_str(include_str!("../tests/vectors/python_descriptors.json")).unwrap();
         let mut failures = vec![];
         for case in vectors["plans"].as_array().unwrap() {
-            let actual = match load(&case["config"])
-                .and_then(|p| p.map(|p| p.projection(0, 5)).transpose())
+            let mut config = case["config"].clone();
+            if let Some(record) = config.get_mut("descriptor") {
+                crate::material::bsms_vector(&vectors, case, record, || {
+                    load(&case["config"]).err().unwrap().into_app()
+                });
+            }
+            let actual = match load(&config).and_then(|p| p.map(|p| p.projection(0, 5)).transpose())
             {
                 Ok(v) => json!({"ok":v}),
                 Err(e) => e.projection(),

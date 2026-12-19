@@ -2,7 +2,7 @@
 //! native `<select>` the panels use (`SELECT_CLASS`), `Badge` and tone notices; buttons are the
 //! shared `crate::ui::button`.
 
-use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, col, el, row, text, text_input};
 use rune_kit::Placement;
 
 use super::model::Tone;
@@ -115,8 +115,7 @@ pub fn setup_field(
     c
 }
 
-/// shadcn `Input` (`h-9 w-full rounded-md border border-input px-3 py-1 text-sm shadow-xs`,
-/// `dark:bg-input/30`). `secure` masks it (`type="password"`).
+/// Connection field with optional masking.
 #[allow(clippy::too_many_arguments)]
 pub fn input(
     tk: &Tk,
@@ -134,6 +133,7 @@ pub fn input(
         .single_line()
         .px(tk.r(0.75))
         .py(tk.r(0.4))
+        .color(tk.fg)
         .caret(tk.fg, tk.primary.alpha(0.3))
         .label(name.to_owned())
         .on_edit(access)
@@ -146,34 +146,13 @@ pub fn input(
     if secure {
         field = field.secure();
     }
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
-    row()
-        .w_full()
-        .h(tk.r(2.25))
-        .center_y()
-        .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, if edit.focused { tk.ring } else { tk.input })
-        .border_layout()
-        .clip_rounded(tk.r(0.375))
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-        .child(field)
+    crate::ui::fields::editor(tk, row().w_full().h(tk.r(2.25)).center_y()).child(field)
 }
 
 /// One option of a native select: (value, label, enabled, title).
 pub type Opt = (String, String, bool, Option<String>);
 
-/// The panels' native `<select>` (`h-9 w-full rounded-md border border-input bg-background
-/// px-3 text-sm`, disabled `opacity-60`), drawn as a trigger with the platform chevron.
+/// Form select with a trailing chevron.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
@@ -182,17 +161,11 @@ pub fn select_trigger(
     enabled: bool,
     muted: bool,
 ) -> El {
-    row()
+    crate::ui::fields::select(tk)
         .key(key.to_owned())
         .w_full()
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .fill(tk.background)
-        .border(1.0, tk.input)
         .border_layout()
         .role("combobox")
         .label(name.to_owned())
@@ -321,10 +294,12 @@ pub fn grid2(gap: f32, cells: Vec<El>) -> El {
             .w_full()
             .gap(gap)
             .items_stretch()
-            .child(col().grow(1.0).min_w(0.0).child(a));
+            .child(col().grow(1.0).w(0.0).min_w(0.0).child(a));
+        // `grid-cols-2`: two equal columns, whatever their content (a zero basis, so a long
+        // unbreakable line cannot widen one column into the other).
         r = match it.next() {
-            Some(b) => r.child(col().grow(1.0).min_w(0.0).child(b)),
-            None => r.child(col().grow(1.0).min_w(0.0)),
+            Some(b) => r.child(col().grow(1.0).w(0.0).min_w(0.0).child(b)),
+            None => r.child(col().grow(1.0).w(0.0).min_w(0.0)),
         };
         c = c.child(r);
     }

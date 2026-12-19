@@ -107,8 +107,28 @@ fn note(text: impl Into<String>) -> Block {
     }
 }
 
+/// The printed overview has a separate line for the form code. Keep the
+/// workbook's self-contained captions and the full FinanzOnline fields.
+pub(super) fn pdf_headline(kpi: &Kpi, lang: Lang) -> Option<(&'static str, String, String)> {
+    let code = kpi.key.strip_prefix("kz_")?;
+    let label = lang.get(&format!("at.headline.{code}"))?;
+    let mut amount = kpi.value.display(lang);
+    if matches!(kpi.value, Cell::Fiat(_)) {
+        amount.push_str("\u{a0}€");
+    }
+    Some((label, amount, format!("{} {code}", lang.t("col.kennzahl"))))
+}
+
 /// The Austrian report document (German: the book's tax country is `at`).
 pub fn austrian(model: &Value) -> Document {
+    design(model, false)
+}
+
+pub(crate) fn austrian_filing(model: &Value) -> Document {
+    design(model, true)
+}
+
+fn design(model: &Value, filing: bool) -> Document {
     let report = value(model, "report");
     let profile = value(model, "profile");
     let country = text(profile, "tax_country");
@@ -216,27 +236,28 @@ pub fn austrian(model: &Value) -> Document {
     // 2. Headline Kennzahlen
     let totals = value(report, "kennzahl_totals");
     let kz = |code: &str| cents_of(value(totals, code), "amount_eur_cents");
-    let kpi = |key: &'static str, code: &str, label: &str| Kpi {
-        key,
-        label: label.into(),
-        value: kz(code),
-        detail: String::new(),
-        accent: false,
-    };
-    sections.push(Section {
-        id: "summary",
-        title: t("summary.title.figures").into(),
-        lead: String::new(),
-        page_break: false,
-        landscape: false,
-        blocks: vec![Block::Kpis(vec![
-            kpi("kz_172", "172", t("at.kpi.172")),
-            kpi("kz_174", "174", t("at.kpi.174")),
-            kpi("kz_176", "176", t("at.kpi.176")),
-            kpi("kz_801", "801", t("at.kpi.801")),
-        ])],
-    });
-
+    if !filing {
+        let kpi = |key: &'static str, code: &str, label: &str| Kpi {
+            key,
+            label: label.into(),
+            value: kz(code),
+            detail: String::new(),
+            accent: false,
+        };
+        sections.push(Section {
+            id: "summary",
+            title: t("summary.title.figures").into(),
+            lead: String::new(),
+            page_break: false,
+            landscape: false,
+            blocks: vec![Block::Kpis(vec![
+                kpi("kz_172", "172", t("at.kpi.172")),
+                kpi("kz_174", "174", t("at.kpi.174")),
+                kpi("kz_176", "176", t("at.kpi.176")),
+                kpi("kz_801", "801", t("at.kpi.801")),
+            ])],
+        });
+    }
     // 3. The Kennzahl page: FinanzOnline fields and the section index
     let form = table(
         "e1kv_kennzahlen",
@@ -596,25 +617,60 @@ pub fn austrian(model: &Value) -> Document {
             })
             .collect(),
     );
-    let mut blocks = vec![if portfolio.rows.is_empty() {
-        note(t("holdings.none"))
+    let mut appendix = None;
+    if filing {
+        sections.push(Section {
+            id: "movements",
+            title: t("at.movements.title").into(),
+            lead: String::new(),
+            page_break: false,
+            landscape: false,
+            blocks: vec![if movements.rows.is_empty() {
+                note(t("at.movements.none"))
+            } else {
+                Block::Table(Table {
+                    title: String::new(),
+                    ..movements
+                })
+            }],
+        });
+        if !matches!(value(model, "portfolio"), Value::Null) {
+            appendix = Some(Section {
+                id: "holdings",
+                title: t("at.snapshot.title").into(),
+                lead: lang.tf(
+                    "at.snapshot.lead",
+                    &[("date", &lang.date_time(&text(model, "generated_at")))],
+                ),
+                page_break: true,
+                landscape: false,
+                blocks: vec![if portfolio.rows.is_empty() {
+                    note(t("holdings.none"))
+                } else {
+                    Block::Table(portfolio)
+                }],
+            });
+        }
     } else {
-        Block::Table(portfolio)
-    }];
-    blocks.push(if movements.rows.is_empty() {
-        note(t("at.movements.none"))
-    } else {
-        Block::Table(movements)
-    });
-    sections.push(Section {
-        id: "holdings",
-        title: t("holdings.title").into(),
-        lead: t("at.holdings.lead").into(),
-        page_break: false,
-        landscape: false,
-        blocks,
-    });
-
+        let mut blocks = vec![if portfolio.rows.is_empty() {
+            note(t("holdings.none"))
+        } else {
+            Block::Table(portfolio)
+        }];
+        blocks.push(if movements.rows.is_empty() {
+            note(t("at.movements.none"))
+        } else {
+            Block::Table(movements)
+        });
+        sections.push(Section {
+            id: "holdings",
+            title: t("holdings.title").into(),
+            lead: t("at.holdings.lead").into(),
+            page_break: false,
+            landscape: false,
+            blocks,
+        });
+    }
     // 7. Open issues: quarantines, Kennzahl mismatches, unmodelled sections
     let quality = value(report, "data_quality");
     let quarantines = list(quality, "quarantines");
@@ -925,6 +981,7 @@ pub fn austrian(model: &Value) -> Document {
         }],
     });
 
+    sections.extend(appendix);
     Document {
         kind: "austrian_e1kv",
         title: lang.tf("at.title", &[("year", &year)]),
@@ -941,5 +998,32 @@ pub fn austrian(model: &Value) -> Document {
         watermark: None,
         privacy_mode: false,
         sections,
+    }
+}
+
+#[test]
+fn printed_headlines_keep_the_code_and_exact_amount_together() {
+    for (key, code) in [
+        ("kz_172", "172"),
+        ("kz_174", "174"),
+        ("kz_176", "176"),
+        ("kz_801", "801"),
+    ] {
+        let mut item = Kpi {
+            key,
+            label: Lang::De.t(&format!("at.kpi.{code}")).into(),
+            value: cents(&Value::from(711968_i64)),
+            detail: String::new(),
+            accent: false,
+        };
+        let (label, amount, reference) = pdf_headline(&item, Lang::De).unwrap();
+        assert!(!label.contains(code));
+        assert_eq!(reference, format!("KZ {code}"));
+        assert_eq!(amount, "7.119,68\u{a0}€");
+        item.value = Cell::Empty;
+        assert_eq!(
+            pdf_headline(&item, Lang::De).unwrap().1,
+            Cell::Empty.display(Lang::De)
+        );
     }
 }

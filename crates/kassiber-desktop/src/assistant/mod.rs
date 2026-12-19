@@ -552,7 +552,9 @@ pub fn hide_panel(app: &mut App) {
 /// except on the full assistant page while the panel has nothing but the assistant to offer
 /// (the web hides the toggle there; it returns once a transaction or a surface is a tab).
 pub fn toggle_available(app: &App) -> bool {
-    hosts_panel(app) && (!on_assistant_page(app) || !tabs(app).is_empty())
+    hosts_panel(app)
+        && !crate::wallets::focused(app)
+        && (!on_assistant_page(app) || !tabs(app).is_empty())
 }
 
 /// ⌘I / Ctrl+I and the title-bar side-panel button (owner's request, replacing the web's
@@ -560,10 +562,11 @@ pub fn toggle_available(app: &App) -> bool {
 /// the tab that was in front. With no tab to come back to it opens on the Assistant. On the full
 /// assistant page the panel holds only other tabs, so there it shows them or does nothing.
 pub fn toggle_side_panel(app: &mut App, tx: &mut Tx) {
-    if !hosts_panel(app) {
+    if !toggle_available(app) {
         return;
     }
-    // Reflow the dock and page together. Sheets keep their entrance animation.
+    // Reflow the dock and page in one step. Interpolating the old and new
+    // columns independently causes overlaps. Sheets keep their animation.
     if app.shell.window_w >= crate::txdetail::SHEET_BELOW {
         tx.instant();
     }
@@ -982,7 +985,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     evidence::on_reply(app, tag, r);
 }
 
-/// Opens the History submenu: its list reads only while it is open (`enabled: open`).
+/// Opens the History menu: its list reads only while it is open (`enabled: open`).
 pub fn open_history(app: &mut App) {
     app.assistant.menu = Some(Menu::History);
     app.assistant.resume_error = None;
@@ -1688,6 +1691,16 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_long_cash_flow(a);
+    }),
+    ("assistant-thread-insights", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_insights(a);
+    }),
+    ("assistant-panel-books", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_books(a);
     }),
     ("assistant-thread-visuals", |a| {
         scene_model(a);

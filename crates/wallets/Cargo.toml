@@ -9,6 +9,10 @@ authors.workspace = true
 publish.workspace = true
 
 [features]
+pro = ["kassiber-chain/pro","kassiber-net/peer"]
+# Only the standalone Signet example needs a synthetic BDK projection.
+# The full test harness includes fixtures from the separate test-data archive.
+test-hooks = []
 # Guarded differential driver only; never enabled by a production binary.
 # The AI clock lets a driver pin provider timestamps (KASSIBER_RUST_TEST_AI_TIME).
 test-harness = ["kassiber-net/test-observer", "kassiber-ai/test-harness"]
@@ -46,6 +50,10 @@ required-features = ["test-harness"]
 [[example]]
 name = "bdk_fixture"
 required-features = ["test-harness"]
+
+[[example]]
+name = "pro_demo"
+required-features = ["pro", "test-hooks"]
 
 [[example]]
 name = "lwk_vectors"
@@ -121,15 +129,17 @@ kassiber-transfers = { path = "../transfers" }
 kassiber-xlsx = { path = "../xlsx" }
 # Audited descriptor grammars, BIP32, script construction and confidential
 # address cryptography cannot be safely replaced with standard-library code.
-bitcoin = "0.32"
+bitcoin = { version = "0.32", features = ["base64", "secp-recovery"] }
 miniscript = "12"
 elements-miniscript = "0.5"
 # Exact pins: bdkpython 3.0.0's wallet/index/update semantics, recorded in the
 # goldens, are re-verified on each bump. The protocol adapters
 # are deliberately absent: their connectors would bypass kassiber-net.
-bdk_wallet = { version = "=3.2.1", default-features = false, features = ["std"] }
+bdk_wallet = { version = "=4.0.0-alpha.0", default-features = false, features = ["std"] }
 bdk_chain = { version = "=0.23.4", default-features = false, features = ["std"] }
 bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
+# The desktop and daemon share a closed, typed wallet-check record format.
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
 # Single-use Bitstamp request nonces; the standard library has no portable

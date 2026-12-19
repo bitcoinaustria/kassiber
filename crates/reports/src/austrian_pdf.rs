@@ -60,12 +60,29 @@ pub fn model(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
+    read_model(conn, workspace, profile, args, sources, true)
+}
+
+// CSV and XLSX retain their existing workbook projection. A PDF must
+// explicitly request current holdings, even for an older filing year.
+fn read_model(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+    snapshot: bool,
+) -> Result<Value> {
     austrian::validate(profile)?;
     let report = austrian::report(conn, workspace, profile, args)?;
     let year = int(&report, "tax_year");
     let transactions = transactions(conn, profile, year)?;
     let generated_at = sources.now(conn)?;
-    let portfolio = holdings::report(conn, profile, true)?;
+    let portfolio = if snapshot {
+        holdings::report(conn, profile, true)?
+    } else {
+        Value::Null
+    };
     let mut model = dict([
         ("report", report),
         ("portfolio", portfolio),
@@ -124,8 +141,18 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let model = model(conn, workspace, profile, args, sources)?;
-    let mut doc = report_design::austrian(&model);
+    let snapshot = match value(args, "include_snapshot") {
+        Value::Bool(v) => *v,
+        Value::Null => false,
+        _ => {
+            return Err(AppError::new(
+                "validation",
+                "include_snapshot must be a boolean",
+            ))
+        }
+    };
+    let model = read_model(conn, workspace, profile, args, sources, snapshot)?;
+    let mut doc = report_design::austrian_filing(&model);
     if privacy_mode(args) {
         doc.apply_privacy_mode_for(&wealth::wallet_custody_map(conn, &text(profile, "id"))?);
     }
@@ -166,7 +193,19 @@ pub(super) fn prepare(
             ("tax_year", year.clone()),
             ("form", value(report, "form").clone()),
             ("assumptions", value(report, "assumptions").clone()),
-            ("sections", Value::List(SECTIONS.map(s).to_vec())),
+            (
+                "sections",
+                Value::List(
+                    SECTIONS
+                        .into_iter()
+                        .filter(|section| {
+                            *section != "bestandsuebersicht"
+                                || !matches!(value(&model, "portfolio"), Value::Null)
+                        })
+                        .map(s)
+                        .collect(),
+                ),
+            ),
             (
                 "transactions",
                 Value::Int(

@@ -13,7 +13,7 @@ with sample prices, separate from the user's books.
   uses the earlier Merchant wallet, and Wholesale uses Liquid Payments.
   Online shop maps Lightning to a separate LND wallet. Café Wien uses a
   Bark (Ark) wallet for BTC-ARK and keeps Lightning invoices as records only.
-  **Manage** shows the payment methods and sample record counts. The 72
+  **… → Payment methods** shows the sample record counts. The 72
   invoice and payment pairs refer to existing receipts and add no new balance.
 
 ## The roastery
@@ -31,12 +31,26 @@ bought before 1 March 2021 are Altbestand, so its reports show tax-free
 disposals beside taxable Neubestand gains. Every on-chain Bitcoin transaction's
 graph is complete offline. Liquid's confidential amounts stay hidden.
 
+The first loan has two collateral returns. A synthetic Bitstamp statement
+entry on 10 May 2023 settles the last 10,000 sats after 1,190,000 sats were
+returned on chain. The miner fee stays separate. The second pledge remains
+open without a return.
+
 The sample adds eight November 2026 transactions after the original history.
 Bitstamp and Bitvavo each have two purchases in a sample statement. The LND
 and Bark wallets each have two sales receipts, separate from the 72 invoices.
 The watch-only 2-of-3 multisig reserve starts empty. The journal engine
 processes the new activity when creating the copy. Existing filed reports
 stay as they were.
+
+The sample includes explicit sources for the new receipts and purchases and
+for recurring customer payments, exchange withdrawals and pool payouts in
+the scenario. The 3 November 2026 payroll payment (LA-2026-0011) illustrates
+a source-of-funds export. The demo allocates 1,028,460 sats from a 2021
+exchange withdrawal through the 2024 cold-wallet migration and the October
+2026 treasury transfer. This allocation is a synthetic review decision.
+Other payments may still need evidence. The saved missing-origin example
+remains blocked. These additions apply when creating a fresh business demo.
 
 ## Starting it
 
@@ -206,6 +220,11 @@ is available) was already in the earlier copy's plaintext database and is
 carried with its row. The earlier database is read only as a regular file
 inside its copy, never through a symlink; a copy whose database is missing or
 points elsewhere is a failed carry.
+
+While a demo is open, desktop preferences keep the previous launch target
+and page. Returning to an encrypted book still requires unlocking it. The
+demo does not need a copy of the previous workspace name, profile name or
+tax settings to restore that book.
 
 The assistant starts each demo without a chosen model; the demo's carried
 default provider and its default model take over, else its setup shows. A

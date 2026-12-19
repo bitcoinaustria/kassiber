@@ -12,8 +12,8 @@ use crate::custody::kit;
 use crate::i18n::{Lang, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::form_kit;
 use crate::ui::button::{self as btn, Size, Variant};
+use crate::ui::fields::form_kit;
 use crate::ui::ic;
 
 fn rule_name(r: &Value) -> String {
@@ -398,33 +398,12 @@ fn select(
         .map(|(_, l)| l.clone())
         .unwrap_or_default();
     let open = app.custody.rules.select.as_deref() == Some(key);
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let k = key.to_owned();
-    let trigger = row()
+    let trigger = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
-        .hover(hover)
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Default::default()
-        })
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(shown.clone())
@@ -541,9 +520,7 @@ where
         .width(None)
         .text_style(tk.tsm(400.0))
         .on_edit(on_edit);
-    crate::txdetail::widgets::field(tk, i.build(&k).key(key.to_owned()))
-        .radius(tk.r(0.375))
-        .w_full()
+    crate::ui::fields::field(tk, i.build(&k).key(key.to_owned())).w_full()
 }
 
 fn asset_options() -> Vec<(String, String)> {

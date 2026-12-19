@@ -7,7 +7,7 @@ persistence and privacy contracts that the replacement must preserve.
 
 > **Python removed.** The observers were first built in the Python backend on
 > the `bdkpython` 3.0.0 and `lwk` 0.18.0 bindings. The Rust backend
-> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 3.2.1 in
+> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 4.0.0-alpha.0 in
 > `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.20.0 in `lwk.rs`) over Kassiber's
 > own transports (`kassiber-net`), with the named compatibility fetchers in
 > `fetch/`. It keeps the Python binding's stored values, so older books
@@ -17,6 +17,23 @@ persistence and privacy contracts that the replacement must preserve.
 > and exist only at the `archive/python-backend` tag. The capability
 > boundary, route reasons, persistence representation and privacy contracts
 > are current.
+
+### Optional desktop Electrum subscription
+
+The [desktop wallet controls](desktop.md#wallet-icons-and-automatic-updates)
+can start a separate read-only listener for a previously synced Bitcoin
+descriptor wallet. The listener checks the network genesis before sending
+script hashes. It derives both BDK branches through the used range plus
+the discovery gap, including already revealed addresses, with a ceiling
+of 250,000 scripts per branch. It checks the tip every 30 seconds. A
+60-second renewable lease limits sessions if the desktop goes away.
+
+Hints can schedule an ordinary wallet sync at most once every ten seconds.
+Only that sync updates the book. Notification contents never establish
+balances, confirmation or signature evidence. A failed subscription stops
+and requires a new user action.
+
+### Migration history
 
 The migration started from commit
 `5d232097506c6cab904bd02c5b5e2e94404c5ed4` on
@@ -645,9 +662,13 @@ or network access:
   `ui.wallets.preview_descriptor` and `ui.wallets.detect_script_types` via
   `_wallet_config_from_ui_args`, `_apply_wallet_material_config`,
   `_preview_descriptor_payload` and `_detect_script_types_payload`.
-- JSON/Core/Sparrow-style descriptor exports and free-form descriptor files via
-  `wallet_setup.normalize_wallet_material`.
-- BSMS descriptor records via `parse_bsms_descriptor_record`.
+- Public [coordinator formats](kassiber-pro.md#offline-devices-and-recovery)
+  via `material::normalize` and `interchange`. Core lists are paired using
+  the full policy, including the receive and change branches.
+- BSMS descriptor records via `material::bsms_for`, with first-address verification.
+- In both desktop editions, `ui.wallets.configuration` previews public
+  accounts and rechecks the reviewed branches before creating a descriptor
+  wallet. The desktop reads USB accounts only on explicit request.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input.
   When the user requests script-type detection for a bare xpub, Esplora probes

@@ -69,6 +69,12 @@ pub fn history_buttons(root: El, close_popover: bool) -> El {
                     return;
                 }
             };
+            if crate::settings::showing(s) {
+                if matches!(dir, Dir::Back) {
+                    crate::settings::back(s);
+                }
+                return;
+            }
             // A press outside an open popover closes it; then the page moves.
             s.shell.close_popups();
             go(s, dir);

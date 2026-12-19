@@ -1,6 +1,6 @@
-//! The book crumb and its switcher (BookSwitcherPopover.tsx): books grouped by book set from
+//! Sidebar book switcher. Books grouped by book set from
 //! `ui.profiles.snapshot`, filtered by the search field, switched with `ui.profiles.switch`.
-//! Book-set (project) switching from the user menu uses `ui.projects.select`.
+//! Book-set (project) switching uses `ui.projects.select`.
 
 use rune::{Color, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::{Placement, TextInput};
@@ -155,91 +155,50 @@ fn on_list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub fn crumb(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let open = app.shell.popup == Some(Popup::Books);
+pub(super) fn switch_label(app: &App) -> String {
     let book = book_label(app);
-    // The demo tag is drawn only; its name joins the book's.
     let spoken = if app.demo.active.is_some() {
         format!("{book}, {}", t("chrome:demo.region"))
     } else {
-        book.clone()
+        book
     };
-    let trigger = row()
-        .key("sh-book-crumb")
-        .shrink()
-        // `px-1 -mx-1`: the hover fill bleeds past the text, which stays on the crumb's edge.
-        .px(tk.r(0.25))
-        .mx(-tk.r(0.25))
-        .py(tk.r(0.125))
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .fill(if open {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(tk.row_hover)
-        .role("button")
-        .label(tr("chrome:shell.switchBooksLabel", &[("book", &spoken)]))
-        // In the demo the tag's explanation is the hover help (the name keeps the action).
-        .help(if app.demo.active.is_some() {
-            t("chrome:demo.body")
-        } else {
-            tr("chrome:shell.switchBooksLabel", &[("book", &book)])
-        })
-        .expanded(open)
-        .focusable(true)
-        .no_window_drag()
-        .on_press(|s: &mut App| {
-            if s.read("ui.profiles.snapshot").is_none() {
-                s.send("ui.profiles.snapshot", Value::Null, "app.profiles");
-            }
-            s.shell.toggle(Popup::Books);
-        })
-        .child(ic(&I::FOLDER, tk.r(0.875), tk.muted_fg))
-        .child(
-            text(book)
-                .font(tk.tsm(500.0))
-                .color(tk.muted_fg)
-                .max_w(tk.r(10.0))
-                .shrink()
-                // Books in one set often differ only at the end ("… 2024", "… (Teil B)").
-                .truncate_middle(),
-        )
-        .children(crate::demo::tag(app, tk))
-        .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(0.75), tk.muted_fg.alpha(0.5)));
-    if open {
-        super::mount_popup_at(
-            tk,
-            layer,
-            "sh-books",
-            "sh-book-crumb",
-            Placement::BottomStart,
-            popover(app, tk),
-            false,
-            6.0,
-        );
+    tr("chrome:shell.switchBooksLabel", &[("book", &spoken)])
+}
+
+pub(super) fn toggle(s: &mut App) {
+    if s.read("ui.profiles.snapshot").is_none() {
+        s.send("ui.profiles.snapshot", Value::Null, "app.profiles");
     }
-    trigger
+    s.shell.toggle(Popup::Books);
+}
+
+pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) {
+    super::mount_popup_at(
+        tk,
+        layer,
+        "sh-books",
+        "sh-book-crumb",
+        if folded {
+            Placement::RightStart
+        } else {
+            Placement::TopStart
+        },
+        popover(app, tk),
+        false,
+        6.,
+    );
 }
 
 fn popover(app: &App, tk: &Tk) -> El {
-    let k = tk.kit();
     let input = TextInput::new(&app.shell.books_filter)
         .placeholder(t("chrome:bookSwitcher.searchPlaceholder"))
         .label(t("chrome:bookSwitcher.title"))
-        .leading_icon(&I::SEARCH)
-        .plain()
-        .height(tk.r(2.5))
-        .text_style(tk.tsm(400.0))
         .on_edit(|s: &mut App| &mut s.shell.books_filter)
         .on_change(|s: &mut App, _| s.shell.books_sel = 0)
-        .on_key(on_list_key)
-        .build(&k)
+        .on_key(on_list_key);
+    let input = crate::ui::fields::search_input(tk, input)
         .key("sh-books-input")
-        .w_full()
-        .px(tk.r(0.5));
+        .w_full();
     let list = rows(app);
     let mut body = col()
         .key("sh-books-list")
@@ -366,6 +325,37 @@ fn popover(app: &App, tk: &Tk) -> El {
             r = r.child(ic(&I::CHECK, tk.r(1.0), tk.fg));
         }
         body = body.child(r);
+    }
+    // Profiles belong to the open book set. Keep switching sets available
+    // from the same surface, including when a set has no profiles.
+    if app.shell.books_filter.text.is_empty()
+        && let Some(projects) = app
+            .read("ui.projects.list")
+            .and_then(|v| v["projects"].as_array())
+        && projects.iter().any(|p| p["selected"] != true)
+    {
+        body = body
+            .child(super::menu_sep(tk))
+            .child(note(tk, &t("chrome:projects.menuLabel")));
+        for p in projects {
+            let Some(id) = p["id"].as_str() else { continue };
+            let name = p["name"].as_str().unwrap_or(id);
+            let mut item =
+                super::menu_row_spaced(tk, format!("sh-project-{id}"), &I::DATABASE, name, None);
+            if p["selected"] == true {
+                item = item
+                    .role("group")
+                    .focusable(false)
+                    .child(ic(&I::CHECK, tk.r(1.), tk.fg));
+            } else {
+                let id = id.to_owned();
+                item = item
+                    .role("button")
+                    .focusable(true)
+                    .on_press(move |s: &mut App| select_project(s, &id));
+            }
+            body = body.child(item);
+        }
     }
     let mut out = col()
         .w(tk.r(20.0))

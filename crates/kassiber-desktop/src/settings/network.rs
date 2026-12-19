@@ -218,6 +218,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
     if l != Layer::Bitcoin {
         return page;
     }
+    let page = page.children(watch_settings(app, tk));
     let page = page.child(crate::onboarding::node::settings(
         app,
         tk,
@@ -233,6 +234,78 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>, l: Layer) -> El {
     } else {
         page.child(book_network(app, tk, layer))
     }
+}
+
+fn watch_settings(a: &App, tk: &Tk) -> Option<El> {
+    use crate::wallets::{conn, watch};
+    let s = &a.wallets.watch;
+    if s.list.is_empty() || a.prefs.hide_sensitive() {
+        return None;
+    }
+    let mut group = group()
+        .title(t("chrome:watch.settings"))
+        .footer(t("chrome:watch.about"));
+    for (i, w) in s.list.iter().enumerate().skip(s.page * 6).take(6) {
+        let Some(c) = w["id"].as_str().and_then(|id| conn::find(a, id)) else {
+            continue;
+        };
+        let wallet = w.clone();
+        let enable = switch(
+            tk,
+            format!("set-watch-{i}"),
+            watch::enabled(a, w),
+            &format!("{} · {}", t("chrome:watch.settings"), c.label),
+            true,
+            move |a, on| watch::set(a, &wallet, on),
+        );
+        group = group.row(srow(
+            a,
+            tk,
+            c.label,
+            desc(tk, w["backend"].as_str().unwrap_or_default()),
+            vec![enable],
+        ));
+    }
+    if s.list.len() > 6 {
+        let pages = s.list.len().div_ceil(6);
+        group = group.action(
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(
+                    button(
+                        tk,
+                        "watch-prev",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.back"),
+                        s.page > 0,
+                    )
+                    .press_if(s.page > 0, |a| {
+                        a.wallets.watch.page = a.wallets.watch.page.saturating_sub(1)
+                    }),
+                )
+                .child(
+                    text(format!("{} / {}", s.page + 1, pages))
+                        .font(tk.txs(500.))
+                        .color(tk.muted_fg),
+                )
+                .child(
+                    button(
+                        tk,
+                        "watch-next",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.next"),
+                        s.page + 1 < pages,
+                    )
+                    .press_if(s.page + 1 < pages, |a| a.wallets.watch.page += 1),
+                ),
+        );
+    }
+    Some(group.build(a, tk))
 }
 
 /// The Bitcoin page's Advanced fold (`search::reveal_key`).
@@ -387,8 +460,7 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
     .on_press(move |a: &mut App| super::backend::open_edit(a, &edit));
     row()
         .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
+        .py(tk.r(0.9375))
         .gap(tk.r(1.0))
         .center_y()
         .child(left)
@@ -539,8 +611,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 row()
                     .key("set-bn-wallets")
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .center_y()
                     .hover(tk.muted.alpha(0.4))
@@ -679,8 +750,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .children(actions),
@@ -691,8 +761,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         g = g.row(
             col()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .child(error_line(tk, e.clone())),
         );
     }
@@ -762,32 +831,27 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
     let plan_busy = app.settings.is_busy("settings.part_plan");
     let can_preview = !bn.part_selected.is_empty() && !plan_busy;
     rows.push(
-        row()
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .justify_end()
-            .child(
-                button(
-                    tk,
-                    "set-split-preview",
-                    Variant::Outline,
-                    Size::Sm,
-                    None,
-                    &t("settings:bookNetwork.preview"),
-                    can_preview,
-                )
-                .press_if(can_preview, |a| {
-                    a.settings.bn.part_error = None;
-                    a.settings.bn.part_saved = false;
-                    let inv = inventory(a).cloned();
-                    if let Some(inv) = inv {
-                        a.settings.bn.part_key_sent = Some(partition_key(a, &inv));
-                        let args = partition_args(a);
-                        send(a, "ui.networks.partition_plan", args, "settings.part_plan");
-                    }
-                }),
-            ),
+        row().w_full().py(tk.r(0.9375)).justify_end().child(
+            button(
+                tk,
+                "set-split-preview",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("settings:bookNetwork.preview"),
+                can_preview,
+            )
+            .press_if(can_preview, |a| {
+                a.settings.bn.part_error = None;
+                a.settings.bn.part_saved = false;
+                let inv = inventory(a).cloned();
+                if let Some(inv) = inv {
+                    a.settings.bn.part_key_sent = Some(partition_key(a, &inv));
+                    let args = partition_args(a);
+                    send(a, "ui.networks.partition_plan", args, "settings.part_plan");
+                }
+            }),
+        ),
     );
     let current = bn
         .part_preview
@@ -949,39 +1013,34 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                 && !app.settings.is_busy("settings.part_export");
             let plan_id = p["plan_id"].as_str().unwrap_or("").to_owned();
             rows.push(
-                row()
-                    .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
-                    .justify_end()
-                    .child(
-                        button(
-                            tk,
-                            "set-split-export",
-                            Variant::Outline,
-                            Size::Sm,
-                            None,
-                            &t("settings:bookNetwork.partition.export"),
-                            ok,
-                        )
-                        .press_if(ok, move |a| {
-                            a.settings.bn.part_error = None;
-                            a.settings.bn.part_saved = false;
-                            let mut args = partition_args(a);
-                            args["plan_id"] = json!(plan_id);
-                            let dest = a.settings.bn.part_dest.text.clone();
-                            args["file_path"] = json!(dest);
-                            args["backup_passphrase"] = json!(a.settings.bn.part_pass.text);
-                            if send(
-                                a,
-                                "ui.networks.partition_export",
-                                args,
-                                "settings.part_export",
-                            ) {
-                                a.settings.bn.part_exports.push_back(dest);
-                            }
-                        }),
-                    ),
+                row().w_full().py(tk.r(0.9375)).justify_end().child(
+                    button(
+                        tk,
+                        "set-split-export",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("settings:bookNetwork.partition.export"),
+                        ok,
+                    )
+                    .press_if(ok, move |a| {
+                        a.settings.bn.part_error = None;
+                        a.settings.bn.part_saved = false;
+                        let mut args = partition_args(a);
+                        args["plan_id"] = json!(plan_id);
+                        let dest = a.settings.bn.part_dest.text.clone();
+                        args["file_path"] = json!(dest);
+                        args["backup_passphrase"] = json!(a.settings.bn.part_pass.text);
+                        if send(
+                            a,
+                            "ui.networks.partition_export",
+                            args,
+                            "settings.part_export",
+                        ) {
+                            a.settings.bn.part_exports.push_back(dest);
+                        }
+                    }),
+                ),
             );
         }
     }
@@ -989,8 +1048,7 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows.push(
             col()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .child(error_line(tk, e.clone())),
         );
     }

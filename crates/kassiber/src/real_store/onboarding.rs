@@ -186,6 +186,27 @@ impl RealBook {
             Err(error) => return Ok(catalog_detection::fallback(&error.message)),
         };
         let chain = text("chain").unwrap_or_else(|| "bitcoin".into());
+        if let Some(script) = text("account_script") {
+            let binding =
+                kassiber_wallets::draft::setup::preview(self.conn()?, &serde_json::json!({}))?;
+            if chain != "bitcoin"
+                || text("network").as_deref() != binding["network"].as_str()
+                || text("backend").as_deref() != backend["name"].as_str()
+            {
+                return Err(AppError::new("validation", "Account search scope changed"));
+            }
+            let action = Detection::account(
+                &material,
+                &script,
+                binding["network"].as_str().unwrap_or_default(),
+                &backend,
+            )?;
+            return action.run(
+                Some(&Grant::explicit(&action)),
+                network_gate(),
+                Instant::now() + Duration::from_secs(30),
+            );
+        }
         let action = match Detection::new(&material, &chain, text("network").as_deref(), &backend) {
             Ok(action) => action,
             Err(error) => return Ok(catalog_detection::fallback(&error.message)),

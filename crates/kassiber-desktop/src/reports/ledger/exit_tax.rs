@@ -1417,27 +1417,24 @@ fn what_if(app: &App, tk: &Tk, f: &Facts) -> El {
         .grow(1.0)
         .min_w(0.0);
     let h = tk.r(1.75);
-    let mut field = row()
-        .key("et-whatif-field")
-        .w(tk.r(10.0))
-        .min_w(tk.r(8.0))
-        .h(h)
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(
-            1.0,
-            if ui.price_invalid {
-                tk.destructive
-            } else {
-                tk.input
-            },
-        )
-        .border_layout()
-        .help(t("overview:exitTax.whatIf.customHelp"))
-        .child(input);
-    if tk.dark {
-        field = field.fill(tk.input.alpha(tk.input.a * 0.3));
-    }
+    let field = crate::ui::fields::editor(
+        tk,
+        row()
+            .key("et-whatif-field")
+            .w(tk.r(10.0))
+            .min_w(tk.r(8.0))
+            .h(h)
+            .center_y(),
+    )
+    .help(t("overview:exitTax.whatIf.customHelp"))
+    .child(input);
+    let field = if ui.price_invalid {
+        field
+            .border(1.5, tk.destructive)
+            .focus_within_ring(1.5, -1.5, tk.destructive)
+    } else {
+        field
+    };
     let controls = row()
         .w_full()
         .min_w(0.0)

@@ -1,4 +1,36 @@
 {
+  "bookScope": {
+    "ask": "Alle Bücher für diese Antwort mit {{provider}} teilen?",
+    "provider": "dem Assistenten",
+    "include": "Einbeziehen",
+    "stay": "Nur aktuelles Buch",
+    "included": "Bücher einbezogen",
+    "stayed": "Nur aktuelles Buch verwendet",
+    "checking": "Prüfe aktuelles Buch",
+    "checked": "Aktuelles Buch geprüft"
+  },
+  "insights": {
+    "blocked": "Zuordnung zwischen Wallets ungeklärt",
+    "choose": "Buchung auswählen",
+    "missing": "Diese Transaktion ist im aktuellen Buch nicht vorhanden.",
+    "lookupFailed": "Transaktion konnte nicht geladen werden.",
+    "truncated": "Die ersten 20 Treffer werden angezeigt.",
+    "peak": "Höchstes Volumen · Ein- und Ausgänge",
+    "attention_one": "{{count}} Buchung prüfen",
+    "attention_other": "{{count}} Buchungen prüfen",
+    "waiting_one": "{{count}} weitere Buchung wartet darauf.",
+    "waiting_other": "{{count}} weitere Buchungen warten darauf.",
+    "openReview": "Prüfbereich öffnen",
+    "review": "Zuordnung prüfen",
+    "details": "Details",
+    "largest": "Größte Bewegung",
+    "smallest": "Kleinste Bewegung",
+    "fee": "Gebühr",
+    "swap": "Swap",
+    "transfer": "Eigenübertragung",
+    "sent": "Gesendet",
+    "received": "Erhalten"
+  },
   "page": {
     "heading": "Was muss heute überprüft werden?",
     "conversationLabel": "Assistenten-Unterhaltung",

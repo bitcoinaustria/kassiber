@@ -133,7 +133,7 @@ crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let verified =
 crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let details = Command::new("/usr/bin/codesign")
 crates/kassiber-desktop/src/reports/diag/time.rs|local_offset|let out = std::process::Command::new("date").arg("+%z").output().ok();
 crates/kassiber-desktop/src/main.rs|chromium_fallback|let out = std::process::Command::new("fc-match")
-crates/kassiber-desktop/build.rs|git|let out = Command::new("git").args(args).output().ok()?;
+crates/reports/build_commit.rs|git|let out = Command::new("git").args(args).output().ok()?;
 crates/kassiber-desktop/src/fixtures.rs|process_alive|std::process::Command::new("kill")
 crates/kassiber-desktop/src/app.rs|on_window_close|let _ = std::process::Command::new("kill")
 crates/kassiber-desktop/src/osleaks/backup.rs|marks_are_set_on_existing_items_and_only_kassibers_are_released|let tm = std::process::Command::new("/usr/bin/tmutil")

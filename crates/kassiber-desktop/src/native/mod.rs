@@ -98,6 +98,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
     });
     // Built enabled, as Tauri builds them; the first poll applies the app's state.
     let initial = menu::MenuState {
+        wallet: Default::default(),
         ai_features: true,
         developer_tools: true,
         has_workspace: true,

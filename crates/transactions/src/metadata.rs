@@ -16,6 +16,7 @@ pub use bip329::{
 pub(crate) mod cursor;
 mod grouped;
 mod history;
+pub use history::revision_event;
 pub(crate) mod records;
 pub(crate) mod time;
 // The journal CLI reads page and bound their lists with the same helpers
@@ -275,6 +276,7 @@ fn append(
         &[(field, before.clone(), after.clone())],
         "cli",
         reason,
+        false,
     )
 }
 
@@ -285,6 +287,7 @@ fn append_fields(
     changes: &[(&str, Value, Value)],
     source: &str,
     reason: Option<&str>,
+    revert: bool,
 ) -> Result<String> {
     let profile = rows(
         conn,
@@ -336,6 +339,7 @@ fn append_fields(
         };
         conn.execute("INSERT INTO transaction_edit_fields(id,event_id,field,before_value,after_value,diff_json) VALUES(?,?,?,?,?,?)", params![uuid(conn)?, id, field, json(before)?, json(after)?, json(&diff)?]).map_err(error)?;
     }
+    kassiber_store::revisions::edit(conn, scope.profile_id, &id, revert).map_err(error)?;
     invalidate(conn, scope.profile_id)?;
     Ok(id)
 }
@@ -470,15 +474,17 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
             field,
             source,
             reason,
-        } => history::revert(
-            conn,
-            scope,
-            transaction,
-            event,
-            field.as_deref(),
-            source,
-            reason.as_deref(),
-        ),
+        } => atomic(conn, || {
+            history::revert(
+                conn,
+                scope,
+                transaction,
+                event,
+                field.as_deref(),
+                source,
+                reason.as_deref(),
+            )
+        }),
         _ => edit(conn, scope, command),
     }
 }

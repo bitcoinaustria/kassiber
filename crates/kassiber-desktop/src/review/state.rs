@@ -9,8 +9,9 @@ use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
 
 use super::model::{self, Item, Snap, s};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tc, tr};
+use crate::reports::report::model::CoreReadiness;
 
 /// The daemon serves at most this many rows per request.
 pub const PAGE: usize = 100;
@@ -263,6 +264,9 @@ pub struct Bulk {
 
 #[derive(Default)]
 pub struct Review {
+    pub readiness: CoreReadiness,
+    blockers_ticket: Option<Ticket>,
+    blockers_generation: u64,
     /// Stable across row reorders, fresh on remount. Rune exposes widget keys to assistive technology.
     pub row_keys: std::hash::RandomState,
     pub q: Quarantine,
@@ -394,6 +398,19 @@ pub fn mount(app: &mut App) {
     }
     load_suggest(app, None);
     load_first(app);
+    load_blockers(app);
+}
+
+fn load_blockers(app: &mut App) {
+    let ticket = app.send_ticket(
+        "ui.report.blockers",
+        json!({"expected_scope":app.expected_scope(),"local_only":true}),
+        "review.blockers",
+    );
+    let r = &mut app.review.rv;
+    r.blockers_generation = app.book_generation;
+    r.readiness = CoreReadiness::Checking;
+    r.blockers_ticket = Some(ticket);
 }
 
 fn load_suggest(app: &mut App, run: Option<u64>) {
@@ -564,6 +581,10 @@ fn finish_refetch(app: &mut App) {
 
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if app.route.path() == "/review" && app.review.rv.blockers_generation != app.book_generation {
+        load_blockers(app);
+        changed = true;
+    }
     // The undo offer lapses.
     if let Some(u) = &app.review.rv.tr.undo {
         if app.clock >= u.deadline {
@@ -655,6 +676,25 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        "review.blockers" => {
+            let scope = app.expected_scope().to_string();
+            if app
+                .review
+                .rv
+                .blockers_ticket
+                .as_ref()
+                .is_some_and(|ticket| ticket.answers(app))
+                && app.review.rv.blockers_generation == app.book_generation
+                && app.review.scope == scope
+            {
+                rv(app).blockers_ticket = None;
+                rv(app).readiness = if r.error.is_some() {
+                    CoreReadiness::Unavailable
+                } else {
+                    CoreReadiness::parse(&r.data)
+                };
+            }
+        }
         "review.suggest" => {
             let Some((g, run)) = rv(app).tr.sq.pop_front() else {
                 return;
@@ -1529,6 +1569,25 @@ mod remount_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
+    }
+
+    #[test]
+    fn only_a_current_report_read_can_clear_the_inbox() {
+        use crate::app::tests::{inject_ticket, quiet_app};
+        let mut app = quiet_app();
+        app.review.scope = app.expected_scope().to_string();
+        let kind = "ui.report.blockers";
+        let tag = "review.blockers";
+        let (old, ticket) = inject_ticket(&mut app, kind, tag);
+        rv(&mut app).blockers_ticket = Some(ticket);
+        app.book_generation += 1;
+        app.deliver_as(tag, &old, reply(json!({"ready":true,"blockers":[]})));
+        assert_eq!(app.review.rv.readiness, CoreReadiness::Checking);
+        let (id, ticket) = inject_ticket(&mut app, kind, tag);
+        app.review.rv.blockers_generation = app.book_generation;
+        rv(&mut app).blockers_ticket = Some(ticket);
+        app.deliver_as(tag, &id, reply(json!({"ready":true,"blockers":[]})));
+        assert_eq!(app.review.rv.readiness, CoreReadiness::Ready);
     }
 
     /// A decision sent before a remount answers after a new one was sent: the new decision's

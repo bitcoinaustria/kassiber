@@ -26,6 +26,31 @@ it matches other apps in the Dock; the other formats fill the canvas.
 
 ## Run it
 
+For an [offline Pro demo](../../docs/reference/kassiber-pro.md#try-the-offline-demos),
+run either command at the repository root. Both create isolated temporary
+books, build the paired binaries and block network requests in the app.
+Both launch the optimized release desktop with Rune tooling. The demo daemon
+and Signet generator use the dev profile to keep rebuilds quick.
+
+```bash
+bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de  # Single-sig and 2-of-2, PSBT drafts, RBF and CPFP
+bash crates/kassiber-desktop/scripts/run.sh --demo --lang de         # The full sample book and history
+```
+
+Open **Settings → Experimental → Kassiber Pro** to turn on
+[external Bitcoin signing, PSBT exchange and explicit broadcast](../../docs/reference/kassiber-pro.md).
+Use test funds only. Each demo starts in watch-only mode with fresh preferences.
+**Device sync** enables **Sync & devices** independently of Pro. **Share
+transactions** adds local PSBT exchange in Pro. The offline demos cannot connect.
+Both modes support public account import using Rust USB drivers and QR codes.
+You can [group Bitcoin accounts](../../docs/reference/kassiber-pro.md#group-accounts-under-a-wallet)
+and inspect [local signature history](../../docs/reference/kassiber-pro.md#signers-and-history)
+from an outgoing transaction. All Linux desktop builds
+need libudev and libusb development files (Debian `libudev-dev` and
+`libusb-1.0-0-dev`), libclang and Linux headers for V4L2 capture (Debian
+`libclang-dev` and `linux-libc-dev`). USB permissions depend on the vendor's udev rules.
+The launcher and packaged app use the same opt-in setting.
+
 ```bash
 cargo build --release -p kassiber              # from the repository root: the daemon
 cp -a <a disposable book>/ /tmp/rune-try/       # see docs/reference/testing.md
@@ -51,7 +76,8 @@ exceptions in [privacy and security](../../docs/reference/privacy-and-security.m
 macOS builds require macOS 13 (Ventura) or later for Rune's native Metal renderer.
 
 Linux builds need `pkg-config`, fontconfig and the Wayland client headers
-(`libfontconfig1-dev libwayland-dev`), and Vulkan at run time.
+(`libfontconfig1-dev libwayland-dev libxkbcommon-dev`), the USB and camera
+build dependencies above, and Vulkan, libusb 1.0 and libudev at run time.
 
 ## Checks
 
@@ -61,12 +87,12 @@ packaging/ci/rune-checks.sh --kassiber-bin ../../target/debug/kassiber   # + the
 ```
 
 - `cargo fmt --check`, then `cargo clippy --all-targets -- -D warnings` with default features
-  (agent tooling) and with `--no-default-features` (the shipped configuration).
+  (agent tooling) and with `--no-default-features --features pro` (the shipped configuration).
 - `cargo test --release`: the unit tests. They use disposable roots and make no network calls. The redaction test reads the backend's scanner corpus, locked test data that `scripts/fetch-test-data.sh` (repository root) puts in place.
 - The scene check (`src/checks.rs`, `#[ignore]`d in plain test runs) renders the scenes
   headless against a disposable book and fails on accessibility-tree problems and missing
   translations. It runs offline with `KASSIBER_NO_EGRESS=1` in a temporary `HOME`. The
-  long-value wallet scenes (`wallets::scene_page`) only count when their page drew: the wallets
+  long-value and fee acceleration scenes (`wallets::scene_page`) only count when they draw the wallets
   list, or the demo wallet's page they open. The default empty book has neither a wallet nor a
   book identity, so the launcher marks it (`KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) and those
   scenes are skipped there by name. With `--book <data root>` they must draw their page: a book
@@ -81,7 +107,7 @@ limits it to named scenes, and each render is logged as `scene check: <name> (<l
 ## Headless tooling
 
 Builds with the `tooling` feature (the default) take Rune's agent
-arguments; shipped builds (`--no-default-features`) refuse them.
+arguments; shipped builds (`--no-default-features --features pro`) refuse them.
 
 ```bash
 bin=target/release/kassiber-desktop
@@ -95,6 +121,17 @@ $bin --data-root … --lang de --snap de.png --scene transactions
   a `SCENES` table (`crate::app::Scene`); `all_scenes` in `src/main.rs` collects them. Scenes
   marked `SYNTHETIC` inject sample state the demo book can't reach; nothing they inject is
   written to the book unless the scene name says so.
+- On a disposable Signet demo, the tooling scenes `wallets-setup-bitbox`
+  and `wallets-setup-trezor` let you simulate reading account 0. Each uses
+  distinct public test accounts for all seven script types. For a 2-of-2
+  simulation, choose Multisig, reduce the signer count to two and select
+  USB for the second slot to read the other simulated device. Launch with
+  `bash crates/kassiber-desktop/scripts/run.sh --demo-signet --simulate bitbox`
+  or replace `bitbox` with `trezor`. The regular daemon checks the account and
+  derives the addresses. USB access and wallet creation are disabled in
+  these scenes. Append `-review` to open the result directly. Use
+  `wallets-import-sparrow` and `wallets-import-review` for the file import
+  form and its local review.
 - **Scripts** (`scripts/*.json`, `scripts/a11y/`) are recorded input sequences: clicks, keys,
   waits and captures.
 - **Fixtures** (`parity/fixtures.json`, read by `src/fixtures.rs`) name the demo-book rows
@@ -118,7 +155,7 @@ last measured results in [docs/parity.md](docs/parity.md).
 | `packaging/linux/build-packages.sh` | the `kassiber` .deb and an AppImage |
 | `packaging/windows/build-installers.sh` | the MSI and NSIS installers |
 
-Each installs the app, built with `--no-default-features`, as `kassiber-ui` beside the
+Each installs the app, built with `--no-default-features --features pro`, as `kassiber-ui` beside the
 `kassiber` sidecar and terminal launcher; the macOS and Windows scripts also check that the
 binary refuses headless arguments. `packaging/licenses/inventory.sh` lists every locked package with its licence from
 local data only. See [Rust packaging](../../docs/reference/rust-packaging.md) and

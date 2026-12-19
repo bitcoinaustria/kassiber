@@ -384,6 +384,10 @@ In particular, historical common-input clustering is a heuristic methodology.
 Dataset licenses are independent of adapter code licenses; no external data is
 bundled or automatically downloaded.
 
+In the desktop, choose a local file to show the manifest. Check the chain,
+network, visibility and file format. **More options** contains the adapter
+and replacement ID. Starting a replacement opens these fields automatically.
+
 Preview streams and validates the entire source and returns its SHA-256,
 counts and bounded sample. Import requires that hash. Records stage invisibly
 in batches of 2,000; only the complete, matching source activates atomically.

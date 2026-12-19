@@ -16,8 +16,8 @@ use crate::app::App;
 use crate::i18n::{Lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::button::{Size, Variant, button, button_trailing};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -64,7 +64,7 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
-        bar = bar.child(crate::shell::titlebar::alpha_chip(app, &tk, layer, false));
+        bar = bar.child(crate::shell::titlebar::alpha_chip(app, &tk, layer));
     }
     let wide = w >= MD;
     let gutter = if wide { tk.r(0.375) } else { 0.0 };
@@ -128,6 +128,10 @@ fn page(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let ui = &app.onboarding;
     if ui.flow == Flow::Setup && ui.import_selection.is_none() {
         return setup(app, tk, layer, panel_h);
+    }
+    #[cfg(feature = "pro")]
+    if crate::settings::devices::welcome_open(app) {
+        return crate::settings::devices::welcome(app, tk, panel_h, win(app).0);
     }
     let content = if ui.import_selection.is_some() {
         import_panel(app, tk, panel_h)
@@ -210,9 +214,22 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .gaps(tk.r(0.75), tk.r(0.75))
         .center_y()
         .child(create)
-        .child(open)
-        .child(crate::demo::chooser(app, tk, layer, ui.importing, false));
-    actions = actions.child(buttons);
+        .child(open);
+    #[cfg(feature = "pro")]
+    let buttons = buttons.child(
+        button(
+            tk,
+            "onb-join",
+            Variant::Outline,
+            Size::Lg,
+            Some(&I::NETWORK),
+            &t("settings:devices.connectDevice"),
+            !ui.importing,
+        )
+        .on_press(crate::settings::devices::begin_welcome),
+    );
+    actions =
+        actions.child(buttons.child(crate::demo::chooser(app, tk, layer, ui.importing, false)));
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");
     let shown = if lg { balance(&words) } else { words.clone() };
@@ -245,7 +262,14 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     for (glyph, key) in [
         (&I::DATABASE, "localDatabase"),
         (&I::LOCK_KEYHOLE, "encrypted"),
-        (&I::EYE, "watchOnly"),
+        (
+            &I::EYE,
+            if app.prefs.experimental_pro {
+                "externalSigning"
+            } else {
+                "watchOnly"
+            },
+        ),
     ] {
         let s = t(&format!("onboarding:start.highlights.{key}.title"));
         highlights = highlights.child(
@@ -360,25 +384,10 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let i = ink(tk);
     let open = app.onboarding.lang_open;
     let current = app.prefs.lang;
-    let trigger = row()
+    let trigger = crate::ui::fields::select(tk)
         .key("onb-lang")
         .h(tk.r(2.0))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, i.line)
         .border_layout()
-        .fill(if tk.dark {
-            tk.input.alpha(tk.input.a * 0.3)
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(if tk.dark {
-            tk.input.alpha(tk.input.a * 0.5)
-        } else {
-            tk.accent
-        })
         .role("combobox")
         .label(t("onboarding:start.language"))
         .a11y_value(current.label())
@@ -2226,8 +2235,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     let mut parts = vec![surface];
     if needs_pass {
         let busy = ui.loading_profiles;
-        let mut k = form_kit(tk);
-        k.c.text_faint = tk.muted_fg;
+        let k = form_kit(tk);
         let revealed = ui.import_reveal;
         let reveal = crate::ui::icon_button(
             tk,
@@ -2276,7 +2284,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
             .w_full()
             .gap(tk.r(0.5))
             .child(f::label(tk, &t("onboarding:import.passphraseLabel")))
-            .child(field(tk, input).border(1.0, i.line));
+            .child(field(tk, input));
         parts.push(col().w_full().gap(tk.r(1.0)).child(field_col).child(unlock));
     } else {
         parts.push(profile_list(app, tk));

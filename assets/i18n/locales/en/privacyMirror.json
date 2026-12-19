@@ -99,6 +99,7 @@
     "title_other": "{{count}} conditional interpretation analyses",
     "body": "These counts depend on an explicit transaction model. They are not ownership probabilities or anonymity scores.",
     "interpretations": "{{countText}} interpretations under the selected model",
+    "interpretationOne": "One interpretation under the selected model",
     "inspect": "Inspect model",
     "omitted_one": "{{count}} eligible transaction was outside this report's analysis budget.",
     "omitted_other": "{{count}} eligible transactions were outside this report's analysis budget.",

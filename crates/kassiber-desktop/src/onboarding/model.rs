@@ -4,7 +4,7 @@
 //! summaries (`index.tsx` `stepSummary`).
 
 use rune::TextEdit;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::i18n::{Lang, t, tr};
 use crate::reports::books::model as reg;
@@ -1168,12 +1168,11 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
 
 // ---- Identity (`store/ui.ts`), without paths ----------------------------------------------------
 
-/// The persisted `identity`: who the app is set up for. The web's `importedProject` holds the
-/// book's paths; here it is the book key of its data root (`persist::model::book_key`), and the
-/// path itself lives in the approved-projects file. Fields setup records but nothing in this
-/// app reads (backend URLs, certificate paths, AI endpoints) are not kept.
+/// Session-only setup details. Only LaunchBook can cross the preferences boundary.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Identity {
+    /// Public project catalog label, never a workspace or profile fallback.
+    pub project_alias: Option<String>,
     pub name: String,
     pub workspace: String,
     pub profile: String,
@@ -1190,89 +1189,54 @@ pub struct Identity {
     pub imported: Option<String>,
 }
 
-const MAX_LABEL: usize = 200;
+/// The allowlist for resuming a session before the database has been opened.
+/// The launch root is explicit so a malformed imported key cannot open the default book.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaunchBook {
+    encrypted: bool,
+    imported: Option<String>,
+    custom_backend: bool,
+}
 
-impl Identity {
+impl LaunchBook {
     pub fn to_json(&self) -> Value {
-        let mut m = Map::new();
-        m.insert("name".into(), json!(self.name));
-        m.insert("workspace".into(), json!(self.workspace));
-        m.insert("profile".into(), json!(self.profile));
-        m.insert("country".into(), json!(self.country));
-        m.insert("encrypted".into(), json!(self.encrypted));
-        let mut opt = |k: &str, v: Option<Value>| {
-            if let Some(v) = v {
-                m.insert(k.into(), v);
-            }
-        };
-        opt("taxCountry", self.tax_country.clone().map(Value::from));
-        opt("fiatCurrency", self.fiat_currency.clone().map(Value::from));
-        opt("taxLongTermDays", self.tax_long_term_days.map(Value::from));
-        opt(
-            "gainsAlgorithm",
-            self.gains_algorithm.clone().map(Value::from),
-        );
-        opt("databaseMode", self.database_mode.clone().map(Value::from));
-        opt(
-            "backendSetupMode",
-            self.backend_setup_mode.clone().map(Value::from),
-        );
-        opt("aiSetupMode", self.ai_setup_mode.clone().map(Value::from));
-        opt(
-            "importedProject",
-            self.imported.clone().map(|k| json!({"bookKey": k})),
-        );
-        Value::Object(m)
+        json!({
+            "target": self.imported.as_deref().unwrap_or("launch"),
+            "encrypted": self.encrypted,
+            "customBackend": self.custom_backend,
+        })
     }
 
-    /// Tolerant: an identity needs a name and a workspace; a field that fails its check is left
-    /// out, and an `importedProject` without a valid book key (a web file's paths) drops the
-    /// whole identity, so setup asks again rather than opening the wrong book.
-    pub fn from_json(v: &Value) -> Option<Identity> {
-        let o = v.as_object()?;
-        let s = |k: &str| {
-            o.get(k)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && s.len() <= MAX_LABEL)
-                .map(str::to_owned)
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let imported = match v["target"].as_str()? {
+            "launch" => None,
+            key if crate::persist::model::is_book_key(key) => Some(key.to_owned()),
+            _ => return None,
         };
-        let token = |k: &str| {
-            s(k).filter(|v| {
-                v.len() <= 40
-                    && v.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-            })
-        };
-        let name = s("name")?;
-        let workspace = s("workspace")?;
-        let imported = match o.get("importedProject") {
-            None | Some(Value::Null) => None,
-            Some(p) => Some(
-                p.get("bookKey")
-                    .and_then(Value::as_str)
-                    .filter(|k| crate::persist::model::is_book_key(k))?
-                    .to_owned(),
-            ),
-        };
-        Some(Identity {
-            profile: s("profile").unwrap_or_else(|| name.clone()),
-            name,
-            workspace,
-            country: s("country").unwrap_or_else(|| "Generic".into()),
-            encrypted: o.get("encrypted").and_then(Value::as_bool).unwrap_or(false),
-            tax_country: token("taxCountry"),
-            fiat_currency: token("fiatCurrency"),
-            tax_long_term_days: o
-                .get("taxLongTermDays")
-                .and_then(Value::as_u64)
-                .map(|d| d.min(u32::MAX as u64) as u32),
-            gains_algorithm: token("gainsAlgorithm"),
-            database_mode: token("databaseMode"),
-            backend_setup_mode: token("backendSetupMode"),
-            ai_setup_mode: token("aiSetupMode"),
+        Some(Self {
+            encrypted: v["encrypted"].as_bool()?,
             imported,
+            custom_backend: v["customBackend"] == true,
         })
+    }
+
+    pub fn resume(&self) -> Identity {
+        Identity {
+            encrypted: self.encrypted,
+            imported: self.imported.clone(),
+            backend_setup_mode: self.custom_backend.then(|| "custom".into()),
+            ..Default::default()
+        }
+    }
+}
+
+impl Identity {
+    pub fn launch_book(&self) -> LaunchBook {
+        LaunchBook {
+            encrypted: self.is_encrypted(),
+            imported: self.imported.clone(),
+            custom_backend: self.backend_setup_mode.as_deref() == Some("custom"),
+        }
     }
 
     /// `encryptedWorkspace`.
@@ -1281,22 +1245,17 @@ impl Identity {
     }
 }
 
-/// `bookIdentityKey`: the imported book's key, else `id:<workspace>/<profile>`.
-pub fn book_identity_key(identity: Option<&Identity>) -> Option<String> {
+/// First sync belongs to the data root, including explicit demo roots.
+pub fn book_identity_key(
+    identity: Option<&Identity>,
+    root: Option<&std::path::Path>,
+) -> Option<String> {
     let i = identity?;
-    if let Some(k) = &i.imported {
-        return Some(k.clone());
-    }
-    let profile = if i.profile.trim().is_empty() {
-        i.name.trim()
-    } else {
-        i.profile.trim()
-    };
-    let parts: Vec<&str> = [i.workspace.trim(), profile]
-        .into_iter()
-        .filter(|p| !p.is_empty())
-        .collect();
-    (!parts.is_empty()).then(|| format!("id:{}", parts.join("/")))
+    Some(
+        i.imported
+            .clone()
+            .unwrap_or_else(|| crate::persist::model::book_key(root)),
+    )
 }
 
 /// `GAINS_ALGORITHMS` (ImportProjectPanel's accepted tokens).
@@ -1606,23 +1565,14 @@ mod tests {
             )))),
             ..Default::default()
         };
-        let v = id.to_json();
-        assert!(!v.to_string().contains("/tmp"));
-        assert_eq!(Identity::from_json(&v), Some(id.clone()));
-        // A web identity with paths is not taken.
-        assert_eq!(
-            Identity::from_json(
-                &json!({"name": "a", "workspace": "b", "importedProject": {"dataRoot": "/x"}})
-            ),
-            None
-        );
-        assert_eq!(
-            book_identity_key(Some(&Identity {
-                imported: None,
-                ..id.clone()
-            })),
-            Some("id:My Books/Private".into())
-        );
-        assert!(book_identity_key(Some(&id)).unwrap().starts_with("db#"));
+        let v = id.launch_book().to_json();
+        for private in ["/tmp", "Private", "My Books", "AT"] {
+            assert!(!v.to_string().contains(private));
+        }
+        let restored = LaunchBook::from_json(&v).unwrap().resume();
+        assert_eq!(restored.imported, id.imported);
+        assert!(restored.workspace.is_empty() && restored.profile.is_empty());
+        assert_eq!(book_identity_key(Some(&restored), None), id.imported);
+        assert!(LaunchBook::from_json(&json!({"target": "/x", "encrypted": true})).is_none());
     }
 }

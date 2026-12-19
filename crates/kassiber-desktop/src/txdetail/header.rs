@@ -223,9 +223,8 @@ fn now_rate(app: &App) -> Option<f64> {
     app.snapshot().map(|sn| sn.rate()).filter(|x| *x > 0.0)
 }
 
-/// The record's actions: "Ask about this" (AI on) and the explorer button. `in_bar` sizes them
-/// for the panel's tab bar (ghost, beside Keep open and Maximize).
-pub fn record_actions(app: &App, tk: &Tk, r: &Value, in_bar: bool) -> Vec<El> {
+/// Shared record toolbar for the docked panel and the narrow sheet.
+pub fn record_actions(app: &App, tk: &Tk, o: &Open, r: &Value, in_bar: bool) -> Vec<El> {
     let mut out = Vec::new();
     if app.prefs.ai_features {
         out.push(
@@ -256,17 +255,18 @@ pub fn record_actions(app: &App, tk: &Tk, r: &Value, in_bar: bool) -> Vec<El> {
             }),
         );
     }
+    let (size, glyph) = if in_bar {
+        (tk.r(1.75), tk.r(0.875))
+    } else {
+        (tk.r(2.0), tk.r(1.0))
+    };
+    out.extend(super::confirmation::action(app, tk, o, size, glyph));
     if super::dialogs::explorer_target(app, r).is_some() {
-        let (variant, size, glyph) = if in_bar {
-            (super::widgets::Variant::Ghost, tk.r(1.75), tk.r(0.875))
-        } else {
-            (super::widgets::Variant::Ghost, tk.r(2.0), tk.r(1.0))
-        };
         out.push(
             super::widgets::icon_button(
                 tk,
                 "txd-explorer",
-                variant,
+                super::widgets::Variant::Ghost,
                 size,
                 &I::EXTERNAL_LINK,
                 glyph,
@@ -347,6 +347,21 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                         .font(tk.txs(500.0))
                         .color(tone.text),
                 ),
+        );
+    }
+
+    top = top.children(super::signatures::indicator(app, tk, o));
+    let mut actions = Vec::new();
+    #[cfg(feature = "pro")]
+    actions.extend(super::bump::action(app, tk, o));
+    actions.extend(super::graph::analysis_action(app, tk, r));
+    if !actions.is_empty() {
+        top = top.child(row().grow(1.)).child(
+            row()
+                .key("txd-chain-actions")
+                .gap(tk.r(0.25))
+                .center_y()
+                .children(actions),
         );
     }
 
@@ -555,36 +570,6 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
             ),
     );
 
-    let id = s(r, "id").to_owned();
-    if !id.is_empty() {
-        desc = desc.child(
-            crate::ui::button::button(
-                tk,
-                "txd-sof",
-                crate::ui::button::Variant::Outline,
-                crate::ui::button::Size::Xs,
-                Some(&I::BADGE_CHECK),
-                &t("sourceFunds:origin.open"),
-                true,
-            )
-            .on_press(move |a: &mut App| {
-                // A preview can give way to the route. Keep pinned tabs and edits.
-                if a.detail.tabs.len() == 1
-                    && !a.detail.tabs[0].pinned
-                    && a.detail.open.as_ref().is_some_and(|o| o.dirty().count == 0)
-                {
-                    super::close(a);
-                } else if sheet {
-                    if a.detail.open.as_ref().is_some_and(|o| o.dirty().count > 0) {
-                        super::pin(a);
-                    }
-                    a.provenance.sof.deferred_sheet = a.detail.open.as_ref().map(|o| o.serial);
-                }
-                crate::provenance::sof::trace_target(a, &id);
-            }),
-        );
-    }
-
     col()
         .key("txd-header")
         .w_full()
@@ -600,7 +585,7 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
                 .mb(tk.r(0.75))
                 .children(back_button(tk, o))
                 .child(row().grow(1.0))
-                .children(record_actions(app, tk, r, false))
+                .children(record_actions(app, tk, o, r, false))
                 .child(
                     super::widgets::icon_button(
                         tk,
@@ -636,6 +621,28 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     }
     let hide = app.prefs.hide_sensitive();
     let q = quarantine(app, o, r);
+    if q.as_ref()
+        .is_some_and(|q| q.reason == "pending_onchain_confirmation")
+    {
+        let label = t("transactions:sheet.banner.inMempool");
+        return Some(
+            row()
+                .key("txd-banner")
+                .role("status")
+                .label(label.clone())
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(ic(&I::CLOCK, tk.r(1.), tk.muted_fg))
+                .child(
+                    text(label)
+                        .font(tk.tsm(500.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
+        );
+    }
     let missing = draft::pricing_missing(&o.draft, r) && !o.draft.excluded;
     if q.is_none() && !(o.tab != Tab::Pricing && missing) {
         return None;

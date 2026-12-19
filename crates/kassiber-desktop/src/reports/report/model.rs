@@ -780,6 +780,7 @@ pub struct Readiness {
     pub detail: String,
     pub tone: Tone,
     pub glyph: Glyph,
+    pub collateral: Option<String>,
     pub href: Option<&'static str>,
 }
 
@@ -798,6 +799,8 @@ fn n(v: f64) -> usize {
 /// One of the core's report blockers (`ui.report.blockers`), in its own words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoreBlocker {
+    pub group_count: usize,
+    pub transaction_id: Option<String>,
     pub id: String,
     pub title: String,
     pub detail: String,
@@ -805,9 +808,48 @@ pub struct CoreBlocker {
     pub blocking: bool,
 }
 
+impl CoreBlocker {
+    pub fn message(&self) -> String {
+        match self.id.as_str() {
+            "loan_return_unresolved" if self.group_count > 1 => {
+                tc("reports:readiness.collateralGroups", self.group_count, &[])
+            }
+            "loan_return_unresolved" => t("reports:readiness.loanReturn"),
+            "journals_stale" => t("reports:readiness.processLedger.detail"),
+            "custody_quantity_unresolved" => t("reports:readiness.custody"),
+            "no_active_profile"
+            | "no_wallets"
+            | "no_transactions"
+            | "sync_failed"
+            | "custody_component_integrity"
+            | "source_overlap"
+            | "journal_quarantine"
+            | "ownership_transfer_review"
+            | "unreviewed_swap_candidates"
+            | "missing_prices" => t(&format!("reports:readiness.reasons.{}", self.id)),
+            _ if !self.title.is_empty() && !self.detail.is_empty() => {
+                format!("{}: {}", self.title, self.detail)
+            }
+            _ if !self.title.is_empty() || !self.detail.is_empty() => {
+                format!("{}{}", self.title, self.detail)
+            }
+            _ => t("reports:readiness.coreBlocked.detail"),
+        }
+    }
+}
+
+pub fn collateral_target(code: &Value, details: &Value) -> Option<String> {
+    (code == "loan_return_unresolved").then_some(())?;
+    details["transaction_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_owned)
+}
+
 /// The core's report-readiness verdict (`crates/journals/src/report_blockers.rs` `snapshot`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum CoreReadiness {
+    #[default]
     /// Not answered yet.
     Checking,
     /// The read failed: readiness is unknown, so not ready.
@@ -826,6 +868,8 @@ impl CoreReadiness {
             .map(|a| {
                 a.iter()
                     .map(|b| CoreBlocker {
+                        group_count: b["group_count"].as_u64().unwrap_or(1) as usize,
+                        transaction_id: collateral_target(&b["id"], b),
                         id: s(&b["id"]),
                         title: s(&b["title"]),
                         detail: s(&b["detail"]),
@@ -834,7 +878,7 @@ impl CoreReadiness {
                     .collect()
             })
             .unwrap_or_default();
-        if d["ready"] == true && blockers.is_empty() {
+        if d["ready"] == true && d["blockers"].is_array() && blockers.is_empty() {
             CoreReadiness::Ready
         } else {
             CoreReadiness::Blocked(blockers)
@@ -861,6 +905,7 @@ pub fn readiness(
                 detail,
                 tone,
                 glyph,
+                collateral: None,
                 href,
             }
         };
@@ -960,13 +1005,7 @@ pub fn readiness(
                 .find(|b| b.blocking)
                 .or_else(|| blockers.first());
             let mut detail = match first {
-                Some(b) if b.id == "loan_return_unresolved" => t("reports:readiness.loanReturn"),
-                Some(b) if !b.title.is_empty() && !b.detail.is_empty() => {
-                    format!("{}: {}", b.title, b.detail)
-                }
-                Some(b) if !b.title.is_empty() || !b.detail.is_empty() => {
-                    format!("{}{}", b.title, b.detail)
-                }
+                Some(b) => b.message(),
                 _ => t("reports:readiness.coreBlocked.detail"),
             };
             if blockers.len() > 1 {
@@ -978,7 +1017,7 @@ pub fn readiness(
                 ));
             }
             let blocking = blockers.is_empty() || blockers.iter().any(|b| b.blocking);
-            return ready(
+            let mut notice = ready(
                 t("reports:readiness.coreBlocked.title"),
                 detail,
                 if blocking { Tone::Alert } else { Tone::Warning },
@@ -987,8 +1026,12 @@ pub fn readiness(
                 } else {
                     Glyph::Alert
                 },
-                None,
+                Some("/review"),
             );
+            if let [only] = blockers.as_slice() {
+                notice.collateral = only.transaction_id.clone();
+            }
+            return notice;
         }
     }
     // A source whose reported balance differs from the book may be incomplete
@@ -1342,8 +1385,20 @@ mod tests {
     #[test]
     fn collateral_hold_uses_the_desktop_message() {
         let core = CoreReadiness::parse(&json!({"ready":false, "blockers":[
-            {"id":"loan_return_unresolved","severity":"blocking","title":"daemon title","detail":"daemon detail"}
+            {"id":"loan_return_unresolved","severity":"blocking","title":"daemon title","detail":"daemon detail","transaction_id":"back"}
         ]}));
+        let CoreReadiness::Blocked(items) = &core else {
+            panic!()
+        };
+        assert_eq!(items[0].transaction_id.as_deref(), Some("back"));
+        assert_eq!(
+            collateral_target(&json!("sync_failed"), &json!({"transaction_id":"back"})),
+            None
+        );
+        assert_ne!(
+            CoreReadiness::parse(&json!({"ready":true})),
+            CoreReadiness::Ready
+        );
         let got = readiness(
             &generic(),
             2.0,
@@ -1356,6 +1411,7 @@ mod tests {
         );
         assert_eq!(got.tone, Tone::Alert);
         assert_eq!(got.detail, t("reports:readiness.loanReturn"));
+        assert_eq!(got.collateral.as_deref(), Some("back"));
     }
 
     /// The core's `ready: false` wins over clean local checks, and its blocker shows; only an

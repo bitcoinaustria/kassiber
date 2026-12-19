@@ -330,8 +330,18 @@ fn listings_and_definitions_follow_the_grant() {
             _ => true,
         })
         .map(|mut definition| {
-            // `reports_export` gained Rust-only wealth/draft/privacy options after Python froze its schema.
+            // Check the Rust-only scope and snapshot controls before comparing
+            // the remaining fields to the frozen Python catalog.
             if get(&definition, "name") == Some(&s("reports_export")) {
+                let props = field(field(&definition, "inputSchema"), "properties");
+                assert_eq!(
+                    field(field(props, "include_snapshot"), "type"),
+                    &s("boolean")
+                );
+                assert_eq!(
+                    field(field(props, "wallets"), "minItems"),
+                    &Value::Int(1.into())
+                );
                 if let Value::Dict(ref mut top) = definition {
                     if let Some((_, Value::Dict(schema))) =
                         top.iter_mut().find(|(k, _)| *k == Key::from("inputSchema"))
@@ -340,9 +350,15 @@ fn listings_and_definitions_follow_the_grant() {
                             .iter_mut()
                             .find(|(k, _)| *k == Key::from("properties"))
                         {
+                            if let Some((_, Value::Dict(wallet))) =
+                                props.iter_mut().find(|(k, _)| *k == Key::from("wallet"))
+                            {
+                                wallet.retain(|(key, _)| *key != Key::from("description"));
+                            }
                             props.retain(|(k, _)| {
                                 ![
                                     "wallets",
+                                    "include_snapshot",
                                     "as_of",
                                     "include_regime",
                                     "include_valuation",

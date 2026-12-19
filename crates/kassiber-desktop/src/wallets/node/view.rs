@@ -2,8 +2,7 @@
 //! card, `NodeOperatorHero`, the five tabs (Overview, Channels, Activity, Profitability,
 //! Accounting) with their cards, and `ChannelDetailSheet`.
 //!
-//! Breakpoints follow the web's viewport media queries (`sm` 640, `md` 768, `xl` 1280, `2xl`
-//! 1536 px of window width).
+//! Measure the node pane after the navigation and any docked panel take their space.
 
 use rune::{Color, Cx, El, Icon, Shadow, TextStyle, Tx, col, el, row, text};
 
@@ -16,18 +15,6 @@ use crate::theme::{MASK, Tk};
 use crate::ui::button::{Size, Variant, button, button_busy};
 use crate::ui::{ic, surface};
 use crate::wallets::conn::{Conn, kind_label};
-
-/// Window width (viewport) for the web's media queries.
-fn vw(app: &App, cx: &Cx<App>) -> f32 {
-    cx.layout_size("sh-root")
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(if app.shell.window_w > 0.0 {
-            app.shell.window_w
-        } else {
-            1440.0
-        })
-}
 
 fn hidden(app: &App) -> bool {
     app.prefs.hide_sensitive()
@@ -46,54 +33,6 @@ fn mono(tk: &Tk, size_rem: f32, line_rem: f32, w: f32) -> TextStyle {
 }
 
 // ---- Buttons ---------------------------------------------------------------------------------
-
-/// The Refresh button (`onSync`, egress on press), a secondary `Sm` button that spins while
-/// busy. `wide` keeps the header button as wide as its longest label (Refresh / Refreshing), so
-/// the header does not jump.
-fn refresh_button(
-    tk: &Tk,
-    key: &str,
-    c: &Conn,
-    busy: bool,
-    wide: bool,
-    a11y: Option<String>,
-) -> El {
-    let label = if busy {
-        t("connections:node.header.refreshing")
-    } else {
-        t("connections:node.header.refresh")
-    };
-    let mut b = button_busy(
-        tk,
-        key,
-        Variant::Outline,
-        Size::Sm,
-        busy,
-        Some(&I::REFRESH_CW),
-        &label,
-        !busy,
-    );
-    if wide {
-        let w = [
-            t("connections:node.header.refresh"),
-            t("connections:node.header.refreshing"),
-        ]
-        .iter()
-        .map(|s| rune::text::measure(s, &[], tk.tsm(500.0), None).0)
-        .fold(0.0f32, f32::max);
-        // The `Sm` metrics: px 0.75 with a glyph, the 0.875 rem glyph, gap 0.375, the label.
-        b = b.w(w + tk.r(0.875) + tk.r(0.375) + 2.0 * tk.r(0.75) + 2.0);
-    }
-    if let Some(n) = a11y {
-        b = b.label(n);
-    }
-    let id = c.id.clone();
-    if busy {
-        b
-    } else {
-        b.on_press(move |a: &mut App| super::sync(a, &id))
-    }
-}
 
 /// A secondary `Sm` button that navigates (`Button asChild` around a router `Link`).
 fn link_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str, to: String) -> El {
@@ -377,7 +316,11 @@ pub fn page(
     let st = &app.wallets.node;
     let snapshot_loading = node.is_none() && st.fetching;
     let busy = st.fetching || snapshot_loading;
-    let w = vw(app, cx);
+    let w = cx
+        .layout_size("wallets-node")
+        .map(|[width, _]| width)
+        .filter(|width| *width > 0.)
+        .unwrap_or(960.);
     let sm = w >= 640.0;
     let shell = col()
         .key("wallets-node")
@@ -385,7 +328,7 @@ pub fn page(
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    let header = header(app, cx, tk, c, node.as_ref(), busy, sm);
+    let header = header(app, cx, tk, c, node.as_ref(), sm);
     // The balance checks (local reads; a node's balance warning leads here): a warning or one
     // quiet line above the tabs, every check on the Accounting tab, and the Add balance dialog.
     fn show_checks(a: &mut App) {
@@ -421,14 +364,23 @@ pub fn page(
             .pt(tk.r(1.0))
             .gap(tk.r(0.5))
             .items_start()
-            .child(refresh_button(
-                tk,
-                "node-empty-refresh",
-                c,
-                busy,
-                false,
-                None,
-            ));
+            .child({
+                let id = c.id.clone();
+                let mut load = button_busy(
+                    tk,
+                    "node-empty-refresh",
+                    Variant::Outline,
+                    Size::Sm,
+                    busy,
+                    Some(&I::REFRESH_CW),
+                    &t("connections:node.header.refresh"),
+                    !busy,
+                );
+                if !busy {
+                    load = load.on_press(move |a: &mut App| super::sync(a, &id));
+                }
+                load
+            });
         return shell
             .child(header)
             .child(card(
@@ -442,11 +394,13 @@ pub fn page(
             .child(crate::wallets::checks::section(app, tk, c));
     };
     let xl = w >= 1280.0;
-    let mut out = shell.child(header).child(hero(app, tk, c, &node, busy, w));
+    let mut out = shell.child(header).child(hero(app, tk, c, &node, w));
     if let Some(checks) = checks {
         out = out.child(checks);
     }
-    out = out.child(tabs(tk, sm, st.tab));
+    if !crate::wallets::tree::allowed(app) {
+        out = out.child(tabs(tk, sm, st.tab));
+    }
     let content = match st.tab {
         Tab::Overview => col()
             .w_full()
@@ -495,15 +449,7 @@ pub fn page(
 }
 
 /// `NodeHeader`.
-fn header(
-    app: &App,
-    cx: &Cx<App>,
-    tk: &Tk,
-    c: &Conn,
-    node: Option<&Node>,
-    busy: bool,
-    sm: bool,
-) -> El {
+fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: bool) -> El {
     let back = crate::ui::button::icon_button(
         tk,
         "node-back",
@@ -566,45 +512,30 @@ fn header(
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
-        .child(back);
-    if sm {
+        .children((!crate::wallets::tree::allowed(app)).then_some(back));
+    let in_sidebar = node.is_some() && crate::wallets::tree::expanded(app, cx);
+    if sm && !in_sidebar {
         left = left.child(node_badge(app, cx, tk, c));
     }
-    left = left.child(
+    left.child(
         col()
             .min_w(0.0)
-            .child(
-                text(c.label.clone())
-                    .font(title_font)
-                    .color(tk.fg)
-                    .truncate()
-                    .role("heading"),
-            )
+            .child(crate::wallets::tree::title(
+                tk,
+                if in_sidebar {
+                    tab_label(app.wallets.node.tab)
+                } else if node.is_some()
+                    && app.wallets.node.tab != Tab::Overview
+                    && crate::wallets::tree::allowed(app)
+                {
+                    format!("{} · {}", c.label, tab_label(app.wallets.node.tab))
+                } else {
+                    c.label.clone()
+                },
+                title_font,
+            ))
             .child(sub),
-    );
-    let refresh_label = if busy {
-        t("connections:node.header.refreshing")
-    } else {
-        t("connections:node.header.refresh")
-    };
-    let a11y = tr(
-        "connections:node.header.refreshAction",
-        &[("action", &refresh_label), ("label", &c.label)],
-    );
-    row()
-        .w_full()
-        .gap(tk.r(0.75))
-        .center_y()
-        .justify_between()
-        .child(left)
-        .child(refresh_button(
-            tk,
-            "node-header-refresh",
-            c,
-            busy,
-            true,
-            Some(a11y),
-        ))
+    )
 }
 
 /// `HeroStat`.
@@ -632,7 +563,7 @@ fn hero_stat(
 }
 
 /// `NodeOperatorHero`.
-fn hero(app: &App, tk: &Tk, c: &Conn, n: &Node, busy: bool, w: f32) -> El {
+fn hero(app: &App, tk: &Tk, c: &Conn, n: &Node, w: f32) -> El {
     let hide = hidden(app);
     // Valued in the book's currency at its market rate, like the wallet detail hero.
     let (cur, price) = crate::wallets::detail::fiat(app);
@@ -824,14 +755,6 @@ fn hero(app: &App, tk: &Tk, c: &Conn, n: &Node, busy: bool, w: f32) -> El {
     let actions = col()
         .gap(tk.r(0.5))
         .justify_center()
-        .child(refresh_button(
-            tk,
-            "node-hero-refresh",
-            c,
-            busy,
-            false,
-            None,
-        ))
         .child(link_button(
             tk,
             "node-hero-transactions",

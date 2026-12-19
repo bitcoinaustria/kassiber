@@ -207,7 +207,7 @@ proxies; the desktop never sends it.
 - `ui.wallets.sync`, `ui.freshness.run` and background freshness still treat
   exchange wallets as sourceless, and no assistant or MCP tool calls these
   kinds: exchange syncs stay out of the assistant's surface, as before. Only
-  the user's click on Sync now, or on the title-bar refresh (Cmd/Ctrl+R),
+  the user’s click on Sync now, or a full-book refresh from the title-bar menu (Cmd/Ctrl+R),
   contacts the exchange; the title-bar refresh runs `ui.connections.exchange.sync`
   once per exchange wallet with a key after the book refresh. Each of those
   requests carries the originating book's `expected_scope`, and the sequence

@@ -1,14 +1,5 @@
-//! Sub-pages of the Settings modal (owner request, a deliberate change from the web's stacked
-//! dialogs): a multi-field flow opened from a section (add / edit backend, the AI provider
-//! wizard, reset book data, delete books set, change passphrase, Touch ID enrollment) replaces
-//! the section's content area instead of opening a second modal over Settings.
-//!
-//! The section stays mounted underneath (inert and hidden from assistive technology), so its
-//! scroll position survives the visit and comes back on Back. The breadcrumb grows a third
-//! crumb with a back button at its start, the page shows its title once over the form (and a
-//! side rail with status and secondary actions on a wide pane), and its actions sit in a footer
-//! bar. Leaving a page with changes (Back, Cancel, Escape, another section, closing Settings,
-//! a deep link) asks to discard them first.
+//! Multi-field forms replace the section pane. Keep the parent mounted and inert
+//! so returning restores its scroll position. All exits share the discard guard.
 //!
 //! The forms, their validation, egress gating and daemon calls live where they did
 //! (`backend`, `aiform`, `dialogs`); this module only frames them and guards leaving.
@@ -415,45 +406,8 @@ pub fn side_card(tk: &Tk, key: &str, title: Option<String>, children: Vec<El>) -
     c.children(children)
 }
 
-/// The width the open page has: the modal's content area (its rail and padding off), as
-/// `modal` sizes them.
-fn pane_width(app: &App, tk: &Tk) -> f32 {
-    let w = if app.shell.window_w > 0.0 {
-        app.shell.window_w
-    } else {
-        1440.0
-    };
-    let pad = if w >= 1024.0 {
-        tk.r(2.5)
-    } else if w >= 640.0 {
-        tk.r(1.5)
-    } else {
-        0.0
-    };
-    let mw = (w - 2.0 * pad).min(if w >= 640.0 { tk.r(80.0) } else { w });
-    let rail = if w < 768.0 { tk.r(3.5) } else { tk.r(15.0) };
-    mw - rail - 2.0 * tk.r(1.25)
-}
-
 /// Two columns (form | side rail) from this pane width; one column below it.
-const TWO_COLUMNS_FROM: f32 = 780.0;
-
-/// The page title (also the breadcrumb's last crumb).
-pub fn title(app: &App, kind: Kind) -> String {
-    match kind {
-        Kind::Backend if app.settings.backend.credentials_only => t("onboarding:node.rpcAction"),
-        Kind::Backend => t(&format!("{}.title", super::backend::copy_key(app))),
-        Kind::AiProvider => t(if app.settings.aiform.edit {
-            "settings:aiProvider.editTitle"
-        } else {
-            "assistant:setup.title"
-        }),
-        Kind::ResetBook => t("settings:resetBook.title"),
-        Kind::DeleteBooks => t("settings:deleteBooks.title"),
-        Kind::ChangePassphrase => t("settings:changePassphrase.title"),
-        Kind::TouchId => t("settings:touchIdEnroll.title"),
-    }
-}
+const TWO_COLUMNS_FROM: f32 = 48.75;
 
 fn section_label(i: usize) -> String {
     t(&format!(
@@ -462,7 +416,7 @@ fn section_label(i: usize) -> String {
     ))
 }
 
-/// The page, laid over the (inert) section in the modal's content area.
+/// The page, laid over the (inert) section in the content area.
 pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
     let parts = match kind {
         Kind::Backend => super::backend::page(app, tk, layer),
@@ -472,32 +426,15 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         Kind::ChangePassphrase => super::dialogs::pass_page(app, tk),
         Kind::TouchId => super::dialogs::touch_page(app, tk),
     };
-    // The breadcrumb (with its back button) is the navigation; the page shows its title once,
-    // with a one-line subtitle, over the form and, on a wide pane, a side rail.
-    let mut heading = col()
-        .w_full()
-        .gap(tk.r(0.25))
-        .pb(tk.r(0.75))
-        .mb(tk.r(1.0))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
-        .child(
-            text(parts.title.clone())
-                .font(tk.tlg(600.0).lh(tk.r(1.125) * 1.25))
-                .color(tk.fg)
-                .role("heading")
-                .level(2),
-        );
-    if let Some(d) = parts.description {
-        heading = heading.child(
-            text(d)
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap_anywhere()
-                .max_w(tk.r(48.0)),
-        );
-    }
-    let two = pane_width(app, tk) >= TWO_COLUMNS_FROM
+    let heading = super::heading(
+        app,
+        tk,
+        parts.title.clone(),
+        parts.description,
+        Some(crumb(tk, super::current(app))),
+    );
+    let metrics = super::layout(app, tk);
+    let two = metrics.width >= tk.r(TWO_COLUMNS_FROM)
         && (parts.aside.is_some() || !parts.side.is_empty());
     let aside = parts.aside.map(|a| {
         side_card(
@@ -529,7 +466,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         rail = rail.children(parts.side);
         col()
             .w_full()
-            .max_w(1100.0)
+            .max_w(metrics.width)
             .min_w(0.0)
             .child(heading)
             .child(
@@ -541,7 +478,11 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
                     .child(rail),
             )
     } else {
-        let mut c = col().w_full().max_w(tk.r(48.0)).min_w(0.0).child(heading);
+        let mut c = col()
+            .w_full()
+            .max_w(metrics.width)
+            .min_w(0.0)
+            .child(heading);
         if let Some(a) = aside {
             c = c.child(a.mb(tk.r(1.0)));
         }
@@ -571,14 +512,15 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         .child(
             col()
                 .w_full()
-                .padding(tk.r(1.25))
+                .items_center()
+                .px(metrics.inset)
                 .pb(tk.r(2.0))
                 .child(inner),
         );
     let footer = row()
         .key("set-page-footer")
         .w_full()
-        .px(tk.r(1.25))
+        .max_w(metrics.width)
         .py(tk.r(0.75))
         .gap(tk.r(0.75))
         .center_y()
@@ -602,7 +544,13 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         .role("region")
         .label(parts.title)
         .child(scroll)
-        .child(footer);
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .px(metrics.inset)
+                .child(footer),
+        );
     if let Some(tr) = app.settings.sub.as_ref().and_then(|s| s.trigger.clone()) {
         page = page.focus_return(tr);
     }
@@ -680,15 +628,15 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
 }
 
-/// The breadcrumb's middle crumb while a page is open: pressing it is Back.
+/// Return to the parent section.
 pub fn crumb(tk: &Tk, parent: usize) -> El {
     let label = section_label(parent);
     button(
         tk,
-        "set-crumb-section",
+        "set-page-back",
         Variant::Link,
         Size::Sm,
-        None,
+        Some(&crate::icons::CHEVRON_LEFT),
         &label,
         true,
     )

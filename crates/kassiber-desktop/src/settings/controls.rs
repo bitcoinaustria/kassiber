@@ -9,9 +9,26 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
+
+/// Only an explicit press hands the fixed URL to the system browser.
+pub(super) fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
+    crate::ui::button::button(tk, key, Variant::Link, Size::Xs, None, &label, true)
+        .role("link")
+        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+            if tx.open_url(url).is_err() {
+                a.toast(
+                    crate::app::ToastTone::Warning,
+                    &t("settings:marketData.openLinkErrorTitle"),
+                    Some(t("settings:marketData.openLinkErrorBody")),
+                    Some("open-link"),
+                );
+            }
+        })
+}
 
 /// One option of a `select`.
 #[derive(Clone)]
@@ -39,9 +56,9 @@ pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
         .wrap_anywhere()
 }
 
-/// A paragraph inside a group box (`px-4 py-3 text-sm`).
+/// An inline message on the same axis as a preference row.
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
-    col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(
+    col().w_full().py(tk.r(0.9375)).child(
         text(s.into())
             .font(tk.tsm(400.0))
             .color(color)
@@ -94,8 +111,7 @@ fn anchor_key(anchor: &str) -> String {
     format!("set-anchor-{anchor}")
 }
 
-/// The settings list box (`SettingsGroup`): optional title (`text-sm font-semibold`) and actions
-/// above, `divide-y rounded-lg border bg-background` box, footer note (`px-1 text-xs`) below.
+/// A section heading, optional actions, divided rows and an optional note.
 pub struct Group {
     pub title: Option<String>,
     pub actions: Vec<El>,
@@ -153,15 +169,21 @@ impl Group {
             }
         }
         if self.title.is_some() || !self.actions.is_empty() {
-            let mut head = row().w_full().gap(tk.r(0.75)).justify_between().items_end();
+            let mut head = row()
+                .w_full()
+                .min_h(tk.r(2.))
+                .gap(tk.r(0.75))
+                .justify_between()
+                .center_y();
             head = head.child(match self.title {
                 Some(tt) => text(tt)
-                    .font(tk.tsm(500.0))
-                    .color(tk.muted_fg)
-                    .wrap()
+                    .font(tk.tsm(600.0))
+                    .color(tk.fg)
                     .shrink()
                     .role("heading")
-                    .level(3),
+                    .wrap()
+                    .min_w(0.)
+                    .level(2),
                 None => el(),
             });
             if !self.actions.is_empty() {
@@ -169,12 +191,17 @@ impl Group {
             }
             c = c.child(head);
         }
-        c = c.child(boxed(tk, self.rows));
+        // Full-page sections share the pane surface. Standalone boxes in
+        // dialogs and specialised editors still use their own frame.
+        let mut list = col().w_full();
+        for r in self.rows {
+            list = list.child(r.border_sides([1., 0., 0., 0.], tk.border).border_layout());
+        }
+        c = c.child(list);
         if let Some(f) = self.footer {
             c = c.child(
                 col()
                     .w_full()
-                    .px(tk.r(0.25))
                     .child(f.font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
             );
         }
@@ -182,7 +209,8 @@ impl Group {
     }
 }
 
-/// `divide-y overflow-hidden rounded-lg border bg-background`.
+/// Framed lists in the device history preview.
+#[cfg(all(feature = "pro", feature = "tooling"))]
 pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
     let mut b = col()
         .w_full()
@@ -202,8 +230,7 @@ pub fn boxed(tk: &Tk, rows: Vec<El>) -> El {
     b
 }
 
-/// `SettingsRow`: `px-4 py-3`, label (`text-sm font-medium leading-none`) over its description
-/// (`text-sm text-muted-foreground`, `space-y-0.5`), controls right (`gap-2`, `gap-6` between).
+/// A label above its description on the left, controls aligned to the right.
 pub fn srow(
     app: &App,
     tk: &Tk,
@@ -240,9 +267,8 @@ pub fn srow_a(
         row().center_y()
     }
     .w_full()
-    .px(tk.r(1.0))
-    .py(tk.r(0.875))
-    .gap(tk.r(if stacked { 0.625 } else { 1.25 }))
+    .py(tk.r(0.9375))
+    .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
     if !controls.is_empty() {
         r = r.child(row().gap(tk.r(0.5)).center_y().children(controls));
@@ -317,31 +343,17 @@ pub fn select(
         .find(|o| o.value == current)
         .map(|o| o.label.clone());
     let open = app.settings.select.as_deref() == Some(key);
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
     let value_text = shown
         .clone()
         .unwrap_or_else(|| placeholder.unwrap_or("").to_owned());
     let k = key.to_owned();
-    let mut trigger = row()
+    let mut trigger = crate::ui::fields::select(tk)
         .key(key.to_owned())
         .min_w(tk.r(12.0))
         .max_w(tk.r(SELECT_MAX_REM))
         .h(tk.r(2.0))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(fill)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value_text.clone())
@@ -356,7 +368,7 @@ pub fn select(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
     if enabled {
         trigger = crate::ui::popup::trigger(
-            trigger.hover(hover),
+            trigger,
             crate::ui::popup::Kind::Listbox,
             open,
             move |a: &mut App| {
@@ -646,10 +658,7 @@ pub fn input<F>(
 where
     F: for<'a> Fn(&'a mut App) -> &'a mut TextEdit + 'static,
 {
-    let mut k = form_kit(tk);
-    if mono {
-        k.ty.ui = tk.txs(400.0).mono();
-    }
+    let k = form_kit(tk);
     let style = if mono {
         tk.txs(400.0).mono()
     } else {
@@ -666,8 +675,7 @@ where
     if secure {
         i = i.secure();
     }
-    let e = field(tk, i.build(&k).key(key.to_owned()));
-    if enabled { e } else { e.opacity(0.5) }
+    field(tk, i.build(&k).key(key.to_owned()))
 }
 
 /// A shadcn `Label` above a field (`text-sm font-medium leading-none`, `space-y-2`).

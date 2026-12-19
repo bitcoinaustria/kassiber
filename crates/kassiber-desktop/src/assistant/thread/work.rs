@@ -479,6 +479,19 @@ fn cap_first(s: String) -> String {
 
 /// What a call step says: "Reading transactions" while it runs, "Read transactions" after.
 pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
+    if c.name == "ui.workspace.health" {
+        return t(if live {
+            "assistant:bookScope.checking"
+        } else {
+            "assistant:bookScope.checked"
+        });
+    }
+    if approval::books(&c.name) && !live && c.status == ToolStatus::Done {
+        return t("assistant:bookScope.included");
+    }
+    if super::message::report_blocked(c) {
+        return t("assistant:insights.blocked");
+    }
     if c.name == super::visual::TOOL {
         return t(if live {
             "assistant:work.drawing"
@@ -529,6 +542,9 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
     // Not answered yet, or never (a reopened chat whose approval was still open): no decision.
     if matches!(c.status, ToolStatus::AwaitingConsent) {
         return None;
+    }
+    if approval::books(&c.name) {
+        return denied_by_user(c).then(|| t("assistant:bookScope.stayed"));
     }
     let decided = app.assistant.thread.decided.get(&c.call_id);
     let allowed = if denied_by_user(c) {
@@ -614,6 +630,12 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
         .flatten()
     {
         return leaving(app, tk, d);
+    }
+    if pending.is_none()
+        && approval::books(&call.name)
+        && call.status == ToolStatus::AwaitingConsent
+    {
+        return col();
     }
     match pending {
         Some(r) => approval::pending_row(app, tk, r, layer),
@@ -809,6 +831,9 @@ fn step(
             _ if live => loader(app, tk, s.kind(), tk.r(1.0)),
             Step::Text { .. } => {
                 ic(&I::MESSAGE_SQUARE_TEXT, tk.r(0.875), tk.muted_fg).a11y_hidden()
+            }
+            Step::Call(c) if super::message::report_blocked(c) => {
+                ic(&I::TRIANGLE_ALERT, tk.r(0.875), tk.muted_fg).a11y_hidden()
             }
             Step::Call(c) if denied_by_user(c) => ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden(),
             _ => ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden(),

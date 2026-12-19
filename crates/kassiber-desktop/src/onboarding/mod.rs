@@ -6,7 +6,7 @@
 //!   `/` lands on Overview. Setup, opening an existing folder and the regtest demo set it;
 //!   "Reset welcome", deleting the books, "Open other books" on the lock screen, an app launch
 //!   whose imported book can no longer be opened, and a book with no workspaces clear it.
-//! - The identity is kept in the preferences file without paths (`model::Identity`); an imported
+//! - Only the launch target and setup flags are saved (`model::LaunchBook`); an imported
 //!   book is named there by its book key, and its path lives only in the approved-projects
 //!   store (`projects`).
 //! - Nothing here reaches the network on its own: Welcome reads nothing from the book; setup
@@ -15,6 +15,7 @@
 //! - Setup on a data folder that already holds books adds a books set beside them: the folder
 //!   keeps its servers and its encryption (a locked folder is unlocked with its passphrase).
 //!   Once the books exist, Finish after a failed later step continues from that step.
+//!   Connecting another device requires its own explicit invitation.
 //! - The regtest demo tile is the web's dev-build feature: it shows only when the app was
 //!   launched on an explicit data root (`--data-root` / `KASSIBER_DEMO_DATA_ROOT`, the dev
 //!   bridge's `KASSIBER_DEV_DATA_ROOT` here) whose `status` names the regtest demo, and then it
@@ -140,7 +141,7 @@ impl std::fmt::Debug for SubmittedPassphrase {
 #[derive(Default)]
 pub struct Ui {
     pub node: node::State,
-    /// `identity` (persisted, without paths).
+    /// Session identity. Restored from the minimal launch target before unlock.
     pub identity: Option<Identity>,
     /// `firstSyncDone`, by book identity key (persisted).
     pub first_sync_done: BTreeMap<String, bool>,
@@ -425,8 +426,7 @@ pub(crate) fn enter_app(app: &mut App, identity: Identity) {
     app.daemon_auth_required = false;
     app.navigate("/overview");
     app.back.clear();
-    app.send("status", Value::Null, "app.status");
-    app.load_shell_reads();
+    app.load_book();
 }
 
 /// `resetLocalUiSession` (the lock screen's "Open other books", the empty-book check): the
@@ -957,6 +957,7 @@ fn finish_done(app: &mut App) {
         workspace,
         country: model::iso(&tax_country).unwrap_or("Generic").to_owned(),
         encrypted: fin.encrypted,
+        project_alias: None,
         profile: name,
         tax_country: Some(tax_country),
         fiat_currency: Some(fiat),
@@ -1232,7 +1233,7 @@ pub fn open_regtest(app: &mut App) {
         imported,
         ..Identity::default()
     };
-    if let Some(k) = model::book_identity_key(Some(&identity)) {
+    if let Some(k) = model::book_identity_key(Some(&identity), app.daemon.data_root()) {
         app.onboarding.first_sync_done.insert(k, true);
     }
     app.onboarding.opening_regtest = false;
@@ -1343,10 +1344,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
     }
     match tag {
+        "app.projects" if r.error.is_none() => {
+            if let Some(identity) = app.onboarding.identity.as_mut() {
+                identity.project_alias = catalog_alias(&r.data, app.daemon.data_root());
+            }
+        }
         "app.profiles" => empty_book_check(app, r),
         // A finished refresh: the book's first sync is behind it (`markFirstSyncDone`).
         "app.freshness_run" if r.error.is_none() => {
-            if let Some(k) = model::book_identity_key(app.onboarding.identity.as_ref()) {
+            if let Some(k) =
+                model::book_identity_key(app.onboarding.identity.as_ref(), app.daemon.data_root())
+            {
                 app.onboarding.first_sync_done.insert(k, true);
             }
         }
@@ -1725,6 +1733,17 @@ fn empty_book_check(app: &mut App, r: &Reply) {
     }
 }
 
+/// The catalog is available before unlock. A folder opened by path may
+/// differ from the catalog selection, so only match that exact root.
+fn catalog_alias(data: &Value, root: Option<&std::path::Path>) -> Option<String> {
+    let mut matching = data["projects"].as_array()?.iter().filter(|p| match root {
+        Some(root) => p["data_root"].as_str().map(std::path::Path::new) == Some(root),
+        None => p["selected"] == true,
+    });
+    let name = matching.next()?["name"].as_str()?.trim();
+    (!name.is_empty() && matching.next().is_none()).then(|| name.to_owned())
+}
+
 /// `identityFromProject` after a successful `ui.projects.select`.
 fn project_selected(app: &mut App, data: &Value) {
     let (project, status) = (&data["project"], &data["status"]);
@@ -1740,6 +1759,7 @@ fn project_selected(app: &mut App, data: &Value) {
     let root = project["data_root"].as_str().unwrap_or_default();
     app.onboarding.identity = Some(Identity {
         name: profile.clone(),
+        project_alias: project["name"].as_str().map(str::to_owned),
         workspace: status["current_workspace"]
             .as_str()
             .unwrap_or(pname)
@@ -1919,13 +1939,15 @@ pub fn prime(app: &mut App) {
 
 /// Whether this is the book's very first sync (the sync card's copy).
 pub fn is_first_sync(app: &App) -> bool {
-    model::book_identity_key(app.onboarding.identity.as_ref()).is_some_and(|k| {
-        !app.onboarding
-            .first_sync_done
-            .get(&k)
-            .copied()
-            .unwrap_or(false)
-    })
+    model::book_identity_key(app.onboarding.identity.as_ref(), app.daemon.data_root()).is_some_and(
+        |k| {
+            !app.onboarding
+                .first_sync_done
+                .get(&k)
+                .copied()
+                .unwrap_or(false)
+        },
+    )
 }
 
 #[cfg(test)]

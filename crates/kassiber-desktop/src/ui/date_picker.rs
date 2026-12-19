@@ -4,7 +4,7 @@
 //! (`review::tools`) and a 3×4 month grid so picking historical dates such as a wallet birthday
 //! takes a few direct clicks instead of stepping month by month.
 
-use rune::{Color, El, Key, KeyEvent, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, TextStyle, Tx, col, el, row, text};
 use rune_kit::Placement;
 
 use crate::app::App;
@@ -318,11 +318,6 @@ pub fn render(
         t("common:datePicker.selectDate")
     };
     let open = enabled && (access.get)(app).is_some_and(|p| p.key == key);
-    let fill = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
 
     let trigger_name = if has_value {
         format!("{label}: {shown}")
@@ -356,7 +351,6 @@ pub fn render(
         let current = trimmed.to_owned();
         let current_key = current.clone();
         trigger = trigger
-            .hover(tk.muted.alpha(0.35))
             .on_press(move |a: &mut App| toggle_open(a, access, key, &current))
             .on_key(move |a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
                 if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo || ev.mods.shift {
@@ -370,25 +364,16 @@ pub fn render(
             });
     }
 
-    let mut frame = row()
+    let mut frame = super::fields::editor(tk, row())
         .key(format!("{key}-box"))
         .w_full()
-        .min_w(0.0)
         .h(tk.r(2.25))
         .center_y()
-        .radius(tk.r(0.375))
-        .fill(fill)
-        .border(1.0, if open { tk.ring } else { tk.input })
-        .border_layout()
-        .clip_rounded(tk.r(0.375))
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
         .opacity(if enabled { 1.0 } else { 0.5 })
         .child(trigger);
+    if open {
+        frame = frame.border(1.0, tk.ring);
+    }
 
     if clearable && has_value && enabled {
         frame = frame.child(

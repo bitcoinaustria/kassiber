@@ -433,6 +433,11 @@ pub(crate) fn handle(
             ));
         }
     }
+    let scoped = if kind == "ui.wallets.sync" {
+        get(args, "watch_binding").map(|v| dict([("watch_binding", v.clone())]))
+    } else {
+        None
+    };
     daemon.start_freshness(
         kind,
         id,
@@ -441,7 +446,7 @@ pub(crate) fn handle(
         if kind == "ui.journals.process" {
             args
         } else {
-            &empty
+            scoped.as_ref().unwrap_or(&empty)
         },
     )?;
     Ok((None, false))

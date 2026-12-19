@@ -13,13 +13,30 @@
 //! - `ui`: shadcn pieces drawn locally.
 
 mod actions;
+mod addresses;
 mod archive;
 mod coins;
+mod descriptor;
 mod dialogs;
+#[cfg(feature = "pro")]
+mod draft;
+mod files;
+mod local;
+#[cfg(feature = "pro")]
+pub(crate) use draft::{accelerate_transaction, reveal_input, reveal_output};
+#[cfg(feature = "pro")]
+pub(super) use draft::{
+    payment_active, payment_page, previous as payment_back, receive_active, receive_page,
+};
 mod hero;
 mod history;
 mod info;
+pub(crate) mod menu;
 mod notices;
+mod overview;
+mod pages;
+mod proofs;
+mod signers;
 mod txs;
 pub mod ui;
 
@@ -34,6 +51,49 @@ use crate::theme::Tk;
 
 /// Rows of `ui.transactions.list` the page loads (`RECENT_TRANSACTION_PREVIEW_LIMIT`).
 pub const RECENT_LIMIT: usize = 100;
+pub(super) use overview::tree_menu;
+
+pub(super) fn picker_balance(a: &App, c: &Conn) -> Option<String> {
+    if a.prefs.hide_sensitive() || !overview::active(c) {
+        return None;
+    }
+    match super::accounts::parent(a, &c.id) {
+        Some((_, account)) => account.balance_msat.map(super::accounts::value),
+        None => Some(hero::asset_amount(c)),
+    }
+}
+
+pub(super) fn watch_only(a: &App, c: &Conn) -> bool {
+    !cfg!(feature = "pro")
+        || !a.prefs.experimental_pro
+        || c.kind != "descriptor"
+        || c.chain.as_deref().is_some_and(|v| v != "bitcoin")
+        || c.deprecated
+        || (a.wallets.detail.wallet == c.id
+            && signers::visible(a)
+            && (a.wallets.detail.watch_script.is_some()
+                || matches!(a.wallets.detail.policy, signers::Policy::Unsupported)))
+}
+const INSPECTION: &str = "ui.wallets.inspection";
+pub(crate) fn write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+pub(crate) fn sats(value: u64) -> String {
+    let number = usize::try_from(value)
+        .map(|n| crate::format::count_in(n, crate::i18n::lang()))
+        .unwrap_or_else(|_| value.to_string());
+    format!("{number} sat")
+}
 /// The daemon's balance-history row cap (`HISTORY_ROW_LIMIT`).
 pub const HISTORY_LIMIT: usize = 500;
 pub const MAX_GAP_LIMIT: i64 = 5000;
@@ -45,8 +105,10 @@ pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Overview,
     Transactions,
     Coins,
+    Addresses,
     Details,
 }
 
@@ -54,8 +116,10 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Transactions, Tab::Coins, Tab::Details];
     pub fn key(self) -> &'static str {
         match self {
+            Tab::Overview => "overview",
             Tab::Transactions => "transactions",
             Tab::Coins => "coins",
+            Tab::Addresses => "addresses",
             Tab::Details => "details",
         }
     }
@@ -64,6 +128,9 @@ impl Tab {
 /// `BalanceRange`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Range {
+    H24,
+    D7,
+    D30,
     Y1,
     Y3,
     #[default]
@@ -71,9 +138,19 @@ pub enum Range {
 }
 
 impl Range {
-    pub const ALL: [Range; 3] = [Range::Y1, Range::Y3, Range::All];
-    pub fn months(self) -> Option<usize> {
+    pub const ALL: [Range; 6] = [
+        Range::H24,
+        Range::D7,
+        Range::D30,
+        Range::Y1,
+        Range::Y3,
+        Range::All,
+    ];
+    pub fn buckets(self) -> Option<usize> {
         match self {
+            Range::H24 => Some(24),
+            Range::D7 => Some(7),
+            Range::D30 => Some(30),
             Range::Y1 => Some(12),
             Range::Y3 => Some(36),
             Range::All => None,
@@ -81,6 +158,9 @@ impl Range {
     }
     pub fn key(self) -> &'static str {
         match self {
+            Range::H24 => "24h",
+            Range::D7 => "7d",
+            Range::D30 => "30d",
             Range::Y1 => "1y",
             Range::Y3 => "3y",
             Range::All => "all",
@@ -221,6 +301,27 @@ pub static CERT_HOST: crate::settings::certtrust::Host = crate::settings::certtr
 
 #[derive(Default)]
 pub struct State {
+    saved: Option<files::Receipt>,
+    // View state only. Never carry spend selections or unmasked address data
+    // into another view to restore its reading position.
+    offsets: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<&'static str, f32>>>,
+    address_index: Option<u32>,
+    addresses: addresses::State,
+    #[cfg(feature = "pro")]
+    draft: Option<draft::Form>,
+    signers: Option<signers::History>,
+    local: local::State,
+    policy: signers::Policy,
+    #[cfg(feature = "pro")]
+    reminder_policy: Option<String>,
+    taproot: bool,
+    watch_script: Option<String>,
+    proofs: proofs::State,
+    #[cfg(feature = "pro")]
+    queue: draft::queue::State,
+    pages: pages::State,
+    recent: Vec<Value>,
+    selected: std::collections::BTreeMap<String, u64>,
     /// Counts dialog openings (edit, delete, reveal), for `EditForm::serial` and the like.
     pub dialogs: u64,
     /// Local reads for an edit opened over the list. Dropping these tickets
@@ -238,7 +339,7 @@ pub struct State {
     pub txs: Read<Vec<Value>>,
     pub dash: Read<Value>,
     pub utxos: Read<Value>,
-    pub history: Read<Value>,
+    history: history::History,
     pub imports: Vec<Value>,
     pub wallets: Read<Vec<Value>>,
     pub backends: Vec<Value>,
@@ -251,14 +352,17 @@ pub struct State {
     pub tx_fetch: Option<crate::app::Ticket>,
     pub utxo_visible: usize,
     pub utxo_sort: Sort,
+    focused_coin: Option<String>,
     pub range: Range,
     pub hist_hover: Option<usize>,
     pub menu: bool,
+    pub(super) view_menu: bool,
     pub select: Option<Select>,
     pub date_picker: Option<crate::ui::date_picker::PickerState>,
     pub edit: Option<EditForm>,
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
+    output: Option<Box<descriptor::Output>>,
     pub archive: Option<archive::ArchiveForm>,
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
@@ -351,9 +455,30 @@ pub fn backend_required(app: &App, c: &Conn) -> bool {
     sync_mode(app, c).starts_with("backend_") && backend.is_none()
 }
 
-/// `isWalletSyncRunning`: this page's sync, a book refresh touching it, or an exchange sync.
+#[cfg(feature = "pro")]
+pub(super) fn draft_open(a: &App) -> bool {
+    a.wallets.detail.draft.is_some()
+}
+
+pub fn editing_or_reviewing(a: &App) -> bool {
+    let d = &a.wallets.detail;
+    #[cfg(feature = "pro")]
+    if d.draft.is_some() || d.queue.busy() {
+        return true;
+    }
+    d.edit.is_some()
+        || d.delete.is_some()
+        || d.rollback.is_some()
+        || d.reveal.is_some()
+        || d.output.is_some()
+        || d.addresses.export.is_some()
+        || !d.selected.is_empty()
+        || d.signers.is_some()
+}
+
 pub fn sync_running(app: &App) -> bool {
-    app.wallets.detail.syncing
+    super::watch::running(app)
+        || app.wallets.detail.syncing
         || app.busy.syncing
         || crate::wallets::add::exchange::sync_pending(app)
 }
@@ -424,14 +549,16 @@ impl State {
     pub fn leave(&mut self) {
         let k = std::mem::take(self);
         *self = State {
+            pages: k.pages.without_request(),
             wallet: k.wallet,
             generation: k.generation,
+            recent: k.recent,
             txs: k.txs,
             tx_cursor: k.tx_cursor,
             tx_fetch: k.tx_fetch,
             dash: k.dash,
             utxos: k.utxos,
-            history: k.history,
+            history: k.history.leave(),
             imports: k.imports,
             wallets: k.wallets,
             backends: k.backends,
@@ -450,9 +577,42 @@ impl State {
     }
 }
 
+#[cfg(feature = "pro")]
+pub(crate) fn pro_busy(a: &App) -> bool {
+    let d = &a.wallets.detail;
+    d.draft.is_some() || d.queue.busy()
+}
+
+#[cfg(feature = "pro")]
+pub(crate) fn mode_changed(a: &mut App) {
+    let d = &mut a.wallets.detail;
+    d.queue = Default::default();
+    d.selected.clear();
+    d.policy = Default::default();
+    d.proofs = Default::default();
+    signers::request_policy(a);
+}
+
 // ---- Reads -----------------------------------------------------------------------------------
 
 fn send_reads(app: &mut App, id: &str) {
+    #[cfg(feature = "pro")]
+    {
+        draft::close(app);
+        app.wallets.detail.queue = Default::default();
+    }
+    app.wallets.detail.saved = None;
+    app.wallets.detail.address_index = None;
+    app.wallets.detail.offsets = Default::default();
+    app.wallets.detail.recent.clear();
+    addresses::clear(app);
+    app.wallets.detail.selected.clear();
+    app.wallets.detail.signers = None;
+    app.wallets.detail.output = None;
+    app.wallets.detail.policy = Default::default();
+    app.wallets.detail.pages = Default::default();
+    app.wallets.detail.proofs = Default::default();
+    signers::request_policy(app);
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
     app.send(
         "ui.transactions.list",
@@ -464,11 +624,7 @@ fn send_reads(app: &mut App, id: &str) {
         json!({"wallet": id, "period": "all", "timezone": "UTC"}),
         "wallets.detail.dash",
     );
-    app.send(
-        "ui.reports.balance_history",
-        json!({"wallet": id, "interval": "month", "limit": HISTORY_LIMIT}),
-        "wallets.detail.history",
-    );
+    history::load(app);
     app.send(
         "ui.wallets.utxos",
         json!({"wallet": id}),
@@ -546,6 +702,47 @@ fn list_target(app: &mut App, id: &str) {
     d.encrypted = app.encrypted;
     d.wallets = Read::Loading;
     d.backends.clear();
+}
+
+pub(crate) fn review_import(app: &mut App, id: &str, batch: Value) {
+    let Some(c) = super::conn::find(app, id).filter(|c| !c.is_node() && c.id == id) else {
+        return;
+    };
+    app.navigate(&format!("/connections/{id}"));
+    if super::route_id(app).as_deref() != Some(id) {
+        return;
+    }
+    if app.wallets.detail.wallet != id {
+        load(app, &c)
+    }
+    actions::open_rollback(app, batch);
+}
+/// A palette result changes the view only. It never picks coins for a payment.
+pub(crate) fn search_hit(app: &mut App, id: &str, index: Option<u32>, point: Option<String>) {
+    if app.locked
+        || app.prefs.hide_sensitive()
+        || super::focused(app)
+        || id.contains(['/', '?', '#'])
+    {
+        return;
+    }
+    let Some(c) = super::conn::find(app, id).filter(overview::active) else {
+        return;
+    };
+    app.navigate(&format!("/connections/{id}"));
+    if super::route_id(app).as_deref() != Some(id) {
+        return;
+    }
+    if app.wallets.detail.wallet != id || app.wallets.detail.generation != app.book_generation {
+        load(app, &c);
+    }
+    if point.is_none() && c.kind == "descriptor" && index.is_some() {
+        addresses::open_at(app, index);
+    } else {
+        overview::select(app, Tab::Coins);
+        app.wallets.detail.focused_coin = point;
+        pages::seek_coin(app);
+    }
 }
 
 pub fn open_remove(app: &mut App, id: &str) {
@@ -637,22 +834,81 @@ pub fn shows_wallet(app: &App) -> bool {
     current(app).is_some()
 }
 
+/// Receive and unsigned edits share the ordinary wallet navigation.
+pub(crate) fn navigable(a: &App) -> bool {
+    #[cfg(feature = "pro")]
+    {
+        draft::editing(a) || draft::receive_active(a)
+    }
+    #[cfg(not(feature = "pro"))]
+    {
+        let _ = a;
+        false
+    }
+}
+
 /// The connection the current route shows, when it is a wallet (not a node).
 fn current(app: &App) -> Option<Conn> {
     let id = super::route_id(app)?;
     super::conn::find(app, &id).filter(|c| !c.is_node())
 }
 
+#[cfg(feature = "pro")]
+pub(super) fn focus_proposal(a: &mut App, wallet: &str, revision: &str) -> bool {
+    if super::route_id(a).as_deref() != Some(wallet) || a.wallets.detail.draft.is_some() {
+        return true;
+    }
+    let d = &a.wallets.detail;
+    if d.wallet != wallet
+        || d.generation != a.book_generation
+        || matches!(
+            d.policy,
+            signers::Policy::Idle | signers::Policy::Pending(_)
+        )
+    {
+        return false;
+    }
+    overview::select(a, Tab::Transactions);
+    draft::queue::focus(a, revision);
+    true
+}
+
+pub(crate) fn refresh_proofs(a: &mut App, wallet: &Value) {
+    if *wallet == a.wallets.detail.wallet {
+        a.wallets.detail.proofs = Default::default();
+        signers::refresh(a);
+    }
+}
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    if !signers::visible(app) {
+        app.wallets.detail.saved = None;
+        app.wallets.detail.address_index = None;
+    }
+    #[cfg(feature = "pro")]
+    if app.wallets.detail.draft.is_some()
+        && super::route_id(app).as_deref() != Some(&app.wallets.detail.wallet)
+    {
+        draft::close(app);
+        return true;
+    }
+    if addresses::poll(app, tx) || descriptor::poll(app, tx) || signers::poll(app, tx) {
+        return true;
+    }
     let Some(c) = current(app) else { return false };
     actions::take_pending_copy(app, tx);
     let mut changed = false;
+    #[cfg(feature = "pro")]
+    {
+        changed |= app.prefs.experimental_pro && draft::poll(app, tx);
+    }
     if app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
     } else {
-        changed |= follow_generation(app);
+        changed |= follow_generation(app) || history::resume(app);
     }
+    changed |= signers::request_policy(app);
+    changed |= proofs::poll(app, &c);
 
     if let Some((_, until)) = app.wallets.detail.copied
         && app.clock >= until
@@ -703,6 +959,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     let d = &mut app.wallets.detail;
     match tag {
+        "wallets.detail.policy" => signers::policy_reply(app, r),
+        descriptor::TAG => descriptor::reply(app, r),
+        proofs::TAG => proofs::reply(app, r),
+        addresses::TAG => addresses::reply(app, r),
+        addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.list_edit" => list_edit_reply(app, r),
         // A late wallet-page read must not replace the list dialog's own data.
         "wallets.detail.status" | "wallets.detail.backends" | "wallets.detail.wallets"
@@ -731,21 +992,45 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             })
         }
         "wallets.detail.txs" => {
+            d.proofs = Default::default();
             d.txs = read_of(r, |v| {
                 v.get("txs")
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default()
             });
+            d.recent = d
+                .txs
+                .ready()
+                .into_iter()
+                .flatten()
+                .take(4)
+                .cloned()
+                .collect();
             d.tx_cursor = next_cursor(r);
             // A page asked for after the rows this read replaced would follow the old ones.
             d.tx_fetch = None;
         }
         "wallets.detail.txs_more" => txs::on_more(app, r),
+        "wallets.detail.page" => {
+            pages::reply(app, r);
+            pages::seek_coin(app);
+        }
+        #[cfg(feature = "pro")]
+        draft::TAG | draft::RATE_TAG | draft::POOL_TAG if app.prefs.experimental_pro => {
+            draft::on_reply(app, r)
+        }
+        signers::TAG => signers::on_reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
-        "wallets.detail.history" => d.history = read_of(r, Value::clone),
-        "wallets.detail.utxos" => d.utxos = read_of(r, Value::clone),
+        history::TAG => history::reply(app, r),
+        "wallets.detail.utxos" => {
+            d.selected.clear();
+            d.utxos = read_of(r, Value::clone);
+            #[cfg(feature = "pro")]
+            d.queue.can_send.take();
+            pages::seek_coin(app);
+        }
         "wallets.detail.imports" if r.error.is_none() => {
             d.imports = r
                 .data
@@ -780,6 +1065,25 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let d = &mut app.wallets.detail;
     if matches!(ev.key, Key::Escape) {
+        #[cfg(feature = "pro")]
+        if d.draft.as_ref().is_some_and(draft::has_panel) {
+            draft::back(app);
+            return true;
+        }
+        #[cfg(feature = "pro")]
+        if d.draft.take().is_some() {
+            return true;
+        }
+        if d.addresses.export.take().is_some() || d.output.take().is_some() {
+            return true;
+        }
+        if d.view_menu {
+            d.view_menu = false;
+            return true;
+        }
+        if d.signers.take().is_some() {
+            return true;
+        }
         if let Some(p) = d.date_picker.take() {
             tx.focus(p.key, true);
         } else if d.select.is_some() {
@@ -797,11 +1101,48 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
+            #[cfg(feature = "pro")]
+            if d.queue.collapse() {
+                return true;
+            }
             return false;
         }
         return true;
     }
     false
+}
+
+fn position_key(a: &App) -> &'static str {
+    if signers::inline(a) {
+        "signers"
+    } else {
+        a.wallets.detail.tab.key()
+    }
+}
+
+pub(crate) fn track_position(a: &App, main: El) -> El {
+    if !signers::visible(a) || a.wallets.detail.wallet.is_empty() || signers::editing(a) {
+        return main;
+    }
+    let offsets = a.wallets.detail.offsets.clone();
+    let key = position_key(a);
+    main.on_scroll_offset(move |pos| {
+        offsets.borrow_mut().insert(key, pos.offset[1]);
+    })
+}
+
+fn restore_position(a: &App, tx: &mut Tx) {
+    if !navigable(a) {
+        let y = a
+            .wallets
+            .detail
+            .offsets
+            .borrow()
+            .get(position_key(a))
+            .copied()
+            .unwrap_or_default();
+        tx.scroll_to_instant("app-main", 0., y);
+    }
 }
 
 /// Headless: block until the page's reads answered.
@@ -824,9 +1165,19 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         .padding(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    page = page
-        .child(hero::header(app, cx, tk, layer, c))
-        .child(hero::hero(app, tk, c, width));
+    let workspace = overview::active(c);
+    let home = workspace && app.wallets.detail.tab == Tab::Overview && !signers::inline(app);
+    page = page.child(hero::header(app, cx, tk, layer, c, width));
+    if app.wallets.detail.tab == Tab::Addresses && !signers::inline(app) {
+        page = page.children(files::card(
+            app,
+            tk,
+            &[files::Kind::Addresses, files::Kind::SignedAddresses],
+        ));
+    }
+    if !workspace {
+        page = page.child(hero::hero(app, tk, c, width));
+    }
     // Status: how far the source reaches and the one action that fixes it, then each item that
     // needs attention (no backend, the sync error, a balance check, review and prices) as one
     // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
@@ -835,10 +1186,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     // Refresh all still includes an archived wallet until its first sync (and after a book
     // reset clears it): until then it keeps the no-backend row and Sync now.
     let retired = archived && retired_from_sync(c);
-    let notes = notices::all(app, tk, c, retired);
+    let mut notes = notices::all(app, tk, c, retired);
     let mut rows: Vec<El> = Vec::new();
-    let coverage =
-        super::sources::section(app, tk, c, !notes.backend_missing && !retired, archived);
+    // Keep source coverage and its attestation controls with the connection
+    // details. Actual failures, missing backends and reconciliation warnings
+    // still reach this page independently.
+    let show_source = workspace && !signers::inline(app) && app.wallets.detail.tab == Tab::Details;
+    let coverage = (!workspace || show_source)
+        .then(|| super::sources::section(app, tk, c, !notes.backend_missing && !retired, archived))
+        .flatten();
     let header = coverage.map(|(header, row)| {
         rows.push(row);
         header
@@ -854,8 +1210,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
             .or_else(|| super::checks::confirmed(app, tk, c, show_checks)),
     );
     rows.extend(notes.attention_rows);
+    // On the overview the quiet pending count sits beside recent transactions.
+    if !workspace && let Some(label) = notes.pending.take() {
+        rows.push(notices::pending_row(tk, label));
+    }
     let quiet = quiet && rows.len() == usize::from(header.is_some());
-    if !rows.is_empty() && !quiet {
+    if !rows.is_empty() && (!quiet || show_source) {
         page = page.child(status_card(tk, header, rows));
     }
     if exchange_kind(app, c).is_some() {
@@ -870,13 +1230,37 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     for n in notes.cards {
         page = page.child(n);
     }
-    page = page.child(txs::tabs(app, tk, c));
-    page = match app.wallets.detail.tab {
-        Tab::Transactions => page.child(txs::panel(app, tk, c, width)),
-        Tab::Coins => page.children(coins::panel(app, tk, width)),
-        Tab::Details => page.children(info::panel(app, tk, c, width)),
+    if c.is_backend() {
+        page = page.child(txs::tabs(app, tk, c));
+    }
+    let view = position_key(app);
+    let section = col()
+        .key(format!("wd-section-{view}"))
+        .w_full()
+        .gap(tk.section_gap());
+    let section = if let Some(keys) = signers::mount(app, tk, layer, width) {
+        section.child(keys)
+    } else {
+        match app.wallets.detail.tab {
+            Tab::Overview if home => section
+                .child(overview::activity(app, tk, c, width, notes.pending).key("wd-activity")),
+            Tab::Overview | Tab::Transactions => {
+                section.child(txs::panel(app, tk, c, width).key("wd-transactions"))
+            }
+            Tab::Coins => section.children(coins::panel(app, tk, width)),
+            Tab::Addresses => section.child(addresses::panel(app, tk, width).key("wd-addresses")),
+            Tab::Details => section.children(info::panel(app, tk, c, width)),
+        }
     };
+    page = page.child(section);
     dialogs::mount(app, tk, layer, c);
+    addresses::export::mount(app, tk, layer);
+    #[cfg(feature = "pro")]
+    {
+        if app.prefs.experimental_pro {
+            draft::mount(app, tk, layer);
+        }
+    }
     archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
@@ -911,7 +1295,7 @@ fn status_card(tk: &Tk, header: Option<El>, rows: Vec<El>) -> El {
 
 /// Where the Status card's balance rows lead: the Details tab lists every check.
 fn show_checks(a: &mut App) {
-    a.wallets.detail.tab = Tab::Details;
+    overview::select(a, Tab::Details);
 }
 
 /// `ScreenSkeleton titleWidth="w-44"` while the snapshot loads.
@@ -1038,13 +1422,17 @@ fn open_by_label(a: &mut App, label: &str) {
     }
 }
 
-/// The demo wallet a scene opens with [`open_wallet`], if it does: the long-value scenes. The
-/// scene check skips these by name on its default empty book, fails them on any other book
-/// without that wallet, and counts them only when the wallet's page drew
-/// (`super::ScenePage`).
+/// Long values need a real wallet page. Acceleration also needs its wallet ID
+/// to restore the replacement or child payment from the synthetic review.
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
-    scene.starts_with("wallets-detail-long").then_some(SPENDING)
+    (scene.starts_with("wallets-detail-long")
+        || matches!(scene, "wallets-local-checks" | "wallets-local-metadata")
+        || matches!(
+            scene,
+            "wallets-pro-rbf" | "wallets-pro-rbf-sign" | "wallets-pro-cpfp" | "wallets-pro-spend"
+        ))
+    .then_some(SPENDING)
 }
 
 /// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
@@ -1191,6 +1579,111 @@ const LIQUID: &str = "Liquid Treasury 2024";
 const LIQUID_DEPRECATED: &str = "Liquid Treasury";
 const SILENT: &str = "Silent Payments";
 
+pub(super) fn scene_policy(a: &mut App) {
+    a.prefs.experimental_pro = cfg!(feature = "pro");
+    scene_policy_for(a, SPENDING, "Treasury");
+}
+
+pub(crate) fn scene_spending_history(a: &mut App, empty: bool, proposal: bool) -> Option<String> {
+    scene_policy_for(a, "Treasury 2020", "Treasury 2020");
+    a.wallets.detail.tab = Tab::Transactions;
+    if !empty {
+        proofs::scene_markers(a, proposal);
+    }
+    a.wallets
+        .detail
+        .txs
+        .ready()?
+        .iter()
+        .find_map(super::payment_identity)
+        .map(|(id, _)| id.to_owned())
+}
+
+pub(super) fn scene_account_activity(a: &mut App, rows: Vec<Value>) {
+    let d = &mut a.wallets.detail;
+    d.txs = Read::Ready(rows.clone());
+    d.tx_cursor = None;
+    d.recent = rows;
+    d.dash = Read::Ready(json!({"summary":{}}));
+    d.history = history::History::scene(json!({"rows":[
+            {"asset":"BTC","period_start":"2026-10-01","quantity":0.03379734},
+            {"asset":"BTC","period_start":"2026-11-01","quantity":0.03140809},
+            {"asset":"BTC","period_start":"2026-12-01","quantity":0.03753389}]}));
+}
+
+fn scene_policy_for(a: &mut App, label: &str, shown: &str) {
+    with_tab(a, label, Tab::Overview);
+    super::common::settle(a);
+    let id = a.wallets.detail.wallet.clone();
+    if let Some(c) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+        .and_then(|v| v.iter_mut().find(|c| c["id"] == id))
+    {
+        c["kind"] = json!("descriptor");
+        c["label"] = json!(shown);
+        c["chain"] = json!("bitcoin");
+        c["status"] = json!("synced");
+        c["backendKind"] = json!("electrum");
+        c["coverage"] = Value::Null;
+        c["lastSyncAt"] = json!("2026-12-11T18:04:00Z");
+    }
+    a.wallets.sources.wallet = id.clone();
+    a.wallets.sources.generation = a.book_generation;
+    let d = &mut a.wallets.detail;
+    if let Read::Ready(wallets) = &mut d.wallets
+        && let Some(w) = wallets.iter_mut().find(|w| w["id"] == id)
+    {
+        w["kind"] = json!("descriptor");
+        w["backend"] = json!({"kind":"electrum","name":"Treasury Electrum"});
+        w["label"] = json!(shown);
+    }
+    a.wallets.sources.read = Read::Ready(
+        json!({"sources":[{"wallet_id":id,"freshness_state":"current","source_mode":"live","covered_from":"2017-08-31","covered_through":"2026-12-12","live":{}}]}),
+    );
+    d.policy = signers::Policy::Ready {
+        required: 2,
+        total: 3,
+    };
+    if label != SPENDING {
+        return;
+    }
+    d.utxos = Read::Ready(
+        json!({"wallet":{"kind":"descriptor","backend":{"kind":"electrum"},"chain":"bitcoin","network":"regtest"},"support":{"supported":true},"freshness":{"status":"current","active_count":1},"summary":{"count":1},"totals":[{"asset":"BTC","amount_sat":3753389}],"utxos":[{"asset":"BTC","amount_sat":3753389,"confirmation_status":"confirmed","confirmations":120,"outpoint":format!("{}:0","3a".repeat(32))}]}),
+    );
+}
+#[cfg(feature = "pro")]
+fn scene_payment(a: &mut App, step: usize) {
+    scene_policy(a);
+    if let Some(rows) = a
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data["connections"].as_array_mut())
+    {
+        if let Some(c) = rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet) {
+            c["network"] = json!("signet");
+        }
+        rows.push(json!({"id":"scene-vault","label":"Vault","kind":"descriptor","chain":"bitcoin","network":"signet","status":"synced"}));
+    }
+    if let Read::Ready(wallets) = &mut a.wallets.detail.wallets
+        && let Some(w) = wallets
+            .iter_mut()
+            .find(|w| w["id"] == a.wallets.detail.wallet)
+    {
+        w["network"] = json!("signet");
+    }
+    if let Read::Ready(inv) = &mut a.wallets.detail.utxos {
+        inv["wallet"]["network"] = json!("signet");
+        inv["summary"]["count"] = json!(2);
+        inv["freshness"]["active_count"] = json!(2);
+        inv["utxos"].as_array_mut().unwrap().push(json!({"asset":"BTC","amount_sat":3553389,"confirmation_status":"confirmed","confirmations":12,"outpoint":format!("{}:0","4b".repeat(32))}));
+        inv["utxos"][0]["outpoint"] = json!(format!("{}:1", "bf3a87560d2c5871".repeat(4)));
+        inv["utxos"][0]["amount_sat"] = json!(200000);
+    }
+    a.wallets.detail.queue.workspace = json!({"revision":0});
+    draft::scene(a, step);
+}
 fn with_tab(a: &mut App, label: &str, tab: Tab) {
     open_by_label(a, label);
     a.wallets.detail.tab = tab;
@@ -1262,6 +1755,369 @@ pub const SCENES: &[crate::app::Scene] = &[
             Some(crate::settings::certtrust::Problem::Changed),
         );
     }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-addresses", |a| {
+        scene_policy(a);
+        addresses::scene(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-change", |a| {
+        scene_policy(a);
+        addresses::scene(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-address-export", |a| {
+        scene_policy(a);
+        addresses::scene(a);
+        addresses::export::open(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-address-detail", |a| {
+        scene_payment(a, 0);
+        draft::scene_address(a, 0);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-message", |a| {
+        scene_payment(a, 0);
+        draft::scene_address(a, 1);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-address-coins", |a| {
+        scene_payment(a, 0);
+        draft::scene_address(a, 2);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-receive", |a| {
+        scene_payment(a, 0);
+        draft::scene_receive(a, false, false);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-receive-zoom", |a| {
+        scene_payment(a, 0);
+        draft::scene_zoom(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-verify", |a| {
+        scene_payment(a, 0);
+        draft::scene_receive(a, true, false);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-compared", |a| {
+        scene_payment(a, 0);
+        draft::scene_receive(a, true, true);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-flow", |a| {
+        scene_payment(a, 6);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-sign-usb", |a| {
+        scene_payment(a, 7);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-unsaved", |a| {
+        scene_payment(a, 8);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-fiat", |a| scene_payment(a, 9)),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-batch", |a| scene_payment(a, 10)),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-import", |a| scene_payment(a, 11)),
+    ("wallets-workspace", scene_policy),
+    ("wallets-workspace-checks", |a| {
+        scene_policy(a);
+        proofs::scene(a);
+    }),
+    ("wallets-workspace-tx", |a| {
+        scene_policy(a);
+        signers::scene_transaction(a);
+    }),
+    ("wallets-workspace-verified", |a| {
+        scene_policy(a);
+        signers::scene_result(a);
+    }),
+    ("wallets-local-checks", |a| {
+        scene_policy(a);
+        local::scene(a, false);
+    }),
+    ("wallets-local-metadata", |a| {
+        scene_policy(a);
+        local::scene(a, true);
+    }),
+    ("wallets-workspace-signers", |a| {
+        scene_policy(a);
+        signers::scene_manage(a, false);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-signer-test", |a| {
+        scene_policy(a);
+        signers::health::scene(a);
+    }),
+    ("wallets-workspace-history", |a| {
+        scene_policy(a);
+        signers::scene(a);
+    }),
+    ("wallets-workspace-addresses", |a| {
+        scene_policy(a);
+        addresses::scene(a);
+    }),
+    ("wallets-workspace-switch", |a| {
+        scene_policy(a);
+        super::tree::toggle(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-detail", |a| {
+        scene_policy(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-queue", |a| {
+        scene_payment(a, 2);
+        let d = &mut a.wallets.detail;
+        if let Some(mut item) = d.draft.take().and_then(draft::scene_review) {
+            item["revision"] = json!("demo");
+            item["others"] = json!([{"revision":"demo-two","signed_count":0,"required":2,"amount_sat":170000,"recipient_count":4}]);
+            d.queue.set_saved(&item);
+        }
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-conflict", |a| {
+        scene_policy(a);
+        a.wallets.detail.queue.set_saved(&json!({"revision":"synthetic","required":2,"signed_count":1,"amount_sat":125000,"recipient":"tb1qru0378clru0378clru0378clru0378clnfp0rf","proposal_txid":"ab".repeat(32),"conflict":true,"conflict_txids":["cd".repeat(32)]}));
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-chart", |a| {
+        scene_policy(a);
+        a.wallets.detail.range = Range::Y1;
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-light", |a| {
+        scene_policy(a);
+        a.prefs.theme = crate::app::ThemeMode::Light;
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-coins", |a| {
+        scene_policy(a);
+        let d = &mut a.wallets.detail;
+        d.tab = Tab::Coins;
+        if let Read::Ready(inv) = &mut d.utxos {
+            let amounts = [1_500_000, 960_000, 790_000, 365_000, 138_389];
+            inv["summary"]["count"] = json!(amounts.len());
+            inv["freshness"]["active_count"] = json!(amounts.len());
+            inv["utxos"] = Value::Array(
+                amounts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, sats)| {
+                        let txid =
+                            format!("{:016x}", 0x7d538f7913a4b917u64.wrapping_mul(i as u64 + 1))
+                                .repeat(4);
+                        json!({"asset":"BTC","amount_sat":sats,"amount":format!("0.{sats:08}"),
+                    "confirmation_status":"confirmed","confirmations":120 + i * 144,
+                    "block_time":format!("2026-11-0{}T10:12:00Z", 5-i),
+                    "branch_label":if i%2 == 0 {"receive"} else {"change"},"address_index":24-i,
+                    "txid":txid,"outpoint":format!("{txid}:{}",i%2)})
+                    })
+                    .collect(),
+            );
+            let points = inv["utxos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["outpoint"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>();
+            d.queue.workspace = json!({"revision":4,"coin":{(points[0].clone()):{"tag":"Treasury"},(points[1].clone()):{"tag":"Treasury"},(points[2].clone()):{"tag":"Reserve"}},"collection":{"Reserve":{"locked":true,"color":3},"Treasury":{"color":2}}});
+            d.queue.held = json!({(points[3].clone()):"demo"});
+            d.selected = draft::spendable(inv)
+                .take(2)
+                .map(|(op, value)| (op.to_owned(), value))
+                .collect();
+        }
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-manage", |a| {
+        scene_policy(a);
+        signers::scene_manage(a, false);
+    }),
+    ("wallets-config-device", |a| {
+        scene_policy(a);
+        signers::scene_device(a);
+    }),
+    ("wallets-pro-config", |a| {
+        scene_policy(a);
+        signers::scene_manage(a, true);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-history", |a| {
+        scene_policy(a);
+        signers::scene(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-recipient", |a| {
+        scene_payment(a, 0);
+        draft::scene_tools(a, "recipient");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-invoice", |a| {
+        scene_payment(a, 0);
+        draft::scene_tools(a, "invoice");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-open", |a| {
+        scene_payment(a, 0);
+        draft::scene_tools(a, "open");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-marks", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        super::marks::open(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-inbox", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        super::inbox::scene(a);
+        a.shell.popup = Some(crate::shell::Popup::Notifications);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-live", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        super::watch::scene(a);
+        a.shell.popup = Some(crate::shell::Popup::RefreshMenu);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-auto", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        super::watch::scene(a);
+        crate::settings::open_section(a, "bitcoin");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-refresh", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        a.shell.popup = Some(crate::shell::Popup::RefreshMenu);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-open", |a| {
+        scene_payment(a, 0);
+        draft::close(a);
+        super::tree::scene(a);
+        super::tree::expand_demo(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-tree-send", |a| {
+        scene_payment(a, 0);
+        super::tree::scene(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-compose", |a| {
+        scene_payment(a, 0);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-compose-empty", |a| {
+        scene_payment(a, 0);
+        draft::scene_tools(a, "empty");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-compose-light", |a| {
+        scene_payment(a, 0);
+        a.prefs.theme = crate::app::ThemeMode::Light;
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-compose-pair", |a| {
+        scene_payment(a, 1);
+        draft::scene_pair(a, false);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-fees", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "fees");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-rbf", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "rbf");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-spend", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "spend");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-cpfp", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "cpfp");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-rbf-sign", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "rbf-sign");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-batch-review", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "batch-review");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-large-fee", |a| {
+        scene_payment(a, 1);
+        draft::scene_fees(a, "batch");
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-sign-pair", |a| {
+        a.prefs.experimental_sharing = true;
+        scene_payment(a, 1);
+        draft::scene_pair(a, true);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-safety", |a| {
+        scene_payment(a, 1);
+        draft::scene_safety(a);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-review", |a| {
+        scene_payment(a, 1);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-payment", |a| {
+        scene_payment(a, 2);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-qr", |a| {
+        scene_payment(a, 5);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-peer", |a| {
+        scene_payment(a, 4);
+        draft::scene_peer(a, true);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-invite", |a| {
+        scene_payment(a, 4);
+        draft::scene_peer(a, false);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-export", |a| {
+        scene_payment(a, 4);
+    }),
+    #[cfg(feature = "pro")]
+    ("wallets-pro-broadcast", |a| {
+        scene_payment(a, 3);
+    }),
     ("wallets-detail-spending", |a| open_by_label(a, SPENDING)),
     ("wallets-detail-spending-coins", |a| {
         with_tab(a, SPENDING, Tab::Coins)
@@ -1331,7 +2187,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-history-hover", |a| {
         open_by_label(a, SPENDING);
-        a.wallets.detail.hist_hover = Some(40);
+        a.wallets.detail.hist_hover = Some(5);
     }),
     ("wallets-detail-utxo-sorted", |a| {
         with_tab(a, SPENDING, Tab::Coins);
@@ -1340,16 +2196,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     // SYNTHETIC coverage (`sources::scene_sample`): a file source behind with a statement gap,
     // a changed remembered file and a scan warning; then the statement dialog.
     ("wallets-detail-coverage", |a| {
-        open_by_label(a, SPENDING);
+        with_tab(a, SPENDING, Tab::Details);
         super::sources::scene_sample(a, false);
     }),
     ("wallets-detail-coverage-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        open_by_label(a, SPENDING);
+        with_tab(a, SPENDING, Tab::Details);
         super::sources::scene_sample(a, false);
     }),
     ("wallets-detail-coverage-attest", |a| {
-        open_by_label(a, SPENDING);
+        with_tab(a, SPENDING, Tab::Details);
         super::sources::scene_sample(a, true);
     }),
     // Worst-case names, backend URLs and file names (`super::scene_long_values`).

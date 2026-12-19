@@ -30,6 +30,8 @@ mod broker;
 mod http;
 mod ledger;
 mod offline;
+#[cfg(feature = "peer")]
+pub mod peer;
 mod pinned;
 mod process;
 mod socks;

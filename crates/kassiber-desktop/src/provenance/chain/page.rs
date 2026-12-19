@@ -18,14 +18,6 @@ use crate::txdetail::widgets as w;
 use crate::ui::button::{self, Size, Variant};
 use crate::ui::{ic, sensitive};
 
-fn win_w(app: &App, cx: &Cx<App>) -> f32 {
-    let w = cx
-        .layout_size("sh-root")
-        .map(|[w, _]| w)
-        .unwrap_or(app.shell.window_w);
-    if w > 0.0 { w } else { 1440.0 }
-}
-
 /// A grid of `cols` equal columns; items carry their column span.
 fn grid(cols: usize, gap: f32, items: Vec<(El, usize)>) -> El {
     let mut c = col().w_full().gap(gap);
@@ -514,7 +506,7 @@ fn counted(
 /// the assistant hand-off and the Tools menu. Unread watch events show as the only chip.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
-    let wide = win_w(app, cx) >= 1180.0;
+    let wide = crate::shell::content_width(app, cx, tk) >= tk.r(60.);
     let mut bar = row().w_full().min_h(tk.r(2.0)).gap(tk.r(0.5)).center_y();
     if s.workspace != Workspace::Graph {
         bar = bar
@@ -880,7 +872,16 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .padding(tk.r(1.0))
         .role("group")
         .label(t("chainAnalysis:filters"));
-    let cols = if win_w(app, cx) >= 1024.0 { 6 } else { 3 };
+    let width = crate::shell::content_width(app, cx, tk);
+    let cols = if width >= tk.r(66.) {
+        6
+    } else if width >= tk.r(34.) {
+        3
+    } else if width >= tk.r(23.) {
+        2
+    } else {
+        1
+    };
     let mut items: Vec<(El, usize)> = vec![];
     if q.mode != "overview" {
         items.push((

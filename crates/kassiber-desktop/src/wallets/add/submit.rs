@@ -330,6 +330,9 @@ fn selected_is_core(app: &App) -> bool {
 
 /// `missingBackend`.
 pub fn missing_backend(app: &App) -> bool {
+    if selected(app).id == "descriptor" {
+        return form(app).sync_after && selected_backend(app).is_none();
+    }
     matches!(
         kind(app),
         SetupKind::Descriptor
@@ -341,6 +344,9 @@ pub fn missing_backend(app: &App) -> bool {
 
 /// The effect that fills the backend from the default when the options arrive.
 pub fn apply_default_backend(app: &mut App) {
+    if selected(app).id == "descriptor" && st(app).preferred_core.is_none() {
+        return;
+    }
     let k = kind(app);
     if !matches!(
         k,
@@ -503,6 +509,8 @@ pub fn submit_label(app: &App) -> String {
         "coinos.submit"
     } else if k == SetupKind::Descriptor && f.sync_after {
         "add.submit.createAndScan"
+    } else if src.id == "descriptor" {
+        "pro.importWallet"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_mode == "existing_wallets" {
         "add.submit.saveWalletMapping"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_networks.len() > 1 {
@@ -611,7 +619,10 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                 }
             }
             gap_errors(&mut e, &f.gap_limit.text);
-            if !descriptor_options(app).is_empty() && f.backend.trim().is_empty() {
+            if (src.id != "descriptor" || f.sync_after)
+                && !descriptor_options(app).is_empty()
+                && f.backend.trim().is_empty()
+            {
                 e.push(("backend", t("connections:add.validation.chooseBackend")));
             }
             if !txt(&f.birthday).is_empty() && !parse_date(&f.birthday.text) {
@@ -956,6 +967,22 @@ pub fn submit(app: &mut App) {
     let src = selected(app);
     let m = meta(src.id);
     let k = m.kind();
+    if src.id == "descriptor" {
+        if app.locked
+            || app.prefs.hide_sensitive()
+            || !app.ov.add_open
+            || st(app).step != super::Step::Setup
+        {
+            return;
+        }
+        if !super::reviewing_wallet(app) {
+            preview_addresses(app);
+            return;
+        }
+        if missing_backend(app) {
+            return;
+        }
+    }
     if history_import(app) && !is_history_source(src) {
         stm(app).setup_error = Some(t("connections:add.enrichment.errorNoFormat"));
         return;
@@ -1232,7 +1259,7 @@ pub fn first_required_missing(app: &App) -> Option<(&'static str, bool)> {
     let file_required = m.source_format != Some("generic_ledger");
     match m.kind() {
         SetupKind::Descriptor => select(
-            backend_required(descriptor_options(app)),
+            (src.id != "descriptor" || f.sync_after) && backend_required(descriptor_options(app)),
             "connection-backend",
         )
         .or_else(|| text(empty(&f.wallet_material), "connection-wallet-material")),
@@ -1401,7 +1428,7 @@ fn create_descriptor(app: &mut App, mut job: Job, script_types: Option<Vec<Strin
         "kind": m.wallet_kind.unwrap_or("descriptor"),
         "backend": opt(&job.form.backend),
         "chain": m.chain,
-        "network": m.network,
+        "network": job.form.import_network.as_deref().or(m.network),
         "wallet_material": txt(&job.form.wallet_material),
         "script_types": script_types,
         "gap_limit": txt(&job.form.gap_limit).parse::<i64>().ok(),
@@ -2478,9 +2505,30 @@ fn req_matches(slot: &Option<(u64, Option<Sent>)>, expected_gen: u64, app: &App)
 /// A setup check's request id and the claim on its answer.
 pub type Sent = (String, crate::app::Ticket);
 
-/// "Preview addresses": detect script types first for a bare xpub on auto, then derive five.
-/// Script-type detection asks the backend (egress), as the web's does.
+/// A bare account key needs an explicit address type before local review.
+pub(super) fn can_preview_import(app: &App) -> bool {
+    let s = st(app);
+    let raw = s.form.wallet_material.text.trim();
+    app.ov.add_open
+        && !app.locked
+        && !app.prefs.hide_sensitive()
+        && !super::submitting(app)
+        && s.step == super::Step::Setup
+        && !s.preview_pending
+        && !super::reviewing_wallet(app)
+        && match wallet_material::detect(raw).kind {
+            wallet_material::Kind::Empty | wallet_material::Kind::Unknown => false,
+            wallet_material::Kind::BareXpub => !s.form.script_type.is_empty(),
+            _ => true,
+        }
+}
+
+/// Bitcoin import is always local. Only the legacy Liquid flow can request detection.
 pub fn preview_addresses(app: &mut App) {
+    let importing = selected(app).id == "descriptor";
+    if importing && !can_preview_import(app) {
+        return;
+    }
     let m = meta(selected(app).id);
     let f = &st(app).form;
     if txt(&f.wallet_material).is_empty() || st(app).preview_pending {
@@ -2496,7 +2544,16 @@ pub fn preview_addresses(app: &mut App) {
     let f = &st(app).form;
     let bare =
         wallet_material::detect(&f.wallet_material.text).kind == wallet_material::Kind::BareXpub;
-    if bare && f.script_type.is_empty() {
+    if importing {
+        let args = json!({"action":"import_preview","wallet_material":txt(&f.wallet_material),
+            "script_types":bare.then(|| vec![f.script_type.clone()])});
+        let req_id = app.send_ticket_id(
+            crate::wallets::pro::CONFIG,
+            strip_nulls(args),
+            "wallets.add.preview",
+        );
+        stm(app).preview_req = Some((epoch, Some(req_id)));
+    } else if bare && f.script_type.is_empty() {
         let args = json!({"wallet_material": txt(&f.wallet_material), "backend": opt(&f.backend), "chain": m.chain, "network": m.network});
         let req_id = app.send_ticket_id(
             "ui.wallets.detect_script_types",
@@ -2704,9 +2761,31 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !req_matches(&st(app).preview_req, st(app).preview_gen, app) {
                 return;
             }
+            let importing = selected(app).id == "descriptor";
             let s = stm(app);
             s.preview_pending = false;
             s.preview_req = None;
+            if importing {
+                let rows = r.data["addresses"].as_array();
+                let network = r.data["network"].as_str().filter(|n| !n.is_empty());
+                if r.error.is_some()
+                    || network.is_none()
+                    || rows.is_none_or(|rows| {
+                        rows.is_empty()
+                            || rows
+                                .iter()
+                                .any(|row| row["address"].as_str().is_none_or(str::is_empty))
+                    })
+                {
+                    s.preview_error = Some(t("connections:pro.readError"));
+                    return;
+                }
+                s.form.import_network = network.map(str::to_owned);
+                s.import_rows = rows.cloned().unwrap_or_default();
+                s.form_gen += 1;
+                s.accounts_request = None;
+                s.select = None;
+            }
             match &r.error {
                 Some(e) => {
                     s.preview_addresses = None;

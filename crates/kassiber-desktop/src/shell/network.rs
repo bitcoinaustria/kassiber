@@ -17,7 +17,7 @@ use crate::ui::button;
 use crate::ui::{dot, ic};
 
 /// Nothing leaves this device for a backend: offline mode, or `KASSIBER_NO_EGRESS`.
-fn offline(app: &App) -> bool {
+pub(crate) fn offline(app: &App) -> bool {
     offline_mode(app) || environment_blocked(app)
 }
 
@@ -102,7 +102,11 @@ fn state(app: &App) -> State {
     if demo(app) {
         return State::Sample;
     }
-    if backends(app).is_empty() {
+    if app
+        .read("ui.backends.settings.list")
+        .and_then(|v| v["backends"].as_array())
+        .is_none_or(Vec::is_empty)
+    {
         return State::Nothing;
     }
     let probes = &app.shell.probes;
@@ -280,45 +284,54 @@ fn tone(tk: &Tk, s: State) -> Color {
     }
 }
 
-pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub(super) fn menu_entry(app: &App) -> (&'static rune::Icon, String) {
     let s = state(app);
-    let tn = tone(tk, s);
-    let open = app.shell.popup == Some(Popup::Network);
     let glyph = if matches!(s, State::Offline | State::Nothing) {
         &I::WIFI_OFF
     } else {
         &I::WIFI
     };
-    // A ghost icon button; the connection's tone colours only its glyph.
-    let h = tk.r(2.0);
-    let mut b = button::sized_surface(
+    (glyph, label(s))
+}
+
+pub(super) fn indicator(app: &App, tk: &Tk) -> Option<El> {
+    let s = state(app);
+    let glyph = match s {
+        State::Offline => &I::WIFI_OFF,
+        State::Failures | State::Issue => &I::WIFI,
+        _ if app.shell.popup == Some(Popup::NetworkStatus) => &I::WIFI,
+        _ => return None,
+    };
+    Some(
+        row()
+            .key("sh-network-status")
+            .center()
+            .size(tk.r(1.6), tk.r(2.))
+            .role("button")
+            .focusable(true)
+            .label(label(s))
+            .help(label(s))
+            .radius(tk.r(0.4))
+            .hover(tk.row_hover)
+            .expanded(app.shell.popup == Some(Popup::NetworkStatus))
+            .on_press(|a: &mut App| a.shell.toggle(Popup::NetworkStatus))
+            .child(ic(glyph, tk.r(1.), tone(tk, s))),
+    )
+}
+
+pub(super) fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    mount_popup(
         tk,
-        row().key("sh-network").size(h, h).center(),
-        button::Variant::Ghost,
-        h,
+        layer,
+        "sh-network-pop",
+        if app.shell.popup == Some(Popup::NetworkStatus) {
+            "sh-network-status"
+        } else {
+            "sh-more"
+        },
+        Placement::BottomEnd,
+        panel(app, tk),
     );
-    if open {
-        b = b.fill(button::soft_fill(tk));
-    }
-    let b = b
-        .role("button")
-        .label(label(s))
-        .help(label(s))
-        .expanded(open)
-        .focusable(true)
-        .on_press(|s: &mut App| s.shell.toggle(Popup::Network))
-        .child(ic(glyph, tk.r(1.0), tn));
-    if open {
-        mount_popup(
-            tk,
-            layer,
-            "sh-network-pop",
-            "sh-network",
-            Placement::BottomEnd,
-            panel(app, tk),
-        );
-    }
-    b
 }
 
 /// `backendProtocolLabel` (settings/SettingsModel.ts).
@@ -754,7 +767,7 @@ mod demo_tests {
         // Building the button and dropdown reads nothing and stores nothing.
         app.shell.popup = Some(Popup::Network);
         let mut layer = Vec::new();
-        let _ = button(&app, &Tk::new(true, 1.0), &mut layer);
+        mount(&app, &Tk::new(true, 1.0), &mut layer);
         assert!(!layer.is_empty(), "the dropdown is mounted");
         assert!(app.read("ui.backends.settings.list").is_none());
         assert!(app.sent.is_empty(), "{:?}", app.sent);

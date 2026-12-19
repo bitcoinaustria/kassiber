@@ -6,36 +6,43 @@ use rune::{El, col};
 use super::controls::{desc, group, opt, select, srow_a};
 use crate::app::{App, Currency, ThemeMode};
 use crate::i18n::{Lang, t, tr};
+use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::{segment_with_icon, segmented};
+
+fn theme_picker(app: &App, tk: &Tk) -> El {
+    let option = |mode, label, icon| {
+        let selected = app.prefs.theme == mode;
+        segment_with_icon(
+            tk,
+            &format!("set-theme-{mode:?}"),
+            t(label),
+            selected,
+            Some(icon),
+        )
+        .role("radio")
+        .focus_selected(selected)
+        .on_press(move |a: &mut App| a.prefs.theme = mode)
+    };
+    segmented(
+        tk,
+        vec![
+            option(ThemeMode::Light, "settings:appearance.theme.light", &I::SUN),
+            option(ThemeMode::Dark, "settings:appearance.theme.dark", &I::MOON),
+            option(
+                ThemeMode::System,
+                "settings:appearance.theme.system",
+                &I::MONITOR,
+            ),
+        ],
+    )
+    .key("set-theme")
+    .role("radiogroup")
+    .label(t("settings:appearance.theme.title"))
+    .focus_group()
+}
 
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let theme_v = match app.prefs.theme {
-        ThemeMode::System => "system",
-        ThemeMode::Light => "light",
-        ThemeMode::Dark => "dark",
-    };
-    let theme = select(
-        app,
-        tk,
-        layer,
-        "set-theme",
-        &t("settings:appearance.theme.title"),
-        theme_v,
-        vec![
-            opt("system", t("settings:appearance.theme.system")),
-            opt("light", t("settings:appearance.theme.light")),
-            opt("dark", t("settings:appearance.theme.dark")),
-        ],
-        true,
-        None,
-        |a, v| {
-            a.prefs.theme = match v {
-                "system" => ThemeMode::System,
-                "light" => ThemeMode::Light,
-                _ => ThemeMode::Dark,
-            }
-        },
-    );
     let denom = select(
         app,
         tk,
@@ -118,7 +125,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             tk,
             t("settings:appearance.theme.title"),
             None,
-            vec![theme],
+            vec![theme_picker(app, tk)],
             Some("theme"),
         ))
         .row(srow_a(
@@ -135,18 +142,18 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .row(srow_a(
             app,
             tk,
-            t("settings:appearance.denomination.title"),
-            None,
-            vec![denom],
-            Some("denomination"),
-        ))
-        .row(srow_a(
-            app,
-            tk,
             t("settings:appearance.language.title"),
             None,
             vec![lang],
             Some("language"),
+        ))
+        .row(srow_a(
+            app,
+            tk,
+            t("settings:appearance.denomination.title"),
+            None,
+            vec![denom],
+            Some("denomination"),
         ))
         .build(app, tk);
     let mut page = col().w_full().gap(tk.r(1.5)).child(display).child(locale);

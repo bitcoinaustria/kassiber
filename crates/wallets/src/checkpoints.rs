@@ -937,14 +937,7 @@ pub fn record_check(conn: &Connection, profile_id: &str, check: &Check<'_>) -> R
     Ok(value)
 }
 
-/// One CSV field, quoted when it holds a separator, quote or line break.
-fn csv_field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) || text.starts_with([' ', '\t']) {
-        format!("\"{}\"", text.replace('"', "\"\""))
-    } else {
-        text.to_owned()
-    }
-}
+use crate::records::csv_field;
 
 /// Stored checkpoints as CSV (`date,wallet,btc_amount,asset,origin,note`),
 /// oldest first. Wallets are named by label for a readable handoff.
@@ -996,84 +989,19 @@ pub fn export_csv(conn: &Connection, profile_id: &str, wallet_id: Option<&str>) 
     Ok(out)
 }
 
-/// RFC 4180 records: quoted fields may hold separators, quotes and breaks.
 fn csv_records(text: &str) -> Result<Vec<Vec<String>>> {
-    let mut records = vec![];
-    let mut record = vec![];
-    let mut field = String::new();
-    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
-    let mut quoted = false;
-    let mut started = false;
-    // Set when a quoted field closed: only a separator, a line break or the
-    // end may follow, so `"0"5` can't become the amount `05`.
-    let mut closed = false;
-    while let Some(c) = chars.next() {
-        if closed && !matches!(c, ',' | '\n' | '\r') {
-            return Err(AppError::new(
-                "validation",
-                format!(
-                    "Row {}: text follows a closing quote; quote the whole field",
-                    records.len() + 1
-                ),
-            ));
-        }
-        closed = false;
-        if quoted {
-            match c {
-                '"' if chars.peek() == Some(&'"') => {
-                    chars.next();
-                    field.push('"');
-                }
-                '"' => {
-                    quoted = false;
-                    closed = true;
-                }
-                other => field.push(other),
+    use crate::records::{records, Error};
+    records(text, ',', MAX_IMPORT_ROWS, usize::MAX).map_err(|error| {
+        let message = match error {
+            Error::AfterQuote(row) => {
+                format!("Row {row}: text follows a closing quote; quote the whole field")
             }
-            continue;
-        }
-        match c {
-            '"' if field.is_empty() => {
-                quoted = true;
-                started = true;
-            }
-            ',' => {
-                record.push(std::mem::take(&mut field));
-                started = true;
-            }
-            '\r' if chars.peek() == Some(&'\n') => {}
-            '\n' | '\r' => {
-                record.push(std::mem::take(&mut field));
-                if !(record.len() == 1 && record[0].is_empty() && !started) {
-                    records.push(std::mem::take(&mut record));
-                } else {
-                    record.clear();
-                }
-                started = false;
-            }
-            other => {
-                field.push(other);
-                started = true;
-            }
-        }
-        if records.len() > MAX_IMPORT_ROWS {
-            return Err(AppError::new(
-                "validation",
-                format!("Checkpoint CSV has more than {MAX_IMPORT_ROWS} rows"),
-            ));
-        }
-    }
-    if quoted {
-        return Err(AppError::new(
-            "validation",
-            "Checkpoint CSV ends inside a quoted field",
-        ));
-    }
-    if started || !field.is_empty() {
-        record.push(field);
-        records.push(record);
-    }
-    Ok(records)
+            Error::TooManyRows => format!("Checkpoint CSV has more than {MAX_IMPORT_ROWS} rows"),
+            Error::Unclosed => "Checkpoint CSV ends inside a quoted field".to_owned(),
+            Error::TooManyFields(row) => format!("Too many columns in row {row}"),
+        };
+        AppError::new("validation", message)
+    })
 }
 
 /// The identity an import row exported by this book carries: its

@@ -27,13 +27,27 @@ pub struct Backup {
     pub pass: TextEdit,
     pub second: TextEdit,
     pub confirm: TextEdit,
+    pub(super) acknowledged: bool,
     pub preview: Option<Value>,
     pub error: Option<String>,
     pub message: Option<String>,
     /// The path a save or open dialog chose for the request in flight.
     pub path: Option<String>,
+    pub received_path: Option<String>,
     /// `toastopen`: Show in Finder for the backup just exported (beside its message).
     pub saved: Vec<crate::toastopen::ToastAction>,
+}
+
+#[cfg(feature = "pro")]
+impl Backup {
+    pub(super) fn received(received_path: Option<String>, preview: Option<Value>) -> Self {
+        Self {
+            mode: Some("restore"),
+            received_path,
+            preview,
+            ..Default::default()
+        }
+    }
 }
 
 fn error_key(code: &str) -> Option<&'static str> {
@@ -74,11 +88,13 @@ fn reset(app: &mut App) {
     }
     let b = &mut app.settings.backup;
     b.preview = None;
+    b.acknowledged = false;
     b.point = None;
     b.pass = TextEdit::new("");
     b.second = TextEdit::new("");
     b.confirm = TextEdit::new("");
     b.mode = None;
+    b.received_path = None;
     b.error = None;
 }
 
@@ -178,6 +194,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if r.error.is_some() {
                 failure(app);
             } else {
+                app.settings.backup.acknowledged = false;
+                app.settings.backup.confirm = TextEdit::new("");
                 app.settings.backup.preview = Some(r.data.clone());
             }
         }
@@ -234,6 +252,11 @@ fn export(app: &mut App, tx: &mut Tx) {
 fn preview(app: &mut App, tx: &mut Tx) {
     app.settings.backup.error = None;
     app.settings.backup.message = None;
+    if let Some(path) = &app.settings.backup.received_path {
+        let args = json!({"path":path,"backup_passphrase_secret":app.settings.backup.pass.text,"database_passphrase_secret":app.settings.backup.second.text});
+        send(app, "ui.backup.preview", args, "settings.backup_preview");
+        return;
+    }
     let opts = FileDialogOptions {
         title: t("settings:backup.choose"),
         ..Default::default()
@@ -311,6 +334,15 @@ fn backup(app: &App, tk: &Tk) -> El {
         .anchor("backup")
         .title(t("settings:data.backupHeading"))
         .footer(t("settings:backup.scope"));
+    if let Some(path) = &b.received_path {
+        g = g.row(srow(
+            app,
+            tk,
+            t("settings:devices.received"),
+            desc(tk, format!("{} · {path}", t("settings:devices.replace"))),
+            vec![],
+        ));
+    }
     match (b.mode, &b.preview) {
         (None, _) => {
             if let Some(data) = &b.inventory {
@@ -539,8 +571,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             g = g.row(
                 row()
                     .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -569,8 +600,7 @@ fn backup(app: &App, tk: &Tk) -> El {
             };
             let info = col()
                 .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
+                .py(tk.r(0.9375))
                 .gap(tk.r(0.25))
                 .child(
                     text(tc(
@@ -628,6 +658,13 @@ fn backup(app: &App, tk: &Tk) -> El {
                         .color(tk.muted_fg)
                         .wrap(),
                 );
+            if p["device_update"] == true {
+                g = g.row(para(
+                    tk,
+                    t("settings:devices.updateWarning"),
+                    super::controls::amber_soft(tk),
+                ));
+            }
             if let Some(id) = &b.point {
                 g = g.row(srow(
                     app,
@@ -665,6 +702,62 @@ fn backup(app: &App, tk: &Tk) -> El {
                 }
             }
             g = g.row(info);
+            for item in p["revision_comparison"].as_array().into_iter().flatten() {
+                let n = |k: &str| item[k].as_u64().unwrap_or_default();
+                let (local, incoming, common) = (n("local"), n("incoming"), n("common"));
+                let label = if app.prefs.hide_sensitive() {
+                    t("review:versions.hidden")
+                } else {
+                    item["label"].as_str().unwrap_or_default().to_owned()
+                };
+                let summary = tr(
+                    "review:versions.compare",
+                    &[
+                        ("name", &label),
+                        ("common", &common.to_string()),
+                        ("local", &local.to_string()),
+                        ("incoming", &incoming.to_string()),
+                    ],
+                );
+                let status = match (local, incoming) {
+                    (0, 0) => "same",
+                    (0, _) => "newer",
+                    (_, 0) => "olderCopy",
+                    _ if common == 0 => "unrelated",
+                    _ => "fork",
+                };
+                g = g.row(srow(
+                    app,
+                    tk,
+                    summary,
+                    desc(tk, t(&format!("review:versions.{status}"))),
+                    vec![],
+                ));
+            }
+            let risky = p["replaces_versions"] == true;
+            if risky {
+                let label = t("review:versions.ack");
+                let warning = if p["unverified_local_history"] == true {
+                    "review:versions.unverified"
+                } else {
+                    "review:versions.recovery"
+                };
+                g = g.row(para(tk, t(warning), super::controls::amber_soft(tk)));
+                g = g.row(srow(
+                    app,
+                    tk,
+                    label.clone(),
+                    None,
+                    vec![super::controls::switch(
+                        tk,
+                        "set-backup-versions",
+                        b.acknowledged,
+                        &label,
+                        !busy,
+                        |a, on| a.settings.backup.acknowledged = on,
+                    )],
+                ));
+            }
             if p["unavailable_secrets"].as_bool() == Some(true) {
                 g = g.row(para(
                     tk,
@@ -693,12 +786,10 @@ fn backup(app: &App, tk: &Tk) -> El {
                     .w(tk.r(12.0)),
                 ],
             ));
-            let ok = !busy && b.confirm.text == "RESTORE";
+            let ok = !busy && (!risky || b.acknowledged) && b.confirm.text == "RESTORE";
             g = g.row(
                 row()
-                    .w_full()
-                    .px(tk.r(1.0))
-                    .py(tk.r(0.75))
+                    .w_full().py(tk.r(0.9375))
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
@@ -737,7 +828,8 @@ fn backup(app: &App, tk: &Tk) -> El {
                                 .unwrap_or("")
                                 .to_owned();
                             let args =
-                                json!({"token": tok, "confirm": a.settings.backup.confirm.text});
+                                json!({"token": tok, "confirm": a.settings.backup.confirm.text,
+                                    "acknowledge_local_versions":a.settings.backup.acknowledged});
                             send(a, "ui.backup.apply", args, "settings.backup_apply");
                         }),
                     ),
@@ -749,8 +841,7 @@ fn backup(app: &App, tk: &Tk) -> El {
     if let Some(e) = &b.error {
         let row_ = col()
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
+            .py(tk.r(0.9375))
             .child(error_line(tk, e.clone()));
         g = g.row(super::controls::dismissable(
             tk,
@@ -788,6 +879,7 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
     let storage = app.settings.storage.as_ref().filter(|s| !s.is_null());
     let loading = t("common:state.loading");
     let import = group()
+        .title(t("settings:groups.imports"))
         .row(srow_a(
             app,
             tk,

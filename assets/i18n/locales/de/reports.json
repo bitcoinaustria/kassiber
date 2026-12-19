@@ -178,7 +178,7 @@
     "cost": "Kosten",
     "overall": "Gesamtergebnis",
     "details": "Erlöse, Kosten und Transaktionen",
-    "atDetails": "Alle Kennzahlen und Transaktionen",
+    "atDetails": "Formularfelder und Erläuterungen",
     "e1kv": "E 1kv · Kryptowährungen",
     "bothForms": "E 1kv und E 1",
     "e1": "E 1",
@@ -317,7 +317,24 @@
       "title": "Keine steuerpflichtigen Zeilen",
       "detail": "Das Paket für {{year}} enthält derzeit keine Veräußerungen und keine Zeilen mit Kennzahl."
     },
-    "loanReturn": "Prüfe die Rückgabe der Kreditsicherheit unter „Transaktionen“. Kontrolliere die verknüpften Buchungen und eine mögliche Differenz.",
+    "collateralGroups_one": "Eine Kreditsicherheit ist nicht abgestimmt.",
+    "collateralGroups_other": "{{count}} Kreditsicherheiten sind nicht abgestimmt. Öffne die erste betroffene Buchung, um Betrag und Zuordnung zu prüfen.",
+    "openTransaction": "Buchung öffnen",
+    "openReview": "Prüfliste öffnen",
+    "open": "Öffnen",
+    "loanReturn": "Die Kreditsicherheit ist nicht abgestimmt. Prüfe die Beträge und die Zuordnung zum Kredit.",
+    "reasons": {
+      "no_active_profile": "Wähle ein Buch aus.",
+      "no_wallets": "Füge eine Wallet oder eine Quelle hinzu.",
+      "no_transactions": "Das Buch enthält noch keine Transaktionen.",
+      "sync_failed": "Eine Quelle konnte nicht aktualisiert werden. Prüfe die Verbindung.",
+      "custody_component_integrity": "Die Zuordnung der Verwahrung ist unvollständig oder widersprüchlich.",
+      "source_overlap": "Prüfe, ob mehrere Quellen dieselben Buchungen enthalten.",
+      "journal_quarantine": "Kläre die zurückgestellten Buchungen in der Prüfliste.",
+      "ownership_transfer_review": "Prüfe die Eigentumswechsel unter Übertragungen.",
+      "unreviewed_swap_candidates": "Prüfe die vorgeschlagenen Swaps unter Übertragungen.",
+      "missing_prices": "Ergänze die fehlenden Transaktionskurse."
+    },
     "coreBlocked": {
       "title": "Noch nicht bereit für Berichte",
       "detail": "Kassibers Berichtsprüfung hat offene Punkte gefunden, die vor der Einreichung geklärt werden müssen.",
@@ -378,6 +395,29 @@
     "notes": "Hinweise zur Steuerschätzung"
   },
   "files": {
+    "taxGroup": "Steuer und Buchhaltung",
+    "assetsGroup": "Vermögen",
+    "auditGroup": "Nachweise",
+    "allYears": "Gesamtbericht",
+    "allPeriod": "Alle Jahre",
+    "bookOrCase": "Buch oder Fall",
+    "singlePayment": "Eine Zahlung",
+    "scopeLost": "Wähle die Wallets für diesen Export erneut aus.",
+    "scopeLoading": "Wallets werden geladen …",
+    "scopeError": "Wallets konnten nicht geladen werden. Öffne die Berichte erneut.",
+    "currentAppendix": "Aktuelle Bestände anhängen",
+    "currentDetail": "Stand heute, auch bei älteren Steuerjahren",
+    "nameScope": "Namen und IDs",
+    "scopeOff": "Aus",
+    "scopeOnce": "Dieses PDF",
+    "scopeVisit": "Dieser Besuch",
+    "expand": "Vergrößern",
+    "pdfPages_one": "{{count}} Seite",
+    "pdfPages_other": "{{count}} Seiten",
+    "privatePortfolio": "Einzelne Wallets bleiben mit neutralen Bezeichnungen sichtbar.",
+    "privateWealth": "Wallets werden nach Verwahrungsart zusammengefasst.",
+    "privateTax": "Beträge und Datumsangaben bleiben sichtbar.",
+    "snapshotDetail": "Zusätzlich zum Bestand am Ende des Zeitraums",
     "title": "Exporte",
     "format": "Format",
     "revoke": "Freigabe für Namen und IDs widerrufen",
@@ -392,7 +432,7 @@
     "privacyDisabled": "Aus für Steuer, Buchhaltung, Vermögen und Übersicht.",
     "privacyEnabled": "Aktiv für Steuer, Buchhaltung, Vermögen und Übersicht.",
     "previewHidden": "Für die PDF-Vorschau blende die Beträge ein.",
-    "privacyModeHint": "Ohne Namen steht bei der Vermögensübersicht die Verwahrungsart anstelle der Wallet-Namen. Beträge, Datumsangaben und Steuerangaben bleiben sichtbar. Prüfpaket, Mittelherkunft und Wegzug haben eigene Freigaben.",
+    "privacyModeHint": "Ohne Namen steht bei der Vermögensaufstellung die Verwahrungsart anstelle der Wallet-Namen. Beträge, Datumsangaben und Steuerangaben bleiben sichtbar. Prüfpaket, Mittelherkunft und Wegzug haben eigene Freigaben.",
     "export": "Exportieren",
     "exportDraft": "Als Entwurf exportieren",
     "draftHint": "Erstellt einen Entwurf mit Wasserzeichen, ohne einen eingereichten Bericht zu speichern.",
@@ -402,6 +442,11 @@
     "scopeLoading": "Wallets werden geladen …",
     "scopeError": "Wallets konnten nicht geladen werden. Öffne die Berichte erneut.",
     "walletPicker": {
+      "search": "Wallets suchen",
+      "clear": "Auswahl leeren",
+      "apply": "Übernehmen",
+      "empty": "Keine passenden Wallets",
+      "matches": "Treffer auswählen",
       "all": "Alle ({{count}})",
       "some": "{{selected}} von {{total}}",
       "choose": "Wallets wählen"
@@ -412,7 +457,7 @@
       "csv": "Jede Zeile, als reiner Text"
     },
     "wealth": {
-      "title": "Vermögensübersicht",
+      "title": "Vermögensaufstellung",
       "detail": "Stichtag {{date}}",
       "asOf": "Stichtag",
       "pickDate": "Stichtag wählen",
@@ -455,10 +500,10 @@
     },
     "handoff": {
       "title": "Buchhaltungsübergabe",
-      "detail": "EA / Jahresabschluss {{year}} · XLSX"
+      "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
-      "title": "Übersichtsbericht",
+      "title": "Portfolioentwicklung",
       "detail": "Portfolio {{year}} · PDF",
       "someWallets": "{{selected}} von {{total}} Wallets",
       "oneWallet": "1 Wallet",

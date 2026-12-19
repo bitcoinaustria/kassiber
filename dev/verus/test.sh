@@ -96,6 +96,7 @@ reject custody "$engine/ledger/normalize.rs" 's/|| rows\[pair.inbound\]/\&\& row
 # Draft access must never bypass the strict branch of a final report.
 reports=crates/reports/src
 reject reports "$reports/lib.rs" 's/if !issues.is_empty()/if issues.is_empty()/' "$wrong"
+reject reports "$reports/lib.rs" 's/if let Some(group) = kassiber_transactions::loans::first_unresolved/if let None = kassiber_transactions::loans::first_unresolved/' "$wrong"
 reject reports "$reports/lib.rs" 's/return Err(AppError::new("custody_quantity_unresolved"/if !issues.is_empty() { return Ok(()); } return Err(AppError::new("custody_quantity_unresolved"/' "$wrong"
 reject reports "$reports/lib.rs" 's/if draft {/if !draft {/' "$wrong"
 reject reports "$reports/lib.rs" 's/!= int(profile, "last_processed_input_version")/!= int(profile, "journal_input_version")/' "$wrong"

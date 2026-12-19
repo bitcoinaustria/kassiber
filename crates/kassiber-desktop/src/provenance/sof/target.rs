@@ -75,7 +75,7 @@ pub(super) fn amount_field(c: &super::Case, tk: &Tk) -> El {
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
-    let ww = crate::reports::ledger::common::win_w(app, cx);
+    let width = crate::shell::content_width(app, cx, tk);
     let planned = c.purpose == "planned_exchange_sale";
     let viewport = cx
         .layout_size("app-main")
@@ -178,7 +178,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     tk.r(2.25),
                 ),
             );
-            inner = inner.child(if ww >= 768.0 {
+            inner = inner.child(if width >= tk.r(42.) {
                 row()
                     .w_full()
                     .gap(tk.r(0.75))
@@ -218,11 +218,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let intro = cx
         .layout_size("sof-picker-intro")
         .map_or(tk.r(3.25), |[_, h]| h);
-    let controls = cx
-        .layout_size("sof-picker-controls")
-        .map_or(tk.r(if ww >= 1200.0 { 2.75 } else { 4.75 }), |[_, h]| h);
+    let controls = cx.layout_size("sof-picker-controls").map_or(
+        tk.r(if width >= tk.r(60.) { 2.75 } else { 4.75 }),
+        |[_, h]| h,
+    );
     let available = viewport - 2.0 * (tk.page_pad() + gap) - intro - controls - tk.r(3.0);
-    out = out.child(picker(app, tk, layer, ww, details, available, compact));
+    out = out.child(picker(app, tk, layer, width, details, available, compact));
     if c.next_cursor.is_some() && c.pages_loading {
         out = out.child(
             text(t("sourceFunds:case.loading"))
@@ -256,7 +257,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if let Some(h) = coverage_hero(app, tk, cov) {
         body = body.child(h);
     }
-    body = body.child(coverage_panel(app, tk, cov, sof.coverage.loading()));
+    body = body.child(coverage_panel(app, tk, cov, sof.coverage.loading(), width));
     out = out.child(optional_section(
         tk,
         "sof-coverage",
@@ -351,7 +352,7 @@ fn picker(
     app: &App,
     tk: &Tk,
     layer: &mut Vec<El>,
-    ww: f32,
+    width: f32,
     options: El,
     available: f32,
     compact: bool,
@@ -359,7 +360,7 @@ fn picker(
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
     let open = c.is_open("target-options");
-    let wide = ww >= 1200.0;
+    let wide = width >= tk.r(60.);
     let mut wallet = vec![("all".to_owned(), t("sourceFunds:filters.wallet.all"), false)];
     let names: Vec<String> = match app.provenance.sof.wallets.data() {
         Some(d) => model::unique_sorted(
@@ -456,7 +457,7 @@ fn picker(
         .iter()
         .filter(|r| c.filters.flow != "receipts" || model::has_movement(r))
         .collect::<Vec<_>>();
-    let md = ww >= 850.0;
+    let md = width >= tk.r(46.);
     if md {
         // The table kit's header band and labels.
         use crate::ui::table as tb;
@@ -470,8 +471,7 @@ fn picker(
             title.push_str(&format!(" ({}{more})", visible.len()));
         }
         list = list.child(
-            tb::head(tk)
-                .h(tk.r(tb::HEAD_H))
+            tb::transaction_head(tk)
                 .px(tk.r(0.75))
                 .gap(tk.r(0.75))
                 .center_y()
@@ -852,7 +852,7 @@ fn target_row(
     let eye_l = t("sourceFunds:workstation.viewTransactionDetails");
     // The row's own cell (a hairline before it) around the shared ghost icon button.
     let eye = row()
-        .w(44.0)
+        .w(tk.r(2.75))
         .h_full()
         .center()
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
@@ -1066,7 +1066,7 @@ fn coverage_hero(app: &App, tk: &Tk, cov: Option<&Value>) -> Option<El> {
 }
 
 /// `CoveragePanel`: six buckets, amount and share each.
-fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool) -> El {
+fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool, width: f32) -> El {
     let Some(cov) = cov else {
         return kit::empty_state(
             tk,
@@ -1149,10 +1149,17 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool) -> El 
                 ),
         );
     }
-    let ww = app.shell.window_w;
     out.child(kit::grid(
         tk,
-        if ww >= 1024.0 || ww == 0.0 { 6 } else { 3 },
+        if width >= tk.r(68.) {
+            6
+        } else if width >= tk.r(36.) {
+            3
+        } else if width >= tk.r(25.) {
+            2
+        } else {
+            1
+        },
         tk.r(1.0),
         cells,
     ))

@@ -227,6 +227,10 @@ fn summaries_match_python() {
     for case in section("summaries") {
         let tool = get_tool(text(field(case, "tool"))).unwrap();
         match summarize_tool_call(tool, field(case, "arguments")) {
+            Ok(summary) if kassiber_ai::consent::book_set_read(&tool.name) => assert_eq!(
+                Value::Str(summary),
+                s("Include all books in this workspace for this answer only?")
+            ),
             Ok(summary) => assert_eq!(&Value::Str(summary), field(case, "summary"), "{case:?}"),
             // A call the consent card cannot describe is refused.
             Err(error) => assert_eq!(
@@ -247,7 +251,12 @@ fn planner_matches_python() {
                 .into_iter()
                 .map(|read| Value::List(vec![s(read.name), read.arguments]))
                 .collect();
-        assert_eq!(&Value::List(planned), field(case, "planned"), "{case:?}");
+        // The frozen planner predates explicit per-answer consent.
+        let mut expected = field(case, "planned").clone();
+        if let Value::List(reads) = &mut expected {
+            reads.retain(|read|!matches!(read,Value::List(parts) if parts.first()==Some(&s("ui.profiles.snapshot"))));
+        }
+        assert_eq!(Value::List(planned), expected, "{case:?}");
     }
 }
 
@@ -344,6 +353,29 @@ fn summary_report_export_forwards_the_tax_year() {
         args,
         kassiber_pytext::loads(r#"{"year":2024,"wallets":["w"]}"#).unwrap()
     );
+}
+
+#[test]
+fn report_export_keeps_wallet_scope_and_current_holdings_explicit() {
+    use kassiber_ai::mutate::report_export_target;
+    for (report, options) in [
+        ("summary", r#""wallets":["a","b"],"include_snapshot":true"#),
+        ("austrian_e1kv", r#""include_snapshot":true"#),
+    ] {
+        let args = kassiber_pytext::loads(&format!(
+            r#"{{"report":"{report}","format":"pdf","year":2025,{options}}}"#
+        ))
+        .unwrap();
+        let want = kassiber_pytext::loads(&format!(r#"{{"year":2025,{options}}}"#)).unwrap();
+        assert_eq!(report_export_target(&args).unwrap().1, want);
+    }
+    for raw in [
+        r#"{"report":"summary","format":"pdf","wallet":"a","wallets":["b"]}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallet":"a","include_snapshot":true}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallets":["a"]}"#,
+    ] {
+        assert!(report_export_target(&kassiber_pytext::loads(raw).unwrap()).is_err());
+    }
 }
 
 #[test]

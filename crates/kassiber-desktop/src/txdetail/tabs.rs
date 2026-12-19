@@ -220,7 +220,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         &t("transactions:details.label"),
         None,
         dirt.label,
-        value(tk, o.draft.label.clone()),
+        value(tk, draft::label_text(&o.draft.label)),
     ));
     if !o.draft.tags.is_empty() || dirt.tags {
         cells.push(fact(
@@ -265,7 +265,9 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             note,
         ));
     }
-    body = body.key("txd-details-grid");
+    body = body
+        .key("txd-details-grid")
+        .children(super::hex::view(app, tk, o));
     col()
         .w_full()
         .gap(tk.r(0.75))

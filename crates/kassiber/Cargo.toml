@@ -14,12 +14,16 @@ name = "kassiber"
 path = "src/main.rs"
 
 [features]
+# One desktop sidecar. Payment requests still require a live local opt-in.
+default = ["pro"]
+pro = ["kassiber-daemon/pro"]
 # Test builds only: the egress attempt observer (so an armed
 # KASSIBER_TEST_NO_EGRESS runs instead of exiting 78), the in-memory store
 # selected by KASSIBER_RUST_TEST_FAKE_STORE, the daemon's protocol test
 # kinds, and the KASSIBER_RUST_TEST_PROBE implementation probe the hybrid
 # test candidate routes on. Never in a release build.
 test-harness = [
+  "kassiber-reports/test-harness",
   "kassiber-wallets/test-harness",
   "kassiber-ai/test-harness",
   "kassiber-diagnostics/test-hooks",

@@ -6,6 +6,44 @@ working rules and verification live in [AGENTS.md](AGENTS.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). Remove completed tasks after preserving any
 lasting contract in its owning reference. Git history retains prior checkpoints.
 
+## Kassiber Pro
+
+- [ ] Deferred — revisit a payment address book, recipient templates and
+  reminders only after defining address rotation and identity verification.
+- [ ] Exercise simultaneous proposals across a real reorg and hardware
+  signing interruption. Verify recovery with competing external spends.
+- [ ] Deferred — revisit Miniscript spending paths, Taproot multisig and
+  MuSig2 when stable library and hardware workflows are available.
+- [ ] Verify signing queue exchange between two physical devices with
+  complementary partial signatures, differing local observations and an
+  interrupted transfer. Exercise LAN, direct Internet and both relay modes.
+- [ ] Verify LAN PSBT and encrypted book-set transfers on two physical devices including
+  macOS local network permission, camera scan, disconnect and book switch.
+  Verify new-device setup across separate networks using automatic Iroh
+  connectivity, a direct public UDP socket and a dedicated HTTPS relay.
+  Test selective updates and interrupted transfers on multi-GiB projects.
+  Evaluate per-book selection, two-way conflict handling, shared approvals
+  and revocation before considering durable pairings. Keep file and QR
+  exchange independent and offline by default.
+- [ ] Verify cross-wallet files, PSBT v2, BSMS, animated BBQr, BC-UR and USB exchange with physical single-sig and multisig
+  devices on test funds. Check at least two account indices from each
+  device and match the receive and change paths after grouping and
+  restoration. Document models, firmware, network support, policy
+  registration, receive and change address display, BitBox02 and Trezor
+  BIP137 proofs, individual signer tests at BIP84 and external BIP48 paths,
+  rejection and disconnect behavior. Review the signing and
+  broadcast path independently before recommending it for real funds.
+- [ ] Verify Trezor WebUSB BIP48 signing and address display on physical
+  devices, including rejection, interrupted signing and firmware limits
+  on large batches. The Rust client has an offline protocol replay test.
+- [ ] Evaluate native Rust support for KeepKey, OneKey, additional device
+  address display paths, encrypted BSMS and direct USB BIP322 signing.
+  Verify external BIP322 Simple PSBT exchange and the ten-account USB
+  discovery flow across supported hardware and firmware. Test wallet
+  recovery and fee replacement before adding those actions.
+- [ ] Revisit [Greenhold](https://github.com/benknab/greenhold) later for
+  private proofs of Bitcoin holdings and independent verification.
+
 ## Python removal
 
 Since the stack's B8 layer the Rust binary has production authority, and

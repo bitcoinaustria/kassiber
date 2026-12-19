@@ -23,7 +23,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let rv = &app.review.rv;
     let updating = Review::refreshing(app);
     let failed_run = rv.q.attention().and_then(|a| a.last_error()).is_some();
-    let clear = !updating
+    let clear = rv.readiness == crate::reports::report::model::CoreReadiness::Ready
+        && !updating
         && !failed_run
         && app.badges.as_ref().is_some_and(|b| {
             b.quarantine_attention.or(b.quarantine).unwrap_or(0.0) == 0.0
@@ -63,7 +64,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             crate::ui::feedback::free_height(app, tk, 0.0),
         ));
         dialogs::mount(app, tk, layer);
-        if app.ov.add_open {
+        if crate::wallets::add::showing(app) {
             crate::overview::add_connection::dialog(app, cx, tk, layer);
         }
         return page;
@@ -71,13 +72,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Quick yes-or-no decisions first, wider apart than the rows inside them (`space-y-6`).
     // Keyed, so the "Updating" line above it does not remount it (focus stays in the list).
     let mut sections = col().key("rv-sections").w_full().gap(tk.r(1.5));
+    if let Some(notice) = crate::reports::report::blockers::inbox(tk, &rv.readiness) {
+        sections = sections.child(notice);
+    }
     if let Some(tr) = transfers(app, cx, tk, layer) {
         sections = sections.child(tr);
     }
     sections = sections.child(cards::section(app, cx, tk, layer));
     page = page.child(sections);
     dialogs::mount(app, tk, layer);
-    if app.ov.add_open {
+    if crate::wallets::add::showing(app) {
         crate::overview::add_connection::dialog(app, cx, tk, layer);
     }
     page
@@ -172,7 +176,14 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
             layer,
             info_toggle,
         ));
-    let mut right = row().gap(tk.r(0.5)).center_y().flex_wrap();
+    // Shrinks and wraps its buttons, and the header wraps it under the title, so a long German
+    // label at a large UI scale never pushes "Link manually" past the window.
+    let mut right = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .flex_wrap()
+        .min_w(0.0)
+        .shrink();
     // Several ticked suggestions are set aside in one step.
     let chosen = state::chosen(trs).len();
     if chosen > 0 {
@@ -232,9 +243,10 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         .child(
             row()
                 .w_full()
-                .gap(tk.r(0.5))
+                .gaps(tk.r(0.5), tk.r(0.5))
                 .center_y()
                 .justify_between()
+                .flex_wrap()
                 .child(left)
                 .child(right),
         );
@@ -381,6 +393,15 @@ fn tint(tk: &Tk, name: &str) -> (Color, Color, Color) {
             h("#f87171").alpha(0.3),
         ),
     }
+}
+
+/// The buttons cell: the wider of Link (check glyph) and Review… as `Size::Xs` outline
+/// buttons draw them (measured, borders included), then the "More" icon button.
+fn buttons_w(tk: &Tk) -> f32 {
+    let text_w = |k: &str| rune::text::measure(&t(k), &[], tk.txs(500.0), None).0 + 1.0;
+    let link = 2.0 * tk.r(0.5) + tk.r(0.75) + tk.r(0.25) + text_w("review:inbox.transfers.pair");
+    let review = 2.0 * tk.r(0.625) + text_w("review:inbox.transfers.review");
+    link.max(review) + 2.0 + tk.r(0.125) + tk.r(1.75)
 }
 
 /// The first button of a row (`button:not([role="checkbox"])`): Link, or Review….
@@ -711,7 +732,7 @@ fn candidate_row(
             .font(tk.t2xs(400.0))
             .color(tk.muted_fg)
             .wrap()
-            .max_w(tk.r(10.0)),
+            .max_w(tk.r(14.0)),
     );
     if c["rule_match"].is_object() {
         let name = model::opt(&c["rule_match"], "rule_name")
@@ -733,7 +754,10 @@ fn candidate_row(
         kind = kind.child(
             text(tc("review:inbox.transfers.competing", conflict - 1, &[]))
                 .font(tk.t2xs(400.0))
-                .color(kit::amber_text(tk)),
+                .color(kit::amber_text(tk))
+                .wrap()
+                .min_w(0.0)
+                .shrink(),
         );
     }
     // An exact match without competitors links in one click; anything less opens the receipt
@@ -787,7 +811,10 @@ fn candidate_row(
     if open {
         move_menu(tk, layer, &anchor, c, &route);
     }
+    // One width for every row, whichever button it shows, so the amount and kind columns line
+    // up down the list.
     let buttons = row()
+        .w(buttons_w(tk))
         .gap(tk.r(0.125))
         .center_y()
         .justify_end()
@@ -806,7 +833,8 @@ fn candidate_row(
             .child(date)
             .child(route_el)
             .child(amount)
-            .child(kind.w(tk.r(10.0)))
+            // 14 rem: "Same amount less a fee, 5 h apart" fits on one line.
+            .child(kind.w(tk.r(14.0)))
             .child(buttons)
     } else {
         col()

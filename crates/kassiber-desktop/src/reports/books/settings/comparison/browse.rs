@@ -110,16 +110,14 @@ pub(super) fn search(tk: &Tk, c: &State, base: &Settings, enabled: bool) -> Vec<
     let search = TextInput::new(&p.search)
         .label(label("searchWallet"))
         .placeholder(label("searchWallet"))
-        .height(tk.r(2.25))
-        .text_style(tk.tsm(400.0))
         .on_edit(|a: &mut App| &mut form(a).comparison.picker.search)
         .on_change(|a: &mut App, _: &mut Tx| {
             let f = form(a);
             if let Some(base) = &f.base {
                 f.comparison.picker.filter(&base.wallets);
             }
-        })
-        .build(&form_kit(tk))
+        });
+    let search = crate::ui::fields::search_input(tk, search)
         .key("books-wallet-search")
         .w_full();
     let mut fields = vec![

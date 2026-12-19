@@ -13,6 +13,25 @@
 use crate::daemon::DaemonError;
 
 pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
+    "ui.wallets.configuration",
+    "ui.wallets.inspection",
+    "ui.wallets.watch",
+    #[cfg(feature = "pro")]
+    "ui.wallets.draft",
+    #[cfg(feature = "pro")]
+    "ui.wallets.policy",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signatures",
+    #[cfg(feature = "pro")]
+    "ui.wallets.signers",
+    #[cfg(feature = "pro")]
+    "ui.wallets.broadcast",
+    #[cfg(feature = "pro")]
+    "ui.wallets.peer",
+    #[cfg(feature = "pro")]
+    "ui.books.exchange",
+    #[cfg(feature = "pro")]
+    "ui.onboarding.receive",
     "ui.chain_analysis.ai_context",
     "ui.chain_analysis.query",
     "ui.chain_analysis.entropy",
@@ -409,6 +428,41 @@ pub const ALLOWED_WHILE_LOCKED: &[&str] = &[
     "ui.network.offline",
     "ui.network.offline.set",
 ];
+
+pub fn check_request(
+    kind: &str,
+    ai: bool,
+    pro: bool,
+    sync: bool,
+    sharing: bool,
+) -> Result<(), DaemonError> {
+    check(kind, ai)?;
+    if (matches!(kind, "ui.books.exchange" | "ui.onboarding.receive") && !sync)
+        || (kind == "ui.wallets.peer" && !sharing)
+    {
+        return Err(DaemonError::new(
+            "exchange_disabled",
+            "Device exchange is disabled.",
+        ));
+    }
+    if !pro
+        && matches!(
+            kind,
+            "ui.wallets.policy"
+                | "ui.wallets.draft"
+                | "ui.wallets.signatures"
+                | "ui.wallets.signers"
+                | "ui.wallets.broadcast"
+                | "ui.wallets.peer"
+        )
+    {
+        return Err(DaemonError::new(
+            "pro_disabled",
+            "Experimental Bitcoin wallet is disabled.",
+        ));
+    }
+    Ok(())
+}
 
 /// `daemon_invoke`'s two refusals, in its order.
 pub fn check(kind: &str, ai_features: bool) -> Result<(), DaemonError> {

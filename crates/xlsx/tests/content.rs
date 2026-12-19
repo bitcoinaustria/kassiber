@@ -146,10 +146,18 @@ fn empty_strings_keep_their_cell_type() {
 fn report_print_layout_repeats_frozen_rows_and_leaves_templates_alone() {
     let doc = document();
     for (bytes, report) in [
-        (kassiber_xlsx::render_report(&doc, "#F7931A").unwrap(), true),
+        (
+            kassiber_xlsx::render_report(&doc, "#F7931A", Some("abc1234")).unwrap(),
+            true,
+        ),
         (kassiber_xlsx::render(&doc).unwrap(), false),
     ] {
         let sheet = member(&bytes, "xl/worksheets/sheet1.xml");
+        assert_eq!(sheet.contains("Kassiber · abc1234"), report);
+        if report {
+            let properties = member(&bytes, "docProps/custom.xml");
+            assert!(properties.contains("kassiber_commit") && properties.contains("abc1234"));
+        }
         for setting in [
             r#"showGridLines="0""#,
             r#"fitToPage="1""#,

@@ -599,7 +599,7 @@
 
 #let report(data) = {
   let m = data.meta
-  let statement = "source_funds" in m.keywords
+  let statement = "source_funds" in m.keywords or "transaction_confirmation" in m.keywords
   let compact = m.at("compact_statement",default:false)
   let disclaimer = m.at("disclaimer", default: none)
   let watermark = m.at("watermark", default: none)
@@ -640,6 +640,10 @@
         m.footer,
         if counter(page).get().first() == counter(page).final().first() {
           link("https://github.com/bitcoinaustria/kassiber", linked(if statement {m.software_credit} else {"Kassiber · GitHub ↗"}))
+          if "kassiber_commit" in m {
+            "  ·  "
+            text(font: mono, m.kassiber_commit)
+          }
         },
         m.page_format.replace("{page}", str(counter(page).get().first()))
           .replace("{total}", str(counter(page).final().first())))

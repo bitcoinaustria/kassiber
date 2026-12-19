@@ -186,7 +186,11 @@ fn supports_silent_payments(backend: &Value) -> Result<bool> {
 }
 
 /// `_wallet_utxo_support(wallet, config, backend_summary, backend)`.
-fn support(config: &Value, summary: &BackendSummary, backend: Option<&Value>) -> Result<Value> {
+pub(crate) fn support(
+    config: &Value,
+    summary: &BackendSummary,
+    backend: Option<&Value>,
+) -> Result<Value> {
     if string_or_empty(field(config, "source_format")) == "wasabi_bundle" {
         return Ok(status(true, "supported", "wasabi_import", ""));
     }
@@ -399,7 +403,7 @@ fn backend_value(backend: Option<&Value>, key: &str) -> Value {
 
 /// `_wallet_utxo_source_filter(config, backend_summary, backend)`, as the
 /// four column filters in Python's order.
-fn source_filter(
+pub(crate) fn source_filter(
     config: &Value,
     summary: &BackendSummary,
     backend: Option<&Value>,
@@ -462,7 +466,7 @@ fn source_filter(
 }
 
 /// `_source_filter_sql(prefix=prefix, **filter)`.
-fn filter_sql(filter: &[(&str, Vec<String>); 4], prefix: &str) -> (String, Vec<Sql>) {
+pub(crate) fn filter_sql(filter: &[(&str, Vec<String>); 4], prefix: &str) -> (String, Vec<Sql>) {
     let mut clauses = vec![];
     let mut params = vec![];
     for (column, values) in filter {
@@ -545,17 +549,25 @@ fn or_empty(value: &Value) -> Value {
     }
 }
 
-fn list(conn: &Connection, wallet: &str, filter: &[(&str, Vec<String>); 4]) -> Result<Vec<Value>> {
+fn list(
+    conn: &Connection,
+    wallet: &str,
+    filter: &[(&str, Vec<String>); 4],
+    offset: i64,
+) -> Result<Vec<Value>> {
     let (source_where, mut params) = filter_sql(filter, "");
     params.insert(0, Sql::Text(wallet.to_owned()));
     params.push(Sql::Integer(ROW_LIMIT));
+    params.push(Sql::Integer(offset));
     let sql = format!(
         "SELECT u.*, (SELECT t.id FROM transactions t WHERE t.profile_id = u.profile_id \
          AND t.wallet_id = u.wallet_id AND t.external_id IS NOT NULL AND lower(t.external_id) = lower(u.txid) \
          ORDER BY t.occurred_at DESC, t.created_at DESC, t.id DESC LIMIT 1) AS transaction_id \
-         FROM wallet_utxos u WHERE u.wallet_id = ? AND spent_at IS NULL{source_where} \
+         FROM (SELECT * FROM wallet_utxos WHERE wallet_id = ? AND spent_at IS NULL{source_where} \
          ORDER BY asset ASC, CASE WHEN block_height IS NULL OR block_height <= 0 THEN 1 ELSE 0 END ASC, \
-         block_height ASC, txid ASC, vout ASC LIMIT ?"
+         block_height ASC, txid ASC, vout ASC, id ASC LIMIT ? OFFSET ?) u \
+         ORDER BY u.asset ASC, CASE WHEN u.block_height IS NULL OR u.block_height <= 0 THEN 1 ELSE 0 END ASC, \
+         u.block_height ASC, u.txid ASC, u.vout ASC, u.id ASC"
     );
     let mut output = vec![];
     for row in rows(
@@ -840,7 +852,16 @@ pub fn snapshot(
     let wallet_id = or_text(field(&wallet, "id"));
     let (rows, totals, last_seen, count) = if supported {
         let filter = source_filter(&config, &summary, configured.as_ref());
-        let rows = list(conn, &wallet_id, &filter)?;
+        let offset = match get(args, "inventory_page") {
+            None => 0,
+            Some(n @ Value::Int(_)) => int(n)
+                .ok()
+                .filter(|n| *n >= 0)
+                .and_then(|n| n.checked_mul(ROW_LIMIT))
+                .ok_or_else(|| AppError::new("validation", "Invalid inventory page"))?,
+            _ => return Err(AppError::new("validation", "Invalid inventory page")),
+        };
+        let rows = list(conn, &wallet_id, &filter, offset)?;
         let (count, last_seen) = self::summary(conn, &wallet_id, &filter)?;
         (rows, totals(conn, &wallet_id, &filter)?, last_seen, count)
     } else {

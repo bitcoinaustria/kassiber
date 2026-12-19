@@ -9,8 +9,7 @@ mod export;
 mod menu;
 pub mod model;
 mod style;
-pub(crate) use style::amount_color;
-pub(crate) use table::flow_tile;
+pub(crate) use style::{amount_color, flow_tile};
 mod table;
 mod workbench;
 
@@ -1020,6 +1019,94 @@ mod switch_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
+    }
+
+    #[test]
+    fn chat_reflows_metrics_and_columns_without_changing_the_window() {
+        let size = (1600., 1050.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.prefs.ai_features = true;
+            a.prefs.lang = crate::i18n::Lang::En;
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            page(
+                a,
+                false,
+                json!([{"id":"a","date":"2026-01-02","account":"Cold storage"}]),
+            );
+            a.txs.dash_queue.push_back(Some(a.txs.dash_key.clone()));
+            on_dash(
+                a,
+                &reply(json!({
+                    "summary": {
+                        "incoming": {"count": 1, "btc": 1234.12345678},
+                        "pending": 1,
+                        "failed": 2
+                    },
+                    "swapCandidateTotal": 0
+                })),
+            );
+        });
+        for open in [false, true, false] {
+            if crate::assistant::panel_shown(&rt.state) != open {
+                rt.click("sh-side-panel");
+            }
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("missing {k}"))
+                    .rect
+            };
+            let [x, y, w, _] = rect("txs-tile-incoming");
+            let [rx, ry, rw, _] = rect("txs-tile-review");
+            let [left, _, width, _] = rect("txs-tiles");
+            assert!(
+                els.iter()
+                    .any(|e| e.text.as_deref() == Some("1 pending · 2 failed"))
+            );
+            assert_eq!(open, ry > y);
+            assert!((rw - w).abs() < 1.);
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            assert!((x - left).abs() < 1. && (rx + rw - left - width).abs() < 1.);
+            assert_eq!(rt.find("txs-head-network").is_none(), open);
+            assert!(rt.find("txs-head-status").is_some());
+        }
+        rt.set_viewport((1040., 1050.), 1.);
+        rt.update(|a, _| {
+            a.prefs.lang = crate::i18n::Lang::De;
+            a.prefs.scale = 1.15;
+            crate::assistant::open_panel(a);
+        });
+        for _ in 0..5 {
+            rt.frame(1. / 60.);
+        }
+        let els = rt.elements();
+        let rect = |k: &str| {
+            els.iter()
+                .find(|e| e.key.as_deref() == Some(k))
+                .unwrap_or_else(|| panic!("missing {k}"))
+                .rect
+        };
+        let amount = rect("txs-amt-a");
+        let action = rect("txs-rowmenu-a");
+        let dock = rect("asst-dock");
+        assert!(amount[1] > action[1] && amount[0] + amount[2] <= dock[0]);
+        assert!(rt.find("txs-filters").is_some());
     }
 
     #[test]

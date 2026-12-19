@@ -22,7 +22,15 @@ use std::cell::Cell;
 use rune::{Color, Cx, El, Shape, Tx, canvas, row};
 
 use crate::app::App;
-pub(crate) use grid::{COLUMNS, ROWS};
+pub(crate) use grid::ROWS;
+
+pub(crate) fn columns(pro: bool) -> usize {
+    if pro {
+        grid::COLUMNS
+    } else {
+        grid::BASE_COLUMNS
+    }
+}
 use grid::{Frame, Motion, Reveal};
 use play::{Env, Slot, Want};
 
@@ -234,20 +242,26 @@ fn shape(frame: &Frame, cell: f32, color: Color) -> Shape {
 }
 
 /// The word in its clip: folded, only the K shows (the clip falls mid-gap after it); open, a
-/// point of slack keeps the clip off the R. Rain enters from above the box, so the clip trims it.
-fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool) -> El {
+/// point of slack keeps the clip off the last letter. Rain enters from above the box.
+fn word_el(frame: &Frame, cell: f32, color: Color, folded: bool, pro: bool) -> El {
+    let columns = columns(pro);
     let w = if folded {
         (grid::K_COLUMNS as f32 + 0.5) * cell
     } else {
-        grid::COLUMNS as f32 * cell + 1.0
+        columns as f32 * cell + 1.0
     };
     let (cw, ch) = (grid::COLUMNS as f32 * cell, grid::ROWS as f32 * cell);
+    let label = if pro && !folded {
+        format!("Kassiber {}", crate::i18n::t("chrome:proEdition"))
+    } else {
+        "Kassiber".to_owned()
+    };
     row()
         .w(w)
         .h(ch)
         .clip_rounded(0.0)
         .role("img")
-        .label("Kassiber")
+        .label(label)
         .child(canvas(shape(frame, cell, color)).size(cw, ch).a11y_hidden())
 }
 
@@ -304,9 +318,9 @@ pub fn alpha_mark(cell: f32, color: Color) -> El {
         .a11y_hidden()
 }
 
-/// The wordmark at rest, at `cell` points per cell (Welcome's setup and open-books pages).
-pub fn wordmark(cell: f32, color: Color, folded: bool) -> El {
-    word_el(&grid::word(), cell, color, folded).key("sh-wordmark")
+/// The full wordmark at rest for onboarding and the unlock transition.
+pub fn wordmark(cell: f32, color: Color, pro: bool) -> El {
+    word_el(&grid::word(), cell, color, false, pro).key("sh-wordmark")
 }
 
 /// When the mark comes on screen, ask the poll for the next frame, which starts its play: a
@@ -327,7 +341,7 @@ pub fn animated(app: &App, site: Site, cell: f32, color: Color, folded: bool) ->
     let frame = frame.unwrap_or_else(grid::word);
     // A new key is a remount, as React's `key={decryptKey}`.
     let key = format!("sh-wordmark-{site:?}-{}", want.map_or(0, |w| w.key)).to_lowercase();
-    kick(word_el(&frame, cell, color, folded).key(key))
+    kick(word_el(&frame, cell, color, folded, app.prefs.experimental_pro).key(key))
 }
 
 /// The K as a busy indicator (`KassiberWorkingMark`): decrypts in, holds, scrambles back out
@@ -368,6 +382,30 @@ mod tests {
         rt.state.navigate("/overview");
         scene(&mut rt.state);
         rt
+    }
+
+    #[test]
+    fn folded_brand_is_one_icon_row_in_both_modes() {
+        let mut rt = runtime(|a| {
+            a.locked = false;
+            a.prefs.alpha_visible = true;
+            a.prefs.nav_collapsed = true;
+        });
+        for pro in [false, cfg!(feature = "pro")] {
+            rt.state.prefs.experimental_pro = pro;
+            rt.invalidate();
+            rt.frame(1. / 60.);
+            let (x, y) = rt.find("sh-brand").unwrap();
+            let (sx, sy) = rt.find("sh-search-row").unwrap();
+            assert!((x - sx).abs() < 1.);
+            assert!((sy - y - 36.).abs() < 1.);
+            assert!(rt.find("sh-alpha").is_none());
+            assert!(rt.find("sh-compact-edition").is_none());
+        }
+        rt.state.prefs.nav_collapsed = false;
+        rt.invalidate();
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-alpha").is_some());
     }
 
     fn commits_over(rt: &mut rune::Runtime<App>, seconds: f64) -> u64 {

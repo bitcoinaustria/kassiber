@@ -193,7 +193,8 @@ runs the longer checks separately from releases.
 
 Desktop app checks, from `crates/kassiber-desktop/` (see its
 [README](crates/kassiber-desktop/README.md); Linux builds need `pkg-config`,
-`libfontconfig1-dev` and `libwayland-dev`):
+`libfontconfig1-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libudev-dev`,
+`libusb-1.0-0-dev`, `libclang-dev` and `linux-libc-dev`):
 
 ```sh
 packaging/ci/rune-checks.sh --skip-scenes   # fmt, clippy with and without tooling, tests
@@ -203,8 +204,9 @@ packaging/ci/rune-checks.sh --scenes-only --kassiber-bin ../../target/debug/kass
 
 The last renders the scenes headless against a disposable book and fails on
 accessibility-tree problems and missing translations (offline, temporary `HOME`).
-The long-value wallet scenes need a demo book: they are skipped by name on the default
-empty book, and with `--book <data root>` they fail unless they draw their page.
+The long-value wallet and fee acceleration scenes need a demo book with the
+`Spending` wallet. The default empty book skips these scenes by name.
+With `--book <data root>` they fail unless they draw their page.
 
 Before push or PR, run the full gate:
 

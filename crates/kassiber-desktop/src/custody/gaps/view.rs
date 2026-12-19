@@ -1,7 +1,7 @@
 //! Rendering of the two tabs (`CustodyGapsContent`, `CustodyGapCard`, `GapReviewDetails` and
 //! its preview panels, `ReviewHistoryPanel`, `CustodyCoverageTimeline`).
 
-use rune::{Color, Cx, El, Icon, Shadow, col, edit_access, el, row, text, text_input};
+use rune::{Color, Cx, El, Icon, col, edit_access, el, row, text, text_input};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -96,7 +96,7 @@ fn checkbox(tk: &Tk, key: &str, checked: bool, label: String) -> El {
     b
 }
 
-/// `Textarea`: `min-h-16 rounded-md border border-input px-3 py-2 text-sm`, up to 500 chars.
+/// Residual notes are limited to 500 characters.
 fn textarea(
     tk: &Tk,
     key: &str,
@@ -137,26 +137,16 @@ fn textarea(
             })
             .on_input_change(|s: &mut App, _| edited(s, false))
     };
-    let mut b = col()
-        .key(key.to_owned())
-        .w_full()
-        .min_h(tk.r(4.0))
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .border_layout()
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(0.05),
-            ..Shadow::default()
-        })
-        .child(rune::auto_grow(input, 2, 10));
-    if tk.dark {
-        b = b.fill(tk.input.alpha(tk.input.a * 0.3));
-    }
-    b
+    crate::ui::fields::editor(
+        tk,
+        col()
+            .key(key.to_owned())
+            .w_full()
+            .min_h(tk.r(4.0))
+            .px(tk.r(0.75))
+            .py(tk.r(0.5)),
+    )
+    .child(rune::auto_grow(input, 2, 10))
 }
 
 /// A typed reason clears the shown plan (`setPendingPlan(null)`) and stays within 500 chars.
@@ -1361,17 +1351,11 @@ fn residual_form(
         "custodyGaps:residual.options.{}.label",
         d.residual_class
     ));
-    let select = row()
+    let select = crate::ui::fields::select(tk)
         .key("cg-residual-class")
         .w_full()
         .h(tk.r(2.25))
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
         .border_layout()
-        .fill(tk.background)
         .role("combobox")
         .label(t("custodyGaps:residual.classificationLabel"))
         .a11y_value(label.clone())

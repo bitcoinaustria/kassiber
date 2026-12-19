@@ -1,9 +1,9 @@
 //! The full Assistant page (routes/Assistant.tsx): the toolbar (Incognito marker, message
-//! count, Export, More actions with Incognito, History and Clear chat), then either the shared
+//! count, Export, History, More actions with Incognito and Clear chat), then either the shared
 //! empty state (`empty.rs`: greeting, model chooser, composer, recent chats) or the conversation
 //! with the composer docked under it. Also RecentChats.tsx and ChatHistoryPanel.tsx.
 
-use rune::{Align, Cx, El, Side, Tx, col, row, text};
+use rune::{Cx, El, Tx, col, row, text};
 
 use super::Menu;
 use super::composer::{self, Opts};
@@ -134,7 +134,28 @@ pub fn centered(inner: El) -> El {
 fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
     let has_messages = !a.messages.is_empty();
-    let mut left = row().grow(1.0).min_w(0.0).gap(tk.r(0.5)).center_y();
+    let history_open = a.menu == Some(Menu::History);
+    let title = crate::shell::page_title(app.route.path());
+    let history =
+        crate::shell::context_title(tk, "asst-menu-history", title, tk.tlg(600.), history_open)
+            .label(format!("{title} · {}", t("assistant:history.trigger")))
+            .help(t("assistant:history.trigger"))
+            .menu_trigger(history_open, |s: &mut App| {
+                if s.assistant.menu == Some(Menu::History) {
+                    s.assistant.menu = None;
+                } else {
+                    super::open_history(s);
+                }
+            });
+    if history_open {
+        history_menu(app, tk, layer);
+    }
+    let mut left = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(history);
     if a.incognito {
         // A standing marker while nothing is stored; pressing it turns Incognito off.
         let title = [
@@ -204,7 +225,10 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .on_press(|s: &mut App, tx: &mut Tx| export_chat(s, tx)),
         );
     }
-    let more_open = matches!(a.menu, Some(Menu::More | Menu::History));
+    if !has_messages && a.session_id.is_some() {
+        return bar;
+    }
+    let more_open = a.menu == Some(Menu::More);
     bar = bar.child(
         crate::ui::icon_button(
             tk,
@@ -213,7 +237,7 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("assistant:page.moreActions"),
         )
         .menu_trigger(more_open, |s: &mut App| {
-            s.assistant.menu = if matches!(s.assistant.menu, Some(Menu::More | Menu::History)) {
+            s.assistant.menu = if s.assistant.menu == Some(Menu::More) {
                 None
             } else {
                 Some(Menu::More)
@@ -286,25 +310,12 @@ fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             false,
         ));
     }
-    let history_open = a.menu == Some(Menu::History);
-    let hist_l = t("assistant:history.trigger");
-    let mut hist =
-        crate::shell::menu_row(tk, "asst-menu-history", Some(&I::HISTORY), &hist_l, None)
-            .child(ic(&I::CHEVRON_RIGHT, tk.r(1.0), tk.muted_fg));
-    if history_open {
-        hist = hist.fill(tk.accent);
-    }
-    // `DropdownMenuSub`: hover, a press, ArrowRight or Enter open it.
-    let hist =
-        crate::ui::popup::sub_trigger(hist, history_open, "asst-history-open-0", |s: &mut App| {
-            if s.assistant.menu != Some(Menu::History) {
-                super::open_history(s);
-            }
-        });
-    list = list.child(pp.prepare(hist, "asst-menu-history", hist_l, true, false));
     if !a.messages.is_empty() {
         let l = t("assistant:page.clearChat");
-        list = list.child(crate::shell::menu_sep(tk)).child(pp.prepare(
+        if a.session_id.is_none() {
+            list = list.child(crate::shell::menu_sep(tk));
+        }
+        list = list.child(pp.prepare(
             destructive_item(tk, "asst-menu-clear", &l).on_press(super::reset),
             "asst-menu-clear",
             l,
@@ -328,9 +339,6 @@ fn more_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         rune_kit::Placement::BottomEnd,
         4.0,
     ));
-    if history_open {
-        history_submenu(app, tk, layer);
-    }
 }
 
 /// `DropdownMenuItem variant="destructive"`.
@@ -358,17 +366,12 @@ pub fn destructive_item(tk: &Tk, key: &str, label: &str) -> El {
         )
 }
 
-/// `ChatHistoryPanel`'s submenu (`max-h-96 w-80`): saved chats with resume and delete.
-fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+/// Saved chats open directly from the page title.
+fn history_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let a = &app.assistant;
-    let mut pp = crate::ui::popup::Popup::sub(
-        crate::ui::popup::Kind::Menu,
-        "asst-more",
-        "asst-menu-history",
-        |s: &mut App| s.assistant.menu = None,
-        |s: &mut App| s.assistant.menu = Some(Menu::More),
-    )
-    .list_key("asst-history-menu");
+    let mut pp =
+        crate::ui::popup::Popup::menu("asst-menu-history", |s: &mut App| s.assistant.menu = None)
+            .list_key("asst-history-menu");
     let mut list = col()
         .w(tk.r(20.0))
         .padding(tk.r(0.25))
@@ -495,13 +498,20 @@ fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
     }
     let (list, keys) = pp.finish_custom(list);
-    // Non-modal beside the modal More menu (Radix's sub content), so the parent stays live.
-    let surface = keys.attach_to_list(crate::shell::glass(tk, list));
-    layer.push(
-        surface
-            .anchored("asst-menu-history", Side::Left, Align::Start, 4.0)
-            .transition(crate::shell::popover_enter(tk, Side::Left, Align::Start)),
-    );
+    layer.push(rune_kit::scrim("asst-history-scrim", |s: &mut App| {
+        s.assistant.menu = None
+    }));
+    let surface = keys
+        .attach_to_list(crate::shell::glass(tk, list))
+        .modal(true, |s: &mut App| s.assistant.menu = None)
+        .focus_return("asst-menu-history");
+    layer.push(crate::shell::anchored(
+        tk,
+        surface,
+        "asst-menu-history",
+        rune_kit::Placement::BottomStart,
+        4.,
+    ));
 }
 
 /// `toLocaleString({dateStyle: "medium", timeStyle: "short"})`: `Nov 14, 2026, 4:42 PM` /

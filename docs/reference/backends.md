@@ -276,7 +276,7 @@ the bundled Liquid defaults use Electrum because Liquid history refresh is
 faster through those servers.
 
 Supported watch-only Bitcoin descriptors on Esplora/Electrum are observed by
-BDK 3.2.1; supported confidential Liquid descriptors are observed by LWK
+BDK Wallet 4.0.0-alpha.0. Supported confidential Liquid descriptors are observed by LWK
 0.20.0. Selection is capability-based and happens before connection. Backends
 requiring transport features the pinned binding cannot express (for example a
 Liquid SOCKS proxy, custom CA, Esplora authorization, or non-default Electrum
@@ -596,7 +596,7 @@ link a wallet you already track.
 
 #### Multiple stores and keys
 
-- In the desktop, open **Add wallet → BTCPay Server**, select a saved instance or
+- In **Wallets & sources**, choose **+ Add → BTCPay Server**, select a saved instance or
   enter a new one and press **Check key and stores**. Each batch uses one
   server and API key. Use **Change server** to start a fresh selection.
   Changing a new server URL clears the pasted key. Saved instances show
@@ -616,7 +616,7 @@ link a wallet you already track.
   to review or adjust the result before saving.
 - The import button counts checked stores even when a search hides them.
   Unchecked stores keep their current setup. Choose
-  **Wallets & sources → Stores**, then **Manage** to unlink
+  **Wallets & sources → Stores**, then **… → Payment methods** to unlink
   an existing wallet. **Remove link** in setup can stop an invoice-only
   route. **Leave unchanged** omits an existing wallet source or payment
   ledger from the batch. Archive or delete those wallets in **Wallets &
@@ -1254,8 +1254,15 @@ pay (`rbf_fee_sat`: the effective rate times its size, at least the old fee plus
 would pay (`cpfp_child_fee_sat`, assuming a 110 vB child, at least the mempool
 minimum for that child). A confirmed or
 unknown transaction, or one without a known fee, gets a `reason` instead.
-Kassiber is watch-only: it builds, signs and broadcasts nothing, so the user
-bumps the transaction in their own wallet.
+This question only returns advice. The standard desktop stays watch-only.
+The [Pro acceleration editor](kassiber-pro.md#speed-up-an-unconfirmed-transaction)
+builds a separate proposal from the local wallet and BDK's size calculation.
+It never uses the hypothetical 110 vB child for a real proposal.
+
+In the Pro fee editor, **Fetch fees & mempool** requests only the fixed
+`fees` and `mempool` questions from the wallet's named Electrum server.
+The diagram uses up to 40 validated histogram entries. It never requests
+a transaction ID, address or outpoint. Confirmation times are estimates.
 
 In the desktop, a saved Bitcoin Core, Esplora or Electrum backend's settings
 page has an **Ask this backend** card: buttons for the latest block, fee
