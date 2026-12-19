@@ -66,7 +66,7 @@ pub struct AssetRow {
     /// Decimal places of one `units` step (11 for msat, 2 for cents).
     pub precision: u8,
     pub kind: UnitKind,
-    /// The layer logo for bitcoin rows; `None` draws the generic asset glyph.
+    /// Bitcoin layer for its logo. Other rows use the asset symbol and kind.
     pub layer: Option<Rail>,
     /// The balance in the smallest unit, exact.
     pub units: i128,

@@ -30,7 +30,6 @@
     "skipped": "Nicht auswertbare Zuordnungen · {{n}}",
     "empty": "Noch keine Zuordnungen",
     "emptyHint": "Importierte Käufe und Verkäufe sowie verbundene Übertragungen und Swaps erscheinen hier.",
-    "activity": "Verlauf",
     "compare": "Marktvergleich",
     "market_rate": "Marktkurs",
     "execution_rate": "Ausführungskurs",

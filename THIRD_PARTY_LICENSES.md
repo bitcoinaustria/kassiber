@@ -771,6 +771,9 @@ SOFTWARE.
 
   Copyright (c) 2026 The Bark Contributors
 
+- The locally drawn USD₮ mark in `assets/logos/integrations/usdt.svg`
+  identifies Tether's USDT in holdings and transaction flows.
+
 ## Practical notes
 
 - Third-party provider names and logos shown in the UI and reports are not covered by

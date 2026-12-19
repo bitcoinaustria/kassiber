@@ -120,7 +120,7 @@ fn trim_amount(v: f64, precision: u8) -> String {
     }
 }
 
-/// The asset's mark: the layer logo for bitcoin, a banknote for fiat, a dashed coin otherwise.
+/// Bitcoin holdings use the layer logo. Other assets share the marks used in Matches.
 fn asset_icon(app: &App, cx: &Cx<App>, tk: &Tk, r: &AssetRow) -> El {
     match (r.layer, r.kind) {
         (Some(rail @ (Rail::Onchain | Rail::Lightning | Rail::Liquid)), _) => {
@@ -131,7 +131,7 @@ fn asset_icon(app: &App, cx: &Cx<App>, tk: &Tk, r: &AssetRow) -> El {
             let mark = if kind == UnitKind::Fiat {
                 AssetMark::Fiat
             } else {
-                AssetMark::Other
+                AssetMark::crypto(&r.symbol, "")
             };
             AssetMarks {
                 app,

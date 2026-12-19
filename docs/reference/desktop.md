@@ -972,7 +972,7 @@ sales, transfers and swaps. A payment matched to a Bitcoin movement appears
 once, alongside trades from exchanges. The comparison uses local prices.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
-timing and does not establish a fee. The **Market comparison** chart icon beside **History**
+timing and does not establish a fee. The **Market comparison** chart icon in the toolbar
 shows the average deviation of effective rates from market prices for
 purchases and sales by year, provider, side, asset and currency. Select a
 group to filter the history. The filter remains visible when you close the

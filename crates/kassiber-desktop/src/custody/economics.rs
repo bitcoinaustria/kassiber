@@ -405,11 +405,25 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     }
     outer
 }
-fn actions(tk: &Tk) -> El {
+fn actions(tk: &Tk, comparison: Option<bool>) -> El {
+    let chart = comparison.map(|open| {
+        icon_button(
+            tk,
+            "economic-chart",
+            Variant::Ghost,
+            tk.r(1.75),
+            if open { &I::X } else { &I::CHART_COLUMN },
+            tk.r(1.),
+            l("compare"),
+        )
+        .expanded(open)
+        .on_press(|a: &mut App| a.custody.economics.show_comparison ^= true)
+    });
     row()
         .center_y()
         .gap(tk.r(0.35))
         .flex_wrap()
+        .children(chart)
         .child(
             button(
                 tk,
@@ -437,23 +451,18 @@ fn actions(tk: &Tk) -> El {
 }
 
 fn history_header(tk: &Tk, p: &State, data: &Value, total: usize, can_compare: bool) -> El {
-    let paging = total > PAGE || p.offset > 0;
-    let count = if paging && !arr(data, "events").is_empty() {
-        format!(
-            "{}–{} / {}",
-            format::count(p.offset + 1),
-            format::count(p.offset + arr(data, "events").len()),
-            format::count(total)
-        )
-    } else {
-        format::count(total)
-    };
-    let mut nav = row().center_y().gap(tk.r(0.25)).flex_wrap().child(
-        strong(tk, format!("{} · {count}", l("activity")))
-            .role("heading")
-            .level(2),
-    );
-    if paging {
+    let mut nav = row().w_full().center_y().gap(tk.r(0.25)).flex_wrap();
+    if total > PAGE || p.offset > 0 {
+        let n = arr(data, "events").len();
+        if n > 0 {
+            let count = format!(
+                "{}–{} / {}",
+                format::count(p.offset + 1),
+                format::count(p.offset + n),
+                format::count(total)
+            );
+            nav = nav.child(hint(tk, count));
+        }
         for next in [false, true] {
             let offset = if next {
                 data["next_offset"].as_u64().map(|n| n as usize)
@@ -486,26 +495,8 @@ fn history_header(tk: &Tk, p: &State, data: &Value, total: usize, can_compare: b
             );
         }
     }
-    if can_compare {
-        nav = nav.child(
-            icon_button(
-                tk,
-                "economic-chart",
-                Variant::Ghost,
-                tk.r(1.75),
-                if p.show_comparison {
-                    &I::X
-                } else {
-                    &I::CHART_COLUMN
-                },
-                tk.r(1.),
-                l("compare"),
-            )
-            .expanded(p.show_comparison)
-            .on_press(|a: &mut App| a.custody.economics.show_comparison ^= true),
-        );
-    }
-    line(tk).child(nav).child(actions(tk))
+    nav.child(rune::el().grow(1.))
+        .child(actions(tk, can_compare.then_some(p.show_comparison)))
 }
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
@@ -540,7 +531,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let p = &app.custody.economics;
     if current(app) && p.failed {
         return page
-            .child(row().w_full().justify_end().child(actions(tk)))
+            .child(row().w_full().justify_end().child(actions(tk, None)))
             .child(c::centered(
                 tk,
                 "economics-error",
@@ -603,7 +594,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             tk.muted_fg,
             l("empty"),
             l(if limited { "pathLimited" } else { "emptyHint" }),
-            Some(actions(tk)),
+            Some(actions(tk, None)),
             h,
         ));
     }
@@ -846,6 +837,43 @@ mod tests {
         answer(a, &id, kind, data);
         a.pump();
     }
+    #[test]
+    fn toolbar_leaves_the_title_to_the_shell_and_only_counts_when_paging() {
+        for paged in [false, true] {
+            let items = crate::ui::oneline::probe::elements(720., move || {
+                let state = State {
+                    offset: if paged { PAGE } else { 0 },
+                    ..State::default()
+                };
+                history_header(
+                    &Tk::new(true, 1.),
+                    &state,
+                    &json!({"events":[{},{}]}),
+                    state.offset + 2,
+                    true,
+                )
+            });
+            assert!(!items.iter().any(|e| e.role == "heading"));
+            assert!(
+                items
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("economic-chart"))
+            );
+            assert_eq!(
+                items
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("26–27 / 27")),
+                paged
+            );
+            assert_eq!(
+                items
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("economics-more-false")),
+                paged
+            );
+        }
+    }
+
     #[test]
     fn drilldown_keeps_the_selected_group_and_discards_reordered_replies() {
         let mut a = book();

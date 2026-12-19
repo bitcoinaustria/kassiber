@@ -30,7 +30,6 @@
     "skipped": "Unavailable matches · {{n}}",
     "empty": "No matches yet",
     "emptyHint": "Imported purchases and sales appear here alongside linked transfers and swaps.",
-    "activity": "History",
     "compare": "Market comparison",
     "market_rate": "Market rate",
     "execution_rate": "Execution rate",
