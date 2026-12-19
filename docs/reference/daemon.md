@@ -477,8 +477,10 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. `ui.workspace.overview.snapshot` is AI-readable only for the
-chat's frozen workspace and keeps every profile/book boundary visible.
+categories. Its readiness section omits the collateral blocker's
+`group_count` and `transaction_id`. `ui.workspace.overview.snapshot` is
+AI-readable only for the chat's frozen workspace and keeps every profile/book
+boundary visible.
 
 `ui.journals.quarantine.groups` (quarantine counts and msat totals by reason
 and root cause, with a journal-state-bound member cursor) and

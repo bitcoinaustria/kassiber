@@ -47,14 +47,6 @@ fn section(result: Result<Value, AppError>) -> Result<Value, AppError> {
     }
 }
 
-fn take(value: Option<&Value>, limit: usize) -> Value {
-    match value {
-        Some(Value::List(items)) => Value::List(items.iter().take(limit).cloned().collect()),
-        Some(other) => other.clone(),
-        None => Value::Null,
-    }
-}
-
 fn categories(raw: Option<&Value>) -> Result<Vec<&'static str>, AppError> {
     let raw = match raw {
         None | Some(Value::Null) => return Ok(DEFAULT_CATEGORIES.to_vec()),
@@ -124,10 +116,8 @@ pub fn execute(book: &mut dyn Book, args: &Value) -> Result<Value, AppError> {
     let mut sections: Vec<(Key, Value)> = Vec::new();
     if chosen.contains(&"readiness") {
         let readiness = section((|| {
-            let mut blockers = book.report_blockers(None)?;
-            if let Some(found @ Value::List(_)) = get(&blockers, "blockers").cloned() {
-                kassiber_envelope::set(&mut blockers, "blockers", take(Some(&found), rows));
-            }
+            let blockers =
+                kassiber_ai::projections::worklist_readiness(book.report_blockers(None)?, rows);
             let next = crate::workspace_reads::execute(book, "ui.next_actions", None)?;
             Ok(dict([
                 ("report_blockers", blockers),
