@@ -401,16 +401,14 @@
   },
   "start": {
     "language": "Sprache",
-    "headline": "Deine Bitcoin-Bücher, auf deinem Rechner.",
     "createNew": {
-      "title": "Neue Bücher erstellen"
+      "title": "Loslegen"
     },
     "openExisting": {
       "titleOpening": "Bücher werden geöffnet…",
       "title": "Bestehende Bücher öffnen",
-      "desktopOnly": "nur Desktop-App",
-      "tooltipAvailable": "Bestehende lokale Kassiber-Bücher öffnen",
-      "tooltipUnavailable": "Das Öffnen bestehender Bücher ist nur in der Desktop-App verfügbar."
+      "prompt": "Schon Bücher angelegt?",
+      "folder": "Lokalen Ordner öffnen"
     },
     "regtest": {
       "titleOpening": "Regtest-Demo wird geöffnet…",
@@ -420,22 +418,8 @@
     "tryDemo": {
       "title": "Demo ausprobieren",
       "titleOpening": "Demo wird vorbereitet…",
+      "failed": "Das Demo-Buch konnte nicht geöffnet werden. Versuch es erneut.",
       "tooltip": "Wähle ein Beispiel für Privatpersonen oder Unternehmen. Beide funktionieren offline und bleiben von deinen eigenen Büchern getrennt."
-    },
-    "quickStart": "Oder mit empfohlenen Standardwerten erstellen",
-    "highlights": {
-      "localDatabase": {
-        "title": "Eine lokale Datenbank"
-      },
-      "encrypted": {
-        "title": "Standardmäßig verschlüsselt"
-      },
-      "externalSigning": {
-        "title": "Nur externe Signaturen"
-      },
-      "watchOnly": {
-        "title": "Watch-only"
-      }
     }
   },
   "import": {

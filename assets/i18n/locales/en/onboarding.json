@@ -401,16 +401,14 @@
   },
   "start": {
     "language": "Language",
-    "headline": "Your Bitcoin books, kept on your machine.",
     "createNew": {
-      "title": "Create new books"
+      "title": "Get started"
     },
     "openExisting": {
       "titleOpening": "Opening books…",
       "title": "Open existing books",
-      "desktopOnly": "desktop app only",
-      "tooltipAvailable": "Open existing local Kassiber books",
-      "tooltipUnavailable": "Opening existing books is available in the desktop app"
+      "prompt": "Already have books?",
+      "folder": "Open a local folder"
     },
     "regtest": {
       "titleOpening": "Opening regtest demo…",
@@ -420,22 +418,8 @@
     "tryDemo": {
       "title": "Try the demo",
       "titleOpening": "Preparing the demo…",
+      "failed": "Couldn’t open the demo. Try again.",
       "tooltip": "Choose a private or business example. Both work offline and stay separate from your own books."
-    },
-    "quickStart": "Or create with recommended defaults",
-    "highlights": {
-      "localDatabase": {
-        "title": "One local database"
-      },
-      "encrypted": {
-        "title": "Encrypted by default"
-      },
-      "externalSigning": {
-        "title": "External signing only"
-      },
-      "watchOnly": {
-        "title": "Watch-only"
-      }
     }
   },
   "import": {

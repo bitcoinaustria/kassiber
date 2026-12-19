@@ -224,6 +224,11 @@ pub static SCENES: &[crate::app::Scene] = &[
         welcome(a);
         crate::settings::devices::sample(a, "preview")
     }),
+    #[cfg(feature = "pro")]
+    ("onboarding-existing", |a| {
+        welcome(a);
+        a.onboarding.select = Some("onb-existing".into());
+    }),
     ("onboarding-demo-choice", |a| {
         welcome(a);
         a.demo.chooser = Some("onb-demo");
@@ -639,6 +644,175 @@ fn disconnected_drive_offers_a_check_without_an_install_or_start() {
     ] {
         assert!(rt.find(key).is_none());
     }
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_controls_fit_and_menus_have_accessible_names() {
+    for size in [(640., 540.), (2000., 1255.)] {
+        for lang in Lang::ALL {
+            for trigger in [
+                "onb-lang",
+                "onb-demo",
+                #[cfg(feature = "pro")]
+                "onb-existing",
+            ] {
+                let mut rt = setup_runtime(size);
+                rt.state.onboarding.flow = super::Flow::Start;
+                rt.state.prefs.lang = lang;
+                rt.state.prefs.scale = 1.2;
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                let elements = rt.elements();
+                for key in ["onb-create", "onb-demo", "onb-existing", "onb-lang"] {
+                    let [x, y, w, h] = elements
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .expect("welcome control")
+                        .rect;
+                    assert!(
+                        x >= 0.
+                            && y >= 0.
+                            && w > 0.
+                            && h > 0.
+                            && x + w <= size.0
+                            && y + h <= size.1,
+                        "{key} clipped at {size:?} in {lang:?}"
+                    );
+                }
+                let findings = crate::checks::a11y_findings(&rt, &elements);
+                assert!(findings.is_empty(), "{findings:?}");
+                click(&mut rt, trigger);
+                let findings = crate::checks::a11y_findings(&rt, &rt.elements());
+                assert!(findings.is_empty(), "{trigger}: {findings:?}");
+                assert!(
+                    crate::i18n::missing().is_empty(),
+                    "{:?}",
+                    crate::i18n::missing()
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "tooling", feature = "pro"))]
+#[test]
+fn welcome_existing_books_offers_folder_and_device_before_connecting() {
+    let mut rt = setup_runtime((640., 540.));
+    rt.state.onboarding.flow = super::Flow::Start;
+    click(&mut rt, "onb-existing");
+    assert!(rt.find("onb-open").is_some());
+    assert!(!rt.state.onboarding.importing);
+    assert!(!crate::settings::devices::welcome_open(&rt.state));
+    click(&mut rt, "onb-join");
+    assert!(rt.state.onboarding.select.is_none());
+    assert!(crate::settings::devices::welcome_open(&rt.state));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_has_no_assistant_panel_or_composer_until_a_book_opens() {
+    let mut app = crate::app::tests::quiet_app();
+    welcome(&mut app);
+    app.prefs.ai_features = true;
+    app.assistant.tab_open = true;
+    app.settings.prefs.closed_bar = "composer";
+    app.prefs.right_panel_open = true;
+    assert!(!crate::assistant::panel_shown(&app));
+    app.prefs.right_panel_open = false;
+    assert!(crate::assistant::closed::bar_mode(&app).is_none());
+    app.onboarding.identity = Some(Default::default());
+    app.navigate("/overview");
+    assert_eq!(crate::assistant::closed::bar_mode(&app), Some("composer"));
+    app.prefs.right_panel_open = true;
+    assert!(crate::assistant::panel_shown(&app));
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_keeps_demo_failure_visible_until_another_choice() {
+    let mut rt = setup_runtime((640., 540.));
+    welcome(&mut rt.state);
+    rt.state.demo.error = Some("private detail".into());
+    rt.frame(1. / 60.);
+    assert!(rt.find("onb-demo-error").is_some());
+    click(&mut rt, "onb-create");
+    assert!(rt.state.demo.error.is_none());
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+#[ignore = "requires a CLI and disposable launch, demo and preference roots"]
+fn welcome_opens_business_demo() {
+    for var in [
+        "KASSIBER_BIN",
+        "KASSIBER_DEMO_DATA_ROOT",
+        "KASSIBER_DEMO_ROOT",
+        "KASSIBER_DESKTOP_PREFS_FILE",
+        "KASSIBER_OFFLINE_PREFERENCE_FILE",
+        "KASSIBER_AGENT_ACCESS_FILE",
+    ] {
+        assert!(
+            std::env::var_os(var).is_some_and(|v| !v.is_empty()),
+            "{var}"
+        );
+    }
+    assert_eq!(std::env::var("KASSIBER_NO_EGRESS").as_deref(), Ok("1"));
+    let size = (1600., 1000.);
+    let app = rune::App::new(rune::AppSpec::<App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        poll: Some(crate::poll),
+        ..rune::AppSpec::new("Kassiber", size, App::new, crate::view)
+    });
+    let mut rt = app.headless_runtime(size, rune::Env::new(true, 1.));
+    super::enter_welcome_with(&mut rt.state, false);
+    rt.state.prefs.ai_features = true;
+    rt.state.prefs.right_panel_open = true;
+    rt.state.assistant.tab_open = true;
+    rt.state.sent.clear();
+    click(&mut rt, "onb-demo");
+    click(&mut rt, "onb-demo-business");
+    assert!(rt.state.demo.busy());
+    assert!(
+        !rt.state
+            .sent
+            .iter()
+            .any(|(kind, _)| kind == "ai.providers.list")
+    );
+    let start = std::time::Instant::now();
+    while rt.state.demo.busy() && start.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        rt.frame(1. / 60.);
+    }
+    rt.state.settle(std::time::Duration::from_secs(10));
+    rt.frame(1. / 60.);
+    assert!(
+        rt.state.demo.active.is_some(),
+        "demo failed: {:?}",
+        rt.state.demo.error
+    );
+    assert_eq!(rt.state.route.path(), "/overview");
+    assert!(rt.state.onboarding.validated);
+    assert!(!super::shows(&rt.state));
+    assert_eq!(
+        rt.state.read("status").unwrap()["current_profile"],
+        "Regtest Demo"
+    );
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn welcome_offers_both_demos_without_starting_setup() {
+    let mut rt = setup_runtime((640., 540.));
+    rt.state.onboarding.flow = super::Flow::Start;
+    click(&mut rt, "onb-demo");
+    assert!(rt.find("onb-demo-private").is_some());
+    assert!(rt.find("onb-demo-business").is_some());
+    assert_eq!(rt.state.onboarding.flow, super::Flow::Start);
+    assert!(!rt.state.demo.busy());
 }
 
 #[cfg(all(test, feature = "tooling"))]

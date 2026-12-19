@@ -2,7 +2,7 @@
 //! (`StartChoicePanel`), the setup wizard (`index.tsx` + `steps/*`, `ConnectionsFields`,
 //! `AiFields`) and the opened-folder panel (`ImportProjectPanel`).
 
-use rune::{Color, Cx, El, TextStyle, col, el, row, text};
+use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::TextInput;
 use rune_kit::{Placement, ScrollBar, ScrollBarStyle};
 use serde_json::Value;
@@ -164,161 +164,166 @@ fn page(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
 // ---- Start (`StartChoicePanel`) -----------------------------------------------------------------
 
 fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
-    let i = ink(tk);
     let ui = &app.onboarding;
     let (w, _) = win(app);
-    let lg = w >= LG;
-    let px = if w >= SM { tk.r(2.5) } else { tk.r(1.5) };
-    let gap = if lg { tk.r(3.0) } else { tk.r(2.0) };
-    let panel_w = w - 2.0 * if w >= MD { tk.r(0.375) } else { 0.0 } - 2.0;
-    let inner_w = panel_w.min(tk.r(72.0)) - 2.0 * px;
-
-    let mut actions = col().w_full().gap(tk.r(1.0));
-    if ui.regtest.is_some() && !ui.loading_regtest {
-        actions = actions.child(regtest_tile(app, tk));
-    }
+    let available = (w - tk.r(3.0)).max(1.0);
+    let columns = crate::shell::wordmark::columns(app.prefs.experimental_pro);
+    let large = w >= 1600.0 && panel_h >= 900.0;
+    let cell = ((available - 1.0) / columns as f32).clamp(1.0, if large { 4.0 } else { 3.0 });
+    let blocked = ui.importing || app.demo.busy();
     let create = button_trailing(
         tk,
         "onb-create",
         Variant::Default,
         Size::Lg,
-        Some(&I::BOOK_PLUS),
+        None,
         &t("onboarding:start.createNew.title"),
         &I::ARROW_RIGHT,
-        true,
+        !blocked,
     )
+    .w_full()
     .on_press(super::begin_setup);
-    let open_label = t(if ui.importing {
-        "onboarding:start.openExisting.titleOpening"
-    } else {
-        "onboarding:start.openExisting.title"
-    });
-    let mut open = button(
-        tk,
-        "onb-open",
-        Variant::Outline,
-        Size::Lg,
-        Some(&I::FOLDER_OPEN),
-        &open_label,
-        !ui.importing,
-    )
-    .help(t("onboarding:start.openExisting.tooltipAvailable"));
-    if !ui.importing {
-        open = open.on_press(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
-    }
-    // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
-    // setting up books of their own (the lock screen offers it too).
-    let buttons = row()
-        .w_full()
-        .flex_wrap()
-        .gaps(tk.r(0.75), tk.r(0.75))
-        .center_y()
+    let actions = col()
+        .w(available.min(tk.r(if large { 18.0 } else { 16.0 })))
+        .items_center()
+        .gap(tk.r(0.5))
         .child(create)
-        .child(open);
-    #[cfg(feature = "pro")]
-    let buttons = buttons.child(
-        button(
-            tk,
-            "onb-join",
-            Variant::Outline,
-            Size::Lg,
-            Some(&I::NETWORK),
-            &t("settings:devices.connectDevice"),
-            !ui.importing,
-        )
-        .on_press(crate::settings::devices::begin_welcome),
-    );
-    actions =
-        actions.child(buttons.child(crate::demo::chooser(app, tk, layer, ui.importing, false)));
-    // `text-balance`: two lines of even length where the column holds it in two.
-    let words = t("onboarding:start.headline");
-    let shown = if lg { balance(&words) } else { words.clone() };
-    let headline = text(shown)
-        .label(words)
-        .font(
-            TextStyle::new(tk.r(3.0), 600.0)
-                .lh(tk.r(3.15))
-                .tracking(-tk.r(3.0) * 0.025),
-        )
-        .color(i.ink)
-        .role("heading")
-        .level(1)
-        .wrap();
-    let left = col()
-        .w(inner_w)
-        .gap(tk.r(2.25))
+        .child(crate::demo::chooser(app, tk, layer, ui.importing, false).w_full())
+        .children(app.demo.error.as_ref().map(|_| {
+            f::error_banner(tk, &t("onboarding:start.tryDemo.failed")).key("onb-demo-error")
+        }))
+        .child(existing_books(app, tk, layer, blocked));
+
+    let mut hero = col()
+        .items_center()
+        .gap(tk.r(2.5))
         .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.hero = Some(r))
         .child(crate::shell::wordmark::animated(
             app,
             crate::shell::wordmark::Site::Start,
-            2.0,
+            cell,
             tk.fg,
             false,
         ))
-        .child(headline)
         .child(actions);
-
-    let mut highlights = row().gap(tk.r(1.5)).role("list");
-    for (glyph, key) in [
-        (&I::DATABASE, "localDatabase"),
-        (&I::LOCK_KEYHOLE, "encrypted"),
-        (
-            &I::EYE,
-            if app.prefs.experimental_pro {
-                "externalSigning"
-            } else {
-                "watchOnly"
-            },
-        ),
-    ] {
-        let s = t(&format!("onboarding:start.highlights.{key}.title"));
-        highlights = highlights.child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .role("listitem")
-                .label(s.clone())
-                .child(ic(glyph, tk.r(0.875), i.ink3))
-                .child(text(s).font(tk.tsm(400.0)).color(i.ink2)),
-        );
+    if ui.regtest.is_some() && !ui.loading_regtest {
+        hero = hero.child(regtest_tile(app, tk).w(available.min(tk.r(24.0))));
     }
-    let footer = row()
-        .w(inner_w)
-        .flex_wrap()
-        .gaps(tk.r(1.0), tk.r(1.0))
-        .center_y()
-        .justify_between()
-        .pt(tk.r(1.5))
-        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-        .border_layout()
-        .child(highlights)
-        .child(language_select(app, tk, layer));
 
-    let grid = col().gap(gap).child(left).child(footer);
-    // The page sits above the dawn light's limb, as the website's hero does.
+    // Keep the choices above the horizon, with the language control at the window edge.
     col()
         .key("onb-start")
         .w_full()
         .min_h(panel_h)
-        .items_center()
-        .justify_center()
-        .px(px)
-        .pt(tk.r(2.5))
-        .pb(tk.r(2.5).max(panel_h * 0.16))
-        .child(grid)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .center()
+                .pt(tk.r(1.5))
+                .pb((panel_h * 0.13).max(tk.r(1.5)))
+                .child(hero),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .pr(tk.r(1.25))
+                .pb(tk.r(1.25))
+                .child(language_select(app, tk, layer)),
+        )
 }
 
-/// Splits a short heading into two lines at the word break that evens their lengths.
-fn balance(s: &str) -> String {
-    let words: Vec<&str> = s.split(' ').collect();
-    let total = s.chars().count() as i64;
-    let best = (1..words.len()).min_by_key(|&k| {
-        let left = words[..k].join(" ").chars().count() as i64;
-        (2 * left - total).abs()
-    });
-    match best {
-        Some(k) => format!("{}\n{}", words[..k].join(" "), words[k..].join(" ")),
-        None => s.to_owned(),
+fn existing_books(app: &App, tk: &Tk, _layer: &mut Vec<El>, blocked: bool) -> El {
+    let label = t("onboarding:start.openExisting.title");
+    let link = row()
+        .key("onb-existing")
+        .min_h(tk.r(2.0))
+        .center()
+        .gap(tk.r(0.25))
+        .role("button")
+        .label(label.clone())
+        .focusable(!blocked)
+        .disabled(blocked)
+        .px(tk.r(0.625))
+        .radius(tk.r(1.0))
+        .hover(tk.row_hover);
+    if app.onboarding.importing {
+        let opening = t("onboarding:start.openExisting.titleOpening");
+        return link
+            .label(opening.clone())
+            .child(text(opening).font(tk.tsm(400.0)).color(tk.muted_fg));
+    }
+    let link = link
+        .child(
+            text(t("onboarding:start.openExisting.prompt"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg),
+        )
+        .child(
+            text(t("onboarding:books.row.open"))
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
+    if blocked {
+        return link.opacity(0.5);
+    }
+    #[cfg(not(feature = "pro"))]
+    return link.on_press(super::begin_import);
+
+    #[cfg(feature = "pro")]
+    {
+        use crate::ui::popup::{Popup, TriggerExt};
+        let open = app.onboarding.select.as_deref() == Some("onb-existing");
+        if open {
+            let mut menu = Popup::menu("onb-existing", |a: &mut App| a.onboarding.select = None);
+            let mut add =
+                |key: &'static str, glyph, title: String, action: fn(&mut App, &mut rune::Tx)| {
+                    let item = row()
+                        .w_full()
+                        .padding(tk.r(0.625))
+                        .gap(tk.r(0.625))
+                        .center_y()
+                        .radius(tk.r(0.375))
+                        .hover(tk.accent)
+                        .focus_highlight(tk.accent)
+                        .role("menuitem")
+                        .label(title.clone())
+                        .child(ic(glyph, tk.r(1.0), tk.muted_fg))
+                        .child(text(title.clone()).font(tk.tsm(500.0)).color(tk.fg))
+                        .on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                            a.onboarding.select = None;
+                            action(a, tx);
+                        });
+                    menu.item(item, key, title, true, false);
+                };
+            add(
+                "onb-open",
+                &I::FOLDER_OPEN,
+                t("onboarding:start.openExisting.folder"),
+                super::begin_import,
+            );
+            add(
+                "onb-join",
+                &I::NETWORK,
+                t("settings:devices.connectDevice"),
+                |a, _| {
+                    a.demo.error = None;
+                    crate::settings::devices::begin_welcome(a);
+                },
+            );
+            menu.mount(
+                tk,
+                _layer,
+                col().w(tk.r(15.0)).padding(tk.r(0.25)).label(label),
+                |l| crate::shell::glass(tk, col().min_h(0.0).child(l)),
+                Placement::Bottom,
+                tk.r(0.25),
+            );
+        }
+        link.menu_trigger(open, move |a: &mut App| {
+            a.onboarding.select = (!open).then(|| "onb-existing".into());
+        })
     }
 }
 
@@ -386,6 +391,7 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let current = app.prefs.lang;
     let trigger = crate::ui::fields::select(tk)
         .key("onb-lang")
+        .fill(tk.card.alpha(0.94))
         .h(tk.r(2.0))
         .border_layout()
         .role("combobox")
@@ -459,7 +465,7 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             layer,
             list,
             |l| crate::shell::glass(tk, col().min_h(0.0).child(l)),
-            Placement::BottomStart,
+            Placement::TopEnd,
             tk.r(0.25),
         );
     }

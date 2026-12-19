@@ -289,7 +289,7 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32, origin: [f32; 2]) -> Op
     if !crate::onboarding::shows(app) || o.import_selection.is_some() {
         return None;
     }
-    // The hole covers the wordmark, headline and buttons, wherever they laid out.
+    // Keep the light clear of the wordmark and actions, wherever they laid out.
     let hole = match app.dawn.hero {
         Some(r) => Hole {
             x: r[0] - origin[0] + r[2].min(640.0) / 2.0,

@@ -158,8 +158,14 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
-Welcome also supports [setting up a device](kassiber-pro.md#set-up-another-device)
-from an invitation. Opening the form, pasting and scanning stay local.
+On Welcome, **Get started** opens setup for new books. **Try the demo** offers
+private and business examples. If a demo fails to open, a message stays
+under the button until you retry or choose another action. A saved assistant
+panel or composer waits until a book opens before reading its providers.
+**Open** leads to the local folder picker.
+In Pro, **Open** first offers **Open a local folder** or **Connect a device**
+to [set up another device](kassiber-pro.md#set-up-another-device) from an
+invitation. Opening the form, pasting and scanning stay local.
 Only **Connect** enables experimental sync and starts the requested connection.
 The validated copy opens through the same approved folder picker flow.
 
@@ -259,9 +265,9 @@ An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
 its deliberate 12 steps per second.
 
-Setup opens on one primary action, creating books, under the wordmark and the
-headline. A language select beside the highlights sets the UI language, the
-same setting as Settings → Appearance, before setup starts.
+Welcome centres the wordmark above the book and demo choices. The language
+control at the bottom right sets the UI language before setup starts and
+shares its setting with Settings → Appearance.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock

@@ -363,6 +363,7 @@ pub fn enter_welcome(app: &mut App) {
 }
 
 pub fn enter_welcome_with(app: &mut App, probe: bool) {
+    app.demo.error = None;
     let keep_identity = app.onboarding.identity.take();
     let ui = std::mem::take(&mut *app.onboarding);
     *app.onboarding = Ui {
@@ -478,8 +479,9 @@ fn leave_to_welcome(app: &mut App) {
 
 // ---- Start choices ------------------------------------------------------------------------------
 
-/// "Create new books".
+/// Start setup for new books.
 pub fn begin_setup(app: &mut App) {
+    app.demo.error = None;
     let ui = &mut app.onboarding;
     cancel_folder_request(ui);
     ui.finish_error = None;
@@ -1014,6 +1016,7 @@ pub fn begin_import(app: &mut App, tx: &mut Tx) {
     if ui.importing || ui.submitting {
         return;
     }
+    app.demo.error = None;
     ui.finish_error = None;
     ui.import_error = None;
     ui.import_snapshot = None;
