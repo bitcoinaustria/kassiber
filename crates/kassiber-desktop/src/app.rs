@@ -1375,10 +1375,12 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep extension payloads and private page drawings in their owning screen only.
+        // Keep extension payloads, wallet material and private page drawings in their owning screen only.
         if reply.error.is_none()
             && tag != "app.revision"
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.output_descriptor"
+            && kind != "wallets.reveal_descriptor"
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {

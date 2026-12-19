@@ -1223,6 +1223,16 @@ is running with the unlocked DB, it can read every credential. The
 `backends reveal-token` enforces re-prompting for presence; it does not
 add a separate cryptographic tier.
 
+On an unlocked book, the desktop's **Details → Output descriptor** actions
+can show, copy or save a public Bitcoin descriptor without another passphrase
+prompt. This exposes the wallet's addresses and activity, including future
+receives on a ranged descriptor. It cannot authorize spending. The desktop
+requests it only on demand and builds the QR locally. The native picker
+saves plain text outside the encrypted book to a new file. Keep it out of
+shared folders. The viewer has no access to raw configuration, Liquid
+blinding keys or Silent Payments scan material. The separate raw wallet
+export still requires local authentication or the plaintext acknowledgement.
+
 The Rust secrets continuation preserves the separate CLI remembered-unlock
 namespace and authenticated database/enrollment binding. Its explicit `secrets
 status`, enrollment, revocation and post-rotation refresh can access the native
@@ -1316,17 +1326,25 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   `NSPasteboardContentsCurrentHostOnly`, so Universal Clipboard / Handoff does
   not send it to other devices, and adds `org.nspasteboard.ConcealedType` and
   `org.nspasteboard.TransientType`, so clipboard managers that follow
-  nspasteboard.org skip it. On Windows the copy carries
+  nspasteboard.org skip it. Kassiber prepares the text and both markers as
+  one item before publishing it on the event thread. Only the cleanup timer
+  runs in the background, so a pending write cannot arrive after lock.
+  On Windows the copy carries
   `ExcludeClipboardContentFromMonitorProcessing`, which keeps it out of
   clipboard history and cloud clipboard. On Linux it carries
   `x-kde-passwordManagerHint=secret`, which Klipper and history tools that read
   the hint honor; other history tools may still record it. With **Clear
-  clipboard after copy** (on by default) a copy is cleared after 30 seconds,
-  but only if the clipboard still holds it (compared by change count, so a
-  later copy by the user is never cleared). A copy still held is also cleared
+  clipboard after copy** (on by default) Kassiber requests clearing after
+  30 seconds if the clipboard still holds its copy. On macOS a fresh random ID
+  identifies the item when Kassiber records its change count. Kassiber checks
+  that count again just before clearing. AppKit has no atomic conditional clear,
+  so a simultaneous copy in another app during that final gap can be lost.
+  A copy still held is also cleared
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
-  copy is held for 24 hours and then cleared if unchanged. Limitation: text
+  copy is held for 24 hours and then cleared if unchanged. The public output
+  descriptor viewer always requests clearing after 30 seconds if unchanged,
+  even with the preference off. Limitation: text
   selected with the pointer and copied with ⌘C/Ctrl+C (assistant messages,
   input fields) uses the UI toolkit's plain copy and carries none of these
   marks.

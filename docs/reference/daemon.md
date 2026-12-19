@@ -1861,6 +1861,17 @@ supervisor uses the existing `auth_required` challenge and a secret-store bridge
 passphrase reply is consumed in daemon memory; terminal broker workers use
 inherited anonymous fds and never put the passphrase in daemon JSON.
 
+## Public Bitcoin output descriptor
+
+`ui.wallets.output_descriptor` is an explicit desktop-only, admin-class
+request. It requires `expected_scope` and an exact `wallet` id in the active
+book. It returns just that id and a checksummed `descriptor` built from
+typed public Bitcoin keys. A combined policy must expand back to the wallet's
+receive and change branches. Invalid or ambiguous material fails without
+returning the parser input. Liquid, Silent Payments and spending keys are
+excluded. There is no backend request, file argument, AI tool or MCP tool.
+The desktop excludes this reply from its shared cache.
+
 ## Reveal kinds (local-auth round-trip)
 
 `wallets.reveal_descriptor` and `backends.reveal_token` return raw secret
