@@ -50,19 +50,26 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
-    /// Mutations, network requests and managed document inspection need consent.
+    /// Mutations, network requests, managed documents and other books need consent.
     pub fn requires_consent(&self) -> bool {
         self.kind_class == KindClass::Mutating
             || self.egresses
             || self.name == "ui.source_funds.evidence.inspect"
+            || crate::consent::book_set_read(&self.name)
     }
 
     /// `to_responses_tool()`.
     pub fn to_responses_tool(&self) -> Value {
+        // Chat omits database-wide counts from status. MCP has its own projection.
+        let description = if self.name == "status" {
+            "Read the current book name and runtime version. For counts use ui.workspace.health."
+        } else {
+            &self.description
+        };
         dict([
             ("type", s("function")),
             ("name", s(self.provider_name())),
-            ("description", s(self.description.as_str())),
+            ("description", s(description)),
             ("parameters", self.parameters.clone()),
             // Kassiber's optional-argument semantics: an omitted strict flag
             // may be resolved as strict by the Responses API.

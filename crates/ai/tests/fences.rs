@@ -801,6 +801,32 @@ fn scoped_reads_check_the_frozen_project_and_book() {
 }
 
 #[test]
+fn book_set_reads_refuse_missing_or_changed_scope_even_after_consent() {
+    use kassiber_envelope::set;
+
+    for (name, args) in [
+        ("ui.profiles.snapshot", empty()),
+        (
+            "ui.workspace.overview.snapshot",
+            dict([("workspace_id", s("w1"))]),
+        ),
+    ] {
+        let mut fake = book();
+        let mut state = consented();
+        set(&mut state, "scope_workspace_id", s("w1"));
+        let result = run(&mut fake, &mut state, name, args.clone(), false);
+        assert_eq!(reason(&result).as_deref(), Some("validation"));
+        set(&mut state, "cross_book_read_allowed", Value::Bool(true));
+        let result = run(&mut fake, &mut state, name, args.clone(), false);
+        assert_eq!(reason(&result).as_deref(), Some("stale_context"));
+        set(&mut state, "scope_profile_id", s("p2"));
+        let result = run(&mut fake, &mut state, name, args, false);
+        assert_eq!(reason(&result).as_deref(), Some("stale_context"));
+        assert!(fake.reads.is_empty());
+    }
+}
+
+#[test]
 fn refresh_reads_report_journal_processing_unless_disabled() {
     let mut fake = book();
     fake.maintained = Some(dict([("processed_transactions", Value::from(2))]));

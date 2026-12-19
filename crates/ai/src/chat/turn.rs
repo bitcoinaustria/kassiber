@@ -33,8 +33,8 @@ use crate::executor::{
 };
 use crate::mutate::{execute_mutating, record_nonexecuted_custody_call, CustodyAudit};
 use crate::planner::{
-    cross_book_read_allowed, insert_auto_tool_context_message, pinned_entity_read,
-    planned_auto_reads, with_pinned_entity_read,
+    insert_auto_tool_context_message, pinned_entity_read, planned_auto_reads,
+    with_pinned_entity_read,
 };
 use crate::previews::{plan_consent_preview, preview_arguments, review_preview};
 use crate::prompt::{build_chat_messages, PromptKind};
@@ -648,7 +648,7 @@ impl Worker {
             }
             let mut options = self.turn.validated.options.clone();
             let cursor = if self.turn.validated.keeps_provider_session() {
-                self.turn.registry.provider_session(
+                self.turn.registry.take_provider_session(
                     self.turn
                         .validated
                         .session_id
@@ -768,7 +768,7 @@ impl Worker {
         // The broker fingerprints its cursor with the advertised tools, so a
         // changed catalog starts a fresh native thread.
         let cursor = if self.turn.validated.keeps_provider_session() {
-            self.turn.registry.provider_session(
+            self.turn.registry.take_provider_session(
                 self.turn
                     .validated
                     .session_id
@@ -962,8 +962,10 @@ impl Worker {
         set(
             &mut self.turn.state,
             "cross_book_read_allowed",
-            Value::Bool(cross_book_read_allowed(&validated.messages)),
+            Value::Bool(false),
         );
+        // A shared decision for both reads, never part of chat/session permissions.
+        let mut book_decision: Option<&'static str> = None;
         // Automatic local reads, before the first provider leg.
         {
             let mut closed = false;
@@ -1114,6 +1116,9 @@ impl Worker {
                 // The chat's permission mode (or an earlier "allow for this
                 // chat") may approve the call without asking.
                 let preapproval = entry.filter(|_| consent_gated).and_then(|entry| {
+                    if crate::consent::book_set_read(&entry.name) {
+                        return book_decision;
+                    }
                     chat.consent.preapproval(
                         &lossy(&display_name),
                         entry.reversible,
@@ -1235,6 +1240,18 @@ impl Worker {
                         finish_reason = Some("cancelled".into());
                         break;
                     }
+                    if needs_consent && crate::consent::book_set_read(&entry.name) {
+                        book_decision = Some(match decision.as_str() {
+                            "allow_once" => "allow_once",
+                            "consent_timeout" => "consent_timeout",
+                            _ => "deny",
+                        });
+                        set(
+                            &mut self.turn.state,
+                            "cross_book_read_allowed",
+                            Value::Bool(book_decision == Some("allow_once")),
+                        );
+                    }
                     match decision.as_str() {
                         "deny" => {
                             self.record_unexecuted(
@@ -1245,7 +1262,16 @@ impl Worker {
                                 &decided_at,
                                 ("denied", "user_denied"),
                             );
-                            tool_result_denied("user_denied", None)
+                            if crate::consent::book_set_read(&entry.name) {
+                                tool_result_denied(
+                                    "user_denied",
+                                    Some(&PyStr::from(
+                                        "Continue with the active book only. Do not ask again for this answer.",
+                                    )),
+                                )
+                            } else {
+                                tool_result_denied("user_denied", None)
+                            }
                         }
                         "consent_timeout" => {
                             self.record_unexecuted(
@@ -1270,6 +1296,10 @@ impl Worker {
                             };
                             if !host.emit(call_record(false, approval)) {
                                 return Err(Stop::Closed);
+                            }
+                            if chat.is_cancelled() && crate::consent::book_set_read(&entry.name) {
+                                finish_reason = Some("cancelled".into());
+                                break;
                             }
                             // Consent follows `requires_consent`; execution
                             // follows `kind_class`. Both executors run only
@@ -1338,8 +1368,11 @@ impl Worker {
         if chat.is_cancelled() {
             finish_reason = Some("cancelled".into());
         }
+        // A native session can retain hidden tool results beyond the
+        // visible transcript. Never return it after sharing other books.
         if finish_reason.as_deref() != Some("cancelled")
             && self.turn.validated.keeps_provider_session()
+            && book_decision != Some("allow_once")
         {
             self.remember_provider_session(content);
         }

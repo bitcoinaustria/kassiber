@@ -113,7 +113,22 @@ impl Book for FakeBook<'_> {
         arguments: &Value,
         _source: &'static str,
     ) -> Result<Value, ToolError> {
-        if kind == "ui.transactions.graph" {
+        if kind == "status" {
+            return Ok(load(
+                r#"{"current_profile":"active-book-label","wallets":987654321,"profiles":234567891}"#,
+            ));
+        }
+        if kind == "ui.profiles.snapshot" {
+            self.log.push(format!("read:{kind}"), arguments.clone());
+            return Ok(load(
+                r#"{"activeWorkspaceId":"w1","activeProfileId":"p1",
+                "workspaces":[{"id":"w1","name":"approved-set"},{"id":"w2","name":"private-set"}]}"#,
+            ));
+        }
+        if matches!(
+            kind,
+            "ui.transactions.graph" | "ui.workspace.overview.snapshot"
+        ) {
             self.log.push(format!("read:{kind}"), arguments.clone());
         }
         Ok(dict([("read", s(kind))]))
@@ -709,6 +724,11 @@ fn the_privacy_receipt_counts_what_was_sent() {
         get(receipt, "egress_subsystems"),
         Some(&Value::List(vec![s("ai")]))
     );
+    // The provider cannot infer another book's totals by subtraction.
+    let requests = provider.bodies("responses");
+    let followup = std::str::from_utf8(requests.last().unwrap()).unwrap();
+    assert!(followup.contains("active-book-label"));
+    assert!(!followup.contains("987654321") && !followup.contains("234567891"));
     // Python's estimate: method, path, each header as key + value + 4, body.
     let headers = "Accept".len()
         + "text/event-stream".len()
@@ -799,23 +819,179 @@ fn review_and_source_funds_questions_get_the_long_budget() {
 }
 
 #[test]
-fn cross_book_reads_need_an_explicit_book_set_phrase() {
-    let ask = |text: &str| {
-        kassiber_ai::planner::cross_book_read_allowed(&[dict([
-            ("role", s("user")),
-            ("content", s(text)),
-        ])])
-    };
-    for text in [
-        "Show all books",
-        "Gesamtvermögen bitte",
-        "the treasury view",
-        "über alle Bücher",
+fn book_scope_is_one_explicit_decision_even_in_full_access() {
+    let registry = ActiveChats::default();
+    for (prompt, decision) in [
+        ("these books", "allow_session"),
+        ("Treasury", "deny"),
+        ("all books", "allow_once"),
+        ("alle Bücher", "consent_timeout"),
     ] {
-        assert!(ask(text), "{text}");
+        let provider = ScriptedProvider::new().unwrap();
+        let overview = |id, workspace| {
+            function_call_with(
+                id,
+                "ui_workspace_overview_snapshot",
+                &dumps(&dict([("workspace_id", s(workspace))])),
+            )
+        };
+        provider.queue(
+            "POST",
+            "responses",
+            vec![
+                responses(&[function_call("books", "ui_profiles_snapshot")], None),
+                responses(&[overview("overview", "w1"), overview("other", "w2")], None),
+                answer("ok"),
+            ],
+        );
+        let mut host = Host::new();
+        let mut turn = turn(&provider, &registry, &TOOLS.replace("hello", prompt));
+        turn.validated.session_id = Some(PyStr::from("local-session"));
+        turn.chat = registry.register(Some(KEY), Some("local-session"));
+        if decision == "consent_timeout" {
+            turn.consent_timeout = Some(Duration::ZERO);
+        } else {
+            host.on_record = Some(answer_consent(&registry, "books", decision));
+        }
+        turn.chat.consent.set_permission_mode("full_access");
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            get(&consent_card(&host, "books"), "can_allow_session"),
+            Some(&Value::Bool(false))
+        );
+        assert_eq!(
+            host.records
+                .iter()
+                .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_consent_required")))
+                .count(),
+            1
+        );
+        let allowed = matches!(decision, "allow_once" | "allow_session");
+        let receipt = get(
+            get(host.terminal(), "provenance").unwrap(),
+            "privacy_receipt",
+        )
+        .unwrap();
+        assert_eq!(
+            get(receipt, "cross_book_data_disclosed"),
+            Some(&Value::Bool(allowed))
+        );
+        for (index, body) in provider.bodies("responses").iter().enumerate() {
+            let body = std::str::from_utf8(body).unwrap();
+            assert!(!body.contains("private-set"));
+            assert_eq!(body.contains("approved-set"), allowed && index > 0);
+        }
+        for id in ["books", "overview", "other"] {
+            let result = host.result(id);
+            assert_eq!(
+                get(&result, "ok"),
+                Some(&Value::Bool(allowed && id != "other")),
+                "{result:?}"
+            );
+        }
+        assert_eq!(
+            host.reads.log.operations().len(),
+            if allowed { 2 } else { 0 }
+        );
     }
-    for text in ["show my books", "this book", "workspace"] {
-        assert!(!ask(text), "{text}");
+}
+
+#[test]
+#[cfg(unix)]
+fn native_provider_results_cannot_follow_a_cross_book_answer() {
+    use kassiber_ai::chat::turn::{history_fingerprint, resume_fingerprint};
+
+    // A native session can remember tool results outside the visible history.
+    let script = r#"
+        IFS= read -r request
+        case "$request" in *'"provider_session_id": "original"'*) ;; *) exit 1 ;; esac
+        echo '{"type":"tool_call","call_id":"books","name":"ui_profiles_snapshot","arguments":{}}'
+        IFS= read -r results
+        echo '{"type":"delta","content":"done"}'
+        echo '{"type":"done","finish_reason":"stop","provider_session_id":"returned"}'
+    "#;
+    let program = kassiber_net::BrokerProgram::new(
+        kassiber_net::which("sh"),
+        vec!["-c".into(), script.into()],
+    );
+    for decision in ["allow_once", "deny"] {
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        host.on_record = Some(answer_consent(&registry, "books", decision));
+        let provider = ScriptedProvider::new().unwrap();
+        let mut turn = turn(&provider, &registry, TOOLS);
+        turn.provider.base_url = "codex-cli://default".into();
+        turn.validated.session_id = Some(PyStr::from("session"));
+        let name = turn.provider.name.clone();
+        let mut messages = turn.validated.messages.clone();
+        let before = resume_fingerprint(&messages).unwrap();
+        registry.remember_provider_session(Some("session"), &name, Some("original"), &before);
+        turn.gate = online()
+            .with_test_observer(false)
+            .with_broker_fixture(program.clone());
+        let fixture = program.clone();
+        turn.locate = Arc::new(move || fixture.clone());
+        Worker::new(turn).run(&mut host);
+        assert_eq!(
+            get(&host.result("books"), "ok"),
+            Some(&Value::Bool(decision == "allow_once"))
+        );
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("stop")));
+        messages.push(dict([("role", s("assistant")), ("content", s("done"))]));
+        assert_eq!(
+            registry.take_provider_session(Some("session"), &name, Some(&before)),
+            None
+        );
+        assert_eq!(
+            registry
+                .take_provider_session(
+                    Some("session"),
+                    &name,
+                    Some(&history_fingerprint(&messages))
+                )
+                .as_deref(),
+            (decision == "deny").then_some("returned")
+        );
+    }
+}
+
+#[test]
+fn cancelling_while_asking_or_starting_a_book_read_stops_before_disclosure() {
+    for grant in [false, true] {
+        let provider = ScriptedProvider::new().unwrap();
+        provider.queue(
+            "POST",
+            "responses",
+            vec![responses(
+                &[function_call_with(
+                    "books",
+                    "ui_workspace_overview_snapshot",
+                    r#"{"workspace_id":"w1"}"#,
+                )],
+                None,
+            )],
+        );
+        let registry = ActiveChats::default();
+        let mut host = Host::new();
+        let cancelling = registry.clone();
+        host.on_record = Some(Box::new(move |record| {
+            if get(record, "kind") == Some(&s("ai.chat.tool_consent_required")) {
+                if grant {
+                    assert!(cancelling.record_consent(KEY, "books", "allow_once"));
+                } else {
+                    cancelling.cancel(KEY);
+                }
+            } else if get(record, "kind") == Some(&s("ai.chat.tool_call"))
+                && get(get(record, "data").unwrap(), "needs_consent") == Some(&Value::Bool(false))
+            {
+                cancelling.cancel(KEY);
+            }
+        }));
+        Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+        assert_eq!(get(host.terminal(), "finish_reason"), Some(&s("cancelled")));
+        assert!(host.reads.log.operations().is_empty());
+        assert_eq!(provider.requests().len(), 1);
+        assert!(!registry.record_consent(KEY, "books", "allow_once"));
     }
 }
 

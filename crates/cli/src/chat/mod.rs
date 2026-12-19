@@ -1158,6 +1158,9 @@ fn stream_turn(
                     let name = py_str(&Value::Str(name.clone()));
                     if needs_consent
                         && name != review::TOOL_NAME
+                        // Wait for the consent record describing the whole
+                        // answer's scope, even when the first call has no args.
+                        && !kassiber_ai::consent::book_set_read(&name)
                         && !turn.consented.contains(&call_id)
                     {
                         decide_and_send_consent(
@@ -1666,6 +1669,8 @@ fn render_tool_listing(args: &Args, io: &mut Io<'_>) {
     for entry in catalog {
         let consent = if entry.kind_class == KindClass::Mutating {
             "mutating (asks consent)"
+        } else if kassiber_ai::consent::book_set_read(&entry.name) {
+            "read-only (asks once per answer)"
         } else {
             "read-only"
         };
@@ -1861,8 +1866,21 @@ mod tests {
                                 "data",
                                 dict([
                                     ("call_id", s("call-1")),
-                                    ("name", s("ui.rates.rebuild")),
+                                    ("name", s("ui.profiles.snapshot")),
                                     ("needs_consent", Value::Bool(true)),
+                                ]),
+                            ),
+                        ]));
+                        send(dict([
+                            ("kind", s("ai.chat.tool_consent_required")),
+                            ("request_id", id),
+                            (
+                                "data",
+                                dict([
+                                    ("call_id", s("call-1")),
+                                    ("name", s("ui.profiles.snapshot")),
+                                    ("summary", s("Share the books for this answer?")),
+                                    ("can_allow_session", Value::Bool(false)),
                                 ]),
                             ),
                         ]));
@@ -2056,14 +2074,17 @@ mod tests {
             columns: None,
             interrupt: Some(Arc::new(move || flag.swap(false, Ordering::SeqCst))),
         };
-        let messages = [dict([("role", s("user")), ("content", s("rebuild"))])];
+        let messages = [dict([("role", s("user")), ("content", s("all books"))])];
+        let mut options = args();
+        options.yes = true;
+        let mut allowed = vec!["ui.profiles.snapshot".to_owned()];
         let turn = run_turn(
             &mut daemon.client,
-            &args(),
+            &options,
             &mut io,
             &messages,
             &SHOW,
-            None,
+            Some(&mut allowed),
             None,
         )
         .unwrap();
@@ -2071,9 +2092,9 @@ mod tests {
             get(get(&turn.terminal, "data").unwrap(), "finish_reason"),
             Some(&s("cancelled"))
         );
-        assert!(String::from_utf8(stdout)
-            .unwrap()
-            .contains("Consent required"));
+        let prompt = String::from_utf8(stdout).unwrap();
+        assert!(prompt.contains("Share the books for this answer?"));
+        assert!(!prompt.contains("[s] session"));
         // No consent was sent for the interrupted question.
         assert_eq!(kinds(&daemon.requests), ["ai.chat", "ai.chat.cancel"]);
     }
@@ -2091,10 +2112,12 @@ mod tests {
     }
 
     #[test]
-    fn workbook_confirmation_cannot_be_scripted() {
+    fn private_confirmation_cannot_be_scripted() {
         let mut options = args();
         options.yes = true;
         for tool in [
+            "ui.profiles.snapshot",
+            "ui.workspace.overview.snapshot",
             "ui.chat_files.wallets.apply",
             "ui.chat_files.reference.apply",
         ] {
