@@ -762,11 +762,12 @@ impl App {
 
     /// Local reads the shell and the Overview make on mount. None of them touches the network.
     pub fn load_shell_reads(&mut self) {
+        // Get the public project label before a book read can trigger a lock.
+        self.send("ui.projects.list", Value::Null, "app.projects");
         self.overview = Load::Loading;
         self.send("ui.overview.snapshot", Value::Null, "app.overview");
         self.send("ui.review.badges", Value::Null, "app.badges");
         self.send("ui.profiles.snapshot", Value::Null, "app.profiles");
-        self.send("ui.projects.list", Value::Null, "app.projects");
         self.send("ui.freshness.status", Value::Null, "app.freshness");
         self.send("ui.network.offline", Value::Null, "app.offline");
         self.send("ui.backends.settings.list", Value::Null, "app.backends");
@@ -1458,6 +1459,11 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
+        if let Some(id) = self.onboarding.identity.as_mut() {
+            let alias = id.project_alias.take();
+            *id = id.launch_book().resume();
+            id.project_alias = alias;
+        }
         self.reset_book_state_with(false);
         self.toasts.clear();
         // What happened while unlocked is screen state too: the lock shows none of it after.
@@ -2282,8 +2288,8 @@ impl App {
 
     /// `status` and the shell's reads: a book just became the open one.
     pub fn load_book(&mut self) {
-        self.send("status", Value::Null, "app.status");
         self.load_shell_reads();
+        self.send("status", Value::Null, "app.status");
     }
 }
 

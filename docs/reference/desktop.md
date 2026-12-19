@@ -191,7 +191,8 @@ row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
 Inside it the lock screen is one glass card about the book it opens, a little
-above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+above centre with a small wordmark, the project catalog name or a generic
+heading, and the book's encryption status. Under
 that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
@@ -402,6 +403,13 @@ and Wayland, which hides window positions, keeps no position
 (`desktop-ui.json`, or `KASSIBER_DESKTOP_PREFS_FILE`): owner-only, written
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
+
+The lock screen uses the project name from the local catalog when
+available and a generic heading otherwise. Choose a neutral project name if
+you share your screen or allow other software to read your local files.
+After unlock, the switcher gets workspace and profile names from the open
+database. Preferences remember the launch target without caching those names.
+See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
 
 The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
@@ -747,20 +755,14 @@ inspect a specific transaction. Preview requests a plan without applying it.
 
 Headless runs need `KASSIBER_DESKTOP_PREFS_TOOLING=1` and an absolute
 `KASSIBER_DESKTOP_PREFS_FILE` outside the disposable data root. Seed that
-temporary file with the synthetic book's identity so the route opens the
+temporary file with the synthetic book's launch target so the route opens the
 book. An empty preferences file opens Welcome.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ui": {
-    "identity": {
-      "name": "Coinjoin story",
-      "workspace": "Coinjoin story",
-      "profile": "whirlpool",
-      "country": "AT",
-      "encrypted": false
-    }
+    "launchBook": { "target": "launch", "encrypted": false, "customBackend": false }
   }
 }
 ```

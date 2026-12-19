@@ -174,7 +174,9 @@ while turning offline mode off, enabling external
 agents, or turning on Privacy's "Fill in transaction details from the
 wallet's backend" inside the demo never changes the user's own settings. Window
 and UI preferences (theme, language) stay shared. The desktop never stores
-the demo as the open book or remembers a demo route.
+the demo as the open book or remembers a demo route. Preferences keep the
+previous launch target and page without saving the workspace name, profile
+name or tax settings. Returning to an encrypted book still requires unlocking it.
 
 ### AI providers
 

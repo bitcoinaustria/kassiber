@@ -99,7 +99,7 @@ fn read_backup_policy(path: Option<&Path>, data_root: &Path) -> Option<bool> {
     {
         return None;
     }
-    let migrated = migrate(Some(raw));
+    let migrated = migrate(Some(data_root), Some(raw));
     if migrated.read_only {
         return None;
     }
@@ -263,13 +263,16 @@ mod tests {
         write(&path, &legacy).unwrap();
         assert_eq!(policy(), Some(false));
         assert_eq!(read(&path), Some(legacy));
-        for enabled in [false, true] {
-            write(
-                &path,
-                &json!({"schemaVersion": 1, "ui": {"excludeUnencryptedFromBackups": enabled}}),
-            )
-            .unwrap();
-            assert_eq!(policy(), Some(enabled));
+        for version in [1, crate::persist::model::SCHEMA_VERSION] {
+            for enabled in [false, true] {
+                let doc = json!({
+                    "schemaVersion": version,
+                    "ui": {"excludeUnencryptedFromBackups": enabled}
+                });
+                write(&path, &doc).unwrap();
+                assert_eq!(policy(), Some(enabled));
+                assert_eq!(read(&path), Some(doc));
+            }
         }
         write(
             &path,
