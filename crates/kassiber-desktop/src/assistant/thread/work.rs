@@ -479,6 +479,16 @@ fn cap_first(s: String) -> String {
 
 /// What a call step says: "Reading transactions" while it runs, "Read transactions" after.
 pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
+    if c.name == "ui.workspace.health" {
+        return t(if live {
+            "assistant:bookScope.checking"
+        } else {
+            "assistant:bookScope.checked"
+        });
+    }
+    if crate::assistant::stream::book_set_read(&c.name) && !live && c.status == ToolStatus::Done {
+        return t("assistant:bookScope.included");
+    }
     if c.name == super::visual::TOOL {
         return t(if live {
             "assistant:work.drawing"
@@ -529,6 +539,9 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
     // Not answered yet, or never (a reopened chat whose approval was still open): no decision.
     if matches!(c.status, ToolStatus::AwaitingConsent) {
         return None;
+    }
+    if crate::assistant::stream::book_set_read(&c.name) {
+        return denied_by_user(c).then(|| t("assistant:bookScope.stayed"));
     }
     let decided = app.assistant.thread.decided.get(&c.call_id);
     let allowed = if denied_by_user(c) {
@@ -614,6 +627,12 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
         .flatten()
     {
         return leaving(app, tk, d);
+    }
+    if pending.is_none()
+        && crate::assistant::stream::book_set_read(&call.name)
+        && call.status == ToolStatus::AwaitingConsent
+    {
+        return col();
     }
     match pending {
         Some(r) => approval::pending_row(app, tk, r, layer),

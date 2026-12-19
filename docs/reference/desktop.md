@@ -191,7 +191,8 @@ row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
 Inside it the lock screen is one glass card about the book it opens, a little
-above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+above centre with a small wordmark, the project catalog name or a generic
+heading, and the book's encryption status. Under
 that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
@@ -402,6 +403,13 @@ and Wayland, which hides window positions, keeps no position
 (`desktop-ui.json`, or `KASSIBER_DESKTOP_PREFS_FILE`): owner-only, written
 atomically, never inside a book, and on macOS kept in `~/.kassiber` until the
 default-root migration moves it (`src/persist/file.rs`).
+
+The lock screen uses the project name from the local catalog when
+available and a generic heading otherwise. Choose a neutral project name if
+you share your screen or allow other software to read your local files.
+After unlock, the switcher gets workspace and profile names from the open
+database. Preferences remember the launch target without caching those names.
+See [local metadata](privacy-and-security.md#local-storage) for what remains visible.
 
 The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
@@ -747,20 +755,14 @@ inspect a specific transaction. Preview requests a plan without applying it.
 
 Headless runs need `KASSIBER_DESKTOP_PREFS_TOOLING=1` and an absolute
 `KASSIBER_DESKTOP_PREFS_FILE` outside the disposable data root. Seed that
-temporary file with the synthetic book's identity so the route opens the
+temporary file with the synthetic book's launch target so the route opens the
 book. An empty preferences file opens Welcome.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "ui": {
-    "identity": {
-      "name": "Coinjoin story",
-      "workspace": "Coinjoin story",
-      "profile": "whirlpool",
-      "country": "AT",
-      "encrypted": false
-    }
+    "launchBook": { "target": "launch", "encrypted": false, "customBackend": false }
   }
 }
 ```
@@ -1053,18 +1055,25 @@ applicable rate, the Altbestand or holding-period rule, the tax year and time
 zone, and a link to the book settings. Leaving Reports collapses both rows.
 Readiness and coverage warnings remain visible when the rows are closed.
 
-**Exports** lists six destinations. Select a row to
-review the options for that report. Opening a row or choosing a format does
-not write a file. Tax, wealth and summary offer **PDF preview** and a direct
-save to the book. Tax and wealth also offer XLSX and CSV in the same dialog,
-without rendering a PDF. The tax report covers the year's E 1kv for an
-Austrian book or the complete history for a generic one. The bookkeeping
-handoff exports as XLSX. The ledger's own exports stay on Transactions.
+**Exports** groups the six destinations by task.
 
-The summary dialog lets you choose wallets and current balances. Below
-the divider, **Source of funds** opens the payment selector and the audit
-package opens its own scope and contents dialog. Both have separate
-disclosure controls.
+- **Tax and bookkeeping** offers the year's E 1kv for an Austrian book or
+  the full history for other books, plus the annual bookkeeping handoff (XLSX).
+- **Assets** shows the tax year for **Portfolio performance** (the summary
+  PDF) and the cutoff date for the wealth statement.
+- **Evidence** offers the audit package and **Source of funds**. Each has
+  its own selection and disclosure controls.
+
+Selecting a PDF shows a live preview beside the options or below them in
+a narrow window. **Enlarge** opens the full viewer. Changing options or
+formats writes no file. Selecting XLSX or CSV for tax or wealth closes
+the preview. The ledger's own exports stay on Transactions.
+
+For portfolio and wealth exports, search wallets by name or chain. **Select
+matches** adds the visible wallets to the checklist. **Apply** confirms the
+selection and updates the preview. If a refresh removes all selected wallets,
+choose at least one again before previewing or saving. The summary also lets
+you choose whether to include current balances.
 
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
@@ -1092,12 +1101,11 @@ in-memory drawing. When you open a PDF from an export dialog, Escape
 returns to that dialog before saving. After saving, it returns to the
 page with the confirmation.
 
-Names and IDs are off by default. In the preview, open **PDF options**
-with the sliders and check **Names and IDs for this PDF only**.
-Turning on the switch in Reports or
-Exit tax also enables them for subsequent exports from that form until
-you turn the switch off or leave the page. Changing the tax year within
-Reports keeps the setting.
+Names and IDs are off by default. In Reports choose **This PDF** for a
+single version or **This visit** for subsequent exports until you revoke
+permission or leave Reports. Changing wallets, year or format clears the
+one-PDF permission. The expanded viewer also offers **Names and IDs for
+this PDF only** in **PDF options**. Exit tax has its own switch.
 The Reports setting covers tax, accounting, wealth and summary exports.
 While it is on, the Exports header shows **With names and IDs**. Click
 this control to revoke access for subsequent exports.

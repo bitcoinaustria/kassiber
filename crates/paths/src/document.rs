@@ -109,11 +109,18 @@ fn isolated(program: &Path) -> io::Result<Command> {
 #[cfg(target_os = "macos")]
 fn isolated(program: &Path) -> io::Result<Command> {
     // Pass the canonical binary as a parameter, never interpolate a path into SBPL.
+    // macOS 27's loader opens / as the anchor for openat and maps its shared
+    // cache from the OS cryptex. Only the root itself needs that first open.
+    // Homebrew links under opt point into the already allowed Cellar.
     const POLICY: &str = r#"(version 1)
         (deny default)
         (allow process-exec (literal (param "READER")))
+        (allow file-read-data file-read-metadata (literal "/"))
+        (allow file-read-metadata (subpath "/opt/homebrew/opt") (subpath "/usr/local/opt"))
         (allow file-read* file-map-executable
             (literal (param "READER")) (subpath "/System/Library") (subpath "/usr/lib")
+            (subpath "/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld")
+            (subpath "/System/Cryptexes/OS/System/Library/dyld")
             (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar")
             (subpath "/opt/local/lib") (subpath "/opt/local/share"))
         (allow sysctl-read)
@@ -151,6 +158,27 @@ mod tests {
         for name in ["pdftotext", "/usr/bin/something", "/bin/sh"] {
             assert!(reader(Path::new(name)).is_err());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reader_can_consume_stdin_but_cannot_open_a_book_file() {
+        let book = tempfile::tempdir().unwrap();
+        let file = book.path().join("book.sqlite");
+        std::fs::write(&file, b"private fixture").unwrap();
+        // Exercise the sandbox directly with a system reader, independently
+        // of optional Poppler installations and the public tool allowlist.
+        let mut command = isolated(Path::new("/bin/cat")).unwrap();
+        command.current_dir("/").env_clear();
+        let piped = command
+            .stdin(std::fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        assert!(piped.status.success());
+        assert_eq!(piped.stdout, b"private fixture");
+        let by_path = command.stdin(Stdio::null()).arg(&file).output().unwrap();
+        assert!(!by_path.status.success());
+        assert!(by_path.stdout.is_empty());
     }
 
     #[cfg(target_os = "linux")]

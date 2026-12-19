@@ -478,9 +478,16 @@ they do not take.
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
 categories. Its readiness section omits the collateral blocker's
-`group_count` and `transaction_id`. `ui.workspace.overview.snapshot` is
-AI-readable only for the chat's frozen workspace and keeps every profile/book
-boundary visible.
+`group_count` and `transaction_id`.
+
+Chat requires explicit consent for the first profile list
+or book-set overview per answer, including in full access mode. Both reads
+are limited to the original workspace and keep every book boundary visible.
+The consent record has `can_allow_session: false`. An explicit
+`allow_session` response is reduced to `allow_once`. Denial and timeout
+apply to both tools for the rest of the answer. The daemon ignores any
+caller-supplied `options.provider_session_id` and never resumes a native
+session that received cross-book data.
 
 `ui.journals.quarantine.groups` (quarantine counts and msat totals by reason
 and root cause, with a journal-state-bound member cursor) and

@@ -304,21 +304,41 @@ impl Cli {
             "echo $$ > \"$KASSIBER_DOC_PID\"\nexec \"$KASSIBER_DOC_BIN\" \"$@\" > \"$KASSIBER_DOC_OUT\" 2> \"$KASSIBER_DOC_ERR\"\n",
         )
         .unwrap();
-        let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-        let line = std::iter::once(format!("sh {}", quote(&wrapper.to_string_lossy())))
-            .chain(argv.iter().map(|a| quote(a)))
-            .collect::<Vec<_>>()
-            .join(" ");
         let template = self.desk.raw_command::<&str>(&[]);
         let mut command = {
             let mut script = Command::new("script");
-            script.args(["-q", "-e", "-c", &line, "/dev/null"]);
+            // BSD script takes argv after the transcript path. Capture the
+            // CLI's status separately so we don't depend on a particular
+            // version of script supporting the exit-status flag.
+            #[cfg(target_os = "macos")]
+            script
+                .args([
+                    "-q",
+                    "/dev/null",
+                    "/bin/sh",
+                    "-c",
+                    r#"/bin/sh "$@"; echo $? > "$KASSIBER_DOC_STATUS""#,
+                    "sh",
+                ])
+                .arg(&wrapper)
+                .args(argv);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+                let line = std::iter::once(format!("sh {}", quote(&wrapper.to_string_lossy())))
+                    .chain(argv.iter().map(|a| quote(a)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                script.args(["-q", "-e", "-c", &line, "/dev/null"]);
+            }
             for (key, value) in template.get_envs() {
                 match value {
                     Some(value) => script.env(key, value),
                     None => script.env_remove(key),
                 };
             }
+            #[cfg(target_os = "macos")]
+            script.env("KASSIBER_DOC_STATUS", run.join("status"));
             if let Some(dir) = template.get_current_dir() {
                 script.current_dir(dir);
             }
@@ -384,7 +404,14 @@ impl Cli {
             }
             text
         };
-        (status.code(), read(&out), read(&err))
+        #[cfg(target_os = "macos")]
+        let code = {
+            assert!(status.success(), "script failed: {status}");
+            Some(read(&run.join("status")).trim().parse().unwrap())
+        };
+        #[cfg(not(target_os = "macos"))]
+        let code = status.code();
+        (code, read(&out), read(&err))
     }
 
     fn record_hits(&mut self) {

@@ -73,7 +73,11 @@ fn amber_strong(tk: &Tk) -> rune::Color {
 fn notice(app: &App, tk: &Tk) -> El {
     let consents = &app.assistant.pending_consents;
     let amber500 = rune::color::hex("#f59e0b").unwrap_or(tk.fg);
-    let summary = consents[0].summary.clone();
+    let summary = if super::stream::book_set_read(&consents[0].name) {
+        super::thread::approval::book_question(app)
+    } else {
+        consents[0].summary.clone()
+    };
     let review = t("assistant:consent.notice.review");
     row()
         .key("asst-approval-notice")

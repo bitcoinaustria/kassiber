@@ -806,6 +806,32 @@ fn scoped_reads_check_the_frozen_project_and_book() {
 }
 
 #[test]
+fn book_set_reads_refuse_missing_or_changed_scope_even_after_consent() {
+    use kassiber_envelope::set;
+
+    for (name, args) in [
+        ("ui.profiles.snapshot", empty()),
+        (
+            "ui.workspace.overview.snapshot",
+            dict([("workspace_id", s("w1"))]),
+        ),
+    ] {
+        let mut fake = book();
+        let mut state = consented();
+        set(&mut state, "scope_workspace_id", s("w1"));
+        let result = run(&mut fake, &mut state, name, args.clone(), false);
+        assert_eq!(reason(&result).as_deref(), Some("validation"));
+        set(&mut state, "cross_book_read_allowed", Value::Bool(true));
+        let result = run(&mut fake, &mut state, name, args.clone(), false);
+        assert_eq!(reason(&result).as_deref(), Some("stale_context"));
+        set(&mut state, "scope_profile_id", s("p2"));
+        let result = run(&mut fake, &mut state, name, args, false);
+        assert_eq!(reason(&result).as_deref(), Some("stale_context"));
+        assert!(fake.reads.is_empty());
+    }
+}
+
+#[test]
 fn refresh_reads_report_journal_processing_unless_disabled() {
     let mut fake = book();
     fake.maintained = Some(dict([("processed_transactions", Value::from(2))]));
@@ -1267,6 +1293,44 @@ fn confirmation_export_requires_scope_and_only_projects_pdf_metadata() {
     assert_eq!(get(data, "bytes"), Some(&Value::Int(123.into())));
     for key in ["file", "pdf_hex", "sheets"] {
         assert!(get(data, key).is_none());
+    }
+}
+
+#[test]
+fn report_exports_never_silently_drop_wallet_filters() {
+    let mut fake = book();
+    let mut state = consented();
+    let tool = "ui.reports.export";
+    for raw in [
+        r#"{"report":"summary","format":"pdf","wallet":"a","wallets":["b"]}"#,
+        r#"{"report":"wealth","format":"csv","wallets":[]}"#,
+        r#"{"report":"wealth","format":"pdf","wallets":["a"," "]}"#,
+        r#"{"report":"full","format":"csv","wallet":""}"#,
+        r#"{"report":"full","format":"pdf","wallets":["a","b"]}"#,
+        r#"{"report":"austrian_e1kv","format":"xlsx","wallets":["a"]}"#,
+        r#"{"report":"austrian_e1kv","format":"pdf","wallet":"a"}"#,
+        r#"{"report":"capital_gains","format":"csv","wallet":"a"}"#,
+        r#"{"report":"audit_package","format":"package","wallet":"a"}"#,
+    ] {
+        let args = kassiber_pytext::loads(raw).unwrap();
+        let result = write(&mut fake, &mut state, tool, args, None);
+        assert_eq!(
+            reason(&result).as_deref(),
+            Some("validation"),
+            "{raw}: {result:?}"
+        );
+    }
+    assert!(fake.writes.is_empty());
+    for report in ["summary", "wealth"] {
+        let wallets = Value::List(vec![s("cold"), s("savings")]);
+        let args = dict([
+            ("report", s(report)),
+            ("format", s("pdf")),
+            ("wallets", wallets.clone()),
+        ]);
+        let result = write(&mut fake, &mut state, tool, args, None);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+        assert_eq!(fake.written.pop(), Some(dict([("wallets", wallets)])));
     }
 }
 

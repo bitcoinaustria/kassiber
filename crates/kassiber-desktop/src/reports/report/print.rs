@@ -31,6 +31,7 @@ struct Selection {
     year: i32,
 }
 pub(crate) struct Preview {
+    embedded: bool,
     selection: Selection,
     options: Value,
     viewer: Viewer,
@@ -407,6 +408,11 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
 }
 fn active(app: &App) -> Option<&Preview> {
     let p = app.reports.print.as_ref()?;
+    if p.embedded
+        && !matches!(p.selection.form, Form::Report(fmt, false) if app.reports.report.dialog == Some(fmt))
+    {
+        return None;
+    }
     if matches!(p.export, Export::Idle) && busy(app, p.selection.form) {
         return None;
     }
@@ -431,7 +437,7 @@ fn load(app: &mut App, selection: Selection, options: Value, page: u64, zoom: Zo
             }),
     );
     // Paging a long report must not unlock an export or lose its receipt.
-    let (mut history, options_ready_at, export, revoked, settings_open) = app
+    let (mut history, options_ready_at, export, revoked, settings_open, embedded) = app
         .reports
         .print
         .take()
@@ -448,11 +454,13 @@ fn load(app: &mut App, selection: Selection, options: Value, page: u64, zoom: Zo
                 export,
                 p.revoked,
                 p.settings_open,
+                p.embedded,
             )
         })
         .unwrap_or_default();
     history.open = false;
     app.reports.print = Some(Preview {
+        embedded,
         selection,
         options,
         viewer,
@@ -473,6 +481,10 @@ fn show(app: &mut App, form: Form) {
     }
 }
 pub(super) fn open(app: &mut App, fmt: Fmt, draft: bool) {
+    if !draft && embedded(app).is_some_and(|p| p.selection.form == Form::Report(fmt, false)) {
+        app.reports.print.as_mut().unwrap().embedded = false;
+        return;
+    }
     show(app, Form::Report(fmt, draft));
 }
 pub(crate) fn open_exit(app: &mut App) {
@@ -502,6 +514,135 @@ fn back(app: &mut App) {
     }
     close(app);
 }
+fn embedded(app: &App) -> Option<&Preview> {
+    active(app).filter(|p| p.embedded)
+}
+
+pub(super) fn dismiss_inline(app: &mut App) {
+    if app.reports.print.as_ref().is_some_and(|p| p.embedded) {
+        close(app)
+    }
+}
+
+// The ticket and the one-PDF grant belong to exactly this selection. A
+// wallet, year or format change drops both before the next page is drawn.
+fn sync_dialog(app: &mut App) -> bool {
+    if app.reports.print.as_ref().is_some_and(|p| !p.embedded) {
+        return false;
+    }
+    let ui = &app.reports.report;
+    let desired = ui
+        .dialog
+        .filter(|fmt| fmt.pdf_preview().is_some())
+        .and_then(|fmt| {
+            let data = ui.current()?.ready()?;
+            let austrian = super::model::region(data["jurisdictionCode"].as_str().unwrap_or(""))
+                == super::model::Region::At;
+            if super::waiting_for_journals(app)
+                || ui.year.is_some_and(|year| data["year"] != year)
+                || busy(app, Form::Report(fmt, false))
+                || (fmt == Fmt::Pdf && austrian && data["e1kvApplies"] == false)
+            {
+                return None;
+            }
+            selection(app, Form::Report(fmt, false))
+        });
+    if app.reports.print.as_ref().map(|p| &p.selection) == desired.as_ref() {
+        return false;
+    }
+    close(app);
+    if let Some(selected) = desired {
+        let options = selected.original.clone();
+        load(app, selected, options, 1, Zoom::Auto);
+        if let Some(p) = app.reports.print.as_mut() {
+            p.embedded = true;
+        }
+    }
+    true
+}
+
+pub(super) fn inline_page(app: &App, tk: &Tk, width: f32, height: f32) -> El {
+    let Some(p) = embedded(app) else {
+        return col().size(width, height).center().fill(tk.chrome).child(
+            text(t(
+                if app
+                    .reports
+                    .report
+                    .dialog
+                    .is_some_and(|fmt| !app.reports.report.valid_selection(fmt))
+                {
+                    "reports:files.walletPicker.choose"
+                } else {
+                    "reports:print.loading"
+                },
+            ))
+            .font(tk.tsm(500.))
+            .color(tk.muted_fg),
+        );
+    };
+    p.viewer.embedded(tk, controls(), width, height)
+}
+
+pub(super) fn inline_notice(app: &App, tk: &Tk) -> Option<El> {
+    let p = embedded(app)?;
+    if !p.viewer.ready() {
+        return None;
+    }
+    notice(app, tk, p)
+}
+
+pub(super) fn single_names(app: &App) -> bool {
+    embedded(app).is_some_and(Preview::single_grant)
+}
+
+pub(super) fn limit_to_pdf(app: &mut App) {
+    app.reports.report.include_identifiers = false;
+    // Keep the explicit one-file grant only on this same visible selection.
+    if let Some(p) = app.reports.print.as_mut().filter(|p| p.embedded) {
+        p.selection.original["privacy_mode"] = json!(true);
+    }
+}
+
+pub(super) fn toggle_names(app: &mut App) {
+    if embedded(app).is_some() {
+        toggle_option(app, "privacy_mode");
+    }
+}
+
+pub(super) fn inline_action(app: &App, tk: &Tk, enabled: bool) -> Option<El> {
+    let p = embedded(app)?;
+    if p.viewer.failed() {
+        return None;
+    }
+    let ready = p.viewer.ready();
+    let (shown, opts) = (p.selection.clone(), p.options.clone());
+    let label = if !ready {
+        "reports:print.preparing"
+    } else if p.viewer.draft() {
+        "reports:print.saveDraft"
+    } else {
+        "reports:print.save"
+    };
+    let mut button = button(
+        tk,
+        "rep-export-confirm",
+        Variant::Default,
+        Size::Sm,
+        Some(&I::FILE_DOWN),
+        &t(label),
+        enabled && ready,
+    );
+    if enabled && ready {
+        button = button.on_press(move |a: &mut App| save(a, &shown, &opts));
+    }
+    Some(button)
+}
+
+pub(super) fn page_count(app: &App) -> Option<u64> {
+    let p = embedded(app)?;
+    p.viewer.ready().then(|| p.viewer.pages()).flatten()
+}
+
 pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     if let Some(key) = app.reports.return_to_export.take()
         && app.reports.print.is_none()
@@ -539,6 +680,9 @@ pub(crate) fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
             }
             tx.wake_after(std::time::Duration::from_secs_f64(until - now));
         }
+    }
+    if sync_dialog(app) {
+        return true;
     }
     if app.reports.print.is_none() {
         return false;
@@ -627,6 +771,7 @@ fn save(app: &mut App, shown: &Selection, options: &Value) {
         return;
     }
     if let Some(p) = app.reports.print.as_mut() {
+        p.embedded = false;
         p.export = Export::Writing;
     }
     match shown.form {
@@ -1169,6 +1314,19 @@ fn zoom(app: &mut App, z: Zoom) {
     }
 }
 pub(crate) fn on_key(app: &mut App, ev: &rune::KeyEvent) -> bool {
+    if app.reports.print.as_ref().is_some_and(|p| p.embedded) {
+        if app.reports.report.popup.is_some() {
+            if ev.key == rune::Key::Escape {
+                app.reports.report.popup = None;
+                return true;
+            }
+            return false;
+        }
+        if ev.key == rune::Key::Escape {
+            super::files::dismiss(app);
+            return true;
+        }
+    }
     if active(app).is_some_and(|p| p.settings_open) {
         if ev.key == rune::Key::Escape {
             close_settings(app);
@@ -2206,9 +2364,8 @@ fn document_name(p: &Preview) -> String {
     }
 }
 
-pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
-    let p = active(app)?;
-    let controls = Controls {
+fn controls() -> Controls {
+    Controls {
         close: back,
         request,
         visible: |a, n| {
@@ -2217,7 +2374,12 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Opt
             }
         },
         zoom,
-    };
+    }
+}
+
+pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
+    let p = active(app).filter(|p| !p.embedded)?;
+    let controls = controls();
     // Sample the asynchronous rasterizer once for the header, action and paper.
     let ready = p.viewer.ready();
     let opening = p.viewer.opening(ready);
@@ -2331,6 +2493,7 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         app.route = Route("/reports".into());
         app.reports.report.year = Some(2026);
+        app.reports.report.journal_entry_started = true;
         app.reports
             .report
             .update_wallets(vec![super::super::WalletChoice {
@@ -2362,12 +2525,16 @@ mod tests {
         use super::super::{WalletChoice, files, model::Report};
         use crate::app::Load;
 
-        let size = (850., 800.);
         for (entry, key, report) in [
             ("rep-file-tax", "rep-fmt-tax-preview", "austrian_e1kv"),
             ("rep-file-wealth", "rep-fmt-wealth-preview", "wealth"),
             ("rep-file-summary", "rep-fmt-summary_pdf", "summary"),
         ] {
+            let size = if report == "summary" {
+                (1200., 800.)
+            } else {
+                (850., 800.)
+            };
             let desktop = rune::App::new(rune::AppSpec::<App> {
                 fonts: crate::FONTS,
                 families: (crate::sans_stack(), crate::MONO),
@@ -2396,13 +2563,18 @@ mod tests {
                             &Report::parse(data),
                             2026,
                         );
-                        col().w_full().h_full().child(panel).children(layers)
+                        col()
+                            .key("sh-root")
+                            .w_full()
+                            .h_full()
+                            .child(panel)
+                            .children(layers)
                     },
                 )
             });
             let mut rt = desktop.headless_runtime(size, rune::Env::new(true, 1.));
             let click = |rt: &mut rune::Runtime<App>, target: &str| {
-                rt.frame(1. / 60.);
+                rt.frame(0.25);
                 let (x, y) = rt
                     .find(target)
                     .unwrap_or_else(|| panic!("missing {target}"));
@@ -2410,14 +2582,55 @@ mod tests {
                 rt.pointer_down(x, y);
                 rt.pointer_up(x, y);
                 rt.frame(1. / 60.);
+                rt.update(|a, _| {
+                    sync_dialog(a);
+                });
+                rt.frame(1. / 60.);
             };
             rt.frame(1. / 60.);
             assert!(rt.find(key).is_none());
             assert!(rt.find("rep-privacy-mode").is_none());
             click(&mut rt, entry);
-            assert!(rt.state.reports.print.is_none());
+            assert_eq!(
+                embedded(&rt.state).map(|p| p.selection.report),
+                Some(report),
+                "{entry} {:?}",
+                rt.state.reports.report.dialog
+            );
             assert!(rt.state.reports.report.active.is_none());
-            if report != "summary" {
+            if report == "summary" {
+                rt.update(|app, _| {
+                    app.reports.report.update_wallets(
+                        ["a", "b"]
+                            .map(|id| WalletChoice {
+                                id: id.into(),
+                                label: id.into(),
+                                chain: if id == "b" { "Lightning" } else { "BTC" }.into(),
+                            })
+                            .to_vec(),
+                    );
+                });
+                click(&mut rt, "rep-names-1");
+                assert!(single_names(&rt.state));
+                click(&mut rt, "rep-wallets");
+                click(&mut rt, "rep-pick-clear");
+                rt.update(|app, _| {
+                    app.reports.report.wallet_filter = rune::TextEdit::new("LIGHT");
+                });
+                click(&mut rt, "rep-pick-all");
+                assert_eq!(rt.state.reports.report.wallet_draft, ["b"]);
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["wallets"],
+                    json!(["a"])
+                );
+                assert!(single_names(&rt.state));
+                click(&mut rt, "rep-pick-apply");
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["wallets"],
+                    json!(["b"])
+                );
+                assert!(!single_names(&rt.state));
+            } else {
                 for choice in ["rep-format-CSV", "rep-format-XLSX"] {
                     click(&mut rt, choice);
                     assert!(rt.find(key).is_none());
@@ -2427,7 +2640,7 @@ mod tests {
                 click(&mut rt, "rep-format-PDF");
             }
             click(&mut rt, key);
-            let p = active(&rt.state).unwrap();
+            let p = active(&rt.state).filter(|p| !p.embedded).expect(key);
             assert_eq!(p.selection.report, report);
             assert!(!p.shows_identifiers());
             assert!(rt.state.reports.report.active.is_none());
@@ -2459,6 +2672,51 @@ mod tests {
             rt.frame(1. / 60.);
             assert!(rt.find(key).is_none());
         }
+    }
+
+    #[test]
+    fn inline_preview_binds_disclosure_to_the_wallet_selection_and_format() {
+        let mut app = summary_app();
+        app.reports.report.reports.insert(
+            2026,
+            crate::app::Load::Ready(json!({"year":2026,"jurisdictionCode":"AT"})),
+        );
+        let ui = &mut app.reports.report;
+        ui.update_wallets(
+            ["a", "b"]
+                .map(|id| super::super::WalletChoice {
+                    id: id.into(),
+                    label: id.into(),
+                    chain: String::new(),
+                })
+                .to_vec(),
+        );
+        ui.dialog = Some(Fmt::SummaryPdf);
+        assert!(sync_dialog(&mut app));
+        toggle_names(&mut app);
+        assert!(single_names(&app));
+        app.reports.report.summary_wallets = vec!["b".into()];
+        assert!(active(&app).is_none());
+        assert!(sync_dialog(&mut app));
+        let p = embedded(&app).unwrap();
+        assert_eq!(p.options["wallets"], json!(["b"]));
+        assert!(!p.shows_identifiers());
+        app.reports.report.summary_wallets.clear();
+        assert!(sync_dialog(&mut app));
+        assert!(app.reports.print.is_none());
+        app.reports.report.dialog = Some(Fmt::Pdf);
+        assert!(sync_dialog(&mut app));
+        assert!(
+            embedded(&app)
+                .unwrap()
+                .options
+                .get("include_snapshot")
+                .is_none()
+        );
+        app.reports.report.dialog = Some(Fmt::Csv);
+        assert!(sync_dialog(&mut app));
+        assert!(app.reports.print.is_none());
+        assert!(app.reports.report.active.is_none());
     }
 
     #[test]

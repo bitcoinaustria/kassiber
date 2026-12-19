@@ -395,6 +395,24 @@
     "notes": "Hinweise zur Steuerschätzung"
   },
   "files": {
+    "taxGroup": "Steuer und Buchhaltung",
+    "assetsGroup": "Vermögen",
+    "auditGroup": "Nachweise",
+    "allYears": "Gesamtbericht",
+    "allPeriod": "Alle Jahre",
+    "bookOrCase": "Buch oder Fall",
+    "singlePayment": "Eine Zahlung",
+    "nameScope": "Namen und IDs",
+    "scopeOff": "Aus",
+    "scopeOnce": "Dieses PDF",
+    "scopeVisit": "Dieser Besuch",
+    "expand": "Vergrößern",
+    "pdfPages_one": "{{count}} Seite",
+    "pdfPages_other": "{{count}} Seiten",
+    "privatePortfolio": "Bei jeder Wallet steht die Verwahrungsart anstelle des Namens.",
+    "privateWealth": "Wallets werden nach Verwahrungsart zusammengefasst.",
+    "privateTax": "Beträge und Datumsangaben bleiben sichtbar.",
+    "snapshotDetail": "Zusätzlich zum Bestand am Ende des Zeitraums",
     "title": "Exporte",
     "format": "Format",
     "revoke": "Freigabe für Namen und IDs widerrufen",
@@ -409,7 +427,7 @@
     "privacyDisabled": "Aus für Steuer, Buchhaltung, Vermögen und Übersicht.",
     "privacyEnabled": "Aktiv für Steuer, Buchhaltung, Vermögen und Übersicht.",
     "previewHidden": "Für die PDF-Vorschau blende die Beträge ein.",
-    "privacyModeHint": "Ohne Namen steht bei der Vermögensübersicht die Verwahrungsart anstelle der Wallet-Namen. Beträge, Datumsangaben und Steuerangaben bleiben sichtbar. Prüfpaket, Mittelherkunft und Wegzug haben eigene Freigaben.",
+    "privacyModeHint": "Ohne Namen steht bei der Vermögensaufstellung die Verwahrungsart anstelle der Wallet-Namen. Beträge, Datumsangaben und Steuerangaben bleiben sichtbar. Prüfpaket, Mittelherkunft und Wegzug haben eigene Freigaben.",
     "export": "Exportieren",
     "exportDraft": "Als Entwurf exportieren",
     "draftHint": "Erstellt einen Entwurf mit Wasserzeichen, ohne einen eingereichten Bericht zu speichern.",
@@ -419,6 +437,11 @@
     "scopeLoading": "Wallets werden geladen …",
     "scopeError": "Wallets konnten nicht geladen werden. Öffne die Berichte erneut.",
     "walletPicker": {
+      "search": "Wallets suchen",
+      "clear": "Auswahl leeren",
+      "apply": "Übernehmen",
+      "empty": "Keine passenden Wallets",
+      "matches": "Treffer auswählen",
       "all": "Alle ({{count}})",
       "some": "{{selected}} von {{total}}",
       "choose": "Wallets wählen"
@@ -429,7 +452,7 @@
       "csv": "Jede Zeile, als reiner Text"
     },
     "wealth": {
-      "title": "Vermögensübersicht",
+      "title": "Vermögensaufstellung",
       "detail": "Stichtag {{date}}",
       "asOf": "Stichtag",
       "pickDate": "Stichtag wählen",
@@ -475,7 +498,7 @@
       "detail": "EA / Jahresabschluss {{year}} · XLSX"
     },
     "summary": {
-      "title": "Übersichtsbericht",
+      "title": "Portfolioentwicklung",
       "detail": "Portfolio {{year}} · PDF",
       "someWallets": "{{selected}} von {{total}} Wallets",
       "oneWallet": "1 Wallet",
