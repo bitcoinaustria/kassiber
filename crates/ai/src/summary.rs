@@ -511,6 +511,14 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             }
         }
         "ui.reports.export" => match (string(arguments, "report"), string(arguments, "format")) {
+            (Some(report), Some(format)) if report.is("transaction_confirmation") && format.is("pdf") => {
+                let amounts = match string(arguments, "amounts").and_then(PyStr::as_str) {
+                    Some("eur") => "EUR only",
+                    Some("both") => "original amount and EUR",
+                    _ => "original amount",
+                };
+                text(&format!("Save a local transaction confirmation PDF ({amounts}). It may include a public transaction ID."))
+            }
             (Some(report), Some(format)) => Text::default()
                 .push("Export ")
                 .py(&map_text(report, |report| report.replace('_', " ")))

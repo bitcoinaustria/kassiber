@@ -29,8 +29,10 @@ fn check_csv(files: &[(String, Vec<u8>)], name: &str) {
     assert_eq!(manifest["schema"], "kassiber.report/1");
     let commit = env!("KASSIBER_SHORT_COMMIT");
     assert_eq!(
-        manifest["kassiber_commit"].as_str(),
-        (commit != "unknown").then_some(commit)
+        manifest.get("kassiber_commit"),
+        (commit != "unknown")
+            .then(|| serde_json::json!(commit))
+            .as_ref()
     );
     let listed = manifest["files"].as_array().unwrap();
     assert_eq!(listed.len(), files.len() - 1, "{name}");

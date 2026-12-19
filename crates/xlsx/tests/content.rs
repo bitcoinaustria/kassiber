@@ -145,18 +145,28 @@ fn empty_strings_keep_their_cell_type() {
 #[test]
 fn report_print_layout_repeats_frozen_rows_and_leaves_templates_alone() {
     let doc = document();
-    for (bytes, report) in [
+    for (bytes, report, stamped) in [
         (
             kassiber_xlsx::render_report(&doc, "#F7931A", Some("abc1234")).unwrap(),
             true,
+            true,
         ),
-        (kassiber_xlsx::render(&doc).unwrap(), false),
+        (
+            kassiber_xlsx::render_report(&doc, "#F7931A", None).unwrap(),
+            true,
+            false,
+        ),
+        (kassiber_xlsx::render(&doc).unwrap(), false, false),
     ] {
         let sheet = member(&bytes, "xl/worksheets/sheet1.xml");
-        assert_eq!(sheet.contains("Kassiber · abc1234"), report);
-        if report {
+        assert_eq!(sheet.contains("Kassiber · abc1234"), stamped);
+        assert!(!sheet.contains("unknown"));
+        if stamped {
             let properties = member(&bytes, "docProps/custom.xml");
             assert!(properties.contains("kassiber_commit") && properties.contains("abc1234"));
+        } else {
+            let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            assert!(archive.by_name("docProps/custom.xml").is_err());
         }
         for setting in [
             r#"showGridLines="0""#,

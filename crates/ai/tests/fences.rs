@@ -1188,6 +1188,84 @@ fn mutating_tools_run_only_when_advertised_this_turn() {
 }
 
 #[test]
+fn scoped_receipt_requests_offer_lookup_and_export_but_no_raw_preview() {
+    for request in [
+        "Create a payment receipt",
+        "Bitte eine Transaktionsbestätigung",
+    ] {
+        let messages = [dict([("role", s("user")), ("content", s(request))])];
+        let selected = build_responses_tools(Some(&messages), None, Some("scoped")).unwrap();
+        let offered = |name| selected.iter().any(|entry| entry.name == name);
+        assert!(offered("ui.transactions.resolve"));
+        assert!(offered("ui.reports.export"));
+        assert!(!offered("ui.reports.preview_layout"));
+    }
+}
+
+#[test]
+fn confirmation_export_requires_scope_and_only_projects_pdf_metadata() {
+    use kassiber_envelope::set;
+
+    let mut fake = book();
+    let mut state = consented();
+    let args = dict([
+        ("report", s("transaction_confirmation")),
+        ("format", s("pdf")),
+        ("transaction", s("tx-id")),
+        ("language", s("de-CH")),
+    ]);
+    let tool = "ui.reports.export";
+    let missing = write(&mut fake, &mut state, tool, args.clone(), None);
+    assert_eq!(reason(&missing).as_deref(), Some("stale_context"));
+    set(&mut state, "scope_workspace_id", s("w1"));
+    set(&mut state, "scope_profile_id", s("p1"));
+    for (field, invalid) in [
+        ("transaction", s(" tx-id")),
+        ("format", s("xlsx")),
+        ("language", s("fr")),
+        ("amounts", s("usd")),
+        ("privacy_mode", Value::Bool(true)),
+        ("draft", Value::Bool(true)),
+        ("workspace_id", s("w2")),
+        ("transactions", Value::List(vec![s("tx-id")])),
+        ("report", s("full")),
+    ] {
+        let mut bad = args.clone();
+        set(&mut bad, field, invalid);
+        let denied = write(&mut fake, &mut state, tool, bad, None);
+        assert_eq!(reason(&denied).as_deref(), Some("validation"), "{denied:?}");
+    }
+    assert!(fake.writes.is_empty());
+    fake.payload = Some(dict([
+        ("file", s("/private/receipt.pdf")),
+        ("pdf_hex", s("secret")),
+        ("sheets", Value::List(vec![s("secret")])),
+        ("bytes", Value::Int(123.into())),
+        ("pages", Value::Int(1.into())),
+    ]));
+    let result = write(&mut fake, &mut state, tool, args, None);
+    assert_eq!(
+        fake.writes,
+        ["ui.reports.export_transaction_confirmation_pdf:gui"]
+    );
+    assert_eq!(
+        fake.written,
+        [dict([
+            ("transaction_id", s("tx-id")),
+            ("language", s("de-CH")),
+            ("amounts", s("original")),
+            ("workspace_id", s("w1")),
+            ("profile_id", s("p1")),
+        ])]
+    );
+    let data = get(get(&result, "envelope").unwrap(), "data").unwrap();
+    assert_eq!(get(data, "bytes"), Some(&Value::Int(123.into())));
+    for key in ["file", "pdf_hex", "sheets"] {
+        assert!(get(data, key).is_none());
+    }
+}
+
+#[test]
 fn mutating_tools_check_the_frozen_project_and_book() {
     let mut fake = book();
     fake.in_scope = false;

@@ -9,10 +9,15 @@ use crate::{
     theme::Tk,
     ui::button::{Size, Variant, button, icon_button},
 };
-use bitcoin::hex::FromHex;
 use rune::{El, Tx, col, row, text};
 use serde_json::json;
 use std::rc::Rc;
+
+// Use the same publication and recovery rules as managed exports.
+#[path = "../../../store/src/new_export.rs"]
+#[rustfmt::skip]
+mod new_export;
+use new_export::{SaveError, write_new};
 
 pub(super) const TAG: &str = "txd.confirmation";
 const KIND: &str = "ui.reports.preview_layout";
@@ -44,7 +49,12 @@ fn eligible(a: &App, o: &Open) -> bool {
             r["conf"].as_f64().is_some_and(|n| n > 0.)
                 && r["excluded"] != true
                 && r["queueStatus"] == "completed"
-                && !matches!(r["kind"].as_str(), Some("fee" | "lost" | "stolen"))
+                && ["kind", "kindOverride"]
+                    .into_iter()
+                    .filter_map(|key| r[key].as_str())
+                    .all(|kind| {
+                        !matches!(kind.trim().to_ascii_lowercase().as_str(), "fee" | "lost" | "stolen")
+                    })
                 && r["type"] != "Fee"
                 // A paired transfer can show only the fee, even zero.
                 && (r["pair"].is_object()
@@ -148,6 +158,20 @@ pub(crate) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     preview_mut(a).is_some_and(|p| p.viewer.poll(tx))
 }
 
+fn decode_pdf(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() > 4 * 1024 * 1024
+        || !hex.len().is_multiple_of(2)
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    bytes.starts_with(b"%PDF-").then_some(bytes)
+}
+
 pub(super) fn reply(a: &mut App, r: &Reply) {
     let Some(p) = a.detail.open.as_deref().and_then(|o| current(a, o)) else {
         return;
@@ -157,12 +181,17 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     };
     let pdf = r.data["pdf_hex"]
         .as_str()
-        .filter(|v| v.len() <= 4 * 1024 * 1024 && viewer.pages() == Some(1))
-        .and_then(|v| Vec::from_hex(v).ok())
-        .filter(|bytes| bytes.starts_with(b"%PDF-"));
+        .filter(|_| viewer.pages() == Some(1))
+        .and_then(decode_pdf);
     let Some(p) = preview_mut(a) else { return };
     p.eur_available = r.data["eur_available"] == true;
-    p.error = pdf.is_none().then_some("transactions:confirmation.failed");
+    p.error = pdf.is_none().then_some(
+        if r.error_detail["code"] == "transaction_confirmation_unsplit_debit" {
+            "transactions:confirmation.unsplitDebit"
+        } else {
+            "transactions:confirmation.failed"
+        },
+    );
     p.pdf = pdf.map(Rc::from);
     p.viewer = viewer;
 }
@@ -193,22 +222,30 @@ fn save(a: &mut App, tx: &mut Tx) {
         else {
             return;
         };
-        match result {
+        let error = match result {
             Ok(None) => return,
             Ok(Some(path))
                 if path
                     .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-                    && crate::wallets::detail::write_new(&path, bytes).is_ok() =>
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf")) =>
             {
-                close(a);
-                crate::toastopen::file_saved(a, &path, "txd-confirmation-saved");
-                return;
+                match write_new(&path, bytes) {
+                    Ok(()) => {
+                        close(a);
+                        crate::toastopen::file_saved(a, &path, "txd-confirmation-saved");
+                        return;
+                    }
+                    Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
+                        "transactions:confirmation.exists"
+                    }
+                    Err(SaveError::DirectorySync) => "transactions:confirmation.syncFailed",
+                    Err(_) => "transactions:confirmation.writeFailed",
+                }
             }
-            _ => {}
-        }
+            _ => "transactions:confirmation.writeFailed",
+        };
         if let Some(p) = preview_mut(a) {
-            p.error = Some("transactions:confirmation.writeFailed");
+            p.error = Some(error);
         }
     });
 }
@@ -274,7 +311,7 @@ pub(super) fn mount(a: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         .child(row().child(
             crate::ui::segmented(tk, choices).label(t("transactions:confirmation.amounts")),
         ));
-    if p.error != Some("transactions:confirmation.failed") {
+    if p.error.is_none() || p.pdf.is_some() {
         content = content.child(p.viewer.embedded(
             tk,
             controls,
@@ -332,6 +369,44 @@ mod tests {
     };
     use crate::txdetail::Tab;
 
+    #[test]
+    fn interrupted_save_leaves_no_partial_receipt_and_allows_retry() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("confirmation.pdf");
+        let failed = new_export::publish_new(
+            &path,
+            |file| {
+                file.write_all(b"%PDF-")?;
+                assert!(!path.exists());
+                Err(std::io::ErrorKind::StorageFull.into())
+            },
+            |_| panic!("no directory sync before publication"),
+        );
+        assert_eq!(
+            failed,
+            Err(SaveError::NotSaved(std::io::ErrorKind::StorageFull))
+        );
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+        write_new(&path, b"%PDF-complete").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"%PDF-complete");
+    }
+
+    #[test]
+    fn save_preserves_the_preview_bytes_and_refuses_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("confirmation.pdf");
+        let pdf = decode_pdf("255044462d312e370a00ff").unwrap();
+        write_new(&path, &pdf).unwrap();
+        assert!(write_new(&path, b"other").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.7\n\x00\xff");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
     fn setup() -> App {
         let mut a = quiet_app();
         a.prefs.privacy = Privacy::Normal;
@@ -365,10 +440,15 @@ mod tests {
             "unconfirmed",
             "excluded",
             "review",
+            "dirty",
+            "saving",
             "failed",
             "fee",
             "lost",
             "stolen",
+            "override-fee",
+            "override-lost",
+            "override-stolen",
             "wrong-book",
             "hidden",
             "locked",
@@ -386,7 +466,13 @@ mod tests {
                 "unconfirmed" => r["conf"] = json!(0),
                 "excluded" => r["excluded"] = json!(true),
                 "review" | "failed" => r["queueStatus"] = json!(case),
+                "dirty" => o.draft.excluded = true,
+                "saving" => o.saving = true,
                 "fee" | "lost" | "stolen" => r["kind"] = json!(case),
+                "override-fee" | "override-lost" | "override-stolen" => {
+                    r["kind"] = json!("withdrawal");
+                    r["kindOverride"] = json!(case.strip_prefix("override-").unwrap());
+                }
                 "wrong-book" => o.scope = None,
                 "hidden" => a.prefs.privacy = Privacy::HideAmounts,
                 "locked" => a.locked = true,
@@ -465,6 +551,26 @@ mod tests {
             assert!(p.amounts == mode);
             assert_eq!(a.sent.last().unwrap().1["options"]["amounts"], expected);
         }
+    }
+
+    #[test]
+    fn an_unsplit_debit_explains_why_no_receipt_can_be_saved() {
+        let mut a = setup();
+        let serial = a.detail.open.as_ref().unwrap().serial;
+        open(&mut a, serial);
+        let id = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == TAG)
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(&mut a);
+        crate::app::tests::refuse(&mut a, &id, "transaction_confirmation_unsplit_debit");
+        a.pump();
+        let p = preview_mut(&mut a).unwrap();
+        assert_eq!(p.error, Some("transactions:confirmation.unsplitDebit"));
+        assert!(p.pdf.is_none() && !p.eur_available);
     }
 
     #[test]

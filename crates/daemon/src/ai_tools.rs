@@ -483,6 +483,11 @@ fn native_mutate(
     }
     match kind {
         "ui.wallets.sync" => return ai_wallets_sync(daemon, args),
+        // Internal target of the consented report tool. Keep the desktop
+        // preview and its document bytes out of the AI tool catalog.
+        "ui.reports.export_transaction_confirmation_pdf" => {
+            return daemon.book_mut()?.reports(kind, args);
+        }
         "ui.journals.process" => {
             // `_journals_refresh_payload(conn, auto_pair=False)`.
             if daemon.freshness_requests.running() {

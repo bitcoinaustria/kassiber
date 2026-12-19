@@ -5,7 +5,7 @@ use kassiber_setup::{networks, Sources};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Amounts {
+enum Amounts {
     Original,
     Both,
     EuroOnly,
@@ -50,12 +50,15 @@ fn document(
         conn,
         "SELECT t.id,t.direction,t.amount,t.fee,t.amount_includes_fee,t.asset,
           t.fiat_currency,t.fiat_rate_exact,t.fiat_rate,t.fiat_value_exact,t.fiat_value,
-          t.occurred_at,t.confirmed_at,t.external_id_kind,t.external_id,t.raw_json,
-          w.kind AS wallet_kind,w.config_json AS wallet_config_json
+          t.occurred_at,t.confirmed_at,t.external_id_kind,t.external_id,t.payment_hash,t.raw_json,
+          w.kind AS wallet_kind,w.config_json AS wallet_config_json,
+          o.fee_attribution AS observation_fee_attribution
         FROM transactions t JOIN wallets w ON w.id=t.wallet_id AND w.profile_id=t.profile_id
+        LEFT JOIN chain_observation_provenance o ON o.transaction_id=t.id
         WHERE t.id=? AND t.workspace_id=? AND t.profile_id=? AND t.excluded=0
           AND t.confirmed_at IS NOT NULL AND t.direction IN ('inbound','outbound')
           AND lower(trim(coalesce(t.kind,''))) NOT IN ('fee','lost','stolen')
+          AND lower(trim(coalesce(t.kind_override,''))) NOT IN ('fee','lost','stolen')
           AND typeof(t.amount)='integer' AND t.amount>0 AND typeof(t.fee)='integer' AND t.fee>=0
           AND t.amount_includes_fee IN (0,1)
           AND lower(trim(coalesce(t.review_status,''))) IN ('','completed','complete')
@@ -150,6 +153,7 @@ fn build(
     let confirmed = time("confirmed_at")?;
     let network_name = match network {
         Some("main") => "Mainnet",
+        Some("test") if asset == "L-BTC" => "Liquid Testnet",
         Some("test") => "Testnet3",
         Some("testnet4") => "Testnet4",
         Some("signet") => "Signet",
@@ -157,11 +161,14 @@ fn build(
         _ => tr("Unspecified", "Nicht angegeben"),
     };
     let test = matches!(network, Some("test" | "testnet4" | "signet" | "regtest"));
-    let txid = row["external_id"].as_str().filter(|id| {
-        row["external_id_kind"] == "txid"
-            && id.len() == 64
-            && id.bytes().all(|b| b.is_ascii_hexdigit())
-    });
+    if kassiber_custody::interpretation::confirmation_has_unsplit_debit(&row) {
+        kassiber_custody::journal_support::clear_memos();
+        return Err(AppError::new(
+            "transaction_confirmation_unsplit_debit",
+            "Only the total debit is known. A confirmation requires the payment amount before fees.",
+        ));
+    }
+    let txid = kassiber_custody::interpretation::confirmation_txid(&row);
     let method = if review::is_platform_row(&row) {
         tr("Platform", "Plattform")
     } else if asset == "L-BTC" {
@@ -173,6 +180,7 @@ fn build(
     } else {
         tr("Wallet entry", "Walletbuchung")
     };
+    kassiber_custody::journal_support::clear_memos();
     let section = |id, title: &str, blocks| Section {
         id,
         title: title.into(),
@@ -308,35 +316,69 @@ fn build(
     Ok((doc, eur.is_some()))
 }
 
-pub(crate) fn sheet(
+pub(crate) struct Rendered {
+    pub(crate) pdf: Vec<u8>,
+    pub(crate) generated_at: String,
+    svg: String,
+    lang: Lang,
+    eur_available: bool,
+}
+
+pub(crate) fn render(
     conn: &Connection,
     options: &Value,
     sources: &dyn Sources,
-    amounts: Amounts,
-) -> Result<Value> {
+) -> Result<Rendered> {
+    let invalid = || AppError::new("validation", "Invalid transaction confirmation options");
+    let Value::Dict(fields) = options else {
+        return Err(invalid());
+    };
+    // document() checks all four required fields against the active book.
+    let amounts = match get(options, "amounts") {
+        None if fields.len() == 4 => Amounts::Original,
+        Some(Value::Str(mode)) if fields.len() == 5 => match mode.as_str() {
+            Some("original") => Amounts::Original,
+            Some("both") => Amounts::Both,
+            Some("eur") => Amounts::EuroOnly,
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
     let (doc, eur_available) = document(conn, options, sources.now(conn)?, amounts)?;
     let (bytes, svg) = kassiber_pdf::engine::render_sheet(print_document(&doc)?)
         .map_err(|_| AppError::new("report_preview_failed", "Could not render the confirmation"))?;
     if bytes.len() > 2 * 1024 * 1024 || svg.len() > 4 * 1024 * 1024 {
         return Err(unavailable());
     }
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(hex, "{b:02x}").expect("write to string");
+    Ok(Rendered {
+        pdf: bytes,
+        generated_at: doc.generated_at,
+        svg,
+        lang: doc.lang,
+        eur_available,
+    })
+}
+
+impl Rendered {
+    pub(crate) fn preview(self) -> Value {
+        let mut hex = String::with_capacity(self.pdf.len() * 2);
+        for b in self.pdf {
+            write!(hex, "{b:02x}").expect("write to string");
+        }
+        dict([
+            ("pages", Value::Int(1.into())),
+            ("language", s(self.lang.code())),
+            ("eur_available", Value::Bool(self.eur_available)),
+            (
+                "sheets",
+                Value::List(vec![dict([
+                    ("page", Value::Int(1.into())),
+                    ("svg", s(self.svg)),
+                ])]),
+            ),
+            ("pdf_hex", s(hex)),
+        ])
     }
-    Ok(dict([
-        ("pages", Value::Int(1.into())),
-        ("language", s(doc.lang.code())),
-        ("eur_available", Value::Bool(eur_available)),
-        (
-            "sheets",
-            Value::List(vec![dict([
-                ("page", Value::Int(1.into())),
-                ("svg", s(svg)),
-            ])]),
-        ),
-        ("pdf_hex", s(hex)),
-    ]))
 }
 
 #[cfg(test)]
@@ -350,7 +392,7 @@ mod tests {
             "fee": 1, "amount_includes_fee": i64::from(inclusive), "asset": "BTC",
             "occurred_at": "2026-03-01T00:10:01+01:00",
             "confirmed_at": "2026-03-01T00:22:05+01:00",
-            "external_id_kind": "payment_hash", "external_id": "ab".repeat(32),
+            "external_id_kind": null, "external_id": "ab".repeat(32),
             "wallet_kind": "lnd", "wallet": "private-wallet", "note": "private-note"
         }))
         .unwrap()
@@ -373,24 +415,124 @@ mod tests {
     }
 
     #[test]
-    fn lightning_receipt_uses_the_build_commit_even_without_a_txid() {
-        let entry = payment("inbound", 50_000_000_000, false);
-        let (doc, _) = build(
-            &entry,
-            Lang::De,
-            None,
-            "2026-03-01T10:00:00Z".into(),
-            Amounts::Original,
+    fn only_a_typed_txid_reaches_the_print_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("book"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../../tests/data/book.sql"))
+            .unwrap();
+        let options = dict([
+            ("workspace_id", s("ws")),
+            ("profile_id", s("p")),
+            ("transaction_id", s("in")),
+            ("language", s("en")),
+        ]);
+        let id = "ab".repeat(32);
+        let other_id = "cd".repeat(32);
+        let hash = id.to_ascii_uppercase();
+        conn.execute(
+            "UPDATE transactions SET confirmed_at=occurred_at, external_id_kind='txid',
+             external_id=? WHERE id='in'",
+            [&id],
         )
         .unwrap();
-        let print = print_document(&doc).unwrap();
-        let meta = value(&print.data, "meta");
-        let hash = env!("KASSIBER_SHORT_COMMIT");
-        assert_eq!(
-            get(meta, "kassiber_commit").cloned(),
-            (hash != "unknown").then(|| s(hash))
+        let layout = |wallet: &str, raw: serde_json::Value, payment_hash: Option<&str>| {
+            conn.execute("UPDATE wallets SET kind=? WHERE id='cold'", [wallet])
+                .unwrap();
+            conn.execute(
+                "UPDATE transactions SET raw_json=?,payment_hash=? WHERE id='in'",
+                (raw.to_string(), payment_hash),
+            )
+            .unwrap();
+            let (doc, _) = document(
+                conn,
+                &options,
+                "2026-03-01T10:00:00Z".into(),
+                Amounts::Original,
+            )
+            .unwrap();
+            let print = print_document(&doc).unwrap();
+            assert_eq!(
+                get(value(&print.data, "meta"), "kassiber_commit").cloned(),
+                build_commit().map(s)
+            );
+            format!("{:?}", print.data)
+        };
+        let public = layout("address", json!({"txid":id}), None);
+        assert!(public.contains("Bitcoin") && public.contains(&id));
+        let lightning = layout("lnd", json!({}), None);
+        assert!(lightning.contains("Lightning") && !lightning.contains(&id));
+        for (wallet, raw, payment_hash) in [
+            (
+                "strike",
+                json!({"_strike_lightning": true, "Transaction Hash":id}),
+                None,
+            ),
+            (
+                "river",
+                json!({"Method":"Bitcoin","Transaction ID":id}),
+                Some(hash.as_str()),
+            ),
+            ("binance", json!({"network":"LIGHTNING"}), None),
+            (
+                "custom",
+                json!({"txid":id, "normalized_network":"lightning"}),
+                None,
+            ),
+            ("custom", json!({"txid":id}), Some(hash.as_str())),
+            ("custom", json!({"payment_hash":hash}), None),
+            ("custom", json!({"Payment Hash":id}), None),
+            ("custom", json!({"tx":{"paymentHash":hash}}), None),
+            ("address", json!({"txid":other_id}), None),
+        ] {
+            let shown = layout(wallet, raw, payment_hash);
+            assert!(
+                !shown.contains(&id) && !shown.contains(&hash) && !shown.contains(&other_id),
+                "{wallet}"
+            );
+        }
+
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='cold'",
+            [json!({"exchange_platform_binding": "river"}).to_string()],
+        )
+        .unwrap();
+        let bound = layout("custom", json!({"Method":"Lightning"}), None);
+        assert!(bound.contains("Platform") && !bound.contains(&id));
+        conn.execute_batch("UPDATE transactions SET external_id_kind=NULL WHERE id='in'")
+            .unwrap();
+        assert!(!layout("kraken", json!({"txid":id}), None).contains(&id));
+
+        conn.execute_batch(
+            "UPDATE transactions SET asset='LBTC', external_id_kind='txid' WHERE id='in'",
+        )
+        .unwrap();
+        let liquid = layout(
+            "descriptor",
+            json!({"chain":"liquid", "network":"liquidv1", "normalized_network":"liquid",
+                   "txid":id, "asset_id":other_id}),
+            None,
         );
-        assert!(!format!("{:?}", print.data).contains(&"ab".repeat(32)));
+        assert!(liquid.contains("Liquid") && liquid.contains(&id));
+    }
+
+    #[test]
+    fn test_network_name_follows_the_payment_chain() {
+        for (asset, name) in [("BTC", "Testnet3"), ("LBTC", "Liquid Testnet")] {
+            let mut entry = payment("inbound", 100_000, false);
+            kassiber_envelope::set(&mut entry, "asset", s(asset));
+            kassiber_envelope::set(&mut entry, "wallet_kind", s("descriptor"));
+            let (doc, _) = build(
+                &entry,
+                Lang::En,
+                Some("test"),
+                String::new(),
+                Amounts::Original,
+            )
+            .unwrap();
+            assert_eq!(detail(&doc, "network"), Some(&Cell::Text(name.into())));
+            assert!(doc.watermark.is_some());
+        }
     }
 
     #[test]
