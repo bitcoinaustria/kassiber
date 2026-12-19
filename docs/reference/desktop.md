@@ -1638,15 +1638,23 @@ behind the assistant's consent gate like every mutating tool.
 
 ### Wallets & sources list
 
-The Coverage column replaces "Last activity", and the metric that counted
-wallets with any transaction as "Up to date" now counts current sources.
+The balance card shows BTC and its fiat value when a market rate is available.
+Select the amount to switch the main currency. The second card shows transaction
+counts, the tax-free split when available, and any sync or coverage issues.
+Coverage counts sources current for today, even when the table shows a past period.
+
+When the window narrows or a docked chat takes more space, the second card
+moves below the balance. The table drops composition bars first, then moves
+details under each wallet name to keep balances and actions in view. Choose
+**Sort** to change the field and select the current field to reverse the order.
+Closing the dock restores the wider layout.
 
 ```
  Wallets & sources                                     [ + Add wallet ]
- ┌───────────────┬───────────────┬────────────────┐
- │ Total balance │ Current       │ Needs action   │
- │ 1.2345 BTC    │ 4 of 6        │ 2              │
- └───────────────┴───────────────┴────────────────┘
+ ┌────────────────────────┐ ┌──────────────────────┐
+ │ Wallet balance         │ │ Transactions     128 │
+ │ 1.23450000 BTC         │ │ Current        4 / 6 │
+ └────────────────────────┘ └──────────────────────┘
  Wallets & sources  6     [ Search wallets ] [ Needs action 2 ] [ Filters ]
  Name            Kind        Coverage                              Balance
  Cold storage    Descriptor  ● Live · synced 2 h ago               0.80000
