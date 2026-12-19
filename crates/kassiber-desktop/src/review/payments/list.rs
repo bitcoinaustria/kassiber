@@ -292,7 +292,7 @@ fn caption(tk: &Tk, title: String, date: &str) -> El {
         )
 }
 
-fn exchange(tk: &Tk, trade: &Value) -> El {
+fn exchange(tk: &Tk, marks: AssetMarks<'_>, trade: &Value) -> El {
     let currency = s(trade, "currency");
     let fiat = if let Some(v) = trade["amount"].as_str() {
         format!("{} {currency}", number(v.trim_start_matches('-')))
@@ -301,15 +301,25 @@ fn exchange(tk: &Tk, trade: &Value) -> El {
     } else {
         "—".into()
     };
-    let leg = |coin, amount| {
-        PairSize::List.leg(tk, asset_icon(tk, coin, 1.25), None, amount, false, None)
+    let leg = |mark, amount| {
+        PairSize::List.leg(
+            tk,
+            marks.icon(tk, mark, role::RAIL),
+            None,
+            amount,
+            false,
+            None,
+        )
     };
     payment_flow(
         tk,
         PairSize::List,
         s(trade, "side") == "buy",
-        leg(false, fiat),
-        leg(true, amount(trade, "principal_msat")),
+        leg(AssetMark::Fiat, fiat),
+        leg(
+            AssetMark::crypto(s(trade, "asset"), s(trade, "rail")),
+            amount(trade, "principal_msat"),
+        ),
         true,
     )
 }
@@ -352,12 +362,19 @@ fn premium(tk: &Tk, raw: &str) -> El {
     )
 }
 
-pub(super) fn trade_line(tk: &Tk, trade: &Value, title: String, tail: El, wide: bool) -> El {
+pub(super) fn trade_line(
+    tk: &Tk,
+    marks: AssetMarks<'_>,
+    trade: &Value,
+    title: String,
+    tail: El,
+    wide: bool,
+) -> El {
     let info = caption(tk, title, s(trade, "booking_date"));
     pairing::line(
         tk,
         if wide { info.w(tk.r(10.5)) } else { info },
-        exchange(tk, trade),
+        exchange(tk, marks, trade),
         tail,
         wide,
     )
@@ -373,6 +390,7 @@ pub(super) fn trade_title(trade: &Value, platform_id: &str) -> String {
 
 pub(super) fn preview_row(
     tk: &Tk,
+    marks: AssetMarks<'_>,
     trade: &Value,
     platform_id: &str,
     wide: bool,
@@ -392,6 +410,7 @@ pub(super) fn preview_row(
         .border_sides([0., 0., 1., 0.], tk.border)
         .child(row().w_full().child(trade_line(
             tk,
+            marks,
             trade,
             trade_title(trade, platform_id),
             tail,
@@ -400,7 +419,14 @@ pub(super) fn preview_row(
         .child(details)
 }
 
-fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) -> El {
+fn matched(
+    tk: &Tk,
+    marks: AssetMarks<'_>,
+    p: &State,
+    matches: &[usize],
+    rows: &[Value],
+    wide: bool,
+) -> El {
     let n = p.checked.len();
     let all = n == matches.len();
     let left = row()
@@ -466,6 +492,7 @@ fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) ->
                 )
                 .child(trade_line(
                     tk,
+                    marks,
                     trade,
                     trade_title(trade, p.platform.unwrap_or("unknown")),
                     comparison(tk, s(trade, "premium_percent")),
@@ -479,7 +506,7 @@ fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) ->
         .children(pager(tk, p.page, matches.len()))
 }
 
-pub(super) fn batch(tk: &Tk, p: &State, data: &Value, wide: bool) -> El {
+pub(super) fn batch(tk: &Tk, marks: AssetMarks<'_>, p: &State, data: &Value, wide: bool) -> El {
     let rows = arr(data, "results");
     let (matches, open) = split_rows(rows, eligible);
     let mut out = col().w_full().gap(tk.r(1.25));
@@ -487,7 +514,7 @@ pub(super) fn batch(tk: &Tk, p: &State, data: &Value, wide: bool) -> El {
         out = out.child(hint(tk, t("review:checks.lineLimit")));
     }
     if !matches.is_empty() {
-        out = out.child(matched(tk, p, &matches, rows, wide));
+        out = out.child(matched(tk, marks, p, &matches, rows, wide));
     }
     if !open.is_empty() {
         let mut list = col().w_full().key("rc-unmatched").child(heading(

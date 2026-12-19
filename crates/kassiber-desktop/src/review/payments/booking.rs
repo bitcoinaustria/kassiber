@@ -245,7 +245,7 @@ pub(super) fn success(tk: &Tk, p: &State, message: &str) -> El {
         .child(actions)
 }
 
-pub(super) fn view(tk: &Tk, p: &State, plan: &Plan, wide: bool) -> El {
+pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, p: &State, plan: &Plan, wide: bool) -> El {
     let Some(artifact) = &plan.artifact else {
         return c::inline_status(tk, label("preparing"));
     };
@@ -305,7 +305,8 @@ pub(super) fn view(tk: &Tk, p: &State, plan: &Plan, wide: bool) -> El {
             ));
         }
         rows = rows.child(
-            list::preview_row(tk, trade, platform, wide, line).key(format!("rc-preview-line-{i}")),
+            list::preview_row(tk, marks, trade, platform, wide, line)
+                .key(format!("rc-preview-line-{i}")),
         );
     }
     card = card.child(rows).children(list::pager(tk, plan.page, n));

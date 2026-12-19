@@ -7,14 +7,18 @@ pub(super) fn lookup<'a>(v: &Value, data: &'a Value) -> Option<&'a Value> {
         .then_some(path)
 }
 
-pub(super) fn count(path: &Value) -> String {
+pub(super) fn count(path: &Value, selected: Option<&Value>) -> String {
     if path["truncated"] == true {
         return l("excerpt");
     }
-    tr(
-        "review:economics.steps",
-        &[("n", &arr(path, "steps").len().to_string())],
-    )
+    let steps = arr(path, "steps");
+    if let Some(i) = selected.and_then(|v| steps.iter().position(|step| step["id"] == v["id"])) {
+        return tr(
+            "review:economics.position",
+            &[("i", &(i + 1).to_string()), ("n", &steps.len().to_string())],
+        );
+    }
+    tr("review:economics.steps", &[("n", &steps.len().to_string())])
 }
 
 fn marker(tk: &Tk, i: usize, len: usize, current: bool, branch: bool) -> El {
@@ -62,35 +66,46 @@ fn parents(steps: &[Value], step: &Value) -> Option<String> {
     (!numbers.is_empty()).then(|| tr("review:economics.routeFrom", &[("n", &numbers.join(" + "))]))
 }
 
+fn timestamp(step: &Value, selected: &Value) -> Option<String> {
+    let at = s(step, "occurred_at");
+    let time = super::super::link_model::time_part(Some(at));
+    let Some(day) = format::Day::parse(at) else {
+        return Some(date(at));
+    };
+    if format::Day::parse(s(selected, "occurred_at")).is_some_and(|d| d.iso() == day.iso()) {
+        return time;
+    }
+    Some(match time {
+        Some(time) => format!("{} {time}", day.numeric_ui()),
+        None => day.numeric_ui(),
+    })
+}
+
 // On a continuous path the right side of a step is exactly the left
 // side of its successor. Draw that balance just once.
-fn sequence(tk: &Tk, steps: &[Value], selected: &Value, width: f32) -> El {
+fn sequence(tk: &Tk, marks: AssetMarks<'_>, steps: &[Value], selected: &Value, width: f32) -> El {
     let first = &steps[0];
-    let mut start = track::Point::leg(tk, first, "out", true);
+    let mut start = track::Point::leg(
+        marks.icon(tk, asset_mark(&first["out"]), role::ASSET_BADGE_SM),
+        first,
+        "out",
+        true,
+    );
     start.accent = false;
-    start.caption = Some(date(s(first, "occurred_at")));
     let mut points = vec![start];
     for (i, step) in steps.iter().enumerate() {
         let current = step["id"] == selected["id"];
-        let mut point = track::Point::leg(tk, step, "in", true);
-        let at = step["occurred_at"].as_str();
-        let stamp = if super::super::link_model::date_part(at)
-            == super::super::link_model::date_part(first["occurred_at"].as_str())
-        {
-            super::super::link_model::time_part(at)
-        } else {
-            Some(super::super::link_model::date_time(at))
-        };
-        let mut captions = stamp.into_iter().collect::<Vec<_>>();
+        let mut point = track::Point::leg(
+            marks.icon(tk, asset_mark(&step["in"]), role::ASSET_BADGE_SM),
+            step,
+            "in",
+            true,
+        );
+        let mut captions = timestamp(step, selected).into_iter().collect::<Vec<_>>();
         if let rail @ ("bitcoin" | "lightning" | "liquid") = s(&step["in"], "rail") {
             captions.push(l(rail));
         } else if step["in"]["basis"].is_string() {
             captions.push(point.label);
-        }
-        if !current {
-            for fee in arr(step, "fees") {
-                captions.push(format!("{} {}", l("fee"), detail::leg_amount(fee)));
-            }
         }
         point.label = title(step);
         point.caption = (!captions.is_empty()).then(|| captions.join(" · "));
@@ -119,11 +134,11 @@ fn stop(reason: &str) -> Option<String> {
     }
 }
 
-pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
+pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, width: f32) -> El {
     let Some(path) = lookup(v, data) else {
         return col()
             .w_full()
-            .child(track::pair(tk, v, width, None))
+            .child(track::pair(tk, marks, v, width, None))
             .children(stop(s(v, "route_open")).map(|reason| hint(tk, reason)));
     };
     let steps = arr(path, "steps");
@@ -162,9 +177,9 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
             .iter()
             .any(|e| e["open_before"].is_string() || e["open_after"].is_string());
     let rows = if continuous {
-        sequence(tk, steps, v, width)
+        sequence(tk, marks, steps, v, width)
     } else {
-        timeline(tk, steps, v, width, branch)
+        timeline(tk, marks, steps, v, width, branch)
     };
     col()
         .key("economics-route")
@@ -174,7 +189,14 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
         .child(rows)
 }
 
-fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El {
+fn timeline(
+    tk: &Tk,
+    marks: AssetMarks<'_>,
+    steps: &[Value],
+    v: &Value,
+    width: f32,
+    branch: bool,
+) -> El {
     let mut rows = col().w_full();
     for (i, step) in steps.iter().enumerate() {
         let current = step["id"] == v["id"];
@@ -182,10 +204,7 @@ fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El
             .min_w(0.)
             .gap(tk.r(0.1))
             .child(strong(tk, title(step)).color(if current { tk.sky.text } else { tk.fg }))
-            .child(hint(
-                tk,
-                super::super::link_model::date_time(step["occurred_at"].as_str()),
-            ));
+            .children(timestamp(step, v).map(|time| hint(tk, time)));
         if branch && let Some(from) = parents(steps, step) {
             meta = meta.child(
                 row()
@@ -193,12 +212,6 @@ fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El
                     .gap(tk.r(0.25))
                     .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.75), tk.muted_fg).a11y_hidden())
                     .child(hint(tk, from)),
-            );
-        }
-        for (f, fee) in arr(step, "fees").iter().enumerate().filter(|_| !current) {
-            meta = meta.child(
-                hint(tk, format!("{} · {}", l("fee"), detail::leg_amount(fee)))
-                    .key(format!("route-fee-{i}-{f}")),
             );
         }
         if let Some(reason) = stop(s(step, "open_before")).or_else(|| stop(s(step, "open_after"))) {
@@ -211,14 +224,14 @@ fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El
                 row()
                     .w(0.)
                     .grow(1.)
-                    .child(track::pair(tk, step, available - info, Some(i))),
+                    .child(track::pair(tk, marks, step, available - info, Some(i))),
             )
         } else {
             col()
                 .w(0.)
                 .grow(1.)
                 .child(meta)
-                .child(track::pair(tk, step, available, Some(i)))
+                .child(track::pair(tk, marks, step, available, Some(i)))
         };
         rows = rows.child(
             row()
@@ -235,6 +248,17 @@ fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_day_in_the_open_heading_can_be_omitted() {
+        let selected = json!({"occurred_at":"2026-03-16T13:20:22Z"});
+        let earlier = json!({"occurred_at":"2026-03-16T10:01:22Z"});
+        let prior = json!({"occurred_at":"2026-03-15T10:01:22Z"});
+        assert_eq!(timestamp(&earlier, &selected).as_deref(), Some("10:01"));
+        let day = format::Day::parse("2026-03-15").unwrap().numeric_ui();
+        assert_eq!(timestamp(&prior, &selected), Some(format!("{day} 10:01")));
+    }
+
     #[test]
     fn only_a_possible_route_containing_the_current_booking_can_render() {
         let v = json!({"id":"trade:x","route_index":0});

@@ -55,6 +55,7 @@ fn points(tk: &Tk, v: &Value) -> Vec<track::Point> {
                     .unwrap_or_else(|| tr("review:economics.hop", &[("n", &i.to_string())])),
                 amount: sats(b),
                 delta: i.checked_sub(1).and_then(|prev| change(&balances[prev], b)),
+                fees: Vec::new(),
             }
         })
         .collect()

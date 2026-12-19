@@ -78,22 +78,22 @@ pub fn open_estimate(app: &mut App, tx_id: &str, retract: bool, input_version: u
 }
 
 pub fn open_tools(app: &mut App) {
-    open_transfer_tab(app, page::StatusTab::Linked);
+    open_transfer_tab(app, Some(page::StatusTab::Linked));
 }
 
 pub fn open_suggestions(app: &mut App) {
-    open_transfer_tab(app, page::StatusTab::Needs);
+    open_transfer_tab(app, Some(page::StatusTab::Needs));
 }
 
-fn open_transfer_tab(app: &mut App, tab: page::StatusTab) {
+fn open_transfers(app: &mut App) {
+    open_transfer_tab(app, None);
+}
+
+fn open_transfer_tab(app: &mut App, tab: Option<page::StatusTab>) {
     app.navigate(route::TOOLS);
     if app.route.0 == route::TOOLS {
-        app.custody.page.tab = Some(tab);
+        app.custody.page.tab = tab;
     }
-}
-
-pub fn open_link(app: &mut App) {
-    app.navigate("/transfers?link=new");
 }
 
 /// The router's redirects for `/transfers`, `/swaps` and `/custody-gaps` (called by

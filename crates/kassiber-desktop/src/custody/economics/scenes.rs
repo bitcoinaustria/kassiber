@@ -35,7 +35,6 @@ pub(in crate::custody) fn sample(a: &mut App, expanded: Option<usize>) {
         scope: a.expected_scope(),
         generation: a.book_generation,
         expanded,
-        folded: expanded.is_some(),
         data: Some(
             json!({"input_version":1,"total":6,"routes":[{"status":"possible","steps":[stable,swap]}],"events":[buy,sale,rail,swap,stable,estimate],"annual":groups}),
         ),
@@ -61,6 +60,29 @@ pub(in crate::custody) fn sample_move(a: &mut App, payout: bool) {
     data["total"] = json!(1);
     data["annual"] = json!([]);
     data["routes"] = json!([]);
+}
+
+pub(in crate::custody) fn sample_comparison(a: &mut App) {
+    sample(a, None);
+    let p = &mut a.custody.economics;
+    p.show_comparison = true;
+    p.group = Some(0);
+    let data = p.data.as_mut().unwrap();
+    p.selected_group = Some(data["annual"][0].clone());
+    data["events"].as_array_mut().unwrap().truncate(1);
+    data["total"] = json!(1);
+}
+
+pub(in crate::custody) fn sample_fees(a: &mut App) {
+    sample_move(a, false);
+    let data = a.custody.economics.data.as_mut().unwrap();
+    let event = &mut data["events"][0];
+    event["kind"] = json!("swap");
+    event["in"] = json!({"asset":"BTC","amount":"0.00996","msat":"996000000","rail":"lightning","transaction_id":"receipt"});
+    event["fees"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"asset":"BTC","kind":"provider","amount":"0.00001","msat":"1000000"}));
 }
 
 pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {

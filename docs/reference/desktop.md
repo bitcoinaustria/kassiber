@@ -972,16 +972,20 @@ sales, transfers and swaps. A payment matched to a Bitcoin movement appears
 once, alongside trades from exchanges. The comparison uses local prices.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
-timing and does not establish a fee. The average compares effective rates
-for purchases and sales by year, provider, side, asset and currency. An
-estimate or a trade without a comparable rate contributes no premium.
+timing and does not establish a fee. The **Market comparison** chart icon beside **History**
+shows the average deviation of effective rates from market prices for
+purchases and sales by year, provider, side, asset and currency. Select a
+group to filter the history. The filter remains visible when you close the
+comparison. Estimates and trades without comparable rates are excluded
+from the average.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
 
 Expand a row to follow the amounts from left to right, or from top to bottom
 in a narrow window. Select a station backed by a transaction to open it.
-An approximate market value marked **≈** leaves the payment unknown. Rates,
-fees, open differences and journal figures appear below the amounts.
+An approximate market value marked **≈** leaves the payment unknown. Each
+arrow shows the recorded fees for that step in their original units.
+Rates, open differences and journal figures appear below the amounts.
 
 Expand a row with a step count to follow a possible sequence of purchases,
 swaps, transfers and sales. The selected event is highlighted. On a linear
@@ -1000,8 +1004,8 @@ Developer tools also offer **Review gap** for the corresponding custody case.
 The search is automatic and local. The owner of the intervening funds and
 the reason for any difference remain open. No wallet or transfer is created.
 
-**Matches → Transfers** (`/transfers?section=tools`) opens on **Linked**.
-The suggestions shortcut opens **Needs you** for questions and candidates.
+**Matches → Transfers** (`/transfers?section=tools`) opens **Needs you**
+when questions or candidates are waiting. Otherwise it opens **Linked**.
 **Linked** shows
 the transfer history, counts and value moved between wallets in the display
 currency. **Unlinked by you** and **Set aside** appear when they have entries.

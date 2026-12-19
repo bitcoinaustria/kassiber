@@ -383,10 +383,15 @@ fn outgoing_amount_precedes_receipt_in_selection_and_approval() {
             for approval in [false, true] {
                 let items = probe::elements(if wide { 810. } else { 430. }, move || {
                     let tk = Tk::new(true, 1.);
+                    let app = quiet_app();
+                    let marks = AssetMarks {
+                        app: &app,
+                        scale: 1.,
+                    };
                     let (rows, batch) = sample_batch();
                     let trade = &batch["results"][i]["movement"]["operation"]["trade"];
                     if approval {
-                        list::preview_row(&tk, trade, "peach", wide, row())
+                        list::preview_row(&tk, marks, trade, "peach", wide, row())
                     } else {
                         let mut p = State {
                             lines: Some(
@@ -399,7 +404,7 @@ fn outgoing_amount_precedes_receipt_in_selection_and_approval() {
                             ..Default::default()
                         };
                         list::receive(&mut p, &batch);
-                        list::batch(&tk, &p, &batch, wide)
+                        list::batch(&tk, marks, &p, &batch, wide)
                     }
                 });
                 let pos = |prefix: &str| {

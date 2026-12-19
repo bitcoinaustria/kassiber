@@ -4,6 +4,7 @@ use crate::{
     app::{App, Reply, Ticket},
     i18n::{t, tc, tr},
     icons as I,
+    logos::{AssetMark, AssetMarks, role},
     provenance::sof::{
         bank, kit,
         model::{arr, s},
@@ -862,21 +863,6 @@ fn line_list(tk: &Tk, p: &State) -> El {
     out
 }
 
-fn asset_icon(tk: &Tk, coin: bool, size: f32) -> El {
-    let (glyph, fill) = if coin {
-        (&I::BITCOIN, tk.chart_btc)
-    } else {
-        (&I::LANDMARK, tk.sky.solid)
-    };
-    row()
-        .size(tk.r(size), tk.r(size))
-        .radius(tk.r(size * 0.51))
-        .center()
-        .fill(fill)
-        .child(ic(glyph, tk.r(size * 0.532), rune::Color::WHITE))
-        .a11y_hidden()
-}
-
 fn amount(v: &Value, key: &str) -> String {
     s(v, key)
         .parse::<i128>()
@@ -886,10 +872,10 @@ fn amount(v: &Value, key: &str) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-fn figure(tk: &Tk, coin: bool, title: String, value: String, date: &str) -> El {
+fn figure(tk: &Tk, icon: El, title: String, value: String, date: &str) -> El {
     PairSize::Detail.leg(
         tk,
-        asset_icon(tk, coin, 2.35),
+        icon,
         Some(hint(tk, title)),
         value,
         false,
@@ -918,7 +904,15 @@ fn payment_flow(
     size.flow(tk, from, to, horizontal)
 }
 
-fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded: bool) -> El {
+fn movement(
+    tk: &Tk,
+    marks: AssetMarks<'_>,
+    data: &Value,
+    m: &Value,
+    index: usize,
+    wide: bool,
+    expanded: bool,
+) -> El {
     let pay = &data["payment"];
     let buying = s(data, "side") == "buy";
     let candidate = m["candidate"] == true;
@@ -930,7 +924,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     let fiat = if estimate.is_object() {
         figure(
             tk,
-            false,
+            marks.icon(tk, AssetMark::Fiat, role::ASSET_BADGE_MD),
             label("marketValue"),
             m["estimated_market_value"]
                 .as_str()
@@ -943,7 +937,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     } else {
         figure(
             tk,
-            false,
+            marks.icon(tk, AssetMark::Fiat, role::ASSET_BADGE_MD),
             label(if buying { "paid" } else { "credited" }),
             format!(
                 "{} {}",
@@ -959,7 +953,11 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     };
     let btc = figure(
         tk,
-        true,
+        marks.icon(
+            tk,
+            AssetMark::crypto(s(m, "asset"), s(m, "rail")),
+            role::ASSET_BADGE_MD,
+        ),
         label(if buying { "received" } else { "sent" }),
         amount(m, "principal_msat"),
         s(m, "occurred_at"),
@@ -1131,7 +1129,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     card
 }
 
-fn result(tk: &Tk, p: &State, data: &Value, wide: bool) -> El {
+fn result(tk: &Tk, marks: AssetMarks<'_>, p: &State, data: &Value, wide: bool) -> El {
     let count = data["candidate_count"].as_u64().unwrap_or_default() as usize;
     let title = if count == 1 && data["stale_support"] != true && data["payment_used"] != true {
         t(if s(data, "side") == "buy" {
@@ -1245,7 +1243,7 @@ fn result(tk: &Tk, p: &State, data: &Value, wide: bool) -> El {
             .filter(|(_, m)| (m["candidate"] == true) == candidate)
         {
             list = list.child(
-                movement(tk, data, m, i, wide, p.expanded == Some(i))
+                movement(tk, marks, data, m, i, wide, p.expanded == Some(i))
                     .key(format!("rc-movement-{i}")),
             );
         }
@@ -1284,6 +1282,10 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let Some(p) = current(app) else {
         return page.child(c::inline_status(tk, t("sourceFunds:case.loading")));
     };
+    let marks = AssetMarks {
+        app,
+        scale: cx.env().scale,
+    };
     let width = crate::shell::content_width(app, cx, tk);
     let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
     if p.plan.is_none() {
@@ -1305,7 +1307,7 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     if p.lookup.is_some() {
         body = body.child(c::inline_status(tk, t("sourceFunds:case.loading")));
     } else if let Some(plan) = &p.plan {
-        body = body.child(booking::view(tk, p, plan, width >= tk.r(45.)));
+        body = body.child(booking::view(tk, marks, p, plan, width >= tk.r(45.)));
     } else if let Some(message) = &p.saved {
         body = body.child(booking::success(tk, p, message));
     } else if p.pending.is_some() && p.lines.is_some() {
@@ -1329,7 +1331,7 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     } else if let Some(data) = &p.result {
         body = body
             .key("rc-payment-results")
-            .child(result(tk, p, data, width >= tk.r(43.)));
+            .child(result(tk, marks, p, data, width >= tk.r(43.)));
         let mut actions = row().center_y();
         if let (Some(i), Some(lines)) = (p.selected, &p.lines)
             && lines.len() > 1
@@ -1376,7 +1378,7 @@ pub(crate) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .child(actions),
         );
     } else if let Some(batch) = &p.batch {
-        body = body.child(list::batch(tk, p, batch, width >= tk.r(45.)));
+        body = body.child(list::batch(tk, marks, p, batch, width >= tk.r(45.)));
     } else {
         let mut entry = surface(tk)
             .key("rc-payment-entry")

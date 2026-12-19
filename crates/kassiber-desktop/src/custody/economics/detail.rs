@@ -52,7 +52,7 @@ fn price(v: &Value, key: &str, unit: &str) -> Option<Metric> {
     }
     let mut metric = Metric::new(key, value);
     metric.source = match key {
-        "out_market_value" => source(&v["benchmark"]),
+        "market_rate" | "out_market_value" => source(&v["benchmark"]),
         "in_market_value" => source(&v["in_benchmark"]),
         _ => None,
     };
@@ -77,8 +77,7 @@ fn source(quote: &Value) -> Option<String> {
     Some(format!("{name} · {sample} · {at}"))
 }
 
-// Keep rates and amounts grouped whenever both columns fit. A short set of
-// transfer fees and residuals can use the full row without an empty column.
+// Keep rates and amounts grouped whenever both columns fit.
 fn grid(tk: &Tk, width: f32, mut rates: Vec<Metric>, mut money: Vec<Metric>) -> Option<El> {
     if rates.is_empty() && money.is_empty() {
         return None;
@@ -110,7 +109,7 @@ fn grid(tk: &Tk, width: f32, mut rates: Vec<Metric>, mut money: Vec<Metric>) -> 
     )
 }
 
-pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
+pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, width: f32) -> El {
     let pad = tk.r(0.85);
     let width = width - 2. * pad;
     let mut detail = col()
@@ -118,7 +117,7 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
         .gap(tk.r(0.5))
         .px(pad)
         .pb(tk.r(0.8))
-        .child(route::view(tk, v, data, width));
+        .child(route::view(tk, marks, v, data, width));
     let unit = s(v, "currency");
     let asset = s(v, "asset");
     let trade = matches!(s(v, "kind"), "buy" | "sell");
@@ -163,15 +162,6 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
         let pair = format!("{}/{asset}", s(&v["in"], "asset"));
         money.extend(price(v, "effective_rate", &pair));
     }
-    for fee in arr(v, "fees") {
-        let key = match s(fee, "kind") {
-            "fiat" => "fee",
-            "attested" => "attested",
-            "provider" => "providerFee",
-            _ => "observedFee",
-        };
-        money.push(Metric::new(key, leg_amount(fee)));
-    }
     if !trade {
         if v["partial"] == true {
             notes.push(l("allocation"))
@@ -197,16 +187,17 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
             ""
         };
         let mut delta = format!("{sign}{}", amount(raw, unit));
-        if v["partial"] == true
-            && let Some(rate) = v["effective_premium_pct"].as_str()
-        {
+        if let Some(rate) = v["effective_premium_pct"].as_str() {
             delta.push_str(&format!("  ·  {}", percent(rate)));
         }
-        let comparison = if trade { &mut rates } else { &mut money };
-        comparison.push(Metric::new("valueDifference", delta));
-    }
-    if trade && let Some(last) = rates.last_mut() {
-        last.source = source(&v["benchmark"]);
+        money.push(Metric::new(
+            if trade {
+                "marketDifference"
+            } else {
+                "valueDifference"
+            },
+            delta,
+        ));
     }
     let journal = &v["journal"];
     for key in ["cost_basis", "gain_loss"] {

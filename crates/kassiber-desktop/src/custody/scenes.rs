@@ -22,6 +22,8 @@ fn sub(list: &[crate::app::Scene], name: &str, a: &mut App) {
 pub const SCENES: &[crate::app::Scene] = &[
     ("matches", |a| go(a, super::route::HOME)),
     ("matches-list", |a| super::economics::sample(a, None)),
+    ("matches-fees", super::economics::sample_fees),
+    ("matches-comparison", super::economics::sample_comparison),
     ("matches-buy", |a| super::economics::sample(a, Some(0))),
     ("matches-sale", |a| super::economics::sample(a, Some(1))),
     ("matches-layer", |a| super::economics::sample(a, Some(2))),

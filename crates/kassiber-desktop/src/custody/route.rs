@@ -295,7 +295,11 @@ mod tests {
         assert_eq!(a.route.0, PAYMENT);
         a.navigate("/transfers?section=payment&amount=secret");
         assert_eq!(a.route.0, HOME);
-        super::super::open_link(&mut a);
+        super::super::open_transfers(&mut a);
+        assert_eq!(a.route.0, TOOLS);
+        assert_eq!(a.custody.page.tab, None);
+        a.go_back();
+        a.navigate("/transfers?link=new");
         assert_eq!(a.route.0, "/transfers?link=new");
         assert_eq!(task(&a.route.0), TOOLS);
         a.navigate("/transfers?section=advanced&tab=components");

@@ -317,6 +317,61 @@ pub fn rail(app: &App, cx: &Cx<App>, tk: &crate::theme::Tk, rail: RailLogo, titl
     fitted(app, cx, rail.logo(tk.dark), tk.r(art), tk.r(slot)).help(title.to_owned())
 }
 
+/// The same artwork, slot and neutral fallback for holdings and paired amounts.
+#[derive(Clone, Copy)]
+pub struct AssetMarks<'a> {
+    pub app: &'a App,
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy)]
+pub enum AssetMark {
+    Rail(RailLogo),
+    Fiat,
+    Other,
+}
+
+impl AssetMark {
+    pub fn crypto(symbol: &str, rail: &str) -> Self {
+        match (symbol, rail) {
+            (_, "lightning") => Self::Rail(RailLogo::Lightning),
+            (_, "liquid") | ("LBTC" | "L-BTC", _) => Self::Rail(RailLogo::Liquid),
+            ("BTC", _) => Self::Rail(RailLogo::Onchain),
+            _ => Self::Other,
+        }
+    }
+}
+
+impl AssetMarks<'_> {
+    pub fn icon(self, tk: &crate::theme::Tk, mark: AssetMark, (art, slot): (f32, f32)) -> El {
+        let glyph = match mark {
+            AssetMark::Rail(rail) => {
+                return fitted_at(
+                    self.app,
+                    self.scale,
+                    rail.logo(tk.dark),
+                    tk.r(art),
+                    tk.r(slot),
+                );
+            }
+            AssetMark::Fiat => &crate::icons::BANKNOTE,
+            AssetMark::Other => &crate::icons::CIRCLE_DASHED,
+        };
+        row()
+            .size(tk.r(slot), tk.r(slot))
+            .center()
+            .a11y_hidden()
+            .child(
+                row()
+                    .size(tk.r(art), tk.r(art))
+                    .center()
+                    .radius(tk.r(art / 2.))
+                    .fill(tk.muted)
+                    .child(crate::ui::ic(glyph, tk.r(art * 0.6), tk.muted_fg)),
+            )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

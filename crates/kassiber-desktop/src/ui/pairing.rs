@@ -22,7 +22,7 @@ impl Size {
     ) -> El {
         let (gap, style) = match self {
             Self::Detail => (0.7, tk.txl(600.)),
-            Self::List => (0.5, tk.tsm(600.)),
+            Self::List => (0.5, tk.tsm(500.)),
         };
         row().min_w(0.).center_y().gap(tk.r(gap)).child(icon).child(
             col()
@@ -53,10 +53,6 @@ impl Size {
 
     /// Also used by editors whose legs include their own buttons and borders.
     pub fn slots(self, tk: &Tk, from: El, to: El, horizontal: bool) -> El {
-        let (gap, arrow) = match self {
-            Self::Detail => (1., 1.25),
-            Self::List => (0.65, 1.),
-        };
         if !horizontal {
             return col()
                 .w_full()
@@ -65,11 +61,19 @@ impl Size {
                 .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg).a11y_hidden())
                 .child(to);
         }
+        self.slots_with_minimum(tk, from, to, 0.)
+    }
+
+    pub fn slots_with_minimum(self, tk: &Tk, from: El, to: El, minimum: f32) -> El {
+        let (gap, arrow) = match self {
+            Self::Detail => (1., 1.25),
+            Self::List => (0.65, 1.),
+        };
         row()
             .w_full()
             .center_y()
             .gap(tk.r(gap))
-            .child(from.min_w(0.).w(0.).grow(1.))
+            .child(from.min_w(minimum).w(0.).grow(1.))
             .child(
                 row()
                     .center()
