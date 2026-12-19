@@ -16,7 +16,9 @@ use crate::{
     ui::{
         self,
         button::{Size, Variant, button, icon_button},
-        ic, pairing, surface,
+        ic, pairing,
+        reveal::{Reveal, fade},
+        surface,
     },
 };
 use rune::{Cx, El, col, row, text};
@@ -456,8 +458,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     let btn = row()
         .w_full()
         .key(format!("economics-{i}"))
-        .hover_group()
-        .hover_motion_within(track::fade(), track::fade())
+        .reveal_group()
         .px(tk.r(0.65))
         .py(tk.r(0.625))
         .child(body)

@@ -16,6 +16,7 @@ pub mod more;
 pub mod oneline;
 pub mod pairing;
 pub mod popup;
+pub mod reveal;
 pub mod table;
 
 pub use button::{copied, copy_button};

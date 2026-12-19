@@ -63,7 +63,7 @@ pub(super) fn preview(tk: &Tk, marks: AssetMarks<'_>, path: &Value, slot: f32) -
             .h_full()
             .center()
             .gap(tk.r(0.35))
-            .group_opacity(0., 1.)
+            .on_reveal()
             .group_scale(1.06)
             .a11y_hidden()
             .children(

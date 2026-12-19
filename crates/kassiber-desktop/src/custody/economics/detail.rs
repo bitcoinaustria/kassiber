@@ -250,9 +250,7 @@ fn summary(tk: &Tk, width: f32, items: Vec<Metric>) -> El {
             .child(hint(tk, m.name))
             .child(strong(tk, m.value).group_color(tk.sky.text));
         if let Some(source) = m.source {
-            cell.hover_group()
-                .hover_motion(track::fade(), track::fade())
-                .help(source)
+            cell.reveal_group().help(source)
         } else {
             cell
         }

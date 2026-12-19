@@ -3,10 +3,6 @@
 use super::super::{route::entity_id, show_transaction};
 use super::*;
 
-pub(super) fn fade() -> rune::Curve {
-    rune::Curve::tween(0.14, rune::Easing::EASE_IN_OUT)
-}
-
 // Only the core's itemized charges belong to a conversion. Keep each
 // amount in its native unit and the evidence kind available on hover.
 pub(super) struct Fee {
@@ -258,7 +254,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
         let caption = p.caption.map(|s| {
             let caption = hint(tk, s);
             if p.transaction.is_some() {
-                caption.group_opacity(0., 1.).group_color(tk.sky.text)
+                caption.on_reveal().group_color(tk.sky.text)
             } else {
                 caption
             }
@@ -269,7 +265,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 path = path.child(
                     col()
                         .key(format!("path-change-{i}"))
-                        .hover_group_shared(key.clone())
+                        .reveal_shared(key.clone())
                         .w(link)
                         .mx(-link / 2.)
                         .h(height)
@@ -300,7 +296,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 path = path.child(
                     row()
                         .key(format!("path-change-{i}"))
-                        .hover_group_shared(key.clone())
+                        .reveal_shared(key.clone())
                         .center_y()
                         .gap(tk.r(0.5))
                         .child(row().w(tk.r(1.85)).center().child(if inferred_before {
@@ -344,7 +340,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
                 .no_focus_ring()
                 .on_press(move |a: &mut App| show_transaction(a, &id, None));
         }
-        path = path.child(node.hover_group_shared(key.clone()).key(key));
+        path = path.child(node.reveal_shared(key.clone()).key(key));
     }
     path
 }
