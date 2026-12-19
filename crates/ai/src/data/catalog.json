@@ -2601,7 +2601,7 @@
     "properties": {
      "economics": {
       "type": "boolean",
-      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Use each event’s route_index in routes for possible steps and branches. Leave open ends unresolved. Never count steps twice or treat a path as ownership. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
+      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Use each event’s route_index in routes for possible steps and branches. Treat wallet_path as a local lead only. Check wallet_search.limited. Keep gaps open. Never count steps twice, assign ownership or book differences as fees. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
      },
      "limit": {
       "type": "integer",
@@ -2612,7 +2612,7 @@
      "offset": {
       "type": "integer",
       "minimum": 0,
-      "description": "Only with economics=true. Continue with next_offset. Restart if input_version changes."
+      "description": "Only with economics=true. Continue with next_offset. Restart if input_version or wallet_search.graph_revision changes."
      },
      "annual_index": {
       "type": "integer",

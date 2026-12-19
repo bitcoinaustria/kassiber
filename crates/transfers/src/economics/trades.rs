@@ -134,7 +134,7 @@ pub(super) fn journal(
     }
     for event in events {
         let body = &mut event.body;
-        if body["estimated"] == true || body["partial"] == true {
+        if body["estimated"] == true || body["partial"] == true || body["kind"] == "wallet_path" {
             continue;
         }
         let Some(Some(row)) = index.get(field(body, "transaction_id")) else {

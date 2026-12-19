@@ -15,6 +15,8 @@ for XLSX exports, [Typst](https://github.com/typst/typst) for PDF exports,
 SQLCipher through `rusqlite` for at-rest encryption, and the `keyring-core`
 store crates for opt-in native credential storage. Python, uv and the
 packages they pulled in were removed under plan 22.
+Local missing-wallet analysis shares the workspace's book-network checks
+and custody parser without adding an external graph library.
 The descriptor connection screen decodes webcam QR codes locally with the
 operating system's detector (macOS) for descriptor and BBQR import.
 The desktop app includes Rust keyring crates for AI-provider-key native

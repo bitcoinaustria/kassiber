@@ -479,13 +479,13 @@ still planned and validated in full.
 With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
 as `kassiber --machine transfers list --economics`. It cannot be combined with
 `priced: true` or `include_unlinked: true`. The response data contains
-`input_version`, `currency`, `journal_current`, `events`, `routes`, `annual`, `total`,
+`input_version`, `currency`, `journal_current`, `events`, `routes`, `wallet_search`, `annual`, `total`,
 `skipped`, `inactive_count` and `next_offset`. The two counts distinguish
 unusable observations or links from outdated P2P decisions. Missing or stale journals leave the booked
 figures unavailable. The comparison can still use the local observations.
 `limit` (1–250, default 50) and `offset` (default 0) page through events.
 Pass `next_offset` as `offset` until it is null. Restart if `input_version`
-changes. The CLI uses `--limit` and `--offset`.
+or `wallet_search.graph_revision` changes. The CLI uses `--limit` and `--offset`.
 
 For purchases and sales, `execution_rate` divides consideration by principal,
 while `effective_rate` uses the payment and wallet movement. A positive
@@ -551,6 +551,25 @@ includes `currency`, `asset`, decimal `amount` and `display_amount` rounded
 to two places for rates of one or more. This comparison uses the observed
 endpoints. It establishes no fee, ownership, lot allocation or taxable gain.
 The read leaves review decisions, journals and report readiness unchanged.
+
+**Possible missing wallets.** A `wallet_path` event links a known BTC
+outflow to a later receipt through one to three locally observed spends.
+Each spend must consume the exact previous output. There is no 24-hour
+cutoff for these paths. A hop counts one spend, so three hops do not imply
+three wallets. For example, a payment to a merchant followed by a refund
+could also explain the same path.
+
+The event has `status: "possible"`, the current custody `gap_id`, local
+transaction IDs in `out` and `in`, `occurred_at`, `received_at`, `hops`
+and an ordered list of `hops + 1` integer strings in `balances_msat`.
+`difference_msat` is the first amount minus the last. It assigns no fees.
+`competing` flags competing gap candidates. The event appears in the activity
+count only. It cannot supply an economic route, annual group or journal entry.
+
+`wallet_search` gives the whole search's `found`, `max_hops`, local graph
+revision and `limited` flag. The [local search](local-chain-analysis.md#missing-wallets-in-matches)
+uses existing gap candidates and existing observations. A limited search
+may return no paths even when other economic activity is available.
 
 `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two

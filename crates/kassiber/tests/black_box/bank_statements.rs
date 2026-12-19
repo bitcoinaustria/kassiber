@@ -873,3 +873,65 @@ fn economics_route_is_the_same_local_lead_through_cli_daemon_ai_and_mcp() {
         assert!(answers.iter().all(|a| !a.contains(private)));
     }
 }
+
+#[test]
+fn economics_missing_wallet_is_a_redacted_local_lead_on_all_surfaces() {
+    let mut book = Sandbox::book(BOOK);
+    mcp_ready(&mut book);
+    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let payload = |hash: &str, prev: &str, sats: u32| {
+        json!({
+            "txid":hash,"network":"main","chain":"bitcoin","label":"SENTINEL",
+            "vin":[{"txid":prev,"vout":0}],
+            "vout":[{"n":0,"value":sats,"scriptpubkey":format!("0014{sats:040x}")}]
+        })
+    };
+    let send = payload(&a, &"f".repeat(64), 997000);
+    let middle = payload(&b, &a, 996000);
+    let recv = payload(&c, &b, 987000);
+    book.sql(&format!("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES
+        ('left','w','p','PRIVATE-WALLET-1','custom','2025-01-01'),('right','w','p','PRIVATE-WALLET-2','custom','2025-01-01');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,external_id,external_id_kind,raw_json,created_at) VALUES
+        ('from-left','w','p','left','s','BTC','outbound',997000000,0,'2025-04-01T10:00:00Z','withdrawal','{a}','txid','{send}','2025-04-01'),
+        ('to-right','w','p','right','r','BTC','inbound',987000000,0,'2025-10-01T10:00:00Z','deposit','{c}','txid','{recv}','2025-10-01');
+        INSERT INTO chain_analysis_observations(profile_id,chain,network,txid,payload_json,source_name,observed_at) VALUES
+        ('p','bitcoin','main','{b}','{middle}','SENTINEL','2025-06-01');"));
+    let page = matches(&book);
+    assert_eq!(page["wallet_search"]["found"], 1, "{page}");
+    let path = &page["events"][0];
+    assert_eq!(path["kind"], "wallet_path");
+    assert_eq!(
+        path["balances_msat"],
+        json!(["997000000", "996000000", "987000000"])
+    );
+    let args = json!({"economics":true});
+    let ai = ai_request(&book, "ui_transfers_list", args.clone(), true, false);
+    assert_eq!(&ai["envelope"]["data"]["events"][0], path, "{ai}");
+    let meta = json!({"io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    let answers = serve(
+        &book,
+        &[
+            json!({"id":"init","jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"id":"path","jsonrpc":"2.0","method":"tools/call","params":{"_meta":meta,"name":"transfers_list","arguments":args}}),
+        ],
+    );
+    assert!(
+        answers.iter().any(|answer| answer.contains("wallet_path")
+            && answer.contains("996000000")
+            && answer.contains("possible")),
+        "{answers:?}"
+    );
+    for private in [
+        a.as_str(),
+        b.as_str(),
+        c.as_str(),
+        "001400000000",
+        "SENTINEL",
+        "PRIVATE-WALLET",
+    ] {
+        assert!(!page.to_string().contains(private));
+        assert!(!ai.to_string().contains(private));
+        assert!(answers.iter().all(|a| !a.contains(private)));
+    }
+}

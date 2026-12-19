@@ -1034,7 +1034,10 @@ personal financial data:
   transaction references, dates, assets, amounts, recognized providers,
   fees, price comparisons, possible sequences and current journal
   figures. A sequence can include up to 12 events from the same book,
-  including events outside the selected annual group or page. The wallet,
+  including events outside the selected annual group or page. Missing-wallet
+  leads include a local gap ID, endpoint IDs and dates, hop count, amounts
+  along the path and competing-candidate and coverage flags. Blockchain
+  hashes, scripts and intermediate graph identities stay local. The wallet,
   network and escrow checks stay local. Raw import fields, wallet labels, bank lines, receipt operations
   and wallet configuration stay out of this read. Opening the page starts
   no provider request. Either privacy mode hides the comparison.

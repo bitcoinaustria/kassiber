@@ -4051,6 +4051,7 @@ dependencies = [
  "kassiber-pydecimal",
  "kassiber-pyjson",
  "kassiber-pytext",
+ "kassiber-setup",
  "kassiber-store",
  "kassiber-tax-countries",
  "kassiber-transactions",

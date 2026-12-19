@@ -2,6 +2,7 @@
 //! synthesized tax inputs. Every page includes the same whole-book comparison.
 mod fees;
 mod links;
+mod missing;
 mod prices;
 mod routes;
 mod trades;
@@ -208,11 +209,13 @@ fn read(
     let mut events = Vec::new();
     let mut cache = Cache::default();
     let mut skipped = 0usize;
+    let mut unlinked = BTreeSet::new();
     // Keep private import payloads local to the source adapters. No wallet configuration,
     // free-form labels, statement lines or raw evidence are projected.
     let txs=rows(conn,
         &format!("SELECT t.id,t.wallet_id,upper(t.asset) AS asset,t.direction,t.amount,t.fee,t.amount_includes_fee,
                 lower(t.external_id) AS external_id,
+                (length(t.external_id)=64 OR instr(t.raw_json,'txid')>0) AS has_reference,
                 (coalesce(t.privacy_boundary,'')<>'' OR lower(w.kind)='bisq' OR {}
                   OR length(cast(coalesce(t.raw_json,'') AS BLOB))>262144
                   OR coalesce(t.payment_hash,'') IN (SELECT payment_hash FROM transactions
@@ -248,6 +251,21 @@ fn read(
             continue;
         };
         obs.boundary |= escrow.contains(field(&row, "external_id"));
+        if other
+            && !obs.boundary
+            && obs.asset == "BTC"
+            && obs.rail == "bitcoin"
+            && row["component_id"].is_null()
+            && row["pricing_method"] != "p2p_payment"
+            && row["has_reference"] == 1
+            && !obs.at.is_empty()
+            && matches!(
+                field(&row, "kind"),
+                "" | "unknown" | "send" | "receive" | "withdrawal" | "deposit" | "transfer"
+            )
+        {
+            unlinked.insert(id.to_owned());
+        }
         if !is_link && !other {
             if let Some(event) = trades::trade(conn, &mut cache, &currency, &obs, &row, &tx, trade)?
             {
@@ -265,6 +283,7 @@ fn read(
             skipped += 1
         }
     }
+    let coverage = missing::discover(conn, scope, &observations, &unlinked, &escrow, &mut events)?;
     events.sort_by_cached_key(|e| {
         (
             std::cmp::Reverse(instant(field(&e.body, "occurred_at"))),
@@ -299,6 +318,6 @@ fn read(
     let (page, routes) = graph.page(&events, selected.into_iter().skip(offset).take(limit));
     let next = offset.saturating_add(page.len());
     codec::from_json(&json!({"input_version":version,"currency":currency,"journal_current":fresh,
-        "events":page,"routes":routes,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
+        "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))
         .map_err(|_|AppError::new("internal_error","Invalid economic projection"))
 }

@@ -308,3 +308,165 @@ fn matching_never_crosses_bisq_returns_repeated_hashes_or_mixed_rails() {
         assert_eq!(read(c,json!({}))["routes"],json!([]),"{change}");
     }
 }
+
+fn physical_path(c: &Connection, hops: usize) {
+    // tx A pays a previously unseen script. Only the final spend is in a
+    // second imported wallet. Intermediate transactions are local references.
+    let hashes: Vec<_> = ["a", "b", "c", "d", "e"].map(|v| v.repeat(64)).to_vec();
+    for i in 0..=hops {
+        let prev = if i == 0 {
+            "f".repeat(64)
+        } else {
+            hashes[i - 1].clone()
+        };
+        let value = if i == hops { 987000 } else { 997000 - 1000 * i };
+        let raw = json!({"txid":hashes[i],"chain":"bitcoin","network":"main",
+            "vin":[{"txid":prev,"vout":0}],
+            "vout":[{"n":0,"value":value,"scriptpubkey":format!("0014{:040x}",i+1)}]})
+        .to_string();
+        if i == 0 || i == hops {
+            c.execute("UPDATE transactions SET external_id=?1,external_id_kind='txid',raw_json=?2 WHERE id=?3",
+                [hashes[i].as_str(),&raw,if i==0{"send"}else{"recv"}]).unwrap();
+        } else {
+            c.execute("INSERT INTO chain_analysis_observations(profile_id,chain,network,txid,payload_json,source_name,observed_at) VALUES('p','bitcoin','main',?1,?2,'private provider','2025-02-01')",[&hashes[i],&raw]).unwrap();
+        }
+    }
+    c.execute_batch("UPDATE transactions SET occurred_at='2025-08-01T10:00:00Z' WHERE id='recv'")
+        .unwrap();
+}
+
+#[test]
+fn local_wallet_search_uses_real_outpoints_over_months_and_stops_at_three_spends() {
+    for hops in 1..=4 {
+        let (_d, b) = book();
+        let c = b.connection();
+        physical_path(c, hops);
+        let all = read(c, json!({}));
+        if hops > 3 {
+            assert_eq!(all["wallet_search"]["found"], 0);
+            continue;
+        }
+        assert_eq!(all["wallet_search"]["found"], 1, "{all}");
+        let e = &all["events"][0];
+        assert_eq!(e["kind"], "wallet_path");
+        assert_eq!(e["status"], "possible");
+        assert_eq!(e["hops"], hops);
+        assert_eq!(e["balances_msat"][0], "997000000");
+        assert_eq!(e["balances_msat"][hops], "987000000");
+        assert_eq!(e["difference_msat"], "10000000");
+        assert!(
+            e["fees"].as_array().unwrap().is_empty()
+                && e["route_index"].is_null()
+                && e["journal"].is_null()
+        );
+        for hidden in [
+            "a".repeat(64),
+            "b".repeat(64),
+            "00140000".into(),
+            "wallet_id".into(),
+        ] {
+            assert!(!all.to_string().contains(&hidden));
+        }
+        let group = read(c, json!({"annual_index":0}));
+        assert_eq!(group["total"], 1);
+        assert_eq!(all["annual"], group["annual"]);
+        assert_eq!(all["total"], 2);
+    }
+}
+
+#[test]
+fn local_wallet_search_stops_on_stale_conflicting_or_ambiguous_evidence() {
+    for change in [
+        "DELETE FROM chain_analysis_observations",
+        "UPDATE chain_analysis_observations SET status_json='{\"removed\":true}'",
+        "UPDATE chain_analysis_observations SET network='test'",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vin[0].vout',1)",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vin[0].vout',0.2)",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vout[0].value','0.009960001')",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vout[0].asset','USDT')",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vout[0].role','change')",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.ownership_graph.payjoin',json('true'))",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vin[0].prevout.value',1);
+         INSERT INTO transaction_graph_cache SELECT 2,chain,network,txid,json_remove(payload_json,'$.vin[0].prevout'),'now','now' FROM chain_analysis_observations",
+        "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,first_seen_at,last_seen_at)
+         SELECT 'owned','w','p','a','bitcoin','main','BTC',997000000,external_id,0,external_id||':0','confirmed','then','now' FROM transactions WHERE id='send'",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vin[0].prevout.value',1)",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vin[1]',json_object('txid',txid,'vout',1))",
+        "UPDATE chain_analysis_observations SET payload_json=json_set(payload_json,'$.vout[0].value',1997000)",
+        "UPDATE transactions SET privacy_boundary='payjoin' WHERE id='send'",
+        "UPDATE transactions SET excluded=1 WHERE id='recv'",
+        "UPDATE transactions SET raw_json=json_set(raw_json,'$.observer_owned_scripts',json_array(json_extract(raw_json,'$.vout[0].scriptpubkey'))) WHERE id='send'",
+        "INSERT INTO transaction_pair_dismissals(id,workspace_id,profile_id,out_transaction_id,in_transaction_id,created_at) VALUES('dismiss','w','p','send','recv','2025-02-01')",
+        "INSERT INTO transaction_graph_cache SELECT 2,chain,network,txid,json_set(payload_json,'$.vout[0].value',995111),'now','now' FROM chain_analysis_observations",
+        "INSERT INTO transaction_graph_cache SELECT 2,chain,network,replace(txid,'b','f'),json_set(payload_json,'$.txid',replace(txid,'b','f')),'now','now' FROM chain_analysis_observations",
+        "UPDATE transactions SET external_id=(SELECT txid FROM chain_analysis_observations),external_id_kind='txid',raw_json=(SELECT payload_json FROM chain_analysis_observations) WHERE id='buy'",
+    ] {
+        let (_d,b)=book();
+        let c=b.connection();
+        physical_path(c,2);
+        c.execute_batch(change).unwrap();
+        let page=read(c,json!({}));
+        assert_eq!(page["wallet_search"]["found"],0,"{change}: {page}");
+    }
+}
+
+#[test]
+fn local_wallet_search_uses_v2_references_and_rechecks_after_removal() {
+    let (_d, b) = book();
+    let c = b.connection();
+    physical_path(c, 2);
+    c.execute_batch("INSERT INTO transaction_graph_cache SELECT 2,chain,network,txid,payload_json,'now','now' FROM chain_analysis_observations;
+    DELETE FROM chain_analysis_observations").unwrap();
+    let before = read(c, json!({"limit":1}));
+    assert_eq!(before["wallet_search"]["found"], 1);
+    assert_eq!(before["next_offset"], 1);
+    assert_eq!(read(c, json!({"offset":1}))["events"][0]["kind"], "buy");
+    c.execute_batch("UPDATE transaction_graph_cache SET schema_version=1")
+        .unwrap();
+    let after = read(c, json!({}));
+    assert_ne!(
+        before["wallet_search"]["graph_revision"],
+        after["wallet_search"]["graph_revision"]
+    );
+    assert_eq!(after["wallet_search"]["found"], 0);
+    assert_eq!(after["total"], 1);
+}
+
+#[test]
+fn incomplete_conflict_index_withholds_paths_but_preserves_the_trade() {
+    let (_d, b) = book();
+    let c = b.connection();
+    physical_path(c, 2);
+    c.execute_batch("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<12001)
+        INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,first_seen_at,last_seen_at)
+        SELECT 'coin'||i,'w','p','a','bitcoin','main','BTC',2000,printf('%064x',i),0,printf('%064x',i)||':0','confirmed','then','now' FROM seq").unwrap();
+    let page = read(c, json!({}));
+    assert_eq!(page["wallet_search"]["limited"], true);
+    assert_eq!(page["wallet_search"]["found"], 0);
+    assert_eq!(page["events"][0]["kind"], "buy");
+}
+
+#[test]
+fn a_similar_receipt_cannot_replace_the_outpoint_and_dismissal_is_respected() {
+    let (_d, b) = book();
+    let c = b.connection();
+    physical_path(c, 2);
+    c.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at)
+        VALUES('decoy','w','p','b','f3','BTC','inbound',987000000,0,'2025-08-01T10:01:00Z','deposit','2025-08-01')").unwrap();
+    let page = read(c, json!({}));
+    assert_eq!(page["wallet_search"]["found"], 1, "{page}");
+    let path = &page["events"][0];
+    assert_eq!(path["in"]["transaction_id"], "recv");
+    assert_eq!(path["competing"], true, "{path}");
+    let dismiss = json!({"action":"dismiss","gap_id":path["gap_id"],"expected_input_version":page["input_version"]});
+    execute(
+        c,
+        &SCOPE,
+        "transfers.gaps.apply",
+        &from_json(&dismiss).unwrap(),
+    )
+    .unwrap();
+    let after = read(c, json!({}));
+    assert_eq!(after["wallet_search"]["found"], 0);
+    assert_eq!(after["annual"], page["annual"]);
+}

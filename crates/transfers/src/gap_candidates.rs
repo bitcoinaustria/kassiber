@@ -98,6 +98,22 @@ pub(super) fn load(c: &Connection, scope: &Scope<'_>) -> Result<Loaded> {
 /// claims neither the stored gap inputs nor journal transfer entries suppress
 /// a boundary, whatever the journal's freshness.
 pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool) -> Result<Loaded> {
+    search(c, scope, journal_claims, false)?.ok_or_else(|| internal("Missing gap search"))
+}
+
+/// A malformed historical row can prevent gap normalization. Keep unrelated
+/// economic activity visible while surfacing a limited search. Storage and
+/// review failures still propagate.
+pub(super) fn for_discovery(c: &Connection, scope: &Scope<'_>) -> Result<Option<Loaded>> {
+    search(c, scope, true, true)
+}
+
+fn search(
+    c: &Connection,
+    scope: &Scope<'_>,
+    journal_claims: bool,
+    advisory: bool,
+) -> Result<Option<Loaded>> {
     let profile = profile(c, scope)?;
     let count = integer(&value(&profile, "active_count"))?;
     let count = i64::try_from(count).map_err(|_| internal("transaction count overflow"))?;
@@ -162,8 +178,11 @@ pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool)
         }
         accounting.clone_from(&ignored);
     }
-    let result = gaps::compute(&worklist, large, &ignored, &accounting, 250)
-        .map_err(|message| search_error(&worklist, message))?;
+    let result = match gaps::compute(&worklist, large, &ignored, &accounting, 250) {
+        Ok(v) => v,
+        Err(_) if advisory && gaps::normalization_failure(&worklist).is_some() => return Ok(None),
+        Err(message) => return Err(search_error(&worklist, message)),
+    };
     let journal_status = if count == 0 {
         "no_transactions"
     } else if !truthy(&value(&profile, "last_processed_at")) {
@@ -178,11 +197,11 @@ pub(super) fn load_with(c: &Connection, scope: &Scope<'_>, journal_claims: bool)
         .into_iter()
         .filter(|r| !ignored.contains(kassiber_pytext::strip(r["id"].as_str().unwrap_or_default())))
         .collect();
-    Ok(Loaded {
+    Ok(Some(Loaded {
         result: codec::from_json(&result).map_err(internal)?,
         display_rows,
         journal_status,
-    })
+    }))
 }
 
 pub(super) fn find(c: &Connection, scope: &Scope<'_>, gap: &str) -> Result<Value> {
