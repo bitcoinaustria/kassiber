@@ -33,6 +33,7 @@ fn args(ns: &Namespace) -> Value {
         ("line", "line_ids"),
         ("line_id", "line_id"),
         ("amount", "amount"),
+        ("estimate", "estimate"),
         ("booking_date", "booking_date"),
         ("days", "days"),
         ("row", "row"),

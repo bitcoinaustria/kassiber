@@ -131,7 +131,9 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [ ] **E4 + H0–H2** — Add a reviewed opt-in BIP-329 round trip for selected
   labels. Expand [watch-only comparison](docs/plan/32-privacy-coin-control.md)
   scenarios with omitted and unknown inputs. Preserve the no-spending boundary.
-- [ ] **F0–F2** — Add minimal durable evidence, separate economic confirmation
+- [x] **F0** — Search around an approximate P2P trade date without payment
+  evidence and estimate eligible movements from local historical quotes.
+- [ ] **F1–F2** — Add minimal durable evidence, separate economic confirmation
   and annual premium summaries after Review’s [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
   Test competing payments, decoys and exclusion of unselected personal records.
 - [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)

@@ -269,6 +269,35 @@ fn p2p_is_a_transient_scoped_comparison_across_cli_daemon_and_mcp() {
     let response: Value = serde_json::from_str(&daemon[0]).unwrap();
     assert_eq!(&response["data"], data, "{daemon:?}");
 
+    let estimate = json!({"estimate":"sell","booking_date":"2025-03-08","currency":"EUR","days":7});
+    let result = sandbox
+        .machine(&[
+            "source-funds",
+            "bank-lines",
+            "p2p",
+            "--estimate",
+            "sell",
+            "--booking-date",
+            "2025-03-08",
+            "--currency",
+            "EUR",
+            "--days",
+            "7",
+        ])
+        .json();
+    let daemon = sandbox.daemon(&[
+        json!({"request_id":"estimate","kind":"ui.source_funds.bank_lines.p2p","args":estimate}),
+    ]);
+    let response: Value = serde_json::from_str(&daemon[0]).unwrap();
+    assert_eq!(response["data"], result["data"]);
+    assert_eq!(response["data"]["candidate_count"], 1, "{result}");
+    assert_eq!(response["data"]["payment"], Value::Null);
+    let sale = movement(&response["data"], "sale");
+    assert_eq!(sale["estimated_market_value"], "940.00");
+    assert_eq!(sale["fee_msat"], "1000");
+    assert_eq!(sale["premium_percent"], Value::Null);
+    assert_eq!(sale["implied_rate"], Value::Null);
+
     let file = sandbox.path("SENTINEL-FILE.csv");
     std::fs::write(
         &file,
@@ -308,8 +337,15 @@ fn p2p_is_a_transient_scoped_comparison_across_cli_daemon_and_mcp() {
             json!({"id":"init","jsonrpc":"2.0","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
             json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
             call("ok", input),
+            call("estimate", estimate),
             call("bad", json!({"file_path":file,"row":2})),
         ],
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|a| a.contains("estimated_market_value") && a.contains("940.00")),
+        "{answers:?}"
     );
     assert!(
         answers

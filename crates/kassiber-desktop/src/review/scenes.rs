@@ -277,6 +277,12 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.navigate(super::payments::ROUTE);
         super::prime(a);
     }),
+    ("review-p2p-estimate", |a| {
+        super::payments::estimate_scene(a, false)
+    }),
+    ("review-p2p-estimate-result", |a| {
+        super::payments::estimate_scene(a, true)
+    }),
     ("review-reconcile-tools", |a| reconcile(a, true)),
     ("review-reconcile-light", |a| {
         a.prefs.theme = ThemeMode::Light;

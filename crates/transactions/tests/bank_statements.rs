@@ -1068,6 +1068,57 @@ fn p2p(conn: &Connection, args: Value) -> kassiber_transactions::bank_statements
 }
 
 #[test]
+fn p2p_estimate_without_a_payment_preserves_unknowns_and_exclusions() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    let args = || {
+        dict([
+            ("estimate", s("buy")),
+            ("currency", s("EUR")),
+            ("booking_date", s("2025-03-08")),
+        ])
+    };
+    let first = |data: &Value| list(get(data, "movements").unwrap())[0].clone();
+    conn.execute_batch(
+        "INSERT INTO rates_cache(pair,timestamp,rate,rate_exact,source,fetched_at,granularity)
+        VALUES('BTC-EUR','2025-03-05T09:00:00Z',47001,'47000','manual','2025','minute')",
+    )
+    .unwrap();
+    let excluded = first(&p2p(conn, args()).unwrap());
+    assert_eq!(get(&excluded, "estimated_market_value"), Some(&Value::Null));
+    conn.execute_batch("UPDATE wallets SET kind='custom'; UPDATE transactions SET kind='deposit',fiat_value_exact=NULL,amount_includes_fee=0").unwrap();
+    let result = p2p(conn, args()).unwrap();
+    assert_eq!(int(&result, "candidate_count"), 1);
+    for k in [
+        "payment",
+        "competing_payments",
+        "payment_used",
+        "stale_support",
+    ] {
+        assert_eq!(get(&result, k), Some(&Value::Null));
+    }
+    let projected = ai_projection(&result);
+    assert_eq!(text(&first(&projected), "estimated_market_value"), "940.00");
+    assert_eq!(get(&first(&projected), "implied_rate"), Some(&Value::Null));
+    conn.execute_batch("UPDATE rates_cache SET timestamp='2025-03-05T10:01:00Z'")
+        .unwrap();
+    let unpriced = first(&p2p(conn, args()).unwrap());
+    assert_eq!(get(&unpriced, "candidate"), Some(&Value::Bool(true)));
+    assert_eq!(get(&unpriced, "estimated_market_value"), Some(&Value::Null));
+    assert!(list(get(&unpriced, "reasons").unwrap()).contains(&s("no_benchmark")));
+    for (field, v) in [
+        ("estimate", "unknown"),
+        ("amount", "-900"),
+        ("line_id", "line"),
+        ("booking_date", "2025-02-29"),
+    ] {
+        let mut bad = args();
+        kassiber_envelope::set(&mut bad, field, s(v));
+        assert_eq!(p2p(conn, bad).unwrap_err().code, "validation");
+    }
+}
+
+#[test]
 fn p2p_rechecks_changed_support_and_never_resurrects_a_payment() {
     let (dir, book) = book();
     let conn = book.connection();

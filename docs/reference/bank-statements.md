@@ -125,9 +125,10 @@ for receipts and a credit looks for sends. Choose one input per search.
 kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03 --days 3
 kassiber --machine source-funds bank-lines p2p --line LINE_ID
 kassiber --machine source-funds bank-lines p2p --file statement.csv --row 2
+kassiber --machine source-funds bank-lines p2p --estimate sell --currency EUR --booking-date 2025-03-08 --days 7
 ```
 
-The last form reads an auto-detected CSV or CAMT.053 once. Choose the
+The file form reads an auto-detected CSV or CAMT.053 once. Choose the
 one-based CSV row (including headers) or CAMT entry. A CSV needs no account
 for this comparison. The preview keeps no file, statement lines, account,
 banking text, decision or payment in the book. Nothing enters a backup or
@@ -142,8 +143,13 @@ comparison uses only the booking date, signed amount and currency. It stops
 at the first possible trade or error. You can stop early and choose a line
 yourself. This works without opening a source-of-funds case. The separate statement attachment in Source of Funds
 retains the file as evidence. Privacy mode hides the comparison.
-The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts
-`line_id` or the three strings `amount`, `currency` and `booking_date`.
+When the payment amount is lost, select **Search without a payment record**
+in Review. Search around an approximate date for sends (sale) or receipts
+(purchase). The desktop starts at ±7 days and offers the same day or a radius
+of 3, 7, 14 or 31 days. CLI and agent requests default to ±3 days.
+The daemon and AI read `ui.source_funds.bank_lines.p2p` accepts `line_id`,
+or `currency` and `booking_date` with exactly one of `amount` and
+`estimate` (`buy` or `sell`).
 Only the CLI accepts a file directly on this comparison operation.
 Each search reads the current book, decisions
 and local cache in a single snapshot. Run it again after changing inputs.
@@ -171,6 +177,14 @@ and local cache in a single snapshot. Run it again after changing inputs.
   a 6.38% premium over EUR 47,000/BTC. The display rounds to two places,
   half even. A price above five times or below one fifth of the benchmark
   is shown as a counterexample to check for decimal errors.
+
+For an estimate, `estimate.around_date` is the search center. Each eligible
+movement's `estimated_market_value` uses its principal after separating
+network fees and the same local benchmark described above. For example,
+0.020 BTC at EUR 47,000/BTC gives a reference value of EUR 940.00.
+Excluded movements and missing quotes have a null estimate. The movement
+remains visible even without a quote. The actual payment, payment checks,
+implied rate and premium are null. No payment is invented or reserved.
 
 These are one-to-one hypotheses. Review the economic event and any fees
 in the book before linking evidence separately. For a possible own transfer

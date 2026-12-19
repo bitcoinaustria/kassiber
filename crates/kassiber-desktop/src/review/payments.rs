@@ -30,6 +30,7 @@ const FILE: &str = "review.payments.file";
 enum Source {
     #[default]
     Manual,
+    Estimate,
     File,
     Saved,
 }
@@ -53,6 +54,8 @@ pub(super) struct State {
     scanning: bool,
     checked: usize,
     expanded: Option<usize>,
+    show_excluded: bool,
+    radius: Option<u8>,
 }
 
 impl State {
@@ -85,6 +88,7 @@ impl State {
         self.scanning = false;
         self.checked = 0;
         self.expanded = None;
+        self.show_excluded = false;
         self.lines = None;
         self.pending = None;
         self.error = None;
@@ -206,6 +210,7 @@ fn request(app: &mut App, kind: &str, mut args: Value, key: &'static str) {
     let p = app.review.payments.as_mut().unwrap();
     p.error = None;
     p.result = None;
+    p.show_excluded = false;
     p.bind();
     p.pending = Some(ticket);
 }
@@ -237,6 +242,7 @@ fn clear_result(app: &mut App) {
         p.pending = None;
         p.result = None;
         p.expanded = None;
+        p.show_excluded = false;
         p.error = None;
         p.selected = None;
     }
@@ -247,6 +253,10 @@ fn choose(app: &mut App, source: Source) {
         return;
     }
     reset(app, source);
+    if source == Source::Estimate {
+        let currency = crate::format::book_currency(app);
+        edit(app).currency = TextEdit::new(currency);
+    }
     if source == Source::Saved {
         request(
             app,
@@ -331,6 +341,7 @@ pub(super) fn reply(app: &mut App, key: &str, r: &Reply) {
             }
             FILE => "fileError",
             LINES => "savedError",
+            _ if p.source == Source::Estimate => "estimateError",
             _ => "error",
         });
     } else if key == SEARCH {
@@ -422,6 +433,84 @@ fn manual_args(p: &State, german: bool) -> Value {
         }
     }
     json!({"amount":amount,"currency":p.currency.text.trim(),"booking_date":p.booking.text.trim()})
+}
+
+fn estimate_args(p: &State, side: &str) -> Value {
+    json!({"estimate":side, "currency":p.currency.text.trim(),
+        "booking_date":p.booking.text.trim(), "days":p.radius.unwrap_or(7)})
+}
+
+fn estimate(tk: &Tk, p: &State) -> El {
+    let radii = [0, 3, 7, 14, 31]
+        .into_iter()
+        .map(|days| {
+            let name = if days == 0 {
+                label("sameDay")
+            } else {
+                tr("review:payments.radius", &[("days", &days.to_string())])
+            };
+            crate::ui::segment(
+                tk,
+                &format!("rc-window-{days}"),
+                name,
+                p.radius.unwrap_or(7) == days,
+            )
+            .on_press(move |a: &mut App| {
+                clear_result(a);
+                edit(a).radius = Some(days);
+            })
+        })
+        .collect();
+    let search = |side: &'static str| {
+        button(
+            tk,
+            format!("rc-estimate-{side}"),
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::SEARCH),
+            &label(side),
+            ready(p)
+                && p.pending.is_none()
+                && !p.booking.text.trim().is_empty()
+                && !p.currency.text.trim().is_empty(),
+        )
+        .on_press(move |a: &mut App| {
+            if let Some(p) = current(a).filter(|p| p.source == Source::Estimate) {
+                request(a, COMPARE, estimate_args(p, side), SEARCH);
+            }
+        })
+    };
+    col()
+        .w_full()
+        .gap(tk.r(0.9))
+        .child(
+            row()
+                .w_full()
+                .gap(tk.r(0.75))
+                .child(
+                    field(tk, "around", "2025-03-05", &p.booking, |a| {
+                        &mut edit(a).booking
+                    })
+                    .w(0.)
+                    .grow(2.),
+                )
+                .child(
+                    field(tk, "currency", "EUR", &p.currency, |a| {
+                        &mut edit(a).currency
+                    })
+                    .w(0.)
+                    .grow(1.),
+                ),
+        )
+        .child(row().child(crate::ui::segmented(tk, radii)))
+        .child(hint(tk, label("estimateHint")))
+        .child(
+            row()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .child(search("sell"))
+                .child(search("buy")),
+        )
 }
 
 fn manual(tk: &Tk, p: &State) -> El {
@@ -609,12 +698,12 @@ fn figure(tk: &Tk, coin: bool, title: String, value: String, date: &str) -> El {
                 .gap(tk.r(0.16))
                 .child(hint(tk, title))
                 .child(text(value).font(c::tnum(tk.txl(600.))).color(tk.fg).wrap())
-                .child(
+                .children((!date.is_empty()).then(|| {
                     text(super::display_date(date))
                         .font(tk.txs(400.))
                         .color(tk.muted_fg)
-                        .wrap(),
-                ),
+                        .wrap()
+                })),
         )
 }
 
@@ -622,22 +711,41 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     let pay = &data["payment"];
     let buying = s(data, "side") == "buy";
     let candidate = m["candidate"] == true;
-    let currency = s(pay, "currency");
-    let fiat = figure(
-        tk,
-        false,
-        label(if buying { "paid" } else { "credited" }),
-        format!(
-            "{} {}",
-            number(if buying {
-                s(pay, "amount").trim_start_matches('-')
-            } else {
-                s(pay, "amount")
-            }),
-            currency
-        ),
-        s(pay, "booking_date"),
+    let estimate = &data["estimate"];
+    let currency = s(
+        if estimate.is_object() { estimate } else { pay },
+        "currency",
     );
+    let fiat = if estimate.is_object() {
+        figure(
+            tk,
+            false,
+            label("marketValue"),
+            m["estimated_market_value"]
+                .as_str()
+                .map(|v| format!("≈ {} {currency}", number(v)))
+                .unwrap_or_else(|| "—".into()),
+            m["estimated_market_value"]
+                .as_str()
+                .map_or("", |_| s(&m["benchmark"], "timestamp")),
+        )
+    } else {
+        figure(
+            tk,
+            false,
+            label(if buying { "paid" } else { "credited" }),
+            format!(
+                "{} {}",
+                number(if buying {
+                    s(pay, "amount").trim_start_matches('-')
+                } else {
+                    s(pay, "amount")
+                }),
+                currency
+            ),
+            s(pay, "booking_date"),
+        )
+    };
     let btc = figure(
         tk,
         true,
@@ -746,7 +854,9 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
         );
     }
     for reason in arr(m, "reasons").iter().filter_map(Value::as_str) {
-        if reason == "no_benchmark" && candidate && !expanded {
+        if (reason == "payment_used" && data["payment_used"] == true)
+            || (reason == "no_benchmark" && (!candidate || !expanded || estimate.is_object()))
+        {
             continue;
         }
         card = card.child(hint(tk, t(&format!("review:payments.reason.{reason}"))));
@@ -819,7 +929,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
     card
 }
 
-fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
+fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>, show_excluded: bool) -> El {
     let count = data["candidate_count"].as_u64().unwrap_or_default() as usize;
     let title = if count == 1 && data["stale_support"] != true && data["payment_used"] != true {
         t(if s(data, "side") == "buy" {
@@ -837,7 +947,28 @@ fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
             .role("status")
             .wrap(),
     );
-    if arr(data, "movements").is_empty() {
+    let movements = arr(data, "movements");
+    if data["estimate"].is_object() {
+        list = list.child(hint(
+            tk,
+            tr(
+                "review:payments.estimateResult",
+                &[
+                    (
+                        "date",
+                        &super::display_date(s(&data["estimate"], "around_date")),
+                    ),
+                    ("days", &data["days"].to_string()),
+                ],
+            ),
+        ));
+        if movements
+            .iter()
+            .any(|m| m["candidate"] == true && m["estimated_market_value"].is_null())
+        {
+            list = list.child(hint(tk, label("missingQuote")));
+        }
+    } else if movements.is_empty() {
         let pay = &data["payment"];
         list = list.child(hint(
             tk,
@@ -867,7 +998,38 @@ fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
         list = list.child(hint(tk, tc("review:payments.competitors", n as usize, &[])));
     }
     for candidate in [true, false] {
-        for (i, m) in arr(data, "movements")
+        if !candidate {
+            let excluded = movements.iter().filter(|m| m["candidate"] != true).count();
+            if excluded == 0 {
+                break;
+            }
+            list = list.child(
+                row().child(
+                    button(
+                        tk,
+                        "rc-exclusions",
+                        Variant::Ghost,
+                        Size::Sm,
+                        Some(if show_excluded {
+                            &I::CHEVRON_UP
+                        } else {
+                            &I::CHEVRON_DOWN
+                        }),
+                        &tc("review:payments.exclusions", excluded, &[]),
+                        true,
+                    )
+                    .expanded(show_excluded)
+                    .on_press(|a: &mut App| {
+                        let p = edit(a);
+                        p.show_excluded = !p.show_excluded;
+                    }),
+                ),
+            );
+            if !show_excluded {
+                break;
+            }
+        }
+        for (i, m) in movements
             .iter()
             .enumerate()
             .filter(|(_, m)| (m["candidate"] == true) == candidate)
@@ -881,6 +1043,11 @@ fn result(tk: &Tk, data: &Value, wide: bool, expanded: Option<usize>) -> El {
 fn source_link(tk: &Tk, source: Source) -> El {
     let (key, icon, title) = match source {
         Source::Manual => ("rc-payment-manual", &I::PLUS, "review:checks.manual"),
+        Source::Estimate => (
+            "rc-payment-estimate",
+            &I::HISTORY,
+            "review:payments.estimate",
+        ),
         Source::File => ("rc-payment-file", &I::FILE_UP, "review:checks.statement"),
         Source::Saved => ("rc-payment-saved", &I::LANDMARK, "review:checks.saved"),
     };
@@ -911,9 +1078,13 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let width = crate::shell::content_width(app, cx, tk);
     let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
     if let Some(data) = &p.result {
-        body =
-            body.key("rc-payment-results")
-                .child(result(tk, data, width >= tk.r(43.), p.expanded));
+        body = body.key("rc-payment-results").child(result(
+            tk,
+            data,
+            width >= tk.r(43.),
+            p.expanded,
+            p.show_excluded,
+        ));
         let mut actions = row().center_y();
         if let (Some(i), Some(lines)) = (p.selected, &p.lines)
             && lines.len() > 1
@@ -932,7 +1103,9 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 .on_press(move |a: &mut App| compare_line(a, next, false)),
             );
         }
-        let title = if p.lines.is_some() {
+        let title = if p.source == Source::Estimate {
+            "review:payments.editSearch"
+        } else if p.lines.is_some() {
             "review:checks.more"
         } else {
             "review:checks.edit"
@@ -1001,10 +1174,10 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                     .level(2)
                     .wrap()
             }))
-            .child(if p.source == Source::Manual {
-                manual(tk, p)
-            } else {
-                line_list(tk, p)
+            .child(match p.source {
+                Source::Manual => manual(tk, p).key("rc-payment-manual-form"),
+                Source::Estimate => estimate(tk, p).key("rc-payment-estimate-form"),
+                Source::File | Source::Saved => line_list(tk, p).key("rc-payment-lines"),
             });
         if let Some(key) = p.error {
             entry = entry.child(
@@ -1019,10 +1192,15 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             entry = entry.child(c::inline_status(tk, t("sourceFunds:case.loading")));
         }
         let links = row().w_full().flex_wrap().gap(tk.r(0.5)).children(
-            [Source::File, Source::Manual, Source::Saved]
-                .into_iter()
-                .filter(|s| *s != p.source || (*s == Source::Saved && p.error.is_some()))
-                .map(|s| source_link(tk, s)),
+            [
+                Source::File,
+                Source::Manual,
+                Source::Saved,
+                Source::Estimate,
+            ]
+            .into_iter()
+            .filter(|s| *s != p.source || (*s == Source::Saved && p.error.is_some()))
+            .map(|s| source_link(tk, s)),
         );
         body = body.child(entry).child(links);
     }
@@ -1032,6 +1210,30 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             .justify_center()
             .child(body.child(hint(tk, label("local")))),
     )
+}
+
+/// Synthetic example with one priced send and one excluded own transfer.
+pub(super) fn estimate_scene(a: &mut App, results: bool) {
+    a.navigate(ROUTE);
+    super::prime(a);
+    choose(a, Source::Estimate);
+    let p = edit(a);
+    p.booking = TextEdit::new("2025-03-08");
+    p.currency = TextEdit::new("EUR");
+    if results {
+        p.bind();
+        p.result = Some(json!({
+            "advisory_only":true, "estimate":{"around_date":"2025-03-08","currency":"EUR"},
+            "side":"sell", "days":7, "candidate_count":1,
+            "movements":[
+                {"candidate":true,"transaction_id":"example-sale","asset":"BTC","rail":"bitcoin","principal_msat":"2000000000","fee_msat":"1000",
+                 "occurred_at":"2025-03-03T11:04:00Z","estimated_market_value":"940.00",
+                 "benchmark":{"timestamp":"2025-03-03T10:59:00Z","rate":"47000","source":"manual","granularity":"minute"}},
+                {"candidate":false,"transaction_id":"example-own","asset":"BTC","rail":"bitcoin","principal_msat":"1000000000","fee_msat":"1000",
+                 "occurred_at":"2025-03-03T11:08:00Z","reasons":["possible_own_transfer"]}
+            ]
+        }));
+    }
 }
 
 #[cfg(test)]
@@ -1065,6 +1267,29 @@ mod tests {
         p.result = None;
         id
     }
+    #[test]
+    fn estimate_has_no_payment_and_changing_the_date_invalidates_it() {
+        let mut a = app();
+        choose(&mut a, Source::Estimate);
+        let p = edit(&mut a);
+        p.booking = TextEdit::new("2025-03-08");
+        p.radius = Some(31);
+        assert_eq!(
+            estimate_args(p, "sell"),
+            json!({"booking_date":"2025-03-08","currency":"EUR","estimate":"sell","days":31})
+        );
+        let stale = pending(&mut a, COMPARE, SEARCH);
+        edit(&mut a).booking = TextEdit::new("2025-03-09");
+        answer(
+            &mut a,
+            &stale,
+            COMPARE,
+            json!({"advisory_only":true,"candidate_count":1}),
+        );
+        a.pump();
+        assert!(current(&a).unwrap().result.is_none());
+    }
+
     #[test]
     fn smart_import_checks_rows_in_order_and_stops_at_the_first_candidate() {
         let mut a = app();

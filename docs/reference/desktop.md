@@ -565,6 +565,11 @@ prefilled watch-only review with sync off.
 Review the date ranges and suggested sources. Smart Import includes
 supported crypto automatically when setting up a mixed export. Open
 **Review → Tools → Find a P2P trade** to compare a payment manually.
+If the payment is lost, choose **Search without a payment record**. Set an
+approximate date, currency and window, then search for a sale or purchase.
+The [historical estimate](bank-statements.md#compare-a-missing-p2p-trade)
+uses cached prices. The actual payment remains unknown. Expand the excluded
+movements to see why they were set aside.
 **Find payments** on a recognized statement checks up to 20 preview lines
 locally and stops at the first possible trade or error. Leaving the check
 discards the selection. Saving a statement as evidence is a separate action.

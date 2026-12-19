@@ -9121,7 +9121,7 @@
   {
    "name": "ui.source_funds.bank_lines.p2p",
    "wire_name": "ui_source_funds_bank_lines_p2p",
-   "description": "Preview possible P2P trades for one bank line by line_id or a signed manual amount, fiat currency and booking_date (YYYY-MM-DD). A debit is negative. Show competing payments, exclusions and unknowns. Read only. Never infer ownership, basis or a trade, or accept a preview as evidence.",
+   "description": "Preview possible P2P trades for one bank line by line_id or a signed manual amount, fiat currency and booking_date (YYYY-MM-DD). A debit is negative. Without a payment use estimate, currency and an approximate booking_date. Estimated market value is a local price reference only. Actual payment, fees in fiat and premium remain unknown. Show competing payments, exclusions and unknowns. Read only. Never infer ownership, basis or a trade, or accept a preview as evidence.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -9131,6 +9131,11 @@
      },
      "amount": {
       "type": "string"
+     },
+     "estimate": {
+      "type": "string",
+      "enum": ["buy", "sell"],
+      "description": "Only when the payment is missing. Do not combine with amount or line_id."
      },
      "currency": {
       "type": "string"

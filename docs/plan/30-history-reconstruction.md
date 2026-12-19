@@ -10,7 +10,9 @@ E private claims. Keep manual investigation available without any model.
 The [read-only P2P comparison](../reference/bank-statements.md#compare-a-missing-p2p-trade)
 implements the initial F0–F2 investigation. It includes manual entry,
 transient CLI and desktop row selection, existing bank lines, local premium previews
-and conservative exclusions across rails. Durable minimal evidence, trade
+and conservative exclusions across rails. When the payment is unavailable,
+an approximate date and direction can locate candidate movements. A cached
+quote supplies an advisory market value. Durable minimal evidence, trade
 confirmation, comparable annual summaries and intermediary path discovery
 remain separate work. The preview cannot change accounting.
 

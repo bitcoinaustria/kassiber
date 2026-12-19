@@ -4,7 +4,7 @@ use super::{fiat, invalid, iso_date, matching, store, Money, ParseOptions, Resul
 use crate::documents::text;
 use crate::sql::{error, rows, Scope};
 use kassiber_custody::{codec, components::review};
-use kassiber_envelope::{dict, get, s, AppError};
+use kassiber_envelope::{dict, get, s, set, AppError};
 use kassiber_pydecimal::{finite_price, Context, Decimal, Rounding};
 use kassiber_pyjson::Value;
 use kassiber_store::rusqlite::{params, Connection};
@@ -34,9 +34,16 @@ pub fn payment_rows(bytes: &[u8]) -> Result<Value> {
     ))
 }
 
+#[derive(Clone, Copy)]
+enum PaymentValue {
+    Known(Money),
+    EstimateBuy,
+    EstimateSell,
+}
+
 #[derive(Clone)]
 struct Payment {
-    amount: Money,
+    value: PaymentValue,
     currency: String,
     booking: String,
     value_date: Option<String>,
@@ -75,11 +82,25 @@ fn date(raw: &str) -> Option<String> {
 
 impl Payment {
     fn parse(args: &Value) -> Result<Self> {
+        let value = if supplied(args, "estimate") {
+            if supplied(args, "amount") {
+                return Err(invalid("Choose an amount or an estimate, never both"));
+            }
+            match text(args, "estimate") {
+                "buy" => PaymentValue::EstimateBuy,
+                "sell" => PaymentValue::EstimateSell,
+                _ => return Err(invalid("Use buy or sell for estimate")),
+            }
+        } else {
+            PaymentValue::Known(
+                Money::parse(text(args, "amount"))
+                    .ok_or_else(|| invalid("Use a signed decimal amount in fiat"))?,
+            )
+        };
         Ok(Self {
             booking: date(text(args, "booking_date"))
                 .ok_or_else(|| invalid("Use a booking_date in YYYY-MM-DD format"))?,
-            amount: Money::parse(text(args, "amount"))
-                .ok_or_else(|| invalid("Use a signed decimal amount in fiat"))?,
+            value,
             currency: fiat(text(args, "currency"), "Payment")?,
             value_date: date(text(args, "value_date")),
             file_peers: 0,
@@ -95,7 +116,7 @@ impl Request {
             return Self::from_args(args);
         }
         let days = days(args)?;
-        if ["amount", "currency", "booking_date", "line_id"]
+        if ["amount", "currency", "booking_date", "line_id", "estimate"]
             .iter()
             .any(|k| supplied(args, k))
         {
@@ -131,7 +152,7 @@ impl Request {
             })
             .count();
         let payment = Payment {
-            amount: line.amount,
+            value: PaymentValue::Known(line.amount),
             currency: line.currency.clone(),
             booking: line.booking_date.clone(),
             value_date: line.value_date.clone(),
@@ -154,7 +175,7 @@ impl Request {
         let payment = if supplied(args, "line_id") {
             let id = text(args, "line_id").trim();
             if id.is_empty()
-                || ["amount", "currency", "booking_date"]
+                || ["amount", "currency", "booking_date", "estimate"]
                     .iter()
                     .any(|k| supplied(args, k))
             {
@@ -243,6 +264,19 @@ fn quotes(conn: &Connection, payment: &Payment, days: i64) -> Result<BTreeMap<i6
         });
     }
     Ok(out)
+}
+
+/// Value of the observed principal at the local quote. No payment, spread
+/// or fiat fees can be recovered from this calculation.
+fn market_value(principal: i64, quote: &Quote) -> Result<Value> {
+    let ctx = Context::new(128, Rounding::HalfEven);
+    quote
+        .rate
+        .mul(&Decimal::from(principal), &ctx)
+        .and_then(|v| v.div(&Decimal::from(100_000_000_000_i64), &ctx))
+        .and_then(|v| v.to_fixed_places(2, Rounding::HalfEven))
+        .map(s)
+        .map_err(|_| invalid("Market value is outside the supported range"))
 }
 
 fn comparison(
@@ -389,13 +423,17 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
             (Payment::parse(&row)?, Some(id.as_str()), None)
         }
     };
-    if payment.amount.is_zero() {
-        return Err(invalid("Choose a nonzero fiat payment"));
-    }
+    let (amount, debit) = match payment.value {
+        PaymentValue::Known(v) if v.is_zero() => {
+            return Err(invalid("Choose a nonzero fiat payment"))
+        }
+        PaymentValue::Known(v) => (Some(v), v.is_negative()),
+        PaymentValue::EstimateBuy => (None, true),
+        PaymentValue::EstimateSell => (None, false),
+    };
     let days = request.days;
-    let debit = payment.amount.is_negative();
     let mut payment_ids = BTreeSet::new();
-    if tables {
+    if let Some(value) = amount.filter(|_| tables) {
         for row in rows(
             conn,
             "SELECT id FROM bank_statement_lines WHERE profile_id=?1 AND currency=?2 AND amount=?3
@@ -403,7 +441,7 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
             params![
                 profile,
                 payment.currency,
-                payment.amount.canonical(),
+                value.canonical(),
                 payment.booking,
                 format!("-{days} days"),
                 format!("+{days} days")
@@ -513,13 +551,13 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
             !matches!(network.as_deref(), Some("main" | "liquidv1")),
             "unsupported_network",
         );
-        let amount = review::boundary_amounts(&row).ok();
-        let fee = amount
+        let boundary = review::boundary_amounts(&row).ok();
+        let fee = boundary
             .as_ref()
             .and_then(|v| v["fee_msat"].as_i64())
             .filter(|n| *n >= 0 && row["fee"].is_i64())
             .filter(|n| debit || row["amount_includes_fee"] == 0 || *n > 0);
-        let principal = amount
+        let principal = boundary
             .as_ref()
             .and_then(|v| v["principal_msat"].as_i64())
             .filter(|n| {
@@ -539,8 +577,8 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
         let when = instant(at);
         exclude(when.is_none(), "unknown_time");
         let quote = when.and_then(|us| rates.range(us - DAY..=us).next_back().map(|(_, q)| q));
-        let (rate, premium, extreme) = match principal {
-            Some(n) if reasons.is_empty() => comparison(payment.amount, n, quote)?,
+        let (rate, premium, extreme) = match (amount, principal) {
+            (Some(value), Some(n)) if reasons.is_empty() => comparison(value, n, quote)?,
             _ => (Value::Null, Value::Null, false),
         };
         if extreme {
@@ -570,7 +608,7 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
                 ),
             ])
         });
-        results.push(dict([
+        let mut movement = dict([
             ("transaction_id", s(id)),
             ("candidate", Value::Bool(candidate)),
             ("reasons", Value::List(reasons)),
@@ -592,31 +630,55 @@ fn search(conn: &Connection, scope: &Scope<'_>, request: &Request) -> Result<Val
             ("implied_rate", rate),
             ("premium_percent", premium),
             ("benchmark", benchmark),
-        ]));
+        ]);
+        if amount.is_none() {
+            let estimate = match (candidate, principal, quote) {
+                (true, Some(n), Some(q)) => market_value(n, q)?,
+                _ => Value::Null,
+            };
+            set(&mut movement, "estimated_market_value", estimate);
+        }
+        results.push(movement);
     }
-    Ok(dict([
+    let mut result = dict([
         ("input_version", Value::Int(version.into())),
         ("advisory_only", Value::Bool(true)),
         ("side", s(if debit { "buy" } else { "sell" })),
         ("days", Value::Int(days.into())),
         (
             "payment",
-            dict([
-                ("amount", s(payment.amount.canonical())),
-                ("currency", s(payment.currency)),
-                ("booking_date", s(payment.booking)),
-                ("value_date", payment.value_date.map_or(Value::Null, s)),
-                ("line_id", line_id.map_or(Value::Null, s)),
-                (
-                    "statement_row",
-                    file_row.map_or(Value::Null, |i| Value::Int(i.into())),
-                ),
-            ]),
+            amount.map_or(Value::Null, |v| {
+                dict([
+                    ("amount", s(v.canonical())),
+                    ("currency", s(payment.currency.as_str())),
+                    ("booking_date", s(payment.booking.as_str())),
+                    ("value_date", payment.value_date.map_or(Value::Null, s)),
+                    ("line_id", line_id.map_or(Value::Null, s)),
+                    (
+                        "statement_row",
+                        file_row.map_or(Value::Null, |i| Value::Int(i.into())),
+                    ),
+                ])
+            }),
         ),
         ("competing_payments", Value::Int(competing.into())),
         ("payment_used", Value::Bool(used)),
         ("stale_support", Value::Bool(stale)),
         ("candidate_count", Value::Int(candidates.into())),
         ("movements", Value::List(results)),
-    ]))
+    ]);
+    if amount.is_none() {
+        set(
+            &mut result,
+            "estimate",
+            dict([
+                ("around_date", s(payment.booking)),
+                ("currency", s(payment.currency)),
+            ]),
+        );
+        for field in ["competing_payments", "payment_used", "stale_support"] {
+            set(&mut result, field, Value::Null);
+        }
+    }
+    Ok(result)
 }
