@@ -334,6 +334,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         .label(label)
         .focusable(true)
         .focus_highlight(tk.row_active)
+        .reveal_group()
         .hover(tk.row_hover)
         .cursor(rune::Cursor::Pointer)
         .on_press(move |a: &mut App| toggle(a, Some(index)))
@@ -346,7 +347,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
                 .center_y()
                 .flex_wrap()
                 .gap(tk.r(0.75))
-                .opacity(if on { 1. } else { 0.6 })
+                .group_opacity(if on { 1. } else { 0.6 }, 1.)
                 .child(pair(src.title(), format!("{file} · {assets}")))
                 .child(
                     text(destination)
@@ -368,6 +369,7 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
                             text(effect)
                                 .font(tk.txs(500.))
                                 .color(tk.muted_fg)
+                                .group_color(tk.fg)
                                 .wrap()
                                 .shrink(),
                         ),

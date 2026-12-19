@@ -20,7 +20,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::{self, TriggerExt};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
@@ -1105,12 +1105,15 @@ fn currency_toggle(
             tk.fg,
             hidden,
         ))
-        .child(sensitive(
-            bottom,
-            tk.txs(400.).features("'tnum' 1"),
-            tk.muted_fg,
-            hidden,
-        ))
+        .child(
+            sensitive(
+                bottom,
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+                hidden,
+            )
+            .group_color(tk.fg),
+        )
 }
 
 /// Balance and trend first, with current coverage and review links alongside.
@@ -2832,7 +2835,8 @@ fn wallet_row_at(
     // apart: the cut keeps both ends.
     let name = revealed(c.label.clone(), Cut::Middle)
         .font(tk.tsm(500.0))
-        .color(tk.fg);
+        .color(tk.fg)
+        .group_color(tk.sky.text);
     // A wallet whose latest reported balance differs from the book is marked beside its name.
     let name = if crate::wallets::checks::differs(app, &c.id) {
         row()
@@ -2933,7 +2937,7 @@ fn wallet_row_at(
         None => c.id.clone(),
     };
     let mut r = row()
-        .hover_group()
+        .reveal_group()
         .w_full()
         .items_stretch()
         .hover(tk.muted.alpha(0.35))
@@ -3013,7 +3017,11 @@ fn wallet_row_at(
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
             } else {
-                let track_w = comp_w - 2.0 * tk.r(0.5);
+                let inner = comp_w - 2.0 * tk.r(0.5);
+                // Reserve the same length of track for every wallet. Never turn
+                // an overlapping balance or an unavailable total into a share.
+                let show_share = !hidden && !overlap && total > 0. && inner >= tk.r(7.);
+                let track_w = if show_share { inner - tk.r(3.5) } else { inner };
                 let mut bar = row()
                     .w(track_w)
                     .h(tk.r(0.5))
@@ -3032,7 +3040,27 @@ fn wallet_row_at(
                             }),
                     );
                 }
-                bar
+                if show_share && !missing && (0.0..=100.0).contains(&pct) {
+                    let share = if pct > 0. && pct < 0.1 {
+                        format!("<{}%", decimal(0.1, 1))
+                    } else {
+                        format!("{}%", decimal(pct, if pct < 10. { 1 } else { 0 }))
+                    };
+                    row()
+                        .w(inner)
+                        .center_y()
+                        .justify_between()
+                        .child(bar)
+                        .child(
+                            text(share)
+                                .font(tk.txs(500.).features("'tnum' 1"))
+                                .color(tk.fg)
+                                .single_line()
+                                .on_reveal(),
+                        )
+                } else {
+                    bar
+                }
             };
             // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
             // backend's hover shows its whole sync source above what the cell means.

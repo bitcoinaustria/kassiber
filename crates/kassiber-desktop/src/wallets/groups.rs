@@ -14,6 +14,7 @@ use crate::icons as I;
 use crate::logos::{self, RailLogo};
 use crate::theme::Tk;
 use crate::ui::ic;
+use crate::ui::reveal::Reveal;
 use crate::ui::table::{Tone, chip, tone};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -310,15 +311,18 @@ pub fn header_at(
                 .py(tk.r(0.5))
                 .gap(tk.r(0.75))
                 .center_y()
-                .child(ic(
-                    if collapsed {
-                        &I::CHEVRON_RIGHT
-                    } else {
-                        &I::CHEVRON_DOWN
-                    },
-                    tk.r(1.0),
-                    tk.muted_fg,
-                ))
+                .child(
+                    ic(
+                        if collapsed {
+                            &I::CHEVRON_RIGHT
+                        } else {
+                            &I::CHEVRON_DOWN
+                        },
+                        tk.r(1.0),
+                        tk.muted_fg,
+                    )
+                    .group_color(tk.sky.text),
+                )
                 .child(logo)
                 .child(
                     rune::col()
@@ -350,7 +354,7 @@ pub fn header_at(
     }
     row()
         .w(table_w)
-        .hover_group()
+        .reveal_group()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .border_layout()
         .center_y()

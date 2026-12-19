@@ -11,7 +11,7 @@ use crate::icons as I;
 use crate::overview::add_connection::{Art, Frame, Source};
 use crate::overview::catalog::{CATEGORIES, SOURCES};
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{ic, reveal::Reveal};
 
 mod inbox;
 pub(super) use inbox::completed;
@@ -119,7 +119,8 @@ fn tile(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
         crate::ui::tag(tk, tk.muted_fg, None, action.clone())
     } else {
         ic(&I::CHEVRON_RIGHT, tk.r(1.0), tk.muted_fg)
-            .group_color(tk.fg)
+            .group_color(tk.sky.text)
+            .on_reveal()
             .a11y_hidden()
     };
     let mut r = row()
@@ -158,7 +159,8 @@ fn tile(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
     } else {
         r = r
             .focusable(true)
-            .hover_group()
+            .reveal_group()
+            .focus_highlight(tk.row_hover)
             .hover(tk.fg.alpha(if tk.dark { 0.04 } else { 0.03 }))
             .cursor(rune::Cursor::Pointer)
             .on_press(move |a: &mut App| select(a, id));

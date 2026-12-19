@@ -14,7 +14,9 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::{
     button::{Size, Variant, button},
-    ic, tag,
+    ic,
+    reveal::Reveal,
+    tag,
 };
 
 mod batch;
@@ -467,6 +469,21 @@ impl Item {
             || (!self.suggested_sources.is_empty() && !self.suggested_sources.contains(&self.index))
     }
 
+    // Link only the files in the same daemon suggestion, never files that
+    // merely share dates or have unresolved overlaps. Use no path or digest.
+    fn suggestion_group(&self, hidden: bool) -> Option<String> {
+        if hidden {
+            return None;
+        }
+        let mut sources = self.suggested_sources.clone();
+        if sources.is_empty() {
+            sources.push(self.suggested_source?);
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        Some(format!("inbox-sources-{sources:?}"))
+    }
+
     fn bank(&self) -> bool {
         self.status == "needs_input"
             && self.reason == "review_evidence"
@@ -493,20 +510,22 @@ fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
     } else {
         format!("{} – {}", c.first_date, c.last_date)
     };
+    let endpoint = || crate::ui::dot(tk.r(0.5), color).group_scale(1.35);
     let mut bar = row().w_full().center_y().a11y_hidden();
     for (n, active) in [(a - bounds.0, false), (b - a, true), (bounds.1 - b, false)] {
         if active {
-            bar = bar.child(crate::ui::dot(tk.r(0.5), color));
+            bar = bar.child(endpoint());
         }
         if n > 0 {
             bar = bar.child(
                 rune::el()
                     .grow(n as f32)
                     .h(if active { 3. } else { 1. })
-                    .fill(if active { color } else { tk.input }),
+                    .fill(if active { color.alpha(0.65) } else { tk.input })
+                    .group_fill(if active { color } else { tk.input }),
             );
             if active {
-                bar = bar.child(crate::ui::dot(tk.r(0.5), color));
+                bar = bar.child(endpoint());
             }
         }
     }
@@ -518,6 +537,7 @@ fn period(tk: &Tk, c: &Coverage, bounds: (i64, i64), color: rune::Color) -> El {
         ))
         .font(tk.txs(400.))
         .color(tk.muted_fg)
+        .group_color(tk.fg)
         .wrap(),
     )
 }
@@ -664,7 +684,13 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         None
     };
     if let Some(message) = note {
-        info = info.child(text(message).font(tk.txs(400.)).color(tk.muted_fg).wrap());
+        info = info.child(
+            text(message)
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .group_color(tk.fg)
+                .wrap(),
+        );
     }
     line = line.child(info);
     let bound = item.binding().is_some();
@@ -702,8 +728,8 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
         );
     }
     let mut card = crate::ui::surface(tk)
-        .key(format!("inbox-file-{}", item.index))
         .w_full()
+        .group_border(tk.sky.solid.alpha(0.55))
         .padding(tk.r(1.))
         .gap(tk.r(0.5))
         .child(line);
@@ -747,7 +773,12 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
             );
         }
     }
-    card
+    let host = col().key(format!("inbox-file-{}", item.index)).w_full();
+    match item.suggestion_group(hidden) {
+        Some(group) => host.reveal_shared(group),
+        None => host.reveal_group(),
+    }
+    .child(card)
 }
 
 pub(in crate::wallets) fn completed(app: &mut App, index: usize) {
@@ -1205,6 +1236,23 @@ mod tests {
         a.locked = false;
         a.sent.clear();
         a
+    }
+
+    #[test]
+    fn only_explicit_suggestions_link_coverage_in_visible_mode() {
+        let mut a = start();
+        complementary_exports(&mut a);
+        let files = &mut a.wallets.imports.inbox.preview.as_mut().unwrap().files;
+        files[2].suggested_sources.reverse();
+        let group = files[0].suggestion_group(false);
+        assert!(group.is_some());
+        assert_eq!(group, files[1].suggestion_group(false));
+        assert_eq!(group, files[2].suggestion_group(false));
+        assert!(files[3].suggestion_group(false).is_none());
+        assert!(files.iter().all(|i| i.suggestion_group(true).is_none()));
+        files[0].suggested_sources.clear();
+        files[0].suggested_source = Some(1);
+        assert_ne!(group, files[0].suggestion_group(false));
     }
 
     fn pending(a: &App, kind: &str) -> String {

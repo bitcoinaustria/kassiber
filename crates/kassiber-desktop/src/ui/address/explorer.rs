@@ -4,7 +4,7 @@ use crate::{
     i18n::t,
     icons as I,
     theme::Tk,
-    ui::{ic, sensitive},
+    ui::{ic, reveal::Reveal, sensitive},
 };
 use rune::{Color, El, col, row, text};
 
@@ -43,12 +43,13 @@ pub fn toolbar(
 
 pub fn line(tk: &Tk, summary: El, copy: Option<El>) -> El {
     row()
+        .reveal_group()
         .w_full()
         .pr(tk.r(0.75))
         .gap(tk.r(0.25))
         .center_y()
         .child(summary)
-        .children(copy)
+        .children(copy.map(El::reveal_hint))
 }
 
 pub fn wide(tk: &Tk, width: f32) -> bool {
@@ -119,6 +120,7 @@ impl Row {
                 text(index)
                     .font(tk.txs(500.).mono())
                     .color(tk.muted_fg)
+                    .group_color(tk.sky.text)
                     .min_w(tk.r(if wide { 3. } else { 1.75 }))
                     .single_line(),
             );
@@ -168,6 +170,8 @@ impl Row {
                         tk.r(1.),
                         tk.muted_fg,
                     )
+                    .group_color(tk.sky.text)
+                    .reveal_hint()
                     .a11y_hidden()
                 }));
         }

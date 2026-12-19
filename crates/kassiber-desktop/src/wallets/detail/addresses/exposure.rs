@@ -329,8 +329,28 @@ pub(super) fn indicator(
         "keyExposure:explorer.inspect",
         &[("index", &r["index"].to_string()), ("kind", &label)],
     );
+    // Show the evidence already loaded for this address, even in icon-only rows.
+    // Absent counts are unknown, not zero.
+    let evidence = item["outputs"]
+        .as_array()
+        .filter(|outputs| !a.prefs.hide_sensitive() && !outputs.is_empty())
+        .and_then(|outputs| {
+            let unspent = item["funded_output_count"].as_u64()?;
+            Some(tr(
+                "keyExposure:row.outputsHead",
+                &[
+                    ("count", &crate::format::count(outputs.len())),
+                    (
+                        "unspent",
+                        &crate::format::count(usize::try_from(unspent).ok()?),
+                    ),
+                ],
+            ))
+        });
     let mut cell = cell
         .key(format!("wa-evidence-{branch}-{i}"))
+        .fill(rune::Color::TRANSPARENT)
+        .group_fill(tk.fg.alpha(0.05))
         .role("button")
         .label(name.clone())
         .help(name)
@@ -350,6 +370,9 @@ pub(super) fn indicator(
                 a.provenance.key_exposure.open.remove("proof-key");
             }
         });
+    if let Some(detail) = evidence {
+        cell = cell.description(detail.clone()).help_row(detail);
+    }
     let color = if item["funded_output_count"] == 0 {
         tk.muted_fg
     } else {
@@ -715,6 +738,19 @@ mod tests {
             rt.frame(1. / 60.);
         }
         assert!(rt.find("wa-evidence-0-1").is_none());
+        let (x, y) = rt.find("wa-evidence-0-2").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.2);
+        assert!(rt.find("wa-proof").is_none() && rt.state.pending.is_empty());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("wa-evidence-0-2")
+                    && e.help.as_deref().is_some_and(|s| s.contains(&tr(
+                        "keyExposure:row.outputsHead",
+                        &[("count", "2"), ("unspent", "2")]
+                    ))))
+        );
         rt.click("wa-evidence-0-2");
         rt.frame(1. / 60.);
         assert_eq!(
