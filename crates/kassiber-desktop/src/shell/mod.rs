@@ -109,13 +109,7 @@ pub struct ShellUi {
     pub nav_peek: bool,
     pub search: TextEdit,
     search_cache: std::cell::RefCell<search::Cache>,
-    pub search_sel: usize,
-    /// The last `ui.transactions.resolve` answer for a txid-like query: (query, transaction).
-    pub resolved: Option<(String, Value)>,
-    /// The txid lookup in flight; only its own answer is taken.
-    pub resolving: Option<(String, crate::app::Ticket)>,
-    /// A txid-shaped query waiting for typing to pause: (query, app-clock time it is sent).
-    pub resolve_due: Option<(String, f64)>,
+    lookup: Option<search::Lookup>,
     pub books_filter: TextEdit,
     pub books_sel: usize,
     pub switching_profile: Option<String>,
@@ -157,10 +151,7 @@ impl Default for ShellUi {
             nav_peek: false,
             search: TextEdit::new(""),
             search_cache: Default::default(),
-            search_sel: 0,
-            resolved: None,
-            resolving: None,
-            resolve_due: None,
+            lookup: None,
             books_filter: TextEdit::new(""),
             books_sel: 0,
             switching_profile: None,
@@ -187,15 +178,16 @@ impl ShellUi {
     }
 
     pub(crate) fn clear_search_cache(&mut self) {
+        self.lookup = None;
         self.search_cache.get_mut().clear();
     }
 
     pub fn toggle(&mut self, p: Popup) {
         self.popup = if self.popup == Some(p) { None } else { Some(p) };
         if self.popup == Some(Popup::Search) {
+            self.clear_search_cache();
             self.search = TextEdit::new("");
             self.search.focused = true;
-            self.search_sel = 0;
         }
         if self.popup == Some(Popup::Books) {
             self.books_filter = TextEdit::new("");

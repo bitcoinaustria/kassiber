@@ -388,10 +388,37 @@ Settings (Open logs, Resume setup) closes it, as does locking the app, and a
 request for Settings made behind the lock screen is dropped rather than shown
 after unlocking.
 
-The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
-everyday actions with their shortcuts, before anything is typed. The
-palette, its actions, and the workflow shortcuts stay closed while the app is
-locked.
+The command palette (Cmd/Ctrl+K) opens with the main pages and everyday
+actions. Type to search the current book alongside pages and settings.
+Use `wallet` followed by a name, type, network or status to narrow the results
+to wallets, `tx` for transactions, and `>` for pages and settings.
+
+Transactions match IDs, counterparties, wallet names, tags, notes and dates.
+Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
+`200000 sat` matches either direction exactly. A bare year such as `2025`
+searches text and dates. Up to eight transactions appear. Enter opens the
+selected transaction in the side panel on the current page. When the book
+refreshes or more matches arrive, the same result stays selected while it
+remains in the list. Search brings an existing tab back into view and keeps
+edited previews open, including unfinished tags, attachment labels and
+links, acquisition classifications and BTCPay review choices. A link draft
+stays with its transaction. Cancelling the link dialog clears the draft.
+
+Search uses the current snapshot and local reads only. After typing pauses,
+the palette checks full transaction records for older notes and tags or
+resolves a transaction ID. If the full-record search fails, for example
+with an older daemon, the palette warns that matches may be missing and
+keeps the snapshot results available. Search terms can match different fields on the
+same transaction, including a wallet name and an older tag. The eight-result
+limit applies after matching all terms. Paste a complete Bitcoin address to find matching
+wallets using the local Reconcile check. This uses the book's inventory,
+address lists and configured derivation coverage. The local check may derive
+addresses for current and retired policies, which can delay other requests
+on books with many policies or deep scans. Multiple matches stay
+visible and a missing match cannot establish that an address is external.
+Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
+Both privacy modes hide wallet and transaction results and suppress those
+search reads. Locking closes the palette and clears its query and results.
 
 The main window is sized before it opens. The first launch centres a frame on
 the primary display (82% by 88%, capped at 1440×960 and floored at the

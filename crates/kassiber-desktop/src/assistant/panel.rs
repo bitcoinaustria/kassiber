@@ -377,10 +377,7 @@ fn own_tabs(app: &App, tk: &Tk) -> Vec<El> {
 /// A detail's tab while another tab is in front: pressing it brings the details forward.
 fn detail_tab(app: &App, tk: &Tk, i: usize) -> El {
     let slot = app.detail.tabs.get(i);
-    let label = match (i == app.detail.active_tab, app.detail.open.as_deref()) {
-        (true, Some(o)) => crate::txdetail::view::tab_label(app, o),
-        _ => slot.map(|s| s.label.clone()).unwrap_or_default(),
-    };
+    let label = crate::txdetail::view::slot_label(app, i);
     let preview = !slot.is_some_and(|s| s.pinned);
     let mut style = tk.txs(400.0);
     if preview {
