@@ -640,6 +640,10 @@
         m.footer,
         if counter(page).get().first() == counter(page).final().first() {
           link("https://github.com/bitcoinaustria/kassiber", linked(if statement {m.software_credit} else {"Kassiber · GitHub ↗"}))
+          if "kassiber_commit" in m {
+            "  ·  "
+            text(font: mono, m.kassiber_commit)
+          }
         },
         m.page_format.replace("{page}", str(counter(page).get().first()))
           .replace("{total}", str(counter(page).final().first())))

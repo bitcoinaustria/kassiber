@@ -373,6 +373,27 @@ mod tests {
     }
 
     #[test]
+    fn lightning_receipt_uses_the_build_commit_even_without_a_txid() {
+        let entry = payment("inbound", 50_000_000_000, false);
+        let (doc, _) = build(
+            &entry,
+            Lang::De,
+            None,
+            "2026-03-01T10:00:00Z".into(),
+            Amounts::Original,
+        )
+        .unwrap();
+        let print = print_document(&doc).unwrap();
+        let meta = value(&print.data, "meta");
+        let hash = env!("KASSIBER_SHORT_COMMIT");
+        assert_eq!(
+            get(meta, "kassiber_commit").cloned(),
+            (hash != "unknown").then(|| s(hash))
+        );
+        assert!(!format!("{:?}", print.data).contains(&"ab".repeat(32)));
+    }
+
+    #[test]
     fn euro_is_opt_in_and_values_only_the_payment() {
         let mut entry = payment("outbound", 100_000_000_001, true);
         for (key, v) in [

@@ -486,19 +486,18 @@ fn version_line(app: &App, tk: &Tk) -> El {
         .as_ref()
         .and_then(|r| r["version"].as_str())
         .map(str::to_owned);
-    let commit = env!("KASSIBER_COMMIT");
-    let short: String = commit.chars().take(7).collect();
+    let short = env!("KASSIBER_SHORT_COMMIT");
     let (version, title) = match &release {
         Some(v) => (
             tr("chrome:shell.version.releaseLabel", &[("version", v)]),
             tr(
                 "chrome:shell.version.releaseTitle",
-                &[("version", v), ("commit", &short)],
+                &[("version", v), ("commit", short)],
             ),
         ),
         None => (
             t("chrome:shell.version.devLabel"),
-            tr("chrome:shell.version.devTitle", &[("commit", &short)]),
+            tr("chrome:shell.version.devTitle", &[("commit", short)]),
         ),
     };
     // The line checks GitHub when pressed (`runManualAppUpdateCheck`): every press is a one-off
@@ -532,7 +531,7 @@ fn version_line(app: &App, tk: &Tk) -> El {
                 .a11y_hidden(),
         )
         .child(
-            text(short.clone())
+            text(short)
                 .font(leading_none(tk.txs(400.0).mono()))
                 .color(tk.muted_fg),
         )
