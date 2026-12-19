@@ -1237,6 +1237,22 @@ fn fee_entries(f: &Filters) -> Vec<Entry> {
 
 pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.txs.filters;
+    let timeline = app.txs.timeline.open && !app.txs.expanded;
+    let period = if timeline {
+        match app.txs.resolved() {
+            Period::Year(y) => Some(y.to_string()),
+            Period::Range(Range::All) | Period::Auto => None,
+            Period::Range(r) => Some(r.label()),
+        }
+    } else {
+        None
+    };
+    let mut label = t("transactions:table.filter.menuTrigger");
+    let mut aria = t("transactions:table.filter.menuAria");
+    if let Some(range) = &period {
+        label.push_str(&format!(" · {range}"));
+        aria.push_str(&format!(" · {range}"));
+    }
     let n = f.active_count();
     let open = matches!(app.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_)));
     // A secondary button with an icon; while filtered, the number of filters follows its label.
@@ -1246,10 +1262,10 @@ pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         crate::ui::button::Variant::Outline,
         crate::ui::button::Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
-        &t("transactions:table.filter.menuTrigger"),
+        &label,
         true,
     )
-    .label(t("transactions:table.filter.menuAria"))
+    .label(aria)
     .menu_trigger(open, |a: &mut App| {
         a.txs.popup = if matches!(a.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_))) {
             None
@@ -1267,7 +1283,7 @@ pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some(Popup::FiltersSub(s)) => Some(s),
             _ => None,
         };
-        let entries = vec![
+        let mut entries = vec![
             Entry::Sub {
                 name: "status",
                 label: t("transactions:table.filter.statusTrigger"),
@@ -1314,6 +1330,20 @@ pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 entries: fee_entries(f),
             },
         ];
+        if timeline {
+            entries.insert(
+                0,
+                Entry::Sub {
+                    name: "period",
+                    label: t("transactions:timeline.periods"),
+                    dot: period.is_some(),
+                    disabled: false,
+                    width: tk.r(13.),
+                    max_h: Some(tk.r(18.)),
+                    entries: super::workbench::period_entries(&app.txs),
+                },
+            );
+        }
         // `w-[220px]` content less its padding and border.
         super::menu::mount(
             tk,

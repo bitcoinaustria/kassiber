@@ -175,6 +175,16 @@ fn next_version() -> u64 {
 }
 
 impl TxUi {
+    fn empty_period(&self) -> bool {
+        self.list == ListState::Ready
+            && !self.refreshing
+            && !self.has_more
+            && self.rows.is_empty()
+            && !self.filters.any_chip()
+            && self.dash.as_ref().is_some_and(|d| d.buckets.is_empty())
+            && !self.dash_failed
+    }
+
     /// The period actually shown: `auto` resolves through the daemon's `history.autoPeriod`.
     pub fn resolved(&self) -> Period {
         match self.period {
@@ -943,6 +953,34 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
+pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+    if app.route.path() != "/transactions"
+        || app.locked
+        || app.switching()
+        || app.txs.expanded
+        || crate::txdetail::view::page_hidden(app)
+    {
+        return None;
+    }
+    let export = crate::ui::icon_button(
+        tk,
+        "txs-export",
+        &crate::icons::DOWNLOAD,
+        &t("transactions:dashboard.export.label"),
+    );
+    Some(
+        row()
+            .center_y()
+            .pl(tk.r(0.35))
+            .child(timeline::toggle(app, tk))
+            .child(if app.txs.export.busy {
+                export.disabled(true).focusable(false).opacity(0.4)
+            } else {
+                export.on_press(export::open)
+            }),
+    )
+}
+
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
     let page = col()
@@ -952,7 +990,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .pb(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    if let ListState::Failed(msg) = &ui.list
+    // The titlebar can open export while the list is loading or unavailable.
+    if ui.export.open {
+        export::dialog(app, tk, layer);
+    }
+    let timeline = ui.timeline.open && !ui.expanded;
+    if !timeline
+        && let ListState::Failed(msg) = &ui.list
         && ui.rows.is_empty()
     {
         return page.pt(tk.page_pad()).child(
@@ -983,7 +1027,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let first_load = ui.rows.is_empty()
         && ui.dash.is_none()
         && matches!(ui.list, ListState::Idle | ListState::Loading);
-    let mut page = page.child(workbench::period_nav(app, tk, layer));
+    let mut page = if timeline {
+        page.pt(tk.page_pad())
+    } else {
+        page.child(workbench::period_nav(app, tk, layer))
+    };
     if first_load {
         let bar = |w: f32, h: f32| row().w(w).h(h).radius(tk.r(0.375)).fill(tk.muted);
         return page.child(
@@ -996,8 +1044,28 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .children((0..8).map(|_| bar(0.0, tk.r(2.5)).w_full())),
         );
     }
-    if ui.timeline.open && !ui.expanded {
+    if timeline {
         page = page.child(timeline::view(app, tk, layer));
+    } else if !ui.expanded && ui.empty_period() {
+        page = page.child(
+            col()
+                .key("txs-empty-period")
+                .w_full()
+                .center()
+                .min_h(crate::ui::feedback::free_height(
+                    app,
+                    tk,
+                    tk.r(2.) + tk.section_gap(),
+                ))
+                .role("status")
+                .child(
+                    text(t("transactions:period.emptyRange"))
+                        .color(tk.muted_fg)
+                        .font(tk.tsm(400.))
+                        .wrap()
+                        .align(rune::Align::Center),
+                ),
+        );
     } else {
         if !ui.expanded {
             page = page.child(workbench::view(app, cx, tk, layer));
@@ -1006,9 +1074,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if ui.confirm_exclude.is_some() {
         table::confirm_dialog(app, tk, layer);
-    }
-    if ui.export.open {
-        export::dialog(app, tk, layer);
     }
     page
 }

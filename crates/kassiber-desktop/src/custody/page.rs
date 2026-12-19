@@ -154,6 +154,7 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
     Menu,
+    Scope,
     Filter,
     Row(String),
     Held(String),
@@ -1472,30 +1473,17 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg),
             ),
-        _ => row()
-            .key("tp-verdict-caveat")
-            .min_w(0.0)
-            .gap(tk.r(0.25))
-            .center_y()
-            .child(
-                text(t("review:transfersPage.verdict.caveat"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            )
-            .child(
-                row()
-                    .key("tp-caveat-why")
-                    .size(tk.r(1.0), tk.r(1.0))
-                    .center()
-                    .radius(tk.r(0.5))
-                    .role("button")
-                    .label(t("review:transfersPage.verdict.caveatWhyLabel"))
-                    .help(t("review:transfersPage.verdict.caveatWhy"))
-                    .focusable(true)
-                    .hover_group()
-                    .on_press(|_: &mut App| {})
-                    .child(ic(&I::CIRCLE_HELP, tk.r(0.875), tk.muted_fg).group_color(tk.fg)),
-            ),
+        _ => crate::review::kit::info_note(
+            tk,
+            "tp-caveat-why",
+            t("review:transfersPage.verdict.caveatWhyLabel"),
+            &[t("review:transfersPage.verdict.caveatWhy")],
+            st(app).popup == Some(Popup::Scope),
+            layer,
+            |a, _| toggle(a, Popup::Scope),
+        )
+        .size(tk.r(1.75), tk.r(1.75))
+        .help(t("review:transfersPage.verdict.caveat")),
     });
     let link_btn = btn::button(
         tk,
@@ -1582,13 +1570,15 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
         .gap(tk.r(0.75))
         .center_y()
         .justify_between()
+        .flex_wrap()
         .child(left)
         .child(
             row()
-                .gap(tk.r(0.75))
+                .gap(tk.r(0.5))
                 .center_y()
+                .flex_wrap()
                 .children(
-                    (tab == StatusTab::Linked && app.shell.table_expanded)
+                    (tab == StatusTab::Linked && !linked_empty(app))
                         .then(|| linked_controls(app, tk, layer)),
                 )
                 .child(link_btn)
@@ -2810,7 +2800,49 @@ fn cols(tk: &Tk, table_w: f32, merged: bool) -> Cols {
     }
 }
 
-/// Use the same filter menu in the card header and in the page toolbar.
+/// Keep filters, pending reads, recovery and undo available even with no visible rows.
+fn linked_empty(app: &App) -> bool {
+    let s = st(app);
+    !app.shell.table_expanded
+        && s.filter.unwrap_or(Filter::All) == Filter::All
+        && s.year.is_none()
+        && s.lineage_cursor.is_none()
+        && !s.lineage_rd.loading()
+        && !s.pairs_rd.loading()
+        && !linked_partial(app)
+        && s.note.as_ref().is_none_or(|n| n.spot.is_none())
+        && linked_total(app) == 0
+}
+
+fn linked_placeholder(app: &App, tk: &Tk) -> El {
+    col()
+        .key("transfers-linked-empty")
+        .w_full()
+        .min_h(crate::ui::feedback::free_height(
+            app,
+            tk,
+            tk.r(2.) + tk.section_gap(),
+        ))
+        .center()
+        .gap(tk.r(0.5))
+        .role("status")
+        .child(
+            text(t("review:transfersPage.linked.empty"))
+                .font(tk.tbase(600.))
+                .color(tk.fg)
+                .wrap()
+                .align(rune::Align::Center),
+        )
+        .child(
+            text(t("review:transfersPage.empty.linkedBody"))
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .max_w(tk.r(30.))
+                .wrap()
+                .align(rune::Align::Center),
+        )
+}
+
 fn linked_controls(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = st(app);
     let filter = s.filter.unwrap_or(Filter::All);
@@ -2921,6 +2953,9 @@ fn linked_card(
     let s = st(app);
     let filter = s.filter.unwrap_or(Filter::All);
 
+    if linked_empty(app) {
+        return linked_placeholder(app, tk);
+    }
     let visible: Vec<&LinkedMove> = model::filter_moves(&s.moves, filter)
         .into_iter()
         .filter(|m| s.year.is_none() || model::move_year(m.occurred_at.as_deref()) == s.year)
@@ -2953,20 +2988,12 @@ fn linked_card(
         .w_full()
         .role("region")
         .label(t("review:transfersPage.linked.title"));
-    if !expanded {
-        card = card.child(kit::card_header(
-            tk,
-            t("review:transfersPage.linked.title"),
-            filtered.then(|| visible.len().to_string()),
-            vec![],
-            Some(linked_controls(app, tk, layer)),
-        ));
-    }
     if filtered {
         let mut chips = row()
             .w_full()
             .px(if expanded { 0. } else { tk.card_pad() })
-            .children(expanded.then(|| kit::count_chip(tk, visible.len().to_string())))
+            .pt(if expanded { 0. } else { tk.r(0.75) })
+            .child(kit::count_chip(tk, visible.len().to_string()))
             .pb(tk.r(0.75))
             .gap(tk.r(0.5))
             .center_y()
@@ -3175,35 +3202,9 @@ fn linked_card(
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
         } else {
-            col()
-                .key("transfers-linked-empty")
-                .max_w(tk.r(36.0))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .items_center()
-                .child(
-                    text(t("review:transfersPage.linked.empty"))
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(t("review:transfersPage.empty.linkedBody"))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                )
-                .child(
-                    btn::button(
-                        tk,
-                        "tp-empty-link",
-                        Variant::Outline,
-                        Size::Sm,
-                        Some(&I::LINK_2),
-                        &t("review:transfersPage.linkManually"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| open_link(a, None)),
-                )
+            text(t("review:transfersPage.linked.empty"))
+                .font(tk.tsm(500.0))
+                .color(tk.fg)
         };
         body = body.child(
             row()
@@ -3662,6 +3663,20 @@ fn linked_row(
             .child(tb::td(tk, Some(c.how), false, py, how))
     };
     r.child(actions)
+}
+
+#[test]
+fn empty_linked_list_keeps_recovery_filters_and_paging_reachable() {
+    let mut a = crate::app::tests::quiet_app();
+    assert!(linked_empty(&a));
+    stm(&mut a).year = Some(2024);
+    assert!(!linked_empty(&a));
+    stm(&mut a).year = None;
+    stm(&mut a).lineage_cursor = Some("older".into());
+    assert!(!linked_empty(&a));
+    stm(&mut a).lineage_cursor = None;
+    stm(&mut a).pairs_rd.failed = true;
+    assert!(!linked_empty(&a));
 }
 
 #[test]

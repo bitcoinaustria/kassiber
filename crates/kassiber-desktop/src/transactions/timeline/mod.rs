@@ -17,6 +17,7 @@ use crate::theme::Tk;
 use crate::ui::{
     self,
     button::{Size, Variant, button},
+    reveal::Reveal,
 };
 
 use index::{Activity, Index, Scale, Slot};
@@ -30,6 +31,7 @@ pub(super) struct Timeline {
     pub open: bool,
     scale: Scale,
     zoom: i8,
+    wheel_delta: f32,
     index: OnceCell<Index>,
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
@@ -54,6 +56,23 @@ impl Timeline {
         self.event_page = 0;
     }
 
+    fn pan(&mut self, first: usize) {
+        if let Some(column) = self.index.get().and_then(|i| i.columns.get(first)) {
+            self.start = Some(column.slot);
+            self.selected = None;
+            self.event_page = 0;
+            self.lane_page = 0;
+        }
+    }
+
+    fn set_zoom(&mut self, zoom: i8, first: Option<usize>) {
+        self.zoom = zoom;
+        self.wheel_delta = 0.;
+        if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
+            self.start = Some(col.slot);
+        }
+    }
+
     // Board clicks toggle the drilldown. Explicit review jumps always open it.
     fn toggle_cell(&mut self, slot: Slot, wallet: &str, page: usize, lane_page: usize) {
         self.lane_page = lane_page;
@@ -65,7 +84,7 @@ impl Timeline {
             self.selected = None;
             self.event_page = 0;
         } else {
-            self.select(slot, wallet.to_owned());
+            self.selected = Some((slot, wallet.to_owned()));
             self.event_page = page;
         }
     }
@@ -78,16 +97,7 @@ pub(super) fn toggle(app: &App, tk: &Tk) -> El {
     } else {
         (&I::HISTORY, t("transactions:timeline.title"))
     };
-    button(
-        tk,
-        "history-toggle",
-        Variant::Outline,
-        Size::Sm,
-        Some(glyph),
-        &name,
-        true,
-    )
-    .on_press(|a: &mut App, tx: &mut Tx| {
+    ui::icon_button(tk, "history-toggle", glyph, &name).on_press(|a: &mut App, tx: &mut Tx| {
         let ui = &mut a.txs;
         ui.timeline.open = !ui.timeline.open;
         ui.popup = None;
@@ -170,7 +180,12 @@ fn scales(tk: &Tk, selected: Scale) -> El {
                     open: true,
                     scale,
                     zoom: h.zoom,
-                    start: h.start.map(|s| s.at_scale(scale)),
+                    start: h
+                        .selected
+                        .as_ref()
+                        .map(|(slot, _)| *slot)
+                        .or(h.start)
+                        .map(|s| s.at_scale(scale)),
                     ..Default::default()
                 };
             }
@@ -180,11 +195,90 @@ fn scales(tk: &Tk, selected: Scale) -> El {
     ui::segmented(tk, items)
 }
 
+fn capacity(width: f32, label: f32, minimum: f32) -> usize {
+    ((width - label) / minimum).clamp(1., 12.) as usize
+}
+
+fn min_column(tk: &Tk, zoom: i8) -> f32 {
+    tk.r(match zoom {
+        -1 => 7.5,
+        1 => 15.,
+        _ => 10.,
+    })
+}
+
+// A window of active periods. Keep its left date stable as older pages arrive.
+fn window_start(h: &Timeline, index: &Index, capacity: usize) -> usize {
+    let last = index.columns.len().saturating_sub(capacity);
+    let at = |s| index.columns.partition_point(|c| c.slot < s);
+    let mut first = h.start.map_or(last, at).min(last);
+    if let Some((date, _)) = &h.selected {
+        let n = at(*date);
+        if index.columns.get(n).is_some_and(|c| c.slot == *date) {
+            first = first.clamp((n + 1).saturating_sub(capacity), n);
+        }
+    }
+    first
+}
+
+fn interactive_plot(graph: El, board: &board::Board<'_>, width: f32) -> El {
+    let first = board.first;
+    let count = board.columns.len();
+    let last = board.index.columns.len() - count;
+    let cell = board.cell_w;
+    let label = board.label_w;
+    let zoom = board.ui.timeline.zoom;
+    let limits = [-1, 0, 1].map(|z| capacity(width, label, min_column(board.tk, z)));
+    let graph = graph
+        .key("history-plot")
+        .on_wheel(move |a: &mut App, e: rune::WheelEvent, _| {
+            if e.cancelled || e.touch || e.momentum || e.dy.abs() <= e.dx.abs() {
+                return false;
+            }
+            let h = &mut a.txs.timeline;
+            let next = (zoom + e.dy.signum() as i8).clamp(-1, 1);
+            let target = limits[(next + 1) as usize];
+            if next == zoom || target.min(count + last) == count {
+                return false;
+            }
+            if e.precise {
+                if h.wheel_delta.signum() != e.dy.signum() || e.phase == rune::GesturePhase::Began {
+                    h.wheel_delta = 0.;
+                }
+                h.wheel_delta += e.dy;
+                if h.wheel_delta.abs() < 48. {
+                    return true;
+                }
+            }
+            // Keep the period under the pointer in the same part of the plot.
+            let x = ((e.x - label) / cell).clamp(0., count as f32 - 0.001);
+            let offset = (x / count as f32 * target as f32) as usize;
+            h.set_zoom(next, Some((first + x as usize).saturating_sub(offset)));
+            true
+        });
+    if last == 0 || board.width > width + 0.5 {
+        // Leave native horizontal scrolling available for wide amounts.
+        return graph;
+    }
+    graph
+        .claims_drag_axis(true)
+        .on_drag(move |a: &mut App, d: &mut rune::Drag, _| match d.phase {
+            rune::Phase::Down => d.data = first as f32,
+            rune::Phase::Move => {
+                let target = (d.data - (d.dx / cell).round()).clamp(0., last as f32) as usize;
+                if target != first {
+                    a.txs.timeline.pan(target);
+                }
+            }
+            rune::Phase::Up => {}
+        })
+}
+
 pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
     let h = &ui.timeline;
     let hide = app.prefs.hide_sensitive();
-    let mut card = ui::surface(tk)
+    let mut card = col()
         .key("txs-history")
         // A page removed during keyboard navigation would otherwise keep
         // painting its unmasked labels if privacy changes mid-fade.
@@ -192,26 +286,34 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .transition(rune::Transition::none())
         .w_full()
         .min_w(0.)
-        .padding(tk.card_pad())
-        .gap(tk.r(0.75));
-    let mut header = controls(tk).child(
-        text(t("transactions:timeline.title"))
-            .help(t("transactions:timeline.legend"))
-            .font(tk.tbase(600.))
-            .color(tk.fg),
-    );
+        .gap(tk.r(0.65))
+        .reveal_group();
     if app.prefs.hide_shares() {
-        return card.child(header).child(
+        return card.child(
             caption(tk, t("transactions:timeline.hidden"))
                 .wrap()
                 .w_full(),
         );
     }
-    header = header.child(scales(tk, h.scale));
-    if !hide {
-        header = header.child(table::filters_menu(app, tk, layer));
+    let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
+    let ready = !ui.refreshing && ui.list == ListState::Ready && !ui.filtered.is_empty();
+    let mut header = controls(tk)
+        .key("history-toolbar")
+        .role("toolbar")
+        .label(t("transactions:timeline.title"))
+        .child(scales(tk, h.scale).help(t("transactions:timeline.legend")));
+    let wide = width >= tk.r(36.);
+    if ready && wide {
+        header = header.child(board::zoom_controls(tk, h));
     }
-    card = card.child(header);
+    let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
+    if ready {
+        actions = actions.child(board::tools(tk, h, h.index(ui), hide));
+    }
+    if !hide {
+        actions = actions.child(table::filters_menu(app, tk, layer));
+    }
+    card = card.child(header.child(actions));
     if !hide && let Some(chips) = table::chips(app, tk) {
         card = card.child(chips.w_full());
     }
@@ -239,11 +341,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let count = if ui.has_more {
         tc("transactions:timeline.partial", ui.filtered.len(), &[])
     } else {
-        tc(
-            "transactions:table.virtual.complete",
-            ui.filtered.len(),
-            &[],
-        )
+        tc("transactions:timeline.events", ui.filtered.len(), &[])
     };
     let mut scope = row()
         .key("history-scope")
@@ -280,28 +378,13 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(caption(tk, t("transactions:table.empty")).wrap().w_full());
     }
     let index = h.index(ui);
-    let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
-    let label_w = tk.r(if width < tk.r(36.) { 7. } else { 8. });
-    let min_w = tk.r(match h.zoom {
-        -1 => 7.5,
-        1 => 15.,
-        _ => 10.,
-    });
-    let per_page = ((width - label_w) / min_w).clamp(1., 12.) as usize;
-    // Count backwards so the initial (most recent) page is full. Loading
-    // older history then leaves the current page boundaries unchanged.
+    let label_w = tk.r(if wide { 8. } else { 7. });
+    let min_w = min_column(tk, h.zoom);
+    let per_page = capacity(width, label_w, min_w);
     let len = index.columns.len();
-    let pages = len.div_ceil(per_page);
-    let page = h.start.map_or(pages - 1, |start| {
-        let at = index
-            .columns
-            .partition_point(|c| c.slot < start)
-            .min(len - 1);
-        pages - 1 - (len - 1 - at) / per_page
-    });
-    let end = move |p: usize| len - (pages - 1 - p) * per_page;
-    let first = end(page).saturating_sub(per_page);
-    let cols = &index.columns[first..end(page)];
+    let first = window_start(h, index, per_page);
+    let end = (first + per_page).min(len);
+    let cols = &index.columns[first..end];
     let active = cols
         .iter()
         .flat_map(|c| c.lanes.keys().copied())
@@ -312,22 +395,10 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .as_ref()
         .and_then(|(_, name)| active.iter().position(|&i| index.wallets[i] == *name))
         .map_or_else(|| h.lane_page.min(lane_pages - 1), |i| i / LANES);
-    let mut navigation = controls(tk).child(scope).children((pages > 1).then(|| {
-        pager(
-            tk,
-            "time",
-            page,
-            pages,
-            &t("transactions:timeline.periods"),
-            move |h, p| {
-                if let Some(col) = h.index.get().and_then(|i| i.columns.get(end(p) - 1)) {
-                    h.start = Some(col.slot);
-                    h.lane_page = 0;
-                    h.selected = None;
-                }
-            },
-        )
-    }));
+    let mut navigation = controls(tk).child(scope);
+    if !wide {
+        navigation = navigation.child(board::zoom_controls(tk, h));
+    }
     if lane_pages > 1 {
         navigation = navigation.child(pager(
             tk,
@@ -341,10 +412,46 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             },
         ));
     }
-    navigation = navigation.child(board::tools(tk, h, index, hide));
-    card = card.child(navigation);
-    if pages > 1 {
-        card = card.child(overview::strip(tk, h, index, first..end(page), width, hide));
+    if len > per_page {
+        let arrow = |key, icon, name, target| {
+            let b = ui::icon_button(
+                tk,
+                key,
+                icon,
+                &format!("{} · {}", t("transactions:timeline.periods"), t(name)),
+            );
+            if first == target {
+                b.disabled(true).focusable(false).opacity(0.4)
+            } else {
+                b.on_press(move |a: &mut App| a.txs.timeline.pan(target))
+            }
+        };
+        card = card.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk.r(0.25))
+                .child(arrow(
+                    "history-time-prev",
+                    &I::CHEVRON_LEFT,
+                    "transactions:timeline.prev",
+                    first.saturating_sub(per_page),
+                ))
+                .child(overview::strip(
+                    tk,
+                    h,
+                    index,
+                    first..end,
+                    width - tk.r(4.5),
+                    hide,
+                ))
+                .child(arrow(
+                    "history-time-next",
+                    &I::CHEVRON_RIGHT,
+                    "transactions:timeline.next",
+                    end.min(len - per_page),
+                )),
+        );
     }
     let grid_w = width.max(label_w + min_w * cols.len() as f32);
     let cell_w = (grid_w - label_w) / cols.len() as f32;
@@ -392,12 +499,14 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     board.fit_amounts();
     let (graph, details) = board.render();
-    card = card.child(ui::table::hscroll(
-        GRID,
-        t("transactions:timeline.title"),
-        board.width,
-        graph,
-    ));
+    card = card
+        .child(ui::table::hscroll(
+            GRID,
+            t("transactions:timeline.title"),
+            board.width,
+            interactive_plot(graph, &board, width),
+        ))
+        .child(navigation);
     if let Some(list) = details {
         card = card.child(list.key("history-selection"));
     }

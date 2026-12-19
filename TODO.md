@@ -152,8 +152,9 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
   navigation, rendering and memory. Extend loaded transaction pages with
   bounded whole-history summaries, inline answers for unknowns and undo.
-  The loaded-page board previews and pins paired legs, shows a period overview and
-  jumps to missing-history cases with import and connection actions.
+  The loaded-page board previews and pins paired legs, supports dragging and
+  wheel zoom, shares the table's period through Filters and jumps to missing
+  history from the overview or gap count with import and connection actions.
   Test matching totals across zoom levels and privacy modes.
 
 ## Python removal

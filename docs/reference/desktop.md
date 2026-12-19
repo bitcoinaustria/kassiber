@@ -593,9 +593,16 @@ to add the actual payment or withdraw the estimate. Both actions check
 the current record and show a preview before confirmation. Leaving the
 payment form discards the preview. Saving a statement as evidence is separate.
 
+The icons next to **Transactions** switch between the table and timeline
+and open the export dialog. Both views share the same period and filters.
+In the timeline, choose a range or a calendar year under **Filters → Time**.
+The year, month and day selector changes how the diagram groups the results.
+
 **Transactions → Timeline** arranges the filtered transaction pages already
 loaded in this book by wallet and UTC year, month or day. Time runs left to
-right. Page through time and wallets with the arrows. An ellipsis skips
+right. Drag horizontally to move by column or use the arrows beside the
+overview to move a window at a time. The footer shows the transaction
+count and wallet paging controls when needed. An ellipsis skips
 periods without matching loaded rows. Undated rows, including placeholder
 timestamps, have a separate column. **Load next page** follows the same local
 cursor as the table. The table sort affects which pages have arrived. Neither
@@ -612,7 +619,8 @@ reason for missing wallet or acquisition history. It skips excluded rows
 and reasons that need more evidence to interpret. Use the count to step
 through affected pages. The explanation offers **Import history** or
 **Connect wallet**. Choose the source and target in setup. Closing setup
-keeps your place. **Next review** includes other review reasons too.
+keeps your place. **Next review** appears when it reaches additional
+review pages or when gap details are hidden.
 
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,
@@ -620,7 +628,9 @@ otherwise the first event, and counts any others. Arrows connect visible
 wallet legs of the same pair. Hover or focus a card to trace those
 legs and their wallet labels. Select the card to keep the trace
 highlighted while inspecting the events. Select it again to release it.
-Fit and zoom change date density.
+Hover or focus the timeline to reveal the zoom controls. The mouse wheel
+changes the number of visible periods around the pointer. A pinned
+selection stays in view while zooming.
 The pencil opens classification. A paired transaction can appear in both
 wallet lanes and counts once in the overall selection.
 The timeline shows observed activity without adding amounts across assets
@@ -1073,7 +1083,9 @@ and set aside in one step, with one Undo); Set aside lists the suggestions the
 owner set aside, each with Restore; Unlinked by you lists the pairs the owner
 unlinked whose legs are free again (from `ui.transfers.list` with
 `include_unlinked`), each with Link again and Link differently; and Linked has
-one row per transfer linked automatically or by the owner. Every row's menu
+one row per transfer linked automatically or by the owner. The page toolbar
+holds the filters and expand button for the linked list. The info icon
+explains which wallets the check covers. Every row's menu
 opens its send and its receipt on Transactions (`/transactions?tx=<id>`); for
 two sides that count on their own (unlinked or set aside) it also leads to
 each transaction's tax tab, where saying what it was (a payment, income) is

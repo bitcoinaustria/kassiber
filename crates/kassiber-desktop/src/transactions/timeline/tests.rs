@@ -351,6 +351,73 @@ fn amounts_keep_leg_units_separate_and_do_not_show_the_pair_fee_as_principal() {
 }
 
 #[test]
+fn timeline_has_one_toolbar_and_shares_the_period_with_the_table() {
+    let mut rt = scene(870., Lang::De);
+    rt.update(|a, _| {
+        a.txs.dash = Some(transactions::Dash {
+            years: vec![transactions::model::BookYear {
+                year: 2016,
+                count: 200,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-toolbar").is_some());
+    for key in [
+        "transactions-period-nav",
+        "history-toggle",
+        "txs-export",
+        "txs-year-trigger",
+    ] {
+        assert!(rt.find(key).is_none());
+    }
+    press(&mut rt, "txs-filters");
+    press(&mut rt, "txs-menu-sub-period");
+    press(&mut rt, "txs-menu-period-4");
+    assert_eq!(rt.state.txs.period, transactions::model::Period::Year(2016));
+    assert!(rt.state.txs.popup.is_none());
+    assert!(rt.state.route.0.contains("period=2016"));
+    assert!(transactions::title_actions(&rt.state, &rt.state.tk()).is_some());
+    rt.update(|a, _| a.txs.expanded = true);
+    settle(&mut rt);
+    assert!(transactions::title_actions(&rt.state, &rt.state.tk()).is_none());
+    assert!(rt.find("transactions-period-nav").is_some());
+    assert!(rt.find("history-toolbar").is_none());
+}
+
+#[test]
+fn dragging_moves_the_window_wheel_keeps_the_target_and_click_pins() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        let rows: Vec<_> = (2011..=2026).map(|year| json!({
+            "id":format!("tx-{year}"), "date":format!("{year}-05-04 10:45"),"account":"Savings"
+        })).collect();
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("history-cell-0-13").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 195., y);
+    settle(&mut rt);
+    rt.pointer_up(x + 195., y);
+    settle(&mut rt);
+    assert!(rt.find("history-cell-0-15").is_none());
+    assert!(rt.find("history-selection").is_none());
+    let (x, y) = rt.find("history-cell-0-13").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., 60.).at(x, y));
+    settle(&mut rt);
+    assert_eq!(rt.state.txs.timeline.zoom, 1);
+    let (x, y) = rt.find("history-cell-0-13").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert!(rt.find("history-selection").is_some());
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
 fn keyboard_zoom_and_review_visit_dense_pages_without_loading_a_detail() {
     let mut rt = scene(1150., Lang::En);
     press(&mut rt, "history-zoom-in");
@@ -414,6 +481,7 @@ fn explicit_history_gaps_jump_to_the_affected_dense_page_and_keep_the_target_ope
     assert_eq!(index.gaps, 3);
     assert_eq!(index.counts(0..index.columns.len()), (1018, 3));
     assert_eq!(index.gap_pages.len(), 3);
+    assert!(rt.find("history-review-next").is_none());
     assert_eq!(index.gap_pages[0].2, 250);
     assert_eq!(index.gap_pages[2].0, Slot::Unknown);
     assert!(rt.find("history-more").is_some());

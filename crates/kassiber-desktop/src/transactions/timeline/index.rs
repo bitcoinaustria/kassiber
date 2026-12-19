@@ -138,6 +138,10 @@ impl Index {
         }
     }
 
+    pub fn has_other_reviews(&self) -> bool {
+        self.review.len() > self.gap_pages.len()
+    }
+
     pub fn next_review(
         &self,
         selected: Option<&(Slot, String)>,

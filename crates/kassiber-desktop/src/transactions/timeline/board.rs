@@ -60,24 +60,38 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 }),
         );
     }
-    if let Some((date, name, page)) = index.next_review(h.selected.as_ref(), h.event_page, false) {
-        group = group.child(
+    // Gap pages are a subset of review pages. Only offer a second jump
+    // when it can reach something the gap button cannot.
+    let showing_gaps = !hide && index.gaps > 0;
+    if (!showing_gaps || index.has_other_reviews())
+        && let Some((date, name, page)) =
+            index.next_review(h.selected.as_ref(), h.event_page, false)
+    {
+        let label = t("transactions:timeline.nextReview");
+        let review = if showing_gaps {
+            ui::icon_button(tk, "history-review-next", &I::CIRCLE_HELP, &label)
+        } else {
             button(
                 tk,
                 "history-review-next",
                 Variant::Outline,
                 Size::Sm,
                 Some(&I::CIRCLE_HELP),
-                &t("transactions:timeline.nextReview"),
+                &label,
                 true,
             )
-            .on_press(move |a: &mut App| {
-                let h = &mut a.txs.timeline;
-                h.select(date, name.clone());
-                h.event_page = page;
-            }),
-        );
+        };
+        group = group.child(review.on_press(move |a: &mut App| {
+            let h = &mut a.txs.timeline;
+            h.select(date, name.clone());
+            h.event_page = page;
+        }));
     }
+    group
+}
+
+pub(super) fn zoom_controls(tk: &Tk, h: &Timeline) -> El {
+    let mut group = row().key("history-zoom").center_y().on_reveal();
     for (key, icon, label, zoom) in [
         (
             "history-fit",
@@ -101,14 +115,14 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         let control = ui::button::icon_button(
             tk,
             key,
-            Variant::Outline,
-            tk.r(2.),
+            Variant::Ghost,
+            tk.r(1.75),
             icon,
             tk.r(1.),
             t(label),
         );
         group = group.child(if (-1..=1).contains(&zoom) && zoom != h.zoom {
-            control.on_press(move |a: &mut App| a.txs.timeline.zoom = zoom)
+            control.on_press(move |a: &mut App| a.txs.timeline.set_zoom(zoom, None))
         } else {
             control.disabled(true).focusable(false).opacity(0.4)
         });
@@ -473,7 +487,7 @@ impl Board<'_> {
         let lane_y = |i: usize| top + (i as f32 + 0.5) * pitch;
         let mut plot = el()
             .size(self.width, height)
-            .fill(tk.background)
+            .fill(tk.card)
             .clip_rounded(tk.r(0.75));
         let mut shape = Shape::new();
         let mut labels = vec![];

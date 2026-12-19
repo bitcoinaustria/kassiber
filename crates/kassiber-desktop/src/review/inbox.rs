@@ -691,27 +691,20 @@ fn transfers(
         }
         sec = sec.child(ul);
     }
-    if !cands.is_empty() && (trs.expanded || (!grouped && cands.len() > 1)) {
-        let label = if trs.expanded {
-            t("review:inbox.transfers.showFewer")
-        } else {
-            tc("review:checks.show", cands.len(), &[])
-        };
+    // The expanded selection toolbar already closes the list.
+    if !trs.expanded && !grouped && cands.len() > 1 {
+        let label = tc("review:checks.show", cands.len(), &[]);
         sec = sec.child(
             btn::button(
                 tk,
                 "rv-moves-more",
                 Variant::Ghost,
                 Size::Sm,
-                Some(if trs.expanded {
-                    &I::CHEVRON_UP
-                } else {
-                    &I::CHEVRON_DOWN
-                }),
+                Some(&I::CHEVRON_DOWN),
                 &label,
                 true,
             )
-            .expanded(trs.expanded)
+            .expanded(false)
             .on_press(toggle_list),
         );
     }

@@ -142,7 +142,8 @@ pub(super) fn strip(
     }
     let mut strip = row()
         .key("history-overview")
-        .w_full()
+        .w(0.)
+        .grow(1.)
         .min_w(0.)
         .gap(tk.r(0.65))
         .center_y()

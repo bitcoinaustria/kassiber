@@ -833,10 +833,11 @@ pub fn view(
                 .label(t("chrome:shell.forward"))
                 .on_press(|s: &mut App| s.go_forward()),
         );
-    let matches_actions = crate::custody::economics::title_actions(app, tk);
+    let page_actions = crate::custody::economics::title_actions(app, tk)
+        .or_else(|| crate::transactions::title_actions(app, tk));
     // Let the title use spare space up to the status buttons. Keep the
     // equal halves when they centre the demo badge.
-    let fit_status = matches_actions.is_some() && app.demo.active.is_none();
+    let fit_status = page_actions.is_some() && app.demo.active.is_none();
     let leading = row()
         .key("sh-leading")
         .w(0.)
@@ -851,7 +852,7 @@ pub fn view(
             super::navigation_title(app),
         ))
         .children(crate::overview::title_actions(app, tk))
-        .children(matches_actions);
+        .children(page_actions);
 
     let right = if fit_status {
         row()
