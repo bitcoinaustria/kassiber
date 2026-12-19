@@ -639,6 +639,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     // `--scene demo-route --route <path>`: the same inside an open demo (`KASSIBER_DEMO_ROOT`).
     ("demo-route", |a| {
+        i18n::set_lang(a.prefs.lang);
         demo::live(a);
         let args = rune::extra_args();
         if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {
@@ -1006,11 +1007,8 @@ static SCENES: &[crate::app::Scene] = &[
         txdetail::scene_open(a, "details", |_| true);
         if let Some(o) = a.detail.open.as_mut() {
             o.links_open = true;
+            o.link_urls.focused = true;
         }
-        // As the web opens it: empty, the field focused (`autoFocus`).
-        let mut e = rune::TextEdit::new("");
-        e.focused = true;
-        a.detail.links = e;
     }),
     ("detail-reuse", |a| {
         txdetail::scene_open(a, "details", |_| true);

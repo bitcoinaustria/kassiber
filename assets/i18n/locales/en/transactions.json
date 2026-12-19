@@ -62,6 +62,10 @@
     "layerTransition": "Bitcoin swap"
   },
   "detailHeader": {
+    "rateChange": "BTC price change since transaction",
+    "analyze": "Analyze",
+    "previewPdf": "Confirmation PDF",
+    "viewHex": "Transaction hex",
     "openChainAnalysis": "Open in Chain Analysis",
     "back": "Back to previous transaction",
     "valueThen": "FMV then",
@@ -524,7 +528,7 @@
       "copyId": "Copy ID",
       "exclude": "Exclude Transaction",
       "voidConfirm": "Void this transaction? This cannot be undone.",
-      "excludeConfirm": "Exclude this transaction from journals and reports? You can re-include it from the transaction's Classify tab.",
+      "excludeConfirm": "Exclude this transaction from journals and tax reports? You can include it again in transaction details.",
       "collateral": {
         "collateralBadge": "BTC collateral posted",
         "returnedBadge": "BTC collateral returned",
@@ -692,6 +696,7 @@
     "counterpartyNone": "Not recorded"
   },
   "graph": {
+    "backToDetails": "Back to transaction details",
     "addBitcoinBackend": "Add Bitcoin backend",
     "addLiquidBackend": "Add Liquid backend",
     "annotations": {
@@ -716,7 +721,7 @@
     "view3dAria": "3D view of the transaction flow.",
     "view3dLoading": "Preparing the 3D view…",
     "view3dUnavailable": "The 3D view is not available on this device, so the 2D graph is shown.",
-    "view3dLegend": "Clear ribbons: known amounts. Frosted ribbons: amount not known. Blue blocks: your wallets. All inputs are spent together in the glass ring; the order of the ribbons does not say which input paid which output.",
+    "view3dLegend": "Clear ribbons show known amounts, frosted ribbons unknown amounts. Orange blocks mark your wallets. All inputs are spent together at the centre. The order of the ribbons does not say which input paid which output.",
     "feeRate": "Fee rate",
     "fullSupport": "Valued Bitcoin input/output graph",
     "graphless": "No graph for this source",
@@ -1167,6 +1172,7 @@
     "overrideCategory": "Override Austrian category…"
   },
   "classify": {
+    "labelHint": "Use the label to filter transactions. Change tax treatment under Tax.",
     "label": "Label",
     "reviewStatus": "Review status",
     "reviewStatusHint": "Local review state for filtering and audit workflow. It does not change chain confirmations.",
@@ -1181,6 +1187,7 @@
     "loanRoleHint": "Changes here apply immediately. See related transactions in the Linked tab."
   },
   "linked": {
+    "pairPolicy": "Link policy",
     "pairedMovement": "Paired movement",
     "unpairing": "Unlinking…",
     "unpair": "Unpair",
@@ -1204,6 +1211,7 @@
     "noJournalEntries": "No journal entries for this row yet. Process journals after metadata or pricing changes."
   },
   "attachments": {
+    "add": "Add attachment",
     "title": "Attachments",
     "reuseEvidenceAria": "Reuse evidence",
     "detailHidden": "Attachment detail hidden",
@@ -1225,19 +1233,17 @@
     "linkTextTooLong": "Keep link text to {{max}} characters or fewer.",
     "couldNotRename": "Could not rename link.",
     "linksDialog": {
-      "title": "Attach links",
-      "description": "One URL per line. Kassiber stores the link only and never opens it. You can edit the link text later.",
-      "urls": "URLs",
-      "placeholder": "https://btcpay.example/invoice/abc123\nhttps://drive.example/receipt-2026-04.pdf",
-      "noUrls": "No URLs yet",
-      "urlsReady_one": "{{count}} URL ready",
-      "urlsReady_other": "{{count}} URLs ready",
-      "invalidLines_one": " · {{count}} invalid line to fix",
-      "invalidLines_other": " · {{count}} invalid lines to fix",
-      "addAtLeastOne": "Add at least one URL.",
+      "title": "Attach link",
+      "description": "Kassiber saves the link without opening it.",
+      "urls": "URL",
+      "multiple": "One link per line",
+      "placeholder": "https://…",
+      "label": "Display name (optional)",
+      "labelExample": "e.g. October invoice",
+      "checkLine": "Check line {{line}}. Use http://, https:// or ipfs://.",
+      "singleLabel": "Clear the display name to attach several links.",
+      "labelLimit": "The display name can have up to 200 characters.",
       "couldNotAdd": "Could not add links.",
-      "invalidProtocol": "{{url}} — must start with http://, https://, or ipfs://",
-      "invalidUrl": "{{url}} — not a valid URL",
       "attaching": "Attaching",
       "attachMany": "Attach {{count}} links",
       "attachOne": "Attach link"
@@ -1302,12 +1308,23 @@
       "openPricing": "Open Pricing",
       "exclude": "Exclude",
       "excluded": "Excluded from tax reports",
-      "excludedPending": "Excluded from tax reports once you save",
-      "excludedHint": "This transaction is left out of journal processing, so it counts in no tax report. Include it again to count it.",
+      "excludedPending": "Will be excluded",
+      "reviewBlocked": "Exclusion blocked. Reopen the linked custody review first.",
+      "excludedHint": "Kassiber skips this transaction the next time it processes journals. It stays visible in the wallet.",
       "include": "Include again",
       "openEarlier": "Open earlier transaction",
       "openReview": "Open Review",
-      "rootInReview": "listed on the Review page"
+      "rootInReview": "listed on the Review page",
+      "includePending": "Will be included again",
+      "reason": "Reason (optional)",
+      "suggestions": "Choose a reason",
+      "undo": "Undo",
+      "reasons": {
+        "test": "Test transaction",
+        "borrowed": "Third-party funds",
+        "duplicate": "Duplicate import",
+        "other": "Other"
+      }
     },
     "quarantineHint": "Quarantined transactions are left out of journals and tax reports until resolved.",
     "footer": {

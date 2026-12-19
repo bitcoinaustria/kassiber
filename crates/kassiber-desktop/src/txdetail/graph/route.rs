@@ -1,8 +1,7 @@
-//! The route above the transaction graph: how this transaction is tied to another of the
+//! The route in the transaction summary or graph: how this transaction is tied to another of the
 //! owner's wallets, read from the graph read's `swapRoute`
-//! (`crates/journals/src/transaction_graph.rs::swap_route`). Two lines, so the graph stays in
-//! view: the legs as pills (wallet and amount; role, network, date and txid on hover), then the
-//! kind of link, what it records and who made it. By case:
+//! (`crates/journals/src/transaction_graph.rs::swap_route`). Wallets read in payment order.
+//! Hover the pixel link for provenance and fees. Other links keep their own caption.
 //!
 //! * **One transaction** (both legs carry the same txid and asset): a move the chain itself
 //!   shows. From → To with the amount once, the network fee and the network. No legs to pick:
@@ -16,9 +15,9 @@
 //!
 //! Every route says who made the link: the owner (manual, bulk or rule; a custody assertion,
 //! said so behind its info mark) or journal processing from wallet or chain evidence (its
-//! reason). When both legs are real transactions, the pills pick whose graph is drawn below.
+//! reason). When both legs are real transactions, the wallets pick whose graph is drawn below.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, col, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -118,7 +117,7 @@ fn network(leg: &Leg) -> String {
         .unwrap_or_else(|| t(&format!("review:transfersPage.rail.{}", rail(leg).key())))
 }
 
-fn wallet(leg: &Leg) -> String {
+pub(super) fn wallet(leg: &Leg) -> String {
     leg.wallet
         .label
         .clone()
@@ -345,32 +344,17 @@ fn shown_name(c: &Ctx, name: &str) -> String {
     }
 }
 
-/// One leg as a pill: rail logo, wallet, amount (and the asset where the two legs differ). The
-/// leg's role, network, date and txid are its hover text. `selected` is Some when the pill picks
-/// whose graph is drawn below (true for the leg drawn).
-#[allow(clippy::too_many_arguments)]
+/// An exchange summary has one chain graph and no selectable side.
 fn leg_pill(
     c: &Ctx,
     key: String,
     label: &str,
     leg: &Leg,
     amount: Option<f64>,
-    show_asset: bool,
     max_name: f32,
-    selected: Option<bool>,
 ) -> El {
     let tk = c.tk;
-    let mut about = vec![format!("{label} · {}", network(leg))];
-    if let Some(d) = leg.occurred_at.as_deref().filter(|d| !d.is_empty()) {
-        about.push(crate::custody::link_model::date_time(Some(d)));
-    }
-    if let Some(x) = txid(leg).filter(|_| !c.hide) {
-        about.push(x);
-    }
-    let mut help = about.join(" · ");
-    if selected == Some(false) {
-        help = format!("{help}\n{}", S::show_graph());
-    }
+    let help = leg_help(c, label, leg, false);
     let h = tk.r(2.0);
     let mut p = row()
         .key(key)
@@ -403,56 +387,104 @@ fn leg_pill(
             .single_line(),
         );
     }
-    let show_asset = show_asset || !is_bitcoin(leg.asset.as_deref());
-    if show_asset && let Some(asset) = leg.asset.as_deref().filter(|a| !a.is_empty()) {
+    if !is_bitcoin(leg.asset.as_deref())
+        && let Some(asset) = &leg.asset
+    {
         p = p.child(
-            text(asset.to_owned())
-                .font(tk.txs(400.0))
+            text(asset.clone())
+                .font(tk.txs(400.))
                 .color(tk.muted_fg)
                 .single_line(),
         );
     }
-    match selected {
-        Some(true) => p
-            .fill(tk.background)
-            .border(1.0, tk.fg.alpha(0.3))
-            .role("radio")
-            .checked(true)
-            .focusable(true)
-            .focus_selected(true),
-        Some(false) => p
-            .border(1.0, tk.border)
-            .hover(tk.fg.alpha(0.05))
-            .role("radio")
-            .checked(false)
-            .focusable(true),
-        None => p.border(1.0, tk.border),
+    p.border(1.0, tk.border)
+}
+
+fn route_amount(value: f64, asset: Option<&str>) -> String {
+    match asset.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(code) => format!("{:.8} {code}", value.abs()),
+        None => btc(value),
     }
 }
 
-/// Between the pills: an arrow (left out when the receipt is stacked under a corner arrow); for
-/// a link across two transactions a dashed mark before it,
-/// because nothing in this book connects them (said on hover). The time between is in the facts
-/// line, so the legs keep one line.
-fn between(c: &Ctx, shape: Case, arrow: bool) -> El {
+fn leg_help(c: &Ctx, label: &str, leg: &Leg, switch: bool) -> String {
+    let mut about = vec![format!("{label} · {}", network(leg))];
+    if let Some(d) = leg.occurred_at.as_deref().filter(|d| !d.is_empty()) {
+        about.push(crate::custody::link_model::date_time(Some(d)));
+    }
+    if let Some(x) = txid(leg).filter(|_| !c.hide) {
+        about.push(x);
+    }
+    let mut help = about.join(" · ");
+    if switch {
+        help = format!("{help}\n{}", S::show_graph());
+    }
+    help
+}
+
+/// The wallet identifies the graph. The amount belongs to this leg only.
+fn route_leg(c: &Ctx, side: LegKey, leg: &Leg, amount: Option<f64>, selected: Option<bool>) -> El {
     let tk = c.tk;
-    let mut out = row().gap(tk.r(0.25)).center_y();
-    if shape == Case::Linked {
-        out = out.child(
-            row()
-                .key(format!("graph-route-gap{}", c.sfx))
-                .size(tk.r(1.25), tk.r(1.25))
-                .center()
-                .role("img")
-                .label(S::not_recorded())
-                .help(format!("{}\n{}", S::not_recorded(), S::not_recorded_help()))
-                .child(ic(&I::CIRCLE_DASHED, tk.r(0.875), tk.muted_fg)),
+    let (key, role) = match side {
+        LegKey::Out => ("out", t("review:transfersPage.leg.sent")),
+        LegKey::In => ("in", t("review:transfersPage.leg.received")),
+    };
+    let name = shown_name(c, &wallet(leg));
+    let mut info = col()
+        .min_w(0.)
+        .grow(1.)
+        .gap(tk.r(0.125))
+        .child(sensitive(name.clone(), tk.tsm(500.), tk.fg, c.hide).truncate_middle());
+    if let Some(a) = amount {
+        info = info.child(
+            sensitive(
+                route_amount(a, leg.asset.as_deref()),
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+                c.hide,
+            )
+            .wrap(),
         );
     }
-    if arrow {
-        out = out.child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden());
+    let mut option = row()
+        .key(format!("graph-route-{key}{}", c.sfx))
+        .center_y()
+        .min_w(0.)
+        .px(tk.r(0.625))
+        .py(tk.r(0.5))
+        .gap(tk.r(0.5))
+        .radius(tk.r(0.5))
+        .label(format!("{role}: {name}"))
+        .help(leg_help(c, &role, leg, selected == Some(false)))
+        .child(lead(c, leg))
+        .child(info);
+    if let Some(active) = selected {
+        option = option
+            .role("radio")
+            .focusable(true)
+            .checked(active)
+            .focus_selected(active)
+            .hover(tk.fg.alpha(0.06));
+        if active {
+            option = option
+                .fill(crate::ui::button::soft_fill(tk))
+                .child(ic(&I::CHECK, tk.r(0.875), tk.fg).a11y_hidden());
+        }
     }
-    out
+    option
+}
+
+/// The book has no recorded intermediate transaction between these linked sides.
+fn gap_marker(c: &Ctx) -> El {
+    let tk = c.tk;
+    row()
+        .key(format!("graph-route-gap{}", c.sfx))
+        .size(tk.r(1.25), tk.r(1.25))
+        .center()
+        .role("img")
+        .label(S::not_recorded())
+        .help(format!("{}\n{}", S::not_recorded(), S::not_recorded_help()))
+        .child(ic(&I::CIRCLE_DASHED, tk.r(0.875), tk.muted_fg))
 }
 
 /// What a leg pill takes besides its name: padding, border, logo, gaps, amount and asset.
@@ -520,10 +552,67 @@ fn title_line(
     line
 }
 
-/// The route above the transaction graph, in two lines: the legs as pills (the pills pick
-/// whose graph is drawn when both are transactions of their own), then the kind of link, what
-/// it records and who made it. `width` is the route's width at the last layout (0 before the
-/// first).
+/// The network colours meet in a short, dithered strip. A single block of
+/// pixels lights up towards the selected wallet, independent of payment direction.
+fn swap_bridge(c: &Ctx, route: &SwapRoute, stacked: bool, pulse: Option<(LegKey, u8)>) -> El {
+    let tk = c.tk;
+    let color = |leg: &Leg| match rail(leg) {
+        Rail::Onchain => tk.chart_btc,
+        Rail::Liquid => rune::color::hex(if tk.dark { "#32ded6" } else { "#008783" }).unwrap(),
+        Rail::Lightning => rune::color::hex(if tk.dark { "#bf95ff" } else { "#7944bf" }).unwrap(),
+    };
+    let colors = [color(&route.out_leg), color(&route.in_leg)];
+    let progress = pulse.map_or(0., |(_, frame)| {
+        f32::from(frame) / f32::from(super::SWAP_FRAMES - 1)
+    });
+    let energy = (std::f32::consts::PI * progress).sin().max(0.);
+    let reverse = matches!(pulse, Some((LegKey::Out, _)));
+    let head = progress * 1.4 - 0.2;
+    let pitch = tk.r(if stacked { 0.1875 } else { 0.25 });
+    let (length, breadth) = (17. * pitch, 7. * pitch);
+    let mut shape = rune::Shape::new();
+    for x in 0..17 {
+        let u = x as f32 / 16.;
+        let travel = if reverse { 1. - u } else { u };
+        let light = (-((travel - head) / 0.17).powi(2)).exp() * energy;
+        for y in 0i32..7 {
+            let row = (y - 3).abs();
+            let seed = ((x * 13 + y * 7 + x * y * 3) % 17) as f32 / 17.;
+            let base = match row {
+                0 => 0.72,
+                1 if seed < 0.65 => 0.34,
+                _ => 0.,
+            };
+            let flare = light * (1. - row as f32 * 0.17) * (1. + seed);
+            let alpha = (base + flare).min(1.);
+            if alpha < 0.09 {
+                continue;
+            }
+            let color = colors[usize::from(u + (seed - 0.5) * 0.3 > 0.5)];
+            let ink = color.mix(if tk.dark { Color::WHITE } else { tk.fg }, 0.76 * light);
+            let (a, b) = ((x as f32 + 0.5) * pitch, (y as f32 + 0.5) * pitch);
+            let (a, b) = if stacked { (b, a) } else { (a, b) };
+            let r = pitch * (0.34 + 0.1 * light);
+            shape = shape.fill(
+                vec![
+                    [a - r, b - r],
+                    [a + r, b - r],
+                    [a + r, b + r],
+                    [a - r, b + r],
+                ],
+                ink.alpha(alpha),
+            );
+        }
+    }
+    let (w, h) = if stacked {
+        (breadth, length)
+    } else {
+        (length, breadth)
+    };
+    rune::canvas(shape).key("graph-swap-bridge").size(w, h)
+}
+
+/// Keep the two sides aligned even when their names have very different lengths.
 pub fn card(
     c: &Ctx,
     record: &Value,
@@ -555,30 +644,14 @@ pub fn card(
         })
     });
 
-    // Line 1: the legs, on one line or stacked; a name longer than a line is cut in the middle
-    // (the whole name on hover).
-    let show_asset = norm(r.out_leg.asset.as_deref()) != norm(r.in_leg.asset.as_deref());
-    let (sent, received) = (
-        t("review:transfersPage.leg.sent"),
-        t("review:transfersPage.leg.received"),
-    );
-    let pill = |key: LegKey, label: &str, l: &Leg, amount: Option<f64>, max_name: f32| {
-        let side = if key == LegKey::Out { "out" } else { "in" };
-        let mut p = leg_pill(
-            c,
-            format!("graph-route-{side}{}", c.sfx),
-            label,
-            l,
-            amount,
-            show_asset,
-            max_name,
-            pick.map(|k| k == key),
-        );
+    let option = |key, amount| {
+        let p = route_leg(c, key, r.leg(key), amount, pick.map(|k| k == key));
         if pick.is_some() {
             let f = on_select.clone();
-            p = p.on_press(move |a: &mut App| f(a, key));
+            p.on_press(move |a: &mut App| f(a, key))
+        } else {
+            p
         }
-        p
     };
     // One transaction: the amount once, on the receiving side.
     let out_shown = if shape == Case::SameTransaction {
@@ -591,91 +664,7 @@ pub fn card(
     } else {
         in_amount
     };
-    // The legs share one line when both names fit whole in what it leaves after the pills'
-    // fixed parts, the arrow and the menu; else they stack (`split_names`).
-    let asset_of = |l: &Leg| {
-        l.asset
-            .clone()
-            .filter(|a| (show_asset || !is_bitcoin(Some(a))) && !a.is_empty())
-    };
-    let name_w = |l: &Leg| {
-        rune::text::measure(&wallet(l), &[], tk.tsm(500.0), None)
-            .0
-            .ceil()
-    };
     let unlink = can_unlink(c.app, record, r);
-    let names = width
-        - pill_fixed(c, out_shown, asset_of(&r.out_leg).as_deref())
-        - pill_fixed(c, in_shown, asset_of(&r.in_leg).as_deref())
-        - tk.r(if shape == Case::Linked { 2.375 } else { 1.125 })
-        - 2.0 * tk.r(0.375)
-        - if unlink { tk.r(1.75) + tk.r(0.5) } else { 0.0 };
-    let mut legs = if let Some((max_out, max_in)) =
-        split_names(names, name_w(&r.out_leg), name_w(&r.in_leg))
-    {
-        row()
-            .center_y()
-            .gap(tk.r(0.375))
-            .child(pill(LegKey::Out, &sent, &r.out_leg, out_shown, max_out))
-            .child(between(c, shape, true))
-            .child(pill(LegKey::In, &received, &r.in_leg, in_shown, max_in))
-    } else {
-        // Too narrow for both: the receipt on its own line after a corner arrow, each name
-        // with the whole line less its pill's fixed parts.
-        let menu_w = if unlink { tk.r(1.75) + tk.r(0.5) } else { 0.0 };
-        let corner = tk.r(0.875) + tk.r(0.375);
-        let room = |amount: Option<f64>, l: &Leg, lead_w: f32| {
-            (width - menu_w - lead_w - pill_fixed(c, amount, asset_of(l).as_deref())).max(tk.r(4.0))
-        };
-        let gap_w = if shape == Case::Linked {
-            tk.r(1.25) + tk.r(0.375)
-        } else {
-            0.0
-        };
-        let mut first = row().min_w(0.0).gap(tk.r(0.375)).center_y().child(pill(
-            LegKey::Out,
-            &sent,
-            &r.out_leg,
-            out_shown,
-            room(out_shown, &r.out_leg, gap_w),
-        ));
-        if shape == Case::Linked {
-            first = first.child(between(c, shape, false));
-        }
-        col().gap(tk.r(0.375)).child(first).child(
-            row()
-                .min_w(0.0)
-                .gap(tk.r(0.375))
-                .center_y()
-                .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
-                .child(pill(
-                    LegKey::In,
-                    &received,
-                    &r.in_leg,
-                    in_shown,
-                    room(in_shown, &r.in_leg, corner),
-                )),
-        )
-    }
-    .key(format!("graph-route-legs{}", c.sfx))
-    .min_w(0.0)
-    .shrink()
-    .label(format!("{} → {}", shown_name(c, &from), shown_name(c, &to)));
-    if pick.is_some() {
-        legs = legs.role("radiogroup").label(S::graph_of()).focus_group();
-    }
-    let mut line1 = row()
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.r(0.5))
-        .items_start()
-        .child(legs)
-        .child(el().grow(1.0));
-    if unlink {
-        line1 = line1.child(menu(c, record, r, &from, &to, layer));
-    }
-
-    // Line 2: the kind, what the link records, who made it.
     let (glyph, title): (&'static rune::Icon, String) = match (shape, model::route_kind(r)) {
         (Case::SameTransaction, _) => (
             &I::ARROW_RIGHT_LEFT,
@@ -766,15 +755,78 @@ pub fn card(
         notes.push(String::new());
         notes.push(S::owner_caveat());
     }
-    let line2 = title_line(c, glyph, title, &notes, warn);
-
-    col()
+    let stacked = width < tk.r(if unlink { 27. } else { 25. });
+    let mut route = col()
         .key(format!("graph-route{}", c.sfx))
         .w_full()
-        .min_w(0.0)
-        .gap(tk.r(0.5))
-        .child(line1)
-        .child(line2)
+        .min_w(0.)
+        .gap(tk.r(0.5));
+    let mut middle = row().center().gap(tk.r(0.25));
+    if shape == Case::Swap {
+        let bridge = swap_bridge(
+            c,
+            r,
+            stacked,
+            super::swap_frame(c.app, record["id"].as_str().unwrap_or_default()),
+        );
+        middle = middle.child(
+            row()
+                .center()
+                .key(format!("graph-route-details{}", c.sfx))
+                .role("img")
+                .label(title.clone())
+                .help(format!("{title}\n{}", notes.join("\n")))
+                .child(bridge.a11y_hidden()),
+        );
+    } else {
+        if shape == Case::Linked {
+            middle = middle.child(gap_marker(c));
+        }
+        route = route.child(title_line(c, glyph, title, &notes, warn));
+        middle = middle.child(ic(
+            if stacked {
+                &I::ARROW_DOWN
+            } else {
+                &I::ARROW_RIGHT
+            },
+            tk.r(0.875),
+            tk.muted_fg,
+        ));
+    }
+    let out = option(LegKey::Out, out_shown);
+    let receipt = option(LegKey::In, in_shown);
+    let mut legs = if stacked {
+        col()
+            .child(out.w_full())
+            .child(middle.w_full())
+            .child(receipt.w_full())
+    } else {
+        row()
+            .center_y()
+            .gap(tk.r(0.25))
+            .child(out.w(0.).grow(1.))
+            .child(middle)
+            .child(receipt.w(0.).grow(1.))
+    }
+    .key(format!("graph-route-legs{}", c.sfx))
+    .max_w(tk.r(41.))
+    .min_w(0.)
+    .grow(1.);
+    if pick.is_some() {
+        legs = legs.role("radiogroup").label(S::graph_of()).focus_group();
+    }
+    let mut line = row().w_full().min_w(0.).gap(tk.r(0.5)).center().child(legs);
+    if unlink {
+        line = line.child(menu(
+            c,
+            record,
+            r,
+            &shown_name(c, &from),
+            &shown_name(c, &to),
+            layer,
+        ));
+    }
+    route.child(line)
 }
 
 /// An exchange deposit or withdrawal (ExchangeTransferSummary.tsx), in the route's two lines:
@@ -813,9 +865,7 @@ pub fn exchange_card(
             &role(k),
             l,
             l.amount_btc,
-            false,
             max_name,
-            None,
         )
     };
     let name_w = |l: &Leg| {

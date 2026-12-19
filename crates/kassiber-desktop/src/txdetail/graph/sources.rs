@@ -892,14 +892,11 @@ pub fn technical_details(
                 .min_w(0.0)
                 .help_when_truncated(source)
         }));
-    let mut out = col()
-        .key("graph-tech")
-        .w_full()
-        .radius(tk.r(0.5))
-        .border(1.0, tk.border)
-        .fill(tk.muted.alpha(0.2))
-        .clip_rounded(tk.r(0.5))
-        .child(head);
+    let mut out = col().key("graph-tech").w_full().child(
+        head.hover(tk.accent)
+            .focus_highlight(tk.accent)
+            .radius(tk.r(0.375)),
+    );
     if !open {
         return Some(out);
     }
@@ -985,7 +982,7 @@ fn graphless_lookup_exposes_its_targets_before_consent() {
     fn render(a: &App, cx: &mut rune::Cx<App>) -> El {
         let record =
             json!({"id":"row","chain":"bitcoin","network":"main","explorerId":"ab".repeat(32)});
-        col().children(super::section(a, cx, &a.tk(), &record, &mut Vec::new()))
+        col().children(super::section(a, cx, &a.tk(), &record, &mut Vec::new()).graph)
     }
     let size = (640., 600.);
     let spec = rune::AppSpec::new("Details", size, crate::app::tests::quiet_app, render);

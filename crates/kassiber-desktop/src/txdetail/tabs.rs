@@ -6,9 +6,7 @@ use rune_kit::{TextArea, TextInput};
 use serde_json::Value;
 
 use super::draft::{self, f, opt_s, s};
-use super::widgets::{
-    dirty_dot, fact, field_label, hint, select_menu, select_trigger, toggle_select, value,
-};
+use super::widgets::{fact, field_label, hint, select_menu, select_trigger, toggle_select, value};
 use super::{Open, Select, Tab};
 use crate::app::App;
 use crate::format;
@@ -46,9 +44,7 @@ fn grid2(tk: &Tk, width: f32, cells: Vec<El>) -> El {
 pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
     let hide = app.prefs.hide_sensitive();
     let dirt = o.dirty();
-    let id_full = opt_s(r, "explorerId")
-        .or_else(|| opt_s(r, "externalId"))
-        .unwrap_or_else(|| s(r, "id").to_owned());
+    let id_full = super::toolbar::identifier(r);
     let copy_full = id_full.clone();
     // Keep identifiers on the same baseline as the text values beside them.
     let identifier = tk.txs(500.0).mono().lh(tk.r(1.25));
@@ -168,8 +164,13 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         ext_value.clone()
     };
     let ext = super::widgets::sens(tk, ext_text, identifier, tk.fg, hide).truncate_middle();
-    let copy_ext =
-        (!ext_differs).then(|| copy_button(app, tk, "txd-copy-ext", &ext_label, ext_value.clone()));
+    let copy_ext = Some(copy_button(
+        app,
+        tk,
+        "txd-copy-ext",
+        &ext_label,
+        ext_value.clone(),
+    ));
     let note: El = if o.draft.note.trim().is_empty() {
         value(tk, t("transactions:details.noteNone")).color(tk.muted_fg)
     } else {
@@ -215,13 +216,15 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             explorer,
         ));
     }
-    cells.push(fact(
-        tk,
-        &t("transactions:details.label"),
-        None,
-        dirt.label,
-        value(tk, draft::label_text(&o.draft.label)),
-    ));
+    if o.draft.label != "Unlabeled" || dirt.label {
+        cells.push(fact(
+            tk,
+            &t("transactions:details.label"),
+            Some(t("transactions:classify.labelHint")),
+            dirt.label,
+            value(tk, draft::label_text(&o.draft.label)),
+        ));
+    }
     if !o.draft.tags.is_empty() || dirt.tags {
         cells.push(fact(
             tk,
@@ -231,31 +234,13 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
             tags,
         ));
     }
-    // An excluded row has the banner at the top; the cell shows only an unsaved change.
-    if dirt.excluded {
-        cells.push(fact(
-            tk,
-            &t("transactions:details.included"),
-            None,
-            dirt.excluded,
-            value(
-                tk,
-                if o.draft.excluded {
-                    t("transactions:details.includedNo")
-                } else {
-                    t("transactions:details.includedYes")
-                },
-            ),
-        ));
-    }
-    cells.push(super::widgets::fact_with(
-        tk, &ext_label, ext_hint, false, copy_ext, ext,
-    ));
-    // `<dl kb-surface-inset grid grid-cols-2 gap-x-4 gap-y-3 p-3>`; Note spans both columns.
-    let mut body = super::widgets::surface_inset(tk)
-        .padding(tk.r(0.75))
+    let reference = super::widgets::fact_with(tk, &ext_label, ext_hint, false, copy_ext, ext);
+    let mut body = col()
+        .w_full()
+        .min_w(0.)
         .gap(tk.r(0.75))
-        .child(grid2(tk, width, cells));
+        .child(grid2(tk, width, cells))
+        .child(reference.w_full());
     if !o.draft.note.trim().is_empty() || dirt.note {
         body = body.child(fact(
             tk,
@@ -339,16 +324,19 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     let hide = app.prefs.hide_sensitive();
     let k = super::widgets::form_kit(tk);
     let dirt = o.dirty();
-    // `grid gap-4 @md:grid-cols-2`; each field `grid gap-2` (label over a w-fit select).
+    let width = super::view::tab_width();
     let label_sel = col()
         .items_start()
         .gap(tk.r(0.5))
-        .child(field_label(
-            tk,
-            &t("transactions:classify.label"),
-            None,
-            dirt.label,
-        ))
+        .child(
+            field_label(
+                tk,
+                &t("transactions:classify.label"),
+                Some(t("transactions:classify.labelHint")),
+                dirt.label,
+            )
+            .min_h(tk.r(1.)),
+        )
         .child(
             select_trigger(
                 tk,
@@ -357,6 +345,8 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 &draft::label_text(&o.draft.label),
                 true,
             )
+            .w_full()
+            .min_w(0.)
             .select_trigger(o.select == Some(Select::Label), |a: &mut App| {
                 toggle_select(a, Select::Label)
             }),
@@ -375,13 +365,15 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     let review_sel = col()
         .items_start()
         .gap(tk.r(0.5))
-        .child(super::widgets::field_label_ink(
-            tk,
-            &t("transactions:classify.reviewStatus"),
-            Some(t("transactions:classify.reviewStatusHint")),
-            dirt.review_status,
-            tk.muted_fg,
-        ))
+        .child(
+            field_label(
+                tk,
+                &t("transactions:classify.reviewStatus"),
+                Some(t("transactions:classify.reviewStatusHint")),
+                dirt.review_status,
+            )
+            .min_h(tk.r(1.)),
+        )
         .child(
             select_trigger(
                 tk,
@@ -390,6 +382,8 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 &t(draft::status_key(&o.draft.review_status)),
                 true,
             )
+            .w_full()
+            .min_w(0.)
             .select_trigger(o.select == Some(Select::Review), |a: &mut App| {
                 toggle_select(a, Select::Review)
             }),
@@ -412,16 +406,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             },
         );
     }
-    // Tags.
-    // `rounded-md border bg-background p-2`: the chips (`mb-2 min-h-8 flex-wrap gap-1.5`), then
-    // the input and its `+` button (`flex gap-2`).
-    // The chips only when there are tags; the input's placeholder says the rest.
-    let mut chips = row()
-        .w_full()
-        .mb(tk.r(0.5))
-        .gap(tk.r(0.375))
-        .flex_wrap()
-        .items_start();
+    let mut chips = row().w_full().gap(tk.r(0.375)).flex_wrap().items_start();
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
         // `ui::filter_chip`'s look, built here because the privacy modes blur the tag's name.
@@ -439,7 +424,10 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
                 .hover_group()
                 .role("button")
-                .label(tr("transactions:classify.removeTagAria", &[("tag", tag)]))
+                .label(tr(
+                    "transactions:classify.removeTagAria",
+                    &[("tag", if hide { crate::theme::MASK } else { tag })],
+                ))
                 .focusable(true)
                 .on_press(move |a: &mut App| {
                     if let Some(o) = a.detail.open.as_mut() {
@@ -461,6 +449,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         );
     }
     let input = TextInput::new(&app.detail.tag)
+        .plain()
         .placeholder(t("transactions:classify.addTagPlaceholder"))
         .label(t("transactions:classify.addTagAria"))
         .height(tk.r(2.25))
@@ -475,7 +464,7 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .build(&k)
         .key("txd-tag-input")
         .grow(1.0);
-    let input = super::widgets::field(tk, input);
+
     let add = super::widgets::icon_button(
         tk,
         "txd-tag-add",
@@ -529,16 +518,16 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
             None,
             dirt.tags,
         ))
-        .child(
-            col()
+        .children((!o.draft.tags.is_empty()).then_some(chips))
+        .child(crate::ui::fields::frame(
+            tk,
+            row()
                 .w_full()
-                .padding(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .fill(tk.background)
-                .children((!o.draft.tags.is_empty()).then_some(chips))
-                .child(row().w_full().gap(tk.r(0.5)).child(input).child(add)),
-        )
+                .center_y()
+                .pr(tk.r(0.125))
+                .child(input.min_w(0.))
+                .child(add),
+        ))
         .children((suggested > 0).then_some(sugg));
     // Note: two lines to start with; it grows as it's written.
     let note_label = t("transactions:classify.note");
@@ -546,6 +535,14 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         .label(note_label.clone())
         .placeholder(t("transactions:classify.notePlaceholder"))
         .rows(2)
+        .return_inserts_newline(true)
+        .on_key(|a: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+            if !super::confirm_multiline(ev) {
+                return false;
+            }
+            super::actions::confirm_edits(a);
+            true
+        })
         .width(None)
         .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
             &mut a.detail.note
@@ -563,13 +560,19 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                 .then(|| super::collateral::view(app, tk, o, r))
                 .flatten(),
         )
-        .child(
+        .child(if width > 0. && width < tk.r(23.) {
+            col()
+                .w_full()
+                .gap(tk.r(0.75))
+                .child(label_sel)
+                .child(review_sel)
+        } else {
             row()
                 .w_full()
-                .gap(tk.r(1.0))
-                .child(label_sel.grow(1.0).min_w(0.0))
-                .child(review_sel.grow(1.0).min_w(0.0)),
-        )
+                .gap(tk.r(0.75))
+                .child(label_sel.w(0.).grow(1.0).min_w(0.0))
+                .child(review_sel.w(0.).grow(1.0).min_w(0.0))
+        })
         .child(tags)
         .child(
             col()
@@ -778,7 +781,7 @@ fn on_value(a: &mut App, _tx: &mut Tx) {
     sync_text_fields(a);
 }
 
-pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
+pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
     let hide = app.prefs.hide_sensitive();
     let k = super::widgets::form_kit(tk);
     let dirt = o.dirty();
@@ -786,117 +789,59 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         o.draft.pricing_source_kind.as_deref(),
         &o.draft.pricing_quality,
     );
-    // `grid gap-3 @sm:grid-cols-2 @3xl:grid-cols-4` against the tab column's width.
-    // The tab panel's laid-out width; the maximized two-column layout keeps the tabs in a 28.75 rem
-    // column, so the panel width alone does not say it.
-    let measured = super::view::tab_width();
-    let col_w = if measured > 0.0 {
-        measured
-    } else {
-        app.detail.width - 2.0 * tk.r(1.5)
-    };
-    let per_row = if col_w >= tk.r(48.0) {
-        4
-    } else if col_w >= tk.r(24.0) {
-        2
-    } else {
-        1
-    };
-    let mut cards_list: Vec<El> = Vec::new();
+    let source = t("transactions:pricing.sourceAria");
+    let mut selected = String::new();
+    let mut help = Vec::new();
+    let mut options = Vec::new();
     for (v, key, _, _) in draft::PRICING_CHOICES {
-        let selected = choice == v;
-        // `flex items-start gap-2.5 rounded-md border p-3`, selected `border-primary bg-accent`;
-        // the radio: `mt-0.5 size-4 rounded-full border` with a `size-2` dot.
-        cards_list.push(
-            row()
-                .key(format!("txd-pricing-{v}"))
-                .min_w(0.0)
-                .grow(1.0)
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .center_y()
-                .radius(tk.r(0.375))
-                .border(1.0, if selected { tk.primary } else { tk.border })
-                .fill(if selected {
-                    tk.accent
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if selected {
-                    tk.accent
-                } else {
-                    tk.muted.alpha(0.5)
-                })
-                .role("radio")
-                .checked(selected)
-                .label(t(&format!("transactions:pricingOption.{key}.label")))
-                // What the choice means is on hover, so the four fit in two short rows.
-                .help(t(&format!("transactions:pricingOption.{key}.description")))
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    if !selected {
-                        choose_pricing(a, v)
-                    }
-                })
-                .child(
-                    row()
-                        .size(tk.r(1.0), tk.r(1.0))
-                        .radius(tk.r(0.5))
-                        .center()
-                        .border(
-                            1.0,
-                            if selected {
-                                tk.primary
-                            } else {
-                                tk.muted_fg.alpha(0.4)
-                            },
-                        )
-                        .child(if selected {
-                            el().size(tk.r(0.5), tk.r(0.5))
-                                .radius(tk.r(0.25))
-                                .fill(tk.primary)
-                        } else {
-                            el()
-                        }),
-                )
-                .child(
-                    text(t(&format!("transactions:pricingOption.{key}.label")))
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .min_w(0.0),
-                ),
+        let label = t(&format!("transactions:pricingOption.{key}.label"));
+        if v == choice {
+            selected = label.clone();
+        }
+        help.push(format!(
+            "{label} · {}",
+            t(&format!("transactions:pricingOption.{key}.description"))
+        ));
+        options.push((v.to_owned(), label));
+    }
+    let open = o.select == Some(Select::Pricing);
+    if open {
+        select_menu(
+            tk,
+            layer,
+            "txd-price-source",
+            options,
+            choice,
+            choose_pricing,
         );
     }
-    let mut cards = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .role("radiogroup")
-        .label(t("transactions:pricing.sourceAria"));
-    let mut it = cards_list.into_iter().peekable();
-    while it.peek().is_some() {
-        let mut r = row().w_full().gap(tk.r(0.5)).items_stretch();
-        for _ in 0..per_row {
-            r = r.child(it.next().unwrap_or_else(|| el().grow(1.0)));
-        }
-        cards = cards.child(r);
-    }
-    let mut body = col()
-        .key("txd-pricing")
-        .w_full()
-        .gap(tk.r(1.0))
-        .child(cards);
-    let amount = draft::amount_btc(r);
+    let mut body = col().key("txd-pricing").w_full().gap(tk.r(1.)).child(
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(field_label(
+                tk,
+                &source,
+                Some(help.join("\n")),
+                dirt.pricing,
+            ))
+            .child(
+                select_trigger(tk, "txd-price-source", &source, &selected, true)
+                    .w_full()
+                    .select_trigger(open, |a: &mut App| toggle_select(a, Select::Pricing)),
+            ),
+    );
     if o.draft.pricing_source_kind.as_deref() == Some("manual_override") {
         let field =
             |label: &str, edit: &rune::TextEdit, key: &'static str, ph: Option<String>| -> El {
                 let mut i = TextInput::new(&crate::ui::editor_view(
                     edit,
-                    hide && key == "txd-manual-source",
+                    hide && key != "txd-manual-currency",
                 ))
                 .label(label.to_owned())
+                .width(None)
                 .height(tk.r(2.25))
+                .on_submit(|a: &mut App, _: &mut Tx| super::actions::confirm_edits(a))
                 .text_style(tk.tsm(400.0));
                 if let Some(p) = ph {
                     i = i.placeholder(p);
@@ -915,10 +860,14 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                         },
                     ),
                     "txd-manual-price" => i
-                        .on_edit(|a: &mut App| &mut a.detail.price)
+                        .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
+                            &mut a.detail.price
+                        }))
                         .on_change(on_price),
                     "txd-manual-value" => i
-                        .on_edit(|a: &mut App| &mut a.detail.value)
+                        .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
+                            &mut a.detail.value
+                        }))
                         .on_change(on_value),
                     _ => i
                         .on_edit(crate::ui::editor_lens(hide, |a: &mut App| {
@@ -928,7 +877,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 }
                 .build(&k)
                 .key(key);
-                if key == "txd-manual-source" {
+                if key != "txd-manual-currency" {
                     crate::ui::private_editor(tk, built, edit, hide)
                 } else {
                     super::widgets::field(tk, built)
@@ -941,66 +890,35 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 .child(field_label(tk, label, None, false))
                 .child(input)
         };
-        // `grid gap-3 rounded-md border bg-muted/50 p-3`.
-        let badge_tone = (
-            if tk.dark {
-                rune::color::hex("#fcd34d").unwrap()
-            } else {
-                rune::color::hex("#b45309").unwrap()
-            },
-            rune::color::hex("#78350f")
-                .unwrap()
-                .alpha(if tk.dark { 0.25 } else { 0.0 }),
-            rune::color::hex("#d97706").unwrap().alpha(0.3),
-        );
         let editor = col()
             .key("txd-manual")
             .w_full()
-            .padding(tk.r(0.75))
+            .min_w(0.)
             .gap(tk.r(0.75))
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border)
-            .fill(tk.muted.alpha(0.5))
             .child(
                 row()
                     .w_full()
-                    .gap(tk.r(0.5))
                     .center_y()
-                    .justify_between()
-                    .flex_wrap()
+                    .gap(tk.r(0.375))
                     .child(
-                        col()
-                            .child(
-                                row()
-                                    .gap(tk.r(0.375))
-                                    .center_y()
-                                    .child(
-                                        text(t("transactions:pricing.manualOverride"))
-                                            .font(tk.tsm(500.0))
-                                            .color(tk.fg),
-                                    )
-                                    .children(dirt.pricing.then(|| dirty_dot(tk)))
-                                    .child(hint(
-                                        tk,
-                                        &t("transactions:pricing.manualOverride"),
-                                        t("transactions:pricing.manualOverrideHint"),
-                                    )),
+                        text(if hide {
+                            t("transactions:pricing.manualOverride")
+                        } else {
+                            tr(
+                                "transactions:pricing.calculatedFromAmount",
+                                &[("amount", &draft::btc_amount(draft::amount_btc(r)))],
                             )
-                            .child(
-                                text(tr(
-                                    "transactions:pricing.calculatedFromAmount",
-                                    &[("amount", &draft::btc_amount(amount))],
-                                ))
-                                .font(tk.txs(400.0))
-                                .color(tk.muted_fg),
-                            ),
+                        })
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink()
+                        .min_w(0.),
                     )
-                    .child(super::widgets::badge(
+                    .child(hint(
                         tk,
-                        &draft::source_kind_label("manual_override"),
-                        badge_tone.0,
-                        badge_tone.1,
-                        badge_tone.2,
+                        &t("transactions:pricing.manualOverride"),
+                        t("transactions:pricing.manualOverrideHint"),
                     )),
             )
             .child(
@@ -1017,7 +935,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 None,
                             ),
                         )
-                        .w(100.0),
+                        .w(tk.r(5.5)),
                     )
                     .child(
                         labeled(
@@ -1029,6 +947,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 Some(t("transactions:pricing.manualPricePlaceholder")),
                             ),
                         )
+                        .w(0.)
                         .grow(1.0),
                     )
                     .child(
@@ -1041,6 +960,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 Some(t("transactions:pricing.manualValuePlaceholder")),
                             ),
                         )
+                        .w(0.)
                         .grow(1.0),
                     ),
             )
@@ -1113,7 +1033,9 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     );
     let provider = opt_s(r, "pricingProvider");
     let pair = opt_s(r, "pricingPair");
-    let quality = o.draft.pricing_quality.clone();
+    // The provider and imported rate belong to the saved record. A manual draft
+    // must not relabel an approximate quote as exact.
+    let quality = o.base.pricing_quality.clone();
     let has_provenance = provider.is_some() || pair.is_some();
     // `onOpenMarketDataSettings`: the Transactions and Review pages wire it.
     let host_settings = super::host_loans(app) || super::review_host(app).is_some();
@@ -1132,12 +1054,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             (None, true) => t("transactions:pricing.pairGranularityUnknown"),
         };
         let (moment_label, moment) = price_moment(r);
-        let amber = rune::color::hex("#f59e0b").unwrap();
-        let amber_icon = if tk.dark {
-            rune::color::hex("#fbbf24").unwrap()
-        } else {
-            rune::color::hex("#d97706").unwrap()
-        };
+        let amber_icon = tk.warn.text;
         // One line: where the price came from (provider · pair · day) and its quality; the
         // labels, the method and what a fallback means are behind the info mark. A fallback
         // keeps its way out (an exact manual price, the rate settings) below, in the same box.
@@ -1191,26 +1108,19 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             .child(super::widgets::badge(
                 tk,
                 &draft::quality_label(&quality),
-                tk.fg,
+                if coarse { tk.warn.text } else { tk.fg },
                 Color::TRANSPARENT,
                 tk.border,
             ));
         let mut boxed = col()
             .key("txd-provenance")
             .w_full()
-            .px(tk.r(0.75))
-            .py(tk.r(0.5))
+            .pt(tk.r(0.75))
             .gap(tk.r(0.5))
-            .radius(tk.r(0.375))
-            .border(1.0, if coarse { amber.alpha(0.4) } else { tk.border })
-            .fill(if coarse {
-                amber.alpha(0.1)
-            } else {
-                tk.background
-            })
+            .border_sides([1., 0., 0., 0.], tk.border)
             .label(title)
             .child(head);
-        if sampled {
+        if sampled && choice != "manual_override" {
             let mut buttons = row().gap(tk.r(0.5)).flex_wrap().child(
                 super::widgets::button(
                     tk,

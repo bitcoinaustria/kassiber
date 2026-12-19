@@ -4,8 +4,8 @@
 //! The layout is the web's exactly (1500 × span virtual canvas, 1 scene unit = 100 px,
 //! mempool's band of 100 px). The scene is orthographic and nearly planar (ribbons are
 //! 0.07 deep, coins at most 0.5), so it is drawn by rotating every vertex with the same
-//! pitch/yaw pivot and projecting orthographically: ribbons as per-segment quads with a
-//! translucent tone fill, an attenuation-coloured core, a rim highlight and satin edge lines;
+//! pitch/yaw pivot and projecting orthographically: ribbons with a static glass
+//! gradient, a fine pixel pattern at the coin and silver edges;
 //! coins as shaded boxes (visible faces only, painter-sorted); the collar as a tube loop split
 //! into a back half (behind the ribbons) and a front half. What it cannot do: transmission,
 //! refraction, clearcoat reflections of the room environment and tone mapping.
@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use rune::color::hex;
-use rune::{Color, LineCap, Shape};
+use rune::{Color, LineCap, Shape, ShapeGradient};
 
 use super::data::Payload;
 use super::geometry::{self, Line, Opts};
@@ -28,14 +28,16 @@ const ZERO_STUB: f64 = 60.0;
 const ZERO_TH: f64 = 4.0;
 const SAMPLES: usize = 40;
 pub const RIBBON_DEPTH: f64 = 0.07;
+pub(super) const OWN: &str = "#f7931a";
+pub(super) const OTHER: &str = "#848587";
 const BLOCK_W: f64 = 0.42;
 const BLOCK_D: f64 = 0.5;
 const MIN_BLOCK_H: f64 = 0.03;
 const EDGED: f64 = 0.08;
 
-/// The one angle the piece is seen from (yaw, pitch): the upper left, as in the lab renders,
-/// so block tops and inner faces show. The view does not turn (`stage.ts` `DEFAULT_VIEW`).
-pub const REST: (f32, f32) = (0.5, 0.3);
+/// A shallow angle shows the coin faces without forcing the ends of the graph
+/// into opposite corners of the viewport.
+pub const REST: (f32, f32) = (0.44, 0.22);
 
 /// `GLASS_LINE_LIMIT`: the glass piece keeps mempool's shape only while its legs fit the canvas
 /// height at minimum spacing, so a side shows this many legs and folds the rest into one
@@ -216,7 +218,19 @@ pub fn layout_cached(g: &std::rc::Rc<Payload>, hide: bool) -> std::rc::Rc<Scene>
         {
             return s.clone();
         }
-        let s = std::rc::Rc::new(layout(g, hide));
+        let mut scene = layout(g, hide);
+        // Give the bowtie room across the detail pane without stretching the
+        // actual coin blocks, ribbon widths or the central collar.
+        const EXTRA_WIDTH: f64 = 0.28;
+        for r in &mut scene.ribbons {
+            for p in &mut r.points {
+                p[0] *= 1. + EXTRA_WIDTH;
+            }
+        }
+        for b in &mut scene.blocks {
+            b.x += b.x.signum() * (CANVAS_W / 2. - OUTER_EDGE) * UNIT * EXTRA_WIDTH;
+        }
+        let s = std::rc::Rc::new(scene);
         *c = Some((id, hide, s.clone()));
         s
     })
@@ -425,62 +439,97 @@ impl Cam {
     }
 }
 
-/// One glass tone (the material tables in kb/glass3d/materials.ts, approximated as
-/// translucent fills).
-#[derive(Clone, Copy, Debug)]
-struct Tone {
-    fill: Color,
-    core: Color,
-    rim: Color,
-}
-
 fn h(s: &str) -> Color {
     hex(s).expect("colour")
 }
 
-fn tone(dark: bool, fee: bool, estimated: bool) -> Tone {
-    match (dark, fee, estimated) {
-        (false, false, false) => Tone {
-            fill: h("#d6e6ff").alpha(0.82),
-            core: h("#2f7cf6").alpha(0.26),
-            rim: h("#ffffff").alpha(0.95),
-        },
-        (false, false, true) => Tone {
-            fill: h("#f5f7fa").alpha(0.86),
-            core: h("#b8c2d0").alpha(0.30),
-            rim: h("#ffffff").alpha(0.95),
-        },
-        (false, true, false) => Tone {
-            fill: h("#ffe9a8").alpha(0.86),
-            core: h("#f59e0b").alpha(0.34),
-            rim: h("#fff7d6").alpha(0.95),
-        },
-        (false, true, true) => Tone {
-            fill: h("#fbf3dc").alpha(0.86),
-            core: h("#e7c77e").alpha(0.32),
-            rim: h("#fffaf0").alpha(0.95),
-        },
-        (true, false, false) => Tone {
-            fill: h("#9cc4ff").mix(h("#1d4ed8"), 0.35).alpha(0.62),
-            core: h("#3b82f6").alpha(0.42),
-            rim: h("#cfe1ff").alpha(0.75),
-        },
-        (true, false, true) => Tone {
-            fill: h("#cbd3de").mix(h("#334155"), 0.35).alpha(0.46),
-            core: h("#94a3b8").alpha(0.28),
-            rim: h("#e2e8f0").alpha(0.55),
-        },
-        (true, true, false) => Tone {
-            fill: h("#ffd466").mix(h("#b45309"), 0.35).alpha(0.64),
-            core: h("#f59e0b").alpha(0.45),
-            rim: h("#fff1c2").alpha(0.75),
-        },
-        (true, true, true) => Tone {
-            fill: h("#e9dcb8").mix(h("#57451f"), 0.35).alpha(0.46),
-            core: h("#c9a860").alpha(0.30),
-            rim: h("#f6ecd2").alpha(0.55),
-        },
+/// One continuous fill per ribbon. Project the span onto a tilted light axis
+/// so the reflection stays between the ring and the coin even on a steep bend.
+fn glass_gradient(ring: [f32; 2], coin: [f32; 2], dark: bool, frosted: bool) -> ShapeGradient {
+    let (base, reflection, end) = match (dark, frosted) {
+        (true, false) => ("#37383a", "#747679", "#242527"),
+        (false, false) => ("#56575a", "#85868a", "#353638"),
+        (true, true) => ("#a2a3a6", "#bcbdbf", "#818285"),
+        (false, true) => ("#bfc1c5", "#e0e1e3", "#9d9fa3"),
+    };
+    let (base, reflection, end) = (h(base), h(reflection), h(end));
+    let tilt = 0.48;
+    let dx = (coin[0] - ring[0] + tilt * (coin[1] - ring[1])) / (1.0 + tilt * tilt);
+    let blur = if frosted { 0.12 } else { 0.012 };
+    ShapeGradient::linear(
+        ring,
+        [ring[0] + dx, ring[1] + tilt * dx],
+        [
+            (0.0, base),
+            (0.23 - blur, base),
+            (0.23 + blur, reflection),
+            (0.32 + blur, reflection.mix(end, 0.15)),
+            (0.60, end),
+            (0.68, end.mix(base, 0.75)),
+            (0.76, end),
+            (1.0, end),
+        ],
+    )
+}
+
+/// Both edges start at the coin. Interpolate between matching samples so
+/// cells follow the bend without crossing the silver rim. Bound the work
+/// independently of the window scale and skip hairlines and zero stubs.
+fn pixel_end(
+    mut shape: Shape,
+    left: &[[f32; 2]],
+    right: &[[f32; 2]],
+    px: f32,
+    frosted: bool,
+) -> Shape {
+    if px < 5.0 || left.len() <= 2 {
+        return shape;
     }
+    let rows = (px / 3.0).round().clamp(2.0, 8.0) as usize;
+    let cell = px / rows as f32;
+    let mix =
+        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let mid = |i| mix(left[i], right[i], 0.5);
+    let start = mid(0);
+    let distance = |i| (mid(i)[0] - start[0]).abs();
+    let span = distance(left.len() - 1) * 0.19;
+    let cols = ((span / cell).round() as usize).clamp(1, 12);
+    let at = |x: f32, y: f32| {
+        let d = x * span / cols as f32;
+        let mut i = 1;
+        while i + 1 < left.len() && distance(i) < d {
+            i += 1;
+        }
+        let t = (d - distance(i - 1)) / (distance(i) - distance(i - 1)).max(0.001);
+        let edge = |j| mix(left[j], right[j], y / rows as f32);
+        mix(edge(i - 1), edge(i), t)
+    };
+    for col in 0..cols {
+        for row in 0..rows {
+            let noise = ((col * 13 + row * 7 + row * col * 3 + col * col) % 29) as f32 / 28.0;
+            let fade = (1.0 - col as f32 / cols as f32 + 0.4 * (noise - 0.5)).clamp(0.0, 1.0);
+            let alpha = fade * fade * (0.17 + 0.23 * noise);
+            if alpha < 0.035 {
+                continue;
+            }
+            let (x, y) = (col as f32, row as f32);
+            let ink = if frosted && noise < 0.5 {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            };
+            shape = shape.fill(
+                [
+                    at(x + 0.1, y + 0.1),
+                    at(x + 0.9, y + 0.1),
+                    at(x + 0.9, y + 0.9),
+                    at(x + 0.1, y + 0.9),
+                ],
+                ink.alpha(alpha),
+            );
+        }
+    }
+    shape
 }
 
 fn shade(c: Color, light: f64) -> Color {
@@ -769,11 +818,11 @@ impl Draw<'_> {
         let tube = (2.0 * 0.05 * ppu).max(2.0) as f32;
         let (collar_c, collar_core) = if self.dark {
             (
-                h("#dbe5f3").mix(h("#1e293b"), 0.4).alpha(0.55),
-                h("#60a5fa").alpha(0.55),
+                h("#ededed").mix(h("#363738"), 0.4).alpha(0.55),
+                h("#e7e7e7").alpha(0.55),
             )
         } else {
-            (h("#f3f7fc").alpha(0.9), h("#8fb8f5").alpha(0.7))
+            (h("#f3f7fc").alpha(0.9), h("#7c7d7e").alpha(0.7))
         };
         let projected: Vec<([f32; 2], f64)> = collar.iter().map(|p| cam.project(*p)).collect();
         shape = collar_half(shape, &projected, false, tube, collar_c, collar_core);
@@ -783,12 +832,10 @@ impl Draw<'_> {
         let front_n = [0.0, 0.0, 1.0];
         let facing = cam.normal_z(front_n) >= 0.0;
         let face_z = if facing { d } else { -d };
-        let _ = d;
-        let light = cam.light(if facing { front_n } else { [0.0, 0.0, -1.0] });
-        let edge_c = if self.dark {
-            h("#0b1220").alpha(0.85)
+        let rim = if self.dark {
+            h("#e5e6e8")
         } else {
-            h("#3f4a5c").alpha(0.85)
+            h("#414245")
         };
         let depths: Vec<f64> = sc
             .ribbons
@@ -805,35 +852,48 @@ impl Draw<'_> {
         order.sort_by(|&a, &b| depths[a].total_cmp(&depths[b]));
         for &i in &order {
             let r = &sc.ribbons[i];
-            let t = tone(self.dark, r.fee, r.estimated);
             let (l, rr) = edges(&r.points, r.thickness / 2.0);
-            let (lc, rc) = edges(&r.points, r.thickness / 4.0);
             let proj = |pts: &[[f64; 2]], z: f64| {
                 pts.iter()
                     .map(|p| cam.project([p[0], p[1], z]).0)
                     .collect::<Vec<_>>()
             };
             let (lf, rf) = (proj(&l, face_z), proj(&rr, face_z));
-            let (lcf, rcf) = (proj(&lc, face_z), proj(&rc, face_z));
-            // The front face and its attenuation-tinted core, each one polygon so antialiasing
-            // stays on the outline (no seams). Fills use every other curve sample: Rune
-            // ear-clips fills in O(n²), and 21 segments per curve still read smooth; the edge
-            // and rim strokes keep every sample. The back face sits 0.07 behind and shows as at
-            // most a sub-point sliver at these angles, so the darker core stands in for it.
+            // Keep every sample for the strokes and decimate the fill for ear clipping.
             let outline = |a: &[[f32; 2]], b: &[[f32; 2]]| {
                 decimate(a).chain(decimate(b).rev()).collect::<Vec<_>>()
             };
-            shape = shape.fill(outline(&lf, &rf), shade(t.fill, light));
-            shape = shape.fill(outline(&lcf, &rcf), t.core);
             let px = (r.thickness * ppu) as f32;
-            if !r.fee && r.thickness >= EDGED {
-                let w = (2.0 * 0.014 * ppu).max(1.0) as f32;
+            let face = outline(&lf, &rf);
+            if r.fee {
+                let gold = if self.dark {
+                    h("#ffd466")
+                } else {
+                    h("#f59e0b")
+                };
+                shape = shape.fill(face, gold.alpha(if r.estimated { 0.55 } else { 0.88 }));
+            } else if px < 3.0 || r.thickness < EDGED || r.points.len() <= 2 {
+                // Rune slices gradients into triangles. Also gate on scene
+                // thickness to keep a large fan cheap even when maximized.
+                let ink = if r.estimated {
+                    h("#acadb0")
+                } else if self.dark {
+                    h("#76777a")
+                } else {
+                    h("#555658")
+                };
+                shape = shape.fill(face, ink);
+            } else {
+                let project = |[x, y]: [f64; 2]| cam.project([x, y, face_z]).0;
+                let ring = project(r.points[r.points.len() - 1]);
+                let coin = project(r.points[0]);
+                shape =
+                    shape.fill_gradient(face, glass_gradient(ring, coin, self.dark, r.estimated));
+                shape = pixel_end(shape, &lf, &rf, px, r.estimated);
+                let width = (0.024 * ppu).clamp(0.65, 1.6) as f32;
                 shape = shape
-                    .stroke_with(lf.clone(), false, w, LineCap::Butt, edge_c)
-                    .stroke_with(rf.clone(), false, w, LineCap::Butt, edge_c);
-            }
-            if px >= 3.0 {
-                shape = shape.stroke_with(lf.clone(), false, 1.0, LineCap::Butt, t.rim);
+                    .stroke_with(lf, false, width, LineCap::Butt, rim.alpha(0.82))
+                    .stroke_with(rf, false, width, LineCap::Butt, rim.alpha(0.60));
             }
             if self.highlight == Some(r.part.as_str()) {
                 let sleeve = if r.fee {
@@ -843,9 +903,9 @@ impl Draw<'_> {
                         h("#f59e0b")
                     }
                 } else if self.dark {
-                    h("#67e8f9")
+                    h("#fdfbf8")
                 } else {
-                    h("#06b6d4")
+                    h("#333436")
                 };
                 let (sl, sr) = edges(&r.points, r.thickness / 2.0 + 0.0175);
                 let (slf, srf) = (proj(&sl, face_z + 0.0175), proj(&sr, face_z + 0.0175));
@@ -860,14 +920,11 @@ impl Draw<'_> {
         }
 
         // Coins: visible faces of each box, nearest faces last.
-        let satin = |owned: bool, hover: bool| match (self.dark, owned, hover) {
-            (_, true, false) => h("#2563eb"),
-            (false, false, false) => h("#7b8798"),
-            (true, false, false) => h("#64748b"),
-            (false, true, true) => h("#3b82f6"),
-            (true, true, true) => h("#60a5fa"),
-            (false, false, true) => h("#a3adbb"),
-            (true, false, true) => h("#94a3b8"),
+        let satin = |owned: bool, hover: bool| match (owned, hover) {
+            (true, false) => h(OWN),
+            (false, false) => h(OTHER),
+            (true, true) => h("#ffb85d"),
+            (false, true) => h("#bcbdbf"),
         };
         let mut faces: Vec<(f64, Vec<[f32; 2]>, Color, usize)> = Vec::new();
         for (bi, b) in sc.blocks.iter().enumerate() {
@@ -956,5 +1013,23 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_pixels_skip_stubs_and_hairlines_and_stay_bounded_at_large_scales() {
+        for direction in [-1.0, 1.0] {
+            let left = [[0., 0.], [direction * 20., 0.], [direction * 4000., 0.]];
+            let right = left.map(|[x, y]| [x, y + 100.]);
+            assert!(pixel_end(Shape::new(), &left[..2], &right[..2], 100., false).is_empty());
+            assert!(pixel_end(Shape::new(), &left, &right, 2., false).is_empty());
+            let pixels = pixel_end(Shape::new(), &left, &right, 100., false);
+            assert!((1..=12 * 8).contains(&pixels.ops.len()));
+            assert_eq!(pixels, pixel_end(Shape::new(), &left, &right, 100., false));
+        }
     }
 }

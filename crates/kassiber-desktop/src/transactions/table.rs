@@ -453,30 +453,43 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     } else {
         t("chrome:currencyToggleText.showFiat")
     };
+    let len = primary.len();
+    let mut amount = crate::ui::amount_button(
+        primary,
+        tk.tsm(600.0).features("'tnum' 1"),
+        if r.excluded {
+            tk.muted_fg
+        } else {
+            amount_color(tk, flow)
+        },
+        hide,
+        toggle_label,
+    );
+    if r.excluded && !hide {
+        amount = amount.strike(0, len, Some(tk.muted_fg));
+    }
     let cell2 = col()
         .w_full()
         .items_end()
         .child(
-            crate::ui::amount_button(
-                primary,
-                tk.tsm(600.0).features("'tnum' 1"),
-                amount_color(tk, flow),
-                hide,
-                toggle_label,
-            )
-            .key(format!("txs-amt-{}", r.id))
-            .cursor(rune::Cursor::Pointer)
-            .on_press(|a: &mut App| {
-                a.prefs.currency = if a.prefs.currency == Currency::Fiat {
-                    Currency::Btc
-                } else {
-                    Currency::Fiat
-                };
-                let f = fiat_mode(a);
-                a.txs.refilter(f);
-            }),
+            amount
+                .key(format!("txs-amt-{}", r.id))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(|a: &mut App| {
+                    a.prefs.currency = if a.prefs.currency == Currency::Fiat {
+                        Currency::Btc
+                    } else {
+                        Currency::Fiat
+                    };
+                    let f = fiat_mode(a);
+                    a.txs.refilter(f);
+                }),
         )
-        .child(sensitive(secondary, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.25)))
+        .child(
+            sensitive(secondary, xs.features("'tnum' 1"), tk.muted_fg, hide)
+                .opacity(if r.excluded { 0.75 } else { 1. })
+                .mt(tk.r(0.25)),
+        )
         .children(
             fee_line
                 .map(|f| sensitive(f, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125))),
@@ -907,22 +920,24 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
             }),
         );
     }
-    let ex = c.clone();
-    p.add(sep(tk));
-    add(
-        &mut p,
-        "txs-menu-exclude",
-        &I::X,
-        t("transactions:table.row.exclude"),
-        true,
-        Box::new(move |e| {
-            let ex = ex.clone();
-            e.on_press(move |s: &mut App| {
-                s.txs.popup = None;
-                s.txs.confirm_exclude = Some(ex.clone());
-            })
-        }),
-    );
+    if !r.excluded {
+        let ex = c.clone();
+        p.add(sep(tk));
+        add(
+            &mut p,
+            "txs-menu-exclude",
+            &I::X,
+            t("transactions:table.row.exclude"),
+            true,
+            Box::new(move |e| {
+                let ex = ex.clone();
+                e.on_press(move |s: &mut App| {
+                    s.txs.popup = None;
+                    s.txs.confirm_exclude = Some((ex.clone(), rune::TextEdit::new("")));
+                })
+            }),
+        );
+    }
     let list = col()
         .min_w(240.0)
         .padding(4.0)
@@ -931,19 +946,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
         tk,
         layer,
         list,
-        |l| {
-            l.radius(tk.r(0.375))
-                .fill(tk.popover)
-                .border(1.0, tk.fg.alpha(0.10))
-                .box_shadow(rune::Shadow {
-                    y: 16.0,
-                    blur: 40.0,
-                    spread: -18.0,
-                    color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-                    ..rune::Shadow::default()
-                })
-                .key("txs-rowmenu")
-        },
+        |l| crate::ui::popup::frame(tk, l).key("txs-rowmenu"),
         Placement::BottomEnd,
         4.0,
     );
@@ -1790,10 +1793,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 /// The "Exclude this transaction" confirmation (the web uses the native `confirm`).
 pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    let Some(id) = app.txs.confirm_exclude.clone() else {
+    let Some((_, edit)) = &app.txs.confirm_exclude else {
         return;
     };
     let close = |s: &mut App| s.txs.confirm_exclude = None;
+    let confirm = |s: &mut App| {
+        if let Some((id, edit)) = s.txs.confirm_exclude.take() {
+            let mut args = json!({"transaction": id, "excluded": true});
+            crate::txdetail::exclusion::add_reason(&mut args, &edit);
+            s.send("ui.transactions.metadata.update", args, "txs.exclude");
+        }
+    };
     let dialog = col()
         .key("txs-confirm")
         .w(420.0)
@@ -1818,6 +1828,15 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .wrap()
                 .w_full(),
         )
+        .child(crate::txdetail::exclusion::reason_input(
+            tk,
+            edit,
+            app.prefs.hide_sensitive(),
+            false,
+            "txs-reason",
+            |s| &mut s.txs.confirm_exclude.as_mut().unwrap().1,
+            confirm,
+        ))
         .child(
             row()
                 .w_full()
@@ -1843,14 +1862,7 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                         &t("common:actions.confirm"),
                         true,
                     )
-                    .on_press(move |s: &mut App| {
-                        s.txs.confirm_exclude = None;
-                        s.send(
-                            "ui.transactions.metadata.update",
-                            json!({"transaction": id, "excluded": true}),
-                            "txs.exclude",
-                        );
-                    }),
+                    .on_press(confirm),
                 ),
         );
     layer.push(

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::draft::{self, s};
 use super::{
-    Reuse, Target, close, is_active, open, panel_mut, reload, reload_to, send_for, send_to,
-    toast_err, toast_ok,
+    Reuse, Target, close, open, panel_mut, reload, reload_to, send_for, send_to, toast_err,
+    toast_ok,
 };
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
@@ -37,6 +37,12 @@ pub fn has_next(app: &App) -> bool {
             .iter()
             .position(|x| *x == id)
             .is_none_or(|i| i + 1 < nav.len())
+}
+
+/// Enter follows the footer button, including Save & next in a review queue.
+pub(super) fn confirm_edits(app: &mut App) {
+    let next = has_next(app);
+    save(app, !next, next);
 }
 
 /// Save: ⌘S (`close` false) or the footer button (`close` true, or "Save & next" with `next`).
@@ -69,7 +75,11 @@ pub fn save(app: &mut App, close_after: bool, next: bool) {
         })
         .unwrap_or_default();
     let tx_id = s(rec, "id").to_owned();
-    let args = draft::save_args(&tx_id, &o.draft, &o.base, &source_tags, scope);
+    let mut args = draft::save_args(&tx_id, &o.draft, &o.base, &source_tags, scope);
+    let excluding = args["excluded"] == true;
+    if excluding {
+        super::exclusion::add_reason(&mut args, &o.exclude_reason);
+    }
     o.saving = true;
     o.save_error = None;
     o.close_after_save = close_after;
@@ -78,22 +88,28 @@ pub fn save(app: &mut App, close_after: bool, next: bool) {
     // Keyed by the panel (its serial), not the transaction: the same transaction can be open
     // in another tab by the time the answer comes.
     let serial = o.serial;
-    app.detail.saving_ids.push_back((serial, tx_id, submitted));
+    app.detail
+        .saving_ids
+        .push_back((serial, tx_id, submitted, excluding));
     app.send("ui.transactions.metadata.update", args, "txd.save");
 }
 
-fn save_error_text(e: &str) -> String {
+fn save_error_text(r: &Reply) -> String {
+    let e = super::exclusion::error_text(r).unwrap_or_default();
     if e.is_empty() {
         t("transactions:save.couldNotSaveMetadata")
     } else {
-        e.to_owned()
+        e
     }
 }
 
 pub fn on_saved(app: &mut App, r: &Reply) {
-    let Some((serial, id, submitted)) = app.detail.saving_ids.pop_front() else {
+    let Some((serial, id, submitted, excluding)) = app.detail.saving_ids.pop_front() else {
         return;
     };
+    if excluding && r.error.is_none() {
+        super::exclusion::notify(app, &r.data);
+    }
     if app.detail.open.as_ref().map(|o| o.serial) != Some(serial) {
         // The user moved to another tab (or closed this one) while it saved: finish the save on
         // the parked panel it came from, without navigating.
@@ -106,8 +122,11 @@ pub fn on_saved(app: &mut App, r: &Reply) {
         if let Some(o) = parked {
             o.saving = false;
             match &r.error {
-                Some(e) => o.save_error = Some(save_error_text(e)),
+                Some(_) => o.save_error = Some(save_error_text(r)),
                 None => {
+                    if excluding {
+                        o.exclude_reason = rune::TextEdit::new("");
+                    }
                     o.base = submitted;
                 }
             }
@@ -121,11 +140,14 @@ pub fn on_saved(app: &mut App, r: &Reply) {
         return;
     };
     o.saving = false;
-    if let Some(e) = &r.error {
-        o.save_error = Some(save_error_text(e));
+    if r.error.is_some() {
+        o.save_error = Some(save_error_text(r));
         return;
     }
     // Only what was submitted is saved; edits made meanwhile stay dirty.
+    if excluding {
+        o.exclude_reason = rune::TextEdit::new("");
+    }
     let saved = submitted;
     o.base = saved;
     // Edits made after the click were not sent: the panel stays (no close, no next row) so they
@@ -174,6 +196,8 @@ pub fn discard(app: &mut App) {
         return;
     };
     o.draft = o.base.clone();
+    o.exclude_reason = rune::TextEdit::new("");
+    o.save_error = None;
     let d = o.draft.clone();
     super::sync_edits(app, &d);
 }
@@ -281,65 +305,61 @@ pub fn attach_file(app: &mut App, tx: &mut Tx) {
     });
 }
 
-/// Validates the links dialog text: (urls, errors).
-pub fn parse_links(text: &str) -> (Vec<String>, Vec<String>) {
-    let mut urls = vec![];
-    let mut errors = vec![];
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let scheme = line
-            .split_once("://")
-            .map(|(s, rest)| (s.to_ascii_lowercase(), rest));
-        match scheme {
-            Some((s, rest))
-                if matches!(s.as_str(), "http" | "https" | "ipfs")
-                    && !rest.is_empty()
-                    && !rest.contains(' ') =>
-            {
-                urls.push(line.to_owned())
-            }
-            Some((s, rest))
-                if !rest.is_empty()
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) =>
-            {
-                errors.push(tr(
-                    "transactions:attachments.linksDialog.invalidProtocol",
-                    &[("url", line)],
-                ))
-            }
-            _ => errors.push(tr(
-                "transactions:attachments.linksDialog.invalidUrl",
-                &[("url", line)],
-            )),
+/// Validate locally. Do not echo a URL (it may contain a private token) in an error.
+pub(super) fn parse_links(text: &str, label: &str) -> Result<Vec<String>, String> {
+    let mut urls = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
         }
+        let valid = line.split_once("://").is_some_and(|(scheme, rest)| {
+            matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "http" | "https" | "ipfs"
+            ) && !rest.is_empty()
+                && !rest.starts_with(['/', '?', '#'])
+                && !rest.contains(char::is_whitespace)
+        });
+        if !valid {
+            return Err(tr(
+                "transactions:attachments.linksDialog.checkLine",
+                &[("line", &(i + 1).to_string())],
+            ));
+        }
+        urls.push(line.to_owned());
     }
-    (urls, errors)
+    if !label.trim().is_empty() && urls.len() > 1 {
+        return Err(t("transactions:attachments.linksDialog.singleLabel"));
+    }
+    if label.trim().chars().count() > 200 {
+        return Err(t("transactions:attachments.linksDialog.labelLimit"));
+    }
+    Ok(urls)
 }
 
 pub fn attach_links(app: &mut App) {
-    let (urls, errors) = parse_links(&app.detail.links.text);
     let Some(id) = rec_id(app) else { return };
     let o = app.detail.open.as_mut().unwrap();
-    if let Some(e) = errors.first() {
-        o.links_error = Some(e.clone());
+    if !o.links_open || o.busy.links != 0 {
         return;
     }
+    let label = o.link_label.text.trim().to_owned();
+    let Ok(urls) = parse_links(&o.link_urls.text, &label) else {
+        return;
+    };
     if urls.is_empty() {
-        o.links_error = Some(t("transactions:attachments.linksDialog.addAtLeastOne"));
         return;
     }
-    o.busy.links = urls.len();
-    o.links_error = None;
-    // The batch size, for the toast when the panel is gone by the last reply.
     let n = urls.len();
+    o.busy.links = n;
+    o.links_error = None;
     for u in urls {
-        send_for(
-            app,
-            "ui.attachments.add",
-            json!({ "transaction": id, "url": u }),
-            "txd.attach_link",
-            json!(n),
-        );
+        let mut args = json!({ "transaction": id, "url": u });
+        if !label.is_empty() {
+            args["label"] = json!(label);
+        }
+        send_for(app, "ui.attachments.add", args, "txd.attach_link", json!(n));
     }
 }
 
@@ -836,7 +856,6 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         }
         "txd.attach_link" => {
-            let active = is_active(app, &to);
             // The batch's last reply: the dialog closes (or the toast follows a gone panel).
             let done = match panel_mut(app, &to) {
                 Some(o) => {
@@ -849,11 +868,25 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                                 e.clone()
                             })
                         }
-                        None => upsert(o, &r.data),
+                        None => {
+                            upsert(o, &r.data);
+                            // A retry after a partial failure should only send the remaining links.
+                            if let Some(url) = attachment_of(&r.data)["url"].as_str() {
+                                let mut remaining = o.link_urls.text.lines().collect::<Vec<_>>();
+                                if let Some(i) =
+                                    remaining.iter().position(|line| line.trim() == url)
+                                {
+                                    remaining.remove(i);
+                                    o.link_urls = rune::TextEdit::new(remaining.join("\n"));
+                                }
+                            }
+                        }
                     }
                     let done = o.busy.links == 0 && o.links_error.is_none();
                     if done {
                         o.links_open = false;
+                        o.link_urls = rune::TextEdit::new("");
+                        o.link_label = rune::TextEdit::new("");
                     }
                     done
                 }
@@ -871,10 +904,6 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                 }
             };
             if done {
-                // The links field belongs to the shown panel's dialog.
-                if active {
-                    app.detail.links = rune::TextEdit::new("");
-                }
                 let n = to.key.as_u64().unwrap_or(1) as usize;
                 toast_ok(
                     app,
@@ -1189,6 +1218,71 @@ fn upsert(o: &mut super::Open, data: &Value) {
 mod tests {
     use super::*;
 
+    fn link_panel(urls: &str, label: &str) -> App {
+        let mut a = crate::app::tests::quiet_app();
+        let mut o = super::super::Open::new("tx", super::super::Tab::Details, vec![]);
+        o.record = Some(json!({ "id":"tx" }));
+        o.links_open = true;
+        o.link_urls = rune::TextEdit::new(urls.to_owned());
+        o.link_label = rune::TextEdit::new(label.to_owned());
+        a.detail.open = Some(Box::new(o));
+        a
+    }
+
+    #[test]
+    fn a_named_link_only_dispatches_a_local_add_once() {
+        let url = "https://example.test/receipt";
+        let mut a = link_panel(url, "  Invoice  ");
+        assert!(a.sent.is_empty());
+        attach_links(&mut a);
+        attach_links(&mut a);
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, "ui.attachments.add");
+        assert_eq!(a.sent[0].1["url"], url);
+        assert_eq!(a.sent[0].1["label"], "Invoice");
+        assert_eq!(a.sent[0].1["transaction"], "tx");
+    }
+
+    #[test]
+    fn invalid_links_never_echo_the_url_or_dispatch_a_partial_batch() {
+        let bad = "https://example.test/one\n\nfile:///private/example";
+        let error = parse_links(bad, "").unwrap_err();
+        assert!(error.contains('3') && !error.contains("private"));
+        let mut a = link_panel(bad, "");
+        attach_links(&mut a);
+        assert!(a.sent.is_empty());
+        assert!(parse_links("https://a.test\nipfs://example", "one name").is_err());
+        assert!(parse_links("https://a.test", &"ä".repeat(201)).is_err());
+    }
+
+    #[test]
+    fn retry_after_partial_failure_sends_only_the_remaining_link() {
+        let mut a = link_panel("https://a.test\nipfs://example", "");
+        attach_links(&mut a);
+        assert_eq!(a.sent.len(), 2);
+        assert!(a.sent[0].1.get("label").is_none());
+        for error in [None, Some("failed".into())] {
+            super::super::on_reply(
+                &mut a,
+                "txd.attach_link",
+                &Reply {
+                    kind: "ui.attachments.add".into(),
+                    data: json!({"id":"1","url":"https://a.test"}),
+                    error,
+                    error_detail: Value::Null,
+                    elapsed: Default::default(),
+                },
+            );
+        }
+        assert_eq!(
+            a.detail.open.as_ref().unwrap().link_urls.text,
+            "ipfs://example"
+        );
+        attach_links(&mut a);
+        assert_eq!(a.sent.len(), 3);
+        assert_eq!(a.sent[2].1["url"], "ipfs://example");
+    }
+
     /// The panel's "Assistant" surface pins the transaction on screen (as its own "Ask about
     /// this" does) and leaves the user's draft alone; with the book's ids unknown it pins
     /// nothing.
@@ -1244,12 +1338,10 @@ mod tests {
             super::super::TabSlot {
                 parked: Some(panel("a", true)),
                 pinned: true,
-                label: "A".into(),
             },
             super::super::TabSlot {
                 parked: None,
                 pinned: true,
-                label: "B".into(),
             },
         ];
         app.detail.active_tab = 1;
@@ -1258,7 +1350,7 @@ mod tests {
         let (serial, submitted) = (parked.serial, parked.draft.clone());
         app.detail
             .saving_ids
-            .push_back((serial, "a".into(), submitted));
+            .push_back((serial, "a".into(), submitted, false));
         // An edit made after the save was sent stays unsaved.
         app.detail.tabs[0].parked.as_mut().unwrap().draft.note = "edited again".into();
         let reply = Reply {
@@ -1290,7 +1382,7 @@ mod tests {
         a.draft.note = "saved here".into();
         app.detail
             .saving_ids
-            .push_back((a.serial, "a".into(), a.draft.clone()));
+            .push_back((a.serial, "a".into(), a.draft.clone(), false));
         app.detail.open = Some(a);
         on_saved(&mut app, &ok(json!({})));
         assert_eq!(app.detail.open.as_ref().unwrap().base.note, "saved here");
@@ -1318,7 +1410,7 @@ mod tests {
         a.draft.manual_price = "70000,5".into();
         app.detail
             .saving_ids
-            .push_back((a.serial, "a".into(), a.draft.clone()));
+            .push_back((a.serial, "a".into(), a.draft.clone(), false));
         app.detail.open = Some(a);
         on_saved(&mut app, &ok(json!({})));
         app.detail.open.as_mut().unwrap().draft.note = "typing".into();
@@ -1385,12 +1477,10 @@ mod tests {
             super::super::TabSlot {
                 parked: Some(a),
                 pinned: true,
-                label: "A".into(),
             },
             super::super::TabSlot {
                 parked: None,
                 pinned: true,
-                label: "B".into(),
             },
         ];
         app.detail.active_tab = 1;

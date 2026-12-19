@@ -378,10 +378,8 @@ pub fn panel(c: &Ctx, cx: &mut Cx<App>, p: &Payload, v: View) -> Option<El> {
     }
     let tk = c.tk;
     let key = format!("graph-io-{}", v as usize);
-    // `md:grid-cols-2`: a viewport breakpoint (48rem in a media query is 768 px, the browser's
-    // 16 px rem, not the app's root size), so the columns sit side by side in the narrow detail
-    // panel too whenever the window is at least that wide.
-    let wide = c.app.shell.window_w == 0.0 || c.app.shell.window_w >= 768.0;
+    // A dock can be narrow even on a large display.
+    let wide = cx.layout_size(&key).is_some_and(|[w, _]| w >= tk.r(40.));
     let cols = if wide {
         row()
             .w_full()

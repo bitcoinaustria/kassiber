@@ -12,7 +12,7 @@ use super::draft::{self, opt_s};
 use super::widgets::{select_menu, select_trigger, toggle_select};
 use super::{Open, Select};
 use crate::app::App;
-use crate::i18n::{t, tc, tr};
+use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
@@ -161,6 +161,8 @@ pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     if app.shell.window_w > 0.0 {
         WINDOW_W.with(|w| w.set(app.shell.window_w));
     }
+    super::toolbar::mount(app, tk, o, r, layer);
+    super::exclusion::mount(app, tk, o, layer);
     if o.explorer_open {
         explorer(app, tk, o, r, layer);
     }
@@ -281,72 +283,104 @@ fn close_explorer(a: &mut App) {
 }
 
 fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
-    use super::widgets::{Size, Variant, button, field, field_label, form_kit};
-    let mut k = form_kit(tk);
-    k.metrics.text_area = Some(crate::ui::fields::area(tk, tk.txs(400.).mono()));
-    let (urls, errors) = parse_links(&app.detail.links.text);
-    // `Textarea min-h-32 font-mono text-xs`.
-    let area = field(
-        tk,
-        TextArea::new(&app.detail.links)
-            .label(t("transactions:attachments.linksDialog.urls"))
-            .placeholder(t("transactions:attachments.linksDialog.placeholder"))
-            .rows(6)
-            .width(None)
-            .on_edit(|a: &mut App| &mut a.detail.links)
-            .build(&k)
-            .key("txd-links-input")
-            .min_h(tk.r(8.0)),
-    );
-    // The status line (`flex justify-between gap-2 text-xs`): counts, then the invalid lines in
-    // amber (`ml-1`), the error at the end.
-    let mut status = row().gap(tk.r(0.25)).role("status").child(
-        text(if urls.is_empty() {
-            t("transactions:attachments.linksDialog.noUrls")
-        } else {
-            tc(
-                "transactions:attachments.linksDialog.urlsReady",
-                urls.len(),
-                &[],
-            )
+    use super::widgets::{Size, Variant, button, field_label, form_kit};
+    use crate::ui::{editor_lens, editor_view, private_editor};
+    let k = form_kit(tk);
+    let hide = app.prefs.hide_sensitive();
+    let busy = o.busy.links > 0;
+    let parsed = parse_links(&o.link_urls.text, &o.link_label.text);
+    let problem = parsed.as_ref().err().or(o.links_error.as_ref());
+    let urls = parsed.as_deref().unwrap_or_default();
+    let changed = |a: &mut App, _: &mut Tx| {
+        if let Some(o) = &mut a.detail.open {
+            o.links_error = None;
+        }
+    };
+    let url = t("transactions:attachments.linksDialog.urls");
+    let area = TextArea::new(&editor_view(&o.link_urls, hide))
+        .label(url.clone())
+        .placeholder(t("transactions:attachments.linksDialog.placeholder"))
+        .auto_grow(1, 5)
+        .return_inserts_newline(true)
+        .on_key(|a: &mut App, ev: &rune::KeyEvent, _: &mut Tx| {
+            if !super::confirm_multiline(ev) {
+                return false;
+            }
+            super::actions::attach_links(a);
+            true
         })
-        .font(tk.txs(400.0))
-        .color(tk.muted_fg),
-    );
-    if !errors.is_empty() {
-        let amber = if tk.dark {
-            rune::color::hex("#fbbf24").unwrap()
-        } else {
-            rune::color::hex("#d97706").unwrap()
-        };
-        status = status.child(
-            text(tc(
-                "transactions:attachments.linksDialog.invalidLines",
-                errors.len(),
-                &[],
-            ))
-            .font(tk.txs(400.0))
-            .color(amber),
-        );
-    }
-    let mut status_row = row()
+        .width(None)
+        .read_only(busy)
+        .on_edit(editor_lens(hide, |a: &mut App| {
+            &mut a.detail.open.as_mut().unwrap().link_urls
+        }))
+        .on_change(changed)
+        .build(&k)
+        .key("txd-links-input");
+    let mut fields = col()
         .w_full()
         .gap(tk.r(0.5))
-        .justify_between()
-        .center_y()
-        .child(status);
-    if let Some(e) = &o.links_error {
-        status_row = status_row.child(
-            text(e.clone())
-                .font(tk.txs(400.0))
-                .color(tk.destructive)
-                .role("alert")
-                .wrap_anywhere()
-                .shrink()
-                .min_w(0.0),
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .flex_wrap()
+                .child(field_label(tk, &url, None, false))
+                .child(
+                    text(t("transactions:attachments.linksDialog.multiple"))
+                        .color(tk.muted_fg)
+                        .font(tk.txs(400.)),
+                ),
+        )
+        .child(private_editor(tk, area, &o.link_urls, hide));
+    let multiple = o
+        .link_urls
+        .text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .nth(1)
+        .is_some();
+    if !multiple || !o.link_label.text.is_empty() {
+        let label = t("transactions:attachments.linksDialog.label");
+        let input = TextInput::new(&editor_view(&o.link_label, hide))
+            .label(label.clone())
+            .placeholder(t("transactions:attachments.linksDialog.labelExample"))
+            .width(None)
+            .height(tk.r(2.5))
+            .text_style(tk.tsm(400.))
+            .read_only(busy)
+            .on_edit(editor_lens(hide, |a: &mut App| {
+                &mut a.detail.open.as_mut().unwrap().link_label
+            }))
+            .on_change(changed)
+            .on_submit(|a: &mut App, _: &mut Tx| super::actions::attach_links(a))
+            .build(&k)
+            .key("txd-link-label");
+        fields = fields.child(
+            col()
+                .w_full()
+                .mt(tk.r(0.375))
+                .gap(tk.r(0.5))
+                .child(field_label(tk, &label, None, false))
+                .child(private_editor(tk, input, &o.link_label, hide)),
         );
     }
-    let busy = o.busy.links > 0;
+    if let Some(problem) = problem {
+        let error = if hide {
+            t("transactions:attachments.linksDialog.couldNotAdd")
+        } else {
+            problem.clone()
+        };
+        fields = fields.child(
+            text(error)
+                .key("txd-links-error")
+                .role("alert")
+                .font(tk.txs(400.))
+                .color(tk.alert.text)
+                .wrap_anywhere(),
+        );
+    }
     let submit_label = if busy {
         t("transactions:attachments.linksDialog.attaching")
     } else if urls.len() > 1 {
@@ -357,7 +391,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     } else {
         t("transactions:attachments.linksDialog.attachOne")
     };
-    let ok = !busy && !urls.is_empty() && errors.is_empty();
+    let ok = !busy && !urls.is_empty();
     let mut submit = crate::ui::button::button_busy(
         tk,
         "txd-links-submit",
@@ -369,34 +403,36 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         ok,
     );
     if ok {
-        submit = submit.on_press(super::actions::attach_links);
+        submit = submit
+            .default_button()
+            .on_press(super::actions::attach_links);
     }
-    // `DialogHeader gap-2`, the field `grid gap-2`, `DialogFooter sm:justify-end gap-2`.
+    let heading = t("transactions:attachments.linksDialog.title");
     let c = col()
         .w_full()
-        .gap(tk.r(1.0))
-        .label(t("transactions:attachments.linksDialog.title"))
+        .gap(tk.r(1.25))
+        .label(heading.clone())
         .child(
-            col()
+            row()
+                .center_y()
                 .gap(tk.r(0.5))
-                .child(title(tk, t("transactions:attachments.linksDialog.title")))
-                .child(desc(
-                    tk,
-                    t("transactions:attachments.linksDialog.description"),
-                )),
+                .child(ic(&I::LINK_2, tk.r(1.125), tk.muted_fg))
+                .child(title(tk, heading)),
         )
+        .child(fields)
         .child(
-            col()
+            row()
                 .w_full()
-                .gap(tk.r(0.5))
-                .child(field_label(
-                    tk,
-                    &t("transactions:attachments.linksDialog.urls"),
-                    None,
-                    false,
-                ))
-                .child(area)
-                .child(status_row),
+                .center_y()
+                .gap(tk.r(0.375))
+                .child(ic(&I::LOCK, tk.r(0.875), tk.muted_fg))
+                .child(
+                    text(t("transactions:attachments.linksDialog.description"))
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
         )
         .child(
             row()
@@ -407,7 +443,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                     button(
                         tk,
                         "txd-links-cancel",
-                        Variant::Outline,
+                        Variant::Ghost,
                         Size::Sm,
                         None,
                         &t("common:actions.cancel"),
@@ -415,14 +451,21 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                     )
                     .on_press(close_links),
                 )
+                .children(
+                    (ok && o.link_urls.focused)
+                        .then(|| super::widgets::kbd(tk, super::widgets::multiline_hint())),
+                )
                 .child(submit),
         );
     dialog(tk, layer, "txd-links-dialog", 32.0 * tk.rem, c, close_links);
 }
 
 fn close_links(a: &mut App) {
-    if let Some(o) = a.detail.open.as_mut() {
+    if let Some(o) = a.detail.open.as_mut().filter(|o| o.busy.links == 0) {
         o.links_open = false;
+        o.link_urls = rune::TextEdit::new("");
+        o.link_label = rune::TextEdit::new("");
+        o.links_error = None;
     }
 }
 

@@ -55,6 +55,7 @@ pub struct Job {
     /// The frame's vertical centre (scene units, view space), drawn at the slot's middle.
     pub cy: f64,
     pub highlight: Option<String>,
+    pub swap_frame: Option<u8>,
     pub dark: bool,
     /// The surface colour behind the glass (opaque, as the web's scene background).
     pub bg: Color,
@@ -119,6 +120,7 @@ struct FrameUniform {
     key: [f32; 4],
     env: [f32; 4],
     env2: [f32; 4],
+    optics: [f32; 4],
     mats: [Mat; 12],
 }
 
@@ -146,10 +148,10 @@ type Tone = (
 
 const LIGHT_TONES: [Tone; 5] = [
     (
-        "#d6e6ff", "#2f7cf6", 0.04, 1.1, 0.92, "#000000", 0.0, "#ffffff",
+        "#a6a7a9", "#595a5b", 0.04, 1.1, 0.92, "#000000", 0.0, "#ffffff",
     ),
     (
-        "#f5f7fa", "#b8c2d0", 0.5, 3.0, 0.85, "#000000", 0.0, "#ffffff",
+        "#f1f1f1", "#b8b9ba", 0.5, 3.0, 0.85, "#000000", 0.0, "#ffffff",
     ),
     (
         "#ffe9a8", "#f59e0b", 0.06, 0.8, 0.9, "#000000", 0.0, "#fff7d6",
@@ -163,10 +165,10 @@ const LIGHT_TONES: [Tone; 5] = [
 ];
 const DARK_TONES: [Tone; 5] = [
     (
-        "#9cc4ff", "#3b82f6", 0.05, 1.4, 0.55, "#1d4ed8", 0.45, "#cfe1ff",
+        "#8c8d8f", "#454648", 0.05, 1.4, 0.55, "#252628", 0.45, "#eeeeef",
     ),
     (
-        "#cbd3de", "#94a3b8", 0.5, 3.0, 0.45, "#334155", 0.4, "#e2e8f0",
+        "#cdcdcf", "#959698", 0.5, 3.0, 0.45, "#3c3d3f", 0.4, "#e7e7e7",
     ),
     (
         "#ffd466", "#f59e0b", 0.06, 1.0, 0.5, "#b45309", 0.6, "#fff1c2",
@@ -175,7 +177,7 @@ const DARK_TONES: [Tone; 5] = [
         "#e9dcb8", "#c9a860", 0.5, 2.5, 0.45, "#57451f", 0.4, "#f6ecd2",
     ),
     (
-        "#dbe5f3", "#60a5fa", 0.03, 4.0, 0.62, "#1e293b", 0.5, "#e0ecff",
+        "#dedede", "#959595", 0.03, 4.0, 0.62, "#242426", 0.5, "#e0ecff",
     ),
 ];
 
@@ -216,12 +218,12 @@ fn materials(dark: bool) -> [Mat; 12] {
         m[i] = glass_mat(tones[i], 0.6);
     }
     m[4] = glass_mat(tones[4], 1.4);
-    m[5] = satin_mat(if dark { "#0b1220" } else { "#3f4a5c" });
-    m[6] = satin_mat("#2563eb");
-    m[7] = satin_mat(if dark { "#64748b" } else { "#7b8798" });
-    m[8] = satin_mat(if dark { "#60a5fa" } else { "#3b82f6" });
-    m[9] = satin_mat(if dark { "#94a3b8" } else { "#a3adbb" });
-    m[10] = basic_mat(if dark { "#67e8f9" } else { "#06b6d4" });
+    m[5] = satin_mat(if dark { "#58595b" } else { "#414244" });
+    m[6] = satin_mat(super::glass::OWN);
+    m[7] = satin_mat(super::glass::OTHER);
+    m[8] = satin_mat("#ffb85d");
+    m[9] = satin_mat("#bcbdbf");
+    m[10] = basic_mat(if dark { "#ebe9e6" } else { "#47484a" });
     m[11] = basic_mat(if dark { "#fcd34d" } else { "#f59e0b" });
     m
 }
@@ -283,6 +285,13 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
         key: [-4.0 / kl, 7.0 / kl, 8.0 / kl, 2.2],
         env,
         env2,
+        optics: [
+            if job.dark { 1. } else { 0. },
+            job.swap_frame
+                .map_or(-1., |f| f32::from(f) / f32::from(super::SWAP_FRAMES - 1)),
+            0.,
+            0.,
+        ],
         mats: materials(job.dark),
     }
 }
@@ -396,8 +405,7 @@ impl Pipes {
             bind_group_layouts: &[Some(&scene_bgl)],
             immediate_size: 0,
         });
-        let vattrs =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32];
+        let vattrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Uint32, 3 => Uint32, 4 => Float32x2];
         let vlayout = Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<mesh::Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -665,7 +673,16 @@ fn texture(
 }
 
 /// The last frame for the meshes currently uploaded to this view.
-type Drawn = (u32, u32, u32, bool, [u32; 4], (u32, u32), (u32, u32, i64));
+type Drawn = (
+    u32,
+    u32,
+    u32,
+    Option<u8>,
+    bool,
+    [u32; 4],
+    (u32, u32),
+    (u32, u32, i64),
+);
 
 struct ViewGpu {
     meshes: Weak<SceneMeshes>,
@@ -844,6 +861,7 @@ impl ViewGpu {
             job.yaw.to_bits(),
             job.pitch.to_bits(),
             hl,
+            job.swap_frame,
             job.dark,
             bg,
             size,

@@ -9,7 +9,6 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{Tk, Tone};
 use crate::ui::ic;
-use crate::ui::oneline::{Cut, revealed};
 
 /// An Info icon whose tooltip explains `label` (`InfoHint`): a 1 rem button (not a tab stop),
 /// `Info` at 0.75 rem, 60 % opacity, named "What does "<label>" mean?".
@@ -56,12 +55,11 @@ pub fn dirty_dot(tk: &Tk) -> El {
         .help(t("transactions:dirty.unsavedChange"))
 }
 
-/// An uppercase field label with optional hint and dirty dot (`text-2xs font-medium uppercase
-/// tracking-wide`, `gap-1`).
+/// Quiet captions for read-only transaction facts.
 pub fn label_row(tk: &Tk, label: &str, hint_text: Option<String>, dirty: bool) -> El {
     let mut r = row().h(tk.r(1.0)).gap(tk.r(0.25)).center_y().child(
-        text(label.to_uppercase())
-            .font(tk.t2xs(500.0).tracking(0.25))
+        text(label.to_owned())
+            .font(tk.txs(500.0))
             .color(tk.muted_fg),
     );
     if let Some(h) = hint_text {
@@ -110,21 +108,10 @@ pub use crate::ui::fields::{field, form_kit};
 /// A `Label` (`flex items-center gap-2 text-sm leading-none font-medium`; call sites use
 /// `gap-1.5`), then the hint and dirty dot.
 pub fn field_label(tk: &Tk, label: &str, hint_text: Option<String>, dirty: bool) -> El {
-    field_label_ink(tk, label, hint_text, dirty, tk.fg)
-}
-
-/// `field_label` in another ink (`text-muted-foreground` for Review status).
-pub fn field_label_ink(
-    tk: &Tk,
-    label: &str,
-    hint_text: Option<String>,
-    dirty: bool,
-    ink: Color,
-) -> El {
     let mut r = row().gap(tk.r(0.375)).center_y().child(
         text(label.to_owned())
             .font(tk.tsm(500.0).lh(tk.r(0.875)))
-            .color(ink),
+            .color(tk.fg),
     );
     if let Some(h) = hint_text {
         r = r.child(hint(tk, label, h));
@@ -232,32 +219,40 @@ pub fn select_menu(
             format!("{anchor}-opt-{v}")
         };
         p.item(
-            row()
-                .w_full()
-                .min_h(tk.r(2.0))
-                .pr(tk.r(0.5))
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(tk.r(0.25))
-                .hover(tk.accent)
-                .focus_highlight(tk.accent)
-                .role("option")
-                .checked(checked)
-                .label(label.clone())
-                .on_press(move |a: &mut App| {
+            crate::ui::popup::option(tk, &label, checked).on_press(
+                move |a: &mut App, tx: &mut rune::Tx| {
+                    use super::Select;
+                    let field = a.detail.open.as_ref().and_then(|o| o.select);
                     close_select(a);
                     pick(a, &v);
-                })
-                .child(row().w(tk.r(1.5)).center().child(if checked {
-                    ic(&I::CHECK, tk.r(0.875), tk.fg)
-                } else {
-                    el().size(1.0, 1.0)
-                }))
-                .child(
-                    revealed(label.clone(), Cut::of(&label))
-                        .font(tk.tsm(400.0))
-                        .color(tk.fg),
-                ),
+                    // After a changed choice, the next Return confirms the draft.
+                    // Independent dialogs and unchanged values return to their trigger.
+                    if !checked
+                        && matches!(
+                            field,
+                            Some(
+                                Select::Label
+                                    | Select::Reason
+                                    | Select::Review
+                                    | Select::Category
+                                    | Select::Kind
+                                    | Select::Pricing
+                            )
+                        )
+                        && a.detail
+                            .open
+                            .as_ref()
+                            .is_some_and(|o| !o.saving && o.dirty().count > 0)
+                    {
+                        let target = if field == Some(Select::Pricing) && v == "manual_override" {
+                            "txd-manual-price"
+                        } else {
+                            "txd-save"
+                        };
+                        tx.focus(target, tx.by_keys());
+                    }
+                },
+            ),
             key,
             label,
             true,
@@ -265,8 +260,8 @@ pub fn select_menu(
         );
     }
     let list = col()
-        .min_w(tk.r(14.0))
-        .padding(tk.r(0.25))
+        .min_w(tk.r(12.0))
+        .padding(crate::shell::menu_pad(tk))
         .label(anchor.to_owned());
     let p = p.max_h(tk.r(22.0));
     p.mount(
@@ -288,6 +283,14 @@ pub fn close_select(a: &mut App) {
 pub fn toggle_select(a: &mut App, s: super::Select) {
     if let Some(o) = a.detail.open.as_mut() {
         o.select = if o.select == Some(s) { None } else { Some(s) };
+    }
+}
+
+pub(super) fn multiline_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘↵"
+    } else {
+        "Ctrl+Enter"
     }
 }
 
@@ -387,11 +390,7 @@ pub fn ledger_header(
         .gap(tk.r(0.375))
         .center_y()
         .child(ic(glyph, tk.r(0.75), tk.muted_fg))
-        .child(
-            text(title.to_uppercase())
-                .font(tk.t2xs(600.0).tracking(0.25))
-                .color(tk.muted_fg),
-        );
+        .child(text(title.to_owned()).font(tk.tsm(500.0)).color(tk.fg));
     if let Some(e) = extra {
         left = left.child(e);
     }
@@ -402,7 +401,6 @@ pub fn ledger_header(
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .fill(tk.muted)
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .child(left);
     if let Some(a) = action {

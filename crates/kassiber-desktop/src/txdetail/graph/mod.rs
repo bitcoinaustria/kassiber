@@ -5,9 +5,8 @@
 //!
 //! Graph focus (an owner-requested change from the web's expanded dialog): Expand maximizes the
 //! side panel exactly as its own Maximize does (same state change, so the same layout spring and
-//! geometry) and the panel body becomes the graph: a header with Restore, the drawing filling
-//! the body, legend, and inputs/outputs. Restore, Escape or the panel's restore control bring
-//! back the docked body at its scroll position. Switching tabs, closing or navigating leaves it.
+//! geometry). Escape and the top-right button restore the prior panel size and scroll offset.
+//! Switching tabs, closing or navigating leaves graph focus.
 //!
 //! Data: `ui.transactions.graph` is a local read. `allowPublicLookup` goes out only after the
 //! "Look up on-chain" click, approved for that transaction id alone (the web's
@@ -36,7 +35,7 @@ mod trade;
 mod view;
 mod warnings;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col, row, text};
@@ -98,6 +97,8 @@ pub struct GraphUi {
     approved: Option<String>,
     /// The swap leg picked for a transaction (record id, leg).
     selected_leg: Option<(String, LegKey)>,
+    /// Start time and last painted frame of the swap selector's one-shot pulse.
+    swap_pulse: Option<(f64, u8)>,
     pub views: [ViewState; 3],
     /// Graph focus is on (the dev harness page shows it in the page; the panel only while
     /// `focus_shown` holds).
@@ -123,8 +124,9 @@ pub struct GraphUi {
     /// `App::book_generation` the local reads belong to; a book refresh (an unlink, reprocessed
     /// journals) re-reads them. Lookups that asked a server are not repeated.
     generation: u64,
-    /// The book generation each graph read was sent in, by cache key.
-    asked: HashMap<String, u64>,
+    /// A refresh can start another local read before the previous reply arrives.
+    /// The daemon delivers replies with a shared tag in the order sent.
+    asked: HashMap<String, VecDeque<u64>>,
 }
 
 impl Default for GraphUi {
@@ -134,6 +136,7 @@ impl Default for GraphUi {
             tags: HashMap::new(),
             approved: None,
             selected_leg: None,
+            swap_pulse: None,
             views: Default::default(),
             expanded: false,
             flat: false,
@@ -211,7 +214,11 @@ fn request(app: &mut App, reference: &str, public: bool) {
         .entry(key.clone())
         .or_insert_with(|| Box::leak(format!("graph:{key}").into_boxed_str()));
     app.graph.cache.insert(key.clone(), Entry::Loading);
-    app.graph.asked.insert(key.clone(), app.book_generation);
+    app.graph
+        .asked
+        .entry(key.clone())
+        .or_default()
+        .push_back(app.book_generation);
     if app
         .send(
             "ui.transactions.graph",
@@ -334,9 +341,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let public = mode == "public";
-    let generation = app.graph.asked.remove(key);
+    let generation = app.graph.asked.get_mut(key).and_then(VecDeque::pop_front);
+    if app
+        .graph
+        .asked
+        .get(key)
+        .is_some_and(|queue| !queue.is_empty())
+    {
+        // A newer read owns the loading state and will replace it with its own reply.
+        return;
+    }
+    app.graph.asked.remove(key);
     if !public && generation != Some(app.book_generation) {
-        // Read before the latest book refresh: dropped; the next show reads it again.
         app.graph.cache.remove(key);
         return;
     }
@@ -399,7 +415,7 @@ fn current_refs(reference: &str, p: &Payload) -> Vec<String> {
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Escape leaves graph focus (before the panel's own Escape, which closes the detail).
     if ev.key == Key::Escape && app.graph.expanded && (focus_shown(app) || dev_page_route(app)) {
-        collapse(app, tx, false);
+        collapse(app, tx);
         return true;
     }
     false
@@ -455,10 +471,12 @@ pub fn scene_expand(app: &mut App) {
     }
 }
 
-/// Leaves graph focus: the docked body comes back at once at the current width, at the scroll
-/// offset it had; then, when focus maximized the panel (always for the panel's restore control,
-/// `restore_panel`), the panel restores in the next frame's commit as its own Restore does.
-pub fn collapse(app: &mut App, tx: &mut Tx, restore_panel: bool) {
+pub(super) fn restore_label() -> String {
+    format!("{} (Esc)", t("transactions:graph.backToDetails"))
+}
+
+/// Only undo a resize made by graph focus. A previously maximized panel stays maximized.
+pub fn collapse(app: &mut App, tx: &mut Tx) {
     let shown = focus_shown(app);
     app.graph.expanded = false;
     app.graph.views[View::Expanded as usize].hover = None;
@@ -468,7 +486,7 @@ pub fn collapse(app: &mut App, tx: &mut Tx, restore_panel: bool) {
     }
     tx.instant();
     tx.scroll_to_y("txd-scroll", app.graph.focus.scroll);
-    if (restore_panel || app.graph.focus.restore) && !grow_pending && app.detail.maximized {
+    if app.graph.focus.restore && !grow_pending && app.detail.maximized {
         app.graph.focus.resize = Some(false);
     }
 }
@@ -478,7 +496,32 @@ pub fn collapse(app: &mut App, tx: &mut Tx, restore_panel: bool) {
 /// the page changed, the panel restored or hidden), so it doesn't come back later.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     // The wallet-backend lookup preference follows the daemon's launch (the demo has its own).
-    auto::sync(app) | poll_focus(app, tx)
+    auto::sync(app) | poll_focus(app, tx) | poll_swap(app, tx)
+}
+
+pub(super) fn swap_frame(app: &App, record_id: &str) -> Option<(LegKey, u8)> {
+    let (_, frame) = app.graph.swap_pulse?;
+    let (id, leg) = app.graph.selected_leg.as_ref()?;
+    (id == record_id && !app.shell.marks.reduced_motion()).then_some((*leg, frame))
+}
+
+const SWAP_FRAMES: u8 = 24;
+fn poll_swap(app: &mut App, tx: &mut Tx) -> bool {
+    const STEP: f64 = 0.020;
+    let Some((start, last)) = app.graph.swap_pulse else {
+        return false;
+    };
+    let frame = ((app.clock - start) / STEP) as u8;
+    if frame >= SWAP_FRAMES || app.shell.marks.reduced_motion() {
+        app.graph.swap_pulse = None;
+        return true;
+    }
+    let next = start + f64::from(frame + 1) * STEP;
+    tx.wake_after(std::time::Duration::from_secs_f64(
+        (next - app.clock).max(0.),
+    ));
+    app.graph.swap_pulse = Some((start, frame));
+    frame != last
 }
 
 fn poll_focus(app: &mut App, tx: &mut Tx) -> bool {
@@ -508,6 +551,8 @@ pub(crate) struct Shown {
     pub entry: Option<Entry>,
     pub own: bool,
     pub leg: Option<LegKey>,
+    // Navigation stays anchored to the booked row even while the other graph loads.
+    route_source: Option<Rc<Payload>>,
     pub local: Option<Entry>,
     /// The approved lookup's reply (None without an approval for this reference).
     pub public: Option<Entry>,
@@ -537,6 +582,20 @@ fn pick(
 }
 
 impl Shown {
+    fn route(&self) -> Option<&data::SwapRoute> {
+        let source = self.route_source.as_ref().or(match &self.entry {
+            Some(Entry::Ready(p)) => Some(p),
+            _ => None,
+        })?;
+        source.swap_route.as_ref()
+    }
+
+    fn swap_wallet(&self) -> Option<String> {
+        let route = self.route()?;
+        let leg = self.leg?;
+        (route::case(route) == route::Case::Swap).then(|| route::wallet(route.leg(leg)))
+    }
+
     /// The automatic lookup's answer when it is the record's own graph's (for its stop reason).
     pub fn entry_auto_payload(&self) -> Option<Rc<Payload>> {
         self.auto_payload.clone()
@@ -564,6 +623,7 @@ pub(crate) fn shown(app: &App, record_id: &str) -> Shown {
         entry: own.clone(),
         own: true,
         leg,
+        route_source: None,
         local: local.clone(),
         public: lookup.clone(),
         auto: auto.clone(),
@@ -597,6 +657,7 @@ pub(crate) fn shown(app: &App, record_id: &str) -> Shown {
                 entry,
                 own: false,
                 leg: Some(l),
+                route_source: Some(p.clone()),
                 local,
                 public,
                 auto: auto::AutoState::NotAsked,
@@ -608,6 +669,15 @@ pub(crate) fn shown(app: &App, record_id: &str) -> Shown {
 }
 
 fn select_leg(app: &mut App, record_id: &str, leg: LegKey) {
+    let current = shown(app, record_id);
+    if current.leg == Some(leg) {
+        return;
+    }
+    app.graph.swap_pulse = (current
+        .route()
+        .is_some_and(|r| route::case(r) == route::Case::Swap)
+        && !app.shell.marks.reduced_motion())
+    .then_some((app.clock, 0));
     app.graph.selected_leg = Some((record_id.to_owned(), leg));
     app.graph.active = None;
 }
@@ -729,11 +799,12 @@ pub(super) fn analysis_action(app: &App, tk: &Tk, record: &Value) -> Option<El> 
             tk,
             "graph-investigate",
             crate::ui::button::Variant::Ghost,
-            tk.r(1.7),
+            tk.r(1.75),
             &I::SEARCH,
-            tk.r(1.05),
-            t("transactions:detailHeader.openChainAnalysis"),
+            tk.r(1.),
+            t("transactions:detailHeader.analyze"),
         )
+        .help(t("transactions:detailHeader.openChainAnalysis"))
         .on_press(move |a: &mut App| a.navigate(&href)),
     )
 }
@@ -762,15 +833,20 @@ fn graphless_payment_hash_is_not_a_chain_analysis_subject() {
     }
 }
 
-/// The graph card with its sources fold, or None when the record has no graph and nothing on
-/// the panel would change that (no route card, lookup, warning or technical facts).
-pub fn section(
+/// The swap belongs to the transaction summary, even while the selected graph loads.
+/// A graphless swap can have a summary without a graph card.
+pub(super) struct Section {
+    pub swap: Option<El>,
+    pub graph: Option<El>,
+}
+
+pub(super) fn section(
     app: &App,
     cx: &mut Cx<App>,
     tk: &Tk,
     record: &Value,
     layer: &mut Vec<El>,
-) -> Option<El> {
+) -> Section {
     let record_id = record["id"].as_str().unwrap_or("").to_owned();
     let sh = shown(app, &record_id);
     let c = ctx(app, tk, record, &sh, "");
@@ -806,8 +882,10 @@ pub fn section(
         sources::notice(&c, record, &sh, &state).or_else(|| sources::quiet(&c, &state))
     };
 
-    let mut panel = col().key("graph-panel").w_full().gap(tk.r(1.0));
-    let routed = payload.as_ref().is_some_and(|p| p.swap_route.is_some());
+    let mut panel = col().key("graph-panel").w_full().gap(tk.r(0.5));
+    let route = sh.route();
+    let inline = route.filter(|r| route::case(r) != route::Case::Swap);
+    let mut swap = None;
     // The route alone in the card (no drawing, trade receipt or empty state follows it): no
     // divider under it.
     let alone = !drawn
@@ -818,9 +896,9 @@ pub fn section(
             .is_none()
         && !lookup_failed
         && warnings::nothing_to_show(payload.as_deref(), loading, error.as_deref());
-    if let Some(route) = payload.as_ref().and_then(|p| p.swap_route.as_ref()) {
+    if let Some(route) = route {
         let id = record_id.clone();
-        panel = panel.child(strip::route(
+        let summary = strip::route(
             &c,
             record,
             route,
@@ -828,26 +906,32 @@ pub fn section(
             move |a: &mut App, leg| select_leg(a, &id, leg),
             layer,
             cx.layout_size("graph-route").map(|[w, _]| w).unwrap_or(0.0),
-            !alone,
-        ));
+            inline.is_some() && !alone,
+        );
+        if inline.is_some() {
+            panel = panel.child(summary);
+        } else {
+            swap = Some(summary);
+        }
     }
     let mut card = surface(tk)
         .key("graph-card")
         .w_full()
-        .padding(tk.r(1.25))
-        .gap(tk.r(0.75));
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.5));
     match &payload {
         Some(p) if drawn => {
-            // `flex flex-wrap items-center justify-between gap-2`: the title block takes its
-            // text's width, so a long caption pushes the actions onto the next line (left).
+            let caption = warnings::support_caption(p);
+            let has_legend = !app.graph.flat && app.detail.open.is_some();
+            let compact = has_legend && !app.detail.open.as_ref().is_some_and(|o| o.legend_open);
             let mut actions = row().gap(tk.r(0.5)).center_y();
             if can_lookup {
                 actions = actions.child(lookup());
             }
+            if has_legend {
+                actions = actions.child(view::legend_toggle(&c, caption.as_deref()));
+            }
             actions = actions.child(view::expand_button(tk));
-            // What the graph can show (the support caption) is behind an info mark after the
-            // title, and the annotation badges sit beside it (wrapping under it when narrow), so
-            // neither takes a line of its own above the drawing.
             let heading = col().min_w(0.0).shrink().child(
                 row()
                     .min_w(0.0)
@@ -860,15 +944,14 @@ pub fn section(
                             .color(tk.fg)
                             .truncate(),
                     )
-                    .children(warnings::support_caption(p).map(|caption| {
-                        crate::txdetail::widgets::hint_named(
-                            tk,
-                            caption.clone(),
-                            caption,
-                            tk.muted_fg,
-                        )
+                    .children(sh.swap_wallet().filter(|_| !c.hide).map(|name| {
+                        text(format!("· {name}"))
+                            .key("graph-wallet")
+                            .font(tk.tsm(400.))
+                            .color(tk.muted_fg)
+                            .truncate()
                     }))
-                    .children(strip::annotations(&c, p)),
+                    .children(strip::annotations(&c, p, route.is_some() && compact)),
             );
             panel = panel
                 .child(
@@ -881,6 +964,11 @@ pub fn section(
                         .justify_between()
                         .child(heading)
                         .child(actions),
+                )
+                .children(
+                    caption
+                        .filter(|_| !compact)
+                        .map(|s| text(s).font(tk.txs(400.)).color(tk.muted_fg)),
                 )
                 .children(notice)
                 .child(flow_layout(&c, cx, p, View::Compact))
@@ -914,11 +1002,11 @@ pub fn section(
                         .grow(1.0)
                         .min_w(0.0)
                 });
-                if !routed && notice.is_none() && note.is_none() && !offer {
-                    return None;
+                if inline.is_none() && notice.is_none() && note.is_none() && !offer {
+                    return Section { swap, graph: None };
                 }
                 let mut out = col().key("graph-section").w_full().gap(tk.r(0.5));
-                if routed {
+                if inline.is_some() {
                     out = out.child(card.child(panel));
                 }
                 if offer || notice.is_some() || note.is_some() {
@@ -937,7 +1025,10 @@ pub fn section(
                 if offer && !plain {
                     out = out.children(sources::technical_details(&c, record, &sh, &state, true));
                 }
-                return Some(out);
+                return Section {
+                    swap,
+                    graph: Some(out),
+                };
             }
             if can_lookup {
                 card = card.child(row().w_full().justify_end().child(lookup()));
@@ -959,9 +1050,12 @@ pub fn section(
     let out = col()
         .key("graph-section")
         .w_full()
-        .gap(tk.r(0.75))
+        .gap(tk.r(0.25))
         .child(card.child(panel));
-    Some(out.children(sources::technical_details(&c, record, &sh, &state, !plain)))
+    Section {
+        swap,
+        graph: Some(out.children(sources::technical_details(&c, record, &sh, &state, !plain))),
+    }
 }
 
 /// The drawing with its inputs and outputs listed below it, as mempool shows a transaction.
@@ -974,13 +1068,13 @@ fn flow_layout(c: &Ctx, cx: &mut Cx<App>, p: &Rc<Payload>, v: View) -> El {
     col()
         .key(format!("graph-flow-{}", v as usize))
         .w_full()
-        .gap(c.tk.r(0.75))
+        .gap(c.tk.r(0.5))
         .child(drawing)
         .children(list::panel(c, cx, p, v))
 }
 
 /// Graph focus: the panel body becomes the graph (the web's expanded dialog content, in place):
-/// a header with Restore, the title and the lookup, then the drawing sized to fill the body
+/// a header with the title and lookup, then the drawing sized to fill the body
 /// with the legend and the inputs/outputs below it. `subtitle` names the transaction.
 pub fn focus_view(
     app: &App,
@@ -1014,26 +1108,20 @@ pub fn focus_view(
         tk.r(1.0)
     };
 
-    // Restore (outline `size="sm"`, Minimize2 + text, the table's Expand/Restore pair).
-    let restore = t("transactions:table.expand.collapse");
-    let back = crate::ui::button::button(
-        tk,
-        "graph-focus-restore",
-        crate::ui::button::Variant::Outline,
-        crate::ui::button::Size::Sm,
-        Some(&I::MINIMIZE_2),
-        &restore,
-        true,
-    )
-    .help(format!("{restore} (Esc)"))
-    .on_press(|a: &mut App, tx: &mut Tx| collapse(a, tx, false));
+    // The dock already has one restore control in the tab bar. Sheets and the
+    // standalone graph have no tab bar, so put the same action on the right here.
+    let standalone = dev_page_route(app) || super::view::sheet_mode(app);
     let mut title_line = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
         text(t("transactions:graph.title"))
             .font(tk.tsm(600.0))
             .color(tk.fg)
             .role("heading"),
     );
-    if let Some(sub) = subtitle.filter(|s| !s.is_empty() && !c.hide) {
+    if let Some(sub) = sh
+        .swap_wallet()
+        .or(subtitle)
+        .filter(|s| !s.is_empty() && !c.hide)
+    {
         title_line = title_line
             .child(text("·").font(tk.tsm(400.0)).color(tk.muted_fg))
             .child(
@@ -1061,10 +1149,24 @@ pub fn focus_view(
         .gap(tk.r(0.75))
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(back)
         .child(heading);
     if can_lookup {
         header = header.child(lookup_button(tk, "graph-lookup-x", record_id.clone(), off));
+    }
+
+    if standalone {
+        header = header.child(
+            crate::ui::button::icon_button(
+                tk,
+                "graph-focus-restore",
+                crate::ui::button::Variant::Ghost,
+                tk.r(2.),
+                &I::MINIMIZE_2,
+                tk.r(1.),
+                restore_label(),
+            )
+            .on_press(collapse),
+        );
     }
 
     let content = match &payload {
@@ -1137,5 +1239,28 @@ mod refresh_tests {
         };
         on_reply(&mut app, "graph:t1|local", &reply);
         assert!(app.graph.entry("t1", false).is_none());
+    }
+
+    #[test]
+    fn undo_during_a_refresh_keeps_the_newer_local_graph_request() {
+        let mut app = crate::app::tests::quiet_app();
+        ensure(&mut app, "t1");
+        app.book_generation += 1;
+        ensure(&mut app, "t1");
+        let reply = Reply {
+            kind: "ui.transactions.graph".into(),
+            data: json!({"supportLevel":"partial","inputs":[],"outputs":[]}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        on_reply(&mut app, "graph:t1|local", &reply);
+        assert!(matches!(app.graph.entry("t1", false), Some(Entry::Loading)));
+        on_reply(&mut app, "graph:t1|local", &reply);
+        assert!(matches!(
+            app.graph.entry("t1", false),
+            Some(Entry::Ready(_))
+        ));
+        assert!(app.graph.asked.is_empty());
     }
 }
