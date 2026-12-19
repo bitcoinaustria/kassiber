@@ -198,6 +198,8 @@ pub struct Open {
     /// The split card's text fields while this panel is parked (out amount, payout,
     /// counterparty, notes); the shown panel's live in `DetailUi`.
     pub split_text: [String; 4],
+    /// Partially typed tag, not yet committed to the draft, while parked.
+    tag_text: String,
     /// `t` pressed: focus the tag input on the next view.
     pub focus_tag: bool,
     /// "Override Austrian category…" pressed: the category select is shown (it is hidden while
@@ -278,6 +280,7 @@ impl Open {
             split_error: None,
             split_msg: None,
             split_text: Default::default(),
+            tag_text: String::new(),
             focus_tag: false,
             at_override: false,
             review: None,
@@ -474,16 +477,11 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
             .iter()
             .position(|t| t.parked.as_deref().is_some_and(matches))
     };
-    if let Some(i) = existing {
-        activate(app, i);
-        if crate::assistant::hosts_panel(app) {
-            app.prefs.right_panel_open = true;
-            crate::assistant::set_front(app, crate::assistant::Front::Detail);
-        }
-        return;
-    }
-    // Split payouts have their own form and submission, outside the metadata draft.
-    let active_split = d.split_fields().iter().any(|text| !text.is_empty());
+    // Protect edited previews even when switching to an existing tab. Otherwise
+    // the next row click can reuse the parked preview. Partial tags and split
+    // payouts are outside the metadata draft.
+    let active_inputs =
+        !d.tag.text.is_empty() || d.split_fields().iter().any(|text| !text.is_empty());
     for (i, slot) in d.tabs.iter_mut().enumerate() {
         let active = i == d.active_tab;
         let panel = if active { &d.open } else { &slot.parked };
@@ -494,14 +492,23 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
                     || o.busy.split
                     || o.split_asset != DEFAULT_SPLIT_ASSET
                     || o.split_policy != DEFAULT_SPLIT_POLICY
-                    || (active && active_split)
+                    || (active && active_inputs)
+                    || !o.tag_text.is_empty()
                     || o.split_text.iter().any(|text| !text.is_empty())
             })
         {
             slot.pinned = true;
         }
     }
-    open(app, id, "details");
+    if let Some(i) = existing {
+        activate(app, i);
+        if crate::assistant::hosts_panel(app) {
+            app.prefs.right_panel_open = true;
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+        }
+    } else {
+        open(app, id, "details");
+    }
 }
 
 /// Opens a row from the Review page (`openDetail`): as `open`, plus the reading the click came
@@ -539,6 +546,7 @@ fn park_active(app: &mut App) {
         o.collateral = Default::default();
         o.confirmation = None;
         o.split_text = app.detail.split_fields().map(str::to_owned);
+        o.tag_text = std::mem::take(&mut app.detail.tag.text);
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
         slot.parked = cur;
@@ -556,7 +564,7 @@ pub fn activate(app: &mut App, i: usize) {
     if let Some(d) = app.detail.open.as_ref().map(|o| o.draft.clone()) {
         sync_edits(app, &d);
     }
-    restore_split(app);
+    restore_panel_inputs(app);
 }
 
 /// "Keep open": the preview keeps its own tab.
@@ -599,7 +607,7 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
     let mut o = Open::new(id, tab, trail);
     o.follow_from = follow_from;
     app.detail.open = Some(Box::new(o));
-    restore_split(app);
+    restore_panel_inputs(app);
     // The reply goes to this panel only: a query with `:` resolves to a record that need not
     // carry it, so the record alone cannot tell which panel asked.
     send_for(
@@ -667,6 +675,7 @@ pub fn close(app: &mut App) {
     if app.detail.tabs.is_empty() {
         app.detail.maximized = false;
         app.detail.active_tab = 0;
+        restore_panel_inputs(app);
         return;
     }
     let next = app.detail.tabs.len() - 1;
@@ -675,7 +684,7 @@ pub fn close(app: &mut App) {
     if let Some(d) = app.detail.open.as_ref().map(|o| o.draft.clone()) {
         sync_edits(app, &d);
     }
-    restore_split(app);
+    restore_panel_inputs(app);
 }
 
 pub fn retry(app: &mut App) {
@@ -723,6 +732,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     if reset {
         o.base = base.clone();
         o.draft = base;
+        o.tag_text.clear();
         // A parked panel's text fields are rebound from its draft when it comes to the front.
         if active {
             let d = o.draft.clone();
@@ -776,15 +786,21 @@ pub fn sync_edits(app: &mut App, d: &Draft) {
     ui.source = TextEdit::new(d.manual_source.clone());
 }
 
-/// Binds the split card's text fields to the shown panel's (empty for a new panel).
-fn restore_split(app: &mut App) {
-    let [out, payout, counterparty, notes] = app
+/// Restore inputs outside the draft, starting empty for a new panel.
+fn restore_panel_inputs(app: &mut App) {
+    let (tag, [out, payout, counterparty, notes]) = app
         .detail
         .open
         .as_mut()
-        .map(|o| std::mem::take(&mut o.split_text))
+        .map(|o| {
+            (
+                std::mem::take(&mut o.tag_text),
+                std::mem::take(&mut o.split_text),
+            )
+        })
         .unwrap_or_default();
     let ui = &mut app.detail;
+    ui.tag = TextEdit::new(tag);
     ui.split_out = TextEdit::new(out);
     ui.split_payout = TextEdit::new(payout);
     ui.split_counterparty = TextEdit::new(counterparty);
@@ -1220,6 +1236,49 @@ pub fn pump_until(app: &mut App, done: fn(&App) -> bool) {
 #[cfg(test)]
 mod split_tests {
     use super::*;
+
+    #[test]
+    fn search_existing_tab_protects_the_preview_from_the_next_row_click() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "first", "details");
+        pin(&mut app);
+        open(&mut app, "edited", "details");
+        let o = app.detail.open.as_mut().unwrap();
+        let serial = o.serial;
+        o.draft.note = "pending".into();
+        open_search_result(&mut app, "first");
+        open(&mut app, "next", "details");
+        assert_eq!(app.detail.tabs.len(), 3);
+        open_search_result(&mut app, "edited");
+        assert_eq!(app.detail.open.as_ref().unwrap().serial, serial);
+        assert_eq!(app.detail.note.text, "pending");
+    }
+
+    #[test]
+    fn search_keeps_partial_tags_with_active_and_parked_previews() {
+        for parked in [false, true] {
+            let mut app = crate::app::tests::quiet_app();
+            open(&mut app, "first", "details");
+            pin(&mut app);
+            open(&mut app, "edited", "details");
+            app.detail.tag = TextEdit::new("partial");
+            if parked {
+                activate(&mut app, 0);
+                assert!(app.detail.tag.text.is_empty());
+            }
+            open_search_result(&mut app, "next");
+            assert_eq!(app.detail.tabs.len(), 3);
+            assert!(app.detail.tag.text.is_empty());
+            app.detail.tag = TextEdit::new("another");
+            close(&mut app);
+            assert_eq!(app.detail.tag.text, "partial");
+            activate(&mut app, 0);
+            assert!(app.detail.tag.text.is_empty());
+            open_search_result(&mut app, "edited");
+            assert_eq!(app.detail.tag.text, "partial");
+            assert!(app.detail.open.as_ref().unwrap().draft.tags.is_empty());
+        }
+    }
 
     #[test]
     fn search_keeps_active_and_parked_split_previews() {

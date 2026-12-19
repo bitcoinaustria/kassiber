@@ -662,6 +662,36 @@ pub fn execute(
     page(conn, scope, kind, args)
 }
 
+/// SQLite lower() is ASCII-only. Match the desktop snapshot's Unicode
+/// lowercase and literal, whitespace-separated terms, once per candidate.
+fn install_palette_match(conn: &Connection) -> Result<()> {
+    use kassiber_store::rusqlite::functions::FunctionFlags;
+
+    let installed: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='kassiber_palette_matches')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(crate::sql::error)?;
+    if !installed {
+        conn.create_scalar_function(
+            "kassiber_palette_matches",
+            2,
+            FunctionFlags::SQLITE_UTF8
+                | FunctionFlags::SQLITE_DETERMINISTIC
+                | FunctionFlags::SQLITE_DIRECTONLY,
+            |ctx| {
+                let query = ctx.get::<String>(0)?;
+                let text = ctx.get::<String>(1)?.to_lowercase();
+                Ok(query.split_whitespace().all(|term| text.contains(term)))
+            },
+        )
+        .map_err(crate::sql::error)?;
+    }
+    Ok(())
+}
+
 fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Result<Value> {
     unknown(
         args,
@@ -894,23 +924,16 @@ fn page(conn: &Connection, scope: &Scope<'_>, kind: &str, args: &Value) -> Resul
     if all_terms {
         // A term can match a different field or tag from every other term.
         // Keep one fixed SQL predicate regardless of how many terms are typed.
-        let terms = Value::List(query.split_whitespace().map(|t| s(lower(t))).collect());
-        let terms = kassiber_pyjson::dumps(&terms, &Default::default())
-            .map_err(|e| invalid(e.to_string()))?;
+        install_palette_match(conn)?;
         conditions.push(format!(
-            "NOT EXISTS (
-                SELECT 1 FROM json_each(?) term
-                WHERE instr(lower(concat_ws(' ', t.id, t.external_id, t.kind, t.kind_override,
-                    t.description, t.counterparty, t.note, w.label, t.asset,
-                    substr(t.occurred_at, 1, 16), {})), term.value) = 0
-                AND NOT EXISTS (
-                    SELECT 1 FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id
-                    WHERE tt.transaction_id=t.id AND instr(lower(tags.label), term.value)>0
-                )
-            )",
+            "kassiber_palette_matches(?, concat_ws(' ', t.id, t.external_id, t.kind, t.kind_override,
+                t.description, t.counterparty, t.note, w.label, t.asset,
+                substr(t.occurred_at, 1, 16), {},
+                (SELECT group_concat(tags.label, ' ') FROM transaction_tags tt
+                 JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id)))",
             sql::PAYMENT
         ));
-        bind.push(SqlValue::Text(terms));
+        bind.push(SqlValue::Text(query.to_lowercase()));
     } else if !query.is_empty() {
         conditions.push("(lower(t.id) LIKE ? OR lower(COALESCE(t.external_id,'')) LIKE ? OR lower(COALESCE(t.kind,'')) LIKE ? OR lower(COALESCE(t.description,'')) LIKE ? OR lower(COALESCE(t.counterparty,'')) LIKE ? OR lower(COALESCE(t.note,'')) LIKE ? OR lower(w.label) LIKE ? OR EXISTS(SELECT 1 FROM transaction_tags tt JOIN tags ON tags.id=tt.tag_id WHERE tt.transaction_id=t.id AND lower(tags.label) LIKE ?))".into());
         bind.extend(std::iter::repeat_n(

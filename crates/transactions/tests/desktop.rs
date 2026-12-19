@@ -119,6 +119,41 @@ fn palette_terms_match_across_fields_before_count_and_limit() {
 }
 
 #[test]
+fn palette_matches_unicode_in_notes_and_tags_like_the_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute(
+        "UPDATE transactions SET note='MÖBEL Rechnung' WHERE id='a'",
+        [],
+    )
+    .unwrap();
+    conn.execute("UPDATE tags SET label='BÜRO' WHERE id='z'", [])
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (query, expected) in [
+        ("MÖBEL Rechnung", 1),
+        ("büro möbel Cold", 1),
+        ("Möbel BÜRO absent", 0),
+        ("mobel", 0),
+    ] {
+        let args =
+            kassiber_envelope::dict([("query", s(query)), ("match_all_terms", Value::Bool(true))]);
+        let page = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        assert_eq!(
+            get(&page, "total"),
+            Some(&Value::Int(expected.into())),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn desktop_filters_preserve_wallet_population_query_ids_and_exact_instants() {
     vectors("filters");
 }

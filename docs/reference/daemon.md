@@ -331,7 +331,8 @@ answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 
 The command palette calls `ui.transactions.list` with `match_all_terms: true`
 and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
-must occur literally in a field or tag on the same transaction. The filter
+must occur literally in a field or tag on the same transaction. Both the
+query and the record use Unicode lowercase, preserving accents. The filter
 applies before counting and paging and is bound to the cursor. Omitting the
 flag preserves the usual single-pattern search.
 

@@ -396,8 +396,10 @@ Transactions match IDs, counterparties, wallet names, tags, notes and dates.
 Combine terms as in `tx 2025-03 rent`. A whole-satoshi amount such as
 `200000 sat` matches either direction exactly. A bare year such as `2025`
 searches text and dates. Up to eight transactions appear. Enter opens the
-selected transaction in the side panel on the current page. Search reuses
-an existing tab and keeps edited previews open.
+selected transaction in the side panel on the current page. If more matches
+arrive, the same transaction stays selected while it remains in the list.
+Search reuses an existing tab and keeps edited previews open. Unfinished
+tags stay with their original transaction.
 
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or

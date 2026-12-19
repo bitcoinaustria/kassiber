@@ -18,7 +18,7 @@ use crate::model::Snapshot;
 use crate::theme::Tk;
 use crate::ui::ic;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Nav(String),
     Transaction(String),
@@ -1088,6 +1088,12 @@ struct Results {
     rows: Vec<ResultRow>,
 }
 
+impl Results {
+    fn selection(&self, index: usize) -> usize {
+        index.min(self.items.len().saturating_sub(1))
+    }
+}
+
 /// What the palette keeps between frames: hovering, arrow keys and scrolling rank nothing.
 #[derive(Default)]
 pub(super) struct Cache {
@@ -1195,6 +1201,7 @@ pub(super) struct Lookup {
     snapshot: Option<u64>,
     due: Option<f64>,
     ticket: Option<crate::app::Ticket>,
+    reveal_selection: bool,
     rows: Vec<crate::model::Tx>,
     resolved: Option<Value>,
     wallet_ids: std::collections::HashSet<String>,
@@ -1286,6 +1293,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some(lookup) = app.shell.lookup.as_mut() else {
         return false;
     };
+    if std::mem::take(&mut lookup.reveal_selection) {
+        tx.scroll_into_view(ResultRow::Option(app.shell.search_sel).key());
+    }
     let Some(at) = lookup.due else { return false };
     if app.clock < at {
         tx.wake_after(std::time::Duration::from_secs_f64(
@@ -1310,11 +1320,15 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
     {
         return;
     }
-    let lookup = app.shell.lookup.as_mut().unwrap();
-    lookup.ticket = None;
+    app.shell.lookup.as_mut().unwrap().ticket = None;
     if r.error.is_some() {
         return;
     }
+    // A delayed hit can outrank the highlighted result. Follow its action across
+    // the reordering so Enter still opens what the user selected.
+    let before = results(app);
+    let index = before.selection(app.shell.search_sel);
+    let lookup = app.shell.lookup.as_mut().unwrap();
     match r.kind.as_str() {
         "ui.transactions.list" => {
             lookup.rows = r.data["txs"]
@@ -1339,26 +1353,36 @@ pub fn on_resolve(app: &mut App, r: &Reply) {
         _ => return,
     }
     app.shell.search_cache.get_mut().clear();
+    let after = results(app);
+    app.shell.search_sel = before
+        .items
+        .get(index)
+        .and_then(|selected| {
+            after
+                .items
+                .iter()
+                .position(|it| it.group == selected.group && it.action == selected.action)
+        })
+        .unwrap_or_else(|| after.selection(index));
+    app.shell.lookup.as_mut().unwrap().reveal_selection = app.shell.search_sel != index;
 }
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match ev.key {
         Key::Down | Key::Up => {
-            let n = results(s).items.len();
+            let list = results(s);
+            let n = list.items.len();
             if n == 0 {
                 return false;
             }
             let step = if ev.key == Key::Down { 1 } else { n - 1 };
-            s.shell.search_sel = (s.shell.search_sel + step) % n;
-            tx.scroll_into_view(format!("sh-search-{}", s.shell.search_sel));
+            s.shell.search_sel = (list.selection(s.shell.search_sel) + step) % n;
+            tx.scroll_into_view(ResultRow::Option(s.shell.search_sel).key());
         }
         Key::Enter => {
-            let action = results(s)
-                .items
-                .get(s.shell.search_sel)
-                .map(|it| it.action.clone());
-            if let Some(action) = action {
-                run(s, action);
+            let list = results(s);
+            if let Some(item) = list.items.get(list.selection(s.shell.search_sel)) {
+                run(s, item.action.clone());
             }
         }
         Key::Escape => close(s),
@@ -1397,7 +1421,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .child(input);
     let found = results(app);
     let items = &found.items;
-    let sel = app.shell.search_sel.min(items.len().saturating_sub(1));
+    let sel = found.selection(app.shell.search_sel);
     // `min-h-0 flex-1 overflow-y-auto px-2 pb-2`; groups `not-first:mt-2`.
     let mut list = col()
         .key("sh-search-list")
@@ -1912,6 +1936,67 @@ mod tests {
         assert!(crate::assistant::detail_in_view(&a));
         assert_eq!(a.detail.note.text, "pending");
         assert!(a.sent.is_empty());
+    }
+
+    #[test]
+    fn delayed_matches_keep_the_selected_transaction() {
+        let mut a = quiet_app();
+        a.overview = Load::Ready(
+            Snapshot::parse(&json!({"txs":[
+                {"id":"a","counter":"Shop office invoice"},
+                {"id":"b","counter":"Desk office invoice"}
+            ]}))
+            .unwrap(),
+        );
+        a.shell.toggle(Popup::Search);
+        a.shell.search = rune::TextEdit::new("tx office invoice");
+        let kind = "ui.transactions.list";
+        let id = inject_lookup(&mut a, kind);
+        let mut tx = Tx::default();
+        on_key(&mut a, &press(Key::Down), &mut tx);
+        assert_eq!(
+            results(&a).items[a.shell.search_sel].action,
+            Action::Transaction("b".into())
+        );
+
+        crate::app::tests::answer(
+            &mut a,
+            &id,
+            kind,
+            json!({"txs":[{"id":"old","note":"office invoice"}]}),
+        );
+        a.pump();
+        assert_eq!(a.shell.search_sel, 2);
+        on_key(&mut a, &press(Key::Enter), &mut tx);
+        assert!(
+            a.sent
+                .iter()
+                .any(|(kind, args)| kind == "ui.transactions.resolve" && args["query"] == "b")
+        );
+    }
+
+    #[test]
+    fn keyboard_uses_the_visible_selection_after_the_snapshot_shrinks() {
+        let mut a = quiet_app();
+        a.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Test".into(),
+            ..Default::default()
+        });
+        a.overview = book(3);
+        a.shell.toggle(Popup::Search);
+        a.shell.search = rune::TextEdit::new("wallet Alpha Echo");
+        let mut tx = Tx::default();
+        on_key(&mut a, &press(Key::Up), &mut tx);
+        assert_eq!(a.shell.search_sel, 2);
+
+        a.overview = book(2);
+        on_key(&mut a, &press(Key::Down), &mut tx);
+        assert_eq!(a.shell.search_sel, 0);
+        on_key(&mut a, &press(Key::Up), &mut tx);
+        assert_eq!(a.shell.search_sel, 1);
+        a.overview = book(1);
+        on_key(&mut a, &press(Key::Enter), &mut tx);
+        assert_eq!(a.route.0, "/connections/w0");
     }
 
     #[test]
