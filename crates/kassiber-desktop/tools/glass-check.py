@@ -72,7 +72,6 @@ ov("shell-privacy-menu", [], [("tap", "sh-privacy")], "sh-privacy-menu-surface",
 ov("shell-user-menu", [], [("tap", "sh-user")], "sh-user-menu-surface", "menu")
 ov("shell-network", [], [("tap", "sh-network")], "sh-network-pop-surface", "popover (opening probes nothing)")
 ov("shell-notifications", R("/transactions"), [("tap", "sh-bell")], "sh-notifications-surface", "popover")
-ov("shell-settings-modal", [], [("tap", "sh-settings")], "set-backdrop", "root-level blur backdrop (its own fade)")
 ov("shell-toast", S("reports-logs"), [("tap", "logs-copy")], "sh-toast1", "toast (headless clipboard)")
 ov("shell-sync-card", S("sync-card"), [("tap", "sh-sync-close"), ("tap", "sh-bell"), ("tap", "sh-note-running")], "sh-sync-card", "card under a wrapper (fake sync state; nothing is sent)")
 # ---- settings ----

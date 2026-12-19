@@ -25,10 +25,6 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             app.shell.donate_confirm = false;
             true
         }
-        Key::Escape if app.shell.settings_open => {
-            app.shell.settings_open = false;
-            true
-        }
         Key::Escape if app.shell.popup.is_some() => {
             app.shell.popup = None;
             true

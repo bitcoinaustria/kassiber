@@ -1890,6 +1890,10 @@ impl App {
     /// now refuses (a developer page with developer tools off, the assistant with AI off) lands
     /// where the guard sends it, as the web router's `beforeLoad` redirect does.
     pub fn go_back(&mut self) {
+        if crate::settings::showing(self) {
+            crate::settings::back(self);
+            return;
+        }
         if let Some(r) = self.back.pop() {
             let r = self.guarded(r);
             if r == self.route {
@@ -1903,6 +1907,9 @@ impl App {
     }
 
     pub fn go_forward(&mut self) {
+        if crate::settings::showing(self) {
+            return;
+        }
         if let Some(r) = self.forward.pop() {
             let r = self.guarded(r);
             if r == self.route {

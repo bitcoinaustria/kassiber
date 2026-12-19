@@ -349,8 +349,8 @@ elsewhere).
 Dialogs, confirmations, the palette, and the sync progress card share the
 command palette's treatment: the same faint, unblurred backdrop
 (`dialog_wash` in `src/shell/mod.rs`) and frosted surface (`dialog_blur`).
-Sheets, the right panel's sheet and the Settings modal follow T3 Code instead:
-an opaque popover (or page) surface over a dimmed, 4px-blurred backdrop
+Sheets, including the right panel's sheet, use an opaque popover or page
+surface over a dimmed, 4px-blurred backdrop
 (`sheet_backdrop`). Backdrops, dialogs and sheets all stay below the macOS
 title bar, and a press on the backdrop closes the dialog or sheet (the Add
 connection wizard included). Dialogs are centred in the window by their
@@ -375,17 +375,24 @@ cards, gap between blocks, card padding). The title bar names the page and is
 its heading, so a page does not repeat its name or add an eyebrow line. A page
 shows a title only when the title bar does not already say it, such as a
 settings section or a wallet's name.
-Settings opens as a large modal over the current page, after T3 Code's
-settings: a category rail on the left (an icon rail below `md`), a
-breadcrumb header with the close button, and the category below; Esc, the
-close button or the backdrop returns to the page, which stays mounted
-underneath. Each category keeps its `/settings/<slug>` route so links, the
-native menu, app search and `kassiber://` intents stay typed; the shell turns
-a navigation to one into the modal over the current page without adding a
-history entry (`redirect` in `src/shell/mod.rs`). Leaving the page from inside
-Settings (Open logs, Resume setup) closes it, as does locking the app, and a
-request for Settings made behind the lock screen is dropped rather than shown
-after unlocking.
+
+Settings fills the window. **Back to app** returns to the previous page
+with its route, query and history intact. The section list and content
+scroll independently. Sections and nested forms share the same title
+position and content width. In Book settings, explanations sit beside
+the controls. The compact editor in Books stacks the fields.
+
+In Settings, Cmd/Ctrl+F and Cmd/Ctrl+K focus the local search. Up and Down
+select a match. Enter opens the selected result, initially the first.
+Choosing a setting reveals and highlights its row. Escape, `Cmd/Ctrl+[`,
+Alt+Left and the mouse Back button step out one level at a time. They
+clear a search, return from a form or Book review, then leave Settings.
+Leaving an edited form or Book settings asks before discarding changes.
+Cancelling keeps the draft.
+
+Each section keeps its `/settings/<slug>` route for links, the native menu,
+app search and `kassiber://` intents. Opening logs, resuming setup or locking
+the app closes Settings. Requests made while locked are dropped.
 
 The command palette (Cmd/Ctrl+K) opens as a launcher: the main pages and
 everyday actions with their shortcuts, before anything is typed. The
@@ -1299,7 +1306,7 @@ AI features switch into that preference, writing only when it changed, so
 Settings -> Desktop -> Developer tools carries the early-stage-features switch,
 which is off by default and gates the surfaces that are not finished yet. With
 it off, Network Monitor, Logs, and Settings -> Lightning disappear from the
-side nav, the Settings modal's rail, and app search, while Activity, Custody Gaps, Exit
+side nav, the Settings rail, and app search, while Activity, Custody Gaps, Exit
 Calculator, and Privacy Mirror stay in the nav as greyed-out, inert rows. The
 nav treatment is a signpost, not the barrier: every one of those routes carries
 a guard that redirects to Overview (Settings -> Lightning stays shut, and falls

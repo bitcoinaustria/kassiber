@@ -42,6 +42,7 @@ use super::{Dialog, error_text};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
+use crate::settings::controls::{desc, srow};
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, field, form_kit, spinner};
 use crate::ui::ic;
@@ -145,7 +146,16 @@ pub fn open_page(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     b.form.page = true;
 }
 
-/// Leaves Settings › Book: its unsaved edits go, as a closed dialog's do.
+/// The same edits that enable the Book page's review or rename action.
+pub(crate) fn page_changed(app: &App) -> bool {
+    let b = &app.reports.books;
+    b.form.page
+        && b.form.base.as_ref().is_some_and(|base| {
+            profile::settings_changed(app, base) || b.name.text.trim() != base.label
+        })
+}
+
+/// Leaves Settings › Book after any discard confirmation.
 pub fn close_page(app: &mut App) {
     if app.reports.books.form.page && !app.reports.books.submitting {
         super::dialogs::close(app);
@@ -774,7 +784,25 @@ fn toggle_sel(a: &mut App, which: &str) {
     };
 }
 
-/// A full-width select field: label, trigger, its listbox when open.
+fn book_field(app: &App, tk: &Tk, label: &str, help: Option<String>, field: El) -> El {
+    if app.reports.books.form.page {
+        srow(app, tk, label, help.and_then(|s| desc(tk, s)), vec![field])
+    } else {
+        labelled(tk, label, field).children(help.map(|s| note(tk, &s).mt(tk.r(0.25))))
+    }
+}
+
+/// Keep related content together between the page's row dividers.
+fn book_block(tk: &Tk, f: &Form, content: El, help: Option<String>) -> El {
+    col()
+        .w_full()
+        .py(if f.page { tk.r(0.9375) } else { 0. })
+        .gap(tk.r(if f.page { 0.5 } else { 0.75 }))
+        .child(content)
+        .children(help.map(|s| note(tk, &s)))
+}
+
+/// A labelled select and its listbox.
 #[allow(clippy::too_many_arguments)]
 fn select(
     app: &App,
@@ -782,6 +810,7 @@ fn select(
     layer: &mut Vec<El>,
     which: &'static str,
     label: &str,
+    help: Option<String>,
     value: &str,
     badge: bool,
     options: Vec<(String, String, bool)>,
@@ -813,7 +842,20 @@ fn select(
     if open {
         select_menu(tk, layer, &key, tk.r(20.0), options, current, choose);
     }
-    labelled(tk, label, trig)
+    if which.starts_with("custom-") || which.starts_with("scenario-") {
+        return labelled(tk, label, trig);
+    }
+    let control = if app.reports.books.form.page {
+        trig.w(tk.r(if matches!(which, "year" | "method" | "zone") {
+            20.
+        } else {
+            12.
+        }))
+        .h(tk.r(2.))
+    } else {
+        trig
+    };
+    book_field(app, tk, label, help, control)
 }
 
 /// A read-only fact: `text-sm` in a muted box (a locked setting).
@@ -922,6 +964,7 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
         layer,
         "region",
         &t("onboarding:books.renameProfile.regionLabel"),
+        None,
         &model::region_label(&f.country),
         model::is_preview(&f.country),
         regions,
@@ -931,18 +974,29 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
     )];
     let cur_label = t("onboarding:essentials.fiatCurrency");
     if c.fiat_currency_locked {
-        fields.push(fact(
-            tk,
-            "books-set-currency-fixed",
-            &cur_label,
-            &tr(
-                "onboarding:books.settings.currency.locked",
-                &[
-                    ("country", &model::region_label(&f.country)),
-                    ("currency", &c.fiat_currency),
+        let why = tr(
+            "onboarding:books.settings.currency.locked",
+            &[
+                ("country", &model::region_label(&f.country)),
+                ("currency", &c.fiat_currency),
+            ],
+        );
+        fields.push(if f.page {
+            srow(
+                app,
+                tk,
+                &cur_label,
+                desc(tk, why),
+                vec![
+                    text(c.fiat_currency.clone())
+                        .font(tk.tsm(500.))
+                        .color(tk.fg),
                 ],
-            ),
-        ));
+            )
+            .key("books-set-currency-fixed")
+        } else {
+            fact(tk, "books-set-currency-fixed", &cur_label, &why)
+        });
     } else {
         let cur = f.currency.text.trim().to_ascii_uppercase();
         let mut codes: Vec<&str> = model::PROFILE_FIAT.to_vec();
@@ -959,6 +1013,7 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
             layer,
             "currency",
             &cur_label,
+            Some(t("onboarding:books.settings.currency.note")),
             &cur,
             false,
             opts,
@@ -972,7 +1027,6 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
                 a.reports.books.popup = None;
             },
         ));
-        fields.push(note(tk, &t("onboarding:books.settings.currency.note")));
     }
     col()
         .key("books-set-sec-country")
@@ -1022,6 +1076,7 @@ fn tax_year_section(
             layer,
             "year",
             &start_label,
+            None,
             &shown,
             false,
             opts,
@@ -1044,6 +1099,7 @@ fn tax_year_section(
                 fields.push(
                     row()
                         .key("books-set-custom")
+                        .py(if f.page { tk.r(0.9375) } else { 0. })
                         .w_full()
                         .gap(tk.r(0.75))
                         .items_start()
@@ -1054,6 +1110,7 @@ fn tax_year_section(
                                 layer,
                                 "custom-month",
                                 &month_label,
+                                None,
                                 model::month_long(m),
                                 false,
                                 months,
@@ -1074,6 +1131,7 @@ fn tax_year_section(
                                 layer,
                                 "custom-day",
                                 &day_label,
+                                None,
                                 &d.to_string(),
                                 false,
                                 days,
@@ -1103,6 +1161,7 @@ fn tax_year_section(
                 layer,
                 "zone",
                 &zone_label,
+                Some(t("onboarding:books.settings.taxYear.zoneNote")),
                 &f.zone,
                 false,
                 zones,
@@ -1110,10 +1169,11 @@ fn tax_year_section(
                 !busy,
                 set_zone,
             ));
-            fields.push(note(tk, &t("onboarding:books.settings.taxYear.zoneNote")));
         }
         if let Some(ex) = start.as_deref().and_then(year_example) {
-            fields.push(
+            fields.push(book_block(
+                tk,
+                f,
                 text(ex)
                     .key("books-set-year-example")
                     .font(tk.txs(500.0))
@@ -1121,7 +1181,8 @@ fn tax_year_section(
                     .wrap()
                     .w_full()
                     .role("status"),
-            );
+                None,
+            ));
         }
     } else {
         let start = &c.tax_year_start;
@@ -1132,12 +1193,7 @@ fn tax_year_section(
                 ("to", &year_end(start)),
             ],
         );
-        fields.push(fact(
-            tk,
-            "books-set-year-fixed",
-            &start_label,
-            &format!("{span} · {}", c.timezone),
-        ));
+        let period = format!("{span} · {}", c.timezone);
         let why = if switched {
             t("onboarding:books.settings.afterSwitch")
         } else {
@@ -1146,7 +1202,27 @@ fn tax_year_section(
                 &[("country", &region)],
             )
         };
-        fields.push(note(tk, &why));
+        if f.page {
+            fields.push(
+                srow(
+                    app,
+                    tk,
+                    &start_label,
+                    desc(tk, why),
+                    vec![
+                        text(period)
+                            .font(tk.tsm(400.))
+                            .color(tk.fg)
+                            .max_w(tk.r(20.))
+                            .wrap(),
+                    ],
+                )
+                .key("books-set-year-fixed"),
+            );
+        } else {
+            fields.push(fact(tk, "books-set-year-fixed", &start_label, &period));
+            fields.push(note(tk, &why));
+        }
     }
     col()
         .key("books-set-sec-year")
@@ -1303,6 +1379,7 @@ fn cost_basis_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Set
         layer,
         "method",
         &t("onboarding:books.renameProfile.methodLabel"),
+        (f.country == "at").then(|| t("onboarding:books.renameProfile.austrianMethodNote")),
         &model::method_label(&f.method),
         false,
         opts,
@@ -1429,9 +1506,11 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
     let label = t("onboarding:essentials.longTermDays");
     let mut fields = Vec::new();
     if c.long_term_days_editable && !switched {
-        fields.push(labelled(
+        fields.push(book_field(
+            app,
             tk,
             &label,
+            Some(t("onboarding:books.settings.holding.note")),
             input(
                 app,
                 tk,
@@ -1445,20 +1524,20 @@ fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -
                 "days",
             ),
         ));
-        fields.push(note(tk, &t("onboarding:books.settings.holding.note")));
     } else {
         let rule = holding_rule(f, c);
-        fields.push(
+        fields.push(book_block(
+            tk,
+            f,
             text(rule)
                 .key("books-set-holding-rule")
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
                 .wrap()
                 .w_full(),
-        );
-        if switched && c.long_term_days_editable {
-            fields.push(note(tk, &t("onboarding:books.settings.afterSwitch")));
-        }
+            (switched && c.long_term_days_editable)
+                .then(|| t("onboarding:books.settings.afterSwitch")),
+        ));
     }
     col()
         .key("books-set-sec-holding")
@@ -1488,6 +1567,16 @@ fn switch_row(
     } else {
         sw.on_press(move |a: &mut App| flip(a))
     };
+    if app.reports.books.form.page {
+        return srow(
+            app,
+            tk,
+            label,
+            crate::settings::controls::desc(tk, desc),
+            vec![sw],
+        )
+        .key(key.to_owned());
+    }
     row()
         .key(key.to_owned())
         .w_full()
@@ -2013,12 +2102,6 @@ fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String
             ),
         ));
     }
-    if f.country == "at" {
-        body = body.child(note(
-            tk,
-            &t("onboarding:books.renameProfile.austrianMethodNote"),
-        ));
-    }
     body = body.child(profile::rows(app, tk, inner, &c, switched));
     if let Some(e) = &b.error {
         body = body.child(error_box(tk, e));
@@ -2150,6 +2233,45 @@ mod reseed_tests {
             timezone: "UTC".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn leaving_book_settings_keeps_the_draft_until_discard_and_resumes_the_link() {
+        use crate::settings::{self, subpage};
+
+        let mut a = crate::app::tests::quiet_app();
+        settings::open_section(&mut a, "book");
+        form(&mut a).page = true;
+        seed(&mut a, saved("FIFO"));
+        assert!(!page_changed(&a));
+        a.reports.books.name = te("Draft");
+        settings::open_section(&mut a, "book#bookCostBasis");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(a.reports.books.name.text, "Draft");
+        form(&mut a).preview = Some(Default::default());
+        a.go_back();
+        assert!(form(&mut a).preview.is_none());
+        a.go_back();
+        assert_eq!(a.settings.discard, Some(subpage::After::Close));
+        a.go_back();
+        assert!(settings::showing(&a));
+        assert_eq!(a.reports.books.name.text, "Draft");
+        a.reports.books.name = te("");
+        form(&mut a).method = "HIFO".into();
+        a.reports.books.submitting = true;
+        settings::open_section(&mut a, "privacy#clearClipboard");
+        assert!(a.settings.discard.is_none());
+        assert_eq!(settings::current(&a), settings::BOOK);
+        a.reports.books.submitting = false;
+        settings::open_section(&mut a, "privacy#clearClipboard");
+        assert!(matches!(a.settings.discard, Some(subpage::After::Link(_))));
+        subpage::discard_confirmed(&mut a);
+        assert!(!a.reports.books.form.page);
+        assert_eq!(settings::current(&a), settings::PRIVACY);
+        assert_eq!(
+            a.settings.pending_anchor.map(|p| p.0),
+            Some("clearClipboard")
+        );
     }
 
     #[test]
