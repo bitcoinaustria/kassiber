@@ -565,17 +565,20 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             if !extra.is_empty() {
                 ac = ac.child(tags);
             }
-            cells = cells.child(cell(
-                tk,
-                Some(W_ACCOUNTING),
-                ac.child(
-                    text(acc)
-                        .font(xs)
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .mt(tk.r(0.25)),
-                ),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_ACCOUNTING),
+                    ac.child(
+                        text(acc)
+                            .font(xs)
+                            .color(tk.muted_fg)
+                            .truncate()
+                            .mt(tk.r(0.25)),
+                    ),
+                )
+                .key(format!("txs-accounting-{}", r.id)),
+            );
         }
         // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
         // muted provider summary.
@@ -623,7 +626,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                         .help(detail),
                 );
             }
-            cells = cells.child(cell(tk, Some(W_PRICING), pc));
+            cells = cells.child(cell(tk, Some(W_PRICING), pc).key(format!("txs-pricing-{}", r.id)));
         }
         // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
         if c.network {
@@ -638,17 +641,20 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 Some(rail) => tb::lead(tk, tb::rail_logo(app, tk, rail, &label)),
                 None => tb::lead_glyph(tk, &I::LANDMARK, tk.muted_fg),
             };
-            cells = cells.child(cell(
-                tk,
-                Some(W_NETWORK),
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(tk.r(tb::LEAD_GAP))
-                    .center_y()
-                    .child(lead)
-                    .child(tb::cell_text(label, xs, tk.muted_fg)),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_NETWORK),
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(tk.r(tb::LEAD_GAP))
+                        .center_y()
+                        .child(lead)
+                        .child(tb::cell_text(label, xs, tk.muted_fg)),
+                )
+                .key(format!("txs-network-{}", r.id)),
+            );
         }
 
         cells.child(cell(tk, Some(W_STATUS), status)).child(actions)
