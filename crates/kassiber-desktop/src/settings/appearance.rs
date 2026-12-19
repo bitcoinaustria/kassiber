@@ -156,7 +156,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some("denomination"),
         ))
         .build(app, tk);
-    let mut page = col().w_full().gap(tk.r(1.5)).child(display).child(locale);
+    let mut page = col().w_full().gap(tk.r(1.5)).child(locale).child(display);
     if app.prefs.ai_features {
         let closed = select(
             app,
