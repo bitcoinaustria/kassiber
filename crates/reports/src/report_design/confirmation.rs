@@ -5,7 +5,7 @@ use kassiber_setup::{networks, Sources};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Amounts {
+enum Amounts {
     Original,
     Both,
     EuroOnly,
@@ -307,35 +307,69 @@ fn build(
     Ok((doc, eur.is_some()))
 }
 
-pub(crate) fn sheet(
+pub(crate) struct Rendered {
+    pub(crate) pdf: Vec<u8>,
+    pub(crate) generated_at: String,
+    svg: String,
+    lang: Lang,
+    eur_available: bool,
+}
+
+pub(crate) fn render(
     conn: &Connection,
     options: &Value,
     sources: &dyn Sources,
-    amounts: Amounts,
-) -> Result<Value> {
+) -> Result<Rendered> {
+    let invalid = || AppError::new("validation", "Invalid transaction confirmation options");
+    let Value::Dict(fields) = options else {
+        return Err(invalid());
+    };
+    // document() checks all four required fields against the active book.
+    let amounts = match get(options, "amounts") {
+        None if fields.len() == 4 => Amounts::Original,
+        Some(Value::Str(mode)) if fields.len() == 5 => match mode.as_str() {
+            Some("original") => Amounts::Original,
+            Some("both") => Amounts::Both,
+            Some("eur") => Amounts::EuroOnly,
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
     let (doc, eur_available) = document(conn, options, sources.now(conn)?, amounts)?;
     let (bytes, svg) = kassiber_pdf::engine::render_sheet(print_document(&doc)?)
         .map_err(|_| AppError::new("report_preview_failed", "Could not render the confirmation"))?;
     if bytes.len() > 2 * 1024 * 1024 || svg.len() > 4 * 1024 * 1024 {
         return Err(unavailable());
     }
-    let mut hex = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(hex, "{b:02x}").expect("write to string");
+    Ok(Rendered {
+        pdf: bytes,
+        generated_at: doc.generated_at,
+        svg,
+        lang: doc.lang,
+        eur_available,
+    })
+}
+
+impl Rendered {
+    pub(crate) fn preview(self) -> Value {
+        let mut hex = String::with_capacity(self.pdf.len() * 2);
+        for b in self.pdf {
+            write!(hex, "{b:02x}").expect("write to string");
+        }
+        dict([
+            ("pages", Value::Int(1.into())),
+            ("language", s(self.lang.code())),
+            ("eur_available", Value::Bool(self.eur_available)),
+            (
+                "sheets",
+                Value::List(vec![dict([
+                    ("page", Value::Int(1.into())),
+                    ("svg", s(self.svg)),
+                ])]),
+            ),
+            ("pdf_hex", s(hex)),
+        ])
     }
-    Ok(dict([
-        ("pages", Value::Int(1.into())),
-        ("language", s(doc.lang.code())),
-        ("eur_available", Value::Bool(eur_available)),
-        (
-            "sheets",
-            Value::List(vec![dict([
-                ("page", Value::Int(1.into())),
-                ("svg", s(svg)),
-            ])]),
-        ),
-        ("pdf_hex", s(hex)),
-    ]))
 }
 
 #[cfg(test)]

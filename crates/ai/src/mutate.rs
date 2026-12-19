@@ -273,6 +273,8 @@ fn with(arguments: &Value, key: &str, value: Value) -> Value {
     arguments
 }
 
+const CONFIRMATION_PDF: &str = "ui.reports.export_transaction_confirmation_pdf";
+
 /// `_ai_report_export_target(arguments)`: the export kind and the arguments
 /// it may receive.
 pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), AppError> {
@@ -284,6 +286,39 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             "ui.reports.export requires report and format",
         ));
     };
+    if report.is("transaction_confirmation") {
+        let allowed = ["report", "format", "transaction", "language", "amounts"];
+        if !format.is("pdf") || !unknown_keys(arguments, &allowed).is_empty() {
+            return Err(AppError::new(
+                "validation",
+                "A confirmation accepts only PDF, transaction, language and optional amounts.",
+            ));
+        }
+        let transaction = required_str_arg(arguments, "transaction", "Transaction")?;
+        if get(arguments, "transaction") != Some(&Value::Str(transaction.clone())) {
+            return Err(AppError::new("validation", "Use the exact transaction ID."));
+        }
+        let language = required_str_arg(arguments, "language", "Language")?;
+        return Ok((
+            CONFIRMATION_PDF,
+            dict([
+                ("transaction_id", Value::Str(transaction)),
+                ("language", Value::Str(language)),
+                (
+                    "amounts",
+                    get(arguments, "amounts")
+                        .cloned()
+                        .unwrap_or_else(|| s("original")),
+                ),
+            ]),
+        ));
+    }
+    if get(arguments, "amounts").is_some() || get(arguments, "language").is_some() {
+        return Err(AppError::new(
+            "validation",
+            "Only transaction confirmations accept amounts and language.",
+        ));
+    }
     let mapping: [(&str, &str, &'static str); 14] = [
         ("full", "pdf", "ui.reports.export_pdf"),
         ("full", "xlsx", "ui.reports.export_xlsx"),
@@ -498,10 +533,37 @@ fn mutate(
         });
     }
     if entry.name == "ui.reports.export" {
-        let (export_kind, export_args) = report_export_target(arguments)?;
-        return scoped(runtime, host, &mut |book, _| {
-            let mut payload =
-                redact_evidence_for_ai(&book.mutate(export_kind, &export_args, "gui")?);
+        let (export_kind, mut export_args) = report_export_target(arguments)?;
+        return scoped(runtime, host, &mut |book, state| {
+            let mut payload = if export_kind == CONFIRMATION_PDF {
+                let (Some(workspace @ Value::Str(_)), Some(profile @ Value::Str(_))) = (
+                    get(state, "scope_workspace_id"),
+                    get(state, "scope_profile_id"),
+                ) else {
+                    return Err(AppError::new(
+                        "stale_context",
+                        "Transaction confirmation has no frozen book scope",
+                    )
+                    .retryable(true)
+                    .into());
+                };
+                set(&mut export_args, "workspace_id", workspace.clone());
+                set(&mut export_args, "profile_id", profile.clone());
+                let saved = book.mutate(export_kind, &export_args, "gui")?;
+                // Never pass through a path or the desktop preview's PDF/SVG data.
+                let mut metadata = dict([
+                    ("format", s("pdf")),
+                    ("scope", s("transaction_confirmation")),
+                ]);
+                for field in ["pages", "bytes"] {
+                    if let Some(number @ Value::Int(_)) = get(&saved, field) {
+                        set(&mut metadata, field, number.clone());
+                    }
+                }
+                metadata
+            } else {
+                redact_evidence_for_ai(&book.mutate(export_kind, &export_args, "gui")?)
+            };
             set(&mut payload, "artifact_kind", s(export_kind));
             set(&mut payload, "saved_locally", Value::Bool(true));
             Ok(envelope(export_kind, payload))

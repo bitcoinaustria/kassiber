@@ -30,6 +30,7 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_xlsx"
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
+            | "ui.reports.export_transaction_confirmation_pdf"
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
             | "ui.reports.export_year_handoff"
@@ -286,6 +287,26 @@ fn execute_admitted(
     exports_root: &Path,
     sources: &dyn Sources,
 ) -> Result<Value> {
+    // Like a transaction list, this is an observation, with no filing marker.
+    // The active book and the selected leg are rechecked under the write lock.
+    if command == "ui.reports.export_transaction_confirmation_pdf" {
+        let sheet = report_design::confirmation::render(conn, raw, sources)?;
+        let failed = || AppError::new("internal_error", "Could not save the confirmation");
+        let target = managed(
+            exports_root,
+            "kassiber-transaction-confirmation",
+            ".pdf",
+            &sheet.generated_at,
+        )
+        .map_err(|_| failed())?;
+        kassiber_store::layout::write_export(&target, &sheet.pdf).map_err(|_| failed())?;
+        return Ok(dict([
+            ("format", s("pdf")),
+            ("scope", s("transaction_confirmation")),
+            ("pages", Value::Int(1.into())),
+            ("bytes", Value::Int(sheet.pdf.len().into())),
+        ]));
+    }
     // `reports export-austrian` is Python's alias of the Austrian PDF.
     let command = if command == "reports.export-austrian" {
         "reports.export-austrian-e1kv-pdf"
@@ -794,21 +815,10 @@ pub(super) fn preview_layout(
         return Err(invalid());
     }
     if text(request, "report") == "transaction_confirmation" {
-        use report_design::confirmation::Amounts;
-        let amounts = match get(options, "amounts") {
-            None if fields.len() == 4 => Amounts::Original,
-            Some(Value::Str(mode)) if fields.len() == 5 => match mode.as_str() {
-                Some("original") => Amounts::Original,
-                Some("both") => Amounts::Both,
-                Some("eur") => Amounts::EuroOnly,
-                _ => return Err(invalid()),
-            },
-            _ => return Err(invalid()),
-        };
         if page != 1 {
             return Err(invalid());
         }
-        return report_design::confirmation::sheet(conn, options, sources, amounts);
+        return Ok(report_design::confirmation::render(conn, options, sources)?.preview());
     }
     if text(request, "report") == "source_funds" {
         if fields.len() != 2 {

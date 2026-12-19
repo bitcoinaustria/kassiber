@@ -86,6 +86,9 @@ paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.
+An authorized assistant or MCP report export saves a new receipt in the
+book's managed reports directory. The tool returns the file type, page
+count, byte count and save status without the path or document contents.
 The receipt discloses amounts, times, a stable booking reference and a
 transaction ID when the typed TXID matches the on-chain evidence and there
 is no payment hash or off-chain marker. A recipient can use that ID

@@ -33,6 +33,70 @@ fn sheet(conn: &Connection, args: &Value) -> Result<Value, AppError> {
 }
 
 #[test]
+fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
+    use kassiber_reports::export_request;
+    use std::{fmt::Write, fs};
+
+    const KIND: &str = "ui.reports.export_transaction_confirmation_pdf";
+    assert!(export_request::handles(KIND));
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    let exports = root.path().join("private-exports");
+    let export = |args: &Value| export_request::execute(c, KIND, args, &exports, &Fixed);
+    let mut preview = request("in", "de");
+    let mut opts = get(&preview, "options").unwrap().clone();
+    kassiber_envelope::set(&mut opts, "amounts", s("both"));
+    kassiber_envelope::set(&mut preview, "options", opts.clone());
+    assert!(export(&opts).is_err()); // unconfirmed
+    c.execute_batch("UPDATE transactions SET confirmed_at=occurred_at, fiat_currency='EUR'")
+        .unwrap();
+    for (field, value) in [
+        ("workspace_id", "other"),
+        ("profile_id", "other"),
+        ("transaction_id", "no-tax"),
+        ("amounts", "usd"),
+        ("file", "other.pdf"),
+    ] {
+        let mut bad = opts.clone();
+        kassiber_envelope::set(&mut bad, field, s(value));
+        assert!(export(&bad).is_err(), "{field}");
+    }
+    assert!(!exports.exists());
+
+    let before = c.total_changes();
+    let reports = exports.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    let stem = "kassiber-transaction-confirmation-20261217-150405";
+    let existing = reports.join(format!("{stem}.pdf"));
+    fs::write(&existing, b"preserve").unwrap();
+    let result = export(&opts).unwrap();
+    assert_eq!(fs::read(existing).unwrap(), b"preserve");
+    let pdf = fs::read(reports.join(format!("{stem}-2.pdf"))).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert_eq!(
+        kassiber_custody::codec::to_json(&result),
+        serde_json::json!({
+            "format": "pdf", "scope": "transaction_confirmation", "pages": 1, "bytes": pdf.len()
+        })
+    );
+    let mut hex = String::new();
+    for byte in pdf {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    assert!(get(&sheet(c, &preview).unwrap(), "pdf_hex") == Some(&s(hex)));
+    assert_eq!(c.total_changes(), before);
+
+    let blocked = root.path().join("private-name");
+    fs::write(&blocked, b"file").unwrap();
+    let error = export_request::execute(c, KIND, &opts, &blocked, &Fixed).unwrap_err();
+    assert_eq!(error.message, "Could not save the confirmation");
+    assert!(error.details.is_none());
+    assert!(c.is_autocommit());
+}
+
+#[test]
 fn confirmation_is_one_local_sheet_for_the_requested_leg() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("book"), None).unwrap();

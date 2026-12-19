@@ -1149,6 +1149,11 @@ Only this variant returns `pdf_hex` (up to 2 MiB decoded) alongside
 `language`, `pages` and the single SVG in `sheets`. The desktop can save
 these same bytes after the user picks a new file.
 
+The assistant's consent-gated report export uses this renderer internally
+with the turn's workspace and profile. It saves the confirmation under the
+managed reports directory and returns only artifact metadata. The internal
+export target has no public JSONL route.
+
 Other report replies contain document language, draft and provisional flags, the reasons
 for provisional figures (`period_open` and `incomplete_coverage`), missing
 rate status, page count and generated

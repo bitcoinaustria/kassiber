@@ -33,7 +33,10 @@ executors, and result redaction, within the access the user grants.
     and chain-analysis acquisition. File imports are chat-only (they need an
     attachment), so agents have none. Before a read, stale journals (and the
     derived chain-analysis index) are refreshed locally, the same refresh the
-    desktop runs when a report opens.
+    desktop runs when a report opens. For a confirmed payment,
+    `reports_export` with `report=transaction_confirmation` and `format=pdf`
+    saves one receipt in the pinned book's reports directory. The host
+    receives metadata only and cannot choose a path or fetch the preview.
   - `accounting_decisions`: also quarantine resolution, review batches,
     transfer pairing and dismissal, custody and component reviews, loan
     marks, source-of-funds and BTCPay provenance reviews, transaction
