@@ -126,9 +126,7 @@ pub fn copy(app: &App, tx: &mut Tx, value: impl Into<String>) {
 /// A public descriptor reveals the entire account. Keep this explicit
 /// handoff local and time bounded even if ordinary copies are kept.
 pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) {
-    let mut plan = plan(Platform::current(), true);
-    plan.clear_after = Some(Duration::from_secs(60));
-    write(tx, value.to_owned(), plan);
+    write(tx, value.to_owned(), plan(Platform::current(), true));
 }
 
 fn write(tx: &mut Tx, value: String, plan: Plan) {

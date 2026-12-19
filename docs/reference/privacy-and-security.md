@@ -1307,7 +1307,7 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
   copy is held for 24 hours and then cleared if unchanged. The public output
-  descriptor viewer always requests clearing after 60 seconds if unchanged,
+  descriptor viewer always requests clearing after 30 seconds if unchanged,
   even with the preference off. Limitation: text
   selected with the pointer and copied with ⌘C/Ctrl+C (assistant messages,
   input fields) uses the UI toolkit's plain copy and carries none of these

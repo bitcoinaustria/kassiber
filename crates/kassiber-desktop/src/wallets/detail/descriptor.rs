@@ -438,23 +438,25 @@ mod tests {
     fn public_copy_is_explicit_timed_and_does_not_reveal_raw_configuration() {
         let mut a = test_wallet();
         let mut tx = Tx::default();
-        a.settings.prefs.clear_clipboard = false;
-        for encrypted in [false, true] {
-            a.wallets.detail.encrypted = encrypted;
-            a.toasts.clear();
-            let before = clipboard::recorded().len();
-            open(&mut a, Mode::Copy);
-            deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
-            assert!(poll(&mut a, &mut tx));
-            let plans = clipboard::recorded();
-            assert_eq!(plans.len(), before + 1);
-            assert_eq!(
-                plans.last().unwrap().clear_after,
-                Some(std::time::Duration::from_secs(60))
-            );
-            assert!(a.wallets.detail.output.is_none() && a.wallets.detail.reveal.is_none());
-            assert!(a.wallets.detail.is_copied(COPY, a.clock));
-            assert!(a.toasts.last().unwrap().body.is_some());
+        for clear_clipboard in [false, true] {
+            a.settings.prefs.clear_clipboard = clear_clipboard;
+            for encrypted in [false, true] {
+                a.wallets.detail.encrypted = encrypted;
+                a.toasts.clear();
+                let before = clipboard::recorded().len();
+                open(&mut a, Mode::Copy);
+                deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
+                assert!(poll(&mut a, &mut tx));
+                let plans = clipboard::recorded();
+                assert_eq!(plans.len(), before + 1);
+                assert_eq!(
+                    plans.last().unwrap().clear_after,
+                    Some(clipboard::CLEAR_DELAY)
+                );
+                assert!(a.wallets.detail.output.is_none() && a.wallets.detail.reveal.is_none());
+                assert!(a.wallets.detail.is_copied(COPY, a.clock));
+                assert!(a.toasts.last().unwrap().body.is_some());
+            }
         }
         let before = clipboard::recorded().len();
         open(&mut a, Mode::Copy);

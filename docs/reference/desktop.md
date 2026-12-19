@@ -632,7 +632,7 @@ Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
 For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
-show the checksummed public descriptor as text or QR, copy it for 60 seconds,
+show the checksummed public descriptor as text or QR, copy it for 30 seconds,
 or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
 up to 32 KiB. Only an explicit action requests the descriptor. Hiding sensitive
 data, leaving Details or locking the book closes the viewer. Anyone with
