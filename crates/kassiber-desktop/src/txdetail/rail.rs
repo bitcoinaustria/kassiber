@@ -108,8 +108,8 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
         let id = attachment_id(a);
         let label = rail_label(a);
         let is_url = super::actions::is_url(a);
-        let renaming = o.rename.as_ref().filter(|r| r.0 == id);
-        let row_el: El = if let Some((_, err)) = renaming {
+        let renaming = o.rename.as_ref().filter(|r| r.attachment == id);
+        let row_el: El = if let Some(edit) = renaming {
             let k = tk.kit();
             let input = TextInput::new(&app.detail.rename)
                 .label(tr(
@@ -167,7 +167,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                         }),
                     ),
             );
-            if let Some(e) = err {
+            if let Some(e) = &edit.error {
                 r = r.child(
                     text(e.clone())
                         .font(tk.t2xs(400.0))

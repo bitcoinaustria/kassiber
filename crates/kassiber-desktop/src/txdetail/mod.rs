@@ -139,6 +139,13 @@ pub struct Reuse {
     pub selected: Vec<String>,
 }
 
+struct Rename {
+    attachment: String,
+    error: Option<String>,
+    /// Only this submission may close the editor, and only while its text is unchanged.
+    submitted: Option<(u64, String)>,
+}
+
 pub struct Open {
     pub collateral: collateral::Review,
     pub collateral_first: bool,
@@ -171,7 +178,7 @@ pub struct Open {
     pub events: Option<Value>,
     pub commercial: Option<Value>,
     pub select: Option<Select>,
-    pub rename: Option<(String, Option<String>)>,
+    rename: Option<Rename>,
     /// The attachment label and selection while this panel is parked.
     parked_rename: Option<TextEdit>,
     pub links_open: bool,
@@ -1400,6 +1407,71 @@ mod split_tests {
             assert!(app.detail.rename.text.is_empty());
             close(&mut app);
             assert_eq!(app.detail.rename.text, "Invoice B");
+        }
+    }
+
+    #[test]
+    fn older_rename_replies_leave_newer_attachment_edits_intact() {
+        for parked in [false, true] {
+            for error in [None, Some("Old failure")] {
+                for (reopen, next, submit) in [
+                    (false, "Second", false),
+                    (true, "First", false),
+                    (false, "Second", true),
+                    (false, "First", true),
+                    (false, "Original", true),
+                ] {
+                    let mut app = crate::app::tests::quiet_app();
+                    open(&mut app, "edited", "details");
+                    let o = app.detail.open.as_mut().unwrap();
+                    o.record = Some(json!({"id":"edited"}));
+                    o.attachments = Some(vec![json!({"id":"x","label":"Original"})]);
+                    actions::start_rename(&mut app, "x", "First");
+                    actions::commit_rename(&mut app);
+                    if reopen {
+                        actions::start_rename(&mut app, "x", next);
+                    } else {
+                        app.detail.rename = TextEdit::new(next);
+                    }
+                    if submit {
+                        actions::commit_rename(&mut app);
+                        assert_eq!(app.detail.targets["txd.rename"].len(), 2);
+                    }
+                    if parked {
+                        open_search_result(&mut app, "other");
+                    }
+                    on_reply(
+                        &mut app,
+                        "txd.rename",
+                        &crate::scene_reply(
+                            json!({"attachment":{"id":"x","label":"First"}}),
+                            error,
+                        ),
+                    );
+                    if parked {
+                        open_search_result(&mut app, "edited");
+                    }
+                    let o = app.detail.open.as_ref().unwrap();
+                    let edit = o.rename.as_ref().expect("newer edit survives");
+                    assert!(edit.error.is_none());
+                    assert_eq!(app.detail.rename.text, next);
+                    assert_eq!(
+                        o.attachments.as_ref().unwrap()[0]["label"],
+                        if error.is_none() { "First" } else { "Original" }
+                    );
+                    if submit {
+                        on_reply(
+                            &mut app,
+                            "txd.rename",
+                            &crate::scene_reply(
+                                json!({"attachment":{"id":"x","label":next}}),
+                                None,
+                            ),
+                        );
+                        assert!(app.detail.open.as_ref().unwrap().rename.is_none());
+                    }
+                }
+            }
         }
     }
 
