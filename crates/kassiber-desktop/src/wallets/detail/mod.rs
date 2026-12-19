@@ -252,6 +252,10 @@ pub struct State {
     /// Local reads for an edit opened over the list. Dropping these tickets
     /// on dismissal keeps an earlier response out of a later dialog.
     list_reads: Vec<crate::app::Ticket>,
+    /// Only the current wallet's latest batch can populate the page or the shared cache.
+    page_reads: Vec<crate::app::Ticket>,
+    /// Returning to the same wallet after leaving with reads still pending.
+    resume_reads: bool,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -446,13 +450,14 @@ pub fn count(n: f64) -> String {
 impl State {
     /// Leaving the wallet's page: `ConnectionDetail`'s `useState`s (tab, paging, sort, range,
     /// menus, the edit / delete / reveal / rollback dialogs, the last sync error and its
-    /// certificate offer) start over. The reads stay (React Query shows them on the next visit
-    /// while refetching), as do the flags of a sync or probe still in flight.
+    /// certificate offer) start over. Keep completed reads and the flags of a sync or probe
+    /// still in flight. Drop outstanding page reads and retry them on return.
     pub fn leave(&mut self) {
         let k = std::mem::take(self);
         *self = State {
             wallet: k.wallet,
             generation: k.generation,
+            resume_reads: k.resume_reads || !k.page_reads.is_empty(),
             txs: k.txs,
             tx_cursor: k.tx_cursor,
             dash: k.dash,
@@ -481,27 +486,31 @@ impl State {
 fn send_reads(app: &mut App, id: &str) {
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
     txs::load(app);
-    app.send(
+    let dashboard = app.send_ticket(
         "ui.transactions.dashboard",
         json!({"wallet": id, "period": "all", "timezone": "UTC"}),
         "wallets.detail.dash",
     );
     history::load(app);
-    app.send(
+    let utxos = app.send_ticket(
         "ui.wallets.utxos",
         json!({"wallet": id}),
         "wallets.detail.utxos",
     );
-    app.send(
+    let imports = app.send_ticket(
         "ui.imports.list",
         json!({"wallet": id}),
         "wallets.detail.imports",
     );
+    let d = &mut app.wallets.detail;
+    d.page_reads = vec![dashboard, utxos, imports];
+    d.resume_reads = false;
+    super::sources::read(app, id);
     super::checks::read_card(app, id);
 }
 
 /// Starts every read the page makes on mount for `c` (all local).
-fn load(app: &mut App, c: &Conn) {
+pub(super) fn load(app: &mut App, c: &Conn) {
     let id = c.id.clone();
     // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
     // wallet it was for, and nothing new starts before it.
@@ -533,8 +542,8 @@ fn load(app: &mut App, c: &Conn) {
 /// state. Only its own reads: starting a book refresh here would bump the generation again
 /// and loop.
 fn follow_generation(app: &mut App) -> bool {
-    if app.wallets.detail.wallet.is_empty() || app.wallets.detail.generation == app.book_generation
-    {
+    let d = &app.wallets.detail;
+    if d.wallet.is_empty() || (!d.resume_reads && d.generation == app.book_generation) {
         return false;
     }
     app.wallets.detail.generation = app.book_generation;
@@ -722,6 +731,21 @@ fn read_of<T>(r: &Reply, ok: impl FnOnce(&Value) -> T) -> Read<T> {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.detail.") {
         return;
+    }
+    if matches!(
+        tag,
+        "wallets.detail.dash" | "wallets.detail.utxos" | "wallets.detail.imports"
+    ) {
+        let Some(i) = app
+            .wallets
+            .detail
+            .page_reads
+            .iter()
+            .position(|t| t.answers(app))
+        else {
+            return;
+        };
+        app.wallets.detail.page_reads.swap_remove(i);
     }
     let d = &mut app.wallets.detail;
     match tag {

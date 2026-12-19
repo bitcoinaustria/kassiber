@@ -4,6 +4,14 @@
     "title": "Wallets",
     "addWallet": "Add wallet"
   },
+  "sidebar": {
+    "shops": "Shops",
+    "singles": "Individual wallets",
+    "switchWallet": "Switch wallet",
+    "hideList": "Close wallet menu",
+    "all": "All wallets",
+    "more": "Show more"
+  },
   "metrics": {
     "totalBalance": "Total balance",
     "walletBalance": "Wallet balance",

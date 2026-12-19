@@ -4,6 +4,14 @@
     "title": "Wallets",
     "addWallet": "Wallet hinzufügen"
   },
+  "sidebar": {
+    "shops": "Shops",
+    "singles": "Einzelne Wallets",
+    "switchWallet": "Wallet wechseln",
+    "hideList": "Wallet-Menü schließen",
+    "all": "Alle Wallets",
+    "more": "Mehr anzeigen"
+  },
   "metrics": {
     "totalBalance": "Gesamtguthaben",
     "walletBalance": "Wallet-Guthaben",
