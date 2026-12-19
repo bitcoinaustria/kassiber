@@ -206,6 +206,7 @@ pub fn changes(app: &App) -> usize {
 /// section and records what "unchanged" means.
 pub fn opened(app: &mut App, kind: Kind, trigger: Option<String>) {
     let baseline = fingerprint(app, kind);
+    app.settings.pending_navigation = None;
     app.settings.select = None;
     app.settings.discard = None;
     app.settings.sub = Some(Sub {
@@ -255,8 +256,18 @@ pub fn adopt(app: &mut App, before: Option<Vec<u64>>) {
 
 /// Shuts the open page (its form state is dropped with the flag; nothing is sent).
 pub fn close_page(app: &mut App) {
+    if app.settings.backend.open && app.settings.backend.save_after_test && super::showing(app) {
+        app.toast(
+            crate::app::ToastTone::Info,
+            &t("settings:backendModal.saveCancelled"),
+            None,
+            None,
+        );
+    }
     let s = &mut app.settings;
     s.backend.open = false;
+    s.backend.save_after_test = false;
+    s.backend.saving = false;
     s.backend.test_run = None;
     s.backend.save_ticket = None;
     // The certificate dialog goes with its page: a fetch or trust still running answers nobody.
@@ -278,8 +289,8 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
         return false;
     }
     if app.reports.books.submitting {
-        if after.journal_link() {
-            app.settings.pending_journal = true;
+        if matches!(after, After::Native(_) | After::Link(_) | After::Section(_)) {
+            defer(app, after);
         }
         return true;
     }
@@ -290,11 +301,16 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
     false
 }
 
+fn defer(app: &mut App, after: After) {
+    app.settings.pending_navigation = Some((after, app.expected_scope()));
+}
+
 /// Leaves the open page: at once when nothing changed, else after the discard prompt.
 pub fn leave(app: &mut App, after: After) {
     if app.settings.discard.is_some() || !after.allowed(app) {
         return;
     }
+    app.settings.pending_navigation = None;
     if active(app).is_none() {
         if matches!(after, After::Close | After::Native(_)) && guard_book(app, after.clone()) {
             return;
@@ -302,7 +318,19 @@ pub fn leave(app: &mut App, after: After) {
         finish(app, after);
         return;
     }
-    if changes(app) > 0 {
+    let dirty = changes(app) > 0;
+    let backend = &app.settings.backend;
+    // A preset can be unchanged while Connect & save still needs its test
+    // ticket. An incoming link must not act as an explicit Cancel.
+    if backend.open
+        && backend.saving
+        && (backend.save_after_test || !dirty)
+        && matches!(after, After::Native(_) | After::Link(_))
+    {
+        defer(app, after);
+        return;
+    }
+    if dirty {
         app.settings.select = None;
         app.settings.discard = Some(after);
         return;
@@ -318,9 +346,12 @@ pub(super) fn saved(app: &mut App) {
     close_page(app);
     if let Some(after) = after
         && super::showing(app)
-        && after.allowed(app)
     {
-        finish(app, after);
+        if after.allowed(app) {
+            finish(app, after);
+        } else {
+            defer(app, after);
+        }
     }
 }
 
@@ -355,13 +386,16 @@ fn finish(app: &mut App, after: After) {
 /// Every frame (with `Tx`): a page closed by its own flow (saved, deleted) drops its frame;
 /// a page just opened takes focus.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
-    if app.settings.pending_journal && !app.reports.books.submitting {
-        app.settings.pending_journal = false;
-        if super::current(app) == super::BOOK && app.reports.books.form.page {
-            leave(
-                app,
-                After::Native(crate::native::intent::Intent::Action("process-journals")),
-            );
+    if let Some((after, scope)) = &app.settings.pending_navigation {
+        if !super::showing(app) || app.switching() || *scope != app.expected_scope() {
+            app.settings.pending_navigation = None;
+        } else if !app.reports.books.submitting
+            && !app.settings.backend.saving
+            && app.settings.discard.is_none()
+            && after.allowed(app)
+        {
+            let after = after.clone();
+            leave(app, after);
             return true;
         }
     }

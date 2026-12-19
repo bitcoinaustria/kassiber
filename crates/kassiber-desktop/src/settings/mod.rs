@@ -269,8 +269,8 @@ pub struct Ui {
     pub sub: Option<subpage::Sub>,
     /// The discard prompt of a sub-page with changes: where leaving goes once confirmed.
     pub discard: Option<subpage::After>,
-    /// One local journal link waiting for this book's settings submission.
-    pending_journal: bool,
+    /// The latest destination waiting on a submission, bound to the requesting book.
+    pending_navigation: Option<(subpage::After, Value)>,
     /// A sub-page a deep link asked for, waiting on a read: (anchor, asked at).
     pub pending_page: Option<(&'static str, f64)>,
     /// What the preferences do outside the page (idle lock, OS notifications).
@@ -660,7 +660,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
-    app.settings.pending_journal = false;
+    app.settings.pending_navigation = None;
     app.settings.extensions = Default::default();
     app.shell.settings_open = false;
     clear_query(app);
@@ -696,6 +696,7 @@ fn open_target(app: &mut App, i: usize, link: Option<&str>) -> bool {
         }
     }
     app.shell.popup = None;
+    app.settings.pending_navigation = None;
     app.shell.settings_open = true;
     clear_query(app);
     app.settings.pending_anchor = None;
@@ -2278,6 +2279,14 @@ mod tests {
             );
             assert!(a.settings.backend.open && a.settings.backend.saving);
             assert!(a.settings.backend.test_log.is_empty());
+            assert_eq!(
+                a.toasts.last().unwrap().tone,
+                if error.is_some() {
+                    ToastTone::Error
+                } else {
+                    ToastTone::Success
+                }
+            );
             assert_eq!(a.settings.discard, Some(subpage::After::Native(intent)));
             let wallet = a.sent.iter().find(|(kind, _)| kind == "ui.wallets.create");
             assert_eq!(

@@ -1415,15 +1415,24 @@ fn saved_backend(app: &mut App, r: &Reply) {
         send(app, "ui.wallets.create", wallet, "settings.backend_wallet");
     }
     let f = &mut app.settings.backend;
-    if f.save_ticket.as_ref() == Some(&run.ticket) {
+    let owns_editor = f.open && f.save_ticket.as_ref() == Some(&run.ticket);
+    if owns_editor {
         f.save_ticket = None;
         f.saving = false;
         if let Some(error) = &r.error {
             f.test = "fail";
             f.test_log = error.clone();
-        } else if f.open {
+        } else {
             super::subpage::saved(app);
         }
+    }
+    if !owns_editor || (r.error.is_some() && app.settings.pending_navigation.is_some()) {
+        let (tone, key) = if r.error.is_some() {
+            (ToastTone::Error, "settings:backendModal.saveError")
+        } else {
+            (ToastTone::Success, "settings:backendModal.saved")
+        };
+        app.toast(tone, &t(key), None, None);
     }
     if r.error.is_none() {
         super::refresh_backends(app);
@@ -1537,6 +1546,14 @@ fn after_test(app: &mut App, ok: bool) {
         } else {
             f.save_after_test = false;
             f.saving = false;
+            if app.settings.pending_navigation.is_some() {
+                app.toast(
+                    ToastTone::Error,
+                    &t("settings:backendModal.saveError"),
+                    None,
+                    None,
+                );
+            }
         }
     }
 }
@@ -3018,6 +3035,79 @@ mod new_backend_certificate_tests {
         app.settings.backend.preset = "electrum-emzy".into();
         apply_preset(&mut app);
         app
+    }
+
+    #[test]
+    fn unchanged_preset_waits_for_connect_and_save_unless_explicitly_cancelled() {
+        use crate::native::intent::Intent;
+        use crate::settings::subpage::{self, After};
+        for case in ["success", "test failed", "write failed", "cancel"] {
+            let mut app = emzy();
+            app.onboarding.identity = Some(Default::default());
+            app.shell.settings_open = true;
+            app.reads.insert(
+                "ui.profiles.snapshot".into(),
+                reply("ui.profiles.snapshot", json!({"activeProfileId":"p"})),
+            );
+            subpage::rebase(&mut app);
+            assert_eq!(subpage::changes(&app), 0);
+            save(&mut app);
+            let request = |a: &App, tag: &str| {
+                a.pending
+                    .iter()
+                    .find(|(_, (t, _, _))| *t == tag)
+                    .unwrap()
+                    .0
+                    .clone()
+            };
+            let tag = "settings.backend_test_electrum";
+            let id = request(&app, tag);
+            subpage::leave(&mut app, After::Native(Intent::Action("process-journals")));
+            let mut tx = rune::Tx::default();
+            subpage::poll(&mut app, &mut tx);
+            assert!(app.settings.backend.open && app.settings.backend.save_after_test);
+            assert!(!app.busy.processing);
+            if case == "cancel" {
+                subpage::leave(&mut app, After::Back);
+                assert_eq!(
+                    app.toasts.last().unwrap().title,
+                    t("settings:backendModal.saveCancelled")
+                );
+            }
+            app.deliver_as(
+                tag,
+                &id,
+                reply(
+                    "ui.backends.electrum.test",
+                    json!({"ok":case != "test failed"}),
+                ),
+            );
+            subpage::poll(&mut app, &mut tx);
+            if matches!(case, "cancel" | "test failed") {
+                assert!(
+                    !app.sent
+                        .iter()
+                        .any(|(kind, _)| kind == "ui.backends.create")
+                );
+            } else {
+                assert!(!app.busy.processing);
+                let id = request(&app, "settings.backend_save");
+                app.deliver_as(
+                    "settings.backend_save",
+                    &id,
+                    crate::scene_reply(json!({}), (case == "write failed").then_some("Failed")),
+                );
+                subpage::poll(&mut app, &mut tx);
+            }
+            assert_eq!(app.busy.processing, case != "cancel", "{case}");
+            if case.ends_with("failed") {
+                assert!(
+                    app.toasts
+                        .iter()
+                        .any(|toast| toast.tone == ToastTone::Error)
+                );
+            }
+        }
     }
 
     /// The daemon's answer to the dialog's running request, delivered as the app does. The test

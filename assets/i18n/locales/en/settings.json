@@ -1067,6 +1067,8 @@
     "saveBackend": "Save backend",
     "addSyncBackend": "Add sync backend",
     "connectAndSave": "Connect & save",
+    "saveCancelled": "Backend save cancelled during the connection test.",
+    "saved": "Backend saved.",
     "clnTestLog": "Core Lightning read-only connection will be checked during wallet sync.",
     "electrumTestFailed": "Electrum test failed.",
     "httpTestFailed": "HTTP test failed.",

@@ -236,6 +236,54 @@ fn journal_link_waits_for_book_submission_and_runs_once() {
 }
 
 #[test]
+fn navigation_waits_for_the_same_book_and_journal_availability() {
+    for case in ["reports", "sync", "processing", "other book"] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "book");
+        app.reports.books.form.page = true;
+        app.reports.books.submitting = true;
+        receive(
+            &mut app,
+            if case == "reports" {
+                "kassiber://reports"
+            } else {
+                "kassiber://workflow/process-journals"
+            },
+        );
+        assert!(flush_pending(&mut app));
+        assert!(crate::settings::showing(&app));
+        app.reports.books.submitting = false;
+        let mut tx = Tx::default();
+        if case == "reports" {
+            crate::settings::subpage::poll(&mut app, &mut tx);
+            assert!(!crate::settings::showing(&app));
+            assert_eq!(app.route.path(), "/reports");
+            continue;
+        }
+        app.busy.syncing = case != "processing";
+        app.busy.processing = case == "processing";
+        crate::settings::subpage::poll(&mut app, &mut tx);
+        assert!(crate::settings::showing(&app));
+        app.busy.syncing = false;
+        app.busy.processing = false;
+        if case == "other book" {
+            app.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(serde_json::json!({"activeProfileId":"q"}), None),
+            );
+        }
+        crate::settings::subpage::poll(&mut app, &mut tx);
+        assert_eq!(app.busy.processing, case != "other book");
+        assert_eq!(crate::settings::showing(&app), case == "other book");
+    }
+}
+
+#[test]
 fn busy_journal_link_cannot_close_settings_or_discard_a_draft() {
     for (dirty, busy_before_link) in [(false, true), (true, true), (true, false)] {
         let mut app = crate::app::tests::quiet_app();
