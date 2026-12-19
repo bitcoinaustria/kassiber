@@ -131,7 +131,7 @@ fn ink2(tk: &Tk) -> Color {
 /// The lock screen inside the page panel, which the shell already draws full width with the
 /// sidebar gone, over the dawn light's night side (`crate::art`). One glass card, the size of a
 /// sign-in card, a little above the middle: the small wordmark (it decrypts while an unlock
-/// runs), the book's name as the heading and whether it is encrypted, then one way in. With a
+/// runs), a catalog label or generic heading and whether it is encrypted, then one way in. With a
 /// passphrase saved for Touch ID that is the Touch ID button ("Use passphrase instead" under
 /// it); otherwise the passphrase field and the Unlock button (or "Open books" for a plaintext
 /// book). One reserved line carries the refusal or the Caps Lock note, then the Touch ID notes.
@@ -224,8 +224,7 @@ pub fn lock_screen(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let word = el()
         .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.mark = Some(r))
         .child(word);
-    // The card's head: the wordmark, the book's name as the heading (at the size a sign-in
-    // card's title takes, not a hero's), and whether it is encrypted.
+    // Keep private workspace and profile names off the lock screen.
     let name = book_name(app);
     let heading = name.clone().unwrap_or_else(|| t("chrome:lock.title"));
     let mut identity = col()
@@ -512,8 +511,7 @@ fn status_line(app: &App, tk: &Tk, width: f32, touch: bool) -> El {
         )
 }
 
-/// The book the lock opens, by its own name: the one that asked for its passphrase, else this
-/// session's.
+/// Use only public catalog labels, even on a manual lock after setup.
 fn book_name(app: &App) -> Option<String> {
     let name = match &app.lock.pending_project {
         Some(p) => p["name"].as_str().map(str::to_owned),
@@ -521,7 +519,7 @@ fn book_name(app: &App) -> Option<String> {
             .onboarding
             .identity
             .as_ref()
-            .map(|i| i.workspace.clone()),
+            .and_then(|i| i.project_alias.clone()),
     }?;
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
@@ -1102,4 +1100,85 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         stack = stack.child(glass(tk, card));
     }
     layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(tk.r(1.0))));
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use crate::app::tests::{answer, drop_answers, inject, quiet_app};
+    use serde_json::json;
+
+    #[test]
+    fn lock_uses_catalog_alias_and_switcher_reloads_private_labels_only_after_unlock() {
+        let mut app = quiet_app();
+        app.daemon.launch.data_root = Some("chosen".into());
+        app.onboarding.identity = Some(crate::onboarding::model::Identity {
+            workspace: "Private workspace".into(),
+            profile: "Private book".into(),
+            encrypted: true,
+            ..Default::default()
+        });
+        assert!(book_name(&app).is_none());
+        let id = inject(&mut app, "ui.projects.list", "app.projects");
+        answer(
+            &mut app,
+            &id,
+            "ui.projects.list",
+            json!({"projects":[
+                {"name":"Other", "data_root":"other", "selected":true},
+                {"name":"Blue", "data_root":"chosen"}
+            ]}),
+        );
+        app.pump();
+        app.lock_session(false);
+        assert_eq!(book_name(&app).as_deref(), Some("Blue"));
+        assert!(
+            app.onboarding
+                .identity
+                .as_ref()
+                .unwrap()
+                .workspace
+                .is_empty()
+        );
+        assert!(crate::shell::books::rows(&app).is_empty());
+        app.lock.pending_project = Some(json!({"name":"Other"}));
+        assert_eq!(book_name(&app).as_deref(), Some("Other"));
+        app.lock.pending_project = None;
+        let unlock = inject(&mut app, "daemon.unlock", "app.unlock");
+        answer(
+            &mut app,
+            &unlock,
+            "daemon.unlock",
+            json!({"status":{"database_encrypted":true}}),
+        );
+        app.pump();
+        drop_answers(&mut app);
+        assert!(!app.locked);
+        let id = app
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "app.profiles")
+            .unwrap()
+            .0
+            .clone();
+        answer(
+            &mut app,
+            &id,
+            "ui.profiles.snapshot",
+            json!({
+                "activeProfileId":"p", "activeWorkspaceId":"w",
+                "workspaces":[{"id":"w","name":"Real group","profiles":[
+                    {"id":"p","name":"Real book"},{"id":"q","name":"Second"}
+                ]}]
+            }),
+        );
+        app.pump();
+        let rows = crate::shell::books::rows(&app);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].active);
+        assert_eq!(rows[0].workspace, "Real group");
+        assert_eq!(rows[1].name, "Second");
+        app.lock_session(false);
+        assert!(crate::shell::books::rows(&app).is_empty());
+    }
 }

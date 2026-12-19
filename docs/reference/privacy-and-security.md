@@ -776,11 +776,27 @@ desktop or operator owner defers migration; startup keeps using the legacy root
 until that process stops. `kassiber status` reports the effective root.
 
 - The desktop's UI preferences (`desktop-ui.json` in the app's config
-  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`:
-  language, theme, privacy mode, panel layout, the open book's identity
-  without paths, table sorts, the main window's frame, and similar) hold no
-  notifications. On macOS that directory is the native state root, so the file
-  sits in `~/.kassiber` until the default-root migration moves it. Notification
+  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`)
+  store language, theme, privacy mode, panel layout, table sorts and window
+  position in owner-only plaintext. Processes running as the same
+  OS user may be able to read them. To reopen a book, schema 2 saves only a
+  launch target (the launch root or a hash identifying an approved folder),
+  the encryption flag and whether backend setup was custom. The hash is a
+  lookup hint, never a credential. First-sync markers also use root hashes.
+  On upgrade, the desktop replaces the old identity and removes name-based
+  markers on its first preferences save, even while locked. This does not
+  clean old backups. Workspace and profile names, tax rules and accounting
+  currency are no longer copied from the book into the preferences.
+  The project catalog and approved folder paths remain separate local metadata.
+  Close older desktops before upgrading. An older desktop already running
+  can overwrite the new file with its in-memory settings, including cached
+  book details. An older desktop started after a version 2 save treats that
+  file as read-only. It can open Welcome instead of the previous book and
+  lose changes to settings, including privacy choices, on restart. Use a
+  version 2 desktop to keep those changes. The book database stays compatible.
+  The preferences hold no notifications. On macOS the app config directory
+  is the native state root, so the file sits in `~/.kassiber` until the
+  default-root migration moves it. Notification
   text, detail lines, book and source scope, timestamps, and actions stay in
   RAM for the session; reading an older preferences shape drops any
   notifications it stored, and none is ever restored, so a stored Retry cannot run against
@@ -1264,7 +1280,10 @@ scripted runs) record what they would do instead of doing it.
 A live window opened with the Rune inspector alone still runs the macOS
 screen-share detector. To follow the desktop's Time Machine setting, start
 the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
-the same saved preferences file the regular desktop uses. The inspector
+the same saved preferences file the regular desktop uses. Upgrade the
+inspector together with the desktop. A version 1 inspector cannot read the
+Time Machine choice in a version 2 file. Updating it later cannot recall
+backup copies already made in the meantime. The inspector
 cannot discover another launch's override. It reads the setting when a book
 opens or changes and once a minute while open, even when exclusions are off.
 Without an explicit file and a readable saved choice it leaves existing marks
