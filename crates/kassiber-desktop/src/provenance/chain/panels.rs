@@ -71,6 +71,17 @@ fn rules(output: bool, query: &Query) -> Vec<&'static str> {
     }
 }
 
+pub(super) fn toggle_watch(a: &mut App, k: &str) {
+    let w = st(a).watch.entry(k.to_owned()).or_default();
+    w.open = !w.open;
+    w.plan = None;
+    let tkey = format!("w.{k}.threshold");
+    if !a.provenance.chain.edits.contains_key(&tkey) {
+        kit::set_val(a, &tkey, "1");
+    }
+    super::load_binding(a);
+}
+
 /// `WatchAction`: "Watch" opens a local preview of a rule; Start watching saves exactly it.
 pub fn watch_action(
     app: &App,
@@ -102,14 +113,7 @@ pub fn watch_action(
             true,
         )
         .on_press(move |a: &mut App| {
-            let w = st(a).watch.entry(k.clone()).or_default();
-            w.open = !w.open;
-            w.plan = None;
-            let tkey = format!("w.{k}.threshold");
-            if !a.provenance.chain.edits.contains_key(&tkey) {
-                kit::set_val(a, &tkey, "1");
-            }
-            super::load_binding(a);
+            toggle_watch(a, &k);
         }),
     );
     if !ui.open {

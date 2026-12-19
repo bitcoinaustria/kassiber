@@ -339,3 +339,39 @@ fn large_results_fit_or_open_at_the_executed_subject() {
         vp
     ));
 }
+
+#[test]
+fn clipping_long_dashed_edges_preserves_phase_and_bounds_work() {
+    let pts = [[-10003., 4.], [-200., 4.], [11000., 4.]];
+    let clipped = visible_dashes(&pts, 5., 5., Some([100., 80.]));
+    assert!(clipped.len() <= 13);
+    let shown = |dashes: Vec<Vec<[f32; 2]>>| {
+        dashes
+            .into_iter()
+            .filter(|d| d[0][0] >= 0. && d[0][0] < 100.)
+            .map(|d| d[0][0].round() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(clipped), shown(dashed(&pts, 5., 5.)));
+    assert!(visible_dashes(&[[5., -10000.], [5., -200.]], 5., 5., Some([100., 80.])).is_empty());
+}
+
+#[test]
+fn closeup_keeps_the_selected_link_but_hides_unrelated_crossing_lines() {
+    let mut a = setup();
+    let s = &mut a.provenance.chain;
+    let e = &s.result.as_ref().unwrap().edges[0];
+    let left = Pos { x: -500., y: 100. };
+    let right = Pos { x: 1250., y: 100. };
+    let vp = [800., 400.];
+    let camera = Camera {
+        x: 0.,
+        y: 0.,
+        scale: 1.,
+    };
+    s.sel = Some(Sel::node("c"));
+    assert!(!show_edge(s, e, left, right, camera, vp));
+    assert!(show_edge(s, e, left, Pos { x: 600., y: 100. }, camera, vp));
+    s.sel = Some(Sel::node("a"));
+    assert!(show_edge(s, e, left, right, camera, vp));
+}

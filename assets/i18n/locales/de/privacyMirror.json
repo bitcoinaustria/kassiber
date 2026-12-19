@@ -1,43 +1,95 @@
 {
-  "observer": "Öffentlicher Blockchain-Beobachter",
+  "trail": {
+    "public": "Öffentlich",
+    "exchange": "Börse",
+    "receiver": "Empfänger",
+    "sample": "Beispiel",
+    "start": "Eingang A",
+    "other": "Eingang B",
+    "joint": "Ausgabe",
+    "end": "Ausgabe",
+    "hop": "Hop",
+    "publicTitle": "Welche Verbindungen sind öffentlich?",
+    "publicLead": "Jeder Pfeil zeigt, wo ein bestimmter Output ausgegeben wurde. Wähle eine Station, um den Beleg zu sehen.",
+    "exchangeTitle": "Was könnte eine Börse über den weiteren Weg erfahren?",
+    "exchangeLead": "Angenommen, eine Börse kennt Eingang A als Auszahlung an ein Kundenkonto. Sie kann ab dort den Pfeilen folgen.",
+    "receiverTitle": "Was kann ein Empfänger zurückverfolgen?",
+    "receiverLead": "Angenommen, die letzte Transaktion bezahlt den Empfänger. Von dort aus kann er die Eingänge rückwärts verfolgen.",
+    "jointTitle": "Zwei Wege treffen sich in einer Transaktion",
+    "linearTitle": "Der Pfad ist sichtbar, die Besitzer bleiben offen",
+    "publicJoint": "Jeder sieht, dass diese Inputs gemeinsam ausgegeben wurden. Sie können derselben Person gehören. Bei Payjoin oder CoinJoin können mehrere Personen beteiligt sein.",
+    "publicLinear": "Zwischen zwei Ausgaben kann der Besitzer wechseln. Die Verbindung belegt weder eine Identität noch die Zuordnung einzelner Beträge.",
+    "exchangeJoint": "Die Börse könnte Eingang B demselben Kunden zuordnen. Dafür müsste er die Coins über alle Hops behalten und beide Inputs kontrolliert haben. Bei Payjoin kann diese Annahme falsch sein.",
+    "exchangeLinear": "Die Börse sieht die späteren Ausgaben. Sie weiß dadurch nicht, ob der Kunde die Coins behalten oder jemand anderen bezahlt hat.",
+    "receiverJoint": "Der Empfänger sieht beide Zweige. Er kann daraus weder dein Kundenkonto noch die Zuordnung der Inputs zu seiner Zahlung ablesen.",
+    "receiverLinear": "Der Empfänger sieht frühere Ausgaben. Wer die Zwischenstationen kontrollierte, bleibt offen.",
+    "scope": "Szenarien mit lokalen Daten",
+    "open": "Pfad untersuchen",
+    "leg": "Dieser Output wird bei „{{next}}“ ausgegeben. Wer die neuen Outputs kontrolliert, bleibt offen.",
+    "path": "Pfad",
+    "range": "Abschnitt wählen",
+    "whole": "Ganzer Pfad",
+    "pickStart": "Wähle die erste Station im Pfad.",
+    "pickEnd": "Wähle eine zweite Station.",
+    "branches": "Nebenäste",
+    "direct": "Gerichteter Pfad",
+    "merge": "Hops bis zur gemeinsamen Ausgabe: {{n}} auf dem ersten Zweig, einer auf dem zweiten. Das belegt keine Zahlung zwischen den beiden.",
+    "walk": "Beobachtete Hops: {{n}}. Die Pfeile zeigen die Richtung der Ausgaben. Eine Zuordnung der Beträge bleibt offen.",
+    "limits": "Weitere beobachtete Outputs · bis zu drei pro Station. Aus den lokalen Daten folgt kein vollständiger Verlauf.",
+    "branch": "Weiterer Output",
+    "count": "Inputs · {{n}}",
+    "received": "Letzte Transaktion mit einem Output für dein Wallet. Lokal bekannte Inputs: {{n}}.",
+    "spent": "Dein Wallet gibt hier mindestens einen Output aus. Lokal bekannte Inputs: {{n}}."
+  },
+  "diagram": {
+    "input": "Input",
+    "output": "Output",
+    "script": "Gleiches Skript",
+    "joint": "Gemeinsam ausgegeben",
+    "example": "Schema",
+    "open": "Ansehen"
+  },
+  "observer": "Öffentliche Sicht",
   "refresh": "Lokale Analyse aktualisieren",
-  "ask": "Assistent fragen",
-  "explain": "Erklären",
+  "ask": "Assistenten fragen",
+  "explain": "Assistenten zu diesem Befund fragen",
   "workbench": "Chain Analysis öffnen",
   "investigate": "Untersuchen",
   "investigateTransaction": "Öffentliche Rückschlüsse untersuchen",
-  "connect": "Verbinden oder Historie importieren",
-  "refreshFailed": "Aktualisierung fehlgeschlagen. Dies sind die vorherigen Ergebnisse; sie bilden dein aktuelles Buch möglicherweise nicht mehr ab.",
-  "affectedOutputs_one": "{{count}} deiner Outputs betroffen",
-  "affectedOutputs_other": "{{count}} deiner Outputs betroffen",
+  "connect": "Wallet hinzufügen oder importieren",
+  "refreshFailed": "Aktualisierung fehlgeschlagen. Du siehst die letzten verfügbaren Ergebnisse.",
+  "affectedOutputs_one": "{{count}} eigener Output betroffen",
+  "affectedOutputs_other": "{{count}} eigene Outputs betroffen",
   "findingBasis": "Annahmen und Grenzen",
   "assumptions": "Annahmen des Beobachters",
-  "toolsElsewhere": "Im Analyse-Werkzeug fortfahren:",
   "checkSpend": "Geplante Zahlung prüfen",
   "datasets": "Zuordnungsquellen",
   "headline": {
-    "personal_findings": "Befunde zu deinen Aktivitäten",
-    "context_only": "Nur umliegende Aktivitäten in diesem Snapshot",
+    "personal_findings": "Deine Aktivitäten",
+    "context_only": "Nur Befunde im Umfeld",
     "no_local_evidence": "Keine lokalen Transaktionen zum Prüfen",
-    "no_owned_outputs": "Keine eigenen Outputs in den lokalen Nachweisen",
-    "nothing_found": "Keine Befunde in den geprüften Nachweisen",
+    "no_owned_outputs": "Keine eigenen Outputs gefunden",
+    "nothing_found": "Keine Befunde in der geprüften Historie",
     "unavailable": "Mehr lokale Nachweise erforderlich"
   },
   "headlineBody": {
-    "nothing_found": "Es werden nur die geprüften lokalen Nachweise beschrieben, nicht fehlende Teile der Historie.",
-    "unavailable": "Die vorhandenen Beobachtungen reichen noch nicht für eine Einschätzung."
+    "nothing_found": "Die Prüfung umfasst nur lokale Daten. Andere Beobachter können mehr Informationen haben.",
+    "unavailable": "Die vorhandenen Beobachtungen reichen noch nicht für eine Einschätzung.",
+    "context_only": "Die Muster betreffen benachbarte Transaktionen. Sie belegen keine Verbindung zu deiner Wallet.",
+    "no_local_evidence": "Füge eine Wallet hinzu oder importiere Transaktionen. Dann siehst du, was andere aus der Blockchain ablesen können.",
+    "no_owned_outputs": "Kassiber braucht deine Wallet-Historie, um Befunde deinen Aktivitäten zuzuordnen."
   },
   "population": {
     "outputs_one": "{{count}} eigener Output",
     "outputs_other": "{{count}} eigene Outputs",
-    "transactions": "{{examined}} von {{available}} lokalen Transaktionen geprüft",
-    "domains_one": "{{count}} Chain-/Netzwerkbereich",
-    "domains_other": "{{count}} Chain-/Netzwerkbereiche"
+    "transactions": "{{examined}} von {{available}} Transaktionen geprüft",
+    "domains_one": "{{count}} Netzwerk",
+    "domains_other": "{{count}} Netzwerke"
   },
   "groups": {
-    "attention": "Deine Aktivitäten",
+    "attention": "Was andere sehen können",
     "context": "Umliegende Aktivitäten",
-    "contextNote": "Für sich allein noch keine persönliche Offenlegung."
+    "contextNote": "Muster in benachbarten Transaktionen allein belegen keine Verbindung zu dir."
   },
   "category": {
     "linkage": "Verknüpfung",
@@ -52,24 +104,31 @@
     "nearby_context": "Umliegender Kontext"
   },
   "authority": {
-    "observed": "Beobachtete Tatsache",
+    "observed": "Beobachtet",
     "heuristic": "Bedingter Rückschluss",
     "derived": "Bedingter Rückschluss",
     "hypothesis": "Hypothese",
     "sourced_claim": "Quellenbehauptung",
     "source_claim": "Quellenbehauptung",
     "private": "Privater Nachweis",
-    "sourced_claim_with_evidence_path": "Quellenbehauptung mit beobachtetem Pfad"
+    "sourced_claim_with_evidence_path": "Quellenbehauptung mit beobachtetem Pfad",
+    "unavailable": "Nicht beurteilbar"
   },
   "coverage": {
-    "title": "Was geprüft wurde",
+    "title": "Lokale Historie",
     "status": {
-      "complete": "Lokale Abdeckung vollständig",
-      "partial": "Teilweise lokale Abdeckung",
+      "complete": "Lokale Daten vollständig geprüft",
+      "partial": "Begrenzte Abdeckung",
       "unavailable": "Abdeckung nicht verfügbar"
     },
-    "gaps": "{{missing}} fehlende Knoten · {{stale}} veraltet · {{conflicting}} widersprüchlich",
-    "truncated": "Die Analyse hat eine Grenze erreicht."
+    "truncated": "Analysegrenze erreicht",
+    "shown": "{{shown}} von {{total}} Befunden angezeigt",
+    "missing_one": "{{count}} fehlende Beobachtung",
+    "missing_other": "{{count}} fehlende Beobachtungen",
+    "stale_one": "{{count}} veraltete Beobachtung",
+    "stale_other": "{{count}} veraltete Beobachtungen",
+    "conflicting_one": "{{count}} widersprüchliche Beobachtung",
+    "conflicting_other": "{{count}} widersprüchliche Beobachtungen"
   },
   "checkStatus": {
     "complete": "Vollständig",
@@ -182,9 +241,9 @@
   "repeatedFindings_one": "{{count}} Befund",
   "repeatedFindings_other": "{{count}} Befunde",
   "findingTitle": {
-    "common_input_control": "Bedingte gemeinsame Input-Kontrolle",
-    "change_script_return": "Mögliches Wechselgeld an ein wiederverwendetes Skript",
-    "script_reuse": "Locking-Skript wiederverwendet",
+    "common_input_control": "Mögliche gemeinsame Kontrolle der Inputs",
+    "change_script_return": "Mögliches Wechselgeld an dasselbe Skript",
+    "script_reuse": "Skript mehrfach verwendet",
     "collaborative_boundary": "Grenze einer gemeinsamen Transaktion",
     "unusual_transaction_version": "Ungewöhnliche Transaktionsversion",
     "ineffective_absolute_locktime": "Inaktive absolute Locktime",
@@ -208,10 +267,10 @@
     "indirect_topological_contact": "Indirekter Kontakt zu einer öffentlichen Zuordnung"
   },
   "findingDetail": {
-    "script_reuse": "Dasselbe Locking-Skript kommt in mehreren lokal beobachteten Outputs vor. Gemeinsame Kontrolle bleibt eine Hypothese.",
+    "script_reuse": "Mehrere Outputs verwenden dasselbe Skript. Jeder kann sie miteinander verknüpfen, auch wenn der Eigentümer unbekannt ist.",
     "collaborative_boundary": "Hinweise auf Zusammenarbeit blockieren Eigentumsannahmen aus gemeinsamen Inputs oder Wechselgeld. Tatsächliche Ausgaben bleiben beobachtbar.",
     "common_input_control": "Beobachtete Inputs werden gemeinsam ausgegeben. Gemeinsame Kontrolle setzt eine gewöhnliche Transaktion ohne unerkannte Zusammenarbeit voraus.",
-    "change_script_return": "Ein Output geht an ein Input-Skript zurück. Wechselgeld ist eine Hypothese; eine Zahlung an dasselbe Skript bleibt eine Alternative.",
+    "change_script_return": "Ein Output verwendet dasselbe Skript wie ein Input. Das kann Wechselgeld oder eine Zahlung an dasselbe Skript sein.",
     "unusual_transaction_version": "Die Transaktion verwendet eine ungewöhnliche Version. Daraus lässt sich keine Wallet identifizieren.",
     "ineffective_absolute_locktime": "Alle Input-Sequenzen sind final. Deshalb ist die gesetzte absolute Locktime unwirksam.",
     "explicit_rbf_signal": "Mindestens ein Input signalisiert explizit RBF (BIP 125). Weiterleitung und Ersetzung hängen von der Node-Policy ab.",
@@ -232,5 +291,21 @@
     "peel_chain_candidate": "Mindestens drei nicht als gemeinsam markierte Transaktionen mit einem Input und zwei Outputs setzen sich über den größeren Output fort. Wiederholte Zahlungen und Eigentum bleiben Hypothesen; unerkannte Zusammenarbeit kann sie entkräften.",
     "direct_label_match": "Ein lokal importierter öffentlicher Datensatz benennt dieses Objekt. Die Behauptung belegt kein verifiziertes Eigentum.",
     "indirect_topological_contact": "Beobachtete Transaktionsverbindungen erreichen ein Objekt aus einem lokal importierten öffentlichen Datensatz. Das belegt weder Zahlung noch Eigentum oder Taint."
+  },
+  "checksTitle": "Prüfungen und Grenzen",
+  "showAll": "Alle Befunde anzeigen",
+  "filter": "Nach „{{kind}}“ filtern",
+  "previous": "Vorherige Befunde",
+  "next": "Weitere Befunde",
+  "subject": {
+    "script": "Skript",
+    "output": "Output",
+    "transaction": "Transaktion",
+    "finding": "Befund"
+  },
+  "tip": {
+    "script_reuse": "Verwende für jede Zahlung eine neue Empfangsadresse, um weitere Verknüpfungen zu vermeiden.",
+    "change_script_return": "Prüfe, welcher Output das Wechselgeld erhalten hat. Eine neue Wechselgeldadresse hilft, dieses Muster zu vermeiden.",
+    "common_input_control": "Prüfe vor Rückschlüssen auf die Inputs, ob es eine gemeinsame Zahlung war."
   }
 }

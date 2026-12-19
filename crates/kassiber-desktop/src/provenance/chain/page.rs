@@ -105,23 +105,69 @@ fn hero(app: &App, cx: &Cx<App>, tk: &Tk, busy: bool) -> El {
     c
 }
 
-/// Graph | Table: the shared segmented control.
-fn view_toggle(tk: &Tk, table: bool) -> El {
-    let side = |k: &str, label: String, on: bool, to: bool| {
-        let e = crate::ui::segment(tk, k, label, on);
-        if on {
-            e
-        } else {
-            e.on_press(move |a: &mut App| st(a).table = to)
+fn view_toggle(tk: &Tk, s: &super::State) -> El {
+    let mut items = vec![];
+    for (name, label, active) in [
+        ("trail", t("privacyMirror:trail.path"), s.trail.active),
+        (
+            "flow",
+            t("chainAnalysis:flow.title"),
+            !s.trail.active && !s.table && s.flow.active,
+        ),
+        (
+            "graph",
+            t("chainAnalysis:graphView"),
+            !s.trail.active && !s.table && !s.flow.active,
+        ),
+        ("table", t("chainAnalysis:table"), s.table),
+    ] {
+        if name == "trail" && s.trail.path.is_none() {
+            continue;
         }
-    };
-    crate::ui::segmented(
-        tk,
-        vec![
-            side("ca-view-graph", t("chainAnalysis:graphView"), !table, false),
-            side("ca-view-table", t("chainAnalysis:table"), table, true),
-        ],
-    )
+        if name == "flow" && !s.flow.available() {
+            continue;
+        }
+        let item = crate::ui::segment(tk, &format!("ca-view-{name}"), label, active);
+        items.push(if active {
+            item
+        } else {
+            item.on_press(move |a: &mut App| {
+                let s = st(a);
+                if s.trail.active
+                    && let Some(p) = &s.trail.path
+                {
+                    let id = s
+                        .sel
+                        .as_ref()
+                        .filter(|v| !v.edge)
+                        .map_or_else(|| p.selected_id(&s.trail), |v| v.id.clone());
+                    if name == "graph" {
+                        super::show_trail_node(s, id);
+                        return;
+                    }
+                    if name == "flow" {
+                        s.flow.follow_id(&id);
+                    }
+                }
+                if name == "graph" && s.flow.active {
+                    s.graph.anchor = s.result.as_deref().and_then(|r| s.flow.focus(r));
+                }
+                s.trail.active = name == "trail";
+                s.table = name == "table";
+                s.flow.active = name == "flow";
+            })
+        });
+    }
+    crate::ui::segmented(tk, items)
+}
+
+fn can_fold_query(s: &super::State) -> bool {
+    s.workspace == Workspace::Graph
+        && s.trail.path.is_some()
+        && !s.refresh_failed
+        && s.result
+            .as_ref()
+            .is_some_and(|r| r.query.key() == s.query.key())
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -146,7 +192,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     let s = &app.provenance.chain;
-    let mut page = shell.child(header(app, cx, tk, layer));
+    // A verified example already has a query. Keep its context visible and
+    // show the editor on request or whenever it needs attention.
+    let focused = can_fold_query(s) && !kit::is_open(app, "query") && !kit::is_open(app, "filters");
+    let mut page = shell;
+    if !focused {
+        page = page.child(header(app, cx, tk, layer).key("ca-header"));
+    }
     if let Some(e) = &s.error {
         page = page.child(
             row()
@@ -268,15 +320,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if s.query.key() != r.query.key() {
         page = page.child(note(tk, t("chainAnalysis:queryChanged")));
     }
-    // The frame's head band: what was executed on the left; the view switch and the one
-    // action of the result (Watch) on the right. The previous result stays up while a new
-    // query runs, the band saying so.
-    let mut left = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(tk.r(0.75))
-        .flex_wrap()
-        .center_y();
+    let width = cx
+        .layout_size("ca-graph-body")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
+    let watch_key = format!("result:{}", r.query.key());
+    let split = width < tk.r(58.) || busy;
+    let mut left = col().min_w(0.).justify_center().gap(tk.r(0.25));
     if busy {
         left = left.child(
             row()
@@ -299,35 +350,39 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         r.nodes.len(),
         r.edges.len(),
     ));
-    let band = row()
-        .w_full()
+    let mut controls = row()
+        .center_y()
+        .gap(tk.r(0.5))
         .flex_wrap()
-        .min_h(tk.r(2.75))
-        .px(tk.r(0.75))
-        .py(tk.r(0.375))
-        .gap(tk.r(0.75))
-        .items_start()
-        .fill(tk.muted.alpha(0.3))
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(left.min_h(tk.r(2.0)))
-        .child(
-            panels::watch_action(
-                app,
-                tk,
-                layer,
-                &format!("result:{}", r.query.key()),
-                r.query.clone(),
-                None,
-                false,
-            )
-            .max_w(tk.r(30.0)),
-        )
-        .child(
-            row()
-                .h(tk.r(2.0))
-                .center_y()
-                .child(view_toggle(tk, s.table)),
+        .child(row().h(tk.r(2.)).center_y().child(view_toggle(tk, s)));
+    if focused {
+        controls = actions(controls, app, tk, layer);
+    }
+    if s.watch.get(&watch_key).is_some_and(|w| w.open) {
+        page = page.child(
+            panels::watch_action(app, tk, layer, &watch_key, r.query.clone(), None, false)
+                .key("ca-result-watch")
+                .w_full(),
         );
+    }
+    let band = if split {
+        col()
+            .gap(tk.r(0.25))
+            .child(left.w_full())
+            .child(controls.w_full().justify_between())
+    } else {
+        row()
+            .gap(tk.r(0.75))
+            .center_y()
+            .child(left.w(0.).grow(1.))
+            .child(controls)
+    }
+    .w_full()
+    .min_h(tk.r(2.75))
+    .px(tk.r(0.75))
+    .py(tk.r(0.375))
+    .fill(tk.muted.alpha(0.3))
+    .border_sides([0., 0., 1., 0.], tk.border);
     let inspecting = s.sel.as_ref().is_some_and(|x| {
         if x.edge {
             r.edge(&x.id).is_some()
@@ -335,6 +390,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             r.node(&x.id).is_some()
         }
     });
+    let trail = s.trail.active;
+    let flow = !trail && !s.table && s.flow.active && s.flow.available();
+    let stacked =
+        inspecting && width < inspector::WIDTH + tk.r(if flow || trail { 44. } else { 29. });
     let main = if s.table {
         table(app, tk, &r)
     } else if r.nodes.is_empty() {
@@ -361,6 +420,30 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .align(rune::Align::Center)
                     .max_w(tk.r(28.0)),
             )
+    } else if trail {
+        super::super::trail::workbench(
+            app,
+            tk,
+            &r,
+            width
+                - if inspecting && !stacked {
+                    inspector::WIDTH
+                } else {
+                    0.
+                },
+        )
+    } else if flow {
+        super::flow::view(
+            app,
+            tk,
+            &r,
+            width
+                - if inspecting && !stacked {
+                    inspector::WIDTH
+                } else {
+                    0.
+                },
+        )
     } else {
         graph::view(app, cx, tk)
     };
@@ -377,6 +460,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         ("custody", ca::custody(), true),
         ("hypothesis", ca::hypothesis(), true),
     ] {
+        if flow && !s.flow.shows(&r, item) {
+            continue;
+        }
         legend = legend.child(
             row()
                 .gap(tk.r(0.5))
@@ -391,16 +477,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if !inspecting && !r.nodes.is_empty() {
         legend = legend.child(el().grow(1.0)).child(
-            text(t("chainAnalysis:select"))
-                .font(tk.px(11.0, 400.0))
-                .color(tk.muted_fg),
+            text(if flow {
+                t("chainAnalysis:flow.hint")
+            } else {
+                t("chainAnalysis:select")
+            })
+            .wrap()
+            .min_w(0.)
+            .font(tk.px(11.0, 400.0))
+            .color(tk.muted_fg),
         );
     }
-    let stacked = inspecting
-        && cx
-            .layout_size("ca-graph-body")
-            .is_some_and(|[w, _]| w < inspector::WIDTH + tk.r(29.));
-    let plot = col().min_w(0.).child(main).child(legend);
+    let mut plot = col().min_w(0.).child(main);
+    if !s.table && !trail {
+        plot = plot.child(legend.key("ca-legend"));
+    }
     let mut body = if stacked {
         col().child(plot.w_full())
     } else {
@@ -415,6 +506,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         body = body.child(i);
     }
     let frame = crate::ui::surface(tk)
+        .key("ca-result")
         .w_full()
         .clip_rounded(tk.r(0.75))
         .role("region")
@@ -502,8 +594,7 @@ fn counted(
     b
 }
 
-/// The page header: the query (starting point, Run, Advanced) as the one primary entry, then
-/// the assistant hand-off and the Tools menu. Unread watch events show as the only chip.
+/// Query editor and shared actions. A path can fold the editor away.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
     let wide = crate::shell::content_width(app, cx, tk) >= tk.r(60.);
@@ -576,6 +667,13 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             )
             .child(if busy { run } else { run.on_press(super::run) })
             .child(adv);
+    }
+    actions(bar, app, tk, layer)
+}
+
+fn actions(mut bar: El, app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let s = &app.provenance.chain;
+    if s.workspace == Workspace::Graph {
         let unread = s
             .inbox
             .events
@@ -593,46 +691,16 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     }),
             );
         }
-        if s.result.is_some() {
-            let enabled = app.prefs.ai_features && !s.asking && !app.assistant.streaming;
-            let b = if wide {
-                button::button_busy(
-                    tk,
-                    "ca-ask",
-                    Variant::Outline,
-                    Size::Sm,
-                    s.asking,
-                    Some(&I::SPARKLES),
-                    &t("chainAnalysis:ask"),
-                    enabled,
-                )
-            } else {
-                let b = button::icon_button(
-                    tk,
-                    "ca-ask",
-                    Variant::Ghost,
-                    tk.r(2.0),
-                    &I::SPARKLES,
-                    tk.r(0.875),
-                    t("chainAnalysis:ask"),
-                )
-                .busy(s.asking);
-                if enabled {
-                    b
-                } else {
-                    b.opacity(0.5).disabled(true)
-                }
-            };
-            bar = bar.child(if enabled { b.on_press(super::ask) } else { b });
-        }
     }
     let open = s.popup.as_deref() == Some("ca-tools");
-    let tools = button::trigger(
+    let tools = button::icon_button(
         tk,
         "ca-tools",
-        Some(&I::WRENCH),
-        &t("chainAnalysis:tools"),
-        true,
+        Variant::Ghost,
+        tk.r(2.),
+        &I::ELLIPSIS,
+        tk.r(1.),
+        t("chainAnalysis:tools"),
     );
     let tools =
         crate::ui::popup::trigger(tools, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
@@ -651,7 +719,7 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let s = &app.provenance.chain;
-    let export_ok = s.workspace == Workspace::Graph && s.result.is_some();
+    let has_result = s.workspace == Workspace::Graph && s.result.is_some();
     let close = |a: &mut App| st(a).popup = None;
     let mut p = crate::ui::popup::Popup::menu("ca-tools", close).list_key("ca-tools-list");
     let mut item = |k: &str, label: String, enabled: bool, f: fn(&mut App)| {
@@ -676,6 +744,46 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         }
         p.item(r, k, label, enabled, false);
     };
+    if has_result {
+        if can_fold_query(s) {
+            let edit = kit::is_open(app, "query") || kit::is_open(app, "filters");
+            item(
+                "ca-tool-query",
+                t(if edit {
+                    "chainAnalysis:hideQuery"
+                } else {
+                    "chainAnalysis:editQuery"
+                }),
+                true,
+                |a| {
+                    let s = st(a);
+                    let expanded = s.open.remove("filters");
+                    if !s.open.remove("query") && !expanded {
+                        s.open.insert("query".into());
+                    }
+                },
+            );
+        }
+        if app.prefs.ai_features {
+            item(
+                "ca-ask",
+                t("chainAnalysis:ask"),
+                !s.asking && !app.assistant.streaming,
+                super::ask,
+            );
+        }
+        item(
+            "ca-tool-watch",
+            t("chainAnalysis:watch.action"),
+            true,
+            |a| {
+                if let Some(r) = &a.provenance.chain.result {
+                    let key = format!("result:{}", r.query.key());
+                    panels::toggle_watch(a, &key);
+                }
+            },
+        );
+    }
     item(
         "ca-tool-psbt",
         t("chainAnalysis:workbench.psbt"),
@@ -713,13 +821,13 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     item(
         "ca-tool-json",
         t("chainAnalysis:exportJson"),
-        export_ok,
+        has_result,
         |a| st(a).export = Some("json"),
     );
     item(
         "ca-tool-csv",
         t("chainAnalysis:exportCsv"),
-        export_ok,
+        has_result,
         |a| st(a).export = Some("csv"),
     );
     item("ca-tool-mirror", t("chainAnalysis:privacy"), true, |a| {
@@ -750,6 +858,8 @@ fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize
     let (relations, hypotheses) = q.effective_layers();
     let style = tk.px(11.0, 400.0);
     let mut r = row()
+        .key("ca-query-strip")
+        .w_full()
         .gap(tk.r(0.75))
         .flex_wrap()
         .center_y()
@@ -824,7 +934,14 @@ fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize
         &label,
         true,
     )
-    .on_press(|a: &mut App| st(a).tab = "coverage");
+    .on_press(|a: &mut App| {
+        let s = st(a);
+        s.tab = "coverage";
+        s.result_page = 0;
+        if s.trail.active {
+            s.open.insert("trail-results".into());
+        }
+    });
     if complete {
         r.child(chip)
     } else {
