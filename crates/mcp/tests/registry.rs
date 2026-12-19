@@ -115,6 +115,13 @@ fn rust_only_tools_are_exposed_at_their_grant() {
         assert_eq!(tool.required.as_str(), grant);
         assert!(!tool.egress);
         assert_eq!(tool.destructive, destructive);
+        if name == "save" {
+            assert!(tool.entry.description.contains("activates_group_schema"));
+            assert!(tool
+                .entry
+                .description
+                .contains("any book in this project database"));
+        }
         assert_eq!(
             refusal_for(tool, "read", "restricted").is_some(),
             grant != "read"

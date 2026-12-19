@@ -1670,6 +1670,7 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     let options = call("ui_wallets_groups_options", json!({}), false);
     let data = &options["envelope"]["data"];
     assert_eq!(options["ok"], true, "{options}");
+    assert_eq!(data["activates_group_schema"], true);
     let save = json!({"members":["one","two"],"label":"Family","revision":data["revision"],"expected_input_version":data["input_version"]});
     assert_eq!(
         call("ui_wallets_groups_save", save.clone(), false)["reason"],
@@ -1711,6 +1712,7 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
         );
     }
     let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["activates_group_schema"], false);
     let mut dissolve = json!({"group":group,"expected_input_version":selected["data"]["input_version"],"revision":selected["data"]["revision"],
         "expected_scope":{"profile_id":"other","workspace_id":"w"}});
     assert_eq!(
@@ -1725,4 +1727,9 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     assert!(sandbox
         .query_strings("SELECT wallet_id FROM bitcoin_account_memberships")
         .is_empty());
+    assert_eq!(
+        call("ui_wallets_groups_options", json!({}), false)["envelope"]["data"]
+            ["activates_group_schema"],
+        false
+    );
 }

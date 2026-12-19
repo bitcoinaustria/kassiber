@@ -1147,6 +1147,10 @@ The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
 observed integer `balance_msat` or null, and `overlap` and `stale` flags.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
+The response field `activates_group_schema` is true when saving would
+create the optional membership table for the entire project database.
+Show the compatibility warning before saving. The revision covers this
+flag, which is not a request argument.
 Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
 `expected_scope`, the options' `revision` and its `input_version` as
 `expected_input_version`. Save replaces the complete `members` list of wallet

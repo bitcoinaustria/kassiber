@@ -1442,6 +1442,24 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     if !r.reversible {
         risks.push(t("assistant:consent.risk.permanent"));
     }
+    let title = native.as_ref().map_or_else(
+        || match kind {
+            "wallets" => t("assistant:consent.workbook.walletTitle"),
+            "reference" => t("assistant:consent.workbook.linkTitle"),
+            "tool"
+                if r.name == "ui.wallets.groups.save"
+                    && r.arguments_preview.get("group").is_none() =>
+            {
+                format!(
+                    "{}. {}",
+                    t("connections:accountGroups.organize"),
+                    t("connections:accountGroups.compatibility")
+                )
+            }
+            _ => r.summary.clone(),
+        },
+        |n| n.title(),
+    );
     let head = row()
         .w_full()
         .min_w(0.0)
@@ -1458,17 +1476,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .min_w(0.0)
                 .pt(2.0)
                 .child(
-                    text(native.as_ref().map_or_else(
-                        || match kind {
-                            "wallets" => t("assistant:consent.workbook.walletTitle"),
-                            "reference" => t("assistant:consent.workbook.linkTitle"),
-                            _ => r.summary.clone(),
-                        },
-                        |n| n.title(),
-                    ))
-                    .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
-                    .color(tk.fg)
-                    .wrap_anywhere(),
+                    text(title.clone())
+                        .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
+                        .color(tk.fg)
+                        .wrap_anywhere(),
                 )
                 .children(match &native {
                     Some(_) => Some(
@@ -1776,13 +1787,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     };
     frame
         .role("group")
-        .label(format!(
-            "{}: {}",
-            t("assistant:consent.rowLabel"),
-            native
-                .as_ref()
-                .map_or_else(|| r.summary.clone(), |n| n.title())
-        ))
+        .label(format!("{}: {}", t("assistant:consent.rowLabel"), title))
         // `tabIndex={-1}`: focus moves here when the row appears (`closed::poll`), Tab skips it.
         // The soft panel draws no ring for that programmatic focus (its pills ring under Tab).
         .focusable(true)

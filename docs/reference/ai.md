@@ -2501,7 +2501,10 @@ balances. Treat a null balance as unknown and flag stale observations.
 `ui_wallets_list` includes the optional group ID and label on each member.
 
 Read `ui_wallets_groups_options` with the group ID to edit, or without one
-to create a group. Review the full membership with the user, including
+to create a group. If `activates_group_schema` is true, explain before
+approval that the first save permanently upgrades the entire project
+database. Versions without group support will no longer open any of its
+books, even after ungrouping. Review the full membership with the user, including
 unavailable accounts that would leave the group. The consented
 `ui_wallets_groups_save` and `ui_wallets_groups_dissolve` tools require the
 same selection, revision and input version. These local tools use the

@@ -1773,6 +1773,38 @@ fn reversible_writes_name_the_call_that_takes_them_back() {
 }
 
 #[test]
+fn group_creation_consent_explains_the_database_upgrade_before_writing() {
+    let mut fake = book();
+    let mut state = empty();
+    let mut runtime = Runtime {
+        data_root: "/data",
+        state: &mut state,
+    };
+    let entry = get_tool("ui.wallets.groups.save").unwrap();
+    let mut args = dict([
+        ("label", s("Family")),
+        ("members", Value::List(vec![s("one"), s("two")])),
+        ("revision", s("reviewed")),
+        ("expected_input_version", 1.into()),
+    ]);
+    for creating in [true, false] {
+        if !creating {
+            kassiber_envelope::set(&mut args, "group", s("existing"));
+        }
+        let call = ParsedCall::new("call_1", "ui.wallets.groups.save", args.clone());
+        let card = consent_request(entry, &call, &mut runtime, &mut fake).unwrap();
+        let summary = get(&card, "summary").unwrap();
+        let summary = kassiber_envelope::py_str(summary);
+        assert_eq!(
+            summary.contains("any book in this project database"),
+            creating
+        );
+        assert_eq!(summary.contains("even after ungrouping"), creating);
+    }
+    assert!(fake.writes.is_empty() && fake.reads.is_empty());
+}
+
+#[test]
 fn consent_previews_never_write() {
     let mut fake = book();
     let mut state = dict([("provider_on_device", Value::Bool(false))]);

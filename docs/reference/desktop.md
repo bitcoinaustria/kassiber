@@ -1575,11 +1575,29 @@ Bitcoin descriptor and xpub accounts with matching receive and change
 branches on the book's bound network. It excludes file imports, BTCPay
 sources and mapped settlement wallets, and refuses duplicate script sets.
 
+Saving the first group permanently upgrades the project database. Older
+versions without group support can no longer open **any book** in that
+database, even after you ungroup the accounts. Keep a backup from before
+the first save if you need to use an older version.
+
+If the book refreshes while you edit, choose **Reload**. The editor keeps
+your draft name and the accounts that are still available. Review the
+updated selection before saving.
+
 The group shows the last observed Bitcoin balance from the members' local
-UTXO inventories. An out-of-date inventory carries a warning. A missing or
-inconsistent inventory, a changed account identity or a repeated outpoint
-leaves the total unavailable. Sync the affected accounts individually.
-The group section is hidden while sensitive information is masked.
+UTXO inventories. An out-of-date inventory carries a warning. The group
+section is hidden while sensitive information is masked.
+
+If the group total is unavailable, check the affected accounts.
+
+- Sync accounts with missing or inconsistent inventories individually.
+  A repeated output within one account also hides that account's balance.
+- If two complete inventories share an output, you can still see each
+  account's balance. Review which accounts watch the same addresses.
+- If an account changed identity or was archived, choose **Manage**.
+  Save without the unavailable accounts if at least two active accounts
+  remain, or choose **Ungroup wallet**. Review a changed account before
+  adding it again. Sync alone cannot update the saved identity.
 
 The account table and portfolio totals still count only the underlying
 accounts. Grouping changes no wallet configuration, ownership, custody,

@@ -1605,9 +1605,11 @@ before using a remote provider.
 The local [Bitcoin account group tools](ai.md#bitcoin-account-groups) can
 show an assistant or authorized MCP client which accounts the user grouped,
 their labels, IDs, network, observed balances, coin counts and freshness.
-The editor returns an opaque revision and input version. It withholds
-descriptors, derivation paths, keys, wallet configuration and stored identity
-hashes. Reading or editing a group contacts no backend.
+The editor returns an opaque revision, input version and a flag indicating
+whether saving would upgrade the project database. This flag discloses
+whether the optional table exists, even if the active book has no groups.
+The editor withholds descriptors, derivation paths, keys, wallet configuration
+and stored identity hashes. Reading or editing a group contacts no backend.
 
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.

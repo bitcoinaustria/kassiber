@@ -977,7 +977,9 @@ existing `bitcoin_accounts` format. A membership belongs to one wallet and
 cascades on wallet deletion. A network partition copies only selected wallets'
 memberships and includes them in its preview digest. Group edits leave the
 journal input version unchanged. Older builds without this optional schema
-refuse a book after first use, even after its last group is dissolved.
+refuse every book in the project database after first use, even after the
+last group is dissolved. The editor checks whether the table exists to
+warn before the first save.
 
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;
