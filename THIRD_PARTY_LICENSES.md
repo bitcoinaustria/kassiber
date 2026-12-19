@@ -173,9 +173,10 @@ The desktop app is a native Rust UI built with [Rune](https://github.com/anomaly
 (MIT, pinned by git revision). It is its own Cargo workspace with its own
 `Cargo.lock`, which keeps Rune and its graphics stack out of the backend's dependency tree.
 The app talks to the bundled `kassiber` binary over the daemon's JSONL protocol.
-Desktop file-drop tests reuse the locked `tempfile` crate (MIT OR Apache-2.0)
-for unique directories that are cleaned up on panic. The standard library
-has no equivalent temporary directory guard.
+The desktop reuses the locked `tempfile` crate (MIT OR Apache-2.0) to stage
+receipt PDFs privately and publish them without replacing existing files.
+The standard library lacks a portable no-replace rename. File-drop tests
+also use its temporary directory guard.
 Rune uses an explicit feature list for native graphics, text, accessibility, file dialogs
 and image decoding. The graph compiles its custom WGSL shaders through Rune. Development
 and tests also enable headless inspection. Distributed builds disable agent tooling.

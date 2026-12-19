@@ -492,12 +492,13 @@ entry in the active book. The service checks the confirmation time and
 excludes pending, failed, quarantined, excluded and fee-only entries.
 An original or reviewed classification of lost or stolen also rules out a receipt.
 A paired transaction uses the selected wallet entry. The sheet shows UTC
-times, the exact payment amount, any recorded fee and, for an outgoing
-payment, the total debit. The original asset is selected by default.
-Choose **BTC + EUR** for a bitcoin payment to add its value before fees
-or **EUR only** to show just that value as the amount. Both euro options
-require a usable EUR price or value on that entry. The receipt reports the
-local confirmation without a network check. It cannot authorize a payment.
+times. By default it shows the original payment amount, any recorded fee
+and, for an outgoing payment, the total debit. Choose **BTC + EUR** for a
+bitcoin payment to add its value before fees. **EUR only** shows that value
+and omits the original quantity, fee and total debit. A public on-chain
+transaction ID can still appear in any mode. Both euro options require a
+usable EUR price or value on that entry. The receipt reports the local
+confirmation without a network check. It cannot authorize a payment.
 
 Transaction detail shows Transaction flow beside the tabs when the panel has
 room for both, and above them in a narrow panel. Maximizing the panel

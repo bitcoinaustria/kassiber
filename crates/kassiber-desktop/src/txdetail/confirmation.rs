@@ -186,16 +186,20 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    publish_new(path, |file| file.write_all(bytes))
+}
+
+fn publish_new(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    // Keep partial writes private and leave the chosen name free for a retry.
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    write(staged.as_file_mut())?;
+    staged.as_file().sync_all()?;
+    staged.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 fn save(a: &mut App, tx: &mut Tx) {
@@ -362,6 +366,21 @@ mod tests {
         tests::{answer, drop_answers, quiet_app},
     };
     use crate::txdetail::Tab;
+
+    #[test]
+    fn interrupted_save_leaves_no_partial_receipt_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("confirmation.pdf");
+        let failed = publish_new(&path, |file| {
+            file.write_all(b"%PDF-")?;
+            assert!(!path.exists());
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert_eq!(failed.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+        write_new(&path, b"%PDF-complete").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"%PDF-complete");
+    }
 
     #[test]
     fn save_preserves_the_preview_bytes_and_refuses_overwrites() {

@@ -39,6 +39,8 @@ zeroize = "1.8"
 # BBQR wallet-material scans (src/wallets/add/bbqr.rs): the `Z` encoding is raw DEFLATE, which the
 # web inflates with pako.
 miniz_oxide = "0.8.9"
+# Publish receipt PDFs without overwriting an existing file.
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.0", features = ["keychain"] }
@@ -61,7 +63,6 @@ zbus-secret-service-keyring-store = { version = "1.0.0", features = ["rt-tokio-c
 # Test harnesses render headless frames and inspect the accessibility tree even without tooling.
 rune = { git = "https://github.com/anomalyco/rune", rev = "974a6c17c2a99c0d04e817ebe3fb7d29394bd37b", default-features = false, features = ["devtools"] }
 kassiber-test-support = { path = "../test-support" }
-tempfile = "3"
 
 [profile.dev]
 debug = "line-tables-only"
