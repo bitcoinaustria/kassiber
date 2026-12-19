@@ -133,9 +133,9 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
   scenarios with omitted and unknown inputs. Preserve the no-spending boundary.
 - [x] **F0** — Search around an approximate P2P trade date without payment
   evidence and estimate eligible movements from local historical quotes.
-- [ ] **F1–F2** — Add minimal durable evidence, separate economic confirmation
-  and annual premium summaries after Review’s [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
-  Test competing payments, decoys and exclusion of unselected personal records.
+- [x] **F1–F2** — Save selected facts, confirm eligible trades in a batch,
+  retract estimates and show annual premiums with coverage after Review’s
+  [payment comparison](docs/reference/bank-statements.md#compare-a-missing-p2p-trade).
 - [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
   with Bisq return exclusions, ambiguous intermediaries and an unresolved leg.
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)

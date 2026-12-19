@@ -1721,6 +1721,16 @@ mod tests {
     fn bank_handoff_rechecks_the_selection_and_never_opens_a_retained_import() {
         let mut a = start();
         a.onboarding.identity = Some(Default::default());
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            Reply {
+                kind: "ui.profiles.snapshot".into(),
+                data: json!({"activeWorkspaceId":"w","activeProfileId":"p"}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
         inspect(&mut a, &[PathBuf::from("chosen-directory")]);
         deliver(
             &mut a,
@@ -1737,14 +1747,24 @@ mod tests {
             &mut a,
             SELECT,
             json!({"source_format":"bank_csv","payment_rows":[
-                {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"}
+                {"position":2,"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"},
+                {"position":3,"booking_date":"2025-04-04","amount":"200.00","currency":"EUR"}
             ]}),
         );
         assert_eq!(a.route.0, "/review/payments?source=file");
-        assert!(
-            !a.sent
-                .iter()
-                .any(|(kind, _)| kind.starts_with("ui.source_funds."))
+        let bank_calls = a
+            .sent
+            .iter()
+            .filter(|(k, _)| k.starts_with("ui.source_funds."))
+            .collect::<Vec<_>>();
+        assert_eq!(bank_calls.len(), 1);
+        assert_eq!(bank_calls[0].0, "ui.source_funds.bank_lines.p2p");
+        assert_eq!(
+            bank_calls[0].1,
+            json!({"expected_scope":a.expected_scope(),"days":3,"payments":[
+                {"booking_date":"2025-04-03","amount":"-395.00","currency":"EUR"},
+                {"booking_date":"2025-04-04","amount":"200.00","currency":"EUR"}
+            ]})
         );
     }
 

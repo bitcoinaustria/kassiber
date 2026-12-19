@@ -52,6 +52,9 @@ pub struct Ui {
     pub rc: reconcile::State,
     pub tools: tools::State,
     payments: Option<payments::State>,
+    // A confirmed write can finish after the private screen is closed.
+    // Keep only its ticket and book generation so the journal views refresh.
+    payment_apply: Option<(crate::app::Ticket, u64)>,
     pub popup: Option<Popup>,
     /// The route path the reads were last started for (a new visit re-reads, as a mount does).
     seen: String,
@@ -158,6 +161,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         if dialogs::escape(app) {
+            return true;
+        }
+        if payments::escape(app) {
             return true;
         }
     }

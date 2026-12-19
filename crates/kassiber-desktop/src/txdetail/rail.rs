@@ -574,7 +574,7 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                     .color(tk.muted_fg)
                     .help(format::short_date(Some(when))),
             )
-            .child(
+            .children((e["revert_scope"] != "recompare").then(|| {
                 super::widgets::icon_button(
                     tk,
                     format!("txd-revert-{eid}"),
@@ -588,8 +588,8 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                     if let Some(o) = a.detail.open.as_mut() {
                         o.revert_confirm = Some((rev_id.clone(), None, all_label.clone()));
                     }
-                }),
-            );
+                })
+            }));
         let mut item = col()
             .w_full()
             .gap(tk.r(0.25))
@@ -661,7 +661,7 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                                     .color(tk.fg)
                                     .grow(1.0),
                             )
-                            .child(
+                            .children(e["revert_scope"].is_null().then(|| {
                                 super::widgets::icon_button(
                                     tk,
                                     format!("txd-revert-{eid}-{field_id}"),
@@ -679,8 +679,8 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                                         o.revert_confirm =
                                             Some((ev.clone(), Some(field_id.clone()), lb.clone()));
                                     }
-                                }),
-                            ),
+                                })
+                            })),
                     )
                     .child(
                         row()

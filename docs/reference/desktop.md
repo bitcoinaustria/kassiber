@@ -570,9 +570,11 @@ approximate date, currency and window, then search for a sale or purchase.
 The [historical estimate](bank-statements.md#compare-a-missing-p2p-trade)
 uses cached prices. The actual payment remains unknown. Expand the excluded
 movements to see why they were set aside.
-**Find payments** on a recognized statement checks up to 20 preview lines
-locally and stops at the first possible trade or error. Leaving the check
-discards the selection. Saving a statement as evidence is a separate action.
+**Find payments** checks up to 250 statement rows together. Review the
+preselection, omit exceptions and confirm the exact trades in one step.
+You can save a quoted estimate without entering a payment and retract it
+later. History separates estimates from confirmed trades and groups
+premiums by year and platform. Saving a statement as evidence is separate.
 
 **Transactions → Timeline** arranges the filtered transaction pages already
 loaded in this book by wallet and UTC year, month or day. Time runs left to

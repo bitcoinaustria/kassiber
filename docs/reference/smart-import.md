@@ -230,10 +230,10 @@ leaves missing prices for review.
 An import creates no new blockchain observer for those assets.
 
 For a recognized statement, **Find payments** rechecks the same bytes and
-opens a local comparison in Review. Kassiber checks the first 20 booked
-lines in order until it finds a possible trade, encounters an error or you
-stop it. Choose **Other payments** to inspect the preview by position,
-booking date, amount and currency. No statement or matching decision is saved.
+opens a local comparison in Review. Kassiber checks the first 250 booked
+lines together. Inspect the preview by position, booking date, amount and
+currency. Preview saves nothing. A separate [confirmation](bank-statements.md#confirm-estimate-or-undo)
+records only selected trade facts.
 
 ## Limits and recovery
 

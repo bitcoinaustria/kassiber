@@ -277,6 +277,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.navigate(super::payments::ROUTE);
         super::prime(a);
     }),
+    ("review-p2p-batch", super::payments::batch_scene),
+    ("review-p2p-history", super::payments::history_scene),
     ("review-p2p-estimate", |a| {
         super::payments::estimate_scene(a, false)
     }),

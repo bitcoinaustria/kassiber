@@ -1356,6 +1356,8 @@ pub fn bulk_pairable(cs: &[Value]) -> Vec<&Value> {
 pub fn bounded_review(ops: &[Value]) -> bool {
     !ops.is_empty()
         && (ops.len() <= MAX_FIX_OPERATIONS
+            || (ops.len() <= super::payments::LIMIT
+                && ops.iter().all(|op| op["type"] == "p2p_trade"))
             || (ops.len() <= MAX_EXACT_PAIRS
                 && ops.iter().all(|op| {
                     op["type"] == "pair"
