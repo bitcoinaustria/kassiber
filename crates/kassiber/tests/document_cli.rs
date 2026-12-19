@@ -312,7 +312,6 @@ impl Cli {
             // version of script supporting the exit-status flag.
             #[cfg(target_os = "macos")]
             script
-                .env("KASSIBER_DOC_STATUS", run.join("status"))
                 .args([
                     "-q",
                     "/dev/null",
@@ -338,6 +337,8 @@ impl Cli {
                     None => script.env_remove(key),
                 };
             }
+            #[cfg(target_os = "macos")]
+            script.env("KASSIBER_DOC_STATUS", run.join("status"));
             if let Some(dir) = template.get_current_dir() {
                 script.current_dir(dir);
             }
