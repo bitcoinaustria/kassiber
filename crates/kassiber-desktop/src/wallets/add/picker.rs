@@ -378,7 +378,7 @@ pub(in crate::wallets) fn source_icon(tk: &Tk, icon: &'static rune::Icon) -> El 
 
 pub(in crate::wallets) fn source_row(
     tk: &Tk,
-    key: impl Into<String>,
+    key: impl rune::IntoMemoKey,
     art: El,
     title: String,
     hint: String,

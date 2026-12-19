@@ -89,7 +89,7 @@ pub fn amount_button(
         .focusable(true)
 }
 
-/// Use Rune's password semantics for AccessKit (editable, no value or text runs).
+/// Use Rune's password semantics for accessibility (editable, no value or text runs).
 /// Keep ordinary caret positions under the opaque mask: a concealed multiline password
 /// would replace a pre-existing note on the first keystroke. Rune propagates secure mode
 /// into the model but never clears it, so sync both the view and the mutable edit lens.
@@ -153,7 +153,7 @@ pub fn private_editor(tk: &Tk, editor: El, edit: &rune::TextEdit, hidden: bool) 
 fn private_editor_accepts_input_behind_a_visible_frame() {
     use rune::{
         AppSpec, Cx, Env, TextEdit,
-        accesskit::{Action, ActionData},
+        rune_a11y::{Action, ActionData},
     };
     use rune_kit::TextArea;
 
@@ -232,7 +232,7 @@ fn private_editor_accepts_input_behind_a_visible_frame() {
 fn assistive_focus_allows_typing_in_masked_sources_and_notes() {
     use rune::{
         AppSpec, Cx, Env, Key, KeyEvent, TextEdit,
-        accesskit::{Action, Role},
+        rune_a11y::{Action, Role},
     };
     use rune_kit::{TextArea, TextInput};
 

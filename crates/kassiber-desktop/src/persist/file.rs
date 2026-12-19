@@ -9,8 +9,8 @@
 //!   migration will move (an existing native root blocks the move), so there the file follows
 //!   the CLI's `default_state_root` rule and sits in `~/.kassiber` until the move, which carries
 //!   it along.
-//! - Tooling runs (`--snap`, `--tree`, `--script`, `--scene`, `--playground`, any headless run)
-//!   and unit tests never touch the default file: without the env var they keep nothing.
+//! - Tooling runs and unit tests never save to the default file. A live macOS inspector
+//!   reads just the Time Machine policy from an explicitly named preferences file.
 //! - A path inside the open book's data root is refused (preferences never go into the book).
 //! - Reading is tolerant: a missing, oversized, unreadable or malformed file is "no file".
 //! - Writing replaces the file atomically (a fresh 0600 temp file in the same directory, synced,
@@ -48,43 +48,62 @@ impl Os {
     }
 }
 
-/// Whether this process is agent tooling (headless renders, scripted runs, scenes, the
-/// playground): those never read or write the real preferences.
+/// Native inspector and scripted windows need the same isolation as headless renders.
 pub fn tooling_run() -> bool {
-    if cfg!(test) || rune::is_headless() {
-        return true;
-    }
-    std::env::args().any(|a| {
-        matches!(
-            a.as_str(),
-            "--scene" | "--playground" | "--script" | "--snap" | "--tree"
-        )
-    })
+    cfg!(test) || rune::is_headless() || crate::agent_flag(std::env::args_os().skip(1)).is_some()
 }
 
 /// The preferences file for this launch, or None to keep preferences in memory only.
 pub fn location(data_root: Option<&Path>) -> Option<PathBuf> {
+    let tooling = tooling_run();
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     // Headless tooling (scenes, snapshots, scripts, the click-through and parity harnesses) keeps
     // preferences in memory even when a preferences file is configured: one run's theme, language
     // or toggles must never leak into the next. `KASSIBER_DESKTOP_PREFS_TOOLING=1` opts a scripted
-    // persistence check back in.
-    if tooling_run() && env("KASSIBER_DESKTOP_PREFS_TOOLING").is_none() {
+    // persistence check back in. Live inspectors must never write a stale copy of the
+    // backup policy back to the file they follow.
+    if tooling
+        && (env("KASSIBER_DESKTOP_PREFS_TOOLING").is_none()
+            || crate::osleaks::backup::follows_saved_policy())
+    {
         return None;
     }
     let path = match env(ENV) {
-        Some(p) => Some(PathBuf::from(p)).filter(|p| p.is_absolute())?,
-        None if tooling_run() => return None,
+        Some(p) => PathBuf::from(p),
+        None if tooling => return None,
         // Unit tests never read or write the real preferences file.
         None if cfg!(test) => return None,
         None => default_dir(Os::current(), &home()?, env)?.join(FILE_NAME),
     };
-    if let Some(root) = data_root
-        && inside(&path, root)
+    checked_path(path, data_root)
+}
+
+fn checked_path(path: PathBuf, data_root: Option<&Path>) -> Option<PathBuf> {
+    (path.is_absolute() && !data_root.is_some_and(|root| inside(&path, root))).then_some(path)
+}
+
+/// A separate launch cannot infer another window's preferences override. Only follow
+/// an explicitly named desktop file, without restoring other settings or writing it.
+pub fn saved_backup_policy(data_root: &Path) -> Option<bool> {
+    read_backup_policy(std::env::var_os(ENV).as_deref().map(Path::new), data_root)
+}
+
+fn read_backup_policy(path: Option<&Path>, data_root: &Path) -> Option<bool> {
+    use super::model::{BACKUP_SETTING, migrate};
+    let raw = read(&checked_path(path?.to_owned(), Some(data_root))?)?;
+    let version = match raw.as_object()?.get("schemaVersion") {
+        Some(v) => v.as_u64()?,
+        None => 0,
+    };
+    if version == 0 && (raw.get("ui").is_some() || raw.get("state").is_some_and(|s| !s.is_object()))
     {
         return None;
     }
-    Some(path)
+    let migrated = migrate(Some(data_root), Some(raw));
+    if migrated.read_only {
+        return None;
+    }
+    migrated.doc["ui"][BACKUP_SETTING].as_bool()
 }
 
 fn home() -> Option<PathBuf> {
@@ -219,6 +238,49 @@ pub(crate) fn temp_dir(tag: &str) -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inspector_reads_only_a_valid_backup_policy_without_rewriting_it() {
+        let dir = temp_dir("backup");
+        let path = dir.join(FILE_NAME);
+        let data = dir.join("data");
+        let policy = || read_backup_policy(Some(&path), &data);
+        assert_eq!(policy(), None);
+        write(&path, &json!({"excludeUnencryptedFromBackups": true})).unwrap();
+        assert_eq!(policy(), Some(true));
+        assert_eq!(read_backup_policy(None, &data), None);
+        assert_eq!(read_backup_policy(Some(&path), &dir), None);
+        for invalid in [
+            json!({"state": null}),
+            json!({"state": "broken"}),
+            json!({"state": "broken", "excludeUnencryptedFromBackups": true}),
+            json!({"schemaVersion": 1, "ui": {}}),
+        ] {
+            write(&path, &invalid).unwrap();
+            assert_eq!(policy(), None);
+        }
+        let legacy = json!({"state": {"excludeUnencryptedFromBackups": false}});
+        write(&path, &legacy).unwrap();
+        assert_eq!(policy(), Some(false));
+        assert_eq!(read(&path), Some(legacy));
+        for version in [1, super::super::model::SCHEMA_VERSION] {
+            for enabled in [false, true] {
+                let doc = json!({"schemaVersion": version, "ui": {"excludeUnencryptedFromBackups": enabled}});
+                write(&path, &doc).unwrap();
+                assert_eq!(policy(), Some(enabled));
+                assert_eq!(read(&path), Some(doc));
+            }
+        }
+        write(
+            &path,
+            &json!({"schemaVersion": 1, "ui": {"excludeUnencryptedFromBackups": "no"}}),
+        )
+        .unwrap();
+        assert_eq!(policy(), None);
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(policy(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn tests_never_resolve_the_real_file() {

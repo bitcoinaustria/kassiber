@@ -27,7 +27,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use rune::{Color, El};
+use rune::{Color, El, wgpu};
 
 const UNKNOWN: u8 = 0;
 const HARDWARE: u8 = 1;

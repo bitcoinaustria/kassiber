@@ -154,6 +154,64 @@ fn error_code(response: &Value) -> String {
 }
 
 #[test]
+fn stale_restart_cannot_discard_a_successors_terminal_results() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let (server, service) = agent_broker(&fake);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    let accepted = service
+        .submit(&path, &["status".into()], SubmitRequest::default())
+        .unwrap();
+    let id = text(&accepted, "operation_id");
+    let saved = crate::service::tests::wait(&service, &id);
+    service.lock(&path, None, false).unwrap();
+
+    let mut stale = channel();
+    stale.0.json.push_back(request(vec![
+        ("action", s("restart_generation")),
+        ("generation", s("retired")),
+    ]));
+    server.serve_channel(&mut stale);
+    assert_eq!(error_code(&stale.0.sent[0]), "operator_broker_changed");
+    assert!(!server.is_stopped());
+    assert_eq!(service.operation_status(&id, true), saved);
+
+    // A protocol 3 client predating generation binding sends exactly this
+    // frame for both explicit stop and a Touch ID handoff.
+    let mut legacy = channel();
+    legacy
+        .0
+        .json
+        .push_back(request(vec![("action", s("restart_for_native_auth"))]));
+    server.serve_channel(&mut legacy);
+    assert!(!server.is_stopped());
+    assert_eq!(
+        error_code(&legacy.0.sent[0]),
+        "operator_broker_generation_required"
+    );
+    assert_eq!(service.operation_status(&id, true), saved);
+
+    let ping = data(
+        &server
+            .handle(&mut channel(), &request(vec![("action", s("ping"))]))
+            .unwrap(),
+    );
+    assert_eq!(
+        get(&ping, "generation_bound_restart"),
+        Some(&Value::Bool(true))
+    );
+    let mut current = channel();
+    current.0.json.push_back(request(vec![
+        ("action", s("restart_generation")),
+        ("generation", get(&ping, "generation").unwrap().clone()),
+    ]));
+    server.serve_channel(&mut current);
+    assert_eq!(text(&data(&current.0.sent[0]), "restart"), "accepted");
+    assert!(server.is_stopped());
+}
+
+#[test]
 fn test_native_auth_restart_stops_admission_after_response() {
     let fake = Fake::new();
     let (server, _closing) = broker(&fake, Arc::new(NativeAuthUnavailable));
@@ -1199,6 +1257,54 @@ fn session_list(service: &OperatorService, data_root: &str) -> Vec<Value> {
         Some(Value::List(sessions)) => sessions.clone(),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn idle_retirement_respects_terminal_leases_and_recent_connections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let (server, service) = agent_broker(&fake);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    assert!(!server.retire_if_idle(0));
+    assert_eq!(server.inner.clients.load(Ordering::SeqCst), 0);
+    service.lock(&path, None, false).unwrap();
+    server.inner.clients.store(1, Ordering::SeqCst);
+    assert!(!server.retire_if_idle(0));
+    server.inner.clients.store(0, Ordering::SeqCst);
+    *server.inner.admissions.lock().unwrap() = 1;
+    assert!(!server.retire_if_idle(0));
+    assert!(!server.is_stopped());
+    assert!(server.retire_if_idle(1));
+    assert!(server.is_stopped());
+}
+
+#[test]
+fn terminal_status_readers_cannot_discard_another_callers_result() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let (server, service) = agent_broker(&fake);
+    let path = root(&tmp);
+    unlock(&service, &path).unwrap();
+    let accepted = service
+        .submit(&path, &["status".into()], SubmitRequest::default())
+        .unwrap();
+    let id = text(&accepted, "operation_id");
+    let result = crate::service::tests::wait(&service, &id);
+    service.lock(&path, None, false).unwrap();
+    for action in ["operation_status", "operation_cancel", "operation_status"] {
+        let mut channel = channel();
+        channel.0.json.push_back(request(vec![
+            ("action", s(action)),
+            ("operation_id", s(&id)),
+        ]));
+        // Even a reader that decoded the reply may fail to print it or
+        // be a separate observer. Neither should consume the saved result.
+        server.serve_channel(&mut channel);
+        assert_eq!(data(&channel.0.sent[0]), result);
+        assert!(!server.retire_if_idle(0));
+    }
+    service.prepare_idle_restart().unwrap();
 }
 
 #[test]

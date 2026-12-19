@@ -30,6 +30,9 @@ pub const MAX_CLIENT_THREADS: usize = 64;
 pub const LOGIN_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// How long the accept loop waits before re-checking for a stop.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
+pub(crate) const DESKTOP_BROKER: &str = "KASSIBER_DESKTOP_AGENT_BROKER";
+/// Private launch result for a client that can retry the startup election.
+pub(crate) const ELECTION_LOST: i32 = 75;
 
 fn s(text: &str) -> Value {
     kassiber_envelope::s(text)
@@ -173,6 +176,8 @@ struct Inner {
     close_lock: Mutex<()>,
     listener_closed: AtomicBool,
     clients: AtomicUsize,
+    /// Serializes new admissions with the final idle decision. No I/O under this lock.
+    admissions: Mutex<usize>,
     guard: SessionGuard,
     session_runtime: Option<LoginRuntime>,
     logind_observed: bool,
@@ -229,11 +234,12 @@ impl BrokerServer {
             session_runtime,
             logind_alive.is_some(),
         );
-        if server.inner.session_runtime.is_some() || server.inner.logind_observed {
+        let retire_idle = std::env::var(DESKTOP_BROKER).as_deref() == Ok("1");
+        if retire_idle || server.inner.session_runtime.is_some() || server.inner.logind_observed {
             let monitor = server.clone();
             std::thread::Builder::new()
-                .name("operator-login-session".into())
-                .spawn(move || monitor.monitor_login_session())
+                .name("operator-lifetime".into())
+                .spawn(move || monitor.monitor_lifetime(retire_idle))
                 .map_err(Error::Io)?;
         }
         Ok(server)
@@ -256,6 +262,7 @@ impl BrokerServer {
                 close_lock: Mutex::new(()),
                 listener_closed: AtomicBool::new(false),
                 clients: AtomicUsize::new(0),
+                admissions: Mutex::new(0),
                 guard: parts.guard,
                 session_runtime,
                 logind_observed,
@@ -337,6 +344,16 @@ impl BrokerServer {
     /// Serve one accepted client on its own thread, or refuse it with
     /// `operator_client_limit`.
     pub fn admit(&self, mut channel: Box<dyn FrameChannel>) {
+        let mut admissions = self
+            .inner
+            .admissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.is_stopped() {
+            drop(admissions);
+            channel.close();
+            return;
+        }
         let admitted = self
             .inner
             .clients
@@ -344,6 +361,10 @@ impl BrokerServer {
                 (count < MAX_CLIENT_THREADS).then_some(count + 1)
             })
             .is_ok();
+        if admitted {
+            *admissions = admissions.wrapping_add(1);
+        }
+        drop(admissions);
         if !admitted {
             let refusal = error_response(
                 &AppError::new(
@@ -449,8 +470,30 @@ impl BrokerServer {
         }
     }
 
-    /// `_monitor_login_session`.
-    fn monitor_login_session(&self) {
+    /// Require a quiet interval, including short requests between samples.
+    /// Let a competing client wait for the decision without manufacturing a
+    /// client-limit refusal when the service still has work.
+    fn retire_if_idle(&self, previous: usize) -> bool {
+        let admissions = self
+            .inner
+            .admissions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *admissions != previous
+            || self.inner.clients.load(Ordering::SeqCst) != 0
+            || self.inner.service.prepare_desktop_retirement().is_err()
+        {
+            return false;
+        }
+        self.inner.stopped.store(true, Ordering::SeqCst);
+        // Closing the listener can wait for an accept in progress.
+        drop(admissions);
+        self.request_stop();
+        true
+    }
+
+    fn monitor_lifetime(&self, retire_idle: bool) {
+        let mut quiet = None;
         loop {
             let deadline = std::time::Instant::now() + LOGIN_CHECK_INTERVAL;
             while std::time::Instant::now() < deadline {
@@ -458,6 +501,20 @@ impl BrokerServer {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(100));
+            }
+            if retire_idle {
+                if quiet.is_some_and(|previous| self.retire_if_idle(previous)) {
+                    return;
+                }
+                let admissions = self
+                    .inner
+                    .admissions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                quiet = (self.inner.clients.load(Ordering::SeqCst) == 0).then_some(*admissions);
+            }
+            if !self.inner.logind_observed && self.inner.session_runtime.is_none() {
+                continue;
             }
             let logind_alive = if self.inner.logind_observed {
                 (self.inner.guard.logind)()
@@ -500,8 +557,8 @@ impl BrokerServer {
                 return Err(Error::Eof("desktop owner watch ended"));
             }
             let response = self.handle(channel, &request)?;
-            restart_after_response = get(&request, "action") == Some(&s("restart_for_native_auth"))
-                && get(&response, "ok") == Some(&Value::Bool(true));
+            restart_after_response =
+                is_restart(&request) && get(&response, "ok") == Some(&Value::Bool(true));
             Ok(response)
         })();
         let response = match response {
@@ -641,6 +698,7 @@ impl BrokerServer {
             return Ok(ok(dict([
                 ("broker", s("running")),
                 ("generation", s(&self.inner.generation)),
+                ("generation_bound_restart", Value::Bool(true)),
                 ("native_auth_available", Value::Bool(identity.is_some())),
                 (
                     "native_auth_identity",
@@ -651,6 +709,18 @@ impl BrokerServer {
             ])));
         }
         if is("restart_for_native_auth") {
+            return Ok(ok(service.prepare_legacy_restart()?));
+        }
+        if is("restart_generation") {
+            if required_string(request, "generation")? != self.inner.generation {
+                return Err(Error::App(
+                    AppError::new(
+                        "operator_broker_changed",
+                        "the operator broker changed before restart",
+                    )
+                    .with_hint("Check the current broker status before retrying."),
+                ));
+            }
             return Ok(ok(service.prepare_idle_restart()?));
         }
         if is("status") {
@@ -1132,6 +1202,11 @@ fn optional_preference_env(request: &Value, agent_scope: bool) -> Result<Vec<(St
     Ok(parsed)
 }
 
+fn is_restart(request: &Value) -> bool {
+    let action = get(request, "action");
+    action == Some(&s("restart_generation")) || action == Some(&s("restart_for_native_auth"))
+}
+
 fn protocol(message: &str) -> Error {
     Error::App(AppError::new("operator_protocol_error", message))
 }
@@ -1393,6 +1468,11 @@ pub fn main(
         Ok(server) => server,
         Err(error) => {
             report(stderr, &error);
+            if error.code() == Some("operator_broker_running")
+                && std::env::var_os(DESKTOP_BROKER).is_some()
+            {
+                return ELECTION_LOST;
+            }
             return 1;
         }
     };

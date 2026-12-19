@@ -12,8 +12,8 @@
 #
 # The deb Provides kassiber-command and Conflicts/Replaces kassiber-cli (both own
 # /usr/bin/kassiber). Its Depends drop the Tauri package's GTK/WebKitGTK and add what Rune
-# needs: xkbcommon, the Wayland client, the X11 libraries winit loads at run time, and a
-# Vulkan loader plus ICD (wgpu has no OpenGL fallback here).
+# needs: xkbcommon, the Wayland client, the X11 libraries Rune loads at run time, and a
+# Vulkan loader plus ICD (Rune uses Vulkan on Linux).
 #
 # NEEDS A LINUX RUNNER (ubuntu-22.04 for the glibc 2.35 floor): dpkg-deb, appimagetool,
 # readelf. `--stage-only` assembles and checks the trees without any of them (works on macOS
@@ -73,6 +73,7 @@ stage_tree() { # $1: root (a deb root or an AppDir's usr parent)
   install -m 0755 "$here/kassiber" "$root/usr/bin/kassiber"
   install -m 0755 "$kassiber_bin" "$root/usr/lib/Kassiber/binaries/kassiber-cli-$triple"
   install -m 0644 "$build_info" "$root/usr/lib/Kassiber/binaries/BUILD_INFO.json"
+  bash "$crate/packaging/licenses/notices.sh" > "$root/usr/lib/Kassiber/ThirdPartyNotices.txt"
   install -m 0644 "$here/Kassiber.desktop" "$root/usr/share/applications/Kassiber.desktop"
   local icons="$crate/packaging/icons" size
   # (portable: BSD install has no GNU -D)

@@ -19,6 +19,7 @@
 //! call.
 
 use std::io::{BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -744,6 +745,7 @@ pub(crate) struct DesktopBridgeTools<H: Host + 'static> {
     store: Arc<dyn BookStore>,
     client: Box<dyn Fn() -> BrokerClient<H> + Send + Sync>,
     session: Mutex<Option<Arc<Session>>>,
+    registered: AtomicBool,
     advertised_tools: Mutex<Vec<String>>,
 }
 
@@ -756,8 +758,22 @@ impl<H: Host + 'static> DesktopBridgeTools<H> {
             store,
             client,
             session: Mutex::new(None),
+            registered: AtomicBool::new(false),
             advertised_tools: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Use the existing heartbeat only. In particular, waiting for the host's
+    /// first tool call must never probe the broker or open a book.
+    pub(crate) fn idle_timeout(&self) -> Option<Duration> {
+        if !self.registered.load(Ordering::Acquire) {
+            return Some(Duration::from_secs(300));
+        }
+        // A book switch or encryption also ends the registration. Give the
+        // host time to request a fresh pairing without retaining any access.
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        (!session.as_ref().is_some_and(|session| session.alive()))
+            .then_some(Duration::from_secs(10))
     }
 
     fn fetch_descriptor(&self) -> Option<Value> {
@@ -798,6 +814,7 @@ impl<H: Host + 'static> DesktopBridgeTools<H> {
         let handle = client
             .open_desktop_agent_session()
             .map_err(crate::operator_cli::app_error)?;
+        self.registered.store(true, Ordering::Release);
         let session = Arc::new(Session {
             token: handle.token.clone(),
             handle: Mutex::new(handle),
@@ -1154,12 +1171,13 @@ impl<H: Host + 'static> ToolProvider for BookTools<H> {
 }
 
 /// `run_server(args)`: the stdio server until end of input; exit code 0.
-pub(crate) fn serve<P: ToolProvider + 'static>(
-    tools: P,
+pub(crate) fn serve(
+    tools: Arc<dyn ToolProvider>,
     version: &str,
     input: Box<dyn std::io::Read + Send>,
     output: Box<dyn Write + Send>,
     claim: bool,
+    idle_timeout: Option<&dyn Fn() -> Option<Duration>>,
 ) -> i32 {
     let (input, output): (Box<dyn std::io::Read + Send>, Box<dyn Write + Send>) = if claim {
         // Nothing else in the process can then read protocol input or
@@ -1172,8 +1190,13 @@ pub(crate) fn serve<P: ToolProvider + 'static>(
     } else {
         (input, output)
     };
-    let server = McpServer::new(Arc::new(tools), "kassiber", version).with_extension_prompt();
-    StdioLoop::new(Arc::new(server), input, output).run();
+    let server = McpServer::new(tools, "kassiber", version).with_extension_prompt();
+    let stdio = StdioLoop::new(Arc::new(server), input, output);
+    if let Some(timeout) = idle_timeout.filter(|_| claim) {
+        stdio.run_until_idle(timeout);
+    } else {
+        stdio.run();
+    }
     0
 }
 

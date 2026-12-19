@@ -5,7 +5,7 @@
 //! - [`runtime`]: the runtime directory, the endpoint, the startup
 //!   election, stale-socket recovery, and the listener and client ends;
 //! - [`build`]: the build identity brokers and clients compare;
-//! - [`client`]: the client wire for all 14 actions;
+//! - [`client`]: the broker client wire;
 //! - [`arguments`]: secret-bearing command arguments and durations;
 //! - [`service`]: leases, per-project queues and operation state (R6-2);
 //! - [`backoff`]: the persisted passphrase-attempt backoff;

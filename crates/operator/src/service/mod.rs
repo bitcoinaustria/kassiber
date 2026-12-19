@@ -45,6 +45,13 @@ pub const MIN_AGENT_CONTROL_BYTES: usize = 32;
 pub const MIN_AGENT_IDLE_TIMEOUT_SECONDS: i64 = 60;
 pub const MAX_REMEMBERED_AGENT_DENIALS: usize = 256;
 const OPERATION_STATUS_FRAME_HEADROOM: usize = 64 * 1024;
+const AGENT_STATUS_GRACE: Duration = Duration::from_secs(10);
+
+enum Restart {
+    GenerationBound,
+    Legacy,
+    Automatic,
+}
 
 /// Commands whose completion ends the lease, with the reason queued work
 /// is cancelled under.
@@ -141,6 +148,7 @@ pub(crate) struct Operation {
     pub(crate) result: Option<OperationResult>,
     pub(crate) output_error: Option<Value>,
     pub(crate) retained_result_bytes: usize,
+    agent_status_deadline: Option<Instant>,
     pub(crate) cancellation_requested: bool,
 }
 
@@ -193,6 +201,7 @@ impl Operation {
             result: None,
             output_error: None,
             retained_result_bytes: 0,
+            agent_status_deadline: None,
             cancellation_requested: false,
         }
     }
@@ -2452,14 +2461,36 @@ impl OperatorService {
 
     /// `prepare_idle_restart()`: stop new work when a handoff is safe.
     pub fn prepare_idle_restart(&self) -> Result<Value> {
+        self.prepare_restart(Restart::GenerationBound)
+    }
+
+    pub(crate) fn prepare_legacy_restart(&self) -> Result<Value> {
+        self.prepare_restart(Restart::Legacy)
+    }
+
+    pub(crate) fn prepare_desktop_retirement(&self) -> Result<Value> {
+        self.prepare_restart(Restart::Automatic)
+    }
+
+    fn prepare_restart(&self, restart: Restart) -> Result<Value> {
         let mut state = self.state();
-        let active_operation = state
-            .operations
-            .values()
-            .any(|operation| !operation.state.is_terminal());
+        // Status and cancellation are observations. Neither proves that a
+        // terminal client delivered output to its caller, so any retained
+        // terminal record protects recovery until eviction or explicit stop.
+        // Agent calls only need a bounded window for a final state poll.
+        let now = Instant::now();
+        let active_operation = state.operations.values().any(|operation| {
+            !operation.state.is_terminal()
+                || (matches!(restart, Restart::Automatic)
+                    && operation
+                        .agent_status_deadline
+                        .is_none_or(|deadline| now < deadline))
+        });
         if !state.leases.is_empty()
             || active_operation
-            || state.active_project_transitions > 0
+            // Gate users include janitor and worker transitions allowed during
+            // close. They can still requeue a failed release after draining it.
+            || state.gates.values().any(|(_, users)| *users != 0)
             || !state.pending_owner_releases.is_empty()
             || !state.pending_manual_restores.is_empty()
             || state.close_in_progress
@@ -2473,6 +2504,17 @@ impl OperatorService {
                     "Wait for active work and cleanup to finish, then lock all leases before retrying Touch ID.",
                 )
                 .retryable(true),
+            ));
+        }
+        // A legacy request may have targeted a different broker. Check the
+        // cache under the same lock that closes admission to new work.
+        if matches!(restart, Restart::Legacy) && !state.operations.is_empty() {
+            return Err(Error::App(
+                app(
+                    "operator_broker_generation_required",
+                    "discarding cached results requires a request that identifies this broker",
+                )
+                .with_hint("Collect any needed results, then run `kassiber operator stop` with the current CLI."),
             ));
         }
         state.closed = true;
@@ -2610,6 +2652,10 @@ impl OperatorService {
         }
         operation.result = result;
         operation.finished_at = Some(now_iso());
+        operation.agent_status_deadline = operation
+            .agent_session_id
+            .as_ref()
+            .map(|_| Instant::now() + AGENT_STATUS_GRACE);
         operation.secret_arguments.clear();
     }
 

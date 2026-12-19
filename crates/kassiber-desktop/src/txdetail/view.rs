@@ -786,6 +786,17 @@ pub fn tab_width() -> f32 {
     TAB_W.with(|c| c.get())
 }
 
+fn dock_width(app: &App, cx: &Cx<App>) -> f32 {
+    if app.detail.maximized {
+        // The page contents can still overflow their column after resizing.
+        // Their parent owns the available width throughout graph expansion.
+        cx.layout_size("page-dock-row")
+            .map_or(app.detail.width, |[w, _]| w)
+    } else {
+        clamp(app.detail.width, app.shell.window_w)
+    }
+}
+
 fn body(
     app: &App,
     cx: &mut Cx<App>,
@@ -793,7 +804,7 @@ fn body(
     o: &Open,
     r: &Value,
     layer: &mut Vec<El>,
-    sheet: bool,
+    dock_width: Option<f32>,
 ) -> El {
     // `(pair ? 1 : 0) + (loanMark ? 1 : 0) + linkedLoanMarks.length`; loan marks come only from the
     // Transactions page's host.
@@ -880,10 +891,13 @@ fn body(
     );
     // Two columns once the detail container is at least 72 rem wide:
     // `grid-cols-[minmax(0,1fr)_minmax(400px,460px)]` (CSS px; the right column takes its 460).
-    let wide = cx
-        .layout_size("txd-scroll")
-        .map(|[w, _]| w >= tk.r(72.0))
-        .unwrap_or(false);
+    // Choose columns from this frame's dock width, less its left border. Using the
+    // previous scroll width briefly sizes the graph and tabs for the wrong layout.
+    let width = match dock_width {
+        Some(w) => w - 1.0,
+        None => cx.layout_size("txd-scroll").map_or(0.0, |[w, _]| w),
+    };
+    let wide = width >= tk.r(72.0);
     let grid = if wide {
         row()
             .w_full()
@@ -900,9 +914,8 @@ fn body(
     } else {
         tk.r(1.0)
     };
-    let _ = sheet;
     let mut content = col().w_full();
-    if !sheet {
+    if dock_width.is_some() {
         // Hosted: the header scrolls away with the body.
         content = content.child(super::header::header(app, tk, o, r, false));
     }
@@ -928,6 +941,7 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             .map(|[w, _]| w)
             .unwrap_or(app.shell.window_w),
     );
+    let width = (!sheet).then(|| dock_width(app, cx));
     let mut panel = col()
         .key("txd-panel")
         .role("complementary")
@@ -955,11 +969,11 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
                 panel = panel.child(super::header::header(app, tk, o, r, true));
             }
             panel = panel
-                .child(body(app, cx, tk, o, r, layer, sheet))
+                .child(body(app, cx, tk, o, r, layer, width))
                 .child(footer(app, tk, o));
         }
     }
-    if sheet {
+    let Some(w) = width else {
         layer.push(
             crate::shell::sheet_backdrop(tk, "txd-sheet-scrim")
                 .on_press(super::close)
@@ -993,26 +1007,17 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         // Nested dialogs must sit above the sheet and its backdrop.
         super::dialogs::mount(app, tk, o, layer);
         return None;
-    }
+    };
     // `border-l`: a CSS border, so the panel's content starts after it.
     super::dialogs::mount(app, tk, o, layer);
-    let mut outer = row()
+    let outer = row()
         .key("txd-dock")
+        .w(w)
+        .min_w(w)
         .h_full()
         .min_h(0.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
         .border_layout();
-    outer = if app.detail.maximized {
-        // Maximized: the panel takes the whole page column (the page squeezes to nothing).
-        let w = cx.layout_size("app-main").map(|[w, _]| w).unwrap_or(0.0)
-            + cx.layout_size("txd-dock")
-                .map(|[w, _]| w)
-                .unwrap_or(app.detail.width);
-        outer.w(w).min_w(w)
-    } else {
-        let w = clamp(app.detail.width, app.shell.window_w);
-        outer.w(w).min_w(w)
-    };
     Some(
         outer
             .child(resize_handle(tk))
@@ -1024,4 +1029,89 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
 /// and controls leave the accessibility tree as the web's do).
 pub fn page_hidden(app: &App) -> bool {
     app.detail.open.is_some() && app.detail.maximized && !sheet_mode(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail_window() -> rune::Runtime<App> {
+        let size = (1750., 1100.);
+        let spec = rune::AppSpec::new("detail", size, crate::app::tests::quiet_app, |app, cx| {
+            let panel = dock(app, cx, &app.tk(), &mut Vec::new()).unwrap();
+            // During expansion the page contents can still have their pre-resize width.
+            let main =
+                col()
+                    .key("app-main")
+                    .w_full()
+                    .min_w(if app.graph.expanded { 850. } else { 0. });
+            row()
+                .key("page-dock-row")
+                .w_full()
+                .h_full()
+                .child(col().grow(1.).w(0.).min_w(0.).child(main))
+                .child(panel)
+        });
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.state.shell.window_w = size.0;
+        rt.state.prefs.scale = 1.1;
+        rt.state.prefs.ai_features = false;
+        let mut open = Open::new("row", Tab::Details, vec![]);
+        open.record = Some(serde_json::json!({"id":"row","chain":"bitcoin"}));
+        rt.state.detail.open = Some(Box::new(open));
+        rt.frame(1. / 60.);
+        rt
+    }
+
+    fn right_edge(rt: &rune::Runtime<App>, key: &str) -> f32 {
+        let rect = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+            .rect;
+        rect[0] + rect[2]
+    }
+
+    #[test]
+    fn maximizing_details_fits_all_tabs_on_the_first_frame() {
+        let mut rt = detail_window();
+        rt.click("txd-maximize");
+        assert!(rt.state.detail.maximized);
+        assert!(right_edge(&rt, "txd-tab-linked") <= right_edge(&rt, "txd-tabs"));
+    }
+
+    #[test]
+    fn expanded_graph_stays_inside_the_page_after_widening_the_dock() {
+        let mut rt = detail_window();
+        rt.update(|app, tx| {
+            tx.instant();
+            app.detail.width = 1100.;
+        });
+        rt.frame(1. / 60.);
+        rt.update(crate::txdetail::graph::expand);
+        rt.frame(1. / 60.);
+        rt.update(|app, tx| {
+            crate::txdetail::graph::poll(app, tx);
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.detail.maximized);
+        assert!(crate::txdetail::graph::focus_shown(&rt.state));
+        // The spring is still moving. Test its destination rather than an intermediate frame.
+        let target = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("graph-focus"))
+            .unwrap()
+            .target;
+        let page = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("page-dock-row"))
+            .unwrap()
+            .target;
+        // Allow the dock's one-pixel border.
+        assert!((target[0] - page[0]).abs() <= 1.);
+        assert!((target[0] + target[2] - page[0] - page[2]).abs() <= 1.);
+    }
 }

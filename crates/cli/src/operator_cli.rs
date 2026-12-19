@@ -482,6 +482,11 @@ fn submit_and_wait<H: Host>(
         );
     }
     let _ = out.stderr.flush();
+    // Admission replies (including replays) carry broker_build but omit
+    // output. Reconciliation already returned the full status.
+    if get(&accepted, "broker_build").is_none() && terminal_status(&accepted) {
+        return Ok(deliver(&accepted, &operation_id, out));
+    }
     let completed = match wait(client, waiting.as_ref(), &operation_id)? {
         Some(completed) => completed,
         None => return interrupted(client, &operation_id, out),
@@ -508,9 +513,16 @@ fn interrupted<H: Host>(
     Ok(130)
 }
 
-/// `client.wait(operation_id)` that gives up when Ctrl-C arrives (`None`):
-/// Python's `KeyboardInterrupt` cancels instead of reporting a state the
-/// caller never saw.
+fn terminal_status(status: &Value) -> bool {
+    as_str(get(status, "state")).is_some_and(|state| {
+        kassiber_operator::client::TERMINAL_OPERATION_STATES
+            .iter()
+            .any(|terminal| state.is(terminal))
+    })
+}
+
+/// Ctrl-C cancels pending work. A terminal reply already delivered by the
+/// broker wins the race, since it may be the caller's last copy of the result.
 fn wait<H: Host>(
     client: &BrokerClient<H>,
     waiting: &dyn Waiting,
@@ -522,15 +534,18 @@ fn wait<H: Host>(
             return Ok(None);
         }
         let status = client.operation_status(operation_id).map_err(app_error)?;
+        if terminal_status(&status) {
+            // A lost poll says nothing about whether the work is still queued.
+            if get(&status, "state") == Some(&s("result_unknown"))
+                && get(&status, "reason") == Some(&s("broker_unreachable"))
+                && waiting.interrupted()
+            {
+                return Ok(None);
+            }
+            return Ok(Some(status));
+        }
         if waiting.interrupted() {
             return Ok(None);
-        }
-        if as_str(get(&status, "state")).is_some_and(|state| {
-            kassiber_operator::client::TERMINAL_OPERATION_STATES
-                .iter()
-                .any(|terminal| state.is(terminal))
-        }) {
-            return Ok(Some(status));
         }
         waiting.sleep(std::time::Duration::from_secs_f64(delay));
         delay = (delay * 1.4).min(0.5);
@@ -891,7 +906,10 @@ mod tests {
                 ))),
             }
         }
-        fn launch_broker(&self) -> kassiber_operator::Result<()> {
+        fn launch_broker(
+            &self,
+            _: bool,
+        ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
             panic!("an ordinary command must never start a broker")
         }
         fn startup_timeout(&self) -> std::time::Duration {
@@ -977,6 +995,80 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(get(&sent[0], "action"), Some(&s("ping")));
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn reconciled_result_survives_a_lost_connection() {
+        let endpoint = Endpoint::default();
+        let ping = kassiber_pytext::loads(
+            r#"{"ok":true,"data":{"generation":"g","build":{"version":"1","origin":"this"},"caller_context":true}}"#,
+        ).unwrap();
+        let completed = kassiber_pytext::loads(
+            r#"{"ok":true,"data":{"operation_id":"g.client.00000000000000000000000000000000","state":"completed","stdout":"saved","stderr":"done","exit_code":0}}"#,
+        ).unwrap();
+        // Lose the initial submission reply and the retry, then recover the
+        // result through status. No broker remains to answer a second poll.
+        endpoint.connections.lock().unwrap().extend([
+            Some(vec![ping]),
+            None,
+            None,
+            Some(vec![completed]),
+        ]);
+        let (result, sent, stderr) = submit(endpoint);
+        assert_eq!(result.unwrap(), 0);
+        assert!(stderr.ends_with(b"done"));
+        assert_eq!(
+            get(sent.last().unwrap(), "action"),
+            Some(&s("operation_status"))
+        );
+    }
+
+    struct DuringPoll(std::cell::Cell<bool>);
+    impl Waiting for DuringPoll {
+        fn interrupted(&self) -> bool {
+            self.0.replace(true)
+        }
+        fn sleep(&self, _: std::time::Duration) {
+            panic!("unexpected second poll")
+        }
+    }
+
+    #[test]
+    fn ctrl_c_during_a_failed_poll_requests_cancellation() {
+        let endpoint = Endpoint::default();
+        endpoint
+            .connections
+            .lock()
+            .unwrap()
+            .extend([Some(vec![]), Some(vec![])]);
+        let client = BrokerClient::new(endpoint);
+        let id = PyStr::from("g.client.x");
+        let status = wait(&client, &Never, &id).unwrap().unwrap();
+        assert_eq!(get(&status, "reason"), Some(&s("broker_unreachable")));
+        assert!(wait(&client, &DuringPoll(std::cell::Cell::new(false)), &id)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn ctrl_c_during_a_final_poll_preserves_the_result() {
+        let endpoint = Endpoint::default();
+        let reply =
+            kassiber_pytext::loads(r#"{"ok":true,"data":{"state":"completed","stdout":"saved"}}"#)
+                .unwrap();
+        endpoint
+            .connections
+            .lock()
+            .unwrap()
+            .push_back(Some(vec![reply]));
+        let status = wait(
+            &BrokerClient::new(endpoint),
+            &DuringPoll(std::cell::Cell::new(false)),
+            &PyStr::from("g.client.x"),
+        )
+        .unwrap()
+        .expect("completed result");
+        assert_eq!(get(&status, "stdout"), Some(&s("saved")));
     }
 
     #[test]

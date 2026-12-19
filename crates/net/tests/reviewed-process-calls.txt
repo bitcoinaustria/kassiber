@@ -25,7 +25,7 @@ crates/kassiber/src/real_store/journals/hybrid.rs|replay|Command::new(std::env::
 # std launch behind kassiber-ipc's explicit-inheritance builder, and its tests.
 crates/ipc/src/process.rs|spawn|let mut child = std::process::Command::new(&command.program);
 crates/ipc/src/process.rs|shell|let mut command = ChildCommand::new("/bin/sh");
-crates/operator/src/client.rs|launch_broker|let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
+crates/operator/src/client.rs|spawn_broker|let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
 # R6-2 broker children: this executable re-run with the lease and secret pipes.
 crates/operator/src/runner.rs|run_inner|let mut command = ChildCommand::new(&self.program);
 # R6-3 agent-session labels on macOS: `/bin/ps` with a fixed PATH and the C locale.

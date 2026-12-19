@@ -416,6 +416,47 @@ fn string_and_integer_ids_are_echoed_as_sent() {
 }
 
 #[test]
+fn a_call_completed_between_polls_gets_a_full_idle_grace() {
+    let shared = StdioLoop::new(
+        Arc::new(server(Fake::open())),
+        Box::new(std::io::empty()),
+        Box::new(Sink::default()),
+    )
+    .shared;
+    let start = Instant::now();
+    assert!(!shared
+        .state()
+        .idle_expired(Some(Duration::from_secs(300)), start));
+    let dispatch = Dispatch {
+        shared: shared.clone(),
+        drain: SHUTDOWN_DRAIN,
+    };
+    let (calls, queue) = channel();
+    let (done, _) = channel();
+    dispatch.accept(
+        parse(&modern(
+            "1",
+            "tools/call",
+            r#""name":"echo","arguments":{}"#,
+        )),
+        &calls,
+    );
+    calls.send(None).unwrap();
+    run_calls(&shared, &queue, &done);
+
+    let ended = start + Duration::from_secs(100);
+    let grace = Some(Duration::from_secs(10));
+    assert!(!shared.state().idle_expired(grace, ended));
+    dispatch.accept(parse(&request("2", "ping", "")), &calls);
+    assert!(!shared
+        .state()
+        .idle_expired(grace, ended + Duration::from_secs(9)));
+    assert!(shared
+        .state()
+        .idle_expired(grace, ended + Duration::from_secs(10)));
+}
+
+#[test]
 fn every_accepted_call_is_answered_before_exit_on_eof() {
     let responses = serve_lines(
         server(Fake::open()),

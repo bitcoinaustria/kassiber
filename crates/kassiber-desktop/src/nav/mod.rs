@@ -12,8 +12,7 @@
 //!   unless something under the pointer scrolls or pans sideways ([`swipe_area`] on the page's
 //!   scroll view, and [`swipe::Swipe`] for the decision). While the fingers move, a round arrow
 //!   slides in from the page's edge and fills in once a release would navigate ([`affordance`]).
-//!   macOS three-finger swipes aren't reported to the app (Rune's winit has no
-//!   `swipeWithEvent:`), so only the two-finger setting works.
+//!   Rune maps macOS `swipeWithEvent:` gestures to the Back and Forward buttons above.
 
 pub mod swipe;
 

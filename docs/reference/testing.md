@@ -40,6 +40,131 @@ Daemon-backed desktop development runs the same binary. Build it with
 (see the [desktop README](../../crates/kassiber-desktop/README.md#run-it)).
 Keep tests and exploratory commands on disposable data roots.
 
+## Local Verus proofs
+
+[Verus](https://github.com/verus-lang/verus) checks selected calculations and
+decisions for every input satisfying their stated preconditions. Run the proofs
+alongside the ledger, custody and report tests. The proofs need no book or fixtures.
+
+On Linux or macOS (x86_64 or arm64), install the pinned Rust toolchain with
+rustup as above. The first command downloads the pinned Verus archive from
+GitHub, checks its [SHA-256](../../dev/verus/releases.sha256), installs it
+under `${XDG_DATA_HOME:-$HOME/.local/share}/kassiber-verus` and runs all suites.
+It needs `curl`, `unzip` and either `sha256sum` or `shasum`. For offline setup
+pass the downloaded ZIP path after `--install`. The installer extracts the
+verified archive into a private staging directory on the destination
+filesystem and publishes the complete directory in one rename. After an
+interruption, rerun `--install`. Each version and archive digest has its
+own installation, shared across worktrees.
+
+```bash
+./scripts/verify.sh --install
+./scripts/verify.sh
+./scripts/verify.sh tax
+./scripts/verify.sh custody
+./scripts/verify.sh reports
+```
+
+Verification runs offline. The local quality gate runs all suites once
+Verus is installed for the current operating system and CPU architecture.
+It skips proofs if the data directory contains only builds for other platforms.
+Running the check directly requires the pinned tool. After a pin change,
+rerun `--install`. [Accounting verification in CI](#accounting-verification-in-ci)
+installs Verus separately. Packaging and release workflows do not run it.
+
+| Suite | What the proof checks |
+| --- | --- |
+| [Tax](../../dev/verus/tax.rs) | The first Austrian disposal fee rounds down proportionally without overflow and both fees fit their slices, given positive gross and a first slice within it. The Austrian timestamp cutoff is strict and unreadable instants fail. Elapsed days round toward negative infinity. Gregorian month lengths and leap years agree for years 1–9999 and months 1–12. |
+| [Tax lots](../../dev/verus/lots.rs) | Given positive original quantities and a valid time bound, FIFO finds the first available lot or exhausts the eligible prefix. Reservation, fragment consumption and write-back preserve prior consumption plus the next fragment plus the remainder, and leave other slots unchanged. A wallet portion keeps its lot id and total quantity when moved to the same lot at the destination. |
+| [Cost basis](../../dev/verus/basis.rs) | Wallet debits, credits and disposed basis balance over arbitrary transfers when operations are exact. The invariant accounts separately for rounding and the write-off on emptying a wallet. Austrian routing rejects ambiguous unmarked disposals. Only Neu lots of the same pool qualify for sync. Proportional additions, average and disposal deductions use the specified order of decimal operations. |
+| [Custody](../../dev/verus/custody.rs) | The fee-inclusive withdrawal ceiling is the largest whole msat within 1% and 100,000 sat. Each step of a reviewed shared payment consumes as much payment as fits and emits contiguous ranges covering the sender's residual exactly once. The slice must be positive with nonnegative start, the remaining payment a nonnegative signed 64-bit amount and their start-plus-payment sum representable in `i128`. |
+| [Custody FIFO](../../dev/verus/fifo.rs) | For finite lists of nonnegative capacities and a nonnegative request, both cursors advance over the same contiguous interval. Each nonempty step exhausts the request or a bucket. Skips, including zero buckets, preserve the position. Accepted requests terminate exactly at the requested amount. |
+| [Tax eligibility](../../dev/verus/eligibility.rs) | Suspended residuals and tied claims stay ineligible. Direct holds, pool barriers, blocked source and target anchors, inbound receipts, fee-only rows and held transfer legs have separate guards. A distinct event at the barrier timestamp cannot use the same-event exception. An ordinary unmatched outbound can still be `external_presumed` under existing policy. |
+| [Reports](../../dev/verus/reports.rs) | Strict admission requires a valid network and country, applicable Austrian checks, no component, quantity or collateral blockers, and current journals. The draft result cannot grant strict admission. Separate checks cover freshness including incomplete Silent Payments scans, the snapshot ready flag and the year handoff quarantine cutoff. |
+
+The [assembler](../../dev/verus/assemble.rs) reads the current source on every
+run and inserts selected bodies into a temporary crate. Review the
+`*_assembly.rs` adapters as part of the proof boundary. They reduce lookups
+to input values, map text states to enums and translate unsupported Rust
+operations. The FIFO adapter compares both loops and represents BigInt
+offsets as mathematical integers. The tax proof trusts Rust's documented
+`div_ceil` and `div_euclid` semantics for positive divisors.
+
+Lot quantities assume integer msat in the exact Decimal range, where the
+13-place comparison distinguishes adjacent units. For fiat, arithmetic
+operations are opaque functions. The proofs check their composition and
+give conditional identities for exact arithmetic. They do not bound RP2
+rounding drift. Callers establishing preconditions, classification of raw
+evidence, SQL results, export routing, serialization and legal policy still
+need review and tests. The snapshot and individual export guards have
+different scopes.
+
+Two additional checks can be run separately from the local gate.
+
+- `./dev/verus/production.sh` compares the compiled Rust APIs with an
+  independent calculation on synthetic books. It also checks FIFO interval
+  intersections, quantities above `u128`, repeated transfers with fees,
+  Austrian rounding and disputed claims. One scenario follows a change
+  in reviewed custody through projection, request construction and the
+  schema-2 ledger, then checks the result after undoing the change.
+- `./dev/verus/test.sh` injects mistakes into disposable source copies and
+  requires specific proof failures or source mismatch errors. Run it after
+  changing the harness or proofs.
+
+If a source boundary moves, review the extraction with the implementation.
+For a failed proof, check the contract and the Rust change before changing
+either. When updating Rust, choose a matching Verus release
+and review the version in the script and the archive digests together.
+
+### Generated accounting histories
+
+The [local runner](../../dev/verus/production.sh) needs the pinned Rust
+toolchain and the locked Cargo dependencies in the local cache. It builds
+optimized libraries offline. It needs no Verus installation or stored book.
+
+```bash
+./dev/verus/production.sh                   # 100 seeds, 1,500 books
+./dev/verus/production.sh 10000             # 150,000 books
+./dev/verus/production.sh 1 437             # replay seed 437
+./dev/verus/production.sh --extended 1 437  # replay the longer history
+```
+
+Each seed exercises FIFO, LIFO, HIFO and LOFO in three settings, with a
+global pool, separate wallets and the US transition from global to wallet
+accounting. Three more books cover global and per-wallet moving averages
+and separate Austrian Neu pools. The [reference calculation](../../dev/verus/histories.rs)
+sorts individual units carrying their acquisition ids. Each book uses one
+unit size from 1 msat to 1 BTC. An exact rational share of pool basis moves
+with the principal. Fees consume units first. The comparison checks the
+sequence of fragments, acquisition and event ids, holding period classification,
+quantities, proceeds, basis, gains and remaining wallet holdings. Global
+and Austrian books sell all remaining units to expose their basis.
+
+Quantities, proceeds and lot costs must match exactly. For these bounded
+examples the comparison allows an absolute difference of at most 10⁻²²
+fiat units in average costs and derived gains to accommodate RP2 rounding.
+This is a test threshold, not a general error bound. Failures print a replay
+command. Check the generated inputs, reference assumptions and engine
+output before treating a difference as a product defect.
+
+### Accounting verification in CI
+
+The [accounting workflow](../../.github/workflows/accounting-verification.yml)
+uses synthetic inputs and runs independently of packaging and releases.
+
+- On a `ci-full` pull request, the required check runs the proofs and compares
+  1,500 books using fixed seeds 0–99. Fast `ci` and pushes to `main` skip it.
+- Every Sunday at 05:23 UTC on `main`, and when started manually from the
+  Actions tab, the workflow runs the proofs, compares 1,500,000 books, adds
+  15,000 extended books and runs the mutation checks. Extended books have
+  110 generated operations instead of 22, before any closing sales.
+
+Each long run starts at its GitHub run number multiplied by 100,000. It uses
+100,000 consecutive seeds and extends the first 1,000. Re-running a failed
+workflow keeps the same range. The run summary records the first seed and
+any failing history's replay command. Run that command locally at the
+tested commit to reproduce the comparison.
+
 ## Tax engine backends
 
 There is one tax engine, `tax-engine/core` (see the [tax engine](tax-engine.md)).
@@ -360,7 +485,8 @@ labels on the pull request's head at that moment:
 
 - `ci` is the fast lane: `ci.yml`'s Rust crates, tooling and Linux desktop
   jobs.
-- `ci-full` adds the full lane: the chain-observer harness, the macOS and
+- `ci-full` adds [accounting verification](#accounting-verification-in-ci),
+  the chain-observer harness, the macOS and
   Windows desktop builds, and `credential-platforms.yml`,
   `linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
   filter). The Windows credential job also tests write-through file creation,
@@ -373,8 +499,8 @@ no checks for its head. Another label starts a run whose jobs skip and whose
 `required` fails with "CI was not requested for this head" (a skipped
 `required` would read as passing), even on a head an earlier requested run
 passed; add a CI label again then. Pushes to `main` run the full lane of
-`ci.yml`, and `.github/workflows/integration.yml` runs the fast replay lane
-nightly on `main` (or on demand for any branch with
+`ci.yml` except the PR accounting job. `.github/workflows/integration.yml`
+runs the fast replay lane nightly on `main` (or on demand for any branch with
 `gh workflow run integration.yml --ref <branch> -f lane=fast`).
 On pull requests, `ci.yml`'s `Rust crates` and `Chain observers` jobs run on
 Blacksmith; `push` to `main`, trivial orchestration jobs (`ci-label`,
@@ -412,20 +538,16 @@ that each fetch only the locked test data they read (`--only` / `--exclude`):
    and, when needed, fetches the test data and runs the
    [chain-observer](#dependency-chain-observer-oracle) and
    [chain-analysis](#local-chain-analysis-oracle) regtest lanes.
-5. The stable `required` aggregate succeeds only when every required job
+5. `Accounting verification` runs the short comparison and proofs only on
+   `ci-full` pull requests.
+6. The stable `required` aggregate succeeds only when every required job
    passes. Platform credential jobs keep their separate credential/packaging
    path filter. `prerelease-binaries.yml` builds the CLI and desktop packages
    (unpublished, `dev` channel) on pull requests that touch Rust, packaging or
    release paths.
 
-A requested run on a pull request whose base is another pull request's branch
-(a stacked layer) is a fast lane: `Chain observers` and the macOS and
-Windows desktop builds are skipped, and `required` accepts those skips. Pull
-requests into `main` and pushes to `main` run every job. A stack pays the full
-lane on the layer that targets `main`, and each later layer pays it once it is
-retargeted there, so stacked layers must target the branch below them, not
-`main`. `prerelease-binaries.yml` skips its package builds on stacked layers
-the same way.
+The label determines the PR lane for every base branch, including stacked
+pull requests.
 
 Starting `ci` by hand (workflow_dispatch, on any branch) runs only the desktop
 app checks on the chosen OS (`windows-latest` by default). Use it for the
@@ -434,13 +556,15 @@ without the full cloud lane:
 `gh workflow run ci.yml --ref <branch> -f desktop_os=windows-latest`.
 
 Every job that compiles Rust first installs the toolchain `rust-toolchain.toml`
-pins and restores a Cargo cache of the registry and the dependency builds (the
+pins. The accounting job builds only the libraries its offline runner needs.
+The other Rust checks restore a Cargo cache of the registry and dependency builds (the
 workspace's own crates rebuild after every checkout). Each job keeps its own
 key, and only pushes to `main` save, so pull requests restore `main`'s cache.
 Release builds take no cache. PR pushes use a concurrency group and cancel
 superseded CI; test failures are never broadly retried.
 
-The local `./scripts/quality-gate.sh` runs the same checks serially: fmt,
+The local `./scripts/quality-gate.sh` first runs the
+[Verus proofs](#local-verus-proofs) when installed. It runs the other checks serially: fmt,
 clippy, the workspace tests, the mutation catalog `check`, the ledger-features
 and CLI-archive checks, the tooling tests, the `test-observer`-gated
 `kassiber-net` targets and `kassiber` harness tests, the no-test-tape check,

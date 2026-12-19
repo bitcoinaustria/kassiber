@@ -2403,7 +2403,7 @@ fn build_display_row(
                     // Rebuilding this row inside the virtual list can take
                     // another layout pass after the scroll request.
                     tx.scroll_into_view("wallets-archive");
-                    if tx.focused() == Some("wallets-archive") {
+                    if tx.focus_visible() {
                         tx.focus_when_shown("wallets-archive", true);
                     }
                 });

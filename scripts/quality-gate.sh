@@ -26,6 +26,10 @@ case "$RUSTC_VERSION" in
     exit 2
     ;;
 esac
+# Developer opt-in. Never install tools from the gate or run proofs in CI.
+if [ -z "${CI:-}" ]; then
+  run ./scripts/verify.sh --if-installed
+fi
 # Tests read generated data the lock pins (docs/reference/testing.md).
 ./scripts/fetch-test-data.sh --check
 
