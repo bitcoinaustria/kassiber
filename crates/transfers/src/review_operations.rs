@@ -436,9 +436,13 @@ pub fn normalize(operations: &Value) -> Result<Value> {
         p2p_operations(&operations)?;
         return Ok(Value::List(operations));
     }
-    if operations.len() > MAX_OPERATIONS
-        || operations.iter().any(|op| get(op, "exact_match").is_some())
-    {
+    let exact_batch = operations.iter().any(|op| get(op, "exact_match").is_some());
+    if !exact_batch && operations.len() > MAX_OPERATIONS {
+        return Err(error(format!(
+            "Review requires 1 to {MAX_OPERATIONS} operations"
+        )));
+    }
+    if exact_batch {
         let mut legs = BTreeSet::new();
         for op in &operations {
             if get(op, "type") != Some(&s("pair"))

@@ -126,3 +126,31 @@ fn shared_answers_bind_an_explicit_bounded_set_and_exact_amounts() {
     assert!(normalize_json(&serde_json::json!([undo])).is_ok());
     assert!(normalize_json(&serde_json::json!([op, undo])).is_err());
 }
+
+#[test]
+fn the_larger_pair_batch_requires_disjoint_explicit_exact_matches() {
+    let pair = |i| {
+        dict([
+            ("type", s("pair")),
+            ("out_transaction_id", s(format!("out-{i}"))),
+            ("in_transaction_id", s(format!("in-{i}"))),
+            ("policy", s("carrying-value")),
+            ("pair_kind", s("manual")),
+            ("reason", s("Reviewed complete transfer")),
+            ("exact_match", Value::Bool(true)),
+        ])
+    };
+    let mut batch: Vec<_> = (0..250).map(pair).collect();
+    normalize(&Value::List(batch.clone())).unwrap();
+    batch.push(pair(250));
+    assert!(normalize(&Value::List(batch.clone())).is_err());
+    batch.truncate(51);
+    batch[50] = pair(0);
+    assert!(normalize(&Value::List(batch.clone())).is_err());
+    batch[50] = dict([
+        ("type", s("exclude")),
+        ("transaction_id", s("other")),
+        ("reason", s("Unrelated")),
+    ]);
+    assert!(normalize(&Value::List(batch)).is_err());
+}
