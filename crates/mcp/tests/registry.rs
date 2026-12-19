@@ -210,6 +210,14 @@ fn frozen_residuals(definition: &mut Value) {
         );
         *required = Value::List(vec![s("target_transaction")]);
     }
+    if name == "transfers_list" {
+        let Some(Value::Str(description)) = at(definition, "description") else {
+            panic!("missing transfers description");
+        };
+        *description = description.as_str().unwrap()
+            .strip_suffix(" For purchases, sales, P2P and swaps compared with market prices and fees, set economics=true.")
+            .expect("opt-in economics read").into();
+    }
     if name == "review_plan" {
         let Some(Value::Str(description)) = at(definition, "description") else {
             panic!("missing plan description");
@@ -351,6 +359,28 @@ fn frozen_residuals(definition: &mut Value) {
             };
             assert!(choices.contains(&s("extension-authoring")));
             drop_choice(properties, "name", "extension-authoring");
+        }
+        "transfers_list" => {
+            // Economics is an opt-in page on the existing local read.
+            assert_eq!(field(field(properties, "economics"), "type"), &s("boolean"));
+            assert_eq!(
+                field(field(properties, "limit"), "maximum"),
+                &Value::Int(250.into())
+            );
+            for name in ["offset", "annual_index"] {
+                assert_eq!(field(field(properties, name), "type"), &s("integer"));
+                assert_eq!(
+                    field(field(properties, name), "minimum"),
+                    &Value::Int(0.into())
+                );
+            }
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(key, _)| {
+                    !["economics", "limit", "offset", "annual_index"]
+                        .iter()
+                        .any(|name| *key == Key::from(*name))
+                });
+            }
         }
         "transfers_pair" | "transfers_update" | "review_plan" => {
             if let Value::Dict(fields) = properties {

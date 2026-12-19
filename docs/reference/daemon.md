@@ -462,8 +462,10 @@ the same class of data as `ui.transfers.list`. `ui.transfers.suggest` and
 (`excluded_by_active_pair`, `excluded_by_dismissal`,
 `excluded_already_journaled`), so an empty candidate list is explained.
 
-`ui.transfers.list` is the desktop's pair list: the CLI's `transfers list`
-rows. With `priced: true` (the Transfers screen) it adds each leg's
+## Transfer pairs and exchange economics
+
+`ui.transfers.list` normally returns the CLI's `transfers list` rows under
+`pairs`. With `priced: true` (the Transfers screen) it adds each leg's
 `fiat_value` and, for linking a transfer part by part,
 each leg's `unlinked_msat` (its transaction's principal less what the active
 pairs allocate from or to it) and each pair's `shares_legs` (true only for a
@@ -471,10 +473,56 @@ same-asset `manual`, `coinjoin` or `whirlpool` pair at carrying value, the
 pairs whose transactions may take further pairs). Both are read-only
 projections of the stored allocations and say nothing about tax or
 ownership: an uncovered amount is not a disposal, a fee or income, and how
-the journals treat it is read from the quarantine. Without `priced` the rows
-keep the shape the assistant reads; `docs/reference/ai.md`
-describes the fields until the skill references change. A further pair is
-still planned and validated in full. `ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
+the journals treat it is read from the quarantine. A further pair is
+still planned and validated in full.
+
+With `{"economics":true}`, `ui.transfers.list` returns the same local analysis
+as `kassiber --machine transfers list --economics`. It cannot be combined with
+`priced: true` or `include_unlinked: true`. The response data contains
+`input_version`, `currency`, `journal_current`, `events`, `annual`, `total`,
+`skipped`, `inactive_count` and `next_offset`. The two counts distinguish
+unusable observations or links from outdated P2P decisions. Missing or stale journals leave the booked
+figures unavailable. The comparison can still use the local observations.
+`limit` (1–250, default 50) and `offset` (default 0) page through events.
+Pass `next_offset` as `offset` until it is null. Restart if `input_version`
+changes. The CLI uses `--limit` and `--offset`.
+
+For purchases and sales, `execution_rate` divides consideration by principal,
+while `effective_rate` uses the payment and wallet movement. A positive
+`effective_premium_pct` means the buyer paid above market or the seller
+received above market. A reported value without a known cash split may
+leave either rate unavailable. When two different assets are compared,
+`effective_rate` gives units received per unit sent. The premium compares
+the legs' market values in the book currency at the outgoing time.
+
+The comparison uses exact positive local quotes at or before the observation
+within 24 hours, retaining the saved benchmark for a reviewed payment when
+available. It never assumes a stablecoin peg. `execution_delta` subtracts
+the principal's market value from the trade consideration. For buys and
+sales, `effective_delta` subtracts the wallet movement's market value from
+the unsigned fiat payment. For conversions it is incoming market value
+minus outgoing market value. Both fields use the displayed currency.
+The differences may reflect timing or spread. Only independently supported
+fees appear in `fees`. On complete same-unit links, `difference_msat` is the
+remaining signed shortfall after known charges. Partial and shared links
+omit the full transfer fee and residual.
+
+Annual summaries cover purchases and sales across all pages. Each group
+distinguishes the year, provider, side, asset and currency. The average of
+the individual effective premiums excludes estimates and events without a
+comparable price. To inspect one group, pass its zero-based position in
+`annual` as `annual_index` (CLI `--annual-index`). Keep that filter when
+continuing. The event page, total and next offset follow the filter.
+The annual summaries remain complete.
+
+The read uses stored prices and leaves review decisions, journals and
+report readiness unchanged. A `possible_previous` or `possible_next` leg
+indicates a possible sequence without establishing a transfer or ownership.
+The hint requires one incoming and one later outgoing event for that exact
+wallet, asset and amount within 24 hours. Partial matches and saved estimates
+are excluded.
+
+`ui.transfers.pair_options` (`tx_out`, `tx_in`; Rust only,
 desktop allowlisted, capability `read`) says which ways the book lets two
 transactions be paired before anything is planned: `policies` lists
 `carrying-value` and `taxable`, each with `allowed`, and for a refusal a
@@ -483,6 +531,8 @@ transactions be paired before anything is planned: `policies` lists
 pair authoring and writes nothing; whether a leg is free is still decided when
 the pair is planned. It is not an AI tool: the assistant reads a refusal from
 its review plan.
+
+## Review operations
 
 `ui.review.plan` accepts explicit operations or a single
 [batch selector](custody-resolution.md#review-operations). An exact transfer

@@ -2083,7 +2083,20 @@ value and the sending transaction's network fee (covering the whole
 transaction rather than one edge) at that price; the assistant's lineage tool
 does not pass it and reads the rows without them.
 
-The assistant's skill references do not say this yet.
+For purchase, sale, P2P and swap costs use `ui_transfers_list` with
+`{"economics":true}`. The [local analysis](daemon.md#transfer-pairs-and-exchange-economics)
+returns event pages and annual summaries from the active book. The Assistant
+can request `limit`, `offset` and the zero-based `annual_index` of a group
+to inspect, but cannot change the book, enable `priced`
+or request unlinked pairs through this tool. Default context reads still
+request the ordinary pairs. This mode uses the existing local read grant and
+does no sync or journal processing.
+
+Compare execution and effective rates with the available market rate.
+Identify estimates explicitly. Missing prices stay unknown. A premium or
+discount alone cannot establish a fee, acquisition basis or realized gain.
+Treat possible adjacent legs as leads. Use the journal and tax tools for
+booked results.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the
 model would otherwise have to guess them, and each guess is a real error class:

@@ -20,6 +20,7 @@ the real outflow.
 
 | User asks for... | First command |
 |---|---|
+| Compare execution prices, market prices and fees | `kassiber --machine transfers list --economics --limit 25` |
 | Find swap candidates | `kassiber --machine transfers suggest` |
 | Preview exact auto-pairs without writing | `kassiber --machine transfers bulk-pair --confidence exact --dry-run` |
 | Auto-pair all exact, non-conflicted matches | `kassiber --machine transfers bulk-pair --confidence exact` |
@@ -199,6 +200,24 @@ wallet is missing evidence, not a network reset: known main/test/regtest/signet
 domains must agree across the complete route, including separately authored
 components that reuse the same placeholder. Source allocations must not occur
 after their sinks.
+
+## Comparing purchases, sales and swaps
+
+Use `ui_transfers_list` with `{"economics":true,"limit":25}`. Continue with
+`offset` equal to the returned `next_offset` until null. Restart on a changed
+`input_version`. To inspect one group, pass its zero-based position in
+`annual` as `annual_index` (CLI `--annual-index`). Keep that index while
+paging and check that the group still matches. Read `annual` once for all
+pages. Treat `possible_previous` and `possible_next` as leads, and never
+count them as extra trades.
+
+Preserve the asset and currency of each comparison. Distinguish the
+execution rate from the effective rate after fees. A positive premium
+means paying more for a purchase or receiving more for a sale. For an
+exchange of unlike assets, compare the market values of the two legs in
+book currency. Mark estimates and leave missing prices unknown. Price
+differences can include timing and spread. Never book them as fees or
+use them to infer realized gains or ownership.
 
 ## Swap fees as the real outflow
 

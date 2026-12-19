@@ -406,6 +406,29 @@ fn p2p_history(book: &Sandbox) -> Value {
     result["data"].clone()
 }
 
+fn matches(book: &Sandbox) -> Value {
+    let cli = book.machine(&["transfers", "list", "--economics"]).json();
+    let daemon = request(
+        book,
+        "ui.transfers.list",
+        json!({"economics":true,
+        "expected_scope":{"workspace_id":"w","profile_id":"p"}}),
+    );
+    assert!(cli["data"]["events"].is_array(), "{cli}");
+    assert_eq!(cli["data"], daemon["data"], "{daemon}");
+    for private in [
+        "SENTINEL",
+        "PRIVATE-WALLET",
+        "observation",
+        "receipt_id",
+        "retract_operation",
+        "line_id",
+    ] {
+        assert!(!cli["data"].to_string().contains(private));
+    }
+    cli["data"].clone()
+}
+
 #[test]
 fn p2p_estimate_is_retractable_and_never_a_price_or_a_payment() {
     let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
@@ -427,6 +450,16 @@ fn p2p_estimate_is_retractable_and_never_a_price_or_a_payment() {
     );
     assert!(history["trades"][0]["amount"].is_null());
     assert_eq!(history["annual"][0]["estimate_count"], 1);
+    let activity = matches(&book);
+    let sale = activity["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["transaction_id"] == "sale")
+        .unwrap();
+    assert_eq!(sale["estimated"], true);
+    assert!(sale["payment"].is_null() && sale["effective_rate"].is_null());
+    assert_eq!(sale["market_value"], "940");
     assert_eq!(history["annual"][0]["count"], 0);
     assert_eq!(book.query_strings("SELECT id FROM transactions WHERE id='sale' AND kind_override IS NULL AND fiat_value_exact IS NULL"),["sale"]);
     let undo = review(
@@ -435,6 +468,7 @@ fn p2p_estimate_is_retractable_and_never_a_price_or_a_payment() {
         json!([history["trades"][0]["retract_operation"]]),
     );
     assert!(commit_review(&book, &undo, "undo")["data"]["id"].is_string());
+    assert_eq!(matches(&book)["total"], 2);
     assert_eq!(p2p_history(&book)["trades"], json!([]));
     assert!(commit_review(&book, &artifact, "stale")["data"]["id"].is_null());
 }
@@ -489,6 +523,18 @@ fn p2p_batch_books_actual_fiat_once_and_rechecks_evidence() {
     assert_eq!(book.query_strings("SELECT kind_override || ':' || fiat_value_exact FROM transactions WHERE pricing_method='p2p_payment' ORDER BY id"),["buy:1000.00","sell:1000.00"]);
     let history = p2p_history(&book);
     assert_eq!(history["annual"].as_array().unwrap().len(), 2, "{history}");
+    let activity = matches(&book);
+    assert_eq!(activity["total"], 4, "{activity}");
+    let trades: Vec<_> = activity["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["p2p"] == true)
+        .collect();
+    assert_eq!(trades.len(), 2);
+    assert!(trades
+        .iter()
+        .all(|v| v["payment"] == "1000" && v["effective_premium_pct"] == "6.38"));
     for group in history["annual"].as_array().unwrap() {
         assert_eq!(group["average_premium_percent"], "6.38");
         assert_eq!(group["platform"], "cash");
@@ -646,6 +692,26 @@ fn p2p_selector_expands_only_the_compared_trades_across_a_large_batch() {
     assert_eq!(saved["ok"], true, "{saved}");
     let history = p2p_history(&book);
     assert_eq!(history["annual"][0]["count"], 249);
+    let page = matches(&book);
+    assert_eq!(page["total"], 251);
+    assert_eq!(page["next_offset"], 50);
+    let group = page["annual"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|v| v["provider"] == "Peach")
+        .unwrap();
+    let last = request(
+        &book,
+        "ui.transfers.list",
+        json!({"economics":true,"annual_index":group,"offset":248}),
+    );
+    assert_eq!(last["data"]["total"], 249);
+    assert_eq!(last["data"]["events"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        last["data"]["annual"][group]["average_premium_percent"],
+        "6.38"
+    );
     assert_eq!(history["annual"][0]["average_premium_percent"], "6.38");
     assert_eq!(
         book.query_strings(

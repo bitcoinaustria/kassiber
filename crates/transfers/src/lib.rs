@@ -7,6 +7,7 @@ mod component_store;
 mod coverage;
 pub mod custody_ai_audit;
 mod dismissals;
+mod economics;
 mod gap_candidates;
 mod gap_review;
 mod gap_review_store;
@@ -139,6 +140,7 @@ pub fn execute_with_sources(
         "custody.coverage" => coverage::snapshot(conn, scope),
         "transfers.review-context" => review_context::execute(conn, scope, args),
         "transfers.list" => records::pairs(conn, scope),
+        "transfers.economics" => economics::list(conn, scope, args),
         "transfers.unlinked" => records::unlinked(conn, scope, args),
         "transfers.list-priced" => records::priced_pairs(conn, scope),
         "transfers.pair-options" => pair_authoring::options(conn, scope, args),

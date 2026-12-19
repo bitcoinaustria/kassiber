@@ -2594,11 +2594,31 @@
   {
    "name": "ui.transfers.list",
    "wire_name": "ui_transfers_list",
-   "description": "Read active reviewed transfer/swap pairs (soft-deleted excluded) with their computed swap_fee_msat, kind, policy, pair_source, and confidence.",
+   "description": "Read active reviewed transfer/swap pairs (soft-deleted excluded) with their computed swap_fee_msat, kind, policy, pair_source, and confidence. For purchases, sales, P2P and swaps compared with market prices and fees, set economics=true.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
+     "economics": {
+      "type": "boolean",
+      "description": "Compare execution and effective rates using local quotes. Distinguish recorded fees from price differences, mark estimates and leave missing prices unknown. Treat possible_previous and possible_next as leads only. Never infer taxable gains from premiums. Annual averages cover comparable purchases and sales across all pages, so use them once."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 250,
+      "description": "Only with economics=true. Events per page, default 50."
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Only with economics=true. Continue with next_offset. Restart if input_version changes."
+     },
+     "annual_index": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Only with economics=true. Filter events by the zero-based index of a returned annual group. Keep this index while paging and verify the group still matches. All annual summaries remain visible."
+     }
     }
    },
    "kind_class": "read_only",
