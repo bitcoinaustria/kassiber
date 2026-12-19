@@ -23,6 +23,7 @@ mod reconcile;
 mod scenes;
 mod state;
 mod tools;
+pub(crate) mod transfer;
 
 use rune::{Cx, El, Key, KeyEvent, Tx};
 

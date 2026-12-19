@@ -244,7 +244,7 @@ pub(super) fn success(tk: &Tk, p: &State, message: &str) -> El {
         .child(actions)
 }
 
-pub(super) fn view(tk: &Tk, p: &State, plan: &Plan) -> El {
+pub(super) fn view(tk: &Tk, p: &State, plan: &Plan, wide: bool) -> El {
     let Some(artifact) = &plan.artifact else {
         return c::inline_status(tk, label("preparing"));
     };
@@ -289,7 +289,7 @@ pub(super) fn view(tk: &Tk, p: &State, plan: &Plan) -> El {
         } else {
             s(op, "platform")
         };
-        let mut line = list::history_row(tk, trade, platform).key(format!("rc-preview-line-{i}"));
+        let mut line = row().w_full().flex_wrap().gap(tk.r(0.75));
         let id = s(op, "transaction_id");
         line = line.child(
             hint(tk, crate::custody::link_model::short_id(Some(id), 7, 6)).help(id.to_owned()),
@@ -303,7 +303,9 @@ pub(super) fn view(tk: &Tk, p: &State, plan: &Plan) -> El {
                 ),
             ));
         }
-        rows = rows.child(line);
+        rows = rows.child(
+            list::preview_row(tk, trade, platform, wide, line).key(format!("rc-preview-line-{i}")),
+        );
     }
     card = card.child(rows).children(list::pager(tk, plan.page, n));
     if !estimate && !retract {

@@ -326,3 +326,53 @@ fn an_estimate_can_be_retracted_or_completed_only_for_its_movement() {
         "example-p2p-2"
     );
 }
+
+#[test]
+fn outgoing_amount_precedes_receipt_in_selection_and_approval() {
+    use crate::ui::oneline::probe;
+    for (i, buying) in [(0, false), (2, true)] {
+        for wide in [false, true] {
+            for approval in [false, true] {
+                let items = probe::elements(if wide { 810. } else { 430. }, move || {
+                    let tk = Tk::new(true, 1.);
+                    let (rows, batch) = sample_batch();
+                    let trade = &batch["results"][i]["movement"]["operation"]["trade"];
+                    if approval {
+                        list::preview_row(&tk, trade, "peach", wide, row())
+                    } else {
+                        let mut p = State {
+                            lines: Some(
+                                rows.as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|r| Line::read(r, false))
+                                    .collect(),
+                            ),
+                            ..Default::default()
+                        };
+                        list::receive(&mut p, &batch);
+                        list::batch(&tk, &p, &batch, wide)
+                    }
+                });
+                let pos = |prefix: &str| {
+                    items
+                        .iter()
+                        .find(|it| {
+                            it.text
+                                .as_deref()
+                                .is_some_and(|s| s.replace(',', ".").starts_with(prefix))
+                        })
+                        .unwrap()
+                        .rect
+                };
+                let fiat = pos(if buying { "395.00 EUR" } else { "940.00 EUR" });
+                let btc = pos(if buying { "0.008 BTC" } else { "0.02 BTC" });
+                let (from, to) = if buying { (fiat, btc) } else { (btc, fiat) };
+                assert!(
+                    from[0] + from[2] <= to[0],
+                    "overlap or reversed payment {i} {wide} {approval}"
+                );
+            }
+        }
+    }
+}

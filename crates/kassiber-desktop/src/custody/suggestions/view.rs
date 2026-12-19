@@ -3,7 +3,7 @@
 //! row per candidate laid out by the list's width (`@min-[60rem]/moves`); "Show more"; the bulk
 //! confirmation with the core's plan.
 
-use rune::{Color, Cx, El, Shadow, col, el, row, text};
+use rune::{Cx, El, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -15,111 +15,7 @@ use crate::i18n::{Lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive};
-
-/// Tailwind v4 colours the rows' chips use.
-fn tw(name: &str) -> Color {
-    let (l, c, h) = match name {
-        "sky-50" => (0.977, 0.013, 236.62),
-        "sky-100" => (0.951, 0.026, 236.824),
-        "sky-200" => (0.901, 0.058, 230.902),
-        "sky-400" => (0.746, 0.16, 232.661),
-        "sky-500" => (0.685, 0.169, 237.323),
-        "sky-800" => (0.443, 0.11, 240.79),
-        "sky-950" => (0.293, 0.066, 243.157),
-        "amber-50" => (0.987, 0.022, 95.277),
-        "amber-100" => (0.962, 0.059, 95.617),
-        "amber-200" => (0.924, 0.12, 95.746),
-        "amber-400" => (0.828, 0.189, 84.429),
-        "amber-500" => (0.769, 0.188, 70.08),
-        "amber-800" => (0.473, 0.137, 46.201),
-        "amber-950" => (0.279, 0.077, 45.635),
-        "emerald-50" => (0.979, 0.021, 166.113),
-        "emerald-100" => (0.95, 0.052, 163.051),
-        "emerald-200" => (0.905, 0.093, 164.15),
-        "emerald-400" => (0.765, 0.177, 163.223),
-        "emerald-500" => (0.696, 0.17, 162.48),
-        "emerald-800" => (0.432, 0.095, 166.913),
-        "emerald-950" => (0.262, 0.051, 172.552),
-        "red-50" => (0.971, 0.013, 17.38),
-        "red-100" => (0.936, 0.032, 17.717),
-        "red-200" => (0.885, 0.062, 18.334),
-        "red-400" => (0.704, 0.191, 22.216),
-        "red-800" => (0.444, 0.177, 26.899),
-        "red-950" => (0.258, 0.092, 26.042),
-        _ => (0.5, 0.0, 0.0),
-    };
-    rune::oklch(l, c, h)
-}
-
-/// A soft-tint chip (`rounded-full border px-1.5 leading-4 font-medium`) in a hue:
-/// `border-<h>-200 bg-<h>-50 text-<h>-800`, dark `border-<h>-400/30 bg-<h>-950/40 text-<h>-100`.
-fn tint_chip(
-    tk: &Tk,
-    hue: &str,
-    glyph: Option<&'static rune::Icon>,
-    label: String,
-    help: Option<String>,
-) -> El {
-    let (border, fill, ink) = if tk.dark {
-        (
-            tw(&format!("{hue}-400")).alpha(0.3),
-            tw(&format!("{hue}-950")).alpha(0.4),
-            tw(&format!("{hue}-100")),
-        )
-    } else {
-        (
-            tw(&format!("{hue}-200")),
-            tw(&format!("{hue}-50")),
-            tw(&format!("{hue}-800")),
-        )
-    };
-    let _ = (fill, border);
-    let mut r = row().gap(tk.r(0.25)).center_y();
-    if let Some(g) = glyph {
-        r = r.child(ic(g, tk.r(0.75), ink));
-    }
-    r = r.child(text(label).font(tk.t2xs(500.0).lh(tk.r(1.0))).color(ink));
-    if let Some(h) = help {
-        r = r.help(h);
-    }
-    r
-}
-
-/// shadcn `Checkbox`.
-fn checkbox(tk: &Tk, key: String, checked: bool, label: String) -> El {
-    let side = tk.r(1.0);
-    let mut b = row()
-        .key(key)
-        .size(side, side)
-        .center()
-        .radius(4.0)
-        .role("checkbox")
-        .checked(checked)
-        .label(label)
-        .focusable(true);
-    if checked {
-        b = b.fill(tk.primary).border(1.0, tk.primary).child(ic(
-            &I::CHECK,
-            tk.r(0.875),
-            tk.primary_fg,
-        ));
-    } else {
-        b = b
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                Color::TRANSPARENT
-            })
-            .border(1.0, tk.input);
-    }
-    b.box_shadow(Shadow {
-        y: 1.0,
-        blur: 2.0,
-        color: Color::BLACK.alpha(0.05),
-        ..Shadow::default()
-    })
-}
+use crate::ui::sensitive;
 
 pub fn card(
     app: &App,
@@ -391,46 +287,16 @@ fn candidate_row(
 ) -> El {
     let hidden = app.prefs.hide_sensitive();
     let key = candidate_key(c);
-    let route_label = tr(
-        "review:inbox.transfers.route",
-        &[
-            ("from", &s(c, "out_wallet_label")),
-            ("to", &s(c, "in_wallet_label")),
-        ],
-    );
-    let ty = model::move_type(c);
-    let (_, policy_raw) = model::candidate_terms(c);
-    let policy = match policy_raw.as_str() {
-        "carrying-value" => Some(true),
-        "taxable" => Some(false),
-        _ => None,
-    };
+    let route_label = crate::review::transfer::route(c, hidden);
     let review = model::needs_review(c);
-    let evidence = if s(c, "method") == "ownership_graph" {
-        "ownership"
-    } else if s(c, "confidence") == "exact" {
-        "exact"
-    } else {
-        "likely"
-    };
-    let out_asset = s(c, "out_asset");
-    let in_asset = s(c, "in_asset");
-    let fee = c["swap_fee_msat"].as_f64().unwrap_or(0.0);
-    let same_asset = model::is_bitcoin(&out_asset) == model::is_bitcoin(&in_asset)
-        && (model::is_bitcoin(&out_asset) || out_asset.eq_ignore_ascii_case(&in_asset));
-    let show_received = !same_asset || fee <= 0.0;
-    let out_rail =
-        crate::custody::model::rail_for_leg(Some(&out_asset), c["out_wallet_kind"].as_str());
-    let in_rail =
-        crate::custody::model::rail_for_leg(Some(&in_asset), c["in_wallet_kind"].as_str());
-
     // Checkbox and date.
     let sel = app.custody.sugg.selected.contains(&key);
     let k1 = key.clone();
-    let check = checkbox(
+    let check = crate::review::kit::checkbox(
         tk,
         format!("tp-sugg-select-{key}"),
         sel,
+        true,
         tr(
             "review:inbox.transfers.selectLabel",
             &[("route", &route_label)],
@@ -443,186 +309,11 @@ fn candidate_row(
         .center_y()
         .child(check)
         .child(sensitive(
-            model::short_date(&s(c, "out_occurred_at")),
+            crate::format::short_date(c["out_occurred_at"].as_str()),
             date_style.features("'tnum' 1"),
             tk.muted_fg,
             hidden,
         ));
-    // Route.
-    // From over to (the table kit's stacked route), fitted to the cell's last laid-out width.
-    let route_key = format!("tp-sugg-route-{key}");
-    let route_w = cx
-        .layout_size(&route_key)
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(tk.r(16.0));
-    let route = row()
-        .key(route_key)
-        .min_w(0.0)
-        .grow(1.0)
-        .w(0.0)
-        .child(kit::route_stack(
-            app,
-            cx,
-            tk,
-            &s(c, "out_wallet_label"),
-            &s(c, "in_wallet_label"),
-            out_rail,
-            in_rail,
-            false,
-            route_w,
-        ));
-    // Amount: what left, then what arrived or the fee.
-    let mut amount = col().w(tk.r(9.0)).items_end().child(crate::ui::table::num(
-        tk,
-        model::leg_amount(c["out_amount_msat"].as_f64().unwrap_or(0.0), &out_asset),
-        tk.fg,
-        hidden,
-    ));
-    if show_received {
-        let to = if hidden {
-            MASK.to_owned()
-        } else {
-            model::leg_amount(c["in_amount_msat"].as_f64().unwrap_or(0.0), &in_asset)
-        };
-        amount = amount.child(
-            row()
-                .label(format!("{} {to}", t("review:inbox.transfers.to")))
-                .child(
-                    text("→ ")
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .a11y_hidden(),
-                )
-                .child(
-                    sensitive(
-                        model::leg_amount(c["in_amount_msat"].as_f64().unwrap_or(0.0), &in_asset),
-                        crate::ui::table::sub_style(tk),
-                        tk.muted_fg,
-                        hidden,
-                    )
-                    .a11y_hidden(),
-                ),
-        );
-    } else {
-        let f = if model::is_bitcoin(&out_asset) {
-            model::sats(fee)
-        } else {
-            model::leg_amount(fee, &out_asset)
-        };
-        amount = amount.child(crate::ui::table::num_sub(
-            tk,
-            tr("review:inbox.transfers.fee", &[("amount", &f)]),
-            hidden,
-        ));
-    }
-    // What linking records and how sure the match is.
-    let mut kind = row()
-        .w_full()
-        .min_w(0.0)
-        .gaps(tk.r(0.125), tk.r(0.5))
-        .center_y()
-        .flex_wrap();
-    if ty == "transfer" {
-        kind = kind.child(
-            row()
-                .gap(tk.r(0.25))
-                .center_y()
-                .child(ic(&I::ARROW_LEFT_RIGHT, tk.r(0.75), tk.muted_fg))
-                .child(
-                    text(t("review:inbox.transfers.type.transfer"))
-                        .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg),
-                ),
-        );
-    } else {
-        let (hue, glyph) = if ty == "bitcoinSwap" {
-            ("sky", &I::REPEAT)
-        } else {
-            ("amber", &I::SHUFFLE)
-        };
-        kind = kind.child(tint_chip(
-            tk,
-            hue,
-            Some(glyph),
-            t(&format!("review:inbox.transfers.type.{ty}")),
-            None,
-        ));
-        if let Some(carries) = policy {
-            kind = kind.child(if carries {
-                tint_chip(
-                    tk,
-                    "emerald",
-                    None,
-                    t("review:inbox.transfers.policy.carrying"),
-                    Some(t("review:inbox.transfers.policy.carryingHint")),
-                )
-            } else {
-                tint_chip(
-                    tk,
-                    "red",
-                    None,
-                    t("review:inbox.transfers.policy.taxable"),
-                    Some(t("review:inbox.transfers.policy.taxableHint")),
-                )
-            });
-        }
-    }
-    let dot = match evidence {
-        "likely" => tw("amber-500"),
-        "exact" => tw("emerald-500"),
-        _ => tw("sky-500"),
-    };
-    kind = kind.child(
-        row()
-            .gap(tk.r(0.25))
-            .center_y()
-            .child(crate::ui::dot(tk.r(0.375), dot).a11y_hidden())
-            .child(
-                text(t(&format!(
-                    "review:inbox.transfers.evidenceShort.{evidence}"
-                )))
-                .font(tk.t2xs(400.0))
-                .color(tk.muted_fg),
-            ),
-    );
-    kind = kind.child(
-        text(model::reason(c))
-            .font(tk.t2xs(400.0))
-            .color(tk.muted_fg)
-            .wrap()
-            .max_w(tk.r(10.0)),
-    );
-    if c["rule_match"].is_object() {
-        let name = c["rule_match"]["rule_name"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| t("review:swap.rules.unnamed"));
-        kind = kind.child(
-            row()
-                .px(tk.r(0.375))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .child(
-                    text(tr("review:swap.table.ruleBadge", &[("name", &name)]))
-                        .font(tk.t2xs(500.0).lh(tk.r(1.0)))
-                        .color(tk.fg),
-                ),
-        );
-    }
-    let conflict = model::conflict_size(c);
-    if conflict > 1 {
-        kind = kind.child(
-            text(tc(
-                "review:inbox.transfers.competing",
-                (conflict - 1) as usize,
-                &[],
-            ))
-            .font(tk.t2xs(400.0))
-            .color(kit::amber_text(tk))
-            .wrap(),
-        );
-    }
     // Link (exact, uncontested) or Review (opens Link manually on the send), then the menu.
     let out_id = s(c, "out_id");
     let in_id = s(c, "in_id");
@@ -727,51 +418,15 @@ fn candidate_row(
         .justify_end()
         .child(primary)
         .child(menu);
-    let base = col()
-        .key(format!("tp-sugg-row-{key}"))
-        .w_full()
-        .px(tk.r(crate::ui::table::EDGE))
-        .py(tk.r(crate::ui::table::PY))
-        .hover(tk.muted.alpha(0.35))
-        .role("listitem");
-    if wide {
-        base.child(
-            row()
-                .w_full()
-                .gap(tk.r(1.0))
-                .center_y()
-                .child(date)
-                .child(route)
-                .child(amount)
-                // As the Review page: room for the evidence line without an orphaned word.
-                .child(col().w(tk.r(14.0)).min_w(tk.r(14.0)).child(kind))
-                .child(actions),
-        )
-    } else {
-        base.gap(tk.r(0.25))
-            .child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.75))
-                    .center_y()
-                    .child(route)
-                    .child(amount),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.75))
-                    .center_y()
-                    .child(date)
-                    .child(row().min_w(0.0).grow(1.0).w(0.0).child(kind))
-                    .child(
-                        row()
-                            .w(tk.r(9.0))
-                            .justify_end()
-                            .child(actions.w(act_w.min(tk.r(9.0)))),
-                    ),
-            )
+    crate::review::transfer::Row {
+        date,
+        actions,
+        wide,
+        uniform: false,
     }
+    .render(app, cx, tk, c)
+    .key(format!("tp-sugg-row-{key}"))
+    .px(tk.r(crate::ui::table::EDGE))
 }
 
 /// `ReviewTaxDeltaView`: the previewed tax change by year.

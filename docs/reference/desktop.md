@@ -570,8 +570,10 @@ approximate date, currency and window, then search for a sale or purchase.
 The [historical estimate](bank-statements.md#compare-a-missing-p2p-trade)
 uses cached prices. The actual payment remains unknown. Expand the excluded
 movements to see why they were set aside.
-**Find payments** checks up to 250 statement rows together. The arrow
-points from the amount spent to the amount received. The selection covers
+**Find payments** checks up to 250 statement rows together. In the results,
+preview and history, the arrow points from the amount spent to the amount
+received. A sale starts with bitcoin and a purchase starts with the payment.
+An approximate value marked ≈ represents an estimate. The selection covers
 unique matches across all pages. Open an unmatched payment separately or
 preview and confirm the selected trades together.
 
@@ -1148,11 +1150,13 @@ through one previewed step as
 transaction's history.
 
 **Suggested links** lists transfer and swap candidates from
-`ui.transfers.suggest`. When all the transfers have the same matching
-method, no rule or fee, and identical sent and received amounts in the
-same asset, the wide list shows each amount once. The info button beside
-the selection count explains the match. Mixed rows show both wallets, network icons, the amount sent,
-the fee or amount received, and the evidence for the match. Swaps show
+`ui.transfers.suggest`. Review and Transfers show each amount beside its
+wallet and network icon, with an arrow from sender to recipient. When all
+the exact matches share a transaction ID, payment hash or provider swap ID
+as their matching method, have no rule or fee, and send and receive the
+same amount in the same asset, the wide Review list explains the method
+once beside the selection count. Mixed rows show the evidence for each
+match and any applicable fee. Swaps show
 the default tax treatment when known. A competing receipt takes priority
 over an exact-match badge. Narrow lists stack the details. Hover over a
 shortened wallet name to see the full name.

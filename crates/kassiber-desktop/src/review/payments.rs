@@ -19,6 +19,7 @@ use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Arc};
 
+use crate::ui::pairing::{self, Size as PairSize};
 mod booking;
 mod list;
 
@@ -794,10 +795,6 @@ fn line_list(tk: &Tk, p: &State) -> El {
     out
 }
 
-fn icon(tk: &Tk, coin: bool) -> El {
-    asset_icon(tk, coin, 2.35)
-}
-
 fn asset_icon(tk: &Tk, coin: bool, size: f32) -> El {
     let (glyph, fill) = if coin {
         (&I::BITCOIN, tk.chart_btc)
@@ -823,25 +820,35 @@ fn amount(v: &Value, key: &str) -> String {
 }
 
 fn figure(tk: &Tk, coin: bool, title: String, value: String, date: &str) -> El {
-    row()
-        .gap(tk.r(0.7))
-        .min_w(0.)
-        .center_y()
-        .child(icon(tk, coin))
-        .child(
-            col()
-                .min_w(0.)
-                .shrink()
-                .gap(tk.r(0.16))
-                .child(hint(tk, title))
-                .child(text(value).font(c::tnum(tk.txl(600.))).color(tk.fg).wrap())
-                .children((!date.is_empty()).then(|| {
-                    text(super::display_date(date))
-                        .font(tk.txs(400.))
-                        .color(tk.muted_fg)
-                        .wrap()
-                })),
-        )
+    PairSize::Detail.leg(
+        tk,
+        asset_icon(tk, coin, 2.35),
+        Some(hint(tk, title)),
+        value,
+        false,
+        (!date.is_empty()).then(|| {
+            text(super::display_date(date))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap()
+        }),
+    )
+}
+
+fn payment_flow(
+    tk: &Tk,
+    size: PairSize,
+    buying: bool,
+    fiat: El,
+    bitcoin: El,
+    horizontal: bool,
+) -> El {
+    let (from, to) = if buying {
+        (fiat, bitcoin)
+    } else {
+        (bitcoin, fiat)
+    };
+    size.flow(tk, from, to, horizontal)
 }
 
 fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded: bool) -> El {
@@ -890,17 +897,7 @@ fn movement(tk: &Tk, data: &Value, m: &Value, index: usize, wide: bool, expanded
         amount(m, "principal_msat"),
         s(m, "occurred_at"),
     );
-    let flow = if wide {
-        row()
-            .w_full()
-            .gap(tk.r(1.))
-            .center_y()
-            .child(fiat.w(0.).grow(1.))
-            .child(ic(&I::ARROW_LEFT_RIGHT, tk.r(1.25), tk.muted_fg))
-            .child(btc.w(0.).grow(1.))
-    } else {
-        col().w_full().gap(tk.r(1.)).child(fiat).child(btc)
-    };
+    let flow = payment_flow(tk, PairSize::Detail, buying, fiat, btc, wide);
     let id = s(m, "transaction_id").to_owned();
     let open = button(
         tk,
@@ -1227,7 +1224,7 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     let width = crate::shell::content_width(app, cx, tk);
     let mut body = col().w_full().max_w(tk.r(51.)).gap(tk.r(1.));
     if let Some(plan) = &p.plan {
-        body = body.child(booking::view(tk, p, plan));
+        body = body.child(booking::view(tk, p, plan, width >= tk.r(45.)));
     } else if let Some(message) = &p.saved {
         body = body.child(booking::success(tk, p, message));
     } else if let Some(history) = &p.history {

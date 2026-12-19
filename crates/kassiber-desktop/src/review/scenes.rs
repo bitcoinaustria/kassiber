@@ -242,8 +242,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic_links(a);
     }),
     // The expanded list includes one-click links, a likely match, a rule and a swap.
+    ("review-links-long-wallets", |a| {
+        clear(a);
+        synthetic_links(a);
+        lengthen_wallet_names(a);
+        a.review.rv.tr.expanded = true;
+    }),
     ("review-links-synthetic", |a| {
-        review(a);
+        clear(a);
         synthetic_links(a);
         a.review.rv.tr.expanded = true;
     }),

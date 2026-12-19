@@ -513,26 +513,11 @@ fn body(
         None,
         close,
     );
-    out.push(if panel {
-        col()
-            .w_full()
-            .gap(tk.r(0.5))
-            .child(leg_send)
-            .child(leg_recv)
-    } else {
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .items_stretch()
-            .child(leg_send.grow(1.0).w(0.0))
-            .child(
-                row()
-                    .center()
-                    .child(crate::ui::ic(&I::ARROW_RIGHT, tk.r(1.0), tk.muted_fg).a11y_hidden()),
-            )
-            .child(leg_recv.grow(1.0).w(0.0))
-    });
-
+    out.push(
+        crate::ui::pairing::Size::List
+            .slots(tk, leg_send, leg_recv, !panel)
+            .items_stretch(),
+    );
     // The fee (or the rest left), and how it was linked.
     let first = match &rest {
         Some(r) => {

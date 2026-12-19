@@ -1393,24 +1393,6 @@ pub fn move_type(c: &Value) -> &'static str {
     "swap"
 }
 
-pub const BITCOIN_ASSETS: [&str; 5] = ["BTC", "XBT", "XXBT", "LBTC", "L-BTC"];
-
-pub fn is_bitcoin(asset: &str) -> bool {
-    BITCOIN_ASSETS.contains(&asset.trim().to_uppercase().as_str())
-}
-
-/// `legAmount`: ₿ for bitcoin on any rail, the asset's own unit otherwise (msat scale).
-pub fn leg_amount(msat: f64, asset: &str) -> String {
-    let q = msat.abs() / 100_000_000_000.0;
-    if is_bitcoin(asset) {
-        crate::format::btc(q, 8, false)
-    } else {
-        let s = format!("{q:.8}");
-        let s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
-        format!("{s} {asset}")
-    }
-}
-
 // ---- Review artifacts (reviewWorkflow.ts) -------------------------------------------------------
 
 const REVIEW_OPERATION_TYPES: [&str; 16] = [

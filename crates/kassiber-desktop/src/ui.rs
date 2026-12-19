@@ -14,6 +14,7 @@ pub mod kit_menu;
 mod loading;
 pub mod more;
 pub mod oneline;
+pub mod pairing;
 pub mod popup;
 pub mod table;
 

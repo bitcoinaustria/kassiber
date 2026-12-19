@@ -257,7 +257,7 @@ fn entry(tk: &Tk, trade: &Value, i: usize, wide: bool) -> El {
             .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details")),
         );
     }
-    let title = format!("{} · {}", platform(s(trade, "platform")), side(trade));
+    let title = trade_title(trade, s(trade, "platform"));
     row_start(tk)
         .key(format!("rc-trade-{i}"))
         .py(tk.r(0.6))

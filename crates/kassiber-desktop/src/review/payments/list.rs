@@ -276,31 +276,6 @@ fn side(v: &Value) -> String {
     })
 }
 
-pub(super) fn history_row(tk: &Tk, trade: &Value, platform_id: &str) -> El {
-    let mut line = row_start(tk)
-        .child(hint(tk, display_date(s(trade, "booking_date"))))
-        .child(hint(
-            tk,
-            format!("{} · {}", platform(platform_id), side(trade)),
-        ));
-    if let Some(amount) = trade["amount"].as_str() {
-        line = line.child(total(tk, amount, s(trade, "currency")));
-    } else {
-        let mark = trade["estimated_market_value"]
-            .as_str()
-            .map(|n| format!("≈ {} {}", number(n), s(trade, "currency")))
-            .unwrap_or_else(|| "—".into());
-        line = line.child(hint(tk, format!("{} · {mark}", label("estimateOnly"))));
-    }
-    if !s(trade, "principal_msat").is_empty() {
-        line = line.child(hint(tk, amount(trade, "principal_msat")));
-    }
-    if let Some(premium) = trade["premium_percent"].as_str() {
-        line = line.child(hint(tk, format!("{} %", number(premium))).help(label("premiumLabel")));
-    }
-    line
-}
-
 pub(super) fn recheck(a: &mut App, i: usize) {
     let Some(trade) = current(a)
         .and_then(|p| p.history.as_ref())
@@ -341,25 +316,6 @@ fn caption(tk: &Tk, title: String, date: &str) -> El {
         )
 }
 
-fn figure_cell(tk: &Tk, coin: bool, value: String) -> El {
-    row()
-        .w(0.)
-        .grow(1.)
-        .justify_center()
-        .center_y()
-        .gap(tk.r(0.5))
-        .child(asset_icon(tk, coin, 1.55))
-        .child(
-            text(value)
-                .font(c::tnum(tk.tsm(600.)))
-                .color(tk.fg)
-                .min_w(0.)
-                .shrink()
-                .wrap(),
-        )
-}
-
-// Fiat and BTC stay in fixed columns. The arrow shows which was spent.
 fn exchange(tk: &Tk, trade: &Value) -> El {
     let currency = s(trade, "currency");
     let fiat = if let Some(v) = trade["amount"].as_str() {
@@ -369,18 +325,17 @@ fn exchange(tk: &Tk, trade: &Value) -> El {
     } else {
         "—".into()
     };
-    let arrow = if s(trade, "side") == "sell" {
-        &I::ARROW_LEFT
-    } else {
-        &I::ARROW_RIGHT
+    let leg = |coin, amount| {
+        PairSize::List.leg(tk, asset_icon(tk, coin, 1.25), None, amount, false, None)
     };
-    row()
-        .min_w(0.)
-        .center_y()
-        .gap(tk.r(0.55))
-        .child(figure_cell(tk, false, fiat))
-        .child(ic(arrow, tk.r(1.2), tk.muted_fg))
-        .child(figure_cell(tk, true, amount(trade, "principal_msat")))
+    payment_flow(
+        tk,
+        PairSize::List,
+        s(trade, "side") == "buy",
+        leg(false, fiat),
+        leg(true, amount(trade, "principal_msat")),
+        true,
+    )
 }
 
 fn percent(raw: &str) -> String {
@@ -421,26 +376,52 @@ fn premium(tk: &Tk, raw: &str) -> El {
     )
 }
 
-fn trade_line(tk: &Tk, trade: &Value, title: String, tail: El, wide: bool) -> El {
+pub(super) fn trade_line(tk: &Tk, trade: &Value, title: String, tail: El, wide: bool) -> El {
     let info = caption(tk, title, s(trade, "booking_date"));
-    let pair = exchange(tk, trade);
-    if wide {
-        row()
-            .w(0.)
-            .grow(1.)
-            .center_y()
-            .gap(tk.r(1.))
-            .child(info.w(tk.r(10.5)))
-            .child(pair.w(0.).grow(1.))
-            .child(tail)
+    pairing::line(
+        tk,
+        if wide { info.w(tk.r(10.5)) } else { info },
+        exchange(tk, trade),
+        tail,
+        wide,
+    )
+}
+
+pub(super) fn trade_title(trade: &Value, platform_id: &str) -> String {
+    if matches!(platform_id, "" | "unknown") {
+        side(trade)
     } else {
-        col()
-            .w(0.)
-            .grow(1.)
-            .gap(tk.r(0.55))
-            .child(toolbar(tk).child(info).child(tail))
-            .child(pair.w_full())
+        format!("{} · {}", platform(platform_id), side(trade))
     }
+}
+
+pub(super) fn preview_row(
+    tk: &Tk,
+    trade: &Value,
+    platform_id: &str,
+    wide: bool,
+    details: El,
+) -> El {
+    let tail = if trade["amount"].is_string() {
+        comparison(tk, s(trade, "premium_percent"))
+    } else {
+        text(label("estimateOnly"))
+            .font(tk.tsm(500.))
+            .color(tk.warn.text)
+    };
+    col()
+        .w_full()
+        .gap(tk.r(0.4))
+        .py(tk.r(0.6))
+        .border_sides([0., 0., 1., 0.], tk.border)
+        .child(row().w_full().child(trade_line(
+            tk,
+            trade,
+            trade_title(trade, platform_id),
+            tail,
+            wide,
+        )))
+        .child(details)
 }
 
 fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) -> El {
@@ -480,7 +461,7 @@ fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) ->
         )
         .on_press(|a: &mut App| booking::prepare(a, booking::Choice::Batch)),
     );
-    let mut content = panel(tk, "rc-batch").child(top);
+    let mut content = col().w_full().key("rc-batch").gap(tk.r(0.75)).child(top);
     if n > 0 && p.show_platforms {
         content = content.child(platforms(tk, p));
     }
@@ -502,7 +483,7 @@ fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) ->
         list = list.child(
             row_start(tk)
                 .key(format!("rc-payment-row-{i}"))
-                .py(tk.r(0.72))
+                .py(tk.r(0.6))
                 .child(
                     checkbox(tk, format!("rc-check-{i}"), checked, true, name)
                         .on_press(move |a: &mut App| toggle(a, Some(i))),
@@ -510,7 +491,7 @@ fn matched(tk: &Tk, p: &State, matches: &[usize], rows: &[Value], wide: bool) ->
                 .child(trade_line(
                     tk,
                     trade,
-                    side(trade),
+                    trade_title(trade, p.platform.unwrap_or("unknown")),
                     comparison(tk, s(trade, "premium_percent")),
                     wide,
                 ))

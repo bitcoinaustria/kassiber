@@ -3,11 +3,12 @@ use super::state;
 use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::pairing::Size as PairSize;
 use crate::ui::{
     button::{Size, Variant, button, button_trailing},
     ic, surface,
 };
-use rune::{El, LineCap, Shape, canvas, col, row, text};
+use rune::{El, row, text};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -28,12 +29,16 @@ fn total(rows: &[&Value], asset: &str, amount: &str) -> Option<String> {
         }
         sum.checked_add(quantity(&c[amount])?)
     })?;
-    let v = crate::custody::model::msat_asset(sum, unit, false);
-    Some(if crate::i18n::lang().is_german() {
+    Some(figure(sum, unit))
+}
+
+pub(super) fn figure(n: i128, unit: &str) -> String {
+    let v = crate::custody::model::msat_asset(n, unit, false);
+    if crate::i18n::lang().is_german() {
         v.replacen('.', ",", 1)
     } else {
         v
-    })
+    }
 }
 
 fn wallet(rows: &[&Value], id: &str, name: &str) -> String {
@@ -73,76 +78,32 @@ fn dates(rows: &[&Value]) -> Option<String> {
     }
 }
 
-/// Direction marker between the wallets. The strands are decorative.
-fn connector(tk: &Tk, width: f32) -> El {
-    let h = tk.r(4.5);
-    let mid = h / 2.;
-    let mut shape = Shape::new();
-    for i in -3i32..=3 {
-        let path = (0..=48)
-            .map(|p| {
-                let x = p as f32 / 48.;
-                let spread = (std::f32::consts::PI * x).sin().powi(2);
-                [x * width, mid + i as f32 * tk.r(0.58) * spread]
-            })
-            .collect::<Vec<_>>();
-        shape = shape.stroke_with(
-            path,
-            false,
-            tk.r(0.085),
-            LineCap::Round,
-            tk.good.solid.alpha(0.76 - i.abs() as f32 * 0.16),
-        );
-    }
-    row()
-        .size(width, h)
-        .center()
-        .a11y_hidden()
-        .child(canvas(shape).absolute(0., 0.).size(width, h).inert())
-        .child(
-            row()
-                .size(tk.r(2.45), tk.r(2.45))
-                .radius(tk.r(1.25))
-                .fill(tk.card)
-                .border(1., tk.good.border)
-                .center()
-                .child(ic(&I::ARROW_RIGHT, tk.r(1.18), tk.good.text)),
-        )
-}
-
 fn endpoint(tk: &Tk, label: String, amount: Option<String>, incoming: bool) -> El {
     let (tone, glyph) = if incoming {
         (&tk.good, &I::ARROW_DOWN_LEFT)
     } else {
         (&tk.sky, &I::ARROW_UP_RIGHT)
     };
-    col()
-        .items_center()
+    let icon = row()
+        .center()
+        .size(tk.r(2.35), tk.r(2.35))
+        .radius(tk.r(1.2))
+        .fill(tone.bg)
+        .child(ic(glyph, tk.r(1.25), tone.text));
+    let name = text(label.clone())
         .min_w(0.)
-        .gap(tk.r(0.5))
-        .child(
-            row()
-                .center()
-                .size(tk.r(2.65), tk.r(2.65))
-                .radius(tk.r(1.35))
-                .fill(tone.bg)
-                .child(ic(glyph, tk.r(1.4), tone.text)),
-        )
-        .child(
-            text(label.clone())
-                .min_w(0.)
-                .max_w(tk.r(14.))
-                .truncate()
-                .help_when_truncated(label)
-                .font(tk.tbase(600.))
-                .color(tk.fg),
-        )
-        .child(
-            text(amount.unwrap_or_else(|| t("review:checks.seeAmounts")))
-                .font(tk.tsm(400.).features("'tnum' 1"))
-                .color(tk.muted_fg)
-                .wrap(),
-        )
+        .truncate_middle()
+        .help_when_truncated(label)
+        .font(tk.tsm(500.))
+        .color(tk.muted_fg);
+    PairSize::Detail.leg(
+        tk,
+        icon,
+        Some(name),
+        amount.unwrap_or_else(|| t("review:checks.seeAmounts")),
+        false,
+        None,
+    )
 }
 
 pub(super) fn method_label(method: &str) -> String {
@@ -241,24 +202,9 @@ pub(super) fn summary(
         total(rows, "in_asset", "in_amount_msat"),
         true,
     );
-    let flow = if width >= tk.r(37.) {
-        row()
-            .w_full()
-            .center_y()
-            .py(tk.r(1.2))
-            .child(from.w(0.).grow(1.))
-            .child(connector(tk, (width * 0.3).min(tk.r(18.))))
-            .child(to.w(0.).grow(1.))
-    } else {
-        col()
-            .items_center()
-            .w_full()
-            .gap(tk.r(0.65))
-            .py(tk.r(1.25))
-            .child(from)
-            .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg))
-            .child(to)
-    };
+    let flow = PairSize::Detail
+        .flow(tk, from, to, width >= tk.r(37.))
+        .py(tk.r(1.2));
     let reason = method_label(
         rows.first()
             .and_then(|c| c["method"].as_str())
