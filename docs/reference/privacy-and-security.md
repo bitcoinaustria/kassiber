@@ -1608,6 +1608,9 @@ their labels, IDs, network, observed balances, coin counts and freshness.
 The editor returns an opaque revision, input version and a flag indicating
 whether saving would upgrade the project database. This flag discloses
 whether the optional table exists, even if the active book has no groups.
+An MCP grant cannot authorize the first save that upgrades the project.
+The user must first review the compatibility warning and save a group in
+Kassiber, either in the editor or through the in-app Assistant.
 The editor withholds descriptors, derivation paths, keys, wallet configuration
 and stored identity hashes. Reading or editing a group contacts no backend.
 

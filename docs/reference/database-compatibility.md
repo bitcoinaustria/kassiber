@@ -979,7 +979,9 @@ memberships and includes them in its preview digest. Group edits leave the
 journal input version unchanged. Older builds without this optional schema
 refuse every book in the project database after first use, even after the
 last group is dissolved. The editor checks whether the table exists to
-warn before the first save.
+warn before the first save. A book-scoped MCP grant cannot enable this
+project-wide schema. The user can authorize the first save in the desktop
+editor or in the in-app Assistant.
 
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;

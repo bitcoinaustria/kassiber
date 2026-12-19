@@ -2508,7 +2508,9 @@ books, even after ungrouping. Review the full membership with the user, includin
 unavailable accounts that would leave the group. The consented
 `ui_wallets_groups_save` and `ui_wallets_groups_dissolve` tools require the
 same selection, revision and input version. These local tools use the
-turn's book scope. MCP grants the reads at `read` and edits at `operator`.
+turn's book scope. MCP grants the reads at `read` and edits at `operator`
+once the project supports groups. External agents cannot enable the
+optional table. See [MCP grants](mcp.md).
 
 ### Balance checkpoints
 

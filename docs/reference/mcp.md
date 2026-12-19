@@ -43,6 +43,15 @@ executors, and result redaction, within the access the user grants.
     For a summary or wealth report, pass either `wallet` or a non-empty
     `wallets` list. Full reports support only `wallet`. Other report types
     reject wallet filters, including Austrian tax exports.
+    Agents can also edit [Bitcoin account groups](desktop.md#bitcoin-account-groups)
+    in the pinned book once the user has saved the first group in Kassiber.
+    That first save upgrades the entire project database and permanently
+    prevents older builds without group support from opening any of its books.
+    If `wallets_groups_options` returns `activates_group_schema=true`, ask the
+    user to review compatibility in Kassiber. Even with the highest grant,
+    `wallets_groups_save` returns `interaction_required` with
+    `details.reason = account_group_upgrade_required` until the user enables
+    groups. Read fresh options afterwards.
   - `accounting_decisions`: also quarantine resolution, review batches,
     transfer pairing and dismissal, custody and component reviews, loan
     marks, source-of-funds and BTCPay provenance reviews, transaction
@@ -234,7 +243,8 @@ Annotations are truthful so hosts can prompt appropriately: `readOnlyHint` is
 true exactly for read-only tools; `destructiveHint` marks writes Kassiber
 cannot undo (deleting a payout, rule, saved view, watch, case, or incomplete
 dataset import, removing a loan mark, and review batches, which have no single
-undo); a dismissal is not destructive, since
+undo). Group replacement and dissolution also carry this hint because
+they can remove memberships. A dismissal is not destructive, since
 `transfers_dismissals_delete` undoes it; `idempotentHint` marks calls that a repeat with
 the same arguments does not change further; and `openWorldHint` marks the
 tools that contact the network. A mutating catalog tool without a reviewed

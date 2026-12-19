@@ -1150,7 +1150,9 @@ observed integer `balance_msat` or null, and `overlap` and `stale` flags.
 The response field `activates_group_schema` is true when saving would
 create the optional membership table for the entire project database.
 Show the compatibility warning before saving. The revision covers this
-flag, which is not a request argument.
+flag, which is not a request argument. MCP checks the pinned book's
+options before allowing a write. It refuses to enable the project-wide
+table and requires a fresh revision after the user enables it in Kassiber.
 Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
 `expected_scope`, the options' `revision` and its `input_version` as
 `expected_input_version`. Save replaces the complete `members` list of wallet

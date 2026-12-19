@@ -297,6 +297,33 @@ fn run(
     ran.scope = Some((workspace_id.clone(), profile_id.clone()));
     // The resolved rows' labels, before the tool runs (a write may rename).
     let context = pinned(daemon, scope, false, &mut |daemon| {
+        if tool.entry.name == "ui.wallets.groups.save" {
+            // Host approval is book-scoped. The first save permanently changes
+            // which builds can open *every* book in this project. Check before
+            // allowing writes or taking an automatic restore point. The writer
+            // rechecks this same revision (including table presence) under lock.
+            let mut selection = Value::Dict(vec![]);
+            if let Some(group) = get(request.arguments, "group") {
+                kassiber_envelope::set(&mut selection, "group", group.clone());
+            }
+            let options = daemon
+                .book_mut()?
+                .service("ui.wallets.groups.options", &selection)?;
+            if get(&options, "activates_group_schema") != Some(&Value::Bool(false)) {
+                return Err(AppError::new(
+                    "interaction_required",
+                    "The first account group upgrades the whole project database.",
+                )
+                .with_details(dict([("reason", s("account_group_upgrade_required"))]))
+                .with_hint("Ask the user to review compatibility and save the first group in Kassiber, then read the group options again."));
+            }
+            if get(&options, "revision") != get(request.arguments, "revision") {
+                return Err(AppError::new(
+                    "wallet_accounts_changed",
+                    "Reload the wallet and review the accounts again.",
+                ));
+            }
+        }
         daemon.book_mut()?.context()
     })?;
     // The host's approval of this call is the consent, for a write and for
