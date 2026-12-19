@@ -1296,7 +1296,10 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   `NSPasteboardContentsCurrentHostOnly`, so Universal Clipboard / Handoff does
   not send it to other devices, and adds `org.nspasteboard.ConcealedType` and
   `org.nspasteboard.TransientType`, so clipboard managers that follow
-  nspasteboard.org skip it. On Windows the copy carries
+  nspasteboard.org skip it. Kassiber prepares the text and both markers as
+  one item before publishing it on the event thread. Only the cleanup timer
+  runs in the background, so a pending write cannot arrive after lock.
+  On Windows the copy carries
   `ExcludeClipboardContentFromMonitorProcessing`, which keeps it out of
   clipboard history and cloud clipboard. On Linux it carries
   `x-kde-passwordManagerHint=secret`, which Klipper and history tools that read

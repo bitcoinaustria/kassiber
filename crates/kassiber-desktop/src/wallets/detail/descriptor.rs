@@ -140,8 +140,21 @@ fn copy_ready(a: &mut App, tx: &mut Tx) {
     let Some(value) = current(a).and_then(|o| o.value.as_ref()) else {
         return;
     };
-    crate::osleaks::clipboard::copy_descriptor(tx, value);
+    let copied = crate::osleaks::clipboard::copy_descriptor(tx, value);
+    copy_result(a, tx, copied);
+}
 
+fn copy_result(a: &mut App, tx: &mut Tx, copied: bool) {
+    if !copied {
+        a.wallets.detail.copied = None;
+        a.toast(
+            ToastTone::Error,
+            &t("connections:detail.reveal.publicCopyFailed"),
+            None,
+            Some("descriptor-copy"),
+        );
+        return;
+    }
     tx.wake_after(std::time::Duration::from_millis(1500));
     a.wallets.detail.copied = Some((COPY.into(), a.clock + 1.5));
     a.toast(
@@ -432,6 +445,18 @@ mod tests {
         answer(a, &id, KIND, data);
         a.pump();
         assert!(a.read(KIND).is_none());
+    }
+
+    #[test]
+    fn a_failed_copy_does_not_keep_the_previous_success_indicator() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        copy_result(&mut a, &mut tx, true);
+        assert!(a.wallets.detail.is_copied(COPY, a.clock));
+        copy_result(&mut a, &mut tx, false);
+        assert!(!a.wallets.detail.is_copied(COPY, a.clock));
+        assert_eq!(a.toasts.len(), 1);
+        assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Error);
     }
 
     #[test]

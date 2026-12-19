@@ -637,8 +637,9 @@ or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
 up to 32 KiB. Only an explicit action requests the descriptor. Hiding sensitive
 data, leaving Details or locking the book closes the viewer. Anyone with
 the descriptor can follow the wallet's activity. Keep saved copies private.
-**More → Copy wallet export** remains the separate authenticated way to
-recover the original stored material.
+**More → Copy wallet export** retrieves the original stored material.
+Encrypted books require the passphrase. For a plaintext book, you enter
+a fixed acknowledgement that does not verify your identity.
 
 The Coins tab includes a read-only UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
@@ -1432,10 +1433,10 @@ The Rune desktop's handling lives in `crates/kassiber-desktop/src/osleaks/`. The
 privacy rules are in
 [privacy and security](privacy-and-security.md#operating-system-surfaces).
 
-- **Copies** go through `osleaks::clipboard::copy` (`settings::effects::copy`
-  delegates to it). Never call `Tx::copy` directly. macOS writes the
-  pasteboard on a `kassiber-clipboard` worker thread: current host only, plus
-  the concealed and transient nspasteboard.org types. Windows and Linux use
+- **Copies** go through `osleaks::clipboard`. Never call `Tx::copy` directly.
+  On macOS the event thread publishes one host-only pasteboard item with
+  the concealed and transient nspasteboard.org types. The
+  `kassiber-clipboard` worker handles timed clearing. Windows and Linux use
   Rune's `copy_secret`. **Settings → Privacy → Clear clipboard after copy**
   (`clearClipboard`) sets the 30-second clear. Locking the session and
   quitting clear a copy that is still held.

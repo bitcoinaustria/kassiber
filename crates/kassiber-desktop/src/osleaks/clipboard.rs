@@ -125,20 +125,21 @@ pub fn copy(app: &App, tx: &mut Tx, value: impl Into<String>) {
 
 /// A public descriptor reveals the entire account. Keep this explicit
 /// handoff local and time bounded even if ordinary copies are kept.
-pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) {
-    write(tx, value.to_owned(), plan(Platform::current(), true));
+pub(crate) fn copy_descriptor(tx: &mut Tx, value: &str) -> bool {
+    write(tx, value.to_owned(), plan(Platform::current(), true))
 }
 
-fn write(tx: &mut Tx, value: String, plan: Plan) {
+fn write(tx: &mut Tx, value: String, plan: Plan) -> bool {
     let value = zeroize::Zeroizing::new(value);
     if crate::persist::file::tooling_run() {
         RECORDED.with(|r| r.borrow_mut().push(plan));
-        return;
+        return true;
     }
     match plan.writer {
-        Writer::Pasteboard { .. } => native::send(value, plan.clear_after),
+        Writer::Pasteboard { .. } => native::publish(&value, plan.clear_after),
         Writer::RuneSecret { .. } => {
             let _ = tx.copy_secret(value.to_string(), plan.clear_after.unwrap_or(KEEP));
+            true
         }
     }
 }
@@ -184,21 +185,15 @@ mod native {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use objc2::rc::autoreleasepool;
+    use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
-    use zeroize::Zeroizing;
+    use objc2_foundation::{NSArray, NSString};
 
     use super::{Held, MAC_TYPES, expire};
 
     /// `NSPasteboardContentsCurrentHostOnly`.
     const CURRENT_HOST_ONLY: usize = 1 << 0;
-
-    struct Write {
-        text: Zeroizing<String>,
-        clear_after: Option<Duration>,
-    }
 
     /// The copy waiting to be cleared (shared with `clear_held` on the event thread).
     static HELD: Mutex<Option<Held>> = Mutex::new(None);
@@ -207,10 +202,11 @@ mod native {
         HELD.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn worker() -> &'static mpsc::Sender<Write> {
-        static WORKER: OnceLock<mpsc::Sender<Write>> = OnceLock::new();
+    // The timer only receives wakeups. No text can be queued across a lock or quit.
+    fn worker() -> &'static mpsc::Sender<()> {
+        static WORKER: OnceLock<mpsc::Sender<()>> = OnceLock::new();
         WORKER.get_or_init(|| {
-            let (send, recv) = mpsc::channel::<Write>();
+            let (send, recv) = mpsc::channel();
             let _ = std::thread::Builder::new()
                 .name("kassiber-clipboard".into())
                 .spawn(move || run(recv));
@@ -218,7 +214,7 @@ mod native {
         })
     }
 
-    fn run(recv: mpsc::Receiver<Write>) {
+    fn run(recv: mpsc::Receiver<()>) {
         loop {
             let due = held().map(|h| h.due);
             let next = match due {
@@ -226,17 +222,7 @@ mod native {
                 None => recv.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
-                Ok(w) => {
-                    let count = unsafe { write_board(general(), &w.text, &MAC_TYPES, true) };
-                    *held() = match (count, w.clear_after) {
-                        (Ok(count), Some(after)) => Some(Held {
-                            count,
-                            due: Instant::now() + after,
-                        }),
-                        _ => None,
-                    };
-                    // `w.text` is wiped as it drops here.
-                }
+                Ok(()) => {}
                 Err(RecvTimeoutError::Timeout) => tick(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -253,8 +239,21 @@ mod native {
         }
     }
 
-    pub fn send(text: Zeroizing<String>, clear_after: Option<Duration>) {
-        let _ = worker().send(Write { text, clear_after });
+    /// Publish on the event thread and register cleanup under the same lock as
+    /// expiry and session lock. A failed timer startup must not leave a timed copy.
+    pub fn publish(text: &str, clear_after: Option<Duration>) -> bool {
+        let mut h = held();
+        if clear_after.is_some() && worker().send(()).is_err() {
+            return false;
+        }
+        let Ok(count) = (unsafe { write_board(general(), text) }) else {
+            return false;
+        };
+        *h = clear_after.map(|after| Held {
+            count,
+            due: Instant::now() + after,
+        });
+        true
     }
 
     /// Clears the held copy now if it is still on the pasteboard.
@@ -279,28 +278,23 @@ mod native {
         let _: isize = unsafe { msg_send![pb, clearContents] };
     }
 
-    /// Replaces `pb`'s contents: `types[0]` carries `text`, the other types are empty markers.
-    /// Returns the change count the write left.
-    pub(super) unsafe fn write_board(
-        pb: *mut AnyObject,
-        text: &str,
-        types: &[&str],
-        current_host_only: bool,
-    ) -> Result<isize, ()> {
+    /// Stage all three representations privately before replacing the pasteboard.
+    unsafe fn write_board(pb: *mut AnyObject, text: &str) -> Result<isize, ()> {
         autoreleasepool(|_| unsafe {
-            let options: usize = if current_host_only {
-                CURRENT_HOST_ONLY
-            } else {
-                0
-            };
-            let _: isize = msg_send![pb, prepareForNewContentsWithOptions: options];
-            for (i, ty) in types.iter().enumerate() {
+            let item: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+            for (i, ty) in MAC_TYPES.iter().enumerate() {
                 let value = NSString::from_str(if i == 0 { text } else { "" });
                 let ty = NSString::from_str(ty);
-                let ok: Bool = msg_send![pb, setString: &*value, forType: &*ty];
+                let ok: Bool = msg_send![&*item, setString: &*value, forType: &*ty];
                 if !ok.as_bool() {
                     return Err(());
                 }
+            }
+            let items = NSArray::from_slice(&[&*item]);
+            let _: isize = msg_send![pb, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+            let ok: Bool = msg_send![pb, writeObjects: &*items];
+            if !ok.as_bool() {
+                return Err(());
             }
             Ok(change_count(pb))
         })
@@ -308,9 +302,6 @@ mod native {
 
     #[cfg(test)]
     mod tests {
-        use objc2::rc::Retained;
-        use objc2_foundation::NSArray;
-
         use super::*;
 
         /// The write lands on a private, uniquely named pasteboard (never the general one): the
@@ -321,7 +312,7 @@ mod native {
                 let pb: Retained<AnyObject> =
                     msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
                 let raw = Retained::as_ptr(&pb) as *mut AnyObject;
-                let count = write_board(raw, "bc1qtest", &MAC_TYPES, true).expect("write");
+                let count = write_board(raw, "bc1qtest").expect("write");
                 assert_eq!(count, change_count(raw));
                 let types: Retained<NSArray<NSString>> = msg_send![&*pb, types];
                 let names: Vec<String> = types.iter().map(|t| t.to_string()).collect();
@@ -341,7 +332,9 @@ mod native {
 
 #[cfg(not(target_os = "macos"))]
 mod native {
-    pub fn send(_: zeroize::Zeroizing<String>, _: Option<std::time::Duration>) {}
+    pub fn publish(_: &str, _: Option<std::time::Duration>) -> bool {
+        false
+    }
     pub fn clear_held() {}
 }
 

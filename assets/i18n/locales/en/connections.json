@@ -412,6 +412,7 @@
       "qr": "Show descriptor as QR code",
       "publicTitle": "Output descriptor · {{label}}",
       "publicCopied": "Descriptor copied for 30 seconds",
+      "publicCopyFailed": "Could not copy the descriptor.",
       "privacy": "Anyone with this descriptor can see this wallet’s addresses, transactions and balance, but cannot spend its bitcoin.",
       "publicUnavailable": "No public output descriptor is available for this wallet.",
       "qrTooLarge": "This descriptor is too large for QR. Save it as a text file instead.",
