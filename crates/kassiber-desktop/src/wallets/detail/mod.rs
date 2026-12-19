@@ -21,6 +21,7 @@ mod dialogs;
 mod hero;
 mod history;
 mod info;
+pub(crate) mod menu;
 mod notices;
 mod overview;
 mod txs;
@@ -564,6 +565,11 @@ fn follow_generation(app: &mut App) -> bool {
     let id = app.wallets.detail.wallet.clone();
     send_reads(app, &id);
     true
+}
+
+pub(super) fn export_open(app: &App) -> bool {
+    let d = &app.wallets.detail;
+    d.output.is_some() || d.addresses.export.is_some()
 }
 
 pub(super) fn select_tab(app: &mut App, tab: Tab) {

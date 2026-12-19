@@ -41,11 +41,16 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             let c = *c;
             match (c, m.shift) {
                 ('k', false) if app.onboarding.identity.is_some() => {
-                    app.shell.toggle(Popup::Search)
+                    if !crate::wallets::private_dialog_open(app) {
+                        app.shell.toggle(Popup::Search)
+                    }
                 }
                 ('b', false) => super::toggle_nav(app, super::narrow_now(app)),
-                ('r', false) | ('s', true) => app.refresh_book_from_title_bar(false),
-                ('r', true) => app.refresh_book_from_title_bar(true),
+                ('r', _) | ('s', true) => {
+                    if crate::native::menu::sync_allowed(app) {
+                        app.refresh_book_from_title_bar(c == 'r' && m.shift);
+                    }
+                }
                 ('j', true) => app.process_journals(),
                 ('h', true) => {
                     app.prefs.privacy = match app.prefs.privacy {

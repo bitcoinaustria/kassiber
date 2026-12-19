@@ -207,6 +207,10 @@ pub fn leave(state: &mut State) {
     }
 }
 
+pub(super) fn reviewing(app: &App) -> bool {
+    app.wallets.list.bulk.review.is_some()
+}
+
 pub fn escape(app: &mut App) -> bool {
     if app
         .wallets

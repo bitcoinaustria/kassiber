@@ -51,6 +51,10 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
     fn current(&self, a: &App) -> bool {
         !a.locked
             && !a.prefs.hide_sensitive()
@@ -351,6 +355,39 @@ mod tests {
         Privacy, Route,
         tests::{answer, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn wallet_commands_leave_an_open_group_editor_alone() {
+        for saving in [false, true] {
+            let mut a = quiet_app();
+            a.route = Route("/connections".into());
+            a.onboarding.identity = Some(Default::default());
+            a.locked = false;
+            a.prefs.privacy = Privacy::Normal;
+            a.sent.clear();
+            a.wallets.account_groups.editor = Some(Default::default());
+            a.wallets.account_groups.editor.as_mut().unwrap().saving = saving;
+            let mut tx = rune::Tx::default();
+            for id in [
+                "kassiber:workflow:connections-imports",
+                "kassiber:workflow:sync-all",
+            ] {
+                crate::native::menu::fire(&mut a, &mut tx, id);
+            }
+            for key in ['i', 'r', 'k'] {
+                let mut event = rune::KeyEvent {
+                    key: rune::Key::Command(key),
+                    mods: Default::default(),
+                };
+                event.mods.shift = key == 'i';
+                assert!(crate::on_key(&mut a, &event, &mut tx));
+            }
+            assert!(a.sent.is_empty());
+            assert!(!a.ov.add_open);
+            assert!(a.shell.popup.is_none());
+            assert!(a.wallets.account_groups.editing());
+        }
+    }
 
     #[test]
     fn only_a_current_visible_group_request_can_install_memberships() {

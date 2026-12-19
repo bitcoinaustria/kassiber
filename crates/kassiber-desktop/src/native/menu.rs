@@ -15,6 +15,10 @@ use rune::{Key, KeyEvent, MenuItem, Shortcut, Tx};
 use super::intent::{Intent, dispatch, has_workspace};
 use crate::app::App;
 use crate::i18n::{Lang, t_in, tr_in};
+use crate::wallets::detail::{
+    Tab,
+    menu::{self as wallet, Action},
+};
 
 const DOCS_URL: &str = "https://github.com/bitcoinaustria/kassiber#readme";
 const ISSUES_URL: &str = "https://github.com/bitcoinaustria/kassiber/issues";
@@ -45,6 +49,7 @@ pub enum Gate {
     Assistant,
     /// Help › Logs: developer tools on, and the workspace gate.
     Logs,
+    Wallet(Action),
 }
 
 /// Where an item goes: Rune's app menu, or a named top-level menu.
@@ -111,6 +116,7 @@ pub const HELP_ISSUES: &str = "kassiber:help:issues";
 
 const FILE: Place = Place::Menu("File");
 const VIEW: Place = Place::Menu("View");
+const WALLET: Place = Place::Menu("Wallet");
 const FLOWS: Place = Place::Menu("Workflows");
 const SETTINGS: Place = Place::Menu("Settings");
 const WINDOW: Place = Place::Menu("Window");
@@ -118,12 +124,11 @@ const HELP: Place = Place::Menu("Help");
 
 use Gate::{Always, Assistant, Logs, Workspace};
 
-/// The macOS layout, in menu order (`build_app_menu`). Rune makes the menus Rune already has
-/// (the app menu, Edit, Window's Minimize and Close) and places these into them.
-#[cfg(target_os = "macos")]
+/// One command table for native menus and keyboard shortcuts.
 pub static ENTRIES: &[Entry] = &[
     // Kassiber: About · Check for Updates… · Verify Download… · — · Settings... · — · Services …
     // Quit (Rune's).
+    #[cfg(target_os = "macos")]
     item(
         CHECK_UPDATES,
         Place::App,
@@ -131,6 +136,7 @@ pub static ENTRIES: &[Entry] = &[
         None,
         Always,
     ),
+    #[cfg(target_os = "macos")]
     item(
         VERIFY_DOWNLOAD,
         Place::App,
@@ -138,7 +144,9 @@ pub static ENTRIES: &[Entry] = &[
         None,
         Always,
     ),
+    #[cfg(target_os = "macos")]
     sep(Place::App),
+    #[cfg(target_os = "macos")]
     item(
         OPEN_SETTINGS,
         Place::App,
@@ -146,6 +154,16 @@ pub static ENTRIES: &[Entry] = &[
         Some("cmd+,"),
         Workspace,
     ),
+    #[cfg(not(target_os = "macos"))]
+    item(
+        OPEN_SETTINGS,
+        FILE,
+        Text::Key("chrome:nativeMenu.settings"),
+        Some("cmd+,"),
+        Always,
+    ),
+    #[cfg(not(target_os = "macos"))]
+    sep(FILE),
     // File
     item(
         LOCK,
@@ -160,6 +178,16 @@ pub static ENTRIES: &[Entry] = &[
         FILE,
         Text::Key("chrome:nativeMenu.closeWindow"),
         Some("cmd+w"),
+        Always,
+    ),
+    #[cfg(not(target_os = "macos"))]
+    sep(FILE),
+    #[cfg(not(target_os = "macos"))]
+    item(
+        QUIT,
+        FILE,
+        Text::Key("chrome:nativeMenu.quit"),
+        Some("cmd+q"),
         Always,
     ),
     // View
@@ -265,22 +293,66 @@ pub static ENTRIES: &[Entry] = &[
         Some("f11"),
         Always,
     ),
-    // Workflows
+    // Wallet
     item(
         "kassiber:workflow:add-wallet",
-        FLOWS,
+        WALLET,
         Text::Key("chrome:nativeMenu.addWalletConnection"),
         Some("cmd+shift+a"),
-        Always,
+        Gate::Wallet(Action::Add),
     ),
-    sep(FLOWS),
+    item(
+        "kassiber:wallet:setup",
+        WALLET,
+        Text::Key("chrome:nativeMenu.setupWallet"),
+        None,
+        Gate::Wallet(Action::Setup),
+    ),
+    item(
+        "kassiber:workflow:connections-imports",
+        WALLET,
+        Text::Key("chrome:nativeMenu.importFiles"),
+        Some("cmd+shift+i"),
+        Gate::Wallet(Action::Import),
+    ),
+    sep(WALLET),
+    item(
+        "kassiber:wallet:transactions",
+        WALLET,
+        Text::Key("connections:detail.tabs.transactions"),
+        Some("cmd+shift+t"),
+        Gate::Wallet(Action::Page(Tab::Transactions)),
+    ),
+    item(
+        "kassiber:wallet:coins",
+        WALLET,
+        Text::Key("connections:detail.tabs.coins"),
+        Some("cmd+shift+c"),
+        Gate::Wallet(Action::Page(Tab::Coins)),
+    ),
+    item(
+        "kassiber:wallet:details",
+        WALLET,
+        Text::Key("connections:detail.tabs.details"),
+        Some("cmd+shift+d"),
+        Gate::Wallet(Action::Page(Tab::Details)),
+    ),
+    sep(WALLET),
+    item(
+        "kassiber:wallet:sync",
+        WALLET,
+        Text::Key("chrome:nativeMenu.syncCurrent"),
+        None,
+        Gate::Wallet(Action::Sync),
+    ),
     item(
         "kassiber:workflow:sync-all",
-        FLOWS,
+        WALLET,
         Text::Key("chrome:nativeMenu.syncAllWallets"),
         Some("cmd+r"),
-        Workspace,
+        Gate::Wallet(Action::SyncAll),
     ),
+    // Workflows
     item(
         "kassiber:workflow:process-journals",
         FLOWS,
@@ -294,13 +366,6 @@ pub static ENTRIES: &[Entry] = &[
         FLOWS,
         Text::Key("chrome:nativeMenu.reportsAndExport"),
         Some("cmd+shift+e"),
-        Workspace,
-    ),
-    item(
-        "kassiber:workflow:connections-imports",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.walletsAndSourcesDots"),
-        None,
         Workspace,
     ),
     item(
@@ -363,6 +428,7 @@ pub static ENTRIES: &[Entry] = &[
     ),
     // Window: Rune's Minimize (⌘M), then Zoom · — · Bring Main Window to Front. Rune's Close
     // stays below them (Rune can't drop a standard item); File › Close Window takes its ⌘W.
+    #[cfg(target_os = "macos")]
     Entry {
         after: Some("performMiniaturize:"),
         ..item(
@@ -373,10 +439,12 @@ pub static ENTRIES: &[Entry] = &[
             Always,
         )
     },
+    #[cfg(target_os = "macos")]
     Entry {
         after: Some(ZOOM),
         ..sep(WINDOW)
     },
+    #[cfg(target_os = "macos")]
     Entry {
         after: Some(ZOOM),
         ..item(
@@ -387,263 +455,7 @@ pub static ENTRIES: &[Entry] = &[
             Always,
         )
     },
-    // Help
-    item(
-        HELP_DOCS,
-        HELP,
-        Text::Key("chrome:nativeMenu.documentation"),
-        None,
-        Always,
-    ),
-    item(
-        "kassiber:navigate:logs",
-        HELP,
-        Text::Key("nav:book.logs"),
-        None,
-        Logs,
-    ),
-    sep(HELP),
-    item(
-        HELP_ISSUES,
-        HELP,
-        Text::Key("chrome:nativeMenu.reportIssue"),
-        None,
-        Always,
-    ),
-];
-
-/// Windows and Linux: Tauri's layout there (Settings, Lock, Close and Quit in File; Minimize in
-/// Window). Rune shows no menu bar on these platforms; the table still drives [`on_key`] and
-/// headless menu scripts.
-#[cfg(not(target_os = "macos"))]
-pub static ENTRIES: &[Entry] = &[
-    item(
-        OPEN_SETTINGS,
-        FILE,
-        Text::Key("chrome:nativeMenu.settings"),
-        Some("cmd+,"),
-        Workspace,
-    ),
-    sep(FILE),
-    item(
-        LOCK,
-        FILE,
-        Text::Key("chrome:shell.lockKassiber"),
-        Some("cmd+l"),
-        Workspace,
-    ),
-    sep(FILE),
-    item(
-        CLOSE,
-        FILE,
-        Text::Key("chrome:nativeMenu.closeWindow"),
-        Some("cmd+w"),
-        Always,
-    ),
-    sep(FILE),
-    item(
-        QUIT,
-        FILE,
-        Text::Key("chrome:nativeMenu.quit"),
-        Some("cmd+q"),
-        Always,
-    ),
-    item(
-        "kassiber:navigate:overview",
-        VIEW,
-        Text::Key("nav:book.overview"),
-        Some("cmd+1"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:transactions",
-        VIEW,
-        Text::Key("nav:book.transactions"),
-        Some("cmd+2"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:connections",
-        VIEW,
-        Text::Key("chrome:nativeMenu.walletsAndSources"),
-        Some("cmd+3"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:books",
-        VIEW,
-        Text::Key("chrome:routeMeta.books.title"),
-        Some("cmd+4"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:reports",
-        VIEW,
-        Text::Key("nav:book.reports"),
-        Some("cmd+5"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:source-funds",
-        VIEW,
-        Text::Key("chrome:routeMeta.sourceOfFunds.title"),
-        Some("cmd+6"),
-        Workspace,
-    ),
-    sep(VIEW),
-    item(
-        "kassiber:navigate:journals",
-        VIEW,
-        Text::Key("nav:book.ledger"),
-        Some("cmd+7"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:review",
-        VIEW,
-        Text::Key("nav:book.review"),
-        Some("cmd+8"),
-        Workspace,
-    ),
-    item(
-        "kassiber:navigate:assistant",
-        VIEW,
-        Text::Key("nav:book.assistant"),
-        Some("cmd+9"),
-        Assistant,
-    ),
-    sep(VIEW),
-    item(
-        "kassiber:toggle-sensitive",
-        VIEW,
-        Text::Key("chrome:nativeMenu.cyclePrivacy"),
-        Some("cmd+shift+h"),
-        Always,
-    ),
-    sep(VIEW),
-    item(
-        "kassiber:ui-scale:decrease",
-        VIEW,
-        Text::Key("chrome:nativeMenu.smallerUi"),
-        Some("cmd+-"),
-        Always,
-    ),
-    item(
-        "kassiber:ui-scale:increase",
-        VIEW,
-        Text::Key("chrome:nativeMenu.largerUi"),
-        Some("cmd+="),
-        Always,
-    ),
-    item(
-        "kassiber:ui-scale:reset",
-        VIEW,
-        Text::Key("chrome:nativeMenu.defaultUiScale"),
-        Some("cmd+0"),
-        Always,
-    ),
-    sep(VIEW),
-    item(
-        FULLSCREEN,
-        VIEW,
-        Text::Key("chrome:nativeMenu.toggleFullscreen"),
-        Some("f11"),
-        Always,
-    ),
-    item(
-        "kassiber:workflow:add-wallet",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.addWalletConnection"),
-        Some("cmd+shift+a"),
-        Always,
-    ),
-    sep(FLOWS),
-    item(
-        "kassiber:workflow:sync-all",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.syncAllWallets"),
-        Some("cmd+r"),
-        Workspace,
-    ),
-    item(
-        "kassiber:workflow:process-journals",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.processJournals"),
-        Some("cmd+shift+j"),
-        Workspace,
-    ),
-    sep(FLOWS),
-    item(
-        "kassiber:workflow:open-reports",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.reportsAndExport"),
-        Some("cmd+shift+e"),
-        Workspace,
-    ),
-    item(
-        "kassiber:workflow:connections-imports",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.walletsAndSourcesDots"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:workflow:data-backup",
-        FLOWS,
-        Text::Key("chrome:nativeMenu.localDataAndBackup"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:general",
-        SETTINGS,
-        Text::Key("settings:nav.group.general"),
-        None,
-        Workspace,
-    ),
-    sep(SETTINGS),
-    item(
-        "kassiber:settings:privacy",
-        SETTINGS,
-        Text::Key("settings:nav.section.privacy.label"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:display",
-        SETTINGS,
-        Text::Key("chrome:header.display"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:security",
-        SETTINGS,
-        Text::Key("onboarding:steps.security"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:backends",
-        SETTINGS,
-        Text::Key("chrome:nativeMenu.syncBackends"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:ai",
-        SETTINGS,
-        Text::Key("nav:book.assistant"),
-        None,
-        Workspace,
-    ),
-    item(
-        "kassiber:settings:data",
-        SETTINGS,
-        Text::Key("chrome:nativeMenu.localData"),
-        None,
-        Workspace,
-    ),
+    #[cfg(not(target_os = "macos"))]
     item(
         MINIMIZE,
         WINDOW,
@@ -651,6 +463,7 @@ pub static ENTRIES: &[Entry] = &[
         Some("cmd+m"),
         Always,
     ),
+    #[cfg(not(target_os = "macos"))]
     item(
         ZOOM,
         WINDOW,
@@ -658,7 +471,9 @@ pub static ENTRIES: &[Entry] = &[
         None,
         Always,
     ),
+    #[cfg(not(target_os = "macos"))]
     sep(WINDOW),
+    #[cfg(not(target_os = "macos"))]
     item(
         FOCUS,
         WINDOW,
@@ -666,6 +481,7 @@ pub static ENTRIES: &[Entry] = &[
         None,
         Always,
     ),
+    // Help
     item(
         HELP_DOCS,
         HELP,
@@ -700,6 +516,7 @@ pub fn rune_label(label: rune::Label<'_>, lang: Lang) -> Option<String> {
     let key = match label {
         L::Menu("File") => "chrome:nativeMenu.topFile",
         L::Menu("Edit") => "chrome:nativeMenu.topEdit",
+        L::Menu("Wallet") => "chrome:nativeMenu.topWallet",
         L::Menu("View") => "chrome:nativeMenu.topView",
         L::Menu("Workflows") => "chrome:nativeMenu.topWorkflows",
         L::Menu("Settings") => "chrome:nativeMenu.topSettings",
@@ -732,6 +549,7 @@ pub struct MenuState {
     pub has_workspace: bool,
     pub locked: bool,
     pub lang: Lang,
+    pub(crate) wallet: wallet::Availability,
 }
 
 impl MenuState {
@@ -742,6 +560,7 @@ impl MenuState {
             has_workspace: app.onboarding.identity.is_some() && has_workspace(app),
             locked: app.locked,
             lang: app.prefs.lang,
+            wallet: wallet::Availability::of(app),
         }
     }
 
@@ -751,6 +570,7 @@ impl MenuState {
         let workflows = self.has_workspace && !self.locked;
         match gate {
             Gate::Always => true,
+            Gate::Wallet(action) => workflows && self.wallet.enabled(action),
             Gate::Workspace => workflows,
             Gate::Assistant => self.ai_features && workflows,
             Gate::Logs => self.developer_tools && workflows,
@@ -776,11 +596,8 @@ pub fn intent_for_id(id: &str) -> Option<Intent> {
         "kassiber:ui-scale:decrease" => Action("ui-scale-decrease"),
         "kassiber:ui-scale:increase" => Action("ui-scale-increase"),
         "kassiber:ui-scale:reset" => Action("ui-scale-reset"),
-        "kassiber:workflow:add-wallet" => Action("add-wallet"),
-        "kassiber:workflow:sync-all" => Action("sync-all-wallets"),
         "kassiber:workflow:process-journals" => Action("process-journals"),
         "kassiber:workflow:open-reports" => Navigate("/reports"),
-        "kassiber:workflow:connections-imports" => Navigate("/connections"),
         "kassiber:workflow:data-backup" => OpenSettings(Some("data")),
         "kassiber:navigate:overview" => Navigate("/overview"),
         "kassiber:navigate:transactions" => Navigate("/transactions"),
@@ -798,6 +615,14 @@ pub fn intent_for_id(id: &str) -> Option<Intent> {
 
 /// `handle_app_menu_event`: an item was picked (or its accelerator pressed).
 pub fn fire(app: &mut App, tx: &mut Tx, id: &str) {
+    if let Some(entry) = ENTRIES.iter().find(|e| e.id == id)
+        && let Gate::Wallet(action) = entry.gate
+    {
+        if MenuState::of(app).enabled(entry.gate) {
+            wallet::run(app, tx, action);
+        }
+        return;
+    }
     if let Some(intent) = intent_for_id(id) {
         dispatch(app, &intent);
         return;
@@ -826,8 +651,14 @@ macro_rules! actions {
 }
 static ACTIONS: &[fn(&mut App, &mut Tx)] = actions!(
     0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36
-    37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59
+    37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75
 );
+
+/// Cmd/Ctrl+R is handled by the title bar before the menu accelerator.
+/// Its broader refresh must respect the same book, dialog and offline gates.
+pub(crate) fn sync_allowed(app: &App) -> bool {
+    MenuState::of(app).enabled(Gate::Wallet(Action::SyncAll))
+}
 
 /// The items for the current state.
 pub fn items(state: &MenuState) -> Vec<MenuItem<App>> {
@@ -897,10 +728,11 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Navigation uses the discard guard. Keep other workflows off the suspended
     // page, and leave window shortcuts to Rune as before.
     if crate::settings::showing(app) {
-        match intent_for_id(e.id) {
-            Some(Intent::Navigate(_) | Intent::OpenSettings(_) | Intent::Action("add-wallet")) => {}
-            Some(_) => return true,
-            None => return false,
+        match (e.gate, intent_for_id(e.id)) {
+            (Gate::Wallet(Action::Add), _)
+            | (_, Some(Intent::Navigate(_) | Intent::OpenSettings(_))) => {}
+            (Gate::Wallet(_), _) | (_, Some(_)) => return true,
+            (_, None) => return false,
         }
     }
     if state.enabled(e.gate) {
@@ -923,9 +755,16 @@ mod tests {
             if let Some(a) = e.accel {
                 assert!(a.parse::<Shortcut>().is_ok(), "{a}");
             }
-            // Every item either becomes an intent or is a window/help action.
+            if e.place == WALLET
+                && let Text::Key(key) = e.text
+            {
+                for lang in [Lang::En, Lang::De] {
+                    assert_ne!(e.text.get(lang), key);
+                }
+            }
             assert!(
-                intent_for_id(e.id).is_some()
+                matches!(e.gate, Gate::Wallet(_))
+                    || intent_for_id(e.id).is_some()
                     || [
                         FULLSCREEN,
                         CLOSE,
@@ -951,6 +790,7 @@ mod tests {
             has_workspace: ws,
             locked,
             lang: Lang::En,
+            wallet: Default::default(),
         };
         assert!(s(false, false, false, false).enabled(Gate::Always));
         assert!(!s(true, true, false, false).enabled(Gate::Workspace));

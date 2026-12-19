@@ -200,6 +200,10 @@ pub fn on_progress(app: &mut App, tag: &str, request_id: &str, env: &serde_json:
 }
 
 /// Key presses before the shell sees them; true when handled.
+pub(crate) fn private_dialog_open(app: &App) -> bool {
+    app.wallets.account_groups.editing() || detail::export_open(app)
+}
+
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // The dialog is the innermost overlay wherever it is open (the Overview routes its own
     // keys through `overview::add_connection::on_key`, which lands in `add::on_key` too).

@@ -10,7 +10,7 @@ use crate::app::{App, Privacy};
 pub enum Intent {
     /// `lock-app`, `toggle-sensitive`, `check-for-updates`, `verify-download`,
     /// `ui-scale-{decrease,increase,reset}`,
-    /// `add-wallet`, `sync-all-wallets`, `process-journals`.
+    /// `add-wallet`, `process-journals`.
     Action(&'static str),
     /// `open-settings` with an allowlisted section slug (or none).
     OpenSettings(Option<&'static str>),
@@ -101,7 +101,7 @@ pub fn add_wallet(app: &mut App) {
 
 /// `runMenuWalletSync`: already running brings the running job back into view (the sync card);
 /// otherwise the book refresh starts. Network egress: only ever from the user's menu press.
-fn wallet_sync(app: &mut App) {
+pub(crate) fn wallet_sync(app: &mut App) {
     if app.busy.syncing {
         app.shell.sync_card_open = true;
         return;
@@ -134,7 +134,6 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
             leave_settings(app, intent)
         }
         Intent::Action("add-wallet") => add_wallet(app),
-        Intent::Action("sync-all-wallets") => wallet_sync(app),
         Intent::Action("process-journals") => app.process_journals(),
         Intent::Action(_) => {}
         Intent::OpenSettings(section) => {

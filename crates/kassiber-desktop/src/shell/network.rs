@@ -17,7 +17,7 @@ use crate::ui::button;
 use crate::ui::{dot, ic};
 
 /// Nothing leaves this device for a backend: offline mode, or `KASSIBER_NO_EGRESS`.
-fn offline(app: &App) -> bool {
+pub(crate) fn offline(app: &App) -> bool {
     offline_mode(app) || environment_blocked(app)
 }
 
