@@ -1981,6 +1981,8 @@
     "nextPage": "Nächste Seite",
     "prevPage": "Vorige Seite",
     "premiumLabel": "Aufschlag auf den lokalen Marktpreis",
+    "tradeRate": "Kurs {{rate}} {{currency}}/BTC",
+    "spotRate": "Markt {{rate}} {{currency}}/BTC",
     "new": "Neue Suche",
     "deselectAll": "Auswahl aufheben",
     "selectAll": "Alle eindeutigen Treffer auswählen",

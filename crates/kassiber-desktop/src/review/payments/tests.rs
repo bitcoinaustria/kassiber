@@ -376,6 +376,61 @@ fn an_estimate_can_be_retracted_or_completed_only_for_its_movement() {
 }
 
 #[test]
+fn inspecting_rates_keeps_batch_selection_and_row_positions() {
+    let size = (820., 680.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "payments",
+        size,
+        || {
+            let mut a = app();
+            load_batch(&mut a);
+            a.sent.clear();
+            a
+        },
+        |a: &App, _| {
+            let p = current(a).unwrap();
+            list::batch(
+                &a.tk(),
+                AssetMarks { app: a, scale: 1. },
+                p,
+                p.batch.as_ref().unwrap(),
+                true,
+            )
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    let pos = rt.find("rc-check-0").unwrap();
+    let selected = current(&rt.state).unwrap().checked.clone();
+    for step in 0..4 {
+        match step {
+            1 => rt.pointer_move(pos.0, pos.1),
+            2 => rt.pointer_move(0., 0.),
+            3 => rt.update(|_, tx| tx.focus("rc-inspect-0", true)),
+            _ => {}
+        }
+        for _ in 0..12 {
+            rt.frame(1. / 60.);
+        }
+        let elements = rt.elements();
+        for rate in ["47000", "46442.69", "49375"] {
+            let quote = elements
+                .iter()
+                .find(|e| e.text.as_deref().is_some_and(|v| v.contains(&number(rate))))
+                .unwrap();
+            assert_eq!(
+                quote.opacity > 0.99,
+                matches!(step, 1 | 3) && rate != "49375",
+                "{rate} at step {step}"
+            );
+        }
+        assert_eq!(rt.find("rc-check-0"), Some(pos));
+        assert_eq!(current(&rt.state).unwrap().checked, selected);
+        assert!(rt.state.sent.is_empty());
+    }
+}
+
+#[test]
 fn outgoing_amount_precedes_receipt_in_selection_and_approval() {
     use crate::ui::oneline::probe;
     for (i, buying) in [(0, false), (2, true)] {

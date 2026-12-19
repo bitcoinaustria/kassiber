@@ -15,7 +15,7 @@ use crate::reports::report::model::CoreReadiness;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let rv = &app.review.rv;
@@ -963,11 +963,14 @@ fn candidate_row(
     .menu_trigger(open, move |a: &mut App| {
         toggle(a, Popup::MoveMenu(k2.clone()))
     });
-    if open {
+    let more = if open {
         move_menu(tk, layer, &anchor, c, &route);
-    }
+        more
+    } else {
+        more.reveal_hint()
+    };
     if let Some((total, _)) = lead {
-        let kind = super::transfer::evidence(tk, c, hidden);
+        let kind = super::transfer::evidence(tk, c, hidden, crate::ui::pairing::Size::Detail);
         let ty = model::move_type(c);
         let flow = super::transfer::flow(
             app,
@@ -1000,6 +1003,7 @@ fn candidate_row(
         });
         return col()
             .key(format!("rv-question-{key}"))
+            .reveal_group()
             .w_full()
             .role("listitem")
             .padding(tk.card_pad())

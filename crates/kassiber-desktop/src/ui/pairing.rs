@@ -43,6 +43,7 @@ impl Size {
                     .grow(1.)
                     .h(1.)
                     .fill(tk.muted_fg.alpha(0.35))
+                    .group_fill(tk.sky.solid)
                     .a11y_hidden(),
             )
         } else {
@@ -58,7 +59,11 @@ impl Size {
                 .w_full()
                 .gap(tk.r(0.375))
                 .child(from)
-                .child(ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg).a11y_hidden())
+                .child(
+                    ic(&I::ARROW_DOWN, tk.r(1.), tk.muted_fg)
+                        .group_color(tk.sky.text)
+                        .a11y_hidden(),
+                )
                 .child(to);
         }
         self.slots_with_minimum(tk, from, to, 0.)
@@ -75,9 +80,11 @@ impl Size {
             .gap(tk.r(gap))
             .child(from.min_w(minimum).w(0.).grow(1.))
             .child(
-                row()
-                    .center()
-                    .child(ic(&I::ARROW_RIGHT, tk.r(arrow), tk.muted_fg).a11y_hidden()),
+                row().center().child(
+                    ic(&I::ARROW_RIGHT, tk.r(arrow), tk.muted_fg)
+                        .group_color(tk.sky.text)
+                        .a11y_hidden(),
+                ),
             )
             .child(to.min_w(0.).w(0.).grow(1.))
     }

@@ -18,7 +18,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 /// Actions whose button already says what to do.
 const SELF_DESCRIBING: [&str; 6] = [
@@ -1130,6 +1130,7 @@ fn transaction_list(
         let (gid, gg) = (it.id.clone(), g.clone());
         let open = row()
             .key(format!("{key_id}-row-{row_key}"))
+            .reveal_group()
             .min_w(0.0)
             .grow(1.0)
             .py(tk.r(0.5))
@@ -1170,6 +1171,7 @@ fn transaction_list(
             .child(
                 sensitive(model::row_meta(it), tk.tsm(400.0), tk.muted_fg, hidden)
                     .a11y_hidden()
+                    .group_color(tk.fg)
                     .truncate_middle()
                     .min_w(0.0)
                     .grow(1.0),
@@ -1183,7 +1185,11 @@ fn transaction_list(
                 )
                 .a11y_hidden(),
             )
-            .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg));
+            .child(
+                ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg)
+                    .reveal_hint()
+                    .group_color(tk.sky.text),
+            );
         let mut li = row()
             .w_full()
             .gap(tk.r(0.75))
@@ -1902,6 +1908,7 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                 .center_y()
                 .flex_wrap()
                 .role("listitem")
+                .reveal_group()
                 .child(
                     row()
                         .key(format!("rv-wait-{}", it.id))
@@ -1917,12 +1924,12 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                             format!("{} {}", model::row_meta(it), model::row_amount(it))
                         })
                         .focusable(true)
-                        .hover_group()
                         .on_press(move |a: &mut App| {
                             super::links::open_waiting_row(a, &id, &tab, ctx.clone())
                         })
                         .child(
                             sensitive(model::row_meta(it), tk.txs(400.0), tk.muted_fg, hidden)
+                                .group_color(tk.fg)
                                 .truncate_middle()
                                 .min_w(0.0)
                                 .grow(1.0),
@@ -1954,8 +1961,15 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                         .on_press(move |a: &mut App| {
                             super::links::open_waiting_row(a, &rid, "details", None)
                         })
-                        .child(sensitive(waits_on, tk.txs(400.0), tk.muted_fg, hidden))
-                        .child(ic(&I::ARROW_RIGHT, tk.r(0.75), tk.muted_fg)),
+                        .child(
+                            sensitive(waits_on, tk.txs(400.0), tk.muted_fg, hidden)
+                                .group_color(tk.sky.text),
+                        )
+                        .child(
+                            ic(&I::ARROW_RIGHT, tk.r(0.75), tk.muted_fg)
+                                .reveal_hint()
+                                .group_color(tk.sky.text),
+                        ),
                 );
             }
             if n > 0 {

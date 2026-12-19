@@ -13,6 +13,7 @@ use crate::{
     ui::{
         dot,
         pairing::{self, Size},
+        reveal::Reveal,
         sensitive, tag,
     },
 };
@@ -20,16 +21,7 @@ use rune::{Cx, El, col, row, text};
 use serde_json::Value;
 
 pub fn route(c: &Value, hidden: bool) -> String {
-    if hidden {
-        return t("review:inbox.transfers.title");
-    }
-    tr(
-        "review:inbox.transfers.route",
-        &[
-            ("from", &s(c, "out_wallet_label")),
-            ("to", &s(c, "in_wallet_label")),
-        ],
-    )
+    kit::route_label(&s(c, "out_wallet_label"), &s(c, "in_wallet_label"), hidden)
 }
 
 pub fn flow(app: &App, cx: &Cx<App>, tk: &Tk, c: &Value, size: Size, horizontal: bool) -> El {
@@ -46,7 +38,7 @@ pub fn flow(app: &App, cx: &Cx<App>, tk: &Tk, c: &Value, size: Size, horizontal:
             .min_w(0.)
             .truncate_middle();
         if !hidden {
-            name = name.help_when_truncated(wallet);
+            name = name.group_color(tk.sky.text).help_when_truncated(wallet);
         }
         let qty = batch::quantity(&c[format!("{side}_amount_msat")])
             .map(|n| batch::figure(n, &asset))
@@ -63,7 +55,7 @@ pub fn flow(app: &App, cx: &Cx<App>, tk: &Tk, c: &Value, size: Size, horizontal:
     size.flow(tk, leg("out"), leg("in"), horizontal)
 }
 
-pub fn evidence(tk: &Tk, c: &Value, hidden: bool) -> El {
+pub fn evidence(tk: &Tk, c: &Value, hidden: bool, size: Size) -> El {
     let ty = model::move_type(c);
     let mut hints = row()
         .min_w(0.)
@@ -141,18 +133,26 @@ pub fn evidence(tk: &Tk, c: &Value, hidden: bool) -> El {
             .wrap(),
         );
     }
+    // Keep competing matches, policy, amounts and fees in view. Only the
+    // explanation for an unambiguous row yields to the condensed list.
+    let reason = (!hidden).then(|| {
+        let text = text(model::suggestion_reason(c))
+            .font(tk.txs(400.))
+            .color(tk.muted_fg)
+            .wrap()
+            .min_w(0.)
+            .shrink();
+        if matches!(size, Size::List) && model::exact_candidate(c) {
+            text.on_reveal()
+        } else {
+            text.group_color(tk.fg)
+        }
+    });
     let mut note = row()
         .min_w(0.)
         .flex_wrap()
         .gaps(tk.r(0.125), tk.r(0.5))
-        .child(
-            text(model::suggestion_reason(c))
-                .font(tk.txs(400.))
-                .color(tk.muted_fg)
-                .wrap()
-                .min_w(0.)
-                .shrink(),
-        );
+        .children(reason);
     if let Some(fee) = batch::quantity(&c["swap_fee_msat"]).filter(|n| *n > 0) {
         let asset = s(c, "out_asset");
         let incoming = s(c, "in_asset");
@@ -190,12 +190,13 @@ impl Row {
         let base = row()
             .w_full()
             .py(tk.r(0.6))
+            .reveal_group()
             .hover(tk.row_hover)
             .role("listitem");
         if self.uniform {
             return base.child(pairing::line(tk, self.date, flow, self.actions, self.wide));
         }
-        let info = evidence(tk, c, app.prefs.hide_sensitive());
+        let info = evidence(tk, c, app.prefs.hide_sensitive(), Size::List);
         if self.wide {
             let tail = row()
                 .center_y()

@@ -13,7 +13,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 #[derive(Default)]
 pub struct State {
@@ -780,7 +780,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
                             .role("button")
                             .label(t("review:reconcile.removeCsvAria"))
                             .focusable(true)
-                            .hover_group()
+                            .reveal_group()
                             .on_press(|a: &mut App| {
                                 a.review.rc.csv_text = None;
                                 a.review.rc.csv_name = None;
@@ -1126,7 +1126,7 @@ fn results_column(app: &App, tk: &Tk, hidden: bool, summary: Option<&Value>, ava
                     .w_full()
                     .gap(tk.r(0.25))
                     .center_y()
-                    .hover_group()
+                    .reveal_group()
                     .child(if hidden {
                         sensitive(input.clone(), tk.txs(400.0).mono(), tk.fg, true)
                             .single_line()
@@ -1145,7 +1145,7 @@ fn results_column(app: &App, tk: &Tk, hidden: bool, summary: Option<&Value>, ava
                             tk.r(0.75),
                             t("review:reconcile.copyInputAria"),
                         )
-                        .group_opacity(0.0, 1.0)
+                        .on_reveal()
                         .on_press(move |a: &mut App, tx: &mut Tx| {
                             crate::settings::effects::copy(a, tx, copy_value.clone())
                         }),

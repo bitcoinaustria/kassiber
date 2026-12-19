@@ -15,6 +15,7 @@ use crate::i18n::{Lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::ui::button::{self as btn, Size, Variant};
+use crate::ui::reveal::Reveal;
 use crate::ui::sensitive;
 
 pub fn card(
@@ -417,7 +418,7 @@ fn candidate_row(
         .center_y()
         .justify_end()
         .child(primary)
-        .child(menu);
+        .child(if open { menu } else { menu.reveal_hint() });
     crate::review::transfer::Row {
         date,
         actions,

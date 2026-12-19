@@ -325,6 +325,18 @@ pub fn wallet_name_fit(name: &str, style: TextStyle, color: Color, hidden: bool,
         .child(text(head).font(style).color(color).truncate().w(head_w))
         .child(text(tail).font(style).color(color).truncate().w(tail_w))
 }
+
+/// The row, menu and route must agree on what assistive technology may read.
+pub fn route_label(from: &str, to: &str, hidden: bool) -> String {
+    if hidden {
+        return crate::i18n::t("review:inbox.transfers.title");
+    }
+    crate::i18n::tr(
+        "review:inbox.transfers.route",
+        &[("from", from), ("to", to)],
+    )
+}
+
 /// A transfer's two sides stacked, from over to, so each name gets the cell's whole width: the
 /// rail logos sit in one column in the table kit's leading slot, joined by a thin line with an
 /// arrowhead into the lower logo (an owner request: the direction reads as one connected route,
@@ -351,6 +363,9 @@ pub fn route_stack(
         row()
             .size(slot, slot)
             .center()
+            .radius(slot / 2.)
+            .fill(Color::TRANSPARENT)
+            .group_fill(tk.sky.text.alpha(0.12))
             .child(rail_icon(app, cx, tk, rail))
     };
     // The connector runs from the upper logo's centre to the lower one's, behind both logos, so
@@ -365,6 +380,7 @@ pub fn route_stack(
             el().absolute((slot - line_w) / 2.0, slot / 2.0)
                 .size(line_w, slot + gap - head * 0.35)
                 .fill(ink)
+                .group_fill(tk.sky.text)
                 .a11y_hidden(),
         )
         .child(
@@ -372,7 +388,7 @@ pub fn route_stack(
                 .absolute((slot - head) / 2.0, slot + gap - head * 0.55)
                 .size(head, head)
                 .center()
-                .child(ic(&I::CHEVRON_DOWN, head, ink))
+                .child(ic(&I::CHEVRON_DOWN, head, ink).group_color(tk.sky.text))
                 .a11y_hidden(),
         )
         .child(logo(from_rail).absolute(0.0, 0.0))
@@ -389,10 +405,7 @@ pub fn route_stack(
         .w_full()
         .min_w(0.0)
         .gap(tk.r(LEAD_GAP))
-        .label(format!(
-            "{from} {} {to}",
-            crate::i18n::t("review:inbox.transfers.to")
-        ))
+        .label(route_label(from, to, hidden))
         .child(rails)
         .child(
             col()

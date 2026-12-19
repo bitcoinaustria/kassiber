@@ -292,7 +292,15 @@ fn caption(tk: &Tk, title: String, date: &str) -> El {
         )
 }
 
-fn exchange(tk: &Tk, marks: AssetMarks<'_>, trade: &Value) -> El {
+// Compare the core's two quotes directly. The booking proposal deliberately
+// does not carry an implied rate, so don't reconstruct it from rounded text.
+fn rates(movement: &Value) -> Option<(&str, &str)> {
+    let rate = s(movement, "implied_rate");
+    let market = s(&movement["benchmark"], "rate");
+    (!rate.is_empty() && !market.is_empty()).then_some((rate, market))
+}
+
+fn exchange(tk: &Tk, marks: AssetMarks<'_>, trade: &Value, quotes: Option<(&str, &str)>) -> El {
     let currency = s(trade, "currency");
     let fiat = if let Some(v) = trade["amount"].as_str() {
         format!("{} {currency}", number(v.trim_start_matches('-')))
@@ -301,24 +309,39 @@ fn exchange(tk: &Tk, marks: AssetMarks<'_>, trade: &Value) -> El {
     } else {
         "—".into()
     };
-    let leg = |mark, amount| {
+    let quote = |key: &str, rate: &str| {
+        let line = tr(key, &[("rate", &number(rate)), ("currency", currency)]);
+        text(line.clone())
+            .font(c::tnum(tk.t2xs(400.)))
+            .color(tk.muted_fg)
+            .min_w(0.)
+            .truncate()
+            .help_when_truncated(line)
+            .on_reveal()
+    };
+    let leg = |mark, amount, note| {
         PairSize::List.leg(
             tk,
             marks.icon(tk, mark, role::RAIL),
             None,
             amount,
             false,
-            None,
+            note,
         )
     };
     payment_flow(
         tk,
         PairSize::List,
         s(trade, "side") == "buy",
-        leg(AssetMark::Fiat, fiat),
+        leg(
+            AssetMark::Fiat,
+            fiat,
+            quotes.map(|(rate, _)| quote("review:payments.tradeRate", rate)),
+        ),
         leg(
             AssetMark::crypto(s(trade, "asset"), s(trade, "rail")),
             amount(trade, "principal_msat"),
+            quotes.map(|(_, market)| quote("review:payments.spotRate", market)),
         ),
         true,
     )
@@ -369,12 +392,13 @@ pub(super) fn trade_line(
     title: String,
     tail: El,
     wide: bool,
+    quotes: Option<(&str, &str)>,
 ) -> El {
     let info = caption(tk, title, s(trade, "booking_date"));
     pairing::line(
         tk,
         if wide { info.w(tk.r(10.5)) } else { info },
-        exchange(tk, marks, trade),
+        exchange(tk, marks, trade, quotes),
         tail,
         wide,
     )
@@ -415,6 +439,7 @@ pub(super) fn preview_row(
             trade_title(trade, platform_id),
             tail,
             wide,
+            None,
         )))
         .child(details)
 }
@@ -485,6 +510,8 @@ fn matched(
         list = list.child(
             row_start(tk)
                 .key(format!("rc-payment-row-{i}"))
+                .reveal_group()
+                .hover(tk.row_hover)
                 .py(tk.r(0.6))
                 .child(
                     checkbox(tk, format!("rc-check-{i}"), checked, true, name)
@@ -497,8 +524,9 @@ fn matched(
                     trade_title(trade, p.platform.unwrap_or("unknown")),
                     comparison(tk, s(trade, "premium_percent")),
                     wide,
+                    rates(&rows[i]["movement"]),
                 ))
-                .child(inspect),
+                .child(inspect.reveal_hint()),
         );
     }
     content
@@ -536,13 +564,19 @@ pub(super) fn batch(tk: &Tk, marks: AssetMarks<'_>, p: &State, data: &Value, wid
                     .role("button")
                     .focusable(true)
                     .label(name)
+                    .reveal_group()
                     .hover(tk.row_hover)
+                    .focus_highlight(tk.row_hover)
                     .child(ic(glyph, tk.r(1.15), ink))
                     .child(hint(tk, display_date(&l.booking)).min_w(tk.r(9.)))
                     .child(total(tk, &l.amount, &l.currency))
                     .child(rune::el().grow(1.))
                     .child(text(label(status)).font(tk.tsm(500.)).color(ink).wrap())
-                    .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
+                    .child(
+                        ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)
+                            .reveal_hint()
+                            .group_color(tk.sky.text),
+                    )
                     .on_press(move |a: &mut App| compare_line(a, i)),
             );
         }
@@ -562,6 +596,18 @@ pub(super) fn batch(tk: &Tk, marks: AssetMarks<'_>, p: &State, data: &Value, wid
             .on_press(compare_all),
         ),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn rate_comparison_needs_both_local_quotes() {
+    let mut m = json!({"implied_rate":"42000.001","benchmark":{"rate":"42420.123"}});
+    assert_eq!(rates(&m), Some(("42000.001", "42420.123")));
+    m["implied_rate"] = Value::Null;
+    assert_eq!(rates(&m), None);
+    m["implied_rate"] = json!("42000");
+    m["benchmark"] = Value::Null;
+    assert_eq!(rates(&m), None);
 }
 
 #[cfg(test)]

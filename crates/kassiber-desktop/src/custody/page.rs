@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::kit::{self, Entry};
 use super::link::{self, LinkStart, LinkedResult, Preset};
-use super::link_model::{self, Parts, date_part, date_time, has_open_part, kind_key, time_part};
+use super::link_model::{self, Parts, date_part, has_open_part, kind_key, time_part};
 use super::model::{self, Dismissal, Filter, Lineage, LinkedMove, Pair, Source, Unlinked, Verdict};
 use super::route::{self, LINK_NEW, Search, Tab, View};
 use super::unlink::{self, Intent, UnlinkResult};
@@ -26,6 +26,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
+use crate::ui::reveal::Reveal;
 use crate::ui::{ic, sensitive};
 
 const LINKED_PAGE: usize = 25;
@@ -1950,7 +1951,7 @@ fn row_menu_with(
         );
     }
     let k = key.clone();
-    btn::icon_button(
+    let trigger = btn::icon_button(
         tk,
         anchor,
         Variant::Ghost,
@@ -1962,7 +1963,8 @@ fn row_menu_with(
             &[("route", route_text)],
         ),
     )
-    .menu_trigger(open, move |a: &mut App| toggle(a, Popup::Held(k.clone())))
+    .menu_trigger(open, move |a: &mut App| toggle(a, Popup::Held(k.clone())));
+    if open { trigger } else { trigger.reveal_hint() }
 }
 
 /// What waits on the owner, asked once (`SortOutCard`).
@@ -2097,10 +2099,7 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
             }),
         );
     }
-    let route_text = tr(
-        "review:inbox.transfers.route",
-        &[("from", &d.out.wallet), ("to", &d.inn.wallet)],
-    );
+    let route_text = kit::route_label(&d.out.wallet, &d.inn.wallet, hidden);
     question_row(
         tk,
         format!("transfers-held-move-{}", d.id),
@@ -2198,6 +2197,7 @@ fn question_row(
     }
     col()
         .key(key)
+        .reveal_group()
         .w_full()
         .px(tk.card_pad())
         .py(tk.r(1.0))
@@ -2278,10 +2278,7 @@ fn rest_hold(
             .color(tk.muted_fg)
             .wrap()
     });
-    let route_text = tr(
-        "review:inbox.transfers.route",
-        &[("from", &pair.out.wallet), ("to", &pair.inn.wallet)],
-    );
+    let route_text = kit::route_label(&pair.out.wallet, &pair.inn.wallet, hidden);
     let title = tr(
         "review:transfersPage.restHold.title",
         &[("rest", &model::msat_btc(rest)), ("from", &pair.out.wallet)],
@@ -2449,10 +2446,7 @@ fn unlinked_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw: 
             ),
             None => t("review:transfersPage.unlinked.wasAutomatic"),
         };
-        let route_text = tr(
-            "review:inbox.transfers.route",
-            &[("from", &r.from_label), ("to", &r.to_label)],
-        );
+        let route_text = kit::route_label(&r.from_label, &r.to_label, hidden);
         let rr = r.clone();
         let out = r.out_transaction_id.clone();
         let actions = row()
@@ -2539,10 +2533,7 @@ fn unlinked_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw: 
                     )
                     .child(text(was).font(tk.txs(400.0)).color(tk.muted_fg)),
             );
-        let date = text(date_time(r.occurred_at.as_deref()))
-            .font(tk.tsm(400.0).features("'tnum' 1"))
-            .color(tk.muted_fg)
-            .single_line();
+        let date = transfer_date(tk, r.occurred_at.as_deref(), hidden);
         let amount =
             crate::ui::table::num(tk, model::msat_in(r.amount_msat, &r.asset), tk.fg, hidden);
         list = list.child(kit::rule(tk)).child(list_row(
@@ -2623,7 +2614,22 @@ fn list_row(
             .child(route_el)
             .child(row().w_full().justify_end().child(actions))
     };
-    r.hover(tk.muted.alpha(0.35)).role("row")
+    r.reveal_group().hover(tk.row_hover).role("row")
+}
+
+/// Match the two lines of the rail stack. Keep the date legible at rest and
+/// show the exact time only for the row under inspection.
+fn transfer_date(tk: &Tk, at: Option<&str>, hidden: bool) -> El {
+    let mut date = col().child(
+        text(date_part(at))
+            .font(tk.tsm(400.0).features("'tnum' 1"))
+            .color(tk.fg)
+            .single_line(),
+    );
+    if !hidden && let Some(time) = time_part(at) {
+        date = date.child(crate::ui::table::num_sub(tk, time, false).on_reveal());
+    }
+    date
 }
 
 /// Suggestions the owner set aside, each with Restore (`SetAsideCard`, unfolded on its tab).
@@ -2685,10 +2691,7 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
     }
     let mut list = col().w_full();
     for d in rows {
-        let route_text = tr(
-            "review:inbox.transfers.route",
-            &[("from", &d.out.wallet), ("to", &d.inn.wallet)],
-        );
+        let route_text = kit::route_label(&d.out.wallet, &d.inn.wallet, hidden);
         let dd = d.clone();
         let actions = row()
             .gap(tk.r(0.25))
@@ -2731,15 +2734,14 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
             false,
             route_cell_w(tk, lw, wide_list, tk.r(8.5)),
         ));
-        let date = text(date_time(
+        let date = transfer_date(
+            tk,
             d.out
                 .occurred_at
                 .as_deref()
                 .or(d.inn.occurred_at.as_deref()),
-        ))
-        .font(tk.tsm(400.0).features("'tnum' 1"))
-        .color(tk.muted_fg)
-        .single_line();
+            hidden,
+        );
         let amount = crate::ui::table::num(
             tk,
             model::msat_in(d.out.amount_msat, &d.out.asset),
@@ -3328,10 +3330,7 @@ fn linked_row(
     let hidden = app.prefs.hide_sensitive();
     let btc = app.prefs.currency == Currency::Btc;
     let rest = rest_of_move(m, st(app).parts.as_ref());
-    let route_text = tr(
-        "review:inbox.transfers.route",
-        &[("from", &m.from_label), ("to", &m.to_label)],
-    );
+    let route_text = kit::route_label(&m.from_label, &m.to_label, hidden);
     let unlinkable = model::can_unlink(m);
     let evidence = if m.source == Source::Undone {
         Some(t("review:transfersPage.linked.undoneReason"))
@@ -3378,7 +3377,6 @@ fn linked_row(
     let reason = (!reason.is_empty()).then(|| reason.join(". "));
     let ty = model::move_type(m.pair_kind.as_deref(), m.from_rail, m.to_rail);
     let taxable = model::move_is_taxable(m);
-    let time = time_part(m.occurred_at.as_deref());
     let has_fee = m.fee_msat.is_some_and(|f| f != 0);
     let fiat = |v: Option<f64>| {
         v.map(|v| kit::money(app, v))
@@ -3401,16 +3399,7 @@ fn linked_row(
     let key = m.key.replace('\u{0}', "-");
     use crate::ui::table as tb;
     let py = tb::PY;
-    // Date, the time under it.
-    let mut date = col().child(
-        text(date_part(m.occurred_at.as_deref()))
-            .font(tk.tsm(400.0).features("'tnum' 1"))
-            .color(tk.fg)
-            .single_line(),
-    );
-    if let Some(tm) = time {
-        date = date.child(tb::num_sub(tk, tm, false));
-    }
+    let date = transfer_date(tk, m.occurred_at.as_deref(), hidden);
     let date = tb::td(tk, Some(c.date), false, py, date).pl(tk.r(tb::EDGE));
     // From over to.
     let route_el = tb::td(
@@ -3473,7 +3462,9 @@ fn linked_row(
             hidden,
         );
         if !hidden {
-            f = f.help(tr("review:transfersPage.linked.fee", &[("amount", &fee)]));
+            f = f
+                .group_color(tk.sky.text)
+                .help(tr("review:transfersPage.linked.fee", &[("amount", &fee)]));
         }
         amount = amount.child(f);
     }
@@ -3616,28 +3607,31 @@ fn linked_row(
         );
     }
     let mk = m.key.clone();
+    let trigger = btn::icon_button(
+        tk,
+        menu_key,
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::ELLIPSIS,
+        tk.r(0.875),
+        tr(
+            "review:transfersPage.linked.actions.label",
+            &[("route", &route_text)],
+        ),
+    )
+    .menu_trigger(open, move |a: &mut App| toggle(a, Popup::Row(mk.clone())));
     let actions = tb::td(
         tk,
         Some(c.actions),
         true,
         tb::PY_COMPACT,
-        btn::icon_button(
-            tk,
-            menu_key,
-            Variant::Ghost,
-            tk.r(1.75),
-            &I::ELLIPSIS,
-            tk.r(0.875),
-            tr(
-                "review:transfersPage.linked.actions.label",
-                &[("route", &route_text)],
-            ),
-        )
-        .menu_trigger(open, move |a: &mut App| toggle(a, Popup::Row(mk.clone()))),
+        if open { trigger } else { trigger.reveal_hint() },
     )
     .pr(tk.r(tb::EDGE));
     let r = tb::tr(tk, false)
         .key(format!("tp-row-{key}"))
+        .reveal_group()
+        .hover(tk.row_hover)
         .role("button")
         .label(tr(
             "review:transfersPage.details.open",
@@ -3668,6 +3662,85 @@ fn linked_row(
             .child(tb::td(tk, Some(c.how), false, py, how))
     };
     r.child(actions)
+}
+
+#[test]
+fn linked_transfer_reveal_preserves_fee_warning_and_private_routes() {
+    use crate::app::Privacy;
+    let size = (1150., 180.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "linked-transfer-reveal",
+        size,
+        || {
+            let mut app = crate::app::tests::quiet_app();
+            app.prefs.privacy = Privacy::Normal;
+            app.prefs.currency = Currency::Btc;
+            let p = Pair::parse(&json!({
+                "id":"pair","out_transaction_id":"send","in_transaction_id":"receive",
+                "swap_fee_msat":"45000",
+                "out":{"wallet":"Private sender","asset":"BTC","amount_msat":"2045000",
+                       "occurred_at":"2025-01-21T16:07:00Z"},
+                "in":{"wallet":"Private receiver","asset":"BTC","amount_msat":"2000000"}
+            }));
+            let mut moves = model::build_linked_moves(&[], &[p], &[]);
+            moves[0].basis_blocked = true;
+            stm(&mut app).moves = moves;
+            app
+        },
+        |app: &App, cx| {
+            let tk = Tk::new(true, 1.);
+            col().w_full().child(linked_row(
+                app,
+                cx,
+                &tk,
+                &mut Vec::new(),
+                &st(app).moves[0],
+                &cols(&tk, 1150., false),
+                false,
+                false,
+            ))
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    let menu = rt.find("tp-row-menu-send-receive").unwrap();
+    for focused in [false, true] {
+        if focused {
+            rt.update(|_, tx| tx.focus("tp-row-send-receive", true));
+        }
+        for _ in 0..12 {
+            rt.frame(1. / 60.);
+        }
+        let els = rt.elements();
+        let time = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some("16:07"))
+            .unwrap();
+        assert_eq!(time.opacity > 0.99, focused);
+        assert!(
+            els.iter()
+                .any(|e| e.text.as_deref().is_some_and(|s| s.contains("45 sats"))
+                    && e.opacity > 0.99)
+        );
+        assert!(rt.find("tp-basis-send-receive").is_some());
+        assert_eq!(rt.find("tp-row-menu-send-receive"), Some(menu));
+        assert!(st(&rt.state).popup.is_none() && rt.state.pending.is_empty());
+    }
+    rt.pointer_move(menu.0, menu.1);
+    for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+        rt.update(|app, _| app.prefs.privacy = privacy);
+        rt.frame(1. / 60.);
+        let tree = rt.accessibility_json().to_string();
+        for private in ["Private sender", "Private receiver", "45 sats", "16:07"] {
+            assert!(!tree.contains(private));
+            assert!(rt.elements().iter().all(|e| {
+                [&e.text, &e.label, &e.help]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| !v.contains(private))
+            }));
+        }
+    }
 }
 
 // ---- Notes ------------------------------------------------------------------------------------

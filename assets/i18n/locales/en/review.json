@@ -1981,6 +1981,8 @@
     "nextPage": "Next page",
     "prevPage": "Previous page",
     "premiumLabel": "Premium over the local market price",
+    "tradeRate": "Trade {{rate}} {{currency}}/BTC",
+    "spotRate": "Market {{rate}} {{currency}}/BTC",
     "new": "New search",
     "deselectAll": "Clear selection",
     "selectAll": "Select all unique matches",

@@ -13,7 +13,9 @@ use crate::{
     theme::Tk,
     ui::{
         button::{Size, Variant, button},
-        ic, surface, tag,
+        ic,
+        reveal::Reveal,
+        surface, tag,
     },
 };
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
@@ -974,7 +976,11 @@ fn movement(
         !id.is_empty(),
     )
     .on_press(move |a: &mut App| crate::txdetail::open(a, &id, "details"));
-    let mut card = surface(tk).w_full().gap(tk.r(1.)).padding(tk.card_pad());
+    let mut card = surface(tk)
+        .reveal_group()
+        .w_full()
+        .gap(tk.r(1.))
+        .padding(tk.card_pad());
     card = card.child(flow.py(tk.r(0.8)));
     if candidate {
         let review = (m["operation"]["type"] == "p2p_trade").then(|| {
@@ -1038,7 +1044,7 @@ fn movement(
                         .center_y()
                         .flex_wrap()
                         .gap(tk.r(0.5))
-                        .child(open)
+                        .child(if expanded { open } else { open.reveal_hint() })
                         .children(review),
                 ),
         );
@@ -1464,13 +1470,45 @@ pub(super) fn estimate_scene(a: &mut App, results: bool) {
 fn sample_batch() -> (Value, Value) {
     let mut lines = Vec::new();
     let mut results = Vec::new();
-    for (i, (date, amount, msat, premium, status)) in [
-        ("2025-03-03", "940.00", "2000000000", "1.20", "unique"),
-        ("2025-03-08", "-100.00", "", "", "ambiguous"),
-        ("2025-03-15", "-395.00", "800000000", "3.45", "unique"),
-        ("2025-03-26", "-19.00", "", "", "none"),
-        ("2025-04-04", "492.80", "1000000000", "2.44", "unique"),
-        ("2025-04-12", "-730.00", "1500000000", "-0.60", "unique"),
+    for (i, (date, amount, msat, premium, status, rate, market)) in [
+        (
+            "2025-03-03",
+            "940.00",
+            "2000000000",
+            "1.20",
+            "unique",
+            "47000",
+            "46442.69",
+        ),
+        ("2025-03-08", "-100.00", "", "", "ambiguous", "", ""),
+        (
+            "2025-03-15",
+            "-395.00",
+            "800000000",
+            "3.45",
+            "unique",
+            "49375",
+            "47728.37",
+        ),
+        ("2025-03-26", "-19.00", "", "", "none", "", ""),
+        (
+            "2025-04-04",
+            "492.80",
+            "1000000000",
+            "2.44",
+            "unique",
+            "49280",
+            "48106.21",
+        ),
+        (
+            "2025-04-12",
+            "-730.00",
+            "1500000000",
+            "-0.60",
+            "unique",
+            "48666.67",
+            "48960.43",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -1489,6 +1527,7 @@ fn sample_batch() -> (Value, Value) {
         let movement = if status == "unique" {
             json!({
                 "candidate":true,"transaction_id":id,"principal_msat":msat,"asset":"BTC","premium_percent":premium,
+                "implied_rate":rate,"benchmark":{"rate":market},
                 "operation":{"type":"p2p_trade","platform":"unknown","transaction_id":id,"trade":trade}
             })
         } else {
