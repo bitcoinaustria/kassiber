@@ -355,8 +355,10 @@ reads either book the same way.
   generation time and journal version where applicable on the left,
   page count on the right. Only the last page links to the public
   [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
-  The seven-character build commit shown in the app appears beside that
-  link in PDFs and previews.
+  PDFs and previews show the generating CLI or daemon's seven-character
+  build commit beside that link. It matches the desktop sidebar when both
+  binaries come from the same revision. A separate daemon selected with
+  `KASSIBER_BIN` can have a different revision.
   The commit identifies the software that generated the document. It cannot
   authenticate a file or prove the accuracy of the figures. Builds without
   a known commit omit the identifier from all formats.
