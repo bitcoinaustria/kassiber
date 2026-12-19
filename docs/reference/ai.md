@@ -1567,6 +1567,10 @@ external services and import new transactions. Automatic refresh results are
 redacted before they enter AI/UI tool metadata; exact backend URLs are not sent
 to the provider. If any source refresh row fails, the maintenance/report-blocker
 path returns a blocking `sync_failed` item instead of saying reports are ready.
+For other tools, the `auto_report_blockers` attachment includes only the readiness
+flag and the sync failure's ID, severity, title, explanation and suggested action.
+It omits source lists, collateral links and other readiness details. Use
+`ui_report_blockers` for the full readiness check.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,

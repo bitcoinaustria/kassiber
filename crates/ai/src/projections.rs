@@ -315,6 +315,21 @@ pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     }
 }
 
+/// An unrelated read only needs the outcome of its failed refresh. Keep the
+/// full readiness snapshot, including collateral links, for ui.report.blockers.
+pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
+    let mut result = only(snapshot, &["ready"]);
+    if let Some(Value::List(items)) = get(snapshot, "blockers") {
+        let failures = items
+            .iter()
+            .filter(|item| get(item, "id") == Some(&s("sync_failed")))
+            .map(|item| only(item, &["id", "severity", "title", "detail", "daemon_kind"]))
+            .collect();
+        set(&mut result, "blockers", Value::List(failures));
+    }
+    result
+}
+
 /// `snapshot_to_dict_for_ai(snapshot)` plus the capabilities and the
 /// connection block without its id (`_lightning_node_snapshot_payload_for_ai`),
 /// from the operator's full projection. Fields are kept by name, so the

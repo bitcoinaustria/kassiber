@@ -811,7 +811,10 @@ fn read(
             let blockers = book.report_blockers(auto_sync_data.as_ref())?;
             result.push((
                 Key::from("auto_report_blockers"),
-                success("ui.report.blockers", blockers),
+                success(
+                    "ui.report.blockers",
+                    projections::refresh_failure_for_ai(&blockers),
+                ),
             ));
         }
         result.extend(metadata);
