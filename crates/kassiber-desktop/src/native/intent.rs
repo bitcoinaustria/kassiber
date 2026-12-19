@@ -134,7 +134,12 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
             leave_settings(app, intent)
         }
         Intent::Action("add-wallet") => add_wallet(app),
-        Intent::Action("process-journals") => app.process_journals(),
+        // A delayed menu event or a deep link must obey the same gate as the menu.
+        Intent::Action("process-journals")
+            if super::menu::MenuState::of(app).enabled(super::menu::Gate::Maintenance) =>
+        {
+            app.process_journals()
+        }
         Intent::Action(_) => {}
         Intent::OpenSettings(section) => {
             // `lightning` resolves to a section hidden while early-stage features are off: point

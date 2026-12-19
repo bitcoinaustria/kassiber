@@ -1457,8 +1457,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     send(app, "ui.wallets.create", w, "settings.backend_wallet");
                 }
                 let f = &mut app.settings.backend;
+                let saved_here = f.open && f.saving;
                 f.saving = false;
-                f.open = false;
+                if saved_here {
+                    super::subpage::saved(app);
+                }
                 super::refresh_backends(app);
             }
         },

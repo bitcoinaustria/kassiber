@@ -2137,6 +2137,48 @@ mod tests {
     }
 
     #[test]
+    fn backend_save_resumes_only_a_pending_destination_on_success() {
+        use crate::native::intent::{Intent, dispatch};
+
+        for case in ["success", "cancel", "failure"] {
+            let mut a = crate::app::tests::quiet_app();
+            a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p"}), None),
+            );
+            a.route = crate::app::Route("/transactions".into());
+            open_section(&mut a, "bitcoin#addBackend");
+            a.settings.backend.name.text = "Edited".into();
+            a.settings.backend.saving = true;
+            let intent = Intent::Navigate("/reports");
+            dispatch(&mut a, &intent);
+            assert_eq!(a.settings.discard, Some(subpage::After::Native(intent)));
+            if case == "cancel" {
+                back(&mut a);
+                assert!(a.settings.discard.is_none());
+            }
+            backend::on_reply(
+                &mut a,
+                "settings.backend_save",
+                &crate::scene_reply(json!({}), (case == "failure").then_some("Failed")),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert_eq!(a.settings.backend.open, case == "failure");
+            assert_eq!(a.settings.discard.is_some(), case == "failure");
+            assert_eq!(showing(&a), case != "success");
+            assert_eq!(
+                a.route.path(),
+                if case == "success" {
+                    "/reports"
+                } else {
+                    "/transactions"
+                }
+            );
+        }
+    }
+
+    #[test]
     fn native_shortcuts_respect_focused_edits_and_wait_for_discard() {
         use crate::native::intent::Intent;
 

@@ -277,6 +277,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         );
         return;
     }
+    // The Book page reopens from this cache before its fresh read arrives.
+    if tag == "reports.books.rename_profile" {
+        let b = &mut app.reports.books;
+        if let Some(label) = b.form.rename.take()
+            && let Some(saved) = b.cache.get_mut(&b.form.profile_id)
+        {
+            saved.label = label;
+        }
+    }
     finish(app);
 }
 

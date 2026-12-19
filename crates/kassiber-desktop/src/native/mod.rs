@@ -102,6 +102,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         developer_tools: true,
         has_workspace: true,
         locked: false,
+        in_settings: false,
         lang: Lang::En,
         wallet: Default::default(),
     };

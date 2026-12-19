@@ -286,6 +286,18 @@ pub fn leave(app: &mut App, after: After) {
     finish(app, after);
 }
 
+/// A successful save can close the editor under a pending discard prompt.
+/// The edits are now saved, so resume the requested navigation without discarding.
+pub(super) fn saved(app: &mut App) {
+    let after = app.settings.discard.take();
+    close_page(app);
+    if let Some(after) = after
+        && super::showing(app)
+    {
+        finish(app, after);
+    }
+}
+
 /// "Discard" in the prompt.
 pub fn discard_confirmed(app: &mut App) {
     if let Some(after) = app.settings.discard.take() {
