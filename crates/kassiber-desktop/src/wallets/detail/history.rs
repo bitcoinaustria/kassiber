@@ -167,6 +167,26 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
     };
     let body = if d.history.loading() && visible.is_empty() {
         super::ui::skeleton(tk, None, height)
+    } else if visible.is_empty() && d.history.failure == Some(series::Failure::Collateral) {
+        use crate::ui::button::{Size, Variant, button};
+        col()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(super::ui::helper(tk, &t("reports:readiness.loanReturn")))
+            .child(
+                row().child(
+                    button(
+                        tk,
+                        "wd-history-review",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("nav:book.review"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.navigate("/review")),
+                ),
+            )
     } else if visible.is_empty() {
         super::ui::helper(
             tk,
