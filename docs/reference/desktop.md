@@ -988,7 +988,9 @@ leave the book unchanged.
 
 **Missing wallet?** appears inline when a known Bitcoin outflow and a later
 receipt are connected by up to three locally observed spends. Expand the row
-to see each amount in sats. Select either endpoint to open its transaction.
+to see each amount and the change from the previous step in sats. If the
+path is too wide, the amounts appear in a compact list. Select either
+endpoint to open its transaction.
 Developer tools also offer **Review gap** for the corresponding custody case.
 The search is automatic and local. The owner of the intervening funds and
 the reason for any difference remain open. No wallet or transfer is created.

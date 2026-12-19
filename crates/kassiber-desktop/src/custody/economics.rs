@@ -285,10 +285,18 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         stamp.push_str(" · ");
         stamp.push_str(&route::count(path));
     }
-    let meta = col()
-        .gap(tk.r(0.125))
-        .child(strong(tk, title(v)))
-        .child(hint(tk, stamp));
+    let path_open = open && v["kind"] == "wallet_path";
+    let meta = if path_open {
+        row()
+            .center_y()
+            .flex_wrap()
+            .gap(tk.r(0.55))
+            .child(ic(&I::BITCOIN, tk.r(1.1), tk.chart_btc).a11y_hidden())
+    } else {
+        col().gap(tk.r(0.125))
+    }
+    .child(strong(tk, title(v)))
+    .child(hint(tk, stamp));
     let mut end = row().center_y().gap(tk.r(0.65)).justify_end();
     if !open || v["route_index"].is_null() {
         end = end.child(badge(tk, v).min_w(0.).shrink());
@@ -302,13 +310,17 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         tk.r(1.),
         tk.muted_fg,
     ));
-    let body = pairing::line(
-        tk,
-        if wide { meta.w(tk.r(11.5)) } else { meta },
-        flow(tk, v, width > tk.r(28.)),
-        if wide { end.w(tk.r(10.)) } else { end },
-        wide,
-    );
+    let body = if path_open {
+        line(tk).child(meta).child(end)
+    } else {
+        pairing::line(
+            tk,
+            if wide { meta.w(tk.r(11.5)) } else { meta },
+            flow(tk, v, width > tk.r(28.)),
+            if wide { end.w(tk.r(10.)) } else { end },
+            wide,
+        )
+    };
     let mut outer = col()
         .key(format!("economics-row-{}-{i}", p.offset))
         .w_full();
@@ -334,7 +346,7 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         .focus_highlight(tk.accent)
         .on_press(move |a: &mut App| a.custody.economics.expanded = (!open).then_some(i));
     if open {
-        let content = if v["kind"] == "wallet_path" {
+        let content = if path_open {
             missing::view(tk, v, width, dev)
         } else {
             detail::view(tk, v, p.data.as_ref().unwrap(), width)
