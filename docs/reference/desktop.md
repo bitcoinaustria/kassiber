@@ -484,6 +484,26 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
+Open a confirmed incoming or outgoing transaction and choose the document
+with a check mark in the toolbar of any transaction tab. It opens an A4
+transaction confirmation in the app language. **Save PDF…** writes that
+page to a new local file. The action requires visible amounts and a saved
+entry in the active book. The service checks the confirmation time and
+excludes pending, failed, quarantined, excluded and fee-only entries.
+An original or reviewed classification of lost or stolen also rules out a receipt.
+A send needs a known payment amount before fees. If the wallet reports only
+its net change, or the debit includes an unspecified fee, Kassiber cannot
+confirm the amount sent in any currency. A fee-inclusive debit with a
+stored fee of zero is treated as unsplit.
+A paired transaction uses the selected wallet entry. The sheet shows UTC
+times. By default it shows the original payment amount, any recorded fee
+and, for an outgoing payment, the total debit. Choose **BTC + EUR** for a
+bitcoin payment to add its value before fees. **EUR only** shows that value
+and omits the original quantity, fee and total debit. A public on-chain
+transaction ID can still appear in any mode. Both euro options require a
+usable EUR price or value on that entry. The receipt reports the local
+confirmation without a network check. It cannot authorize a payment.
+
 Transaction detail shows Transaction flow beside the tabs when the panel has
 room for both, and above them in a narrow panel. Maximizing the panel
 updates the layout immediately. Expanding the graph uses the available page

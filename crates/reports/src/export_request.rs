@@ -30,6 +30,7 @@ pub fn handles(command: &str) -> bool {
             | "ui.reports.export_xlsx"
             | "ui.reports.export_pdf"
             | "ui.reports.export_summary_pdf"
+            | "ui.reports.export_transaction_confirmation_pdf"
             | "ui.reports.export_exit_tax_pdf"
             | "reports.export-year-handoff"
             | "ui.reports.export_year_handoff"
@@ -81,6 +82,10 @@ pub(super) fn range(
 pub fn managed(root: &Path, stem: &str, suffix: &str, stamp: &str) -> Result<PathBuf> {
     let root = root.join("reports");
     std::fs::create_dir_all(&root).map_err(|e| export::io_error(e, Some(&root)))?;
+    Ok(managed_name(&root, stem, suffix, stamp))
+}
+
+fn managed_name(root: &Path, stem: &str, suffix: &str, stamp: &str) -> PathBuf {
     let stamp = stamp
         .get(..19)
         .unwrap_or(stamp)
@@ -93,7 +98,7 @@ pub fn managed(root: &Path, stem: &str, suffix: &str, stamp: &str) -> Result<Pat
         candidate = root.join(format!("{base}-{counter}{suffix}"));
         counter += 1;
     }
-    Ok(candidate)
+    candidate
 }
 /// Final export admission: refused while a source's freshness blocks
 /// reports, or while a configured Silent Payments wallet's scan is pending
@@ -275,10 +280,63 @@ pub fn execute(
             "Exit-tax exports use market prices; assumed_btc_price is for the preview only",
         ));
     }
+    if command == "ui.reports.export_transaction_confirmation_pdf" {
+        // A failed COMMIT cannot roll back a file already on disk.
+        let mut saved = false;
+        return export::admitted(conn, || {
+            let result = save_confirmation(conn, args, exports_root, sources)?;
+            saved = true;
+            Ok(result)
+        })
+        .map_err(|error| if saved { published_error() } else { error });
+    }
     export::admitted(conn, || {
         execute_admitted(conn, command, args, exports_root, sources)
     })
 }
+
+fn published_error() -> AppError {
+    AppError::new(
+        "transaction_confirmation_published",
+        "The PDF was written, but the save could not be confirmed.",
+    )
+    .with_hint("Check the book's reports directory before saving another copy.")
+}
+
+fn save_confirmation(
+    conn: &Connection,
+    raw: &Value,
+    exports_root: &Path,
+    sources: &dyn Sources,
+) -> Result<Value> {
+    // Like a transaction list, this is an observation, with no filing marker.
+    // The active book and the selected leg are rechecked under the write lock.
+    use kassiber_store::new_export::{write_new, SaveError};
+    let sheet = report_design::confirmation::render(conn, raw, sources)?;
+    let failed = || AppError::new("internal_error", "Could not save the confirmation");
+    let directory =
+        kassiber_store::layout::receipt_directory(exports_root).map_err(|_| failed())?;
+    let target = managed_name(
+        &directory,
+        "kassiber-transaction-confirmation",
+        ".pdf",
+        &sheet.generated_at,
+    );
+    write_new(&target, &sheet.pdf).map_err(|error| match error {
+        SaveError::DirectorySync => published_error(),
+        SaveError::NotSaved(std::io::ErrorKind::AlreadyExists) => failed().with_hint(
+            "The filename is already in use. Check the book's reports directory before retrying.",
+        ),
+        SaveError::NotSaved(_) => failed(),
+    })?;
+    Ok(dict([
+        ("format", s("pdf")),
+        ("scope", s("transaction_confirmation")),
+        ("pages", Value::Int(1.into())),
+        ("bytes", Value::Int(sheet.pdf.len().into())),
+    ]))
+}
+
 fn execute_admitted(
     conn: &Connection,
     command: &str,
@@ -792,6 +850,12 @@ pub(super) fn preview_layout(
     };
     if !matches!(request, Value::Dict(v) if v.len() == 3) {
         return Err(invalid());
+    }
+    if text(request, "report") == "transaction_confirmation" {
+        if page != 1 {
+            return Err(invalid());
+        }
+        return Ok(report_design::confirmation::render(conn, options, sources)?.preview());
     }
     if text(request, "report") == "source_funds" {
         if fields.len() != 2 {

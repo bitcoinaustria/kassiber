@@ -1,4 +1,19 @@
 {
+  "confirmation": {
+    "title": "Transaction confirmation",
+    "amounts": "Receipt amounts",
+    "original": "Original",
+    "both": "{{asset}} + EUR",
+    "euro": "EUR only",
+    "preview": "Preview transaction confirmation PDF",
+    "disclosure": "The PDF includes the amount and times. If it includes a transaction ID, others can look up the payment on the blockchain.",
+    "save": "Save PDF…",
+    "failed": "No confirmation is available for this entry. Check its status and network.",
+    "unsplitDebit": "Only the total debit is known. Kassiber needs the payment amount before fees to issue a confirmation.",
+    "exists": "A file with this name already exists. Check it before saving another copy.",
+    "syncFailed": "The PDF was written, but Kassiber could not confirm the folder update. Check the file before trying again.",
+    "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
+  },
   "collateral": {
     "retry": "Review collateral again",
     "post": "Loan collateral",

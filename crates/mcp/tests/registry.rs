@@ -46,6 +46,27 @@ const JOURNAL_CHECK: &str = "ui.journals.verify";
 const BACKEND_QUERY: &str = "ui.backends.query";
 
 #[test]
+fn transaction_confirmations_use_the_existing_local_operator_export() {
+    let definitions = tool_definitions("operator", "full");
+    let export = definitions
+        .iter()
+        .find(|d| get(d, "name") == Some(&s("reports_export")))
+        .unwrap();
+    let fields = field(field(export, "inputSchema"), "properties");
+    for (key, option) in [
+        ("report", "transaction_confirmation"),
+        ("language", "de-CH"),
+        ("amounts", "eur"),
+    ] {
+        assert!(list(field(field(fields, key), "enum")).contains(&s(option)));
+    }
+    assert!(get(fields, "file").is_none());
+    assert!(tool_definitions("read", "full")
+        .iter()
+        .all(|d| get(d, "name") != Some(&s("reports_export"))));
+}
+
+#[test]
 fn the_backend_question_tool_egresses_from_the_operator_grant() {
     let tool = mcp_tools()
         .iter()
@@ -330,7 +351,7 @@ fn listings_and_definitions_follow_the_grant() {
             _ => true,
         })
         .map(|mut definition| {
-            // `reports_export` gained Rust-only wealth/draft/privacy options after Python froze its schema.
+            // The frozen schema predates wealth, draft, privacy and confirmation options.
             if get(&definition, "name") == Some(&s("reports_export")) {
                 if let Value::Dict(ref mut top) = definition {
                     if let Some((_, Value::Dict(schema))) =
@@ -349,6 +370,8 @@ fn listings_and_definitions_follow_the_grant() {
                                     "include_wallets",
                                     "privacy_mode",
                                     "draft",
+                                    "language",
+                                    "amounts",
                                 ]
                                 .iter()
                                 .any(|name| *k == Key::from(*name))
@@ -359,7 +382,9 @@ fn listings_and_definitions_follow_the_grant() {
                                 if let Some((_, Value::List(variants))) =
                                     report.iter_mut().find(|(k, _)| *k == Key::from("enum"))
                                 {
-                                    variants.retain(|v| *v != s("wealth"));
+                                    variants.retain(|v| {
+                                        *v != s("wealth") && *v != s("transaction_confirmation")
+                                    });
                                 }
                             }
                         }

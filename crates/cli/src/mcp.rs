@@ -356,7 +356,8 @@ pub(crate) fn read_book(
     );
     let closed = book.close();
     let result = outcome?;
-    closed?;
+    closed
+        .map_err(|error| kassiber_daemon::mcp::receipt_cleanup_error(&result).unwrap_or(error))?;
     Ok(result)
 }
 

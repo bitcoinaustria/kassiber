@@ -732,13 +732,49 @@ impl Viewer {
             .min_w(0.)
             .fill(bg)
             .child(top);
+        self.paper(
+            tk,
+            controls,
+            body,
+            width,
+            (height - head_h).max(tk.r(14.)),
+            ready,
+        )
+    }
+
+    pub fn pages(&self) -> Option<u64> {
+        self.layout.as_ref().map(|layout| layout.pages)
+    }
+
+    pub fn embedded(&self, tk: &Tk, controls: Controls, width: f32, height: f32) -> El {
+        let body = col()
+            .key("rep-embedded-paper")
+            .instant_changes()
+            .transition_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+            .size(width, height)
+            .fill(if tk.dark {
+                tk.chrome
+            } else {
+                tk.fg.alpha(0.065)
+            });
+        self.paper(tk, controls, body, width, height, self.ready())
+    }
+
+    fn paper(
+        &self,
+        tk: &Tk,
+        controls: Controls,
+        body: El,
+        width: f32,
+        space: f32,
+        ready: bool,
+    ) -> El {
         if self.failed() {
             return body
                 .padding(tk.page_pad())
                 .gap(tk.section_gap())
                 .child(crate::ui::error_box(tk, t("reports:print.failed")));
         }
-        let space = (height - head_h).max(tk.r(14.));
         // The report template starts on portrait A4. Use only its paper
         // geometry until the service returns the actual page dimensions.
         let (aspect, natural_width) = self

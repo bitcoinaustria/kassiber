@@ -317,8 +317,11 @@ fn run(
             consent_decided_at: approved_at,
         };
         ran.executed = true;
+        // Releasing the writable pin can fail after a receipt is on disk.
+        // Keep that error non-retryable even if SQLite reports a busy book.
+        let mut cleanup_error = None;
         let outcome = pinned(daemon, scope, true, &mut |daemon| {
-            Ok(kassiber_ai::mutate::execute_mutating(
+            let result = kassiber_ai::mutate::execute_mutating(
                 &call,
                 &mut Runtime {
                     data_root,
@@ -326,8 +329,11 @@ fn run(
                 },
                 &mut Inline { daemon },
                 Some(&audit),
-            ))
-        })?;
+            );
+            cleanup_error = receipt_cleanup_error(&result);
+            Ok(result)
+        })
+        .map_err(|error| cleanup_error.unwrap_or(error))?;
         let ok = get(&outcome, "ok") == Some(&Value::Bool(true));
         daemon.log_ring.append(
             "info",
@@ -430,6 +436,43 @@ fn run(
         ("schema_version", field("schema_version")),
         ("data", mcp_next_steps(field("data"), request)),
     ]))
+}
+
+/// Preserve publication evidence if unpinning the executor's envelope or
+/// closing the book after projecting the MCP result fails.
+pub fn receipt_cleanup_error(result: &Value) -> Option<AppError> {
+    let kind = get(get(result, "envelope").unwrap_or(result), "kind");
+    let published = matches!(kind, Some(Value::Str(k)) if k.is("ui.reports.export_transaction_confirmation_pdf"))
+        || matches!(get(result, "reason"), Some(Value::Str(r)) if r.is("transaction_confirmation_published"));
+    published.then(|| {
+        AppError::new(
+            "transaction_confirmation_published",
+            "The PDF was written, but the book could not be released.",
+        )
+        .with_hint("Check the book's reports directory before saving another copy.")
+    })
+}
+
+#[test]
+fn receipt_cleanup_stops_retries_only_after_publication() {
+    let kind = "ui.reports.export_transaction_confirmation_pdf";
+    let result = kassiber_envelope::success(kind, dict([("saved_locally", Value::Bool(true))]));
+    let executor = dict([("ok", Value::Bool(true)), ("envelope", result.clone())]);
+    let unconfirmed = dict([
+        ("ok", Value::Bool(false)),
+        ("reason", s("transaction_confirmation_published")),
+    ]);
+    for outcome in [executor, result, unconfirmed] {
+        let error = receipt_cleanup_error(&outcome).unwrap();
+        assert_eq!(error.code, "transaction_confirmation_published");
+        assert!(!error.retryable && error.hint.is_some() && error.details.is_none());
+    }
+    assert!(receipt_cleanup_error(&dict([("reason", s("database_busy"))])).is_none());
+    assert!(receipt_cleanup_error(&kassiber_envelope::success(
+        "ui.reports.export_pdf",
+        Value::Null
+    ))
+    .is_none());
 }
 
 /// A result's `next_steps` as this agent can follow them: each tool under

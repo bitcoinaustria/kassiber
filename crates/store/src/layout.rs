@@ -167,6 +167,14 @@ pub fn write_private_preference(path: &Path, bytes: &[u8]) -> std::io::Result<()
     sync_parent_directory(path)
 }
 
+/// Create the managed receipt directory privately and sync each new parent
+/// entry. Only the location above the managed exports root may be a link.
+pub fn receipt_directory(exports_root: &Path) -> Result<std::path::PathBuf> {
+    let path = durable::beside(exports_root)?.join("reports");
+    durable::directory(&path)?;
+    Ok(path)
+}
+
 /// Publish an explicit export without changing the permissions of its parent.
 /// The complete owner-only temporary file is synced before atomic replacement.
 pub fn write_export(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
