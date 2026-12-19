@@ -178,6 +178,9 @@ seed, test clock and reported-version hooks.
   `test-version` feature (`crates/store/src/version.rs`, the one accessor
   for the version), which `kassiber`'s and `kassiber-reports`' `test-harness`
   enable; a release build reports its package version only.
+- `KASSIBER_RUST_TEST_UNSTAMPED_REPORTS=1` replays the AI export recordings
+  made before reports carried a build commit. Their file sizes and snapshot
+  digests stay reproducible. Only `kassiber-reports/test-harness` reads it.
 - `KASSIBER_RUST_TEST_OWNER_ROOT` gives book ownership an isolated namespace
   in an existing disposable directory, for tests that migrate or encrypt
   books. Production ownership uses the stable account-home namespace,

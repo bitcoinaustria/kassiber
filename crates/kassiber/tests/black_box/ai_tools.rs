@@ -110,6 +110,15 @@ pub fn writes(
 ) -> Vec<Value> {
     let mut sandbox = sandbox(fixture);
     sandbox.set("KASSIBER_RUST_TEST_REPORT_TIME", CLOCK);
+    // Replay the original export bytes, including their recorded snapshot hashes.
+    if session["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|request| request["args"]["name"] == "ui_reports_export")
+    {
+        sandbox.set("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS", "1");
+    }
     setup(&sandbox);
     t.note(&format!("fixture {fixture}"));
     let before = sandbox.dump();

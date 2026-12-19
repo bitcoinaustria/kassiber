@@ -50,6 +50,11 @@ pub const CSV_SCHEMA: &str = "kassiber.report/1";
 
 /// The same short source revision the desktop shows beside its version.
 pub fn build_commit() -> Option<&'static str> {
+    // Frozen export recordings pin file sizes and digests from an unstamped build.
+    #[cfg(feature = "test-harness")]
+    if std::env::var("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS").as_deref() == Ok("1") {
+        return None;
+    }
     let short = env!("KASSIBER_SHORT_COMMIT");
     (short != "unknown").then_some(short)
 }
