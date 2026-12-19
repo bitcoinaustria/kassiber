@@ -64,25 +64,15 @@ fn parents(steps: &[Value], step: &Value) -> Option<String> {
 
 // On a continuous path the right side of a step is exactly the left
 // side of its successor. Draw that balance just once.
-fn sequence(tk: &Tk, steps: &[Value], selected: &Value) -> El {
+fn sequence(tk: &Tk, steps: &[Value], selected: &Value, width: f32) -> El {
     let first = &steps[0];
-    let mut line = row().w_full().gap(tk.r(0.35)).py(tk.r(0.45)).child(
-        col()
-            .w(0.)
-            .grow(1.)
-            .gap(tk.r(0.45))
-            .child(leg(tk, first, "out", true))
-            .child(hint(tk, date(s(first, "occurred_at")))),
-    );
+    let mut start = track::Point::leg(tk, first, "out", true);
+    start.accent = false;
+    start.caption = Some(date(s(first, "occurred_at")));
+    let mut points = vec![start];
     for (i, step) in steps.iter().enumerate() {
         let current = step["id"] == selected["id"];
-        let color = if current { tk.sky.text } else { tk.muted_fg };
-        let mut point = col()
-            .w(0.)
-            .grow(1.)
-            .gap(tk.r(0.35))
-            .child(leg(tk, step, "in", false))
-            .child(hint(tk, title(step)).color(color));
+        let mut point = track::Point::leg(tk, step, "in", true);
         let at = step["occurred_at"].as_str();
         let stamp = if super::super::link_model::date_part(at)
             == super::super::link_model::date_part(first["occurred_at"].as_str())
@@ -94,32 +84,30 @@ fn sequence(tk: &Tk, steps: &[Value], selected: &Value) -> El {
         let mut captions = stamp.into_iter().collect::<Vec<_>>();
         if let rail @ ("bitcoin" | "lightning" | "liquid") = s(&step["in"], "rail") {
             captions.push(l(rail));
+        } else if step["in"]["basis"].is_string() {
+            captions.push(point.label);
         }
         if !current {
             for fee in arr(step, "fees") {
                 captions.push(format!("{} {}", l("fee"), detail::leg_amount(fee)));
             }
         }
-        if !captions.is_empty() {
-            point = point.child(hint(tk, captions.join(" · ")));
-        }
+        point.label = title(step);
+        point.caption = (!captions.is_empty()).then(|| captions.join(" · "));
+        point.accent = current;
         if current {
-            point = point.help(tr(
+            let selected = tr(
                 "review:economics.selectedStep",
                 &[("n", &(i + 1).to_string())],
-            ));
+            );
+            point.help = Some(match point.help {
+                Some(action) => format!("{selected} · {action}"),
+                None => selected,
+            });
         }
-        line = line
-            .child(
-                row()
-                    .key(format!("route-arrow-{i}"))
-                    .h(tk.r(1.45))
-                    .center_y()
-                    .child(ic(&I::ARROW_RIGHT, tk.r(1.), color).a11y_hidden()),
-            )
-            .child(point.key(format!("route-node-{i}")));
+        points.push(point);
     }
-    line
+    track::view(tk, points, width, None)
 }
 
 fn stop(reason: &str) -> Option<String> {
@@ -131,13 +119,15 @@ fn stop(reason: &str) -> Option<String> {
     }
 }
 
-pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> Option<El> {
+pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
     let Some(path) = lookup(v, data) else {
-        return stop(s(v, "route_open")).map(|reason| hint(tk, reason));
+        return col()
+            .w_full()
+            .child(track::pair(tk, v, width, None))
+            .children(stop(s(v, "route_open")).map(|reason| hint(tk, reason)));
     };
     let steps = arr(path, "steps");
     let branch = path["branched"] == true;
-    let wide = width >= tk.r(50.);
     let mut head = line(tk).child(
         row()
             .center_y()
@@ -166,37 +156,25 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> Option<El> {
                 .child(hint(tk, l("routeRate")))
                 .child(strong(tk, amount(raw, &unit))),
         );
-    } else if path["truncated"] == true {
-        head = head.child(hint(tk, l("excerpt")));
     }
-    let compact = !branch
-        && width >= tk.r(2. + (steps.len() + 1) as f32 * 11.5)
+    let continuous = !branch
         && !steps
             .iter()
             .any(|e| e["open_before"].is_string() || e["open_after"].is_string());
-    let rows = if compact {
-        sequence(tk, steps, v)
+    let rows = if continuous {
+        sequence(tk, steps, v, width)
     } else {
-        timeline(tk, steps, v, width, wide, branch)
+        timeline(tk, steps, v, width, branch)
     };
-    Some(
-        col()
-            .key("economics-route")
-            .w_full()
-            .gap(tk.r(0.45))
-            .child(head)
-            .child(rows)
-            .child(
-                rune::el()
-                    .h(1.)
-                    .w_full()
-                    .fill(tk.fg.alpha(0.1))
-                    .a11y_hidden(),
-            ),
-    )
+    col()
+        .key("economics-route")
+        .w_full()
+        .gap(tk.r(0.35))
+        .child(head)
+        .child(rows)
 }
 
-fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, wide: bool, branch: bool) -> El {
+fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, branch: bool) -> El {
     let mut rows = col().w_full();
     for (i, step) in steps.iter().enumerate() {
         let current = step["id"] == v["id"];
@@ -217,30 +195,38 @@ fn timeline(tk: &Tk, steps: &[Value], v: &Value, width: f32, wide: bool, branch:
                     .child(hint(tk, from)),
             );
         }
-        let mut end = col().min_w(0.).gap(tk.r(0.1));
         for (f, fee) in arr(step, "fees").iter().enumerate().filter(|_| !current) {
-            end = end.child(
+            meta = meta.child(
                 hint(tk, format!("{} · {}", l("fee"), detail::leg_amount(fee)))
                     .key(format!("route-fee-{i}-{f}")),
             );
         }
         if let Some(reason) = stop(s(step, "open_before")).or_else(|| stop(s(step, "open_after"))) {
-            end = end.child(hint(tk, reason));
+            meta = meta.child(hint(tk, reason));
         }
-        let body = pairing::line(
-            tk,
-            if wide { meta.w(tk.r(11.5)) } else { meta },
-            flow(tk, step, width >= tk.r(30.)),
-            if wide { end.w(tk.r(9.)) } else { end },
-            wide,
-        );
+        let available = width - tk.r(2.);
+        let body = if available >= tk.r(32.) {
+            let info = tk.r(12.);
+            row().w(0.).grow(1.).center_y().child(meta.w(info)).child(
+                row()
+                    .w(0.)
+                    .grow(1.)
+                    .child(track::pair(tk, step, available - info, Some(i))),
+            )
+        } else {
+            col()
+                .w(0.)
+                .grow(1.)
+                .child(meta)
+                .child(track::pair(tk, step, available, Some(i)))
+        };
         rows = rows.child(
             row()
                 .key(format!("route-step-{i}"))
                 .w_full()
                 .gap(tk.r(0.65))
                 .child(marker(tk, i, steps.len(), current, branch))
-                .child(row().w(0.).grow(1.).py(tk.r(0.43)).child(body)),
+                .child(body),
         );
     }
     rows

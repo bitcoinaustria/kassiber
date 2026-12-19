@@ -3,6 +3,7 @@ mod detail;
 mod missing;
 mod route;
 mod scenes;
+mod track;
 use crate::{
     app::{App, Reply, Ticket},
     format,
@@ -18,7 +19,7 @@ use crate::{
     },
 };
 use rune::{Cx, El, col, row, text};
-pub(super) use scenes::{sample, sample_missing, sample_open, sample_route};
+pub(super) use scenes::{sample, sample_missing, sample_move, sample_open, sample_route};
 use serde_json::{Value, json};
 const PAGE: usize = 25;
 #[derive(Default)]
@@ -186,8 +187,7 @@ fn percent(raw: &str) -> String {
     };
     format!("{sign}{} %", number(raw))
 }
-fn leg(tk: &Tk, event: &Value, key: &str, show_rail: bool) -> El {
-    let v = &event[key];
+fn asset_icon(tk: &Tk, v: &Value, expanded: bool) -> El {
     let asset = s(v, "asset");
     let (glyph, tint) = match (asset, s(v, "rail")) {
         (_, "lightning") => (&I::ZAP, tk.chart_btc),
@@ -195,38 +195,51 @@ fn leg(tk: &Tk, event: &Value, key: &str, show_rail: bool) -> El {
         _ if v["basis"].is_string() => (&I::LANDMARK, tk.sky.solid),
         _ => (&I::COINS, super::kit::emerald_icon(tk)),
     };
-    let face = row()
-        .size(tk.r(1.45), tk.r(1.45))
-        .radius(tk.r(0.75))
+    let size = tk.r(if expanded { 1.85 } else { 1.45 });
+    row()
+        .size(size, size)
+        .radius(size / 2.)
         .center()
         .fill(tint.alpha(0.16))
-        .child(ic(glyph, tk.r(0.95), tint))
-        .a11y_hidden();
+        .child(ic(glyph, tk.r(if expanded { 1.05 } else { 0.95 }), tint))
+        .a11y_hidden()
+}
+fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
+    let v = &event[key];
+    let asset = s(v, "asset");
     let same = event["in"]["asset"] == event["out"]["asset"]
         && event["in"]["rail"] != event["out"]["rail"];
     let note = match s(v, "basis") {
         "reported" => Some(l("reported")),
         "consideration" => Some(l("consideration")),
         "missing" if !event["market_value"].is_string() => Some(l("noAmount")),
-        _ if show_rail && same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
+        _ if same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
             Some(l(s(v, "rail")))
         }
         _ => None,
     };
     let value = if v["basis"] == "missing" && event["market_value"].is_string() {
         format!("≈ {}", amount(s(event, "market_value"), asset))
+    } else if sats {
+        detail::leg_amount(v)
     } else {
         amount(s(v, "amount"), asset)
     };
-    pairing::Size::List.leg(tk, face, None, value, false, note.map(|n| hint(tk, n)))
+    (value, note)
 }
 fn flow(tk: &Tk, event: &Value, horizontal: bool) -> El {
-    pairing::Size::List.flow(
-        tk,
-        leg(tk, event, "out", true),
-        leg(tk, event, "in", true),
-        horizontal,
-    )
+    let leg = |key: &str| {
+        let (value, note) = leg_value(event, key, false);
+        pairing::Size::List.leg(
+            tk,
+            asset_icon(tk, &event[key], false),
+            None,
+            value,
+            false,
+            note.map(|n| hint(tk, n)),
+        )
+    };
+    pairing::Size::List.flow(tk, leg("out"), leg("in"), horizontal)
 }
 fn badge(tk: &Tk, v: &Value) -> El {
     let pct = s(v, "effective_premium_pct");
@@ -285,20 +298,30 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         stamp.push_str(" · ");
         stamp.push_str(&route::count(path));
     }
-    let path_open = open && v["kind"] == "wallet_path";
-    let meta = if path_open {
+    let meta = if open {
+        let (glyph, color) = match s(v, "kind") {
+            "wallet_path" => (&I::BITCOIN, tk.chart_btc),
+            "buy" => (&I::ARROW_DOWN_LEFT, super::kit::emerald_icon(tk)),
+            "sell" | "payout" => (&I::ARROW_UP_RIGHT, tk.sky.text),
+            _ => (&I::ARROW_LEFT_RIGHT, tk.sky.text),
+        };
         row()
             .center_y()
             .flex_wrap()
             .gap(tk.r(0.55))
-            .child(ic(&I::BITCOIN, tk.r(1.1), tk.chart_btc).a11y_hidden())
+            .child(ic(glyph, tk.r(1.1), color).a11y_hidden())
     } else {
         col().gap(tk.r(0.125))
     }
     .child(strong(tk, title(v)))
     .child(hint(tk, stamp));
     let mut end = row().center_y().gap(tk.r(0.65)).justify_end();
-    if !open || v["route_index"].is_null() {
+    if !open
+        || v["kind"] == "wallet_path"
+        || v["estimated"] == true
+        || v["partial"] == true
+        || v["effective_premium_pct"].is_string()
+    {
         end = end.child(badge(tk, v).min_w(0.).shrink());
     }
     let end = end.child(ic(
@@ -310,7 +333,7 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         tk.r(1.),
         tk.muted_fg,
     ));
-    let body = if path_open {
+    let body = if open {
         line(tk).child(meta).child(end)
     } else {
         pairing::line(
@@ -346,7 +369,7 @@ fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32, dev: bool) -> El {
         .focus_highlight(tk.accent)
         .on_press(move |a: &mut App| a.custody.economics.expanded = (!open).then_some(i));
     if open {
-        let content = if path_open {
+        let content = if v["kind"] == "wallet_path" {
             missing::view(tk, v, width, dev)
         } else {
             detail::view(tk, v, p.data.as_ref().unwrap(), width)

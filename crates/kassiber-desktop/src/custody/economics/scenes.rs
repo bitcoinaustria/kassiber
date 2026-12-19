@@ -7,21 +7,21 @@ pub(in crate::custody) fn sample(a: &mut App, expanded: Option<usize>) {
     a.custody.generation = a.book_generation;
     let quote = json!({"rate":"100000","source":"kraken-csv","timestamp":"2026-03-16T13:20:00Z","granularity":"minute"});
     let buy = json!({"kind":"buy","occurred_at":"2026-03-16T13:20:22Z","provider":"Coinfinity","asset":"BTC","currency":"EUR",
-        "out":{"amount":"10200","asset":"EUR","basis":"payment"},"in":{"asset":"BTC","amount":"0.1"},
+        "out":{"amount":"10200","asset":"EUR","basis":"payment"},"in":{"asset":"BTC","amount":"0.1","transaction_id":"buy-receipt"},
         "fees":[{"kind":"fiat","asset":"EUR","amount":"50"}],"market_value":"10000","market_rate":"100000",
         "benchmark":quote,"execution_rate":"101500","effective_rate":"102000","premium_pct":"1.50","effective_premium_pct":"2.00",
         "effective_delta":"200","consideration":"10150","payment":"10200","journal":{"currency":"EUR","cost_basis":"10200"}});
     let sale = json!({"kind":"sell","occurred_at":"2026-03-11T12:05:00Z","provider":"Peach","asset":"BTC","currency":"EUR",
-        "out":{"asset":"BTC","amount":"0.02"},"in":{"amount":"1980","asset":"EUR","basis":"payment"},
+        "out":{"asset":"BTC","amount":"0.02","transaction_id":"sale-send"},"in":{"amount":"1980","asset":"EUR","basis":"payment"},
         "market_value":"2000","market_rate":"100000","effective_rate":"99000","effective_premium_pct":"-1.00","payment":"1980","effective_delta":"-20",
         "journal":{"currency":"EUR","cost_basis":"1630","gain_loss":"350"}});
     let rail = json!({"kind":"swap","occurred_at":"2026-03-08T10:00:00Z","provider":"Boltz","asset":"BTC","currency":"EUR",
-        "out":{"asset":"BTC","amount":"0.01","msat":"1000000000","rail":"bitcoin"},"in":{"asset":"BTC","amount":"0.00987","msat":"987000000","rail":"lightning"},
+        "out":{"asset":"BTC","amount":"0.01","msat":"1000000000","rail":"bitcoin","transaction_id":"send"},"in":{"asset":"BTC","amount":"0.00987","msat":"987000000","rail":"lightning","transaction_id":"receipt"},
         "fees":[{"kind":"observed","asset":"BTC","amount":"0.00003","msat":"3000000"}],"difference_msat":"10000000","difference":"0.0001"});
     let stable = json!({"id":"buy","route_index":0,"next":["swap"],"kind":"buy","occurred_at":"2026-02-14T09:00:00Z","provider":"Kraken","asset":"USDT","currency":"EUR",
         "out":{"amount":"920","asset":"EUR","basis":"payment"},"in":{"asset":"USDT","amount":"1000"},"payment":"920","effective_rate":"0.92"});
     let swap = json!({"id":"swap","route_index":0,"next":[],"kind":"swap","occurred_at":"2026-02-14T10:00:00Z","provider":"Kraken","asset":"USDT","currency":"EUR",
-        "out":{"asset":"USDT","amount":"1000"},"in":{"asset":"BTC","amount":"0.009108","rail":"bitcoin"},"effective_rate":"0.000009108",
+        "out":{"asset":"USDT","amount":"1000"},"in":{"asset":"BTC","amount":"0.009108","msat":"910800000","rail":"bitcoin"},"effective_rate":"0.000009108",
         "effective_delta":"-9.2","out_market_value":"920","in_market_value":"910.8","effective_premium_pct":"-1.00"});
     let estimate = json!({"kind":"buy","occurred_at":"2026-01-16T13:20:22Z","provider":"RoboSats","asset":"BTC","currency":"EUR",
         "estimated":true,"out":{"asset":"EUR","basis":"missing"},"in":{"asset":"BTC","amount":"0.005"},"market_value":"470","market_rate":"94000"});
@@ -43,6 +43,26 @@ pub(in crate::custody) fn sample(a: &mut App, expanded: Option<usize>) {
     };
 }
 
+pub(in crate::custody) fn sample_move(a: &mut App, payout: bool) {
+    sample(a, Some(0));
+    let data = a.custody.economics.data.as_mut().unwrap();
+    let mut event = data["events"][2].clone();
+    if payout {
+        event["kind"] = json!("payout");
+        event["in"] = json!({"asset":"BTC","amount":"0.00987","msat":"987000000"});
+    } else {
+        event["kind"] = json!("transfer");
+        event["provider"] = json!("other");
+        event["in"] = json!({"asset":"BTC","amount":"0.00997","msat":"997000000","rail":"bitcoin","transaction_id":"receipt"});
+        event["difference"] = Value::Null;
+        event["difference_msat"] = Value::Null;
+    }
+    data["events"] = json!([event]);
+    data["total"] = json!(1);
+    data["annual"] = json!([]);
+    data["routes"] = json!([]);
+}
+
 pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {
     sample(a, Some(0));
     let data = a.custody.economics.data.as_mut().unwrap();
@@ -58,7 +78,7 @@ pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {
     last["difference_msat"] = json!("7800000");
     let mut steps = if split {
         let sale = json!({"id":"sale","route_index":0,"kind":"sell","occurred_at":"2026-02-14T10:15:00Z","provider":"Peach","asset":"BTC","currency":"EUR",
-            "out":{"asset":"BTC","amount":"0.003"},"in":{"asset":"EUR","amount":"301","basis":"payment"},
+            "out":{"asset":"BTC","amount":"0.003","msat":"300000000"},"in":{"asset":"EUR","amount":"301","basis":"payment"},
             "payment":"301","market_value":"300","market_rate":"100000","effective_premium_pct":"0.33"});
         last["out"] =
             json!({"amount":"0.006108","msat":"610800000","asset":"BTC","rail":"bitcoin"});

@@ -978,6 +978,11 @@ estimate or a trade without a comparable rate contributes no premium.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
 
+Expand a row to follow the amounts from left to right, or from top to bottom
+in a narrow window. Select a station backed by a transaction to open it.
+An approximate market value marked **≈** leaves the payment unknown. Rates,
+fees, open differences and journal figures appear below the amounts.
+
 Expand a row with a step count to follow a possible sequence of purchases,
 swaps, transfers and sales. The selected event is highlighted. On a linear
 path, the overall rate compares a known fiat payment with the final quantity
