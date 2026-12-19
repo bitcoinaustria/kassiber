@@ -976,11 +976,6 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 ),
             );
     } else {
-        let title = if p.lines.is_some() {
-            t("review:checks.choose")
-        } else {
-            label("title")
-        };
         if p.checked > 0 && p.error.is_none() && p.pending.is_none() {
             body = body.child(
                 text(tr(
@@ -998,14 +993,14 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
             .w_full()
             .gap(tk.r(1.))
             .padding(tk.card_pad())
-            .child(
-                text(title)
+            .children(p.lines.is_some().then(|| {
+                text(t("review:checks.choose"))
                     .font(tk.tlg(600.))
                     .color(tk.fg)
                     .role("heading")
                     .level(2)
-                    .wrap(),
-            )
+                    .wrap()
+            }))
             .child(if p.source == Source::Manual {
                 manual(tk, p)
             } else {

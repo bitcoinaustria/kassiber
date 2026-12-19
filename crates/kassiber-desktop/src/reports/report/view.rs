@@ -227,11 +227,8 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
     let period = report.period_of(year);
-    let name = format!("{} · {period}", crate::shell::page_title(app.route.path()));
-    let trigger = crate::shell::context_title(tk, "rep-year", &name, tk.tlg(600.), open)
+    let trigger = crate::ui::button::trigger(tk, "rep-year", None, &period, !locked)
         .role("combobox")
-        .disabled(locked)
-        .focusable(!locked)
         .label(t("reports:page.taxYear"))
         .a11y_value(period.clone())
         .help(t("reports:page.taxYear"));

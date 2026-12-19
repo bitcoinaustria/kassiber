@@ -1028,19 +1028,7 @@ fn header(app: &App, tk: &Tk) -> El {
         .center_y()
         .flex_wrap()
         .gap(tk.r(0.75))
-        .child(
-            col()
-                .items_start()
-                .gap(tk.r(0.18))
-                .child(
-                    text(t("connections:workspace.all"))
-                        .font(tk.tlg(600.))
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(1),
-                )
-                .child(sync_line(app, tk)),
-        )
+        .child(sync_line(app, tk))
         .child(
             row()
                 .gap(tk.r(0.5))

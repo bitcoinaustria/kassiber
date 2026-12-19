@@ -1242,29 +1242,6 @@ fn advanced(
     .gap(tk.r(0.25))
     .ml(-tk.r(0.5))
     .on_press(|a: &mut App| super::select(a, Search::default()));
-    let head = col()
-        .w_full()
-        .gap(tk.r(0.375))
-        .child(row().child(back))
-        .child(
-            row()
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(
-                    text(t("review:transfersPage.advanced.title"))
-                        .font(tk.tlg(600.0).lh(tk.r(1.4)))
-                        .color(tk.fg)
-                        .role("heading"),
-                )
-                .child(kit::dev_badge(tk)),
-        )
-        .child(
-            text(t("review:transfersPage.advanced.description"))
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .wrap()
-                .max_w(tk.r(48.0)),
-        );
     // The shared segmented track, keeping the tab semantics.
     let mut items = Vec::new();
     for (tb, key) in [
@@ -1294,13 +1271,20 @@ fn advanced(
         Tab::Coverage => gaps::coverage(app, cx, tk, layer),
         Tab::Gaps => gaps::content(app, cx, tk, layer, gap),
     };
-    col().w_full().gap(tk.r(1.0)).child(head).child(
-        col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(row().child(tabs))
-            .child(body),
-    )
+    col()
+        .w_full()
+        .gap(tk.r(1.0))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .flex_wrap()
+                .gap(tk.r(0.75))
+                .child(back)
+                .child(tabs)
+                .child(kit::dev_badge(tk).help(t("review:transfersPage.advanced.description"))),
+        )
+        .child(body)
 }
 
 fn overview(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {

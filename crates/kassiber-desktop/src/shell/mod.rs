@@ -457,12 +457,24 @@ pub(crate) fn context_title(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
 }
 
-/// Routes that place their heading in the title bar. Pages with an interactive
-/// title (for example the year picker) retain that control in their work area.
-fn navigation_title(app: &App) -> Option<String> {
+/// Use route labels in window chrome, keeping wallet and book names inside
+/// their privacy-aware views. Only the active task can override the label.
+fn navigation_title(app: &App) -> String {
     match app.route.path() {
-        "/imports" => Some(crate::wallets::imports::title(app)),
-        _ => None,
+        "/imports" => crate::wallets::imports::title(app),
+        path if crate::wallets::owns(path) => {
+            crate::wallets::navigation_title(app).unwrap_or_else(|| page_title(path).to_owned())
+        }
+        "/transfers"
+            if matches!(
+                crate::custody::current_view(app),
+                crate::custody::route::View::Advanced { .. }
+            ) =>
+        {
+            t("review:transfersPage.advanced.title")
+        }
+        "/" => page_title("/overview").to_owned(),
+        path => page_title(path).to_owned(),
     }
 }
 
@@ -1230,7 +1242,7 @@ fn page_body(
                 .label(if app.locked {
                     t("chrome:shell.lockKassiber")
                 } else {
-                    navigation_title(app).unwrap_or_else(|| page_title(app.route.path()).to_owned())
+                    navigation_title(app)
                 })
                 .grow(1.0)
                 .min_w(0.0)

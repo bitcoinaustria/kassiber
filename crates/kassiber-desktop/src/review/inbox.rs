@@ -285,19 +285,7 @@ fn checks(
         }
         actions = actions.child(b);
     }
-    let title = row()
-        .center_y()
-        .flex_wrap()
-        .gap(tk.r(0.4))
-        .child(
-            text(t("nav:book.review"))
-                .font(tk.txl(600.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1),
-        )
-        .children(report);
-    bar.child(title)
+    bar.children(report)
         .child(decision_status(app, tk))
         .child(actions.child(trigger))
 }

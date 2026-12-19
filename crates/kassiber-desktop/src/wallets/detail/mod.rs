@@ -51,7 +51,7 @@ use crate::theme::Tk;
 
 /// Rows of `ui.transactions.list` the page loads (`RECENT_TRANSACTION_PREVIEW_LIMIT`).
 pub const RECENT_LIMIT: usize = 100;
-pub(super) use overview::tree_menu;
+pub(super) use overview::{navigation_title, tree_menu};
 
 pub(super) fn picker_balance(a: &App, c: &Conn) -> Option<String> {
     if a.prefs.hide_sensitive() || !overview::active(c) {

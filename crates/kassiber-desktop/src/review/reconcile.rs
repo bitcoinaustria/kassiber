@@ -458,22 +458,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     use crate::reports::ledger::common as c;
     let tools = app.route.path() == "/review/exports";
     let payments = super::payments::active(app);
-    let back = btn::button(
-        tk,
-        "rv-back",
-        Variant::Ghost,
-        Size::Sm,
-        Some(&I::ARROW_LEFT),
-        &t("nav:book.review"),
-        true,
-    )
-    .on_press(|a: &mut App| a.navigate("/review"));
     let actions = if tools || payments {
         None
     } else {
         verify_actions(app, tk, layer)
     };
-    let header = c::page_header(tk, back, actions);
     let content = if payments {
         super::payments::view(app, cx, tk)
     } else if tools {
@@ -491,7 +480,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .role("region")
             .child(addresses(app, cx, tk))
     };
-    c::shell(tk).key("reconcile").child(header).child(content)
+    c::shell(tk)
+        .key("reconcile")
+        .children(actions.map(|buttons| row().w_full().justify_end().child(buttons)))
+        .child(content)
 }
 
 /// Verify on chain (with its backend menu) and Stop, once a check left something unsettled.

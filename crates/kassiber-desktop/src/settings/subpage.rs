@@ -417,7 +417,7 @@ fn section_label(i: usize) -> String {
 }
 
 /// The page, laid over the (inert) section in the content area.
-pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
+pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> (String, El) {
     let parts = match kind {
         Kind::Backend => super::backend::page(app, tk, layer),
         Kind::AiProvider => super::aiform::page(app, tk, layer),
@@ -426,13 +426,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         Kind::ChangePassphrase => super::dialogs::pass_page(app, tk),
         Kind::TouchId => super::dialogs::touch_page(app, tk),
     };
-    let heading = super::heading(
-        app,
-        tk,
-        parts.title.clone(),
-        parts.description,
-        Some(crumb(tk, super::current(app))),
-    );
+    let intro = super::intro(tk, parts.description);
     let metrics = super::layout(app, tk);
     let two = metrics.width >= tk.r(TWO_COLUMNS_FROM)
         && (parts.aside.is_some() || !parts.side.is_empty());
@@ -468,7 +462,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
             .w_full()
             .max_w(metrics.width)
             .min_w(0.0)
-            .child(heading)
+            .child(intro)
             .child(
                 row()
                     .w_full()
@@ -478,11 +472,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
                     .child(rail),
             )
     } else {
-        let mut c = col()
-            .w_full()
-            .max_w(metrics.width)
-            .min_w(0.0)
-            .child(heading);
+        let mut c = col().w_full().max_w(metrics.width).min_w(0.0).child(intro);
         if let Some(a) = aside {
             c = c.child(a.mb(tk.r(1.0)));
         }
@@ -542,7 +532,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(tk.background)
         .role("region")
-        .label(parts.title)
+        .label(parts.title.clone())
         .child(scroll)
         .child(
             col()
@@ -554,7 +544,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
     if let Some(tr) = app.settings.sub.as_ref().and_then(|s| s.trigger.clone()) {
         page = page.focus_return(tr);
     }
-    page
+    (parts.title, page)
 }
 
 /// The page's Cancel: the same leave as Back.
@@ -631,16 +621,15 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// Return to the parent section.
 pub fn crumb(tk: &Tk, parent: usize) -> El {
     let label = section_label(parent);
-    button(
+    crate::ui::button::icon_button(
         tk,
         "set-page-back",
-        Variant::Link,
-        Size::Sm,
-        Some(&crate::icons::CHEVRON_LEFT),
-        &label,
-        true,
+        Variant::Ghost,
+        tk.r(1.875),
+        &crate::icons::ARROW_LEFT,
+        tk.r(1.),
+        label,
     )
-    .role("link")
     .on_press(|a: &mut App| leave(a, After::Back))
 }
 

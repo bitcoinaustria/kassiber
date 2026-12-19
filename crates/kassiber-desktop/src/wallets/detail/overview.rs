@@ -183,12 +183,11 @@ fn destinations(a: &App, c: &Conn) -> Vec<Destination> {
     views
 }
 
-pub(super) fn title(a: &App, c: &Conn, name: String, in_sidebar: bool) -> String {
-    match destinations(a, c).into_iter().find(|v| v.selected) {
-        Some(v) if in_sidebar => v.label,
-        Some(v) if v.id != "overview" => format!("{name} · {}", v.label),
-        _ => name,
-    }
+pub(in crate::wallets) fn navigation_title(a: &App, c: &Conn) -> Option<String> {
+    destinations(a, c)
+        .into_iter()
+        .find(|v| v.selected)
+        .map(|v| v.label)
 }
 
 pub(in crate::wallets) fn tree_menu(a: &App, tk: &Tk, c: &Conn, compact: bool) -> Vec<El> {

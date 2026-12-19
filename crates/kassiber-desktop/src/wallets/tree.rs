@@ -927,6 +927,17 @@ mod tests {
             assert!(
                 book[0] + book[2] <= rect(&rt, "sh-sidebar")[2] + 1. && book[1] > size.1 * 0.75
             );
+            let check_title = |rt: &rune::Runtime<App>| {
+                let x = rect(rt, "sh-page-title")[0];
+                let forward = rect(rt, "sh-forward");
+                let after_arrows = forward[0] + forward[2] + rt.state.tk().r(0.75);
+                let content = rect(rt, "app-main")[0] + rt.state.tk().page_pad();
+                assert!(
+                    (x - content.max(after_arrows)).abs() <= 1.,
+                    "{x} {content} {after_arrows}"
+                );
+            };
+            check_title(&rt);
             let initial = rect(&rt, "sh-sidebar")[2];
             let compact = initial < 60.;
             assert_eq!(compact, size.0 < 1100.);
@@ -938,6 +949,7 @@ mod tests {
             press(&mut rt, "wd-tab-details");
             assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
             press(&mut rt, "sh-toggle-nav");
+            check_title(&rt);
             assert_eq!(rect(&rt, "sh-sidebar")[2] > 200., compact);
             assert_eq!(rt.find("wt-query-field").is_some(), compact);
             assert_eq!(rt.find("sh-search-row").is_some(), !compact);
@@ -1148,6 +1160,38 @@ mod tests {
         rt.state.sent.clear();
         rt.frame(1. / 60.);
         rt
+    }
+
+    #[test]
+    fn title_bar_tracks_the_route_without_disclosing_detail_ids_while_navigating() {
+        let mut rt = bar_runtime();
+        for (route, key) in [
+            ("/", "nav:book.overview"),
+            ("/transactions?year=2024", "nav:book.transactions"),
+            ("/review/payments", "review:payments.title"),
+            (
+                "/transfers?section=advanced",
+                "review:transfersPage.advanced.title",
+            ),
+            (
+                "/connections/private-id",
+                "chrome:routeMeta.walletDetail.title",
+            ),
+            ("/books/private-id", "chrome:routeMeta.booksOverview.title"),
+        ] {
+            rt.update(|a, _| {
+                a.prefs.developer_tools = true;
+                a.route = Route(route.into());
+            });
+            rt.frame(1. / 60.);
+            let tree = rt.accessibility_json().to_string();
+            assert!(rt.find("sh-page-title").is_some());
+            assert!(tree.contains(&t(key)), "{route}");
+            assert!(!tree.contains("private-id"));
+        }
+        rt.update(|a, _| a.locked = true);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-page-title").is_none());
     }
 
     #[test]

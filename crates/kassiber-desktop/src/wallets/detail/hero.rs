@@ -172,7 +172,7 @@ pub fn header(
             col()
                 .items_start()
                 .shrink()
-                .child({
+                .children((!in_sidebar).then(|| {
                     let title = crate::wallets::accounts::parent(app, &c.id).map_or_else(
                         || c.label.clone(),
                         |(g, _)| format!("{}  /  {}", g.label, c.label),
@@ -185,16 +185,17 @@ pub fn header(
                             .role("heading")
                             .level(1)
                             .shrink()
+                    } else if crate::wallets::tree::allowed(app) {
+                        crate::wallets::tree::title(tk, title, font)
                     } else {
-                        let name = super::overview::title(app, c, title, in_sidebar);
-                        if crate::wallets::tree::allowed(app) {
-                            crate::wallets::tree::title(tk, name, font)
-                        } else {
-                            super::overview::view_picker(app, tk, c, layer, &name, font)
-                        }
+                        super::overview::view_picker(app, tk, c, layer, &title, font)
                     }
-                })
-                .child(meta.mt(tk.r(0.25))),
+                }))
+                .child(if in_sidebar {
+                    meta
+                } else {
+                    meta.mt(tk.r(0.25))
+                }),
         );
     let more = icon_button(
         tk,

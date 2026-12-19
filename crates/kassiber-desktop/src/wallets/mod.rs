@@ -105,6 +105,28 @@ pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
 }
 
+/// Only localized view names may reach window chrome, never connection labels.
+pub(crate) fn navigation_title(app: &App) -> Option<String> {
+    if accounts::route(app).is_some() {
+        return Some(crate::i18n::t("connections:accounts.all"));
+    }
+    let id = route_id(app)?;
+    let rows = conn::cached_all(app);
+    let c = rows.iter().find(|c| c.id == id)?;
+    if c.is_node() {
+        return node::node_value(app, c).map(|_| {
+            crate::i18n::t(&format!(
+                "connections:node.tabs.{}",
+                app.wallets.node.tab.key()
+            ))
+        });
+    }
+    if c.is_backend() {
+        return None;
+    }
+    detail::navigation_title(app, c)
+}
+
 /// The connection id of a `/connections/<id>` route.
 pub fn route_id(app: &App) -> Option<String> {
     app.route

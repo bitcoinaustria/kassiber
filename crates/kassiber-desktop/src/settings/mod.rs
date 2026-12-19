@@ -34,7 +34,9 @@ mod sync_preview;
 
 use std::collections::HashMap;
 
-use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+#[cfg(feature = "pro")]
+use rune::el;
+use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
@@ -805,6 +807,7 @@ pub fn prime(app: &mut App) {
 
 struct Layout {
     rail: f32,
+    content_x: f32,
     inset: f32,
     width: f32,
 }
@@ -823,53 +826,26 @@ fn layout(app: &App, tk: &Tk) -> Layout {
         .clamp(tk.r(1.25), tk.r(4.))
         .min((w - rail - tk.r(40.)) * 0.5)
         .max(tk.r(1.));
+    let width = (w - rail - 2. * inset).clamp(0., tk.r(54.));
     Layout {
         rail,
         inset,
-        width: (w - rail - 2. * inset).clamp(0., tk.r(54.)),
+        width,
+        content_x: (w + rail - width) * 0.5,
     }
 }
 
-/// Root sections and forms share a title baseline, even when a back link
-/// occupies the space above a nested form.
-fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
-    let top = tk.r(if crate::shell::window_h(app) >= 900. {
-        3.75
-    } else {
-        2.75
-    });
-    let key = if back.is_some() {
-        "set-form-heading"
-    } else {
-        "set-heading"
-    };
-    let mut head = col()
-        .w_full()
-        .mb(tk.r(2.))
-        .child(row().w_full().h(top).center_y().children(back))
-        .child(
-            text(title)
-                .key(key)
-                .w_full()
-                .font(tk.px(tk.r(1.5), 500.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap(),
-        );
-    if let Some(d) = description {
-        head = head.child(
-            text(d)
-                .font(tk.tsm(400.))
-                .color(tk.muted_fg)
-                .wrap_anywhere()
-                .mt(tk.r(0.375)),
-        );
-    }
-    head
+fn intro(tk: &Tk, description: Option<String>) -> El {
+    col().w_full().pt(tk.r(0.75)).children(description.map(|d| {
+        text(d)
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+            .mb(tk.r(1.25))
+    }))
 }
 
-pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub fn page(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
     let sec = current(app);
     let metrics = layout(app, tk);
     let body = section_body(app, tk, sec, layer);
@@ -903,7 +879,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .min_w(0.)
                 .max_w(metrics.width)
-                .child(self::heading(app, tk, heading, Some(description), None))
+                .child(intro(tk, Some(description)))
                 .child(body),
         );
     let mut scroll = col()
@@ -923,12 +899,15 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("main")
         .label(t("settings:page.title"));
     // Keep the parent scroll position while editing a nested form.
-    if let Some(k) = subpage::active(app) {
+    let (key, title, back) = if let Some(k) = subpage::active(app) {
         scroll = scroll.inert().a11y_hidden();
-        area = area.child(scroll).child(subpage::view(app, tk, k, layer));
+        let (title, form) = subpage::view(app, tk, k, layer);
+        area = area.child(scroll).child(form);
+        ("set-form-heading", title, Some(subpage::crumb(tk, sec)))
     } else {
         area = area.child(scroll);
-    }
+        ("set-heading", heading, None)
+    };
     dialogs::mount(app, tk, layer);
     row()
         .key("set-page")
@@ -949,11 +928,21 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .child(area),
         )
         .child(
-            el().key("titlebar")
+            row()
+                .key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
                 .h(40.)
-                .window_drag(),
+                .center_y()
+                .pl(metrics.content_x - tk.r(2.25))
+                .pr(chrome.trailing + tk.r(0.5))
+                .window_drag()
+                .child(row().w(tk.r(2.25)).center_y().children(back))
+                .child(
+                    crate::shell::titlebar::page_heading(tk, key, title)
+                        .w(0.)
+                        .grow(1.),
+                ),
         )
 }
 
@@ -2122,6 +2111,7 @@ mod tests {
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
+            assert!((0.0..40.).contains(&reference[1]));
             assert!(reference[2] > size.0 * 0.5);
             for (i, section) in SECTIONS.iter().enumerate() {
                 if visible(&rt.state, i) {
@@ -2139,6 +2129,8 @@ mod tests {
                 backend::open_add(a, Some("electrum"));
             });
             assert_eq!(heading(&mut rt, "set-form-heading"), reference);
+            rt.click("set-page-back");
+            assert_eq!(heading(&mut rt, "set-heading"), reference);
         }
     }
 

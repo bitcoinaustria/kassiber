@@ -190,7 +190,11 @@ override applies to installed-app CLI forwarding.
 
 Switch books or book sets from the bottom of the main sidebar. When the
 sidebar is collapsed, select the initials. The sidebar toggle and history
-buttons sit on the left of the 40pt title bar. Privacy, lock and the right panel have
+buttons sit on the left of the 40pt title bar. The current page title lines
+up with the content below. When the sidebar collapses, the title moves next
+to the history buttons. Year selectors and chat history stay in the page
+toolbar. Settings shows the active section or form in its own title bar.
+Privacy, lock and the right panel have
 dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
 **Appearance** (theme and display currency), and network status. Offline
 mode and network issues also show a network icon in the bar.
@@ -700,7 +704,7 @@ change branches share a single multipath descriptor. The copy clears
 after 60 seconds if unchanged. Sharing it exposes wallet activity.
 
 Choose **Wallets & sources** in the sidebar to browse the full list.
-Use the table search on **All wallets**
+Use the table search
 to find wallets by name, account group, type or network. Enter opens the first
 visible wallet that matches the query and active filters. Opening a wallet,
 account group or node replaces the main links in the same sidebar. The
