@@ -2773,9 +2773,14 @@ fn wallet_row_at(
                 ));
             }
         }
-        r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(kind));
         r = r.child(
             cell(next(), tk.r(0.5), tk.r(0.5))
+                .key(format!("wallets-kind-{key}"))
+                .child(kind),
+        );
+        r = r.child(
+            cell(next(), tk.r(0.5), tk.r(0.5))
+                .key(format!("wallets-count-{key}"))
                 .justify_end()
                 .child(if backend {
                     crate::ui::table::dash(tk)
@@ -2787,7 +2792,11 @@ fn wallet_row_at(
                     .color(tk.fg)
                 }),
         );
-        r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
+        r = r.child(
+            cell(next(), tk.r(0.5), tk.r(0.5))
+                .key(format!("wallets-coverage-{key}"))
+                .child(coverage_cell(app, tk, c)),
+        );
         let comp_w = next();
         if lg {
             // A real source is an endpoint (cut in the middle); the fallback is a label (cut at
@@ -2825,11 +2834,16 @@ fn wallet_row_at(
             } else {
                 row().help(comp_title)
             };
-            r = r.child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(tip.shrink().child(content)));
+            r = r.child(
+                cell(comp_w, tk.r(0.5), tk.r(0.5))
+                    .key(format!("wallets-share-{key}"))
+                    .child(tip.shrink().child(content)),
+            );
         }
         if tax_col {
             r = r.child(
                 cell(next(), tk.r(0.5), tk.r(0.5))
+                    .key(format!("wallets-tax-{key}"))
                     .justify_end()
                     .child(if backend {
                         text("—").font(tk.tsm(400.0)).color(tk.muted_fg)
