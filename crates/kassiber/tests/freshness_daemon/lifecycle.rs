@@ -121,13 +121,12 @@ pub fn test_live_freshness_controls_remain_available_during_fetch() {
 }
 
 pub fn test_live_freshness_closed_output_stops_and_joins_the_request() {
-    let (live, daemon) = running(
+    let (live, mut daemon) = running(
         "test_live_freshness_closed_output_stops_and_joins_the_request",
         "esplora",
     );
     daemon.close_output();
     live.release();
-    let mut daemon = daemon;
     let status = crate::session::wait_child(&mut daemon.child, Duration::from_secs(30));
     assert_eq!(status.code(), Some(1));
     unpublished(&live);
