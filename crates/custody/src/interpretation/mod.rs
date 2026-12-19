@@ -59,6 +59,55 @@ pub fn observation_ids(row: &Value) -> impl Iterator<Item = String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A wallet delta can be exact for balances without proving the payment.
+/// A zero stored fee on a gross send can mean the source never split it.
+pub fn confirmation_has_unsplit_debit(row: &Value) -> bool {
+    if row["direction"] != "outbound" {
+        return false;
+    }
+    let raw = crate::graph::transfer_object_ref(&row["raw_json"]);
+    row["observation_fee_attribution"] == "implicit_wallet_delta"
+        || raw.field("component")["fee_attribution"] == "implicit_wallet_delta"
+        || (row["fee"] == 0
+            && (truth(&row["amount_includes_fee"]) || amount_time::fee_included(row)))
+}
+
+/// A transaction confirmation can disclose only an explicitly typed id
+/// that agrees with the physical scope. Conflict detection can retain a
+/// txid despite an off-chain marker. Such an id must stay private, even
+/// for generic imports. Supply the stored payment hash and wallet config.
+pub fn confirmation_txid(row: &Value) -> Option<&str> {
+    let id = row["external_id"].as_str()?;
+    if row["external_id_kind"] != "txid" || truth(row.get("payment_hash")?) {
+        return None;
+    }
+    let (chain, _, txid, _) = crate::graph::onchain_scope(row)?;
+    // The exchange matching rule expects Bitcoin. A Liquid observation
+    // can legitimately declare its own rail instead.
+    if !id.eq_ignore_ascii_case(&txid) || (chain == "bitcoin" && amount_time::off_chain(row)) {
+        return None;
+    }
+
+    // Generic JSON may keep a separate raw object whose payment hash
+    // never reached the transaction column. Check nested payloads too.
+    fn private_marker(raw: &Value, chain: &str) -> bool {
+        match raw {
+            Value::Array(items) => items.iter().any(|item| private_marker(item, chain)),
+            Value::Object(fields) => fields.iter().any(|(key, value)| {
+                let name: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+                (name.eq_ignore_ascii_case("paymenthash") && truth(value))
+                    || (name.eq_ignore_ascii_case("normalizednetwork")
+                        && truth(value)
+                        && !text(value).trim().eq_ignore_ascii_case(chain))
+                    || private_marker(value, chain)
+            }),
+            _ => false,
+        }
+    }
+    let raw = serde_json::from_str(row["raw_json"].as_str()?).ok()?;
+    (!private_marker(&raw, &chain)).then_some(id)
+}
+
 pub fn has_shared_candidates(rows: &[crate::snapshot::Record]) -> bool {
     rows.iter().any(privacy::may_be_shared)
 }

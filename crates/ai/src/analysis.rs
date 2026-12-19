@@ -466,3 +466,11 @@ pub fn on_device_kind(kind: &str) -> bool {
         ]
         .contains(&kind)
 }
+
+#[test]
+fn local_script_navigation_stays_out_of_provider_results() {
+    let input =
+        kassiber_envelope::dict([("script_match_ids", Value::List(vec![s("private-output")]))]);
+    let result = project_ai_result(&input, &mut |_| panic!("unexpected handle")).unwrap();
+    assert!(get(&result, "script_match_ids").is_none());
+}

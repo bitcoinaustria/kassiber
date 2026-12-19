@@ -1697,7 +1697,7 @@ mod tests {
                 rt.frame(1. / 60.);
             }
             let tree = rt.accessibility_json();
-            let findings = crate::checks::a11y_findings(&tree, &rt.elements());
+            let findings = crate::checks::a11y_findings(rt, &rt.elements());
             assert!(findings.is_empty(), "{findings:?}");
             assert!(!tree.to_string().contains("chosen-directory"));
             assert!(!tree.to_string().contains("synthetic-statement.csv"));

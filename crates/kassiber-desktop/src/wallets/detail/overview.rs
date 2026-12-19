@@ -42,9 +42,11 @@ pub(super) fn payment_inventory<'a>(a: &'a App, c: &Conn) -> Option<&'a serde_js
 }
 
 pub(super) fn select(a: &mut App, tab: Tab) {
+    a.wallets.detail.after_policy = None;
     super::addresses::clear(a);
     let d = &mut a.wallets.detail;
     d.signers = None;
+    d.roster = Default::default();
     if tab != Tab::Coins {
         d.selected.clear();
     }
@@ -63,7 +65,9 @@ fn go(next: impl Fn(&mut App) + Clone) -> impl Fn(&mut App, &mut rune::Tx) + Clo
             draft::close(a);
         }
         a.wallets.detail.view_menu = false;
-        crate::wallets::tree::dismiss(a);
+        if a.shell.popup == Some(crate::shell::Popup::Wallets) {
+            crate::wallets::tree::dismiss(a);
+        }
         next(a);
         super::restore_position(a, tx);
     }
@@ -77,7 +81,7 @@ pub(super) fn kind(kind: &str) -> String {
     }
 }
 
-// The tree and compact picker expose the same destinations and actions.
+// The tab strip and the privacy picker share the same eligibility checks.
 struct Destination {
     id: &'static str,
     icon: &'static rune::Icon,
@@ -190,25 +194,69 @@ pub(in crate::wallets) fn navigation_title(a: &App, c: &Conn) -> Option<String> 
         .map(|v| v.label)
 }
 
-pub(in crate::wallets) fn tree_menu(a: &App, tk: &Tk, c: &Conn, compact: bool) -> Vec<El> {
-    destinations(a, c)
-        .into_iter()
-        .map(|view| {
-            let link = crate::wallets::tree::link(
+pub(in crate::wallets) fn tabs(a: &App, tk: &Tk, c: &Conn, more: Option<El>) -> El {
+    // Keep each track at its natural width. Split only if the pane cannot
+    // hold all views, e.g. alongside a docked transaction or assistant.
+    let width = rune::memo::layout_size("wd-tabs").map_or(f32::INFINITY, |s| s[0]);
+    let mut tabs = col()
+        .key("wd-views")
+        .gap(tk.r(0.25))
+        .items_start()
+        .role("tablist")
+        .label(t("connections:workspace.view"))
+        .focus_group();
+    let mut track = Vec::new();
+    let mut used = 4.;
+    let mut actions = row().center_y().gap(tk.r(0.35)).flex_wrap();
+    for view in destinations(a, c) {
+        let key = format!("wd-tab-{}", view.id);
+        let action = matches!(view.id, "send" | "receive");
+        let mut item = if action {
+            crate::ui::button::button(
                 tk,
-                format!("wd-tab-{}", view.id),
-                view.icon,
-                view.label,
-                view.selected,
-                compact,
-            );
-            if view.selected {
-                link
-            } else {
-                link.on_press(go(view.open))
+                &key,
+                Variant::Outline,
+                Size::Sm,
+                Some(view.icon),
+                &view.label,
+                true,
+            )
+        } else {
+            let w = rune::text::measure(&view.label, &[], tk.txs(500.), None)
+                .0
+                .ceil()
+                + tk.r(1.25)
+                + 2.;
+            if !track.is_empty() && used + w > width {
+                tabs =
+                    tabs.child(crate::ui::segmented(tk, std::mem::take(&mut track)).role("none"));
+                used = 4.;
             }
-        })
-        .collect()
+            used += w;
+            crate::ui::segment(tk, &key, view.label, view.selected)
+                .role("tab")
+                .focus_selected(view.selected)
+                .a11y_selected(view.selected)
+        };
+        if !view.selected || a.wallets.detail.after_policy.is_some() {
+            item = item.on_press(go(view.open));
+        }
+        if action {
+            actions = actions.child(item);
+        } else {
+            track.push(item);
+        }
+    }
+    tabs = tabs.child(crate::ui::segmented(tk, track).role("none"));
+    row()
+        .key("wd-tabs")
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .justify_between()
+        .gap(tk.r(0.5))
+        .child(tabs)
+        .child(actions.children(more))
 }
 
 // Privacy mode keeps view navigation while hiding every other wallet.
@@ -306,36 +354,35 @@ fn keys(app: &App, tk: &Tk, width: f32) -> El {
         .hover(tk.accent)
 }
 
-pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option<String>) -> El {
-    let pad = tk.card_pad();
-    let w = width - 2. - pad * 2.;
-    let top = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .flex_wrap()
-        .gap(tk.r(0.8))
-        .child(super::hero::balance(app, tk, c, super::hero::BalanceLayout::Hero).0);
-    let mut balance = ui::card(tk)
-        .key("wd-wallet-balance")
-        .w_full()
-        .padding(pad)
-        .gap(tk.r(1.05))
-        .child(top);
+pub(super) fn legacy_hint(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
     if crate::wallets::list::has_legacy_holdings(app, &c.id) {
-        balance = balance.child(
+        return Some(
             row()
                 .key("wd-tax-free")
                 .center_y()
                 .gap(tk.r(0.45))
-                .child(ic(&I::CIRCLE_CHECK, tk.r(1.), tk.good.text))
+                .child(ic(&I::INFO, tk.r(0.9), tk.muted_fg))
                 .child(
                     text(t("connections:metrics.legacyHoldings"))
-                        .font(tk.tsm(500.))
-                        .color(tk.good.text),
+                        .font(tk.txs(400.))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
                 ),
         );
     }
+    None
+}
+
+pub(super) fn summary(app: &App, tk: &Tk, c: &Conn, width: f32, header: El) -> El {
+    let pad = tk.card_pad();
+    let w = width - 2. - pad * 2.;
+    let mut balance = ui::card(tk)
+        .key("wd-wallet-balance")
+        .w_full()
+        .padding(pad)
+        .gap(tk.r(0.9))
+        .child(header);
     if !app.prefs.hide_sensitive()
         && (history::has_history(app) || app.wallets.detail.history.failed())
     {
@@ -344,7 +391,10 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
     if signers::available(app, c) {
         balance = balance.child(keys(app, tk, w));
     }
-    let page = col().w_full().gap(tk.section_gap()).child(balance);
+    balance
+}
+
+pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option<String>) -> El {
     let mut header = row()
         .key("wd-activity-header")
         .w_full()
@@ -384,13 +434,11 @@ pub(super) fn activity(app: &App, tk: &Tk, c: &Conn, width: f32, pending: Option
             .on_press(go(|a: &mut App| select(a, Tab::Transactions))),
         );
     }
-    page.child(
-        col()
-            .w_full()
-            .gap(tk.r(0.45))
-            .child(header)
-            .child(super::txs::panel(app, tk, c, width)),
-    )
+    col()
+        .w_full()
+        .gap(tk.r(0.45))
+        .child(header)
+        .child(super::txs::panel(app, tk, c, width))
 }
 
 #[cfg(test)]
@@ -469,7 +517,12 @@ mod tests {
             };
             let layout = col().w(790.);
 
-            rune_kit::root(layout.child(activity(a, &tk, &c, 790., None)), vec![])
+            rune_kit::root(
+                layout
+                    .child(summary(a, &tk, &c, 790., rune::el()))
+                    .child(activity(a, &tk, &c, 790., None)),
+                vec![],
+            )
         }
         let mut rt = rune::App::new(rune::AppSpec::new("overview", (800., 680.), make, view))
             .headless_runtime((800., 680.), rune::Env::new(true, 1.));

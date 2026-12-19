@@ -9,6 +9,9 @@
     "disclosure": "Die PDF enthält Betrag und Zeitpunkte. Über eine enthaltene Transaktions-ID können andere die Zahlung auf der Blockchain nachschlagen.",
     "save": "PDF speichern …",
     "failed": "Für diesen Eintrag ist keine Bestätigung verfügbar. Prüfe den Buchungsstatus und das Netzwerk.",
+    "unsplitDebit": "Nur die gesamte Abbuchung ist bekannt. Für eine Bestätigung braucht Kassiber den Zahlungsbetrag ohne Gebühr.",
+    "exists": "Eine Datei mit diesem Namen ist schon vorhanden. Prüfe sie, bevor du eine weitere Kopie speicherst.",
+    "syncFailed": "Die PDF wurde geschrieben. Kassiber konnte das Speichern im Ordner nicht bestätigen. Prüfe die Datei vor einem erneuten Versuch.",
     "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
   },
   "collateral": {
@@ -59,6 +62,10 @@
     "layerTransition": "Bitcoin-Swap"
   },
   "detailHeader": {
+    "rateChange": "BTC-Kursänderung seit der Transaktion",
+    "analyze": "Analysieren",
+    "previewPdf": "Bestätigung als PDF",
+    "viewHex": "Transaktion als Hex",
     "openChainAnalysis": "In der Chain-Analyse öffnen",
     "back": "Zurück zur vorherigen Transaktion",
     "valueThen": "Marktwert damals",
@@ -554,7 +561,7 @@
       "copyId": "ID kopieren",
       "exclude": "Transaktion ausnehmen",
       "voidConfirm": "Diese Transaktion stornieren? Das kann nicht rückgängig gemacht werden.",
-      "excludeConfirm": "Diese Transaktion von Journalen und Berichten ausnehmen? Du kannst sie im Tab „Klassifizieren“ wieder einbeziehen.",
+      "excludeConfirm": "Diese Transaktion aus Journalen und Steuerberichten ausnehmen? Du kannst sie in den Transaktionsdetails wieder einbeziehen.",
       "collateral": {
         "collateralBadge": "BTC-Sicherheit gestellt",
         "returnedBadge": "BTC-Sicherheit zurück",
@@ -742,6 +749,7 @@
     "counterpartyNone": "Nicht erfasst"
   },
   "graph": {
+    "backToDetails": "Zurück zu den Transaktionsdetails",
     "addBitcoinBackend": "Bitcoin-Backend hinzufügen",
     "addLiquidBackend": "Liquid-Backend hinzufügen",
     "annotations": {
@@ -766,7 +774,7 @@
     "view3dAria": "3D-Ansicht des Transaktionsflusses.",
     "view3dLoading": "3D-Ansicht wird vorbereitet…",
     "view3dUnavailable": "Die 3D-Ansicht ist auf diesem Gerät nicht verfügbar, daher wird der 2D-Graph gezeigt.",
-    "view3dLegend": "Klare Bänder: bekannte Beträge. Milchige Bänder: Betrag unbekannt. Blaue Blöcke: deine Wallets. Alle Inputs werden im Glasring gemeinsam ausgegeben; die Reihenfolge der Bänder sagt nicht, welcher Input welchen Output bezahlt hat.",
+    "view3dLegend": "Klare Bänder zeigen bekannte Beträge, matte Bänder unbekannte. Orange Blöcke markieren deine Wallets. In der Mitte werden alle Inputs gemeinsam ausgegeben. Die Reihenfolge zeigt keine Zuordnung zu einzelnen Outputs.",
     "feeRate": "Gebührenrate",
     "fullSupport": "Bitcoin-Input/Output-Graph mit bekannten Beträgen",
     "graphless": "Kein Graph für diese Quelle",
@@ -1218,6 +1226,7 @@
     "overrideCategory": "Österreichische Kategorie überschreiben…"
   },
   "classify": {
+    "labelHint": "Das Label hilft beim Filtern. Die steuerliche Einordnung änderst du unter „Steuer“.",
     "label": "Label",
     "reviewStatus": "Prüfstatus",
     "reviewStatusHint": "Lokaler Prüfstatus für Filterung und Audit-Workflow. Er ändert nichts an den on-chain-Bestätigungen.",
@@ -1232,6 +1241,7 @@
     "loanRoleHint": "Änderungen hier gelten sofort. Zusammengehörige Buchungen findest du unter „Verknüpft“."
   },
   "linked": {
+    "pairPolicy": "Regel der Verknüpfung",
     "pairedMovement": "Verknüpfte Bewegung",
     "unpairing": "Verknüpfung wird aufgehoben…",
     "unpair": "Verknüpfung aufheben",
@@ -1255,6 +1265,7 @@
     "noJournalEntries": "Noch keine Journaleinträge für diese Zeile. Verarbeite die Journale nach Änderungen an Metadaten oder Bewertung."
   },
   "attachments": {
+    "add": "Anhang hinzufügen",
     "title": "Anhänge",
     "reuseEvidenceAria": "Beleg wiederverwenden",
     "detailHidden": "Anhang-Detail verborgen",
@@ -1276,19 +1287,17 @@
     "linkTextTooLong": "Der Link-Text darf höchstens {{max}} Zeichen lang sein.",
     "couldNotRename": "Link konnte nicht umbenannt werden.",
     "linksDialog": {
-      "title": "Links anhängen",
-      "description": "Eine URL pro Zeile. Kassiber speichert nur den Link und ruft ihn nie ab. Den Link-Text kannst du später bearbeiten.",
-      "urls": "URLs",
-      "placeholder": "https://btcpay.example/invoice/abc123\nhttps://drive.example/receipt-2026-04.pdf",
-      "noUrls": "Noch keine URLs",
-      "urlsReady_one": "{{count}} URL bereit",
-      "urlsReady_other": "{{count}} URLs bereit",
-      "invalidLines_one": " · {{count}} ungültige Zeile zu korrigieren",
-      "invalidLines_other": " · {{count}} ungültige Zeilen zu korrigieren",
-      "addAtLeastOne": "Füge mindestens eine URL hinzu.",
+      "title": "Link anhängen",
+      "description": "Kassiber speichert den Link, ohne ihn aufzurufen.",
+      "urls": "URL",
+      "multiple": "Ein Link pro Zeile",
+      "placeholder": "https://…",
+      "label": "Anzeigename (optional)",
+      "labelExample": "z. B. Rechnung vom Oktober",
+      "checkLine": "Prüfe Zeile {{line}}. Erlaubt sind http://, https:// und ipfs://.",
+      "singleLabel": "Für mehrere Links bitte den Anzeigenamen entfernen.",
+      "labelLimit": "Der Anzeigename darf höchstens 200 Zeichen lang sein.",
       "couldNotAdd": "Links konnten nicht hinzugefügt werden.",
-      "invalidProtocol": "{{url}} — muss mit http://, https:// oder ipfs:// beginnen",
-      "invalidUrl": "{{url}} — keine gültige URL",
       "attaching": "Wird angehängt…",
       "attachMany": "{{count}} Links anhängen",
       "attachOne": "Link anhängen"
@@ -1333,12 +1342,23 @@
       "openPricing": "Bewertung öffnen",
       "exclude": "Ausnehmen",
       "excluded": "Aus Steuerberichten ausgenommen",
-      "excludedPending": "Nach dem Speichern aus Steuerberichten ausgenommen",
-      "excludedHint": "Diese Transaktion wird bei der Journalverarbeitung ausgelassen und zählt daher in keinem Steuerbericht. Bezieh sie wieder ein, damit sie zählt.",
+      "excludedPending": "Wird ausgenommen",
+      "reviewBlocked": "Ausschluss blockiert. Öffne zuerst die zugehörige Verwahrungsprüfung erneut.",
+      "excludedHint": "Kassiber lässt diese Transaktion bei der nächsten Journalverarbeitung aus. Sie bleibt in der Wallet sichtbar.",
       "include": "Wieder einbeziehen",
       "openEarlier": "Frühere Transaktion öffnen",
       "openReview": "Prüfung öffnen",
-      "rootInReview": "auf der Seite „Prüfung“ gelistet"
+      "rootInReview": "auf der Seite „Prüfung“ gelistet",
+      "includePending": "Wird wieder einbezogen",
+      "reason": "Grund (optional)",
+      "suggestions": "Grund auswählen",
+      "undo": "Rückgängig",
+      "reasons": {
+        "test": "Testtransaktion",
+        "borrowed": "Fremdmittel",
+        "duplicate": "Doppelter Import",
+        "other": "Sonstiges"
+      }
     },
     "quarantineHint": "Transaktionen in Quarantäne werden erst nach ihrer Klärung in Journale und Steuerberichte aufgenommen.",
     "footer": {

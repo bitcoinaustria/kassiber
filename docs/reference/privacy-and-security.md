@@ -86,11 +86,25 @@ paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.
+An authorized assistant or MCP report export saves a new receipt in the
+book's managed reports directory. The tool returns the file type, page
+count, byte count and save status without the path or document contents.
+Both save paths sync a private temporary file, publish it without replacing
+an existing name and sync the enclosing directory on non-Windows systems.
+If the directory sync fails, the PDF is already visible and may be lost
+after a system crash. A managed export can also report an error after
+writing the PDF if the database commit or MCP book cleanup fails.
+If saving is interrupted, check the selected location or the book's reports
+directory before retrying. The complete file can already be there even
+when the app has not acknowledged the save. Another managed export creates
+a separate copy.
 The receipt discloses amounts, times, a stable booking reference and a
-transaction ID when recorded as a valid TXID. A recipient can use that ID
+transaction ID when the typed TXID matches the on-chain evidence and there
+is no payment hash or off-chain marker. A recipient can use that ID
 to look up public blockchain activity even in **EUR only** mode, which
-omits the original quantity, fee and total debit. The receipt omits wallet labels,
-balances, addresses and notes. Generating it makes no external request.
+omits the original quantity, fee and total debit. The receipt omits wallet
+labels, balances, addresses, notes, Lightning payment hashes and provider
+IDs. Generating it makes no external request.
 
 **Open** hands a saved file or a managed attachment to the system's default
 application on request. That application has its own permissions and network
@@ -111,6 +125,11 @@ up a new destination or contacts an explorer. Review the saved disclosure
 before sharing. A recipient who opens an external link in a PDF viewer
 sends the transaction ID to the explorer through their browser, independently
 of Kassiber's desktop preferences.
+
+Report PDFs and workbooks identify the Kassiber build by its seven-character
+source commit when known. The PDF prints it beside the link and leaves it
+out of the URL. CSV bundles, audit packages and source-of-funds bundles
+include it in their manifests. Standalone CSV files omit it.
 
 The desktop [source-of-funds overview](source-of-funds-review.md#pdf-layouts)
 omits all transaction IDs by default. If you include the target ID, only
@@ -569,7 +588,11 @@ reader process for Poppler and Tesseract. Linux requires Bubblewrap at
 network namespace and a minimal filesystem containing the chosen executable,
 system libraries, fonts and reader data. macOS uses `/usr/bin/sandbox-exec`
 with a deny-by-default profile permitting the reader and system and package
-resources. The parent provides the document on standard input and collects
+resources. On macOS the system loader can open the root directory itself
+and map the dyld cache in the OS cryptex. It can read metadata under the
+Homebrew `opt` directories to follow library links into the permitted Cellar.
+These rules grant no recursive read access from the filesystem root.
+The parent provides the document on standard input and collects
 bounded output. No book or output directory is shared. If confinement fails
 or the platform has no supported sandbox, extraction is unavailable.
 On Linux, readers in `/usr/bin` and `/bin` take priority when those directories
@@ -1324,6 +1347,17 @@ The desktop app hands some data to the operating system. These rules keep book
 data from spreading through those channels. None of them make a network
 request; all are local system calls, and tooling runs (tests, headless scenes,
 scripted runs) record what they would do instead of doing it.
+A live window opened with the Rune inspector alone still runs the macOS
+screen-share detector. To follow the desktop's Time Machine setting, start
+the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
+the same saved preferences file the regular desktop uses. The inspector
+cannot discover another launch's override. It reads the setting when a book
+opens or changes and once a minute while open, even when exclusions are off.
+Without an explicit file and a readable saved choice it leaves existing marks
+alone and warns in Settings → Data. New files can then be backed up, including
+recreated SQLite sidecars. The inspector cannot change the setting. Its
+clipboard and other desktop preferences stay isolated. Use a disposable book
+for inspection, since an inspector can read the window's contents.
 
 The app itself has no network code; every request goes through its daemon.
 `crates/net/tests/chokepoint.rs` scans `crates/kassiber-desktop` like any other
@@ -1331,9 +1365,10 @@ crate: each program it starts (the bundled `kassiber`, and fixed local tools
 such as `open`, `osascript` or `codesign`) is a reviewed entry, its one socket
 is the macOS single-instance handoff (a `0600` Unix socket in the user's
 private `$TMPDIR`), and Rune, pinned to one full commit, is the only git
-source the scan admits. Rune's own interaction timing posts to a loopback
-OpenTelemetry collector only when `RUNE_PERF=1` or
-`OTEL_EXPORTER_OTLP_ENDPOINT` names a loopback address.
+source the scan admits. Kassiber clears Rune's ambient inspector settings at startup.
+Only an explicit `--inspect-socket` argument in a tooling build starts the inspector.
+Interaction timing also requires a tooling build and an explicit `RUNE_PERF=1`.
+An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
 
 - **Clipboard.** Every copy (addresses, transaction ids, `txid:vout`, payment
   hashes, amounts, labels, CSV, revealed wallet material, diagnostics) goes
@@ -1377,9 +1412,16 @@ OpenTelemetry collector only when `RUNE_PERF=1` or
   minute while an unencrypted book is open, because SQLite recreates its
   `-wal`/`-shm` files. Only existing items are marked. The data root itself,
   anything outside the state root, and export destinations the user picks are
-  never marked. Each mark carries a Kassiber marker attribute
-  (`at.bitcoinaustria.kassiber.backup-excluded`), so turning the setting off,
-  or encrypting the book, removes Kassiber's marks and never one the user set.
+  never marked. When you turn the setting off or encrypt the book, Kassiber
+  only attempts to remove exclusions carrying its own marker attribute
+  (`at.bitcoinaustria.kassiber.backup-excluded`). It updates the marker before
+  attempting removal so a failure or interruption cannot cause it to remove
+  a replacement exclusion on the next pass. If the marker itself cannot be
+  read or updated, only the running app remembers that cleanup was attempted.
+  Settings → Data warns when cleanup is incomplete. While the book stays
+  open, Kassiber checks again every minute without removing exclusions.
+  Check Time Machine before relying on backups and remove an unwanted
+  exclusion manually. Once the exclusion is gone, Kassiber clears its marker.
   An excluded unencrypted book is not in any Time Machine backup; keep a copy
   with an encrypted `.kassiber` backup. Windows and Linux backup tools have no
   per-file attribute Kassiber can set; the Data page asks the user to exclude
@@ -1806,7 +1848,15 @@ call, on book/project/Demo switch, encryption, lock, quit, crash/disconnect, or
 after at most 8 hours. `kassiber mcp serve --desktop` never opens SQLite
 directly, never starts a broker, serves `initialize` locally without contacting
 a broker or creating its runtime directory, and fails closed without an active
-unique desktop session. Only the desktop holds the control secret that allows
+unique desktop session. A desktop-launched broker retires after clients,
+leases, work, cleanup and the brief agent status window have ended.
+If a separate terminal lease also ran commands, its cached results keep
+the broker running until eviction or an explicit [operator stop](operator-broker.md).
+This preserves result recovery without extending any lease.
+The [desktop MCP bridge](mcp.md)
+can wait briefly for a fresh pairing after revocation. This grants no
+additional access and makes no new connection to check for a session.
+Only the desktop holds the control secret that allows
 an agent. The renderer never sees the passphrase or that secret. While the
 session exists, the desktop polls the local broker to show waiting agents and
 activity; without one, it contacts no broker. On plaintext books, stopping

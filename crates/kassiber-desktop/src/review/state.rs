@@ -308,7 +308,7 @@ pub struct Review {
     pub readiness: CoreReadiness,
     blockers_ticket: Option<Ticket>,
     blockers_generation: u64,
-    /// Stable across row reorders, fresh on remount. Rune exposes widget keys to AccessKit.
+    /// Stable across row reorders, fresh on remount. Rune exposes widget keys to assistive technology.
     pub row_keys: std::hash::RandomState,
     pub q: Quarantine,
     pub tr: Transfers,

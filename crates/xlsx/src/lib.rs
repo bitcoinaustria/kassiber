@@ -186,16 +186,24 @@ fn invalid(message: &str) -> XlsxError {
 
 /// Produce complete XLSX bytes, or an error without publishing anything.
 pub fn render(document: &Document) -> Result<Vec<u8>, XlsxError> {
-    render_inner(document, None)
+    render_inner(document, None, None)
 }
 
 /// Report print furniture and sheet tabs. Do not apply these to the
 /// machine-import templates or to the neutral workbook renderer.
-pub fn render_report(document: &Document, tab_color: &str) -> Result<Vec<u8>, XlsxError> {
-    render_inner(document, Some(tab_color))
+pub fn render_report(
+    document: &Document,
+    tab_color: &str,
+    commit: Option<&str>,
+) -> Result<Vec<u8>, XlsxError> {
+    render_inner(document, Some(tab_color), commit)
 }
 
-fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>, XlsxError> {
+fn render_inner(
+    document: &Document,
+    tab_color: Option<&str>,
+    commit: Option<&str>,
+) -> Result<Vec<u8>, XlsxError> {
     if document.sheets.is_empty() {
         return Err(invalid("workbook must have a sheet"));
     }
@@ -210,12 +218,18 @@ fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>,
             .ok_or_else(|| invalid("unknown cell style"))
     };
     let created = ExcelDateTime::parse_from_str(&document.created)?;
-    let properties = DocProperties::new()
+    let mut properties = DocProperties::new()
         .set_title(&document.title)
         .set_subject(&document.subject)
         .set_author(&document.author)
         .set_comment(&document.comments)
         .set_creation_datetime(&created);
+    let footer = if let Some(commit) = commit {
+        properties = properties.set_custom_property("kassiber_commit", commit);
+        format!("&LKassiber · {commit}&R&P / &N")
+    } else {
+        "&R&P / &N".to_owned()
+    };
     let mut workbook = Workbook::new();
     workbook.set_properties(&properties);
     for (name, formula) in &document.names {
@@ -231,7 +245,7 @@ fn render_inner(document: &Document, tab_color: Option<&str>) -> Result<Vec<u8>,
                 .set_print_fit_to_pages(1, 0)
                 .set_margins(0.35, 0.35, 0.6, 0.6, 0.3, 0.3)
                 .set_header("&L&BKassiber&R&A")
-                .set_footer("&R&P / &N");
+                .set_footer(&footer);
         }
         for operation in &sheet.operations {
             match operation {

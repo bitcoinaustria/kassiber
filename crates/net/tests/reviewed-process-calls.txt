@@ -25,7 +25,7 @@ crates/kassiber/src/real_store/journals/hybrid.rs|replay|Command::new(std::env::
 # std launch behind kassiber-ipc's explicit-inheritance builder, and its tests.
 crates/ipc/src/process.rs|spawn|let mut child = std::process::Command::new(&command.program);
 crates/ipc/src/process.rs|shell|let mut command = ChildCommand::new("/bin/sh");
-crates/operator/src/client.rs|launch_broker|let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
+crates/operator/src/client.rs|spawn_broker|let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
 # R6-2 broker children: this executable re-run with the lease and secret pipes.
 crates/operator/src/runner.rs|run_inner|let mut command = ChildCommand::new(&self.program);
 # R6-3 agent-session labels on macOS: `/bin/ps` with a fixed PATH and the C locale.
@@ -133,7 +133,7 @@ crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let verified =
 crates/kassiber-desktop/src/secrets/operator.rs|codesign_identity|let details = Command::new("/usr/bin/codesign")
 crates/kassiber-desktop/src/reports/diag/time.rs|local_offset|let out = std::process::Command::new("date").arg("+%z").output().ok();
 crates/kassiber-desktop/src/main.rs|chromium_fallback|let out = std::process::Command::new("fc-match")
-crates/kassiber-desktop/build.rs|git|let out = Command::new("git").args(args).output().ok()?;
+crates/reports/build_commit.rs|git|let out = Command::new("git").args(args).output().ok()?;
 crates/kassiber-desktop/src/fixtures.rs|process_alive|std::process::Command::new("kill")
 crates/kassiber-desktop/src/app.rs|on_window_close|let _ = std::process::Command::new("kill")
 crates/kassiber-desktop/src/osleaks/backup.rs|marks_are_set_on_existing_items_and_only_kassibers_are_released|let tm = std::process::Command::new("/usr/bin/tmutil")

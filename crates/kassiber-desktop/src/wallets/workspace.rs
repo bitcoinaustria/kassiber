@@ -19,7 +19,6 @@ pub(super) fn setup_width(tk: &Tk, window: f32) -> f32 {
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
     embedded: bool,
-    named_in_sidebar: bool,
     rail: bool,
     transaction: bool,
     focused: bool,
@@ -42,7 +41,6 @@ impl Layout {
         Self {
             dialog,
             embedded: false,
-            named_in_sidebar: false,
             rail: false,
             transaction: false,
             focused: true,
@@ -56,7 +54,7 @@ impl Layout {
     #[cfg(feature = "pro")]
     pub fn transaction(a: &App, cx: &Cx<App>, tk: &Tk) -> Self {
         let embedded = super::detail::navigable(a);
-        let named_in_sidebar = embedded && super::tree::expanded(a, cx);
+
         let width = cx.layout_size("sh-root").map_or(a.shell.window_w, |s| s[0])
             - if embedded {
                 crate::shell::sidebar::width(tk, crate::shell::nav_folded(a, cx))
@@ -65,7 +63,6 @@ impl Layout {
             };
         Self {
             embedded,
-            named_in_sidebar,
             rail: false,
             transaction: true,
             focused: false,
@@ -247,9 +244,7 @@ impl Page<'_> {
                 .take()
                 .map_or_else(|| network.clone(), |kind| format!("{kind} · {network}"));
             let mut labels = col().w(0.).grow(1.).items_start();
-            if !layout.named_in_sidebar
-                && let Some(wallet) = self.wallet.take()
-            {
+            if let Some(wallet) = self.wallet.take() {
                 labels = labels.child(wallet);
             }
             return row()

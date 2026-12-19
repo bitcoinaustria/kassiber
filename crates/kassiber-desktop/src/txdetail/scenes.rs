@@ -271,6 +271,14 @@ pub const SCENES: &[Scene] = &[
         });
     }),
     ("txd-open", open_args),
+    // Keep an ordinary send available for exclusion alongside a reviewed swap.
+    ("txd-swap-exclusion", |a| {
+        super::open(a, fx("full"), "details");
+        super::settle(a);
+        super::pin(a);
+        super::open(a, fx("liquid"), "details");
+        super::settle(a);
+    }),
     #[cfg(feature = "pro")]
     ("txd-accelerate", |a| {
         signatures(a, false, Example::Both);

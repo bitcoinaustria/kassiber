@@ -287,13 +287,7 @@ impl Action {
 
     fn row(self, app: &App, scale: f32, tk: &Tk) -> El {
         use super::hardware::Method;
-        let icon = |i| {
-            row()
-                .size(tk.r(2.), tk.r(2.))
-                .center()
-                .a11y_hidden()
-                .child(ic(i, tk.r(1.25), tk.fg))
-        };
+        let icon = |i| source_icon(tk, i);
         let logo = |src| {
             artwork(
                 app,
@@ -365,35 +359,58 @@ impl Action {
                 (logo(src), src.title(), hint, src.planned)
             }
         };
-        let item = row()
-            .key(self.key())
-            .w_full()
-            .center_y()
-            .gap(tk.r(0.8))
-            .px(tk.r(0.7))
-            .py(tk.r(0.65))
-            .radius(tk.r(0.5))
-            .label(format!("{title} · {hint}"))
-            .child(art)
-            .child(
-                col()
-                    .grow(1.)
-                    .w(0.)
-                    .min_w(0.)
-                    .gap(tk.r(0.12))
-                    .child(text(title).font(tk.tsm(550.)).color(tk.fg).wrap())
-                    .child(text(hint).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
-            );
+        let item = source_row(tk, self.key(), art, title, hint, planned);
         if planned {
-            item.child(planned_badge(tk))
+            item
         } else {
-            item.role("button")
-                .focusable(true)
-                .hover(tk.row_hover)
-                .focus_highlight(tk.accent)
-                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
-                .on_press(move |a: &mut App| self.run(a))
+            item.on_press(move |a: &mut App| self.run(a))
         }
+    }
+}
+
+pub(in crate::wallets) fn source_icon(tk: &Tk, icon: &'static rune::Icon) -> El {
+    row()
+        .size(tk.r(2.), tk.r(2.))
+        .center()
+        .a11y_hidden()
+        .child(ic(icon, tk.r(1.25), tk.fg))
+}
+
+pub(in crate::wallets) fn source_row(
+    tk: &Tk,
+    key: impl rune::IntoMemoKey,
+    art: El,
+    title: String,
+    hint: String,
+    planned: bool,
+) -> El {
+    let item = row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .gap(tk.r(0.8))
+        .px(tk.r(0.7))
+        .py(tk.r(0.65))
+        .radius(tk.r(0.5))
+        .label(format!("{title} · {hint}"))
+        .child(art)
+        .child(
+            col()
+                .grow(1.)
+                .w(0.)
+                .min_w(0.)
+                .gap(tk.r(0.12))
+                .child(text(title).font(tk.tsm(550.)).color(tk.fg).wrap())
+                .child(text(hint).font(tk.txs(400.)).color(tk.muted_fg).wrap()),
+        );
+    if planned {
+        item.child(planned_badge(tk))
+    } else {
+        item.role("button")
+            .focusable(true)
+            .hover(tk.row_hover)
+            .focus_highlight(tk.accent)
+            .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg))
     }
 }
 

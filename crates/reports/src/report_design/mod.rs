@@ -48,6 +48,24 @@ pub use year_handoff::year_handoff;
 /// The CSV bundle's schema identifier, versioned with the layout.
 pub const CSV_SCHEMA: &str = "kassiber.report/1";
 
+/// The same short source revision the desktop shows beside its version.
+pub fn build_commit() -> Option<&'static str> {
+    // Frozen export recordings pin file sizes and digests from an unstamped build.
+    #[cfg(feature = "test-harness")]
+    if std::env::var("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS").as_deref() == Ok("1") {
+        return None;
+    }
+    let short = env!("KASSIBER_SHORT_COMMIT");
+    (short != "unknown").then_some(short)
+}
+
+/// Identify the generating build without changing book data or evidence hashes.
+pub fn stamp_build(metadata: &mut Value) {
+    if let Some(commit) = build_commit() {
+        kassiber_envelope::set(metadata, "kassiber_commit", s(commit));
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
     Empty,
@@ -1273,6 +1291,7 @@ fn pdf_data(doc: &Document, stamp: kassiber_pdf::engine::Stamp) -> Value {
             ),
         ),
     ]);
+    stamp_build(&mut meta);
     if statement {
         kassiber_envelope::set(
             &mut meta,
@@ -1392,7 +1411,7 @@ use kassiber_pdf::palette;
 use kassiber_xlsx::{Cell as XCell, Operation, Sheet, Style};
 
 pub(crate) fn render_workbook(doc: &kassiber_xlsx::Document) -> Result<Vec<u8>> {
-    kassiber_xlsx::render_report(doc, palette::ORANGE)
+    kassiber_xlsx::render_report(doc, palette::ORANGE, build_commit())
         .map_err(|e| AppError::new("internal_error", e.to_string()))
 }
 
@@ -1966,6 +1985,7 @@ pub fn csv(doc: &Document) -> Result<Vec<(String, Vec<u8>)>> {
         ),
         ("files", listing),
     ]);
+    stamp_build(&mut manifest);
     if let Some(notice) = doc.preview_notice() {
         kassiber_envelope::set(&mut manifest, "preview_notice", s(notice));
     }

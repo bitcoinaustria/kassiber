@@ -87,6 +87,18 @@ pub(super) fn scene(f: &mut Form, wallet: &str) {
     f.quote.view = f.review.take().zip(f.graph.take());
 }
 
+pub(super) fn scene_preview(a: &mut App) {
+    let mut tx = Tx::default();
+    poll(a, &mut tx);
+    if let Some(f) = &mut a.wallets.detail.draft
+        && f.quote.due.is_some()
+    {
+        f.quote.due = Some(Instant::now());
+        poll(a, &mut tx);
+        crate::wallets::common::settle(a);
+    }
+}
+
 fn preview(f: &Form, wallet: &str) -> Option<Value> {
     let mut args = f.payment.request(wallet, &f.selected)?;
     if f.payment.payees.len() > 1 {

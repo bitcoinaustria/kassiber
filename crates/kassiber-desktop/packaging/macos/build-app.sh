@@ -92,7 +92,7 @@ fi
 if [ -z "$commit" ]; then commit="$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo unknown)"; fi
 
 sidecar_name="kassiber-cli-aarch64-apple-darwin"
-min_os=11.0
+min_os=13.0
 
 # --- the Rune binary, without agent tooling -------------------------------------------------
 if [ -z "$rune_bin" ]; then
@@ -145,6 +145,7 @@ cp "$here/../licenses/BC-LIFEHASH-LICENSE" "$contents/Resources/BC-LIFEHASH-LICE
 strip -x "$contents/MacOS/kassiber-ui"
 chmod 755 "$contents/MacOS/kassiber-ui"
 cp "$crate/packaging/icons/icon.icns" "$contents/Resources/icon.icns"
+bash "$crate/packaging/licenses/notices.sh" > "$contents/Resources/ThirdPartyNotices.txt"
 cp "$here/kassiber-launcher" "$contents/Resources/bin/kassiber"
 chmod 755 "$contents/Resources/bin/kassiber"
 

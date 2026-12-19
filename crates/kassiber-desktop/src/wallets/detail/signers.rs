@@ -67,6 +67,7 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
     if !matches!(&a.wallets.detail.policy, Policy::Pending(ticket) if ticket.answers(a)) {
         return;
     }
+    let pending = a.wallets.detail.after_policy.take();
     if !visible(a) {
         a.wallets.detail.local = Default::default();
         a.wallets.detail.policy = Policy::Idle;
@@ -96,6 +97,15 @@ pub(super) fn policy_reply(a: &mut App, r: &Reply) {
             required: required as usize,
             total: total as usize,
         };
+        if let Some(view) = pending
+            && d.tab == super::Tab::Overview
+            && super::current(a).is_some_and(|c| available(a, &c))
+        {
+            match view {
+                super::PolicyView::Addresses => super::addresses::open(a),
+                super::PolicyView::Signers => manage(a),
+            }
+        }
     }
 }
 
@@ -148,7 +158,170 @@ pub(super) fn available(a: &App, c: &Conn) -> bool {
 fn close(a: &mut App) {
     a.wallets.detail.signers = None;
 }
+// Details keeps just the local labels and fingerprints for this visit. In
+// particular, no receipt history, key export or hardware operation is needed.
+pub(super) const ROSTER: &str = "wallets.detail.roster";
+#[derive(Default)]
+pub(super) enum Roster {
+    #[default]
+    Idle,
+    Loading(Ticket),
+    Ready(Names),
+    Failed,
+}
+
+fn showing_keys(a: &App) -> bool {
+    let d = &a.wallets.detail;
+    d.tab == super::Tab::Details
+        && d.signers.is_none()
+        && !super::super::focused(a)
+        && visible(a)
+        && matches!(d.policy, Policy::Ready { .. })
+}
+
+pub(super) fn request_roster(a: &mut App) -> bool {
+    if !showing_keys(a) {
+        a.wallets.detail.roster = Roster::Idle;
+        return false;
+    }
+    if !matches!(a.wallets.detail.roster, Roster::Idle) {
+        return false;
+    }
+    let ticket = a.send_ticket(
+        super::INSPECTION,
+        json!({"action":"list","wallet":a.wallets.detail.wallet}),
+        ROSTER,
+    );
+    a.wallets.detail.roster = Roster::Loading(ticket);
+    true
+}
+
+pub(super) fn roster_reply(a: &mut App, r: &Reply) {
+    if !matches!(&a.wallets.detail.roster,Roster::Loading(ticket) if ticket.answers(a)) {
+        return;
+    }
+    if !showing_keys(a) {
+        a.wallets.detail.roster = Roster::Idle;
+        return;
+    }
+    let d = &mut a.wallets.detail;
+    d.roster = Roster::Failed;
+    let Policy::Ready { required, total } = d.policy else {
+        return;
+    };
+    #[cfg(feature = "pro")]
+    if let Some(policy) = d.reminder_policy.as_ref()
+        && r.data["policy"] != *policy
+    {
+        return;
+    }
+    if r.error.is_none()
+        && r.data["wallet"] == d.wallet
+        && r.data["required"] == required
+        && let Ok(names) = serde_json::from_value::<Names>(r.data["names"].clone())
+        && names.len() == total
+        && names
+            .keys()
+            .all(|fp| fp.len() == 8 && fp.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        d.roster = Roster::Ready(names);
+    }
+}
+
+fn inspect_key(a: &mut App, tx: &mut rune::Tx, id: &str) {
+    if !showing_keys(a)
+        || !matches!(&a.wallets.detail.roster, Roster::Ready(current) if current.contains_key(id))
+    {
+        return;
+    }
+    manage(a);
+    if let Some(h) = &mut a.wallets.detail.signers {
+        h.expanded_key = Some(id.to_owned());
+    }
+    tx.scroll_to_instant("app-main", 0., 0.);
+}
+
+pub(super) fn keys_card(a: &App, tk: &Tk, c: &Conn) -> Option<El> {
+    if !available(a, c) || !showing_keys(a) {
+        return None;
+    }
+    let d = &a.wallets.detail;
+    let Policy::Ready { required, total } = d.policy else {
+        return None;
+    };
+    let script = super::hero::script(a, c)?;
+    let rule = view::signing_rule(required, total);
+    let mut body = col().w_full().px(tk.r(1.)).py(tk.r(0.875));
+    let header = ui::strip(tk)
+        .min_h(tk.r(3.) + 1.)
+        .flex_wrap()
+        .justify_between()
+        .child(
+            text(t("connections:workspace.policy"))
+                .role("heading")
+                .level(2)
+                .font(tk.tsm(500.))
+                .color(tk.fg),
+        )
+        .child(
+            text(format!("{rule} · {script}"))
+                .font(tk.tsm(500.))
+                .color(tk.fg)
+                .wrap()
+                .shrink(),
+        );
+    match &d.roster {
+        Roster::Ready(names) => {
+            for (i, (fp, name)) in names.iter().enumerate() {
+                let name = if name.is_empty() {
+                    crate::i18n::tr("connections:pro.signer", &[("n", &(i + 1).to_string())])
+                } else {
+                    name.clone()
+                };
+                let caption = format!("{name} · {} {fp}", t("connections:pro.fingerprint"));
+                let id = fp.clone();
+                let entry = row()
+                    .key(format!("wd-key-{i}"))
+                    .w_full()
+                    .gap(tk.r(0.65))
+                    .center_y()
+                    .py(tk.r(0.5))
+                    .px(tk.r(0.25))
+                    .radius(tk.r(0.4))
+                    .hover(tk.accent)
+                    .role("button")
+                    .focusable(true)
+                    .label(caption)
+                    .help(t("connections:workspace.namesHelp"))
+                    .child(ic(&I::KEY_ROUND, tk.r(1.), tk.muted_fg))
+                    .child(
+                        text(name)
+                            .font(tk.tsm(500.))
+                            .color(tk.fg)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(
+                        text(fp.to_owned())
+                            .font(tk.txs(500.).mono())
+                            .color(tk.muted_fg),
+                    )
+                    .child(ic(&I::CHEVRON_RIGHT, tk.r(0.95), tk.muted_fg))
+                    .on_press(move |a: &mut App, tx: &mut rune::Tx| inspect_key(a, tx, &id));
+                body = body.child(entry);
+            }
+        }
+        Roster::Failed => body = body.child(ui::helper(tk, &t("connections:pro.unavailable"))),
+        _ => body = body.child(crate::ui::loading(tk.r(1.), tk.muted_fg)),
+    }
+    Some(ui::card(tk).key("wd-keys-card").child(header).child(body))
+}
+
 pub(super) fn poll(a: &mut App, _tx: &mut rune::Tx) -> bool {
+    if request_roster(a) {
+        return true;
+    }
     if !visible(a)
         && (a.wallets.detail.signers.is_some()
             || a.wallets.detail.tab == super::Tab::Addresses
@@ -1458,6 +1631,65 @@ mod tests {
         assert!(has(&crate::i18n::tc("connections:proofs.count", 2, &[])));
         assert!(!has("Alice"));
         assert!(!has(&t("connections:pro.synced")));
+    }
+
+    #[test]
+    fn details_retains_only_the_current_wallet_keys() {
+        for case in [
+            "visible",
+            "masked",
+            "locked",
+            "refreshed",
+            "other",
+            "wrong",
+            "overview",
+            "bad-key",
+        ] {
+            let mut a = history();
+            let d = &mut a.wallets.detail;
+            d.signers = None;
+            d.tab = super::super::Tab::Details;
+            d.policy = Policy::Ready {
+                required: 1,
+                total: 1,
+            };
+            assert!(request_roster(&mut a));
+            assert!(!request_roster(&mut a));
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == ROSTER)
+                .unwrap()
+                .0
+                .clone();
+            drop_answers(&mut a);
+            match case {
+                "masked" => a.prefs.privacy = Privacy::HideAll,
+                "locked" => a.locked = true,
+                "refreshed" => a.book_generation += 1,
+                "other" => a.route = Route("/connections/b".into()),
+                "overview" => a.wallets.detail.tab = super::super::Tab::Overview,
+                _ => {}
+            }
+            let mut data = json!({"wallet":"w","required":1,"names":{"aa0000bb":"Finance"}});
+            if case == "wrong" {
+                data["wallet"] = json!("other");
+            }
+            if case == "bad-key" {
+                data["names"] = json!({"invalid":"Name"});
+            }
+            answer(&mut a, &id, super::super::INSPECTION, data);
+            a.pump();
+            assert!(a.read(super::super::INSPECTION).is_none());
+            assert_eq!(
+                matches!(&a.wallets.detail.roster,Roster::Ready(names) if names["aa0000bb"]=="Finance"),
+                case == "visible",
+                "{case}"
+            );
+            a.wallets.detail.tab = super::super::Tab::Overview;
+            assert!(!request_roster(&mut a));
+            assert!(matches!(a.wallets.detail.roster, Roster::Idle));
+        }
     }
 
     #[test]

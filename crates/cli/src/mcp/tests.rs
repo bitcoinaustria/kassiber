@@ -176,7 +176,10 @@ impl Host for Shared {
             ))),
         }
     }
-    fn launch_broker(&self) -> kassiber_operator::Result<()> {
+    fn launch_broker(
+        &self,
+        _: bool,
+    ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
         panic!("an agent's read must never start a broker")
     }
     fn startup_timeout(&self) -> Duration {
@@ -1009,6 +1012,7 @@ fn desktop_bridge_forwards_across_builds_discovers_broker_tools_and_redacts_resu
     assert_eq!(get(&outcome.structured, "ok"), Some(&Value::Bool(true)));
     // Client-side boundary redaction must still scrub sensitive keys.
     assert_eq!(get(&outcome.structured, "password"), Some(&s("<redacted>")));
+    assert_eq!(bridge.idle_timeout(), None);
     assert_eq!(store.resolved.load(Ordering::SeqCst), 0);
 
     let sent = endpoint.sent.lock().unwrap();
@@ -1042,6 +1046,7 @@ fn desktop_bridge_handshake_and_tool_list_never_connect_when_no_broker_endpoint_
         instructions_for(recorded(store.as_ref()).grant)
     );
     assert!(!bridge.tool_definitions().is_empty());
+    assert_eq!(bridge.idle_timeout(), Some(Duration::from_secs(300)));
     assert_eq!(endpoint.connect_calls.load(Ordering::SeqCst), 0);
     assert_eq!(store.resolved.load(Ordering::SeqCst), 0);
 }
@@ -1086,4 +1091,5 @@ fn desktop_bridge_propagates_output_withheld_agent_session_ended_and_clears_sess
         Some(&s("agent_session_ended"))
     );
     assert!(bridge.session.lock().unwrap().is_none());
+    assert_eq!(bridge.idle_timeout(), Some(Duration::from_secs(10)));
 }

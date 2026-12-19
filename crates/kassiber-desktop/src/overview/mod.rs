@@ -27,7 +27,6 @@ mod recent;
 pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
-pub(crate) use welcome::title_actions;
 mod widgets;
 
 use std::cell::OnceCell;
@@ -132,7 +131,7 @@ pub fn open_transaction_detail(app: &mut App, id: &str) {
 }
 
 #[test]
-fn overview_keeps_edit_in_the_title_bar_and_only_shows_useful_rows() {
+fn overview_keeps_controls_off_the_title_and_first_source_on_the_page() {
     let size = (2000., 1255.);
     let spec = rune::AppSpec::new("overview", size, crate::app::tests::quiet_app, crate::view);
     let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
@@ -153,15 +152,18 @@ fn overview_keeps_edit_in_the_title_bar_and_only_shows_useful_rows() {
         rt.frame(1. / 60.);
     }
     let rect = |key| rt.presented(key).unwrap().0;
-    let [x, y, w, h] = rect("sh-page-title");
-    let [edit_x, edit_y, _, edit_h] = rect("overview-edit");
-    assert!(edit_x >= x + w - 1.);
-    assert!((edit_y + edit_h / 2. - y - h / 2.).abs() <= 1.);
+    let [x, ..] = rect("sh-page-title");
+    assert!(rt.find("overview-edit").is_none());
+    assert!(rt.find("add-connection").is_none());
     assert!(rt.find("welcome").is_none());
     let [left, top, ..] = rect("ov-cell-stats");
     assert_eq!(left, x);
     assert_eq!(top - rect("app-main")[1], 24.);
+    rt.click("sh-more");
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_none());
     rt.click("overview-edit");
+    assert!(rt.state.shell.popup.is_none());
     rt.frame(1. / 60.);
     assert!(rt.find("ov-add").is_some());
     rt.click("overview-done");
@@ -173,11 +175,15 @@ fn overview_keeps_edit_in_the_title_bar_and_only_shows_useful_rows() {
         a.shell.sync_failed = false;
     });
     rt.frame(1. / 60.);
-    assert!(rt.find("add-connection").is_some());
+    assert!(rt.find("add-connection").is_none());
+    assert!(rt.find("overview-edit").is_none());
     assert!(rt.find("welcome").is_none());
-    assert!(rt.presented("add-connection").unwrap().0[1] < 40.);
+    rt.click("sh-more");
+    rt.frame(1. / 60.);
+    assert!(rt.find("add-connection").is_some());
     rt.click("add-connection");
     assert!(rt.state.ov.add_open);
+    assert!(rt.state.shell.popup.is_none());
     rt.update(|a, _| {
         a.ov.add_open = false;
         a.overview = Load::Ready(Default::default());
@@ -211,6 +217,12 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
         a.overview = Load::Ready(crate::model::Snapshot::parse(&data).unwrap());
     });
     rt.frame(1. / 60.);
+    let anchors = |rt: &rune::Runtime<App>| {
+        let [title_x, title_y, ..] = rt.presented("sh-page-title").unwrap().0;
+        let [left, top, ..] = rt.presented("ov-cell-stats").unwrap().0;
+        [title_x, title_y, left, top]
+    };
+    let initial = anchors(&rt);
     rt.update(|a, tx| {
         tx.animated();
         open_transaction_detail(a, "test");
@@ -243,9 +255,11 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
             })
         };
         let first = cards(&rt);
+        assert_eq!(anchors(&rt), initial, "{button:?}");
         rt.settle_all();
         rt.frame(1. / 60.);
         let last = cards(&rt);
+        assert_eq!(anchors(&rt), initial, "{button:?}");
         assert_eq!(first, last, "{button:?}");
         assert_eq!(last[1][1] > last[0][1], open);
     }

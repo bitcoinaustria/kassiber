@@ -13,16 +13,29 @@ For private owner assertions and a watch-only comparison of selected Bitcoin
 inputs, use [Private origins](private-origins.md). It reuses the public
 observer without feeding answers back into Mirror.
 
-- Desktop: Privacy Mirror (Analysis, no developer gate) opens with one headline
-  without counts. Any finding whose relevance is your spend or your output wins
-  (severity plays no role); otherwise the backend summary decides between no
-  local transactions, an unavailable assessment, no owned outputs, surrounding
-  activity only, or no findings within the examined evidence. Surrounding
-  findings never upgrade an unassessed book. Personal findings stay primary;
-  surrounding activity and the executed checks are collapsed disclosures, while
-  coverage status, gaps and truncation remain visible in the headline card.
+- Open **Analysis → Privacy Mirror** to see a local Bitcoin
+  example when a path is available, then a summary of your activity and coverage.
+  The **Tools** menu (•••) opens the full investigation, draft spend checks,
+  attribution datasets and the assistant when enabled.
+  Findings about your spends or outputs take
+  priority regardless of severity. Otherwise the summary explains whether
+  local transactions or owned outputs are missing, the evidence is insufficient,
+  or the checks found only surrounding activity or no findings. Surrounding
+  findings never upgrade an unassessed book. The header shows how many findings
+  the report returned when it hit the display limit. Each bar counts returned
+  personal findings of one evidence type. Select a row to filter by that type
+  and select it again to clear the filter. Small diagrams illustrate script
+  reuse and common inputs. They explain a rule without assigning ownership.
+  Surrounding activity and executed checks
+  start collapsed. Coverage status, gaps and analysis limits stay visible.
+  Expand a group to review up to five findings at a time, including their
+  assumptions and limitations where available. Both privacy modes replace
+  transaction, output and script identifiers with local sequence numbers.
   Findings open Chain Analysis with the public observer, physical subject and
-  chain/network preserved and land on the matching subview. Transaction details
+  chain/network preserved. Flow keeps the finding context only for the same
+  book, query and snapshot. For a reused script, step through matching outputs
+  in the current result. The full graph and table remain available.
+  Transaction details
   use the same focused workbench link rather than loading the entire profile's
   Mirror report.
 - CLI: `kassiber reports privacy-mirror` returns the same report through the
@@ -41,6 +54,23 @@ These reads do not sync, discover endpoints, contact nodes, fetch missing
 history, select coins, sign, broadcast, rebuild journals or change accounting.
 Network acquisition stays an explicit, consented workbench operation. Selecting
 an existing connection is not permission to contact it implicitly.
+
+## Reading a path
+
+The desktop offers up to twelve examples from the same public observation.
+Each arrow follows an output to a transaction that spent it. A path shows up
+to three hops and may include a second input from a different transaction.
+The last transaction spends a wallet output or creates one for the wallet.
+In the latter case the inputs may all belong to other people. The number of
+locally linked inputs can exceed the two highlighted branches. The diagram
+omits other transactions and does not track individual sats.
+
+Select **Public**, **Exchange** or **Recipient** to change the explanation.
+The latter two scenarios assume knowledge of the first withdrawal or the
+final payment respectively. They do not assert that an exchange or customer
+was identified. Selecting a step shows the specific output. **Explore path**
+opens [Chain Analysis](local-chain-analysis.md#investigating-a-movement).
+The CLI and assistant projections omit the desktop examples.
 
 ## Evidence and relevance
 

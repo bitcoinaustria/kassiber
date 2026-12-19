@@ -409,11 +409,18 @@ pub fn run(
                     return fail(&mut stdout, &mut stderr, error);
                 }
                 let client_env = env.clone();
-                let tools = crate::mcp::DesktopBridgeTools::new(
+                let tools = Arc::new(crate::mcp::DesktopBridgeTools::new(
                     Arc::clone(&store),
                     Box::new(move || operator_client(build, &client_env)),
+                ));
+                return crate::mcp::serve(
+                    tools.clone(),
+                    build.version,
+                    stdin,
+                    stdout,
+                    env.claim_stdio,
+                    Some(&|| tools.idle_timeout()),
                 );
-                return crate::mcp::serve(tools, build.version, stdin, stdout, env.claim_stdio);
             }
             if let Err(error) = crate::mcp::require_complete_pin(&namespace) {
                 return fail(&mut stdout, &mut stderr, error);
@@ -428,7 +435,14 @@ pub fn run(
                 namespace.text("workspace").map(str::to_owned),
                 namespace.text("profile").map(str::to_owned),
             );
-            return crate::mcp::serve(tools, build.version, stdin, stdout, env.claim_stdio);
+            return crate::mcp::serve(
+                Arc::new(tools),
+                build.version,
+                stdin,
+                stdout,
+                env.claim_stdio,
+                None,
+            );
         }
         let mut input = std::io::BufReader::new(&mut stdin);
         let result = crate::mcp::configure(

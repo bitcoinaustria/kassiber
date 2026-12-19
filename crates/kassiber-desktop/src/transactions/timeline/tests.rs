@@ -123,7 +123,7 @@ fn settle(rt: &mut Runtime<App>) {
 
 fn press(rt: &mut Runtime<App>, key: &str) {
     assert!(
-        rt.accessibility_action(key, rune::accesskit::Action::Focus, None),
+        rt.accessibility_action(key, rune::rune_a11y::Action::Focus, None),
         "{key} {:?}",
         rt.elements()
             .iter()
@@ -182,14 +182,14 @@ fn tracing_a_movement_lights_its_two_wallets_and_pins_without_a_detail_read() {
     assert!(opacity(&rt, "history-path-1-1") < 0.8);
     assert!(rt.find("history-selection").is_none());
     rt.pointer_move(0., 0.);
-    assert!(rt.accessibility_action("history-cell-2-1", rune::accesskit::Action::Focus, None));
+    assert!(rt.accessibility_action("history-cell-2-1", rune::rune_a11y::Action::Focus, None));
     rt.frame(0.2);
     rt.frame(0.2);
     assert!(opacity(&rt, "history-path-1-1") > 0.99);
     assert!(opacity(&rt, "history-wallet-0-0") < 0.01);
     press(&mut rt, "history-cell-2-1");
     assert!(rt.find("history-selection").is_some());
-    assert!(rt.accessibility_action("history-show-0", rune::accesskit::Action::Focus, None));
+    assert!(rt.accessibility_action("history-show-0", rune::rune_a11y::Action::Focus, None));
     rt.frame(0.2);
     rt.frame(0.2);
     assert!(opacity(&rt, "history-path-1-1") > 0.99);
@@ -257,7 +257,7 @@ fn narrow_scene_has_named_controls_and_no_private_text_or_tooltips_after_masking
     press(&mut rt, "history-cell-0-0");
     let tree = rt.accessibility_json();
     let els = rt.elements();
-    let findings = crate::checks::a11y_findings(&tree, &els);
+    let findings = crate::checks::a11y_findings(&rt, &els);
     assert!(findings.is_empty(), "{findings:?}");
     assert!(tree.to_string().contains("private-counter"));
     let show = els
@@ -299,7 +299,7 @@ fn older_pages_and_scale_changes_follow_the_selected_date_and_failed_reloads_hid
     settle(&mut rt);
     assert!(rt.find("history-more").is_none());
     assert!(rt.find("history-cell-0-15").is_some());
-    assert!(rt.accessibility_action("history-plot", rune::accesskit::Action::Focus, None));
+    assert!(rt.accessibility_action("history-plot", rune::rune_a11y::Action::Focus, None));
     settle(&mut rt);
     rt.key(KeyEvent {
         key: Key::Left,
@@ -549,7 +549,7 @@ fn gap_markers_do_not_infer_history_from_blank_dates_missing_prices_or_ambiguous
     settle(&mut rt);
     press(&mut rt, "history-gap-next");
     assert!(rt.find("history-recover-0").is_some());
-    let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+    let findings = crate::checks::a11y_findings(&rt, &rt.elements());
     assert!(findings.is_empty(), "{findings:?}");
     rt.update(|a, _| a.prefs.privacy = Privacy::HideAmounts);
     settle(&mut rt);
@@ -617,7 +617,7 @@ fn scrolling_prefetches_once_preserves_the_calendar_and_stops_at_a_stuck_cursor(
     settle(&mut rt);
     assert!((rt.find("history-cell-0-13").unwrap().0 - x - 30.).abs() < 1.);
     rt.update(|a, _| assert!(!prefetch(a)));
-    assert!(rt.accessibility_action("history-plot", rune::accesskit::Action::Focus, None));
+    assert!(rt.accessibility_action("history-plot", rune::rune_a11y::Action::Focus, None));
     settle(&mut rt);
     rt.key(KeyEvent {
         key: Key::Home,

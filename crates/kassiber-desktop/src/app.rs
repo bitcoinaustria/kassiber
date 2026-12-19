@@ -1446,6 +1446,9 @@ impl App {
                 && !matches!(
                     tag,
                     "custody.economics.list"
+                        | "txs.timeline"
+                        | "shell.search_text"
+                        | "shell.resolve"
                         | "wallets.detail.draft"
                         | "wallets.detail.fees"
                         | "wallets.detail.mempool"
@@ -1775,8 +1778,6 @@ impl App {
         sh.run = Default::default();
         sh.journals_failed = None;
         sh.book = None;
-        sh.resolved = None;
-        sh.resolving = None;
         sh.switching_profile = None;
         sh.books_error = None;
         sh.probes.clear();

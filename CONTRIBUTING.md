@@ -183,6 +183,14 @@ cargo test -p kassiber-journals --features test-harness
 cargo test -p kassiber --features test-harness --test binary
 ```
 
+For the [tax, custody and report rules covered by Verus](docs/reference/testing.md#local-verus-proofs),
+run `./scripts/verify.sh --install` once, then `./scripts/verify.sh` after
+changes. Installing enables these proofs in the local quality gate across
+worktrees on the same platform. Pull requests labelled `ci-full` run the proofs
+and a short comparison against the accounting reference. The
+[weekly workflow](docs/reference/testing.md#accounting-verification-in-ci)
+runs the longer checks separately from releases.
+
 Desktop app checks, from `crates/kassiber-desktop/` (see its
 [README](crates/kassiber-desktop/README.md); Linux builds need `pkg-config`,
 `libfontconfig1-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libudev-dev`,

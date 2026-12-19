@@ -206,7 +206,7 @@ and gets landscape pages.
 
 ### Transaction confirmations
 
-**Transaction details → Receipt** uses the compact source-of-funds layout
+**Preview transaction confirmation PDF** uses the compact source-of-funds layout
 with the wordmark, dawn artwork, amount band and numbered sections on one
 portrait A4 page. The preview and PDF come from one Typst layout. The
 service rejects extra pages and off-page text. The document describes one
@@ -218,8 +218,11 @@ uses the recorded EUR rate or, when absent, the proportional share of the
 recorded EUR value for the principal. **EUR only** puts this value in
 the amount band and omits the original quantity, fee and total debit.
 Both euro modes require a stored EUR valuation. The reference section
-includes a short digest of the entry ID and, when available, the explicit
-64-digit hexadecimal TXID. A provider ID or payment hash stays private.
+includes a short digest of the entry ID. It shows a TXID only when the
+explicitly typed ID matches the on-chain identity and the entry carries no
+off-chain marker or payment hash, including in the raw import. This keeps
+Lightning hashes and provider references private even when an older import
+labelled them as TXIDs.
 
 ### Source of funds
 
@@ -379,6 +382,13 @@ reads either book the same way.
   generation time and journal version where applicable on the left,
   page count on the right. Only the last page links to the public
   [Kassiber repository](https://github.com/bitcoinaustria/kassiber).
+  PDFs and previews show the generating CLI or daemon's seven-character
+  build commit beside that link. It matches the desktop sidebar when both
+  binaries come from the same revision. A separate daemon selected with
+  `KASSIBER_BIN` can have a different revision.
+  The commit identifies the software that generated the document. It cannot
+  authenticate a file or prove the accuracy of the figures. Builds without
+  a known commit omit the identifier from all formats.
 - **Charts:** few and quiet: a balance line (market value solid, cost basis
   dashed, quantity thin on a second axis) and monthly bars (gain/loss,
   inflow/outflow). Axes step on round values (1, 2, 2.5 or 5 times a power of
@@ -405,7 +415,8 @@ verification appendix (Verify, Acquisitions, Disposals, Control, Evidence,
 Quarantined) keeps its formulas. Headers and totals use the PDF palette.
 Verification inputs remain neutral, passes are teal, coarse checks amber
 and failures red. Report sheets have orange tabs, a printed Kassiber header
-with the sheet name and a page counter. They print one A4 page wide with
+with the sheet name and a page counter. The printed footer and the workbook's
+`kassiber_commit` property identify the build. They print one A4 page wide with
 frozen rows repeated at the top. Wide tables use landscape orientation.
 Import templates stay separate.
 
@@ -444,6 +455,9 @@ directory. Single-table exports (transactions, capital gains) stay one file.
 - `manifest.json` lists `schema` (`kassiber.report/1`), report kind, book
   (workspace and profile labels), period, fiat, country, generated at, journal
   input version and every file with columns, row count and SHA-256.
+  CSV bundles, source-of-funds bundles and audit packages include the build
+  in the top-level `kassiber_commit` field of their manifests. Individual
+  CSV files keep their existing columns and rows.
 
 The new layout replaces today's CSVs outright; there is no legacy option.
 
@@ -478,10 +492,10 @@ column names except the unit suffixes and the added `status` above, and every
   blockers and review gates refuse an export exactly as today.
 - Privacy: no descriptors, xpubs, addresses lists or wallet configuration in
   any export; wallet labels only.
-- Reproducibility: byte-identical output across runs and processes for a
-  fixed `generated_at`; PDF metadata dates come from the report, fonts and
-  templates are embedded, and the Typst world is sealed (no system fonts,
-  files, packages or network).
+- Reproducibility: byte-identical output across runs and processes of the
+  same build for a fixed `generated_at`. PDF metadata dates come from the
+  report, fonts and templates are embedded, and the Typst world is sealed
+  (no system fonts, files, packages or network).
 
 ## Implementation
 

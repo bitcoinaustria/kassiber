@@ -110,6 +110,15 @@ pub fn writes(
 ) -> Vec<Value> {
     let mut sandbox = sandbox(fixture);
     sandbox.set("KASSIBER_RUST_TEST_REPORT_TIME", CLOCK);
+    // Replay the original export bytes, including their recorded snapshot hashes.
+    if session["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|request| request["args"]["name"] == "ui_reports_export")
+    {
+        sandbox.set("KASSIBER_RUST_TEST_UNSTAMPED_REPORTS", "1");
+    }
     setup(&sandbox);
     t.note(&format!("fixture {fixture}"));
     let before = sandbox.dump();
@@ -321,6 +330,54 @@ fn tool(name: &str, arguments: Value, call_id: &str, state: Value) -> Value {
 /// The model-visible output of a record, parsed.
 fn output(record: &Value) -> Value {
     serde_json::from_str(record["data"]["output"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn transaction_confirmation_export_requires_consent_and_the_active_book() {
+    let sandbox = sandbox("reports");
+    sandbox.sql_raw(
+        "UPDATE transactions SET confirmed_at=occurred_at, fiat_currency='EUR' WHERE id='in'",
+    );
+    let remote = state(REMOTE, "reports", json!({}));
+    let args = json!({"report":"transaction_confirmation", "format":"pdf",
+        "transaction":"in", "language":"de", "amounts":"both"});
+    let export = |scope, args, call, consent| {
+        chat_file_call(&sandbox, scope, "ui_reports_export", args, call, consent)
+    };
+    let unapproved = export(&remote, args.clone(), "unapproved", false);
+    assert_eq!(unapproved["reason"], "consent_required", "{unapproved}");
+    let other = state(REMOTE, "reports", json!({"scope_profile_id":"other"}));
+    let stale = export(&other, args.clone(), "stale", true);
+    assert_eq!(stale["reason"], "stale_context", "{stale}");
+    let mut pending = args.clone();
+    pending["transaction"] = json!("out");
+    let refused = export(&remote, pending, "pending", true);
+    assert_eq!(refused["ok"], false, "{refused}");
+    let outside = sandbox.path("outside.pdf");
+    let mut injected = args.clone();
+    injected["path"] = json!(outside);
+    let denied = export(&remote, injected, "path", true);
+    assert_eq!(denied["ok"], false, "{denied}");
+    assert!(!outside.exists());
+    let reports = sandbox.path("exports/reports");
+    assert!(!reports.exists() || reports.read_dir().unwrap().next().is_none());
+
+    let saved = export(&remote, args, "approved", true);
+    assert_eq!(saved["ok"], true, "{saved}");
+    let data = &saved["envelope"]["data"];
+    assert_eq!(data["saved_locally"], true);
+    assert_eq!(data["format"], "pdf");
+    assert_eq!(data["pages"], 1);
+    for key in ["path", "file", "filename", "pdf_hex", "sheets", "svg"] {
+        assert!(data.get(key).is_none(), "{key} in {saved}");
+    }
+    let mut files = reports.read_dir().unwrap();
+    let file = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    assert_eq!(file.extension().unwrap(), "pdf");
+    let pdf = std::fs::read(file).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert_eq!(data["bytes"], pdf.len());
 }
 
 #[test]

@@ -191,7 +191,7 @@ fn the_two_views_are_visible_only_in_normal_mode() {
             }
             let els = rt.elements();
             let tree = rt.accessibility_json();
-            let findings = crate::checks::a11y_findings(&tree, &els);
+            let findings = crate::checks::a11y_findings(&rt, &els);
             assert!(findings.is_empty(), "{findings:?}");
             let shown = mode == Privacy::Normal;
             assert_eq!(
@@ -253,7 +253,7 @@ fn pair_reflows_and_details_are_local_to_the_selection() {
             );
         }
         let press = |rt: &mut rune::Runtime<App>, key: &str| {
-            assert!(rt.accessibility_action(key, rune::accesskit::Action::Focus, None));
+            assert!(rt.accessibility_action(key, rune::rune_a11y::Action::Focus, None));
             settle(rt);
             rt.key(rune::KeyEvent {
                 key: rune::Key::Text(" ".into()),

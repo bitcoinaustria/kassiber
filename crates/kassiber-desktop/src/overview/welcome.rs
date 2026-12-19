@@ -9,31 +9,6 @@ use crate::model::{self, ReadinessIcon, Snapshot, ToneKind};
 use crate::theme::Tk;
 use crate::ui::{ic, neutral_tone};
 
-pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
-    if !matches!(app.route.path(), "/overview" | "/")
-        || app.ov.edit.on
-        || crate::txdetail::view::page_hidden(app)
-    {
-        return None;
-    }
-    let snapshot = app.snapshot()?;
-    let add = app.demo.active.is_none() && !snapshot.needs_first_source();
-    Some(
-        row()
-            .center_y()
-            .child(super::grid::edit_button(tk))
-            .children(add.then(|| {
-                crate::ui::icon_button(
-                    tk,
-                    "add-connection",
-                    &I::PLUS,
-                    &t("overview:welcome.addConnectionAria"),
-                )
-                .on_press(super::open_add_connection)
-            })),
-    )
-}
-
 pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> Option<El> {
     let review = app.badges.as_ref().map(|b| b.total());
     // Blocking sources come from the shell's notification conditions; a failed book refresh

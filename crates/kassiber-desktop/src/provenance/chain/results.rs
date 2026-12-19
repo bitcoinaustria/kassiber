@@ -105,12 +105,10 @@ fn finding_card(app: &App, tk: &Tk, i: usize, f: &Value) -> El {
                         .gap(4.0)
                         .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
                         .child(
-                            text(
-                                f.get("detail")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
-                            )
+                            text(t_or(
+                                &format!("privacyMirror:findingDetail.{code}"),
+                                f["detail"].as_str().unwrap_or_default(),
+                            ))
                             .font(tk.txs(400.0).lh(tk.r(1.21875)))
                             .color(tk.muted_fg)
                             .wrap(),
@@ -126,6 +124,25 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
     let Some(r) = s.result.clone() else {
         return col();
+    };
+    // The full result contains unrelated observations beyond the example.
+    let title = text(t("chainAnalysis:resultView"))
+        .font(tk.tsm(500.))
+        .color(tk.fg);
+    let title = if s.trail.active {
+        let summary = kit::summary(tk, app, "trail-results", title, [0., 0.])
+            .label(t("chainAnalysis:resultView"))
+            .h(tk.r(2.));
+        if !kit::is_open(app, "trail-results") {
+            return crate::ui::surface(tk)
+                .w_full()
+                .px(tk.r(1.))
+                .py(tk.r(0.5))
+                .child(summary);
+        }
+        summary.w(0.).grow(1.)
+    } else {
+        title
     };
     let opts = model::TABS
         .iter()
@@ -145,11 +162,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .center_y()
         .justify_between()
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .child(
-            text(t("chainAnalysis:resultView"))
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        )
+        .child(title)
         .child(kit::menu_select(
             app,
             tk,
@@ -161,6 +174,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             |a: &mut App, v: &str| {
                 if let Some(tab) = model::TABS.iter().find(|x| **x == v) {
                     st(a).tab = tab;
+                    st(a).result_page = 0;
                 }
             },
         ));
@@ -176,7 +190,19 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             if list.is_empty() {
                 body = body.child(empty(tk));
             }
-            for (i, f) in list.iter().enumerate() {
+            const PAGE: usize = 8;
+            let page = s.result_page.min(list.len().saturating_sub(1) / PAGE);
+            if list.len() > PAGE {
+                body = body.child(super::flow::pager(
+                    tk,
+                    "results",
+                    page,
+                    PAGE,
+                    list.len(),
+                    |a, p| st(a).result_page = p,
+                ));
+            }
+            for (i, f) in list.iter().enumerate().skip(page * PAGE).take(PAGE) {
                 body = body.child(finding_card(app, tk, i, f));
             }
         }

@@ -26,6 +26,7 @@ enum View {
 #[derive(Default, Clone, Debug)]
 pub struct GraphState {
     view: View,
+    pub(super) anchor: Option<Sel>,
     vp: Option<[f32; 2]>,
     drag_from: Option<(View, Option<Sel>)>,
 }
@@ -67,8 +68,10 @@ impl GraphState {
             View::Initial => {
                 let fit = model::fit_camera(&r.layout, vp);
                 if fit.scale < READABLE
-                    && let Some(target) =
-                        sel.cloned().or_else(|| r.subject_node_id().map(Sel::node))
+                    && let Some(target) = sel
+                        .cloned()
+                        .or_else(|| self.anchor.clone())
+                        .or_else(|| r.subject_node_id().map(Sel::node))
                     && let Some(p) = model::selection_position(&r.layout, &r.edges, Some(&target))
                 {
                     return context_camera(r, &target, p, vp);
@@ -176,7 +179,7 @@ fn focus(app: &mut App) {
     let Some(p) = s
         .result
         .as_ref()
-        .and_then(|r| r.focus_position(s.sel.as_ref()))
+        .and_then(|r| r.focus_position(s.sel.as_ref().or(s.graph.anchor.as_ref())))
     else {
         return;
     };
@@ -248,7 +251,7 @@ fn graph_button(el: El, target: Sel, visible: bool) -> El {
 }
 
 /// `edgeColor` of an appearance.
-fn edge_color(tk: &Tk, appearance: &str) -> Color {
+pub(super) fn edge_color(tk: &Tk, appearance: &str) -> Color {
     match appearance {
         "danger" => tk.destructive,
         "muted" => ca::muted(),
@@ -259,7 +262,7 @@ fn edge_color(tk: &Tk, appearance: &str) -> Color {
 }
 
 /// An edge's appearance and dash (`InvestigationGraph`).
-fn edge_style(e: &Edge) -> (&'static str, Option<(f32, f32)>) {
+pub(super) fn edge_style(e: &Edge) -> (&'static str, Option<(f32, f32)>) {
     let status = e.status.as_deref().unwrap_or("");
     let appearance = match (status, e.kind.as_str()) {
         ("conflicting", _) => "danger",
@@ -306,38 +309,70 @@ fn to_screen(p: [f32; 2], c: Camera) -> [f32; 2] {
 }
 
 /// Splits a polyline into dashes of `on`/`off` points.
-fn dashed(points: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
+pub(super) fn dashed(points: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
+    visible_dashes(points, on, off, None)
+}
+
+/// Clip before tessellating. A long hypothesis can span thousands of
+/// off-screen dashes. Advance the phase by the whole segment so panning
+/// doesn't make the visible pattern crawl along the edge.
+fn visible_dashes(
+    points: &[[f32; 2]],
+    on: f32,
+    off: f32,
+    viewport: Option<[f32; 2]>,
+) -> Vec<Vec<[f32; 2]>> {
     let mut out = vec![];
-    let mut cur: Vec<[f32; 2]> = vec![];
-    let mut drawing = true;
-    let mut left = on;
-    for w in points.windows(2) {
-        let (mut a, b) = (w[0], w[1]);
-        let mut seg = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        while seg > 0.0 {
-            let step = seg.min(left);
-            let t = step / seg;
-            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            if drawing {
-                if cur.is_empty() {
-                    cur.push(a);
+    let mut cur = vec![];
+    let period = on + off;
+    let mut phase = 0.;
+    for segment in points.windows(2) {
+        let [x, y] = segment[0];
+        let dx = segment[1][0] - x;
+        let dy = segment[1][1] - y;
+        let length = dx.hypot(dy);
+        if length == 0. {
+            continue;
+        }
+        let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+        if let Some([w, h]) = viewport {
+            for (p, d, max) in [(x, dx, w), (y, dy, h)] {
+                // Leave room for the widest stroke at maximum zoom.
+                let (min, max) = (-8., max + 8.);
+                if d == 0. {
+                    if !(min..=max).contains(&p) {
+                        hi = 0.;
+                    }
+                } else {
+                    let a = (min - p) / d;
+                    let b = (max - p) / d;
+                    lo = lo.max(a.min(b));
+                    hi = hi.min(a.max(b));
                 }
-                cur.push(p);
-            }
-            seg -= step;
-            left -= step;
-            a = p;
-            if left <= 1e-4 {
-                if drawing && cur.len() > 1 {
-                    out.push(std::mem::take(&mut cur));
-                }
-                cur.clear();
-                drawing = !drawing;
-                left = if drawing { on } else { off };
             }
         }
+        let start = lo * length;
+        let end = hi * length;
+        let point = |s: f32| [x + dx * (s / length), y + dy * (s / length)];
+        let mut at = start - (phase + start) % period;
+        if (lo > 0. || at + on <= start) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        while at < end && start < end {
+            if at + on > start {
+                if cur.is_empty() {
+                    cur.push(point(at.max(start)));
+                }
+                cur.push(point((at + on).min(end)));
+                if at + on <= end || hi < 1. {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            at += period;
+        }
+        phase = (phase + length) % period;
     }
-    if drawing && cur.len() > 1 {
+    if !cur.is_empty() {
         out.push(cur);
     }
     out
@@ -360,6 +395,19 @@ fn dist_to_polyline(p: [f32; 2], pts: &[[f32; 2]]) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
+/// In a close-up, suppress unrelated lines crossing the viewport from
+/// off-screen to off-screen. Keep the same set for drawing and hit tests.
+fn show_edge(s: &super::State, e: &Edge, a: Pos, b: Pos, c: Camera, vp: [f32; 2]) -> bool {
+    c.scale < READABLE
+        || model::node_in_view(a, c, vp)
+        || model::node_in_view(b, c, vp)
+        || s.sel
+            .as_ref()
+            .or(s.graph.anchor.as_ref())
+            .is_none_or(|sel| connected(e, sel))
+        || (s.highlighted.contains(&e.source) && s.highlighted.contains(&e.target))
+}
+
 /// The edge under a click at `p` (viewport points), within the 15-unit hit stroke.
 fn pick_edge(app: &App, p: [f32; 2]) -> Option<String> {
     let s = &app.provenance.chain;
@@ -373,6 +421,9 @@ fn pick_edge(app: &App, p: [f32; 2]) -> Option<String> {
         ) else {
             continue;
         };
+        if !show_edge(s, e, *a, *b, c, viewport(app)) {
+            continue;
+        }
         let pts: Vec<[f32; 2]> = edge_points(*a, *b)
             .into_iter()
             .map(|q| to_screen(q, c))
@@ -431,13 +482,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let hide = app.prefs.hide_sensitive();
     let highlighted: std::collections::HashSet<&str> =
         s.highlighted.iter().map(String::as_str).collect();
-    let subject = r.subject_node_id();
+    let subject = s
+        .graph
+        .anchor
+        .as_ref()
+        .map(|a| a.id.clone())
+        .or_else(|| r.subject_node_id());
     let fg = tk.fg;
     let bg = tk.background.mix(tk.muted, 0.15);
 
     // The dot grid (screen space, 24 apart).
     let mut shape = Shape::new();
-    let grid = fg.alpha(0.13);
+    let grid = fg.alpha(0.055);
     let mut y = 1.0;
     while y < h {
         let mut x = 1.0;
@@ -451,7 +507,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let margin = 300.0 * c.scale.max(0.2);
     let mut neighbors = std::collections::HashSet::new();
     for e in &r.edges {
-        let connected = s.sel.as_ref().is_some_and(|sel| connected(e, sel));
+        let connected = s
+            .sel
+            .as_ref()
+            .or(s.graph.anchor.as_ref())
+            .is_some_and(|sel| connected(e, sel));
         if connected {
             neighbors.insert(e.source.as_str());
             neighbors.insert(e.target.as_str());
@@ -470,14 +530,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         {
             continue;
         }
+        if !show_edge(s, e, *a, *b, c, vp) {
+            continue;
+        }
         let (appearance, dash) = edge_style(e);
         let active = connected
             || (highlighted.contains(e.source.as_str()) && highlighted.contains(e.target.as_str()));
         let impaired = appearance == "muted" || appearance == "danger";
         let color = edge_color(tk, appearance).alpha(if active {
             1.0
-        } else if s.sel.is_some() && !impaired {
-            0.18
+        } else if (s.sel.is_some() || s.graph.anchor.is_some()) && !impaired {
+            0.09
         } else if impaired {
             0.7
         } else {
@@ -497,7 +560,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 shape = shape.stroke_with(pts.clone(), false, width.max(0.3), LineCap::Butt, color)
             }
             Some((on, off)) => {
-                for d in dashed(&pts, on * c.scale.max(0.5), off * c.scale.max(0.5)) {
+                for d in visible_dashes(
+                    &pts,
+                    on * c.scale.max(0.5),
+                    off * c.scale.max(0.5),
+                    Some(vp),
+                ) {
                     shape = shape.stroke_with(d, false, width.max(0.3), LineCap::Butt, color);
                 }
             }
@@ -635,9 +703,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         ) else {
             continue;
         };
-        let pts = edge_points(*a, *b);
-        let [mx, my] = to_screen(pts[pts.len() / 2], c);
-        let visible = (0.0..=w).contains(&mx) && (0.0..=h).contains(&my);
+        // At t = 1/2 the symmetric controls cancel. Only the two
+        // unequal card offsets contribute (96 - 100) / 8.
+        let [mx, my] = to_screen([(a.x + b.x) * 0.5 - 0.5, (a.y + b.y) * 0.5], c);
+        let visible =
+            (0.0..=w).contains(&mx) && (0.0..=h).contains(&my) && show_edge(s, e, *a, *b, c, vp);
         if !visible && !s.graph.held(&e.id, true) {
             continue;
         }
@@ -742,13 +812,21 @@ fn node_el(
     let selected = sel.is_some_and(|x| !x.edge && x.id == n.id);
     let status = n.status.as_deref().unwrap_or("");
     let shown_amount = n.display_amount(hide);
-    let label = model::node_caption(n, 22);
+    let label = if hide {
+        crate::theme::MASK.to_owned()
+    } else {
+        model::node_caption(n, 22)
+    };
     let detail = if n.amount_msat.is_some() {
         shown_amount.clone()
     } else {
         format!("{} · {}", n.chain, n.network)
     };
-    let title = format!("{}\n{}\n{}", n.label, n.identity(), shown_amount);
+    let title = if hide {
+        format!("{label} · {detail}")
+    } else {
+        format!("{}\n{}\n{}", n.label, n.identity(), shown_amount)
+    };
     let (fill, stroke, sw) = if selected {
         (tk.card.mix(ca::physical(), 0.12), ca::physical(), 2.5)
     } else if highlighted {

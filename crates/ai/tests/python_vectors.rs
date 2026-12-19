@@ -161,7 +161,7 @@ fn catalog_validation_matches_python() {
         }
         let mut have = outcome(validate_arguments(tool, &args));
         // Rust-only choices added after the frozen Python vectors include
-        // extension authoring, the wealth report and the network fee classification
+        // extension authoring, wealth and confirmation reports and the network fee classification
         // (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
         let added = match tool.name.as_str() {
             "read_skill_reference" => Some("extension-authoring"),
@@ -183,7 +183,11 @@ fn catalog_validation_matches_python() {
                             .iter_mut()
                             .find(|(k, _)| *k == kassiber_pyjson::Key::from("allowed"))
                         {
-                            allowed.retain(|v| *v != s(added));
+                            allowed.retain(|v| {
+                                *v != s(added)
+                                    && !(tool.name == "ui.reports.export"
+                                        && *v == s("transaction_confirmation"))
+                            });
                         }
                     }
                 }

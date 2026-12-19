@@ -45,8 +45,9 @@ validation focuses them. The executed-context strip shows effective visibility,
 domain and coverage, independently of edited controls. One result selector opens
 findings, paths, patterns, clusters, attribution, coverage or advanced tools;
 canonical deep links retain their exact subview. The inspector appears only
-for a selection. **Tools** opens PSBT inspection, attribution datasets, saved
-investigations, explicit evidence acquisition and exports.
+for a selection. The **Tools** menu (•••) opens PSBT inspection, attribution
+datasets, saved investigations, explicit evidence acquisition and exports.
+For a completed query it also offers **Watch** and, when enabled, the assistant.
 
 A PSBT inspection runs on the book's network. A bound book decides it; an
 unbound book uses the one environment its connections already show, and
@@ -130,9 +131,37 @@ inspector to move within the current result. Choose **Run** to start a new
 query, or **Sources** or **Destinations** in the inspector to trace from the
 selected node.
 
-The overview fits the graph. For large results the graph focuses on the selected
-node or unique starting point and includes its direct neighbors when they fit
-at a readable scale. Drag or scroll with two fingers to pan. Pinch or use
+**Path** opens from a Privacy Mirror example when the book, public query,
+snapshot and observed spend links still match. Select a step to inspect its
+output or the final transaction. Choose **Select range** and pick two steps
+in the diagram to highlight the intervening spends or their meeting point.
+The arrows retain the spend direction even if you reverse the selection.
+**Full path** clears the range. Expand **Branches** to inspect up to three
+other outputs per step. A narrow panel lists them below the diagram.
+Switch to Flow or Graph to follow the selected item within the same result.
+Expand **Results** for the full query or select the coverage status to open
+its details. **Tools → Edit query** reveals the search bar and filters.
+
+**Flow** opens on an exact starting point or a linked finding. A large
+unfiltered overview starts with a labelled example. The middle card opens
+details. Select a neighbouring card to follow it or its icon to inspect the
+edge. Each side shows up to three links at a time. Back restores both pages and
+Start returns to the original node. These actions only use the current result.
+An empty side can reflect a query limit. On narrow screens the three columns
+stack. Findings and patterns each show eight results per page.
+
+For a `script:` trace the local result includes `script_match_ids`. These are
+exact output matches within the returned observer view. Missing, stale and
+conflicting observations are excluded. The number of matches can differ from
+an earlier bounded report.
+The AI projection omits this local navigation field.
+
+**Graph** shows the full map and **Table** lists the result. For large
+results the map focuses on the selected node or unique starting point and
+includes its direct neighbors when they fit at a readable scale. In a
+focused close-up, the map hides unrelated lines whose endpoints are both
+off screen. Zoom out to see the surrounding connections.
+Drag or scroll with two fingers to pan. Pinch or use
 the mouse wheel to zoom around the pointer. The minimap moves the viewport at
 the current zoom. With the graph focused, press **0** to fit everything or
 **F** to center the selection or starting point at a readable scale. Details

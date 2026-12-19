@@ -5783,6 +5783,7 @@
        "austrian_e1kv",
        "exit_tax",
        "wealth",
+       "transaction_confirmation",
        "audit_package"
       ]
      },
@@ -5844,6 +5845,16 @@
        "eu_eea",
        "third_country"
       ]
+     },
+     "language": {
+      "description": "Required only for transaction_confirmation. Use format pdf and the exact book entry ID in transaction.",
+      "type": "string",
+      "enum": ["en", "de", "de-DE", "de-CH"]
+     },
+     "amounts": {
+      "description": "Only for transaction_confirmation. Defaults to original. Both and EUR require a stored EUR valuation. Even EUR-only PDFs can include a public on-chain transaction ID.",
+      "type": "string",
+      "enum": ["original", "both", "eur"]
      },
      "transaction": {
       "type": "string"

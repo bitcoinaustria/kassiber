@@ -755,6 +755,31 @@ fn tools(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .on_press(move |a: &mut App| a.shell.toggle(popup));
                 menu.item(item, key, name, true, false);
             }
+            if matches!(app.route.path(), "/overview" | "/")
+                && !app.ov.edit.on
+                && !crate::txdetail::view::page_hidden(app)
+                && let Some(snapshot) = app.snapshot()
+            {
+                menu.add(menu_sep(tk));
+                let name = crate::overview::grid::copy::edit_home();
+                let edit = menu_row(tk, "overview-edit", Some(&I::PENCIL), &name, None).on_press(
+                    |a: &mut App, tx: &mut rune::Tx| {
+                        a.shell.popup = None;
+                        crate::overview::grid::enter_edit(a, tx);
+                    },
+                );
+                menu.item(edit, "overview-edit", name, true, false);
+                if app.demo.active.is_none() && !snapshot.needs_first_source() {
+                    let name = t("overview:welcome.addConnectionAria");
+                    let add = menu_row(tk, "add-connection", Some(&I::PLUS), &name, None).on_press(
+                        |a: &mut App| {
+                            a.shell.popup = None;
+                            crate::overview::open_add_connection(a);
+                        },
+                    );
+                    menu.item(add, "add-connection", name, true, false);
+                }
+            }
             menu.mount(
                 tk,
                 layer,
@@ -851,7 +876,7 @@ pub fn view(
             "sh-page-title",
             super::navigation_title(app),
         ))
-        .children(crate::overview::title_actions(app, tk))
+        .children(crate::wallets::detail::archive_flag(app, tk, narrow))
         .children(page_actions);
 
     let right = if fit_status {

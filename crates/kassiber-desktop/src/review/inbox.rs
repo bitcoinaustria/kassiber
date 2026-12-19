@@ -1,7 +1,7 @@
 //! The Review screen (`routes/Review.tsx`): everything that waits on the owner, in one place —
 //! moves between wallets to confirm (`ReviewTransfers.tsx`), then what cannot be booked yet.
 
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Cx, El, col, el, row, text};
 use serde_json::Value;
 
 use super::kit;
@@ -839,18 +839,7 @@ fn move_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, c: &Value, route: &str)
         tk,
         layer,
         col().min_w(tk.r(8.0)).padding(tk.r(0.25)),
-        |l| {
-            l.radius(tk.r(0.375))
-                .fill(tk.popover)
-                .border(1.0, tk.fg.alpha(0.10))
-                .box_shadow(rune::Shadow {
-                    y: 16.0,
-                    blur: 40.0,
-                    spread: -18.0,
-                    color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-                    ..rune::Shadow::default()
-                })
-        },
+        |l| crate::ui::popup::frame(tk, l),
         rune_kit::Placement::BottomEnd,
         4.0,
     );

@@ -33,6 +33,160 @@ fn sheet(conn: &Connection, args: &Value) -> Result<Value, AppError> {
 }
 
 #[test]
+fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
+    use kassiber_reports::export_request;
+    use std::{fmt::Write, fs};
+
+    const KIND: &str = "ui.reports.export_transaction_confirmation_pdf";
+    assert!(export_request::handles(KIND));
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    let exports = root.path().join("private-exports");
+    let export = |args: &Value| export_request::execute(c, KIND, args, &exports, &Fixed);
+    let mut preview = request("in", "de");
+    let mut opts = get(&preview, "options").unwrap().clone();
+    kassiber_envelope::set(&mut opts, "amounts", s("both"));
+    kassiber_envelope::set(&mut preview, "options", opts.clone());
+    assert!(export(&opts).is_err()); // unconfirmed
+    c.execute_batch("UPDATE transactions SET confirmed_at=occurred_at, fiat_currency='EUR'")
+        .unwrap();
+    for (field, value) in [
+        ("workspace_id", "other"),
+        ("profile_id", "other"),
+        ("transaction_id", "no-tax"),
+        ("amounts", "usd"),
+        ("file", "other.pdf"),
+    ] {
+        let mut bad = opts.clone();
+        kassiber_envelope::set(&mut bad, field, s(value));
+        assert!(export(&bad).is_err(), "{field}");
+    }
+    assert!(!exports.exists());
+
+    let before = c.total_changes();
+    let reports = exports.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    let stem = "kassiber-transaction-confirmation-20261217-150405";
+    let existing = reports.join(format!("{stem}.pdf"));
+    fs::write(&existing, b"preserve").unwrap();
+    let result = export(&opts).unwrap();
+    assert_eq!(fs::read(existing).unwrap(), b"preserve");
+    let pdf = fs::read(reports.join(format!("{stem}-2.pdf"))).unwrap();
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert_eq!(
+        kassiber_custody::codec::to_json(&result),
+        serde_json::json!({
+            "format": "pdf", "scope": "transaction_confirmation", "pages": 1, "bytes": pdf.len()
+        })
+    );
+    let mut hex = String::new();
+    for byte in pdf {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    assert!(get(&sheet(c, &preview).unwrap(), "pdf_hex") == Some(&s(hex)));
+    assert_eq!(c.total_changes(), before);
+
+    // A dangling link looks free to the allocator. Publication must still
+    // refuse the occupied name, just as when another writer wins the race.
+    #[cfg(unix)]
+    {
+        let occupied = reports.join(format!("{stem}-3.pdf"));
+        let absent = root.path().join("not-created");
+        std::os::unix::fs::symlink(&absent, &occupied).unwrap();
+        let error = export(&opts).unwrap_err();
+        assert!(error.hint.is_some() && !error.retryable);
+        assert_eq!(fs::read_link(occupied).unwrap(), absent);
+        assert!(!absent.exists());
+    }
+
+    let blocked = root.path().join("private-name");
+    fs::write(&blocked, b"file").unwrap();
+    let error = export_request::execute(c, KIND, &opts, &blocked, &Fixed).unwrap_err();
+    assert_eq!(error.message, "Could not save the confirmation");
+    assert!(error.details.is_none());
+    assert!(c.is_autocommit());
+}
+
+#[test]
+fn a_commit_failure_after_publishing_a_receipt_warns_against_retrying() {
+    struct RejectCommit;
+    impl kassiber_setup::Sources for RejectCommit {
+        fn uuid(&self, _: &Connection) -> Result<String, AppError> {
+            unreachable!()
+        }
+        fn now(&self, c: &Connection) -> Result<String, AppError> {
+            // Fail at COMMIT, after the export has published the file.
+            c.execute_batch("INSERT INTO child VALUES (1)").unwrap();
+            kassiber_setup::Sources::now(&Fixed, c)
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+        UPDATE transactions SET confirmed_at=occurred_at",
+    )
+    .unwrap();
+    let exports = root.path().join("exports");
+    let error = kassiber_reports::export_request::execute(
+        c,
+        "ui.reports.export_transaction_confirmation_pdf",
+        get(&request("in", "en"), "options").unwrap(),
+        &exports,
+        &RejectCommit,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "transaction_confirmation_published");
+    assert!(!error.retryable && error.hint.is_some() && error.details.is_none());
+    assert!(c.is_autocommit());
+    let path = exports.join("reports/kassiber-transaction-confirmation-20261217-150405.pdf");
+    assert!(std::fs::read(path).unwrap().starts_with(b"%PDF-"));
+}
+
+#[test]
+fn a_gross_debit_cannot_be_confirmed_as_a_payment_in_any_currency() {
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    c.execute_batch("UPDATE transactions SET confirmed_at=occurred_at, fiat_currency='EUR', fee=0 WHERE id='out'").unwrap();
+    let exports = root.path().join("exports");
+    let mut args = request("out", "en");
+    let mut options = get(&args, "options").unwrap().clone();
+    // A send with a separate zero fee still has an exact principal.
+    assert!(sheet(c, &args).is_ok());
+    for evidence in [
+        "UPDATE transactions SET amount_includes_fee=1 WHERE id='out'",
+        r#"UPDATE transactions SET raw_json='{"_kassiber_fee_included":true}' WHERE id='out'"#,
+        r#"UPDATE transactions SET raw_json='{"component":{"fee_attribution":"implicit_wallet_delta"}}' WHERE id='out'"#,
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,
+         authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,
+         graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+         VALUES('out','ws','p','cold',1,'[]','[]','bitcoin','main','test','graph','amount','implicit_wallet_delta','fixed','fixed')",
+    ] {
+        c.execute_batch(&format!("SAVEPOINT evidence; {evidence}")).unwrap();
+        for mode in ["original", "both", "eur"] {
+            kassiber_envelope::set(&mut options, "amounts", s(mode));
+            kassiber_envelope::set(&mut args, "options", options.clone());
+            assert_eq!(sheet(c, &args).unwrap_err().code, "transaction_confirmation_unsplit_debit", "{evidence}, {mode}");
+            let error = kassiber_reports::export_request::execute(
+                c, "ui.reports.export_transaction_confirmation_pdf", &options, &exports, &Fixed,
+            ).unwrap_err();
+            assert_eq!(error.code, "transaction_confirmation_unsplit_debit");
+        }
+        c.execute_batch("ROLLBACK TO evidence; RELEASE evidence").unwrap();
+    }
+    assert!(!exports.exists());
+}
+
+#[test]
 fn confirmation_is_one_local_sheet_for_the_requested_leg() {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("book"), None).unwrap();
@@ -83,6 +237,9 @@ fn cannot_issue_from_a_status_mark_different_book_or_injected_amount() {
     assert!(sheet(c, &args).is_err());
     c.execute_batch("UPDATE transactions SET confirmed_at=occurred_at")
         .unwrap();
+    let mut second_page = args.clone();
+    kassiber_envelope::set(&mut second_page, "page", Value::Int(2.into()));
+    assert!(sheet(c, &second_page).is_err());
     assert!(sheet(c, &request("no-tax", "de")).is_err()); // quarantined
     assert!(sheet(c, &request("in", "xx")).is_err());
     for change in [
@@ -92,6 +249,10 @@ fn cannot_issue_from_a_status_mark_different_book_or_injected_amount() {
         "kind='fee'",
         "kind='lost'",
         "kind='stolen'",
+        "kind_override='fee'",
+        "kind_override='lost'",
+        "kind_override='stolen'",
+        "direction='unknown'",
         "amount=0",
         "amount_includes_fee=1,fee=amount",
         "excluded=1",

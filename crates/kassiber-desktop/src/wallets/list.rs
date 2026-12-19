@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Color, Cx, El, Key, KeyEvent, Shadow, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
@@ -2053,20 +2053,8 @@ fn filters_menu(
     layer.extend(subs);
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1` with its drop shadow.
 fn menu_surface(tk: &Tk, content: El) -> El {
-    content
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, content)
 }
 
 // ---- Table -----------------------------------------------------------------------------------
@@ -2423,7 +2411,7 @@ fn build_display_row(
                     // Rebuilding this row inside the virtual list can take
                     // another layout pass after the scroll request.
                     tx.scroll_into_view("wallets-archive");
-                    if tx.focused() == Some("wallets-archive") {
+                    if tx.focus_visible() {
                         tx.focus_when_shown("wallets-archive", true);
                     }
                 });
@@ -3211,12 +3199,7 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         }
         sent = true;
     }
-    if app.wallets.list.groups_generation != Some(app.book_generation) {
-        app.wallets.list.groups_generation = Some(app.book_generation);
-        let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
-        app.wallets.list.groups_ticket = Some(ticket);
-        sent = true;
-    }
+    sent |= poll_groups(app);
     if app.route.path() != "/connections" {
         return sent;
     }
@@ -3326,6 +3309,16 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+pub(super) fn poll_groups(app: &mut App) -> bool {
+    if app.wallets.list.groups_generation == Some(app.book_generation) {
+        return false;
+    }
+    app.wallets.list.groups_generation = Some(app.book_generation);
+    let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
+    app.wallets.list.groups_ticket = Some(ticket);
+    true
 }
 
 pub fn prime(_app: &mut App) {}

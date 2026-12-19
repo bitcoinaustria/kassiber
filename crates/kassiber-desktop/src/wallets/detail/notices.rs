@@ -45,6 +45,110 @@ pub fn reconciliation(balance_btc: f64, inv: Option<&Value>) -> Option<(i64, i64
     Some((imported, utxo))
 }
 
+fn counts(app: &App) -> (f64, f64, f64) {
+    // The review queue count the Transactions page links to, and the unpriced count.
+    let summary = app
+        .wallets
+        .detail
+        .dash
+        .ready()
+        .and_then(|d| d.get("summary"));
+    let n = |k: &str| {
+        summary
+            .and_then(|s| s.get(k))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    // Pending (no confirmation time yet) is not a review item and blocks no report: it gets its
+    // own quiet row instead of counting as "needs review".
+    let waiting = n("awaitingConfirmation").min(n("review"));
+    let review = n("review") - waiting + n("failed");
+    let pending = n("pending") + waiting;
+    let missing: f64 = ["incoming", "outgoing", "transfers", "swaps"]
+        .iter()
+        .map(|k| {
+            summary
+                .and_then(|s| s.get(*k))
+                .and_then(|x| x.get("missingPrice"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+        })
+        .sum();
+
+    (review, missing, pending)
+}
+
+fn mismatch(app: &App, c: &Conn) -> Option<(i64, i64)> {
+    reconciliation(c.balance, app.wallets.detail.utxos.ready())
+        .filter(|(book, chain)| book.abs_diff(*chain) > 1)
+}
+
+/// Only project local results for the wallet currently being inspected.
+/// No labels, amounts, error text or new reads in the notification center.
+pub(crate) fn wallet_issues(app: &App) -> Vec<String> {
+    let mut issues = Vec::new();
+    if !super::signers::visible(app) || crate::wallets::focused(app) {
+        return issues;
+    }
+    let Some(c) = super::current(app).filter(super::overview::active) else {
+        return issues;
+    };
+    if app.wallets.detail.sync_error.is_some()
+        && !app
+            .read("ui.freshness.status")
+            .and_then(|v| v["sources"].as_array())
+            .is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|s| s["source_label"] == c.label && s["status"] == "failed")
+            })
+    {
+        issues.push(t("connections:detail.sync.failedFallback"));
+    }
+    if mismatch(app, &c).is_some() && !crate::wallets::checks::differs(app, &c.id) {
+        issues.push(t("connections:workspace.balanceGap"));
+    }
+    let (review, missing, _) = counts(app);
+    if review > 0. && !app.badges.as_ref().is_some_and(|b| b.total() > 0.) {
+        issues.push(tc(
+            "connections:detail.attention.review",
+            review as usize,
+            &[],
+        ));
+    }
+    if missing > 0. {
+        issues.push(tc(
+            "connections:detail.attention.prices",
+            missing as usize,
+            &[],
+        ));
+    }
+    issues
+}
+
+pub(super) fn balance_hint(app: &App, c: &Conn) -> Option<String> {
+    let d = &app.wallets.detail;
+    if d.wallet != c.id || d.generation != app.book_generation || !super::overview::active(c) {
+        return None;
+    }
+    if mismatch(app, c).is_some() {
+        return Some(t("connections:workspace.balanceGap"));
+    }
+    let card = &app.wallets.checks.card;
+    if card.wallet != c.id || card.generation != app.book_generation {
+        return None;
+    }
+    let rows = crate::wallets::checks::attention_rows(card);
+    if rows.is_empty() {
+        return None;
+    }
+    Some(t(if rows.iter().any(|r| r["status"] == "differs") {
+        "connections:balanceChecks.notice.differsTitle"
+    } else {
+        "connections:balanceChecks.notice.waitsTitle"
+    }))
+}
+
 /// The wallet's attention items, split by where the page shows them: `rows` go into the Status
 /// card (no backend, the sync error, the review / unpriced line), `cards` stand on their own
 /// (the reconciliation's figures).
@@ -58,7 +162,7 @@ pub struct Notices {
 }
 
 /// `retired`: an archived wallet Refresh all skips (it has synced) is not asked for a backend
-/// (`archive::status_rows` says what archiving means instead).
+/// (the title flag explains the archive state).
 pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
     let mut out = Notices {
         backend_missing: super::backend_required(app, c),
@@ -131,47 +235,17 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool, width: f32) -> Notices {
             .role("status"),
         );
     }
-    if let Some((imported, utxo)) = reconciliation(c.balance, app.wallets.detail.utxos.ready()) {
-        let delta = imported - utxo;
-        if delta.abs() > 1 {
-            out.cards.push(reconcile_card(
-                tk,
-                imported,
-                utxo,
-                hide,
-                width,
-                app.shell.table_expanded && app.wallets.detail.tab == super::Tab::Addresses,
-            ));
-        }
+    if let Some((imported, utxo)) = mismatch(app, c) {
+        out.cards.push(reconcile_card(
+            tk,
+            imported,
+            utxo,
+            hide,
+            width,
+            app.wallets.detail.tab == super::Tab::Addresses,
+        ));
     }
-    // The review queue count the Transactions page links to, and the unpriced count.
-    let summary = app
-        .wallets
-        .detail
-        .dash
-        .ready()
-        .and_then(|d| d.get("summary"));
-    let n = |k: &str| {
-        summary
-            .and_then(|s| s.get(k))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0)
-    };
-    // Pending (no confirmation time yet) is not a review item and blocks no report: it gets its
-    // own quiet row instead of counting as "needs review".
-    let waiting = n("awaitingConfirmation").min(n("review"));
-    let review = n("review") - waiting + n("failed");
-    let pending = n("pending") + waiting;
-    let missing: f64 = ["incoming", "outgoing", "transfers", "swaps"]
-        .iter()
-        .map(|k| {
-            summary
-                .and_then(|s| s.get(*k))
-                .and_then(|x| x.get("missingPrice"))
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0)
-        })
-        .sum();
+    let (review, missing, pending) = counts(app);
     if review > 0.0 || missing > 0.0 {
         let (_, _, ink) = amber(tk);
         let mut parts = vec![];
@@ -319,7 +393,7 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, hide: bool, width: f32, exp
     } else {
         h("#fcd34d")
     };
-    // Keep the discrepancy visible above an expanded address list. At narrow
+    // Keep the discrepancy visible above the address list. At narrow
     // widths let the explanation use the entire line below the balances.
     let warning = || {
         row()
@@ -451,14 +525,16 @@ mod tests {
                         3_750_000,
                         app.prefs.hide_sensitive(),
                         app.shell.window_w,
-                        app.shell.table_expanded,
+                        app.wallets.detail.tab == super::super::Tab::Addresses,
                     )
                 },
             );
             let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
             rt.update(|a, _| {
                 a.shell.window_w = width;
-                a.shell.table_expanded = expanded;
+                if expanded {
+                    a.wallets.detail.tab = super::super::Tab::Addresses;
+                }
             });
             rt.frame(1. / 60.);
             assert!(rt.accessibility_json().to_string().contains("0.02750000"));

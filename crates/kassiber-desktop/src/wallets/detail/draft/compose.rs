@@ -684,6 +684,8 @@ fn preview(a: &App, cx: &rune::Cx<App>, tk: &Tk, f: &Form, actions: Option<Vec<E
     let quote = quote::current(f, &a.wallets.detail.wallet);
     let view = quote.and_then(|q| q.view.as_ref());
     let mut totals = col()
+        // Discard the old amounts and graph together when the inputs change.
+        .instant_changes()
         .w_full()
         .padding(tk.card_pad())
         .gap(tk.r(0.85))

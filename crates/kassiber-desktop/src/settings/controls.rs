@@ -411,51 +411,17 @@ fn select_menu(
         let checked = o.value == current;
         let pick = choose.clone();
         let val = o.value.clone();
-        let mut item = row()
-            .w_full()
-            .min_h(tk.r(2.0))
-            .pl(tk.r(0.5))
-            .pr(tk.r(2.0))
-            .gap(tk.r(0.5))
-            .center_y()
-            .radius(tk.r(0.25))
-            .role("option")
-            .checked(checked)
-            .label(o.label.clone())
-            .child(
-                // No `grow`: the list fits the label's own width (see `ui::popup`), and only a
-                // window too narrow for it cuts it.
-                revealed(o.label.clone(), Cut::of(&o.label))
-                    .font(tk.tsm(400.0))
-                    .color(tk.fg),
-            )
-            .child(
-                row()
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h(tk.r(2.0))
-                    .justify_end()
-                    .pr(tk.r(0.5))
-                    .center_y()
-                    .child(if checked {
-                        ic(&I::CHECK, tk.r(1.0), tk.fg)
-                    } else {
-                        el()
-                    }),
-            );
+        let mut item = crate::ui::popup::option(tk, &o.label, checked);
         if let Some(tt) = o.title {
             item = item.help(tt);
         }
         if o.disabled {
             item = item.opacity(0.5);
         } else {
-            item = item
-                .hover(tk.accent)
-                .focus_highlight(tk.accent)
-                .on_press(move |a: &mut App| {
-                    a.settings.select = None;
-                    pick(a, &val);
-                });
+            item = item.on_press(move |a: &mut App| {
+                a.settings.select = None;
+                pick(a, &val);
+            });
         }
         p.item(
             item,

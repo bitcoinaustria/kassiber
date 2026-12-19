@@ -309,7 +309,7 @@ pub(super) fn paired(source: &Value, target: &Value, day: DayOnly) -> bool {
 /// Whether the withdrawal row says its amount includes a platform fee the
 /// source does not state (`"_kassiber_fee_included": true`, the fee stored
 /// as 0).
-fn fee_included<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn fee_included<R: Fields + ?Sized>(row: &R) -> bool {
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     raw.field("_kassiber_fee_included").as_bool() == Some(true)
 }

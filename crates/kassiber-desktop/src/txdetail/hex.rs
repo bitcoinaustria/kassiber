@@ -1,6 +1,6 @@
 //! Raw Bitcoin observations are opt-in and scoped to the visible row.
 //! Nothing is read on mount or kept in a parked panel.
-use super::{Open, signatures};
+use super::Open;
 use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::t,
@@ -35,9 +35,14 @@ pub(super) struct State {
 }
 
 fn source(a: &App, o: &Open) -> Option<Source> {
-    if !signatures::active(a, o)
-        || !crate::assistant::detail_in_view(a)
-        || super::graph::focus_shown(a)
+    if o.tab != super::Tab::Details {
+        return None;
+    }
+    export_source(a, o)
+}
+
+fn export_source(a: &App, o: &Open) -> Option<Source> {
+    if !o.visible_in_book(a) || !crate::assistant::detail_in_view(a) || super::graph::focus_shown(a)
     {
         return None;
     }
@@ -68,7 +73,28 @@ pub(super) fn poll(a: &mut App) -> bool {
     false
 }
 
-fn lookup_enabled(a: &App) -> bool {
+pub(super) fn available(a: &App, o: &Open) -> bool {
+    export_source(a, o).is_some()
+}
+
+/// An explicit choice in Export opens the same preview as the Details disclosure.
+pub(super) fn show(a: &mut App, tx: &mut Tx) {
+    let Some(o) = a.detail.open.as_deref() else {
+        return;
+    };
+    let Some(target) = export_source(a, o) else {
+        return;
+    };
+    let expanded = o.hex.as_ref().is_some_and(|s| s.source == target);
+    a.detail.open.as_mut().unwrap().tab = super::Tab::Details;
+    if !expanded {
+        a.detail.open.as_mut().unwrap().hex = None;
+        toggle(a, &target);
+    }
+    tx.scroll_center_in("txd-scroll", "txd-hex");
+}
+
+pub(super) fn lookup_enabled(a: &App) -> bool {
     a.graph.auto_source.is_some()
         && a.graph.auto_enabled
         && super::graph::auto::allowed_here()

@@ -304,15 +304,24 @@ impl Cli {
             "echo $$ > \"$KASSIBER_DOC_PID\"\nexec \"$KASSIBER_DOC_BIN\" \"$@\" > \"$KASSIBER_DOC_OUT\" 2> \"$KASSIBER_DOC_ERR\"\n",
         )
         .unwrap();
-        let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
-        let line = std::iter::once(format!("sh {}", quote(&wrapper.to_string_lossy())))
-            .chain(argv.iter().map(|a| quote(a)))
-            .collect::<Vec<_>>()
-            .join(" ");
         let template = self.desk.raw_command::<&str>(&[]);
         let mut command = {
             let mut script = Command::new("script");
-            script.args(["-q", "-e", "-c", &line, "/dev/null"]);
+            // BSD script takes the command as argv after the transcript path.
+            #[cfg(target_os = "macos")]
+            script
+                .args(["-q", "-e", "/dev/null", "/bin/sh"])
+                .arg(&wrapper)
+                .args(argv);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let quote = |a: &str| format!("'{}'", a.replace('\'', "'\\''"));
+                let line = std::iter::once(format!("sh {}", quote(&wrapper.to_string_lossy())))
+                    .chain(argv.iter().map(|a| quote(a)))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                script.args(["-q", "-e", "-c", &line, "/dev/null"]);
+            }
             for (key, value) in template.get_envs() {
                 match value {
                     Some(value) => script.env(key, value),

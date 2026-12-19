@@ -1741,7 +1741,7 @@ fn file_choices(
         .unwrap_or([850., 800.]);
     let width = tk.r(35.).min(w - tk.r(2.));
     let top = shell::dialog_top_centered(tk, h, KEY);
-    let (list, keys) = menu.finish(col().w_full().min_w(0.).label(label.clone()));
+    let (list, keys) = menu.finish(tk, col().w_full().min_w(0.).label(label.clone()));
     let anchor = keys.anchor().to_owned();
     let dismiss = crate::ui::button::icon_button(
         tk,
@@ -2714,7 +2714,7 @@ mod tests {
     #[cfg(feature = "tooling")]
     #[test]
     fn pdf_menu_separates_table_options_from_a_single_grant() {
-        fn checked(node: &Value, key: &str) -> Option<bool> {
+        fn checked(node: &rune::rune_json::Value, key: &str) -> Option<bool> {
             if node["key"] == key {
                 return node["states"].as_array().and_then(|states| {
                     states.iter().find_map(|s| match s.as_str()? {

@@ -510,6 +510,14 @@ fn simultaneous_startup_elects_one_broker() {
     let survivor = brokers.remove(1 - index);
     broker.process = Some(survivor);
     broker.wait_for_ping();
+    // A managed candidate reports a lost election separately from a
+    // permanent startup failure, so the parent can retry if the winner exits.
+    let contender = broker
+        .command()
+        .env("KASSIBER_DESKTOP_AGENT_BROKER", "1")
+        .output()
+        .unwrap();
+    assert_eq!(contender.status.code(), Some(75));
 }
 
 #[test]
@@ -1379,6 +1387,64 @@ fn plaintext_book(broker: &Broker) -> (tempfile::TempDir, String, String, String
     );
     assert!(select.status.success(), "{select:?}");
     (dir, workspace, profile_a, profile_b)
+}
+
+#[test]
+fn desktop_quit_retires_its_broker_and_bridge_even_with_host_stdin_open() {
+    let broker = Broker {
+        runtime_dir: private_dir("kb-rt-"),
+        owners: private_dir("kb-own-"),
+        process: None,
+    };
+    let (book, ..) = plaintext_book(&broker);
+    let access = broker.agent_access_file();
+    let mut daemon = DesktopDaemon::start(&broker, &root(&book), &access);
+    daemon.data("status", "{}");
+    daemon.data("ui.agent_access.configure", r#"{"mcp_enabled": true}"#);
+    assert!(broker.runtime().existing_endpoint().unwrap().is_none());
+    daemon.data("ui.agent_access.unlock", "{}");
+    let client = broker.client();
+    let mut bridge = McpServer::start_desktop(&broker, &access);
+    assert_eq!(reason(&bridge.call("status")), "agent_pairing_required");
+    let shown = daemon.data("ui.agent_access.status", r#"{"refresh":true}"#);
+    let Value::List(agents) = get(get(&shown, "session"), "agents") else {
+        panic!("{shown:?}")
+    };
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            r#"{{"session_id":"{}","allow":true}}"#,
+            text(&agents[0], "id")
+        ),
+    );
+    assert_eq!(text(&bridge.call("status"), "kind"), "status");
+    daemon.data("daemon.shutdown", "{}");
+    assert!(daemon.child.wait().unwrap().success());
+
+    // Keep the host pipe open and ping the bridge without polling the broker.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let broker_running = broker.runtime().existing_endpoint().unwrap().is_some();
+        let exit = bridge.child.try_wait().unwrap();
+        if let (false, Some(status)) = (broker_running, exit) {
+            assert!(status.success());
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = client.stop();
+            let _ = bridge.finish();
+            panic!("after quit: broker running={broker_running}, bridge exit={exit:?}");
+        }
+        if exit.is_none() {
+            // A broken pipe is expected if the bridge just exited.
+            let _ = bridge
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 #[test]

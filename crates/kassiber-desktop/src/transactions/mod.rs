@@ -98,7 +98,7 @@ pub struct TxUi {
     pub chart_external: bool,
     pub hover_bar: Option<(String, Segment)>,
     pub route_seen: String,
-    pub confirm_exclude: Option<String>,
+    pub confirm_exclude: Option<(String, rune::TextEdit)>,
     pub export: export::ExportUi,
     /// Ids a book refresh brought in, highlighted until `highlight_until`.
     pub highlighted: HashSet<String>,
@@ -783,24 +783,45 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             refresh_all(app);
         }
         "txs.exclude" => {
-            match &r.error {
+            match crate::txdetail::exclusion::error_text(r) {
                 Some(e) => app.toast(
                     ToastTone::Error,
                     &t("common:state.somethingWentWrong"),
+                    Some(e),
+                    Some("tx-exclude"),
+                ),
+                None => {
+                    crate::txdetail::exclusion::notify(app, &r.data);
+                    reload_if_open(app, &r.data);
+                }
+            }
+            refresh_all(app);
+        }
+        "txs.undo_exclude" => {
+            if let Some(e) = &r.error {
+                app.toast(
+                    ToastTone::Error,
+                    &t("transactions:notification.editRevertFailed.title"),
                     Some(e.clone()),
                     Some("tx-exclude"),
-                ),
-                None => app.toast(
-                    ToastTone::Info,
-                    &t("transactions:notification.transactionExcluded.title"),
-                    Some(t("transactions:notification.transactionExcluded.body")),
-                    Some("tx-exclude"),
-                ),
+                );
+            } else {
+                reload_if_open(app, &r.data["transaction"]);
             }
             refresh_all(app);
         }
         other if other.starts_with("txs.export") => export::on_reply(app, other, r),
         _ => {}
+    }
+}
+
+/// Refresh just the affected detail immediately, without waiting for the
+/// whole book refresh. The panel rebases unrelated edits onto the reply.
+fn reload_if_open(app: &mut App, record: &Value) {
+    if let Some(id) = record["transaction_id"].as_str()
+        && app.detail.open.as_ref().and_then(|o| o.id()) == Some(id)
+    {
+        crate::txdetail::reload(app);
     }
 }
 

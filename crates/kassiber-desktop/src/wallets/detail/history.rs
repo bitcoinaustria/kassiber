@@ -169,14 +169,11 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
         }
         head = head.child(chips);
     }
-    let flat = !visible.is_empty() && visible.windows(2).all(|p| val(&p[0]) == val(&p[1]));
-    let height = tk.r(if workspace && flat {
-        6.
-    } else if workspace {
-        11.6
+    let height = if workspace {
+        (chart_w * 0.19).clamp(tk.r(11.), tk.r(17.))
     } else {
-        13.
-    });
+        tk.r(13.)
+    };
     let body = if d.history.loading() && visible.is_empty() {
         super::ui::skeleton(tk, None, height)
     } else if visible.is_empty() || hide {

@@ -210,9 +210,10 @@ impl Tk {
     }
 
     /// Scale only the outside gutter. Repeated gaps would compound on dense pages.
-    /// The title bar and page share the same viewport, excluding sidebar and dock.
+    /// Measure before the right dock takes its share so resizing it never
+    /// shifts the page or its title. Content still reflows inside app-main.
     pub fn page_pad(&self) -> f32 {
-        let [w, h] = rune::memo::layout_size("app-main").unwrap_or_default();
+        let [w, h] = rune::memo::layout_size("page-dock-row").unwrap_or_default();
         if w >= self.r(84.) && h >= self.r(54.) {
             self.r(1.5)
         } else if w >= self.r(60.) && h >= self.r(44.) {

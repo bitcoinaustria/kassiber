@@ -21,6 +21,7 @@ pub mod collateral;
 pub(crate) mod confirmation;
 pub mod dialogs;
 pub mod draft;
+pub(crate) mod exclusion;
 pub mod graph;
 pub mod header;
 mod hex;
@@ -30,6 +31,7 @@ pub mod scenes;
 mod signatures;
 pub mod tabs;
 pub mod tax;
+mod toolbar;
 pub mod view;
 pub mod widgets;
 
@@ -81,6 +83,7 @@ impl Tab {
 /// Which select menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Select {
+    Pricing,
     Label,
     Review,
     Category,
@@ -89,6 +92,11 @@ pub enum Select {
     ReuseSource,
     SplitAsset,
     SplitPolicy,
+    Export,
+    More,
+    Attach,
+    Exclusion,
+    Reason,
 }
 
 #[derive(Default)]
@@ -177,15 +185,20 @@ pub struct Open {
     pub next_after_save: bool,
     pub attachments: Option<Vec<Value>>,
     pub history: Option<Value>,
+    pub older_exclusion: Option<Value>,
     pub events: Option<Value>,
     pub commercial: Option<Value>,
     pub select: Option<Select>,
     pub rename: Option<(String, Option<String>)>,
     pub links_open: bool,
+    pub link_label: TextEdit,
+    pub exclude_reason: TextEdit,
+    pub link_urls: TextEdit,
     pub links_error: Option<String>,
     pub explorer_open: bool,
     pub explorer_error: Option<String>,
     pub reuse: Option<Reuse>,
+    pub legend_open: bool,
     pub history_open: bool,
     pub history_focus: Option<String>,
     pub expanded: Vec<String>,
@@ -263,15 +276,20 @@ impl Open {
             next_after_save: false,
             attachments: None,
             history: None,
+            older_exclusion: None,
             events: None,
             commercial: None,
             select: None,
             rename: None,
             links_open: false,
+            link_urls: TextEdit::new(""),
+            link_label: TextEdit::new(""),
+            exclude_reason: TextEdit::new(""),
             links_error: None,
             explorer_open: false,
             explorer_error: None,
             reuse: None,
+            legend_open: false,
             history_open: false,
             history_focus: None,
             expanded: vec![],
@@ -317,12 +335,11 @@ impl Open {
 }
 
 /// One tab of the side panel (`RightPanel` details): the active tab's content lives in
-/// `DetailUi::open`; the others are parked here with the label they had.
+/// `DetailUi::open`; the others are parked here. Labels follow the current privacy setting.
 pub struct TabSlot {
     pub parked: Option<Box<Open>>,
     /// Kept open (`pinDetail`); a page's preview (false) is replaced by the next row it opens.
     pub pinned: bool,
-    pub label: String,
 }
 
 /// Which panel a request was sent for: its `Open::serial`, the transaction it showed (empty
@@ -364,7 +381,7 @@ pub struct DetailUi {
     /// one at a time and reply in order), so a reply finds its panel after a tab switch.
     /// With each, the draft that was submitted: only that becomes the saved baseline, so edits
     /// made while it saves stay dirty.
-    pub saving_ids: std::collections::VecDeque<(u64, String, Draft)>,
+    pub saving_ids: std::collections::VecDeque<(u64, String, Draft, bool)>,
     /// The panel each request in flight was sent for, per reply tag (replies with one tag arrive
     /// in the order they were sent, a stale-context re-read keeping its place), so a reply after a
     /// tab switch lands on its own panel, active or parked, or is dropped with it. Saves keep
@@ -388,7 +405,6 @@ pub struct DetailUi {
     pub value: TextEdit,
     pub source: TextEdit,
     pub rename: TextEdit,
-    pub links: TextEdit,
     pub split_out: TextEdit,
     pub split_payout: TextEdit,
     pub split_counterparty: TextEdit,
@@ -420,7 +436,6 @@ impl Default for DetailUi {
             value: TextEdit::new(""),
             source: TextEdit::new(""),
             rename: TextEdit::new(""),
-            links: TextEdit::new(""),
             split_out: TextEdit::new(""),
             split_payout: TextEdit::new(""),
             split_counterparty: TextEdit::new(""),
@@ -456,12 +471,48 @@ pub fn open(app: &mut App, id: &str, tab: &str) {
             app.detail.tabs.push(TabSlot {
                 parked: None,
                 pinned: false,
-                label: String::new(),
             });
             app.detail.active_tab = app.detail.tabs.len() - 1;
         }
     }
     open_inner(app, id, Tab::parse(tab), vec![], None);
+}
+
+/// A search result can match a hidden or parked tab. Preserve that tab's
+/// draft and keep any edited preview before opening a different result.
+pub(crate) fn open_search_result(app: &mut App, id: &str) {
+    let d = &mut app.detail;
+    let matches = |o: &Open| o.id().unwrap_or(&o.query) == id;
+    let existing = if d.open.as_deref().is_some_and(matches) {
+        Some(d.active_tab)
+    } else {
+        d.tabs
+            .iter()
+            .position(|t| t.parked.as_deref().is_some_and(matches))
+    };
+    if let Some(i) = existing {
+        activate(app, i);
+        if crate::assistant::hosts_panel(app) {
+            app.prefs.right_panel_open = true;
+            crate::assistant::set_front(app, crate::assistant::Front::Detail);
+        }
+        return;
+    }
+    for (i, slot) in d.tabs.iter_mut().enumerate() {
+        let panel = if i == d.active_tab {
+            &d.open
+        } else {
+            &slot.parked
+        };
+        if !slot.pinned
+            && panel
+                .as_ref()
+                .is_some_and(|o| o.saving || o.dirty().count > 0)
+        {
+            slot.pinned = true;
+        }
+    }
+    open(app, id, "details");
 }
 
 /// Opens a row from the Review page (`openDetail`): as `open`, plus the reading the click came
@@ -492,17 +543,12 @@ pub fn review_host(app: &App) -> Option<&ReviewHost> {
     app.detail.open.as_ref().and_then(|o| o.review.as_ref())
 }
 
-/// Moves the active content into its slot (with its tab label).
+/// Moves the active content into its slot.
 fn park_active(app: &mut App) {
-    let label = app
-        .detail
-        .open
-        .as_deref()
-        .map(|o| view::tab_label(app, o))
-        .unwrap_or_default();
     let mut cur = app.detail.open.take();
     if let Some(o) = cur.as_mut() {
         o.collateral = Default::default();
+        o.select = None;
         o.confirmation = None;
         let d = &app.detail;
         o.split_text = [
@@ -521,7 +567,6 @@ fn park_active(app: &mut App) {
         }
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
-        slot.label = label;
         slot.parked = cur;
     }
 }
@@ -574,7 +619,6 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
         app.detail.tabs = vec![TabSlot {
             parked: None,
             pinned: false,
-            label: String::new(),
         }];
         app.detail.active_tab = 0;
     }
@@ -698,6 +742,13 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     o.proofs = Default::default();
     o.confirmation = None;
     o.hex = None;
+    if reset || base.excluded != prev_base.excluded {
+        o.older_exclusion = None;
+        o.exclude_reason = TextEdit::new("");
+        if matches!(o.select, Some(Select::Exclusion | Select::Reason)) {
+            o.select = None;
+        }
+    }
     o.record = Some(record);
     if o.generation.is_none() {
         o.generation = Some(generation);
@@ -909,6 +960,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
         }
+        "txd.exclusion_reason" => {
+            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
+                && r.error.is_none()
+            {
+                o.older_exclusion = r.data["events"].get(0).cloned();
+            }
+        }
         "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial"
             if r.error.is_none() =>
         {
@@ -1056,6 +1114,12 @@ pub(super) fn reload_to(app: &mut App, to: Target) {
 
 fn typing(app: &App) -> bool {
     let d = &app.detail;
+    if d.open
+        .as_ref()
+        .is_some_and(|o| o.exclude_reason.focused && o.draft.excluded && !o.base.excluded)
+    {
+        return true;
+    }
     [
         &d.note,
         &d.tag,
@@ -1064,7 +1128,6 @@ fn typing(app: &App) -> bool {
         &d.value,
         &d.source,
         &d.rename,
-        &d.links,
         &d.split_out,
         &d.split_payout,
         &d.split_counterparty,
@@ -1072,6 +1135,10 @@ fn typing(app: &App) -> bool {
     ]
     .iter()
     .any(|e| e.focused)
+}
+
+fn confirm_multiline(ev: &KeyEvent) -> bool {
+    ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && !ev.mods.shift
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1105,6 +1172,18 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if typing(app) {
         return false;
     }
+    // Focused controls handle Return first. Never claim it for a background
+    // draft while working in the page beside the dock or in graph focus.
+    if ev.key == Key::Enter
+        && ev.mods == rune::Mods::default()
+        && (tx.focused_path().is_none() || tx.focus_within("txd-panel"))
+        && !graph::focus_shown(app)
+        && !o.saving
+        && o.dirty().count > 0
+    {
+        actions::confirm_edits(app);
+        return true;
+    }
     match &ev.key {
         Key::Escape => {
             close(app);
@@ -1118,7 +1197,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     true
                 }
                 "e" => {
-                    o.draft.excluded = !o.draft.excluded;
+                    exclusion::toggle(o);
                     true
                 }
                 "t" => {

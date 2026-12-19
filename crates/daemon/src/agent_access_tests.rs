@@ -887,7 +887,10 @@ impl kassiber_operator::client::Host for Grant {
             sent: Arc::clone(&self.sent),
         }))
     }
-    fn launch_broker(&self) -> kassiber_operator::Result<()> {
+    fn launch_broker(
+        &self,
+        _: bool,
+    ) -> kassiber_operator::Result<kassiber_operator::client::LostElection> {
         panic!("a broker answers")
     }
     fn startup_timeout(&self) -> Duration {

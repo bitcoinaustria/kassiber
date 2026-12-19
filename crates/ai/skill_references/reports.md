@@ -408,6 +408,18 @@ kassiber --format csv --output balance-history.csv reports balance-history --int
 kassiber --format plain reports balance-history --wallet satoshi-liquid --asset BTC --start 2025-01-01T00:00:00Z --end 2025-12-31T23:59:59Z
 ```
 
+## Payment confirmations
+
+For a confirmed incoming or outgoing payment, use `ui_reports_export`
+with `report=transaction_confirmation`, `format=pdf`, the exact book entry
+ID in `transaction` and `language` (`en`, `de`, `de-DE` or `de-CH`).
+Use `amounts=original` by default. Choose `both` or `eur` only when the
+entry has a stored EUR valuation. A gross debit with an unknown fee cannot
+confirm the amount sent. After a save error, ask the user to check the book's
+reports directory before trying again. Even a EUR-only receipt can include a
+public on-chain transaction ID. An authorized export saves one local PDF
+and returns metadata only. The user can also preview it in transaction details.
+
 ## Complete report exports
 
 Kassiber includes built-in full-report export commands. All three render one
@@ -416,6 +428,11 @@ per table (holdings, flows, disposals, income, transactions, …) plus the
 verification appendix. The CSV export is a ZIP of machine-format tables
 (`summary.csv`, one file per table, `manifest.json`; exact decimals, ISO dates,
 `snake_case` headers): `--file report.csv` writes `report.zip`.
+
+When known, the seven-character Kassiber build commit appears in the final
+PDF footer and workbook print footers. Look for `kassiber_commit` in workbook
+properties and bundle manifests. It identifies the generating software and
+cannot authenticate a report. Standalone CSV files omit it.
 
 ```bash
 kassiber reports export-pdf --file report.pdf

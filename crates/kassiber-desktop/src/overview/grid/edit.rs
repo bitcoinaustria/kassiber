@@ -1,7 +1,7 @@
 //! Edit mode, the home screen's "jiggle": tiles wiggle, a drag reorders them (the others slide
 //! out of the way), each carries a remove badge and a size control, and the page header offers
 //! Add widget, Reset and Done. It starts from a long press on a tile, the context menu or the
-//! header's Edit button, and ends with Done or Escape. With the keyboard: arrows move the
+//! More actions menu, and ends with Done or Escape. With the keyboard: arrows move the
 //! focused tile, S changes its size, Delete removes it; each change is announced.
 
 use rune::{Color, Drag, El, Key, KeyEvent, LiveRegion, Phase, Tx, row, text};
@@ -303,12 +303,6 @@ pub fn size_pill(tk: &Tk, id: WidgetId, name: &str, size: Size, w: f32, h: f32) 
         .on_press(move |a: &mut App, tx: &mut Tx| cycle(a, id, tx))
         .child(ic(&I::MAXIMIZE_2, tk.r(0.75), tk.fg))
         .child(text(label).font(tk.txs(500.0)).color(tk.fg))
-}
-
-pub fn edit_button(tk: &Tk) -> El {
-    crate::ui::icon_button(tk, "overview-edit", &I::PENCIL, &copy::edit())
-        .help(copy::edit_home())
-        .on_press(enter)
 }
 
 pub fn edit_actions(tk: &Tk, narrow: bool) -> El {

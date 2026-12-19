@@ -78,7 +78,7 @@ ov("shell-sync-card", S("sync-card"), [("tap", "sh-sync-close"), ("tap", "sh-bel
 ov("settings-select", [], [("tap", "sh-settings"), ("tap", "set-lang")], "set-lang-menu", "select")
 ov("settings-dialog", [], [("tap", "sh-settings"), ("tap", "set-nav-data"), ("tap", "set-reset-welcome")], "set-confirm-dialog", "glass_dialog (never confirmed)")
 # ---- overview / chart ----
-ov("overview-add-connection", [], [("tap", "add-connection")], "add-connection-dialog", "dialog")
+ov("overview-add-connection", [], [("tap", "sh-more"), ("tap", "add-connection")], "add-connection-dialog", "dialog")
 ov("chart-controls-sheet", [], [("tap", "gear-0"), ("tap", "gear-menu-0-item9")], "controls-scrim", "root-level blur scrim; the sheet slides in")
 # ---- transaction detail ----
 ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
@@ -101,7 +101,7 @@ ov("review-cause-dialog", R("/review"), [("tapre", "rv-cause-.*-accept")], "rv-p
 ov("wallets-detail-menu", S("wallets-detail-spending"), [("tap", "wd-more")], "wd-menu", "menu")
 ov("wallets-detail-dialog", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit")], "wd-edit", "dialog (never saved)")
 ov("wallets-detail-select", S("wallets-detail-spending"), [("tap", "wd-more"), ("tap", "wd-menu-edit"), ("tap", "wd-edit-backend")], "wd-edit-backend-menu", "select")
-ov("wallets-add-scanner", [], [("tap", "add-connection"), ("tap", "add-method-import"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
+ov("wallets-add-scanner", [], [("tap", "sh-more"), ("tap", "add-connection"), ("tap", "add-method-import"), ("tap", "add-scan")], "scanner-dialog", "dialog (no camera)")
 ov("wallets-add-select", S("wallets-import-review"), [("tap", "connection-backend")], "connection-backend-menu", "select")
 ov("wallets-node-sheet", S("wallets-node-channels"), [("tap", "node-channel-row-ch-alpha")], "node-sheet-overlay", "root-level blur overlay; the sheet slides in", needs="a Lightning node connection")
 # ---- reports ----

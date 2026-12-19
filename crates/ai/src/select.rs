@@ -722,6 +722,23 @@ pub fn select_tool_capabilities(
             selected.insert(capability);
         }
     }
+    // A receipt needs both the exact payment lookup and the gated PDF export.
+    if [
+        "transaction confirmation",
+        "payment confirmation",
+        "payment receipt",
+        "transaction receipt",
+        "transaktionsbestätigung",
+        "transaktionsbestaetigung",
+        "zahlungsbestätigung",
+        "zahlungsbestaetigung",
+        "zahlungsbeleg",
+    ]
+    .iter()
+    .any(|phrase| haystack.contains(phrase))
+    {
+        selected.extend(["transactions", "reports"]);
+    }
     if selected.contains("transfers") {
         selected.insert("transactions");
     }

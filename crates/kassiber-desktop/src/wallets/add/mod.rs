@@ -2092,7 +2092,7 @@ mod tests {
         for key in ["wallets-by-wallet", "wallets-fold-stores"] {
             assert!((toolbar_y(&rt, key) - filters_y).abs() <= 1.0, "{key}");
         }
-        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        let findings = crate::checks::a11y_findings(&rt, &rt.elements());
         assert!(findings.is_empty(), "{findings:#?}");
         assert!(!rt.elements().iter().any(|e| {
             e.key
@@ -2255,7 +2255,7 @@ mod tests {
         assert!(!visible(&rt, "btcpay-action-2"));
         click(&mut rt, "btcpay-details-0");
         el_rect(&rt, "btcpay-action-2");
-        let findings = crate::checks::a11y_findings(&rt.accessibility_json(), &rt.elements());
+        let findings = crate::checks::a11y_findings(&rt, &rt.elements());
         assert!(findings.is_empty(), "{findings:#?}");
         let args = btcpay::submit(&mut rt.state, "Roastery").unwrap();
         let routes = args["routes"].as_array().unwrap();
@@ -2287,8 +2287,7 @@ mod tests {
                 for _ in 0..3 {
                     rt.frame(1.0 / 60.0);
                 }
-                let (tree, elements) = (rt.accessibility_json(), rt.elements());
-                let findings = crate::checks::a11y_findings(&tree, &elements);
+                let findings = crate::checks::a11y_findings(rt, &rt.elements());
                 assert!(
                     findings.is_empty(),
                     "{label} ({}): a11y findings: {findings:#?}",
@@ -2477,8 +2476,7 @@ mod tests {
         for _ in 0..3 {
             rt.frame(1.0 / 60.0);
         }
-        let (tree, elements) = (rt.accessibility_json(), rt.elements());
-        let findings = crate::checks::a11y_findings(&tree, &elements);
+        let findings = crate::checks::a11y_findings(&rt, &rt.elements());
         assert!(findings.is_empty(), "scanner a11y findings: {findings:#?}");
 
         let cancel_rect = el_rect(&rt, "scanner-cancel");

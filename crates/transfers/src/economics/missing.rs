@@ -205,14 +205,14 @@ impl Index {
             WHERE profile_id=?1 AND chain='bitcoin' AND network=?2 AND active IN (1,2)
             UNION ALL SELECT txid,payload_json,'{}',1,1,NULL,NULL FROM transaction_graph_cache
             WHERE schema_version=2 AND chain='bitcoin' AND network=?2").map_err(error)?;
-        for net in domains {
+        for network in domains {
             let domain = binding_json["domains"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|d| d["chain"] == "bitcoin" && field(d, "network") == net)
+                .find(|d| d["chain"] == "bitcoin" && field(d, "network") == network)
                 .map(|d| field(d, "domain_id"));
-            let mut cursor = stmt.query([profile, net]).map_err(error)?;
+            let mut cursor = stmt.query([profile, network]).map_err(error)?;
             while let Some(r) = cursor.next().map_err(error)? {
                 self.rows += 1;
                 if self.rows.is_multiple_of(256) {
@@ -225,7 +225,7 @@ impl Index {
                 if self.rows > MAX_ROWS || self.bytes > MAX_BYTES {
                     return Ok(false);
                 }
-                let key = (net.clone(), id.to_ascii_lowercase());
+                let key = (network.clone(), id.to_ascii_lowercase());
                 let asserted = r.get_ref(5).map_err(error)?.as_str().ok();
                 let occurrence = r.get_ref(6).map_err(error)?.as_str().ok();
                 let block = occurrence
@@ -235,7 +235,7 @@ impl Index {
                     })
                     .map(|(hash, _)| hash);
                 let row = json!({"asset":"BTC","external_id":id,"external_id_kind":"txid",
-                    "config_json":{"chain":"bitcoin","network":net},"raw_json":raw});
+                    "config_json":{"chain":"bitcoin","network":network},"raw_json":raw});
                 if r.get::<_, i64>(3).map_err(error)? != 1
                     || (asserted.is_some()
                         && binding_json["state"] == "bound"
@@ -268,20 +268,20 @@ impl Index {
         let mut count = 0;
         while let Some(row) = cursor.next().map_err(error)? {
             count += 1;
-            let net: String = row.get(0).map_err(error)?;
+            let network: String = row.get(0).map_err(error)?;
             let script: Option<String> = row.get(1).map_err(error)?;
             let hash: String = row.get(2).map_err(error)?;
             let n: i64 = row.get(3).map_err(error)?;
-            self.bytes += net.len() + hash.len() + script.as_ref().map_or(0, String::len);
+            self.bytes += network.len() + hash.len() + script.as_ref().map_or(0, String::len);
             if count > MAX_ROWS || self.bytes > MAX_BYTES {
                 return Ok(false);
             }
             if let Some(script) = script {
-                self.owned.insert((net.clone(), script));
+                self.owned.insert((network.clone(), script));
             }
             self.owned_points
-                .insert((net.clone(), format!("{hash}:{n}")));
-            self.known.entry((net, hash)).or_default();
+                .insert((network.clone(), format!("{hash}:{n}")));
+            self.known.entry((network, hash)).or_default();
         }
         Ok(true)
     }

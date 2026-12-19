@@ -19,6 +19,7 @@ struct Frame {
     key: vec4<f32>,          // key light direction (view space), w = intensity
     env: vec4<f32>,          // wall low, wall high, light gain, lobe width
     env2: vec4<f32>,         // refraction strength, blur mix, sheen gain, reflection light gain
+    optics: vec4<f32>,       // dark theme, swap phase (-1 at rest), reserved
     mats: array<Mat, 12>,
 };
 
@@ -32,6 +33,7 @@ struct VIn {
     @location(1) normal: vec3<f32>,
     @location(2) mat: u32,
     @location(3) part: u32,
+    @location(4) uv: vec2<f32>,
 };
 
 struct VOut {
@@ -39,6 +41,8 @@ struct VOut {
     @location(0) n: vec3<f32>,
     @location(1) @interpolate(flat) mat: u32,
     @location(2) @interpolate(flat) part: u32,
+    @location(3) uv: vec2<f32>,
+    @location(4) pos: vec3<f32>,
 };
 
 @vertex
@@ -50,6 +54,8 @@ fn vs(v: VIn) -> VOut {
     o.n = (f.rot * vec4<f32>(v.normal, 0.0)).xyz;
     o.mat = v.mat;
     o.part = v.part;
+    o.uv = v.uv;
+    o.pos = v.pos;
     return o;
 }
 
@@ -200,6 +206,17 @@ fn shade(mi: u32, n_in: vec3<f32>, frag: vec2<f32>, front: bool) -> vec3<f32> {
     return color;
 }
 
+// Cells stay attached to the glass as the panel resizes.
+fn cell_ink(p: vec2<f32>, size: f32) -> f32 {
+    let edge = abs(fract(p) - 0.5);
+    return 1.0 - smoothstep(size - 0.045, size + 0.045, max(edge.x, edge.y));
+}
+
+fn grain(cell: vec2<f32>) -> f32 {
+    let q = floor(cell);
+    return fract(0.13*q.x + 0.41*q.y + 0.319*q.x*q.y);
+}
+
 // Opaque pass (satin): tone-mapped, as shown; its resolve is also what the glass refracts.
 @fragment
 fn fs_opaque(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -212,16 +229,47 @@ fn fs_opaque(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
 @fragment
 fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let c = shade(o.mat, o.n, o.clip.xy, front);
+    var c = shade(o.mat, o.n, o.clip.xy, front);
+    // The light follows the surface, even on a bend. It expands from the
+    // common collar on both sides, never tracing one input into an output.
+    let x = o.uv.x;
+    let y = o.uv.y;
+    let dark = f.optics.x;
+    let phase = f.optics.y;
+    let dist = x - (phase * 1.55 - 0.26);
+    let sweep = exp(-dist * dist * 58.0);
+    if (o.mat == 4u) {
+        c += vec3<f32>(0.27) * (0.42 + sweep);
+    } else if (o.mat < 2u) {
+        let frost = o.mat == 1u;
+        let edge = smoothstep(0.75, 0.99, abs(y));
+        let pane = x + 0.07*y;
+        let blur = select(0.012, 0.12, frost);
+        let reflection = smoothstep(0.23-blur, 0.23+blur, pane) * (1.0-smoothstep(0.24, 0.59, pane));
+        let glint = exp(-pow(abs(pane - 0.68) / (0.031 + blur), 2.0));
+        let glass = c * select(mix(0.56, 0.23, dark), mix(0.64, 0.48, dark), frost);
+        let silver = vec3<f32>(0.96, 0.98, 1.0);
+        c = glass + silver * (0.032*(1.0-x) + 0.14*reflection + 0.045*glint);
+        // Fade fine cells into the last stretch of each ribbon. The rest
+        // of the face and its silver edges stay smooth throughout a swap.
+        let grid = o.pos.xy * 8.5;
+        let noise = grain(grid);
+        let fade = smoothstep(0.82, 0.995, x + (noise - 0.5) * 0.11);
+        let cell = cell_ink(grid, 0.38);
+        let pixels = c * 0.30 + silver * cell * (0.13 + 0.38 * noise);
+        c = mix(c, pixels, fade * (1.0 - edge) * (0.48 + 0.22 * sweep));
+        c += silver * (0.24*sweep + edge * mix(0.05, 0.53, dark) * (0.6 + reflection));
+    }
     return vec4<f32>(neutral(c), 1.0);
 }
 
-// Highlight sleeve: MeshBasicMaterial, opacity 0.42, only on the lit leg.
+// Highlight sleeve: MeshBasicMaterial, stronger at the rim, only on the lit leg.
 @fragment
 fn fs_sleeve(o: VOut) -> @location(0) vec4<f32> {
     if (f32(o.part) != f.sky.w) { discard; }
     let c = f.mats[o.mat].color.rgb;
-    return vec4<f32>(c * 0.42, 0.42);
+    let alpha = mix(0.18, 0.54, smoothstep(0.62, 0.98, abs(o.uv.y)));
+    return vec4<f32>(c * alpha, alpha);
 }
 
 // ---- Fullscreen helpers: separable blur of what lies behind the glass.

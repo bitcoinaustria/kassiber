@@ -4,8 +4,8 @@
 //! authenticated like every wallet change, since `deprecated` also decides which of two
 //! wallets claiming the same coins owns them (docs/reference/daemon.md): on a plaintext book the
 //! confirmation itself is the acknowledgement; an encrypted book's dialog asks for the
-//! passphrase (and Restore opens it too). An archived wallet's Status card says so instead of
-//! asking for a backend or a sync, and warns when it still holds bitcoin.
+//! passphrase (and Restore opens it too). The title flag explains the sync impact.
+//! The wallet menu remains the only restore action.
 
 use rune::{El, TextEdit, text};
 use serde_json::{Value, json};
@@ -273,69 +273,34 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     );
 }
 
-/// The Status card's rows for an archived wallet: what archiving means, with Restore, and an
-/// amber row while it still holds bitcoin. Nothing for an active wallet.
-pub fn status_rows(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
-    if !super::actions::is_deprecated(app, c) {
-        return Vec::new();
+/// Status only. Restoring a wallet stays behind its explicit menu action.
+pub(crate) fn flag(app: &App, tk: &Tk, narrow: bool) -> Option<El> {
+    if !super::super::tree::allowed(app) || super::super::focused(app) {
+        return None;
     }
-    let mut rows = vec![ui::status_row(
-        tk,
-        "wd-status-archived",
-        &I::FILE_ARCHIVE,
-        tk.muted_fg,
-        text(t("connections:detail.archive.rowTitle"))
-            .font(tk.tsm(400.0))
-            .color(tk.fg),
-        vec![ui::status_detail(
-            tk,
-            t("connections:detail.archive.rowBody"),
-            tk.muted_fg,
-        )],
-        vec![
-            button(
-                tk,
-                "wd-status-restore",
-                Variant::Outline,
-                Size::Xs,
-                Some(&I::UNDO_2),
-                &t("connections:detail.archive.restore"),
-                true,
-            )
-            .on_press(open),
-        ],
-    )];
-    if c.balance > 0.0 {
-        let (_, _, ink) = ui::amber(tk);
-        let amount = if app.prefs.hide_sensitive() {
-            crate::ui::hidden_amount()
-        } else {
-            super::btc(c.balance, 8, false)
-        };
-        rows.push(
-            ui::status_row(
-                tk,
-                "wd-status-archived-funds",
-                &I::TRIANGLE_ALERT,
-                ink,
-                text(tr(
-                    "connections:detail.archive.holdsTitle",
-                    &[("amount", &amount)],
-                ))
-                .font(tk.tsm(400.0))
-                .color(ink)
-                .wrap(),
-                vec![ui::status_detail(
-                    tk,
-                    t("connections:detail.archive.holdsBody"),
-                    tk.muted_fg,
-                )],
-                vec![],
-            )
-            .role("status"),
-        );
+    let c = super::current(app)?;
+    if c.is_backend() || !super::actions::is_deprecated(app, &c) {
+        return None;
     }
-    rows
+    let label = t("connections:detail.archive.rowTitle");
+    let status = if c.balance > 0. {
+        t("connections:workspace.archivedWithFunds")
+    } else {
+        label.clone()
+    };
+    let help = format!("{status} · {}", t("connections:detail.archive.rowBody"));
+    Some(
+        rune::row()
+            .key("wd-archive-flag")
+            .ml(tk.r(0.55))
+            .center_y()
+            .gap(tk.r(0.28))
+            .role("status")
+            .label(help.clone())
+            .help(help)
+            .child(crate::ui::ic(&I::FILE_ARCHIVE, tk.r(0.9), tk.muted_fg).a11y_hidden())
+            .children((!narrow).then(|| text(label).font(tk.txs(450.)).color(tk.muted_fg))),
+    )
 }
 
 #[cfg(test)]

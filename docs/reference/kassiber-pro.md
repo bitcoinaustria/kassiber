@@ -35,7 +35,7 @@ bash crates/kassiber-desktop/scripts/run.sh --demo-signet --lang de
 Turn on Pro in Settings to try the payment tools. The demo opens **Firmenkasse**, a synthetic 2-of-2 Signet wallet. Open **Atelier · Design**
 to see its verified witness and transaction graph. Select the speedometer
 to check RBF options. To spend unconfirmed change, open **UTXOs**. Use
-**Other wallets** to switch to **Betriebsausgaben**, a single-signature wallet.
+the wallet list to switch to **Betriebsausgaben**, a single-signature wallet.
 To test a new transaction, copy an address from the second wallet and create
 a draft in the first. You can review or export the unsigned PSBT. The example
 uses public test keys, fictitious coins and local EUR and USD prices. You
@@ -98,21 +98,25 @@ not use a sample wallet’s network to configure the book.
    starting the camera each require a separate action. Ledger Live CSV
    import has its own entry.
    **Address list** watches individual addresses.
-2. Choose **Single signature** or **Multisig**, then **Script type**.
+2. Under **Policy type**, choose **Single signature** or **Multisig**, then select the **Script type**.
+   Expand the **Script type** label to preview the script with local names
+   or slot numbers in place of public keys.
    Native SegWit is the default in both cases. Single signature also
    supports Taproot, nested SegWit and legacy. Multisig uses sorted keys
    and also supports nested SegWit and legacy. Legacy and nested SegWit
    wallets are watch-only even when Pro is enabled.
-   The multisig preset is 2 of 3. Choose a threshold from 1 through the
-   signer count. Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
+   The multisig preset is 2 of 3. Drag the left handle to set the required
+   signatures and the right handle to set the total number of signers.
+   **M of N** shows the count as you drag. Release to apply or press Escape to cancel.
+   The scale starts at 1–9 and grows by one when you reach its right edge.
+   You can also Tab to either handle and use the arrow keys.
+   Native and nested SegWit allow 2 to 16 signers. Legacy P2SH
    allows 2 to 15. Individual devices may support fewer keys.
    Pick a signer tab above the editor. Scroll the tabs horizontally, or
    for more than five signers search by number, name or fingerprint.
    Each signer accepts one
    public account and an optional local name, such as “Finance” or “Backup”. If you picked
    USB in the catalog, the first slot opens with that device selected.
-   The sliders button (**Advanced settings**) shows a script preview using
-   local names or slot numbers in place of public keys.
    For another slot, choose **USB device** to use USB.
    Check the device's account path. The default is account 0
    with coin type 0 on mainnet and 1 on test networks. Set **Account index**
@@ -137,7 +141,7 @@ not use a sample wallet’s network to configure the book.
    codes if prompted. Never enter private keys, PINs, seed words or wallet
    passphrases in Kassiber.
 3. Alternatively, choose **QR code or file** to scan a QR or open a file, or
-   **Paste xpub** to enter a public account key (xpub/tpub and matching
+   **Public account key** to paste a key (xpub/tpub and matching
    zpub/vpub or Zpub/Vpub for native SegWit, ypub/upub or Ypub/Upub for nested SegWit).
    Pasting a bare key reveals the master fingerprint and account path fields.
    An origin such as `[12345678/84'/1'/0']` before the key supplies both values.
@@ -159,7 +163,7 @@ not use a sample wallet’s network to configure the book.
    In multisig, import one public key per signer. **Next signer**
    advances to the next empty slot. Changing the threshold keeps your keys.
    Switching between single signature and multisig or changing the script
-   type clears them. Reducing the signer count removes the last slot.
+   type clears them. Reducing the signer count removes slots from the end.
    Kassiber asks before discarding entered keys. Choose **Review wallet** to check all
    the keys together. Name the wallet here. Check the threshold, every fingerprint and
    derivation, and compare the first receive and change addresses independently
@@ -258,8 +262,8 @@ signers, verification records and any Pro draft.
   Bitcoin transaction ID. Expand the row to open the individual records.
   The net change is blank when it cannot be computed reliably. Grouping
   does not decide whether a transfer is internal.
-- In the wallet sidebar, the arrow expands or collapses the account list.
-  Select a group name to see its shared transaction history and each
+- In the wallet sidebar, select a group to expand or collapse its accounts.
+  Choose **All accounts** in the group to see its shared transaction history and each
   account's share of a known positive total. **All wallets** covers the entire
   book. Scrolling loads older entries while the group and its journal version
   match. Choose **Manage accounts** to change membership, rename the wallet
@@ -278,13 +282,15 @@ receive, spend or inspect its signatures.
 
 ## Wallet details
 
-Opening a wallet replaces the main links in the sidebar with that wallet’s
-views. **All wallets** above the wallet name returns to the list and the main
-navigation. To switch directly, choose another wallet below the views. In
-larger lists, type to filter and press Enter to open the first matching
-wallet. When the sidebar is folded, select the wallet icon above the view
-icons to switch wallets. Switching views in the same wallet keeps the reading position and the
-last valid address search index. Leaving **UTXOs** clears the coin selection.
+Opening a wallet shows its name in the app toolbar and a list of wallets
+in the sidebar. **All wallets** returns to the full list and main navigation.
+Choose a wallet in place. Its tabs appear above the balance. Switching wallets
+keeps the sidebar filter, expanded groups and compatible view. In larger lists,
+type to filter and press Enter to open the first matching wallet. When the
+sidebar is folded, select the wallet icon to switch wallets.
+
+Switching views within one wallet keeps the reading position and the last
+valid address search index. Leaving **UTXOs** clears the coin selection.
 Privacy modes hide the list and keep the view selector available.
 Expand a BTCPay store or an account group to choose a wallet. A wallet that
 receives payments from several stores appears under each one. All entries for that wallet share the same history.
@@ -303,13 +309,20 @@ requests. For optional Electrum updates, see
 Select the balance to switch units. The overview shows the booked balance,
 its history from the first available observation and up to four recent
 transactions. A single balance appears as a point. Short histories use
-hourly or daily buckets. Longer histories open on the past year, with
-shorter ranges and **All** available. The chart uses local book data.
-**Details** holds sync coverage and its controls. Errors, checks and
-warnings about missing history stay visible on the wallet.
+hourly or daily buckets. Longer histories open on the past year if the monthly
+balance changed during that year. Otherwise they open on **All**. The chart uses local book data.
+The bell collects issues for the open wallet. **Details** holds sync
+coverage, recovery actions, balance comparisons and any legacy holdings
+hint. A small warning beside the balance opens the comparison. A scope
+limitation stays beside the last sync time. Archived wallets show a flag
+by the wallet name. Choose **More → Restore wallet** to restore one.
 
 On supported Bitcoin descriptors, both modes show **Addresses** and
-**Signers**. The overview shows the threshold and key count. The saved
+**Signers**. The overview shows the threshold and key count. **Details**
+shows the signing rule and script type with local signer names and master
+fingerprints. Select a key to expand its entry in **Signers**. Compare the
+fingerprint with the device independently. A label does not prove who holds
+a key. The saved
 draft and transaction rows show counts without names or fingerprints.
 Open an individual transaction to see the key labels recorded at each
 local check. **Signers** shows the current rule and key list alongside
@@ -333,7 +346,7 @@ its individual checks, also ten per page. When exactly one active outgoing
 record in this account matches, select its transaction ID to open that
 payment beside the history. Unmatched proposals retain their local checks.
 
-For Austrian books with current journals, the wallet overview can flag
+For Austrian books with current journals, the wallet details can flag
 possible tax-free legacy holdings. Only the book has a calculated tax-free
 amount. The flag does not assign a tax regime to individual coins.
 
@@ -369,7 +382,7 @@ the original bytes. You can paste a continuous address or its grouped form
 into the payment and comparison fields. For grouped addresses in an address
 list, paste one per line.
 
-Choose **Receive** in the wallet sidebar to open a page with the wallet name, QR code, address grouped
+Choose **Receive** beside the wallet tabs to open a page with the wallet name, QR code, address grouped
 in fours, network and receive index. A common BIP84 or BIP48 origin also
 shows the full path. Select the QR code to enlarge it in place. Select it
 again to restore its size. Select the address or **Copy address** to copy
@@ -519,13 +532,13 @@ Physical device and firmware compatibility still needs testing.
 
 ## Send
 
-Choose **Send** in the wallet sidebar or select BTC outputs in **UTXOs** first.
+Choose **Send** beside the wallet tabs or select BTC outputs in **UTXOs** first.
 Automatic selection uses confirmed coins only. To spend an unconfirmed
 output, [select it on its own](#speed-up-an-unconfirmed-transaction).
 The account and network stay visible through the four steps.
 You can finish in any compatible wallet from the review step.
 
-Both sidebars remain available on **Receive** and while editing an unsigned payment.
+The wallet list and tabs remain available on **Receive** and while editing an unsigned payment.
 The assistant panel stays hidden until you leave the page. Switching views or
 wallets discards unsaved edits. Review, signing and submission
 hide the sidebars and keep the account and network in view.
@@ -536,6 +549,13 @@ debit and review action in the bottom bar. Editing a transaction hides its
 previous total and graph until a matching local preview is available.
 Expand **Network fee** for fee options and mempool estimates. Open
 **Coin control and options** to inspect inputs and spending rules.
+For a single external payment at a fee rate, the preview flags the link
+created by spending several inputs together. If one selected input covers
+the payment and current fee, **Try this input alone** keeps the smallest
+qualifying input and switches to manual selection. The local builder must
+recalculate fees, change and policy checks. Review the new preview or
+change the inputs in coin control. This action never approves a payment.
+
 During signing, wide windows show keys, USB devices and PSBT exchange
 beside the transaction details. Narrow windows show signing options first.
 The bottom action bar stays in view while you scroll.

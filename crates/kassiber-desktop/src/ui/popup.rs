@@ -1,7 +1,7 @@
 //! One behaviour for every dropdown menu and select list: Radix `DropdownMenu` and `Select` as
 //! the web configures them (components/ui/dropdown-menu.tsx, select.tsx; no call site sets
-//! `loop`). Call sites keep drawing their own trigger, rows and surface (each was matched to its
-//! Tauri pixels); this module adds what the Radix primitives do around them:
+//! `loop`). Call sites supply the trigger and row contents. Menus and selects share a frame,
+//! row highlights and the following interactions:
 //!
 //! - **Trigger** ([`trigger`]): `aria-expanded`; Enter/Space/press toggle; ArrowDown opens a
 //!   menu, ArrowDown/ArrowUp open a select (Radix `OPEN_KEYS`); it records whether the keyboard
@@ -31,11 +31,76 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col};
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, Shadow, Tx, col, row};
 use rune_kit::Placement;
 
 use crate::app::App;
+use crate::gpu::Frost;
 use crate::theme::Tk;
+
+/// One surface for action menus, submenus and listboxes. Keep the content
+/// legible over text, charts and bright highlights in either theme.
+pub fn frame(tk: &Tk, content: El) -> El {
+    let fill = if tk.dark {
+        tk.popover.mix(tk.fg, 0.014)
+    } else {
+        tk.popover
+    };
+    content
+        .radius(tk.r(0.75))
+        .frost(fill.alpha(0.96), 16.)
+        .border(1., tk.fg.alpha(if tk.dark { 0.115 } else { 0.09 }))
+        .box_shadow(Shadow {
+            y: 2.,
+            blur: 6.,
+            spread: -1.,
+            color: Color::BLACK.alpha(if tk.dark { 0.28 } else { 0.08 }),
+            ..Shadow::default()
+        })
+        .box_shadow(Shadow {
+            y: 12.,
+            blur: 30.,
+            spread: -8.,
+            color: Color::BLACK.alpha(if tk.dark { 0.65 } else { 0.22 }),
+            ..Shadow::default()
+        })
+}
+
+/// Fixed-width menus already reserve this gutter in their column arithmetic.
+pub fn padded_frame(tk: &Tk, content: El) -> El {
+    frame(tk, content.padding(tk.r(0.25) + 1.))
+}
+
+/// Keep the leading edge of each option aligned with its field. Reserve the
+/// same trailing space on every row so changing the selection never resizes it.
+pub fn option(tk: &Tk, label: &str, checked: bool) -> El {
+    use super::oneline::{Cut, revealed};
+    row()
+        .w_full()
+        .min_h(tk.r(2.))
+        .center_y()
+        .pl(tk.r(0.625))
+        .pr(tk.r(2.125))
+        .role("option")
+        .checked(checked)
+        .label(label.to_owned())
+        .child(
+            revealed(label.to_owned(), Cut::of(label))
+                .font(tk.tsm(if checked { 500. } else { 400. }))
+                .color(tk.fg),
+        )
+        .children(checked.then(|| {
+            row()
+                .absolute(0., 0.)
+                .w_full()
+                .h_full()
+                .center_y()
+                .justify_end()
+                .pr(tk.r(0.625))
+                .a11y_hidden()
+                .child(super::ic(&crate::icons::CHECK, tk.r(0.9375), tk.fg))
+        }))
+}
 
 /// Which Radix primitive a popup stands for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -378,15 +443,21 @@ impl Popup {
 
     /// The finished list (`container` with the role, rows and initial focus; it scrolls) and the
     /// key handler to put on the surface (the modal element focus stays inside).
-    pub fn finish(self, container: El) -> (El, KeyHandler) {
+    pub fn finish(self, tk: &Tk, container: El) -> (El, KeyHandler) {
         let initial = self.initial();
         let list_key = self.list_key;
+        let highlight = tk.popover.mix(tk.fg, if tk.dark { 0.055 } else { 0.115 });
         let children = self.children.into_iter().map(|(i, el)| {
-            if i.is_some() && i == initial {
-                el.autofocus()
-            } else {
-                el
+            let Some(index) = i else { return el };
+            let item = &self.items[index];
+            let mut el = el.radius(tk.r(0.4375));
+            if item.enabled {
+                el = el.hover(highlight).focus_highlight(highlight);
+                if self.kind == Kind::Listbox && item.selected {
+                    el = el.fill(super::button::soft_fill(tk));
+                }
             }
+            if i == initial { el.autofocus() } else { el }
         });
         let mut list = name(
             self.kind,
@@ -434,7 +505,7 @@ impl Popup {
         ));
         let max_h = self.max_h;
         let kind = self.kind;
-        let (list, keys) = self.finish(container);
+        let (list, keys) = self.finish(tk, container);
         // The viewport shrinks to the room the window leaves (its `shrink` zeroes only its own
         // minimum width; the list inside keeps the call site's).
         let mut list = col()
@@ -534,7 +605,7 @@ impl Popup {
             .map(|(k, _)| k.clone())
             .unwrap_or_default();
         let max_h = self.max_h;
-        let (list, keys) = self.finish(container);
+        let (list, keys) = self.finish(tk, container);
         let body = match max_h {
             Some(h) => col()
                 .shrink()

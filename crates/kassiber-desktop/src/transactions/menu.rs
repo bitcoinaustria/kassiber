@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, El, Shadow, col, el, row, text};
+use rune::{Color, El, col, el, row, text};
 use rune_kit::Placement;
 
 use super::Popup;
@@ -58,20 +58,8 @@ fn entry_h(tk: &Tk, _e: &Entry) -> f32 {
     row_h(tk)
 }
 
-/// `kb-glass-popover rounded-md border bg-popover p-1`, with the glass popover's drop shadow.
 pub fn surface(tk: &Tk, content: El) -> El {
-    content
-        .padding(tk.r(0.25) + 1.0)
-        .radius(tk.r(0.375))
-        .fill(tk.popover)
-        .border(1.0, tk.fg.alpha(0.10))
-        .box_shadow(Shadow {
-            y: if tk.dark { 18.0 } else { 16.0 },
-            blur: if tk.dark { 44.0 } else { 40.0 },
-            spread: -18.0,
-            color: Color::BLACK.alpha(if tk.dark { 0.8 } else { 0.55 }),
-            ..Shadow::default()
-        })
+    crate::ui::popup::padded_frame(tk, content)
 }
 
 fn base_row(tk: &Tk, key: String, label: &str) -> El {

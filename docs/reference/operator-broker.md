@@ -159,6 +159,23 @@ neither be replaced nor ended, nor lose its mode. The desktop ends its
 session on lock, quit, book switch (`ui.profiles.switch`), project switch, or
 expiry; see [MCP](mcp.md#books-and-encrypted-databases).
 
+When desktop agent access starts a new broker, that broker exits after
+the last client disconnects and a quiet interval passes. It checks every
+two seconds and needs two consecutive idle checks with no connections
+between them. The same check as `operator stop` protects terminal leases,
+running and queued operations, project transitions and pending cleanup.
+Agent calls get up to ten seconds from completion for a final status poll.
+Cache eviction can shorten this period. Revocation immediately withholds output.
+
+If a terminal also ran commands under its own lease on that broker,
+the broker stays available while it holds any of those results, even
+after the lease ends. Reading status or requesting cancellation cannot
+prove that a command's caller received its output. The bounded cache can
+evict results, but it has no time limit. Once all work and leases have
+ended, use `kassiber operator stop` to discard the remaining results and exit.
+If the desktop connects to a broker already running for the terminal,
+the terminal retains control of its lifetime.
+
 On macOS, an enrolled operator-specific Keychain item may authorize an unlock
 after Touch ID through the signed desktop app's native LocalAuthentication
 path. The broker starts the helper with a broker-created inherited output pipe.
@@ -196,16 +213,36 @@ failure cleanup.
 The first CLI invocation in a login session may have started a broker without
 the signed app's native helper environment. A later signed-app Touch ID command
 atomically requests an idle broker handoff and starts a replacement that
-inherits the helper. The handoff is refused while any lease, operation,
+inherits the helper. If the broker has already exited when the CLI tries
+to connect for handoff, the CLI skips the restart request and verifies
+the replacement's helper identity as usual.
+The handoff is refused while any lease, operation,
 project transition, or ownership cleanup is active; lock active leases and
 wait for work to finish before retrying. No accepted operation is interrupted
 and terminal result caches are the only state discarded with the old broker
 generation.
 
+For both handoff and explicit stop, a broker advertising
+`generation_bound_restart` in its ping reply accepts `restart_generation`
+only for the generation that answered the ping. A successor refuses a stale
+request with `operator_broker_changed` before touching its cached results.
+An older successor rejects the unknown action. The client never retries
+that request as an unqualified restart.
+
+Older clients use `restart_for_native_auth` without identifying the broker
+they inspected. A current broker accepts this request only when idle with
+an empty result cache. If the broker is idle but still holds results,
+it returns `operator_broker_generation_required`. Collect any needed
+results, then use the current CLI to stop the broker.
+A current client still uses the legacy command when the original
+ping came from an older broker. Older brokers cannot enforce this safeguard.
+
 `kassiber operator stop` ends an idle broker of any build that speaks the
 same protocol, through the same handoff check, and reports `broker: stopping`;
 it is refused with `operator_broker_busy` while a lease or operation is live,
-so lock first. It is an admin command. An absent broker is not an error.
+so lock first. It is an admin command. An absent broker is not an error,
+including when it exits between the ping and the stop connection. A timeout
+or lost reply does not establish that the broker stopped.
 
 ## Several builds on one machine
 
@@ -268,8 +305,19 @@ The broker is one process per logged-in OS user.
 Runtime directories are created without following symlinks, must be owned by
 the current user, and allow no group/other access. Named-pipe creation is the
 single-instance election on Windows. Unix uses a separate owner-only,
-non-blocking startup lock across stale probing, bind, and listen. A failed
-election connects to the winner; stale Unix socket files are removed only by
+non-blocking startup lock across stale probing, bind, and listen. On both
+platforms the client tries to connect to the winner. If its candidate lost
+the election and the endpoint is absent, the client retries startup with
+backoff within the original deadline, before sending an unlock or command.
+If the endpoint disappears after a successful ping, an unlock, mode change
+or Touch ID configuration can repeat startup and the build check once before
+connecting again. This retry only covers an absent endpoint before the first
+request frame. A connection can also close before admission. Once connected,
+the client cannot tell whether the broker read the request and never
+automatically repeats it after a lost reply.
+The launcher waits for each detached child on a separate thread so the OS
+can release its process entry if the desktop stays open after a lock.
+Stale Unix socket files are removed only by
 the startup-lock holder after an ownership/permission check, and listener
 shutdown unlinks only the exact socket inode it created.
 
@@ -455,6 +503,13 @@ mutation before retrying it.
 A client disconnect does not cancel accepted work. Running cancellation is
 advertised only where a command has a cooperative cancellation contract;
 otherwise cancel returns an accurate `not_cancellable` result.
+If Ctrl-C arrives during a CLI status poll, the CLI delivers any final
+result that poll returns. It requests cancellation if work is still pending
+or the connection drops during the poll. Without Ctrl-C, a lost connection
+still reports `result_unknown` with reason `broker_unreachable`.
+If the submission reply is lost, the CLI uses a final result recovered
+during reconciliation directly. When reconciliation can only report an
+unknown outcome, it leaves the retained status for explicit inspection.
 
 Lock or expiry immediately drains and cancels queued work, wipes its staged
 secrets, and releases queue capacity. A running child is allowed to finish or

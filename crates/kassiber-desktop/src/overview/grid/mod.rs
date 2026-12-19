@@ -2,7 +2,7 @@
 //! keeps its fixed layout): a uniform grid of square tiles with equal gutters, each widget at
 //! one of a few fixed sizes ([`model::Size`]), packed in reading order. A click on a tile opens
 //! the widget's destination; a secondary click opens its menu (size, remove, edit). A long
-//! press, the menu or the page's Edit button starts edit mode ([`edit`]): tiles wiggle, drag to
+//! press, the menu or More actions starts edit mode ([`edit`]): tiles wiggle, drag to
 //! reorder, carry a remove badge and a size control, and the gallery ([`gallery`]) adds more.
 //! A widget that is not placed is not mounted.
 
@@ -20,7 +20,7 @@ use std::rc::Rc;
 use rune::{Anim, Color, Cx, El, Icon, KeyEvent, Shadow, Spring, Tx, col, text};
 use rune_kit::Placement;
 
-pub use edit::{Edit, edit_actions, edit_button, poll};
+pub use edit::{Edit, edit_actions, enter as enter_edit, poll};
 use model::{Cell, Layout, Size, WidgetId, pack, rows};
 
 use super::menu::{self, Entry};
@@ -452,8 +452,7 @@ pub fn view(
     let total = geo.total(rows(&cells));
     let mut grid = col()
         .key("ov-grid")
-        // A dock can change both the page inset and the grid width. Land the
-        // grid with its resized tiles while keeping their reorder animations.
+        // Resize the grid with the dock while keeping tile reorder animations.
         .frame_motion(Anim::INSTANT)
         .role("group")
         .label(copy::grid_aria())
@@ -650,10 +649,14 @@ pub fn mount_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             (if app.ov.edit.on {
                 "overview-done"
             } else {
-                "overview-edit"
+                "ov-grid"
             })
             .to_owned(),
-            Placement::BottomEnd,
+            if app.ov.edit.on {
+                Placement::BottomEnd
+            } else {
+                Placement::BottomStart
+            },
         ),
     };
     menu::mount(
