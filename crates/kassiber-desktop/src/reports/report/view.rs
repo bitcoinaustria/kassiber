@@ -16,7 +16,7 @@ use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths
 use crate::theme::Tk;
 use crate::ui::button::{self as w, Size, Variant};
 use crate::ui::table::{EDGE, PX};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 use crate::wallets::coverage;
 
 pub(super) fn hexc(s: &str) -> Color {
@@ -500,6 +500,8 @@ pub(super) fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow
     )
     .role("link")
     .label(name)
+    .fill(rune::Color::TRANSPARENT)
+    .group_fill(tk.sky.solid.alpha(0.13))
     .help(label)
     .on_press(move |a: &mut App| a.navigate(&href))
 }
@@ -784,7 +786,7 @@ fn breakdown(
         }
         for row_ in &g.rows {
             let key = format!("rep-row-{}", row_.key);
-            let mut r = row().w_full().hover(tk.muted.alpha(0.35));
+            let mut r = row().w_full().reveal_group().hover(tk.muted.alpha(0.35));
             if austrian {
                 let empty = row_.transaction_count == 0 && row_.amount.unwrap_or(0.0).abs() < 0.005;
                 let ink = if row_.attention && !empty {
@@ -860,7 +862,7 @@ fn breakdown(
                     if inc {
                         text(s).font(tnum(tk.tsm(400.0))).color(tk.muted_fg)
                     } else {
-                        sensitive(s, tnum(tk.tsm(400.0)), tk.muted_fg, hidden)
+                        sensitive(s, tnum(tk.tsm(400.0)), tk.muted_fg, hidden).group_color(tk.fg)
                     }
                 };
                 let mut i = 0;

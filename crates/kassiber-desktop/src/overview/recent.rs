@@ -10,7 +10,7 @@ use crate::icons as I;
 use crate::model::{self, Flow, RecentRow, RowTitle, Snapshot, TxStatus};
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed_sensitive};
-use crate::ui::{hairline, ic, sensitive};
+use crate::ui::{hairline, ic, reveal::Reveal, sensitive};
 
 use super::grid::frame::{self, Slot};
 use super::grid::model::{Size, WidgetId};
@@ -240,6 +240,7 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
     let href = format!("/transactions?tx={}", r.id);
     // The rows share the slot's height; the tile's padding is their inset.
     let line = row()
+        .reveal_group()
         .key(slot.key(format!("recent-row-{i}")))
         .w_full()
         .min_w(0.0)
@@ -260,6 +261,7 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
                 .radius(tk.r(0.375))
                 .fill(chip.bg)
                 .border(1.0, chip.ring)
+                .group_border(chip.fg)
                 .a11y_hidden()
                 .child(ic(flow_icon(r.flow), tk.r(0.875), chip.fg)),
         )
@@ -270,9 +272,13 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
                 .child(counterparty_el(tk, &r.title, line1, hide))
                 .child(meta),
         )
-        .child(col().items_end().pl(tk.r(0.5)).child(amount).child(
-            sensitive(secondary, small.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125)),
-        ))
+        .child(
+            col().items_end().pl(tk.r(0.5)).child(amount).child(
+                sensitive(secondary, small.features("'tnum' 1"), tk.muted_fg, hide)
+                    .group_color(tk.fg)
+                    .mt(tk.r(0.125)),
+            ),
+        )
 }
 
 /// A row's title text: its wallet or counterparty, a transfer's "from -> to", or the
@@ -328,7 +334,7 @@ pub fn counterparty_el(tk: &Tk, title: &RowTitle, style: TextStyle, hide: bool) 
         .max_w(whole)
         .gap(gap)
         .child(side(from, keep_to))
-        .child(text("->").font(style).color(tk.fg))
+        .child(text("->").font(style).color(tk.fg).group_color(tk.sky.text))
         .child(side(to, keep_from));
     if hide {
         title

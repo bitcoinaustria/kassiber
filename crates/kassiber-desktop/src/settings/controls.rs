@@ -13,6 +13,7 @@ use crate::txdetail::widgets::{Size, Variant};
 use crate::ui::fields::{field, form_kit};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
+use crate::ui::reveal::Reveal;
 
 /// Only an explicit press hands the fixed URL to the system browser.
 pub(super) fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
@@ -267,6 +268,7 @@ pub fn srow_a(
         row().center_y()
     }
     .w_full()
+    .reveal_group()
     .py(tk.r(0.9375))
     .gap(tk.r(if stacked { 0.625 } else { 1.5 }))
     .child(left);
@@ -284,7 +286,11 @@ pub fn srow_a(
 
 /// A description line (`text-sm text-muted-foreground`).
 pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
-    Some(muted(tk, s).font(tk.txs(400.0).lh(tk.r(1.125))))
+    Some(
+        muted(tk, s)
+            .font(tk.txs(400.0).lh(tk.r(1.125)))
+            .group_color(tk.fg),
+    )
 }
 
 /// A press handler only while enabled.
@@ -508,7 +514,7 @@ pub fn copy_row(
         .color(tk.muted_fg)
         .wrap_anywhere();
     let controls = value
-        .map(|v| vec![copy_button(app, tk, key, v, copy_label)])
+        .map(|v| vec![copy_button(app, tk, key, v, copy_label).reveal_hint()])
         .unwrap_or_default();
     srow_a(app, tk, label, Some(d), controls, anchor)
 }
@@ -516,6 +522,7 @@ pub fn copy_row(
 /// A mono snippet (a command or a config file) in a muted box, wrapped, with its copy button.
 pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String) -> El {
     row()
+        .reveal_group()
         .w_full()
         .gap(tk.r(0.5))
         .radius(tk.r(0.375))
@@ -535,7 +542,7 @@ pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String)
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(copy_button(app, tk, key, code.to_owned(), copy_label))
+        .child(copy_button(app, tk, key, code.to_owned(), copy_label).reveal_hint())
 }
 
 /// `SettingsDisclosure`: a folded group box (`<details>`), chevron rotating when open.
@@ -551,6 +558,7 @@ pub fn disclosure(
     let open = crate::settings::is_open(app, key, default_open);
     let k = key.to_owned();
     let summary = row()
+        .reveal_group()
         .key(format!("{key}-summary"))
         .w_full()
         .px(tk.r(1.0))
@@ -562,15 +570,18 @@ pub fn disclosure(
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| crate::settings::toggle_open(a, &k, default_open))
-        .child(ic(
-            if open {
-                &I::CHEVRON_DOWN
-            } else {
-                &I::CHEVRON_RIGHT
-            },
-            tk.r(1.0),
-            tk.muted_fg,
-        ))
+        .child(
+            ic(
+                if open {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                },
+                tk.r(1.0),
+                tk.muted_fg,
+            )
+            .group_color(tk.sky.text),
+        )
         .child(title.grow(1.0).min_w(0.0));
     let mut b = col()
         .key(key.to_owned())

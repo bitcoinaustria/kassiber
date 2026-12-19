@@ -27,6 +27,17 @@ Compact filters fit a toolbar. Transaction amounts use a taller field so
 the value and its unit remain easy to scan. Search inside an existing
 palette header uses the header as its frame.
 
+Hover over a row or move keyboard focus to a control in it to see
+secondary details in place. Transactions reveal short IDs and price
+sources. Payment matches show the trade and spot rates when both are
+available. Smart Import highlights files in the same suggested set.
+In Journals, focusing an entry type highlights matching rows before
+you filter. On an expanded payment path each station highlights its
+immediate connections, preserving the evidence line styles. These
+previews use the data on screen and leave selection, approvals and
+privacy settings unchanged. The [shared transitions](../../crates/kassiber-desktop/src/ui/reveal.rs)
+follow the system's reduced motion preference.
+
 The Tauri 2 + React shell it replaced was removed; commit
 `1c8065d4b676675076a8ca593963e2d4a121b43b` is the last that contains it. The
 [original stack decision](../plan/01-stack-decision.md) and
@@ -606,7 +617,10 @@ keeps your place. **Next review** includes other review reasons too.
 Select a card or an individual incoming or outgoing label to inspect
 events in chronological order. A card previews the first gap if present,
 otherwise the first event, and counts any others. Arrows connect visible
-wallet legs of the same pair. Fit and zoom change date density.
+wallet legs of the same pair. Hover or focus a card to trace those
+legs and their wallet labels. Select the card to keep the trace
+highlighted while inspecting the events. Select it again to release it.
+Fit and zoom change date density.
 The pencil opens classification. A paired transaction can appear in both
 wallet lanes and counts once in the overall selection.
 The timeline shows observed activity without adding amounts across assets

@@ -13,6 +13,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::Variant;
+use crate::ui::reveal::Reveal;
 use crate::ui::surface;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -750,6 +751,12 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot) -> El {
     }
 }
 
+// Preview the exact same group the filter will select. Transfer fees
+// remain separate from the two directions of a transfer.
+fn mix_key(kind: &str) -> String {
+    format!("lg-mix-{}", display_type(kind))
+}
+
 fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> El {
     let hidden = app.prefs.hide_sensitive();
     // The type totals are journal `gain_loss` sums, in the book's currency.
@@ -796,7 +803,8 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
         // A card that is a choice (docs/buttons.md "stay special"): the chosen one in the stat
         // tiles' fill, no tinted border.
         let mut b = col()
-            .key(format!("lg-mix-{}", e.kind))
+            .key(mix_key(&e.kind))
+            .reveal_shared(mix_key(&e.kind))
             .w(item_w)
             .px(tk.r(0.75))
             .py(tk.r(0.625))
@@ -836,7 +844,8 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
                         tk.primary
                     } else {
                         tk.muted_fg.alpha(0.7)
-                    }),
+                    })
+                    .group_fill(if active { tk.primary } else { tk.sky.solid }),
             )
             .child(el().w(0.0).grow(1.0 - frac));
         b = b
@@ -855,7 +864,8 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
                             .child(
                                 text(rows_label)
                                     .font(tnum(tk.txs(400.0)))
-                                    .color(tk.muted_fg),
+                                    .color(tk.muted_fg)
+                                    .group_color(tk.fg),
                             ),
                     )
                     .child(crate::ui::table::num(
@@ -1046,7 +1056,7 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
         }
         let mut kind_cell = col()
             .min_w(0.0)
-            .child(tb::cell_text(type_label.clone(), sm, tk.fg));
+            .child(tb::cell_text(type_label.clone(), sm, tk.fg).group_color(tk.sky.text));
         if is_transfer_direction(&e.kind) {
             kind_cell = kind_cell.child(tb::cell_text(side(&e.kind), xs, tk.muted_fg));
         }
@@ -1080,6 +1090,7 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
             ),
         ];
         let mut r = tb::tr(tk, i + 1 == n)
+            .reveal_shared(mix_key(&e.kind))
             .items_stretch()
             .children(cells)
             .key(format!("lg-row-{i}"));
