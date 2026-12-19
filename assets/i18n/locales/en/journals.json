@@ -557,6 +557,7 @@
       "missing_wallet_history": "Wallet history missing",
       "missing_chain_evidence": "Chain evidence incomplete",
       "missing_price": "Price missing",
+      "unpaired_transfer": "Unpaired transfer",
       "missing_acquisition_history": "Acquisition history missing",
       "needs_decision": "Needs your decision",
       "unsupported": "Not supported yet",

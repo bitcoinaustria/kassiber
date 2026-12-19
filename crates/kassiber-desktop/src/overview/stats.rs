@@ -295,7 +295,7 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
             );
             mask(pct, app.prefs.hide_shares())
         });
-    let status_color = if warning_href.is_some() {
+    let status_color = if warning_href.is_some() || stat.issue.is_some() {
         tk.warn.solid
     } else if stat.positive {
         tk.good.solid
@@ -335,18 +335,25 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -> El
             .min_w(0.0)
             .gap(tk.r(0.375))
             .center_y()
-            .child(sensitive(
-                status_text,
-                rune::TextStyle {
-                    weight: 500.0,
-                    ..caption_style
-                },
-                status_color,
-                hide && stat.status.is_none(),
-            ))
+            .children(issue_text.is_none().then(|| {
+                sensitive(
+                    status_text,
+                    rune::TextStyle {
+                        weight: 500.0,
+                        ..caption_style
+                    },
+                    status_color,
+                    hide && stat.status.is_none(),
+                )
+            }))
             .child(
                 if stat.issue.is_some() {
-                    sensitive(note, caption_style, tk.muted_fg, hide)
+                    sensitive(
+                        note,
+                        caption_style,
+                        status_color,
+                        hide && c.basis_uncovered_msat.is_some_and(|n| n > 0.),
+                    )
                 } else {
                     text(note).font(caption_style).color(tk.muted_fg)
                 }

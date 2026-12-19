@@ -1594,23 +1594,18 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
         .as_u64()
         .map(|n| n as usize)
         .unwrap_or(list.len());
-    let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .key("txs-export-blocked")
         .w_full()
         .padding(tk.r(1.0))
         .gap(tk.r(0.75))
-        .radius(tk.r(0.5))
-        .border(1.0, hexc("#f59e0b").alpha(0.4))
-        .border_layout()
-        .fill(hexc("#f59e0b").alpha(0.1))
         .role("alert")
         .child(
             row()
                 .w_full()
                 .gap(tk.r(0.625))
                 .items_start()
-                .child(ic(&I::SHIELD_ALERT, tk.r(1.0), amber).mt(tk.r(0.125)))
+                .child(ic(&I::SHIELD_ALERT, tk.r(1.0), tk.warn.text).mt(tk.r(0.125)))
                 .child(
                     col()
                         .grow(1.0)
