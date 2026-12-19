@@ -1024,8 +1024,8 @@ mod switch_tests {
 
     #[test]
     fn changing_row_layout_drops_old_measurements_for_offscreen_transactions() {
-        let extent = |wide: bool, visit_middle: bool| {
-            let size = (if wide { 1450. } else { 560. }, 900.);
+        let extent = |from: f32, to: f32, visit_middle: bool| {
+            let size = (from, 900.);
             let spec = rune::AppSpec::new(
                 "transactions",
                 size,
@@ -1043,7 +1043,8 @@ mod switch_tests {
                     .map(|i| {
                         json!({
                             "id": format!("row-{i}"), "date": "2026-01-02",
-                            "account": "Cold storage", "amountSat": 123456789, "conf": 0
+                            "account": "Long-term cold storage for family savings",
+                            "amountSat": 123456789, "conf": 0
                         })
                     })
                     .collect();
@@ -1055,7 +1056,7 @@ mod switch_tests {
                 }
             };
             settle(&mut rt);
-            assert_eq!(rt.find("txs-head-status").is_some(), wide);
+            assert_eq!(rt.find("txs-head-status").is_some(), from == 1450.);
             if visit_middle {
                 rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 8500.));
                 settle(&mut rt);
@@ -1063,9 +1064,9 @@ mod switch_tests {
                 rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 0.));
                 settle(&mut rt);
             }
-            rt.set_viewport((if wide { 560. } else { 1450. }, 900.), 1.);
+            rt.set_viewport((to, 900.), 1.);
             settle(&mut rt);
-            assert_eq!(rt.find("txs-head-status").is_none(), wide);
+            assert_eq!(rt.find("txs-head-status").is_some(), to == 1450.);
             let height = rt
                 .elements()
                 .iter()
@@ -1075,8 +1076,14 @@ mod switch_tests {
             assert!(height > 10000., "{height}");
             height
         };
-        for wide in [true, false] {
-            assert_eq!(extent(wide, false), extent(wide, true));
+        // The narrow pair stays stacked with the same status/amount layout,
+        // but the wallet and date need a second line at the smaller width.
+        for (from, to) in [(560., 465.), (465., 560.), (1450., 560.), (560., 1450.)] {
+            assert_eq!(
+                extent(from, to, false),
+                extent(from, to, true),
+                "{from} to {to}"
+            );
         }
     }
 

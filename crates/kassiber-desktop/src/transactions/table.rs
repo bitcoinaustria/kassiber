@@ -32,6 +32,8 @@ const W_ACTIONS: f32 = 48.0;
 const W_LEAD: f32 = 236.;
 /// A row with a pricing summary: p-2, a 1.5 rem chip, 0.25 rem, two 1 rem lines, p-2, the border.
 const ROW_EST: f32 = 69.3;
+/// Two lines of transaction details with padding and border, before wrapping.
+const ROW_EST_COMPACT: f32 = 59.0;
 /// `MISSING_FIAT_LABEL` (lib/currency.ts), translated.
 fn unpriced() -> String {
     t("common:state.unpriced")
@@ -1696,14 +1698,15 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let mut c = cols(width, tk.rem / 16.);
     // The title shares its line only with the actions when stacked. The status and amount
     // wrap below it, so even a wide chat dock leaves both in view.
+    let fixed = c.fixed();
     let min = if c.stacked {
         sc(tk, W_LEAD)
     } else {
-        c.fixed() + sc(tk, W_LEAD)
+        fixed + sc(tk, W_LEAD)
     };
     let (table_w, overflow) = crate::ui::table::fit(width, min);
     c.route_w = (table_w
-        - c.fixed()
+        - fixed
         - 2.0 * tk.r(0.5)
         - tk.r(crate::ui::table::LEAD)
         - tk.r(crate::ui::table::LEAD_GAP))
@@ -1715,7 +1718,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Rune keeps measured heights by transaction ID, including offscreen rows.
     // A changed per-row baseline invalidates those measurements without losing
     // the scroll anchor. The uniform estimate alone only affects unvisited rows.
-    let mut row_height = sc(tk, ROW_EST);
+    // The wallet and date can wrap even when the same columns fit. Budget
+    // up to one more metadata line as the leading cell approaches its minimum.
+    // A version change alone only rescans the supplied heights in Rune.
+    let wrap = (min - fixed) / (table_w - fixed);
+    let baseline = if c.pricing { ROW_EST } else { ROW_EST_COMPACT };
+    let mut row_height = sc(tk, baseline) + tk.r(1.125) * wrap;
     if c.stacked {
         row_height += tk.r(3.0); // Amount and status below the title, plus bottom inset.
         if table_w < sc(tk, W_STATUS + W_AMOUNT) + tk.r(1.5) {
