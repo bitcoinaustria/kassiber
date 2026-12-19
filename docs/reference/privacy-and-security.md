@@ -89,6 +89,11 @@ in memory. **Save PDF…** writes it only to a new file chosen by the user.
 An authorized assistant or MCP report export saves a new receipt in the
 book's managed reports directory. The tool returns the file type, page
 count, byte count and save status without the path or document contents.
+Both save paths sync a private temporary file, publish it without replacing
+an existing name and sync the enclosing directory on non-Windows systems.
+If the directory sync fails, the PDF is already visible and may be lost
+after a system crash. A managed export can also report an error after
+writing the PDF if the database commit or MCP book cleanup fails.
 If saving is interrupted, check the selected location or the book's reports
 directory before retrying. The complete file can already be there even
 when the app has not acknowledged the save. Another managed export creates

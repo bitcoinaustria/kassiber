@@ -10,6 +10,8 @@
     "save": "Save PDF…",
     "failed": "No confirmation is available for this entry. Check its status and network.",
     "unsplitDebit": "Only the total debit is known. Kassiber needs the payment amount before fees to issue a confirmation.",
+    "exists": "A file with this name already exists. Check it before saving another copy.",
+    "syncFailed": "The PDF was written, but Kassiber could not confirm the folder update. Check the file before trying again.",
     "writeFailed": "Could not save the PDF. Choose a new filename ending in .pdf."
   },
   "collateral": {

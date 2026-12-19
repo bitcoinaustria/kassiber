@@ -10,6 +10,8 @@
     "save": "PDF speichern …",
     "failed": "Für diesen Eintrag ist keine Bestätigung verfügbar. Prüfe den Buchungsstatus und das Netzwerk.",
     "unsplitDebit": "Nur die gesamte Abbuchung ist bekannt. Für eine Bestätigung braucht Kassiber den Zahlungsbetrag ohne Gebühr.",
+    "exists": "Eine Datei mit diesem Namen ist schon vorhanden. Prüfe sie, bevor du eine weitere Kopie speicherst.",
+    "syncFailed": "Die PDF wurde geschrieben. Kassiber konnte das Speichern im Ordner nicht bestätigen. Prüfe die Datei vor einem erneuten Versuch.",
     "writeFailed": "Die PDF konnte nicht gespeichert werden. Wähle einen neuen Dateinamen mit der Endung .pdf."
   },
   "collateral": {

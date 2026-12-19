@@ -88,12 +88,66 @@ fn managed_confirmation_saves_the_preview_pdf_and_returns_only_metadata() {
     assert!(get(&sheet(c, &preview).unwrap(), "pdf_hex") == Some(&s(hex)));
     assert_eq!(c.total_changes(), before);
 
+    // A dangling link looks free to the allocator. Publication must still
+    // refuse the occupied name, just as when another writer wins the race.
+    #[cfg(unix)]
+    {
+        let occupied = reports.join(format!("{stem}-3.pdf"));
+        let absent = root.path().join("not-created");
+        std::os::unix::fs::symlink(&absent, &occupied).unwrap();
+        let error = export(&opts).unwrap_err();
+        assert!(error.hint.is_some() && !error.retryable);
+        assert_eq!(fs::read_link(occupied).unwrap(), absent);
+        assert!(!absent.exists());
+    }
+
     let blocked = root.path().join("private-name");
     fs::write(&blocked, b"file").unwrap();
     let error = export_request::execute(c, KIND, &opts, &blocked, &Fixed).unwrap_err();
     assert_eq!(error.message, "Could not save the confirmation");
     assert!(error.details.is_none());
     assert!(c.is_autocommit());
+}
+
+#[test]
+fn a_commit_failure_after_publishing_a_receipt_warns_against_retrying() {
+    struct RejectCommit;
+    impl kassiber_setup::Sources for RejectCommit {
+        fn uuid(&self, _: &Connection) -> Result<String, AppError> {
+            unreachable!()
+        }
+        fn now(&self, c: &Connection) -> Result<String, AppError> {
+            // Fail at COMMIT, after the export has published the file.
+            c.execute_batch("INSERT INTO child VALUES (1)").unwrap();
+            kassiber_setup::Sources::now(&Fixed, c)
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("book"), None).unwrap();
+    let c = book.connection();
+    c.execute_batch(include_str!("data/book.sql")).unwrap();
+    c.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+        UPDATE transactions SET confirmed_at=occurred_at",
+    )
+    .unwrap();
+    let exports = root.path().join("exports");
+    let error = kassiber_reports::export_request::execute(
+        c,
+        "ui.reports.export_transaction_confirmation_pdf",
+        get(&request("in", "en"), "options").unwrap(),
+        &exports,
+        &RejectCommit,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "transaction_confirmation_published");
+    assert!(!error.retryable && error.hint.is_some() && error.details.is_none());
+    assert!(c.is_autocommit());
+    let path = exports.join("reports/kassiber-transaction-confirmation-20261217-150405.pdf");
+    assert!(std::fs::read(path).unwrap().starts_with(b"%PDF-"));
 }
 
 #[test]

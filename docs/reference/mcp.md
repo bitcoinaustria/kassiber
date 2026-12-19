@@ -37,6 +37,9 @@ executors, and result redaction, within the access the user grants.
     `reports_export` with `report=transaction_confirmation` and `format=pdf`
     saves one receipt in the pinned book's reports directory. The host
     receives metadata only and cannot choose a path or fetch the preview.
+    A `transaction_confirmation_published` error means the PDF was written
+    before the directory sync, database commit or book cleanup failed.
+    Check the reports directory locally before requesting another copy.
   - `accounting_decisions`: also quarantine resolution, review batches,
     transfer pairing and dismissal, custody and component reviews, loan
     marks, source-of-funds and BTCPay provenance reviews, transaction

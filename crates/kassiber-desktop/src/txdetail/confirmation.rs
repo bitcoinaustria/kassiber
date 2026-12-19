@@ -12,7 +12,12 @@ use crate::{
 use rune::{El, Tx, col, row, text};
 use serde_json::json;
 use std::rc::Rc;
-use std::{io::Write, path::Path};
+
+// Use the same publication and recovery rules as managed exports.
+#[path = "../../../store/src/new_export.rs"]
+#[rustfmt::skip]
+mod new_export;
+use new_export::{SaveError, write_new};
 
 pub(super) const TAG: &str = "txd.confirmation";
 const KIND: &str = "ui.reports.preview_layout";
@@ -191,23 +196,6 @@ pub(super) fn reply(a: &mut App, r: &Reply) {
     p.viewer = viewer;
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    publish_new(path, |file| file.write_all(bytes))
-}
-
-fn publish_new(
-    path: &Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    // Keep partial writes private and leave the chosen name free for a retry.
-    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    write(staged.as_file_mut())?;
-    staged.as_file().sync_all()?;
-    staged.persist_noclobber(path).map_err(|e| e.error)?;
-    Ok(())
-}
-
 fn save(a: &mut App, tx: &mut Tx) {
     let Some(p) = a.detail.open.as_deref().and_then(|o| current(a, o)) else {
         return;
@@ -234,22 +222,30 @@ fn save(a: &mut App, tx: &mut Tx) {
         else {
             return;
         };
-        match result {
+        let error = match result {
             Ok(None) => return,
             Ok(Some(path))
                 if path
                     .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-                    && write_new(&path, bytes).is_ok() =>
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf")) =>
             {
-                close(a);
-                crate::toastopen::file_saved(a, &path, "txd-confirmation-saved");
-                return;
+                match write_new(&path, bytes) {
+                    Ok(()) => {
+                        close(a);
+                        crate::toastopen::file_saved(a, &path, "txd-confirmation-saved");
+                        return;
+                    }
+                    Err(SaveError::NotSaved(std::io::ErrorKind::AlreadyExists)) => {
+                        "transactions:confirmation.exists"
+                    }
+                    Err(SaveError::DirectorySync) => "transactions:confirmation.syncFailed",
+                    Err(_) => "transactions:confirmation.writeFailed",
+                }
             }
-            _ => {}
-        }
+            _ => "transactions:confirmation.writeFailed",
+        };
         if let Some(p) = preview_mut(a) {
-            p.error = Some("transactions:confirmation.writeFailed");
+            p.error = Some(error);
         }
     });
 }
@@ -375,14 +371,22 @@ mod tests {
 
     #[test]
     fn interrupted_save_leaves_no_partial_receipt_and_allows_retry() {
+        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("confirmation.pdf");
-        let failed = publish_new(&path, |file| {
-            file.write_all(b"%PDF-")?;
-            assert!(!path.exists());
-            Err(std::io::ErrorKind::StorageFull.into())
-        });
-        assert_eq!(failed.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        let failed = new_export::publish_new(
+            &path,
+            |file| {
+                file.write_all(b"%PDF-")?;
+                assert!(!path.exists());
+                Err(std::io::ErrorKind::StorageFull.into())
+            },
+            |_| panic!("no directory sync before publication"),
+        );
+        assert_eq!(
+            failed,
+            Err(SaveError::NotSaved(std::io::ErrorKind::StorageFull))
+        );
         assert!(dir.path().read_dir().unwrap().next().is_none());
         write_new(&path, b"%PDF-complete").unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"%PDF-complete");
