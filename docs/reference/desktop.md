@@ -593,10 +593,11 @@ select the wallet icon to open the switcher.
 With four or more wallets the expanded sidebar includes a local filter.
 Combine a name, store, type or network and press Enter to open the first
 visible match. Switching between wallets or between nodes keeps the selected
-tab. The shortcut beside the filter opens app search. The full table also
-supports multi-word wallet search and Enter respects its filters and sort
-order. These actions read local data only. Both privacy modes hide the
-switcher and clear its search.
+tab. After a switch or refresh, the wallet page ignores late results from
+the previous wallet or refresh. The shortcut beside the filter opens app
+search. The full table also supports multi-word wallet search and Enter
+respects its filters and sort order. These actions read local data only.
+Both privacy modes hide the switcher and clear its search.
 
 The Wallets & sources detail page for a wallet is the wallet's own record, not a
 scoped Overview. Under the header row (refresh and edit/rescan/remove), one

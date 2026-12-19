@@ -226,6 +226,10 @@ pub struct State {
     /// Local reads for an edit opened over the list. Dropping these tickets
     /// on dismissal keeps an earlier response out of a later dialog.
     list_reads: Vec<crate::app::Ticket>,
+    /// Only the current wallet's latest batch can populate the page or the shared cache.
+    page_reads: Vec<crate::app::Ticket>,
+    /// Returning to the same wallet after leaving with reads still pending.
+    resume_reads: bool,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -419,16 +423,16 @@ pub fn count(n: f64) -> String {
 impl State {
     /// Leaving the wallet's page: `ConnectionDetail`'s `useState`s (tab, paging, sort, range,
     /// menus, the edit / delete / reveal / rollback dialogs, the last sync error and its
-    /// certificate offer) start over. The reads stay (React Query shows them on the next visit
-    /// while refetching), as do the flags of a sync or probe still in flight.
+    /// certificate offer) start over. Keep completed reads and the flags of a sync or probe
+    /// still in flight. Drop outstanding page reads and retry them on return.
     pub fn leave(&mut self) {
         let k = std::mem::take(self);
         *self = State {
             wallet: k.wallet,
             generation: k.generation,
+            resume_reads: k.resume_reads || !k.page_reads.is_empty(),
             txs: k.txs,
             tx_cursor: k.tx_cursor,
-            tx_fetch: k.tx_fetch,
             dash: k.dash,
             utxos: k.utxos,
             history: k.history,
@@ -454,31 +458,38 @@ impl State {
 
 fn send_reads(app: &mut App, id: &str) {
     app.send("ui.wallets.list", Value::Null, "wallets.detail.wallets");
-    app.send(
+    let txs = app.send_ticket(
         "ui.transactions.list",
         json!({"wallet": id, "limit": RECENT_LIMIT}),
         "wallets.detail.txs",
     );
-    app.send(
+    let dashboard = app.send_ticket(
         "ui.transactions.dashboard",
         json!({"wallet": id, "period": "all", "timezone": "UTC"}),
         "wallets.detail.dash",
     );
-    app.send(
+    let history = app.send_ticket(
         "ui.reports.balance_history",
         json!({"wallet": id, "interval": "month", "limit": HISTORY_LIMIT}),
         "wallets.detail.history",
     );
-    app.send(
+    let utxos = app.send_ticket(
         "ui.wallets.utxos",
         json!({"wallet": id}),
         "wallets.detail.utxos",
     );
-    app.send(
+    let imports = app.send_ticket(
         "ui.imports.list",
         json!({"wallet": id}),
         "wallets.detail.imports",
     );
+    let d = &mut app.wallets.detail;
+    d.page_reads = vec![txs, dashboard, history, utxos, imports];
+    d.resume_reads = false;
+    // A next page or cursor from the old batch no longer follows the first page.
+    d.tx_fetch = None;
+    d.tx_cursor = None;
+    super::sources::read(app, id);
     super::checks::read_card(app, id);
 }
 
@@ -515,8 +526,8 @@ pub(super) fn load(app: &mut App, c: &Conn) {
 /// state. Only its own reads: starting a book refresh here would bump the generation again
 /// and loop.
 fn follow_generation(app: &mut App) -> bool {
-    if app.wallets.detail.wallet.is_empty() || app.wallets.detail.generation == app.book_generation
-    {
+    let d = &app.wallets.detail;
+    if d.wallet.is_empty() || (!d.resume_reads && d.generation == app.book_generation) {
         return false;
     }
     app.wallets.detail.generation = app.book_generation;
@@ -700,6 +711,25 @@ fn read_of<T>(r: &Reply, ok: impl FnOnce(&Value) -> T) -> Read<T> {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.detail.") {
         return;
+    }
+    if matches!(
+        tag,
+        "wallets.detail.txs"
+            | "wallets.detail.dash"
+            | "wallets.detail.history"
+            | "wallets.detail.utxos"
+            | "wallets.detail.imports"
+    ) {
+        let Some(i) = app
+            .wallets
+            .detail
+            .page_reads
+            .iter()
+            .position(|t| t.answers(app))
+        else {
+            return;
+        };
+        app.wallets.detail.page_reads.swap_remove(i);
     }
     let d = &mut app.wallets.detail;
     match tag {

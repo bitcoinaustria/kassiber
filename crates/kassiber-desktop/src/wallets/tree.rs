@@ -800,6 +800,97 @@ mod tests {
     }
 
     #[test]
+    fn switching_and_refreshing_drop_superseded_wallet_reads() {
+        use crate::app::tests::{answer, drop_answers};
+
+        fn pending(a: &App) -> Vec<(String, String)> {
+            a.pending
+                .iter()
+                .filter(|(_, (tag, _, _))| {
+                    matches!(
+                        *tag,
+                        "wallets.detail.txs"
+                            | "wallets.detail.dash"
+                            | "wallets.detail.history"
+                            | "wallets.detail.utxos"
+                            | "wallets.detail.imports"
+                            | "wallets.sources.read"
+                    )
+                })
+                .map(|(id, (_, kind, _))| (id.clone(), kind.clone()))
+                .collect()
+        }
+
+        fn deliver(a: &mut App, reads: &[(String, String)], wallet: &str) {
+            drop_answers(a);
+            for (id, kind) in reads {
+                answer(
+                    a,
+                    id,
+                    kind,
+                    json!({
+                        "wallet":wallet, "txs":[{"id":wallet}], "batches":[{"id":wallet}],
+                        "sources":[{"wallet_id":wallet}]
+                    }),
+                );
+            }
+            a.pump();
+        }
+
+        let mut a = book();
+        let first = conn::find(&a, "w").unwrap();
+        detail::load(&mut a, &first);
+        detail::poll(&mut a, &mut rune::Tx::default());
+        for switching in [true, false] {
+            let stale = pending(&a);
+            assert_eq!(stale.len(), 6);
+            if switching {
+                open(&mut a, "single", None, None);
+            } else {
+                a.book_generation += 1;
+            }
+            detail::poll(&mut a, &mut rune::Tx::default());
+            deliver(&mut a, &stale, if switching { "w" } else { "old" });
+            assert_eq!(a.wallets.detail.wallet, "single");
+            for (_, kind) in stale {
+                assert!(a.read(&kind).is_none(), "stale {kind} reached the cache");
+            }
+            let d = &a.wallets.detail;
+            assert!(d.dash.loading() && d.utxos.loading() && d.txs.loading());
+            assert!(d.imports.is_empty() && a.wallets.sources.read.loading());
+        }
+        let fresh = pending(&a);
+        assert_eq!(fresh.len(), 6);
+        deliver(&mut a, &fresh, "single");
+        let d = &a.wallets.detail;
+        assert_eq!(d.dash.ready().unwrap()["wallet"], "single");
+        assert_eq!(d.utxos.ready().unwrap()["wallet"], "single");
+        assert_eq!(d.imports[0]["id"], "single");
+        assert_eq!(a.wallets.sources.read.ready().unwrap()["wallet"], "single");
+    }
+
+    #[test]
+    fn back_to_the_same_wallet_restarts_interrupted_reads_once() {
+        let mut a = book();
+        let first = conn::find(&a, "w").unwrap();
+        detail::load(&mut a, &first);
+        open(&mut a, "node", None, None);
+        a.go_back();
+        assert_eq!(a.route.path(), "/connections/w");
+        a.sent.clear();
+        for _ in 0..2 {
+            detail::poll(&mut a, &mut rune::Tx::default());
+        }
+        assert_eq!(
+            a.sent
+                .iter()
+                .filter(|(kind, _)| kind == "ui.wallets.utxos")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn switch_keeps_the_tab_and_filter_and_back_restores_navigation() {
         let mut rt = navigation((1440., 960.));
         assert!(rt.find("sh-nav/transactions").is_none());
