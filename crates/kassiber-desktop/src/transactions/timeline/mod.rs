@@ -53,6 +53,22 @@ impl Timeline {
         self.selected = Some((slot, wallet));
         self.event_page = 0;
     }
+
+    // Board clicks toggle the drilldown. Explicit review jumps always open it.
+    fn toggle_cell(&mut self, slot: Slot, wallet: &str, page: usize, lane_page: usize) {
+        self.lane_page = lane_page;
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|(s, w)| *s == slot && w == wallet)
+        {
+            self.selected = None;
+            self.event_page = 0;
+        } else {
+            self.select(slot, wallet.to_owned());
+            self.event_page = page;
+        }
+    }
 }
 
 pub(super) fn toggle(app: &App, tk: &Tk) -> El {
@@ -365,6 +381,7 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         hide,
         index,
         first,
+        lane_page,
         columns: cols,
         lanes: &lanes,
         labels: &labels,

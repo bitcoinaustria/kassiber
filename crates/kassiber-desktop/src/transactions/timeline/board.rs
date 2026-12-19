@@ -17,6 +17,7 @@ use crate::{
     ui::{
         self,
         button::{Size, Variant, button},
+        reveal::Reveal,
     },
 };
 
@@ -162,6 +163,7 @@ pub(super) struct Board<'a> {
     pub hide: bool,
     pub index: &'a Index,
     pub first: usize,
+    pub lane_page: usize,
     pub columns: &'a [Column],
     pub lanes: &'a [usize],
     pub labels: &'a [String],
@@ -182,17 +184,15 @@ fn glyph(flow: Flow) -> &'static rune::Icon {
 
 // One routing channel to the left of each card, with a different
 // offset per lane. Line ends stay out of neighboring transaction cards.
-fn edge(
-    mut shape: Shape,
-    start: [f32; 2],
-    finish: [f32; 2],
-    via: f32,
-    color: Color,
-    unit: f32,
-) -> Shape {
-    let [x, y] = start;
-    let [u, v] = finish;
-    let bend = (4. * unit).min(x - via).min(u - via);
+fn edge(start: f32, finish: f32, offset: f32, color: Color, unit: f32) -> El {
+    // Keep each stroke inside its own narrow canvas. Its origin is the
+    // owning cell's top left, even for an arrow coming from the upper band.
+    let pad = 5. * unit;
+    let top = start.min(finish) - pad;
+    let (y, v) = (start - top, finish - top);
+    let via = 2. * unit;
+    let x = offset + via;
+    let bend = 4. * unit;
     let direction = (v - y).signum();
     let mut pts = vec![[x, y], [via + bend, y]];
     for n in 1..=6 {
@@ -209,17 +209,22 @@ fn edge(
             v - direction * bend * (1. - angle.sin()),
         ]);
     }
-    let size = (u - via).min(7. * unit);
-    pts.push([u - size * 0.5, v]);
-    shape = shape.stroke_with(pts, false, 1.65 * unit, LineCap::Butt, color.alpha(0.8));
-    shape.fill(
-        vec![
-            [u, v],
-            [u - size, v - size * 0.6],
-            [u - size, v + size * 0.6],
-        ],
-        color,
-    )
+    let size = 7. * unit;
+    pts.push([x - size * 0.5, v]);
+    let shape = Shape::new()
+        .stroke_with(pts, false, 2. * unit, LineCap::Butt, color)
+        .fill(
+            vec![
+                [x, v],
+                [x - size, v - size * 0.6],
+                [x - size, v + size * 0.6],
+            ],
+            color,
+        );
+    canvas(shape)
+        .absolute(-x, top)
+        .size(x, (finish - start).abs() + 2. * pad)
+        .inert()
 }
 
 impl Board<'_> {
@@ -275,7 +280,40 @@ impl Board<'_> {
             .is_some_and(|(slot, name)| *slot == column.slot && *name == self.index.wallets[lane])
     }
 
-    fn node(&self, activity: &Activity, lane: usize, col: usize, heading: &str, width: f32) -> El {
+    // A group spans two lanes only when both show the very same observed
+    // movement. A shared wallet, candidate or hidden row in a stack is not a link.
+    fn peer(&self, column: &Column, lane: usize, id: usize) -> Option<usize> {
+        let r = &self.ui.rows[id];
+        if !matches!(r.pair.as_ref()?["type"].as_str(), Some("transfer" | "swap")) {
+            return None;
+        }
+        let [Some(a), Some(b)] = r.wallet_legs() else {
+            return None;
+        };
+        let peer = if a == self.index.wallets[lane] { b } else { a };
+        self.lanes.iter().position(|&other| {
+            lane != other
+                && self.index.wallets[other] == peer
+                && column
+                    .lanes
+                    .get(&other)
+                    .is_some_and(|cell| self.preview(cell) == id)
+        })
+    }
+
+    fn group(&self, col: usize, lane: usize) -> String {
+        format!("history-movement-{}-{lane}", self.first + col)
+    }
+
+    fn node(
+        &self,
+        activity: &Activity,
+        lane: usize,
+        col: usize,
+        heading: &str,
+        width: f32,
+        pinned: bool,
+    ) -> El {
         let tk = self.tk;
         let r = &self.ui.rows[self.preview(activity)];
         let gap = !self.hide && activity.first_gap.is_some();
@@ -288,6 +326,7 @@ impl Board<'_> {
         let column = &self.columns[col];
         let selected = self.selected(column, lane);
         let date = column.slot;
+        let lane_page = self.lane_page;
         let tone = style::flow_chip(tk, r.flow);
         let name = wallet.clone();
         let top = if self.hide {
@@ -358,7 +397,8 @@ impl Board<'_> {
             ));
         }
         let icon_fits = ui::table::text_width(&top, tk.txs(600.)) + tk.r(1.875) <= width;
-        rune::col()
+        let resting = if pinned { 0.12 } else { 0.036 };
+        let node = rune::col()
             .key(format!("history-cell-{lane}-{}", self.first + col))
             .px(tk.r(0.375))
             .justify_center()
@@ -366,16 +406,18 @@ impl Board<'_> {
             .fill(if gap {
                 tk.warn.bg
             } else {
-                tk.card.mix(tone.fg, if selected { 0.065 } else { 0.036 })
+                tk.card.mix(tone.fg, resting)
             })
-            .hover(tone.fg.alpha(0.03))
-            .focus_highlight(tone.fg.alpha(0.03))
             .border(
                 if selected { 2. } else { 1. },
                 if selected {
                     tk.primary
                 } else if gap {
                     tk.warn.text
+                } else if pinned {
+                    tone.fg
+                } else if self.ui.timeline.selected.is_some() && !activity.review {
+                    tone.fg.alpha(0.22)
                 } else {
                     tone.fg.alpha(0.42)
                 },
@@ -387,8 +429,7 @@ impl Board<'_> {
             .cursor(rune::Cursor::Pointer)
             .label(parts.join(" · "))
             .on_press(move |a: &mut App| {
-                a.txs.timeline.select(date, name.clone());
-                a.txs.timeline.event_page = page;
+                a.txs.timeline.toggle_cell(date, &name, page, lane_page);
             })
             .child(
                 row()
@@ -404,7 +445,20 @@ impl Board<'_> {
                             .min_w(0.),
                     ),
             )
-            .child(footer)
+            .child(footer);
+        if gap || pinned {
+            node.hover(tone.fg.alpha(0.04))
+                .focus_highlight(tone.fg.alpha(0.04))
+        } else {
+            let node = node
+                .hover_fill(tk.card.mix(tone.fg, 0.12))
+                .hover_border(tone.fg);
+            if activity.review {
+                node
+            } else {
+                node.group_border(tone.fg.alpha(0.22))
+            }
+        }
     }
 
     pub fn render(&self) -> (El, Option<El>) {
@@ -422,6 +476,7 @@ impl Board<'_> {
             .fill(tk.background)
             .clip_rounded(tk.r(0.75));
         let mut shape = Shape::new();
+        let mut labels = vec![];
         let mut overlays = vec![];
         let mut details = None;
         for y in
@@ -439,7 +494,7 @@ impl Board<'_> {
             let y = lane_y(i);
             let name = self.wallet(lane);
 
-            overlays.push(
+            labels.push(
                 row()
                     .center_y()
                     .gap(tk.r(0.35))
@@ -507,43 +562,61 @@ impl Board<'_> {
                 if self.selected(column, lane) {
                     details = Some(events(self.ui, tk, activity, &heading, self.hide));
                 }
-                overlays.push(
-                    self.node(activity, lane, c, &heading, w)
-                        .absolute(x, y - tk.r(1.875))
-                        .size(w, tk.r(3.75)),
-                );
                 let id = self.preview(activity);
                 let r = &self.ui.rows[id];
-                let track = x - (9. + i as f32 * 3.) * unit;
-                if let Some(pair) = &r.pair {
-                    // Same displayed reference in both lanes only. Descriptions,
-                    // equal amounts and candidate pairs cannot establish this link.
-                    if matches!(pair["type"].as_str(), Some("transfer" | "swap"))
-                        && let [Some(a), Some(b)] = r.wallet_legs()
-                        && a == self.index.wallets[lane]
-                        && a != b
-                        && let Some(j) = self.lanes.iter().position(|&other| {
-                            self.index.wallets[other] == b
-                                && column
-                                    .lanes
-                                    .get(&other)
-                                    .is_some_and(|d| self.preview(d) == id)
-                        })
-                    {
-                        shape = edge(
-                            shape,
-                            [x, y],
-                            [x, lane_y(j)],
-                            track,
-                            style::flow_chip(tk, r.flow).fg,
-                            unit,
-                        );
-                    }
+                let peer = self.peer(column, lane, id);
+                let pinned = self.selected(column, lane)
+                    || peer.is_some_and(|j| self.selected(column, self.lanes[j]));
+                let owner = peer.map_or(lane, |j| self.lanes[j].min(lane));
+                let tone = style::flow_chip(tk, r.flow).fg;
+                let half = tk.r(1.875);
+                let track = (9. + i as f32 * 3.) * unit;
+                let path = if r.pair.is_some() {
+                    peer.filter(|_| r.wallet_legs()[0] == Some(self.index.wallets[lane].as_str()))
+                        .map(|j| (half, half + lane_y(j) - y))
                 } else if r.flow == Flow::Incoming {
                     inlets.push((i, r));
+                    Some((half + header + band / 2. - y, half))
                 } else if r.flow == Flow::Outgoing && r.tx_type != "Fee" {
                     outlets.push((i, r));
+                    Some((half, half + bottom + band / 2. - y))
+                } else {
+                    None
+                };
+                // Only paint changes while exploring. Each peer lights its
+                // own wallet label, even if the pointer is on the other leg.
+                let wallet = el()
+                    .key(format!("history-wallet-{lane}-{}", self.first + c))
+                    .absolute(tk.r(0.25) - x, half - tk.r(1.))
+                    .size(self.label_w - tk.r(0.5), tk.r(2.))
+                    .radius(tk.r(0.5))
+                    .fill(tone.alpha(0.12))
+                    .inert();
+                let movement = self.group(c, owner);
+                let mut cell = el()
+                    .key(format!("history-trace-{lane}-{}", self.first + c))
+                    .absolute(x, y - half)
+                    .size(w, 2. * half)
+                    .reveal_shared(movement.clone())
+                    .child(if pinned { wallet } else { wallet.on_reveal() });
+                if let Some((from, to)) = path {
+                    let line = edge(from, to, track, tone, unit)
+                        .key(format!("history-path-{lane}-{}", self.first + c));
+                    cell = cell.child(if pinned { line } else { line.reveal_hint() });
                 }
+                // The board group quiets borders only while a cell is active.
+                // Its own movement's hover overrides that, including at the peer.
+                let node = self
+                    .node(activity, lane, c, &heading, w, pinned)
+                    .size(w, 2. * half)
+                    .reveal_shared(movement);
+                overlays.push(
+                    cell.child(
+                        el().size(w, 2. * half)
+                            .reveal_shared("history-active")
+                            .child(node),
+                    ),
+                );
             }
             for (list, incoming, cy) in [
                 (inlets, true, header + band / 2.),
@@ -560,19 +633,6 @@ impl Board<'_> {
                         Flow::Outgoing
                     },
                 );
-                for &(i, _) in &list {
-                    let p = [x, lane_y(i)];
-                    let q = [x, cy];
-                    let (start, end) = if incoming { (q, p) } else { (p, q) };
-                    shape = edge(
-                        shape,
-                        start,
-                        end,
-                        x - (9. + i as f32 * 3.) * unit,
-                        tone.fg,
-                        unit,
-                    );
-                }
                 let r = list[0].1;
                 let unknown = !self.hide && list.len() == 1 && r.counterparty.trim().is_empty();
                 let title = if self.hide || list.len() > 1 {
@@ -619,6 +679,8 @@ impl Board<'_> {
                     });
                     let name = self.index.wallets[lane].clone();
                     let slot = column.slot;
+                    let lane_page = self.lane_page;
+                    let selected = self.selected(column, lane);
                     let page = if self.hide {
                         0
                     } else {
@@ -626,15 +688,16 @@ impl Board<'_> {
                     };
                     let label = format!("{direction} · {title} · {} · {date}", self.wallet(lane));
                     chip.key(format!("history-end-{}-{lane}", self.first + c))
+                        .reveal_shared(self.group(c, lane))
                         .role("button")
                         .focusable(true)
+                        .checked(selected)
                         .label(label)
                         .cursor(rune::Cursor::Pointer)
-                        .hover(tk.row_hover)
-                        .focus_highlight(tk.row_active)
+                        .fill(color.alpha(if selected { 0.18 } else { 0.09 }))
+                        .hover_fill(color.alpha(0.18))
                         .on_press(move |a: &mut App| {
-                            a.txs.timeline.select(slot, name.clone());
-                            a.txs.timeline.event_page = page;
+                            a.txs.timeline.toggle_cell(slot, &name, page, lane_page);
                         })
                 } else {
                     chip
@@ -649,7 +712,8 @@ impl Board<'_> {
                     .size(self.width, height)
                     .inert(),
             )
-            .children(overlays);
+            .children(overlays)
+            .children(labels);
         (plot, details)
     }
 }

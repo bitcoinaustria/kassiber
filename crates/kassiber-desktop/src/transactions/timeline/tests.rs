@@ -130,6 +130,93 @@ fn press(rt: &mut Runtime<App>, key: &str) {
     settle(rt);
 }
 
+fn opacity(rt: &Runtime<App>, key: &str) -> f32 {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("missing {key}"))
+        .opacity
+}
+
+#[test]
+fn tracing_a_movement_lights_its_two_wallets_and_pins_without_a_detail_read() {
+    let mut rt = scene(1150., Lang::De);
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([
+                {"id":"left","type":"Transfer","date":"2025-01-03 08:15",
+                    "pair":{"type":"transfer","outWallet":"A","inWallet":"B"}},
+                {"id":"right","type":"Swap","date":"2025-02-04 13:15",
+                    "pair":{"type":"swap","outWallet":"B","inWallet":"C"}},
+                {"id":"gap","account":"C","date":"2025-01-05 13:15",
+                    "queueStatus":"review","quarantineReason":"missing_cost_basis"},
+            ]),
+            false,
+        )
+    });
+    settle(&mut rt);
+    let point = rt.find("history-cell-1-0").unwrap();
+    assert!(opacity(&rt, "history-path-0-0") < 0.8);
+    rt.pointer_move(point.0, point.1);
+    rt.frame(0.2);
+    rt.frame(0.2);
+    assert_eq!(rt.find("history-cell-1-0"), Some(point));
+    for key in [
+        "history-wallet-0-0",
+        "history-wallet-1-0",
+        "history-path-0-0",
+        "history-cell-2-0",
+    ] {
+        assert!(opacity(&rt, key) > 0.99, "{key}");
+    }
+    assert!(opacity(&rt, "history-wallet-1-1") < 0.01);
+    assert!(opacity(&rt, "history-path-1-1") < 0.8);
+    assert!(rt.find("history-selection").is_none());
+    rt.pointer_move(0., 0.);
+    assert!(rt.accessibility_action("history-cell-2-1", rune::accesskit::Action::Focus, None));
+    rt.frame(0.2);
+    rt.frame(0.2);
+    assert!(opacity(&rt, "history-path-1-1") > 0.99);
+    assert!(opacity(&rt, "history-wallet-0-0") < 0.01);
+    press(&mut rt, "history-cell-2-1");
+    assert!(rt.find("history-selection").is_some());
+    assert!(rt.accessibility_action("history-show-0", rune::accesskit::Action::Focus, None));
+    rt.frame(0.2);
+    rt.frame(0.2);
+    assert!(opacity(&rt, "history-path-1-1") > 0.99);
+    assert!(opacity(&rt, "history-wallet-1-1") > 0.99);
+    press(&mut rt, "history-cell-2-1");
+    assert!(rt.state.txs.timeline.selected.is_none());
+    assert!(rt.find("history-selection").is_none());
+    assert!(rt.state.sent.is_empty());
+    assert!(rt.state.pending.is_empty());
+}
+
+#[test]
+fn traces_do_not_join_a_hidden_transfer_or_a_suggested_pair() {
+    let mut rt = scene(1150., Lang::En);
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([
+                {"id":"earlier","account":"B","date":"2025-01-02 08:12","amountSat":100},
+                {"id":"hidden","type":"Transfer","date":"2025-01-03 08:15",
+                    "pair":{"type":"transfer","outWallet":"A","inWallet":"B"}},
+                {"id":"candidate","type":"Transfer","date":"2025-02-04 13:15",
+                    "pair":{"type":"candidate","outWallet":"A","inWallet":"B"}},
+            ]),
+            false,
+        )
+    });
+    settle(&mut rt);
+    for c in 0..=1 {
+        press(&mut rt, &format!("history-cell-0-{c}"));
+        assert!(rt.find(&format!("history-path-0-{c}")).is_none());
+        assert!(opacity(&rt, &format!("history-wallet-1-{c}")) < 0.01);
+    }
+}
+
 #[test]
 fn keyboard_drilldown_is_bounded_and_reveals_the_selected_virtual_row_without_a_detail_read() {
     let mut rt = scene(1150., Lang::En);
