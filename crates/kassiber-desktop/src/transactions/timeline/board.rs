@@ -28,7 +28,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         .gap(tk.r(0.375))
         .flex_wrap();
     if !hide
-        && let Some((date, name, page)) = index.next_review(h.selected.as_ref(), h.event_page, true)
+        && let Some((date, name, pos)) = index.next_review(h.selected.as_ref(), h.event_pos, true)
     {
         let label = tc("transactions:timeline.gaps", index.gaps, &[]);
         let next = t("transactions:timeline.nextGap");
@@ -54,18 +54,16 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 .on_press(move |a: &mut App| {
                     if !a.prefs.hide_sensitive() {
                         let h = &mut a.txs.timeline;
-                        h.select(date, name.clone());
-                        h.event_page = page;
+                        h.select(date, name.clone(), pos);
                     }
                 }),
         );
     }
-    // Gap pages are a subset of review pages. Only offer a second jump
+    // Gap targets are a subset of review targets. Only offer a second jump
     // when it can reach something the gap button cannot.
     let showing_gaps = !hide && index.gaps > 0;
     if (!showing_gaps || index.has_other_reviews())
-        && let Some((date, name, page)) =
-            index.next_review(h.selected.as_ref(), h.event_page, false)
+        && let Some((date, name, pos)) = index.next_review(h.selected.as_ref(), h.event_pos, false)
     {
         let label = t("transactions:timeline.nextReview");
         let review = if showing_gaps {
@@ -83,8 +81,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         };
         group = group.child(review.on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
-            h.select(date, name.clone());
-            h.event_page = page;
+            h.select(date, name.clone(), pos);
         }));
     }
     group
@@ -171,13 +168,15 @@ pub(super) fn amount(r: &Row, wallet: Option<&str>) -> String {
     units(r.amount_sat, &r.asset)
 }
 
+pub(super) const VISIBLE_LANES: usize = 6;
+
 pub(super) struct Board<'a> {
     pub ui: &'a TxUi,
     pub tk: &'a Tk,
     pub hide: bool,
     pub index: &'a Index,
     pub first: usize,
-    pub lane_page: usize,
+    pub offset: f32,
     pub columns: &'a [Column],
     pub lanes: &'a [usize],
     pub labels: &'a [String],
@@ -262,7 +261,6 @@ impl Board<'_> {
                 }
             }
         }
-        self.width = self.cell_w * self.columns.len() as f32 + self.label_w;
     }
 
     // Surface missing history even if a routine payment came first. Every
@@ -331,8 +329,8 @@ impl Board<'_> {
         let tk = self.tk;
         let r = &self.ui.rows[self.preview(activity)];
         let gap = !self.hide && activity.first_gap.is_some();
-        let page = if gap {
-            activity.first_gap.unwrap_or(0) / super::EVENTS
+        let pos = if gap {
+            activity.first_gap.unwrap_or(0)
         } else {
             0
         };
@@ -340,7 +338,6 @@ impl Board<'_> {
         let column = &self.columns[col];
         let selected = self.selected(column, lane);
         let date = column.slot;
-        let lane_page = self.lane_page;
         let tone = style::flow_chip(tk, r.flow);
         let name = wallet.clone();
         let top = if self.hide {
@@ -443,7 +440,7 @@ impl Board<'_> {
             .cursor(rune::Cursor::Pointer)
             .label(parts.join(" · "))
             .on_press(move |a: &mut App| {
-                a.txs.timeline.toggle_cell(date, &name, page, lane_page);
+                a.txs.timeline.toggle_cell(date, &name, pos);
             })
             .child(
                 row()
@@ -492,6 +489,7 @@ impl Board<'_> {
         let mut shape = Shape::new();
         let mut labels = vec![];
         let mut overlays = vec![];
+        let mut highlights = vec![];
         let mut details = None;
         for y in
             std::iter::once(header).chain((0..=self.lanes.len()).map(|n| top + n as f32 * pitch))
@@ -531,7 +529,7 @@ impl Board<'_> {
             (header, "transactions:timeline.sources"),
             (bottom, "transactions:timeline.destinations"),
         ] {
-            overlays.push(
+            labels.push(
                 row()
                     .center_y()
                     .absolute(tk.r(0.65), y)
@@ -543,7 +541,7 @@ impl Board<'_> {
             );
         }
         for (c, column) in self.columns.iter().enumerate() {
-            let left = self.label_w + self.cell_w * c as f32;
+            let left = self.cell_w * c as f32 - self.offset;
             let x = left + tk.r(1.45);
             let w = (self.cell_w - tk.r(1.75)).min(self.node_limit);
             let x = x + (self.cell_w - tk.r(1.75) - w) * 0.5;
@@ -563,13 +561,17 @@ impl Board<'_> {
             for (i, &lane) in self.lanes.iter().enumerate() {
                 let y = lane_y(i);
                 let Some(activity) = column.lanes.get(&lane) else {
-                    shape = shape.stroke_with(
-                        vec![[x, y], [x + w, y]],
-                        false,
-                        unit,
-                        LineCap::Butt,
-                        tk.border,
-                    );
+                    let start = (self.label_w + x).max(self.label_w);
+                    let end = (self.label_w + x + w).min(self.width);
+                    if start < end {
+                        shape = shape.stroke_with(
+                            vec![[start, y], [end, y]],
+                            false,
+                            unit,
+                            LineCap::Butt,
+                            tk.border,
+                        );
+                    }
                     continue;
                 };
                 let heading = format!("{} · {date}", self.wallet(lane));
@@ -584,7 +586,7 @@ impl Board<'_> {
                 let owner = peer.map_or(lane, |j| self.lanes[j].min(lane));
                 let tone = style::flow_chip(tk, r.flow).fg;
                 let half = tk.r(1.875);
-                let track = (9. + i as f32 * 3.) * unit;
+                let track = (9. + (i % 5) as f32 * 3.) * unit;
                 let path = if r.pair.is_some() {
                     peer.filter(|_| r.wallet_legs()[0] == Some(self.index.wallets[lane].as_str()))
                         .map(|j| (half, half + lane_y(j) - y))
@@ -601,18 +603,23 @@ impl Board<'_> {
                 // own wallet label, even if the pointer is on the other leg.
                 let wallet = el()
                     .key(format!("history-wallet-{lane}-{}", self.first + c))
-                    .absolute(tk.r(0.25) - x, half - tk.r(1.))
                     .size(self.label_w - tk.r(0.5), tk.r(2.))
                     .radius(tk.r(0.5))
                     .fill(tone.alpha(0.12))
                     .inert();
                 let movement = self.group(c, owner);
+                let left = tk.r(0.25);
+                let top = y - tk.r(1.);
+                highlights.push(if pinned {
+                    wallet.absolute(left, top)
+                } else {
+                    ui::reveal::overlay(movement.clone(), left, top, wallet)
+                });
                 let mut cell = el()
                     .key(format!("history-trace-{lane}-{}", self.first + c))
                     .absolute(x, y - half)
                     .size(w, 2. * half)
-                    .reveal_shared(movement.clone())
-                    .child(if pinned { wallet } else { wallet.on_reveal() });
+                    .reveal_shared(movement.clone());
                 if let Some((from, to)) = path {
                     let line = edge(from, to, track, tone, unit)
                         .key(format!("history-path-{lane}-{}", self.first + c));
@@ -693,12 +700,11 @@ impl Board<'_> {
                     });
                     let name = self.index.wallets[lane].clone();
                     let slot = column.slot;
-                    let lane_page = self.lane_page;
                     let selected = self.selected(column, lane);
-                    let page = if self.hide {
+                    let pos = if self.hide {
                         0
                     } else {
-                        column.lanes[&lane].first_gap.unwrap_or(0) / super::EVENTS
+                        column.lanes[&lane].first_gap.unwrap_or(0)
                     };
                     let label = format!("{direction} · {title} · {} · {date}", self.wallet(lane));
                     chip.key(format!("history-end-{}-{lane}", self.first + c))
@@ -711,7 +717,7 @@ impl Board<'_> {
                         .fill(color.alpha(if selected { 0.18 } else { 0.09 }))
                         .hover_fill(color.alpha(0.18))
                         .on_press(move |a: &mut App| {
-                            a.txs.timeline.toggle_cell(slot, &name, page, lane_page);
+                            a.txs.timeline.toggle_cell(slot, &name, pos);
                         })
                 } else {
                     chip
@@ -726,8 +732,51 @@ impl Board<'_> {
                     .size(self.width, height)
                     .inert(),
             )
-            .children(overlays)
+            .child(
+                el().absolute(self.label_w, 0.)
+                    .size(self.width - self.label_w, height)
+                    .clip_rounded(0.)
+                    .children(overlays),
+            )
+            .children(highlights)
             .children(labels);
+        // Keep the detail pane reachable with many wallets. Reveal the
+        // selected lane when a gap jump lands outside the current viewport.
+        let limit = top + VISIBLE_LANES as f32 * pitch + band;
+        if self.lanes.len() > VISIBLE_LANES {
+            if let Some((_, name)) = &self.ui.timeline.selected
+                && let Some(lane) = self
+                    .lanes
+                    .iter()
+                    .position(|&i| self.index.wallets[i] == *name)
+            {
+                plot = plot.child(
+                    el().key(format!("history-lane-anchor-{lane}"))
+                        .size(0., 0.)
+                        .absolute(0., 0.)
+                        .on_mount(move |_: &mut App, tx| {
+                            tx.scroll_to_instant(
+                                "history-wallet-scroll",
+                                0.,
+                                (top + (lane as f32 + 0.5) * pitch - limit / 2.).max(0.),
+                            );
+                        }),
+                );
+            }
+            plot = rune::col().w_full().child(
+                rune::col()
+                    .key("history-wallet-scroll")
+                    .w_full()
+                    .h(limit)
+                    .role("region")
+                    .label(t("transactions:timeline.wallets"))
+                    .focusable(true)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(plot),
+            );
+        }
         (plot, details)
     }
 }

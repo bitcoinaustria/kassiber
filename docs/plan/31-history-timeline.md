@@ -8,9 +8,9 @@ point. Coordinate navigation changes there.
 
 ## Three views of the same selection
 
-The [desktop timeline](../reference/desktop.md) uses loaded transaction
-pages for wallet lanes, paired flows, date zoom, an activity overview,
-navigation to documented gaps and review drilldown. Complete
+The [desktop timeline](../reference/desktop.md) follows the local transaction
+cursor as the user scrolls. It shows wallet lanes, paired flows, date zoom,
+an activity overview and direct jumps to documented gaps and reviews. Complete
 historical summaries and cross-domain edits remain open.
 
 - **Overview.** Aggregate reviewed flows between wallets, historical accounts

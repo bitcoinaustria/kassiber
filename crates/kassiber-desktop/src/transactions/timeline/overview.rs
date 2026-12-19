@@ -69,9 +69,9 @@ pub(super) fn strip(
         let mut target = None;
         let slot = index.columns[start].slot;
         if gap {
-            let at = index.gap_pages.partition_point(|(s, _, _)| *s < slot);
-            if let Some(&(day, lane, page)) = index.gap_pages.get(at) {
-                target = Some((day, index.wallets[lane].clone(), page));
+            let at = index.gap_targets.partition_point(|(s, _, _)| *s < slot);
+            if let Some(&(day, lane, pos)) = index.gap_targets.get(at) {
+                target = Some((day, index.wallets[lane].clone(), pos));
             }
             label.push_str(&format!(
                 " · {}",
@@ -105,16 +105,12 @@ pub(super) fn strip(
             .help(label)
             .on_press(move |a: &mut App| {
                 let timeline = &mut a.txs.timeline;
-                if let Some((day, wallet, page)) = &target
+                if let Some((day, wallet, pos)) = &target
                     && !a.prefs.hide_sensitive()
                 {
-                    timeline.select(*day, wallet.clone());
-                    timeline.event_page = *page;
+                    timeline.select(*day, wallet.clone(), *pos);
                 } else {
-                    timeline.start = Some(slot);
-                    timeline.selected = None;
-                    timeline.lane_page = 0;
-                    timeline.event_page = 0;
+                    timeline.jump(slot);
                 }
             });
         if gap {
@@ -142,8 +138,7 @@ pub(super) fn strip(
     }
     let mut strip = row()
         .key("history-overview")
-        .w(0.)
-        .grow(1.)
+        .w_full()
         .min_w(0.)
         .gap(tk.r(0.65))
         .center_y()

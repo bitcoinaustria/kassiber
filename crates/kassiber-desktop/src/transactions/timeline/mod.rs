@@ -1,7 +1,9 @@
 //! An alternative to the workbench on the same local transaction pages.
 mod board;
 mod index;
+mod navigation;
 mod overview;
+pub(super) use navigation::prefetch;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -22,8 +24,6 @@ use crate::ui::{
 
 use index::{Activity, Index, Scale, Slot};
 
-const LANES: usize = 5;
-const EVENTS: usize = 4;
 const GRID: &str = "history-grid";
 
 #[derive(Default)]
@@ -35,14 +35,18 @@ pub(super) struct Timeline {
     index: OnceCell<Index>,
     // Calendar and label anchors survive late imports, page overlaps and reordering.
     start: Option<Slot>,
-    lane_page: usize,
+    fraction: f32,
+    drag: Option<(Slot, f32, f32)>,
+    visible: std::cell::Cell<usize>,
+    index_version: u64,
     selected: Option<(Slot, String)>,
-    event_page: usize,
+    event_pos: usize,
 }
 
 impl Timeline {
     pub fn invalidate(&mut self) {
         self.index.take();
+        self.index_version = super::next_version();
     }
 
     fn index<'a>(&'a self, ui: &TxUi) -> &'a Index {
@@ -50,23 +54,43 @@ impl Timeline {
             .get_or_init(|| Index::build(&ui.rows, &ui.filtered, self.scale))
     }
 
-    fn select(&mut self, slot: Slot, wallet: String) {
-        self.start = Some(slot);
-        self.selected = Some((slot, wallet));
-        self.event_page = 0;
+    // Prepending older rows inside the selected day must not change the
+    // transaction a review jump points at. Row indices survive an append.
+    pub(super) fn selected_event(&self) -> Option<usize> {
+        self.activity()?.rows.get(self.event_pos).copied()
     }
 
-    fn pan(&mut self, first: usize) {
-        if let Some(column) = self.index.get().and_then(|i| i.columns.get(first)) {
-            self.start = Some(column.slot);
-            self.selected = None;
-            self.event_page = 0;
-            self.lane_page = 0;
+    fn activity(&self) -> Option<&Activity> {
+        let (slot, wallet) = self.selected.as_ref()?;
+        let index = self.index.get()?;
+        let column = index.columns.binary_search_by_key(slot, |c| c.slot).ok()?;
+        let lane = index.wallets.binary_search(wallet).ok()?;
+        index.columns[column].lanes.get(&lane)
+    }
+
+    pub(super) fn restore_event(ui: &mut TxUi, row: usize) {
+        let h = &ui.timeline;
+        h.index(ui);
+        if let Some(activity) = h.activity()
+            && let Ok(pos) = activity
+                .rows
+                .binary_search_by_key(&(&ui.rows[row].date, &ui.rows[row].id), |&i| {
+                    (&ui.rows[i].date, &ui.rows[i].id)
+                })
+        {
+            ui.timeline.event_pos = pos;
         }
+    }
+
+    fn select(&mut self, slot: Slot, wallet: String, pos: usize) {
+        self.jump(slot);
+        self.selected = Some((slot, wallet));
+        self.event_pos = pos;
     }
 
     fn set_zoom(&mut self, zoom: i8, first: Option<usize>) {
         self.zoom = zoom;
+        self.fraction = 0.;
         self.wheel_delta = 0.;
         if let Some(col) = first.and_then(|n| self.index.get()?.columns.get(n)) {
             self.start = Some(col.slot);
@@ -74,18 +98,17 @@ impl Timeline {
     }
 
     // Board clicks toggle the drilldown. Explicit review jumps always open it.
-    fn toggle_cell(&mut self, slot: Slot, wallet: &str, page: usize, lane_page: usize) {
-        self.lane_page = lane_page;
+    fn toggle_cell(&mut self, slot: Slot, wallet: &str, pos: usize) {
         if self
             .selected
             .as_ref()
             .is_some_and(|(s, w)| *s == slot && w == wallet)
         {
             self.selected = None;
-            self.event_page = 0;
+            self.event_pos = 0;
         } else {
             self.selected = Some((slot, wallet.to_owned()));
-            self.event_page = page;
+            self.event_pos = pos;
         }
     }
 }
@@ -118,47 +141,6 @@ fn controls(tk: &Tk) -> El {
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-}
-
-fn pager(
-    tk: &Tk,
-    key: &'static str,
-    page: usize,
-    pages: usize,
-    label: &str,
-    change: impl Fn(&mut Timeline, usize) + Copy + 'static,
-) -> El {
-    let step = |next: bool| {
-        let (suffix, icon, name) = if next {
-            ("next", &I::CHEVRON_RIGHT, t("transactions:timeline.next"))
-        } else {
-            ("prev", &I::CHEVRON_LEFT, t("transactions:timeline.prev"))
-        };
-        let enabled = if next { page + 1 < pages } else { page > 0 };
-        let b = ui::button::icon_button(
-            tk,
-            format!("history-{key}-{suffix}"),
-            Variant::Ghost,
-            tk.r(1.75),
-            icon,
-            tk.r(1.),
-            format!("{label} · {name}"),
-        );
-        if enabled {
-            b.on_press(move |a: &mut App| {
-                change(&mut a.txs.timeline, if next { page + 1 } else { page - 1 })
-            })
-        } else {
-            b.disabled(true).focusable(false).opacity(0.4)
-        }
-    };
-    row()
-        .key(format!("history-pager-{key}"))
-        .center_y()
-        .gap(tk.r(0.25))
-        .child(step(false))
-        .child(caption(tk, format!("{label}  {} / {pages}", page + 1)))
-        .child(step(true))
 }
 
 fn scales(tk: &Tk, selected: Scale) -> El {
@@ -207,80 +189,13 @@ fn min_column(tk: &Tk, zoom: i8) -> f32 {
     })
 }
 
-// A window of active periods. Keep its left date stable as older pages arrive.
-fn window_start(h: &Timeline, index: &Index, capacity: usize) -> usize {
-    let last = index.columns.len().saturating_sub(capacity);
-    let at = |s| index.columns.partition_point(|c| c.slot < s);
-    let mut first = h.start.map_or(last, at).min(last);
-    if let Some((date, _)) = &h.selected {
-        let n = at(*date);
-        if index.columns.get(n).is_some_and(|c| c.slot == *date) {
-            first = first.clamp((n + 1).saturating_sub(capacity), n);
-        }
-    }
-    first
-}
-
-fn interactive_plot(graph: El, board: &board::Board<'_>, width: f32) -> El {
-    let first = board.first;
-    let count = board.columns.len();
-    let last = board.index.columns.len() - count;
-    let cell = board.cell_w;
-    let label = board.label_w;
-    let zoom = board.ui.timeline.zoom;
-    let limits = [-1, 0, 1].map(|z| capacity(width, label, min_column(board.tk, z)));
-    let graph = graph
-        .key("history-plot")
-        .on_wheel(move |a: &mut App, e: rune::WheelEvent, _| {
-            if e.cancelled || e.touch || e.momentum || e.dy.abs() <= e.dx.abs() {
-                return false;
-            }
-            let h = &mut a.txs.timeline;
-            let next = (zoom + e.dy.signum() as i8).clamp(-1, 1);
-            let target = limits[(next + 1) as usize];
-            if next == zoom || target.min(count + last) == count {
-                return false;
-            }
-            if e.precise {
-                if h.wheel_delta.signum() != e.dy.signum() || e.phase == rune::GesturePhase::Began {
-                    h.wheel_delta = 0.;
-                }
-                h.wheel_delta += e.dy;
-                if h.wheel_delta.abs() < 48. {
-                    return true;
-                }
-            }
-            // Keep the period under the pointer in the same part of the plot.
-            let x = ((e.x - label) / cell).clamp(0., count as f32 - 0.001);
-            let offset = (x / count as f32 * target as f32) as usize;
-            h.set_zoom(next, Some((first + x as usize).saturating_sub(offset)));
-            true
-        });
-    if last == 0 || board.width > width + 0.5 {
-        // Leave native horizontal scrolling available for wide amounts.
-        return graph;
-    }
-    graph
-        .claims_drag_axis(true)
-        .on_drag(move |a: &mut App, d: &mut rune::Drag, _| match d.phase {
-            rune::Phase::Down => d.data = first as f32,
-            rune::Phase::Move => {
-                let target = (d.data - (d.dx / cell).round()).clamp(0., last as f32) as usize;
-                if target != first {
-                    a.txs.timeline.pan(target);
-                }
-            }
-            rune::Phase::Up => {}
-        })
-}
-
 pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let ui = &app.txs;
     let h = &ui.timeline;
     let hide = app.prefs.hide_sensitive();
     let mut card = col()
         .key("txs-history")
-        // A page removed during keyboard navigation would otherwise keep
+        // A column removed during keyboard navigation would otherwise keep
         // painting its unmasked labels if privacy changes mid-fade.
         .instant_changes()
         .transition(rune::Transition::none())
@@ -338,7 +253,13 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if ui.refreshing || ui.list != ListState::Ready {
         return card.child(caption(tk, t("transactions:table.virtual.refreshing")));
     }
-    let count = if ui.has_more {
+    let count = if ui.has_more && ui.loading_more {
+        tc(
+            "transactions:table.virtual.loadingMoreInline",
+            ui.filtered.len(),
+            &[],
+        )
+    } else if ui.has_more {
         tc("transactions:timeline.partial", ui.filtered.len(), &[])
     } else {
         tc("transactions:timeline.events", ui.filtered.len(), &[])
@@ -355,106 +276,51 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .wrap()
                 .shrink(),
         );
-    if ui.has_more {
-        let enabled = !ui.loading_more && !app.busy.syncing;
-        let mut more = ui::button::button_busy(
-            tk,
-            "history-more",
-            Variant::Outline,
-            Size::Xs,
-            ui.loading_more,
-            None,
-            &t("transactions:timeline.load"),
-            enabled,
+    if ui.has_more && ui.more_failed && !ui.loading_more {
+        scope = scope.child(
+            button(
+                tk,
+                "history-retry-more",
+                Variant::Outline,
+                Size::Xs,
+                None,
+                &t("common:actions.retry"),
+                true,
+            )
+            .on_press(super::load_more),
         );
-        if enabled {
-            more = more.on_press(super::load_more);
-        }
-        scope = scope.child(more);
     }
     if ui.filtered.is_empty() {
-        return card
-            .child(scope)
-            .child(caption(tk, t("transactions:table.empty")).wrap().w_full());
+        return if ui.has_more {
+            card.child(scope)
+        } else {
+            card.child(caption(tk, t("transactions:table.empty")).wrap().w_full())
+        };
     }
     let index = h.index(ui);
     let label_w = tk.r(if wide { 8. } else { 7. });
     let min_w = min_column(tk, h.zoom);
-    let per_page = capacity(width, label_w, min_w);
-    let len = index.columns.len();
-    let first = window_start(h, index, per_page);
-    let end = (first + per_page).min(len);
+    let visible = capacity(width, label_w, min_w).min(index.columns.len());
+    h.visible.set(visible);
+    let position = h.position(index, visible);
+    let first = position.floor() as usize;
+    let end = (position.ceil() as usize + visible).min(index.columns.len());
     let cols = &index.columns[first..end];
-    let active = cols
+    let lanes = cols
         .iter()
         .flat_map(|c| c.lanes.keys().copied())
-        .collect::<BTreeSet<_>>();
-    let lane_pages = active.len().div_ceil(LANES);
-    let lane_page = h
-        .selected
-        .as_ref()
-        .and_then(|(_, name)| active.iter().position(|&i| index.wallets[i] == *name))
-        .map_or_else(|| h.lane_page.min(lane_pages - 1), |i| i / LANES);
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let mut navigation = controls(tk).child(scope);
     if !wide {
         navigation = navigation.child(board::zoom_controls(tk, h));
     }
-    if lane_pages > 1 {
-        navigation = navigation.child(pager(
-            tk,
-            "lanes",
-            lane_page,
-            lane_pages,
-            &t("transactions:timeline.wallets"),
-            |h, p| {
-                h.lane_page = p;
-                h.selected = None;
-            },
-        ));
+    if index.columns.len() > visible {
+        card = card.child(overview::strip(tk, h, index, first..end, width, hide));
     }
-    if len > per_page {
-        let arrow = |key, icon, name, target| {
-            let b = ui::icon_button(
-                tk,
-                key,
-                icon,
-                &format!("{} · {}", t("transactions:timeline.periods"), t(name)),
-            );
-            if first == target {
-                b.disabled(true).focusable(false).opacity(0.4)
-            } else {
-                b.on_press(move |a: &mut App| a.txs.timeline.pan(target))
-            }
-        };
-        card = card.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk.r(0.25))
-                .child(arrow(
-                    "history-time-prev",
-                    &I::CHEVRON_LEFT,
-                    "transactions:timeline.prev",
-                    first.saturating_sub(per_page),
-                ))
-                .child(overview::strip(
-                    tk,
-                    h,
-                    index,
-                    first..end,
-                    width - tk.r(4.5),
-                    hide,
-                ))
-                .child(arrow(
-                    "history-time-next",
-                    &I::CHEVRON_RIGHT,
-                    "transactions:timeline.next",
-                    end.min(len - per_page),
-                )),
-        );
-    }
-    let grid_w = width.max(label_w + min_w * cols.len() as f32);
-    let cell_w = (grid_w - label_w) / cols.len() as f32;
+    let grid_w = width.max(label_w + min_w);
+    let cell_w = (grid_w - label_w) / visible as f32;
     let labels: Vec<_> = cols
         .iter()
         .enumerate()
@@ -477,18 +343,13 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
         })
         .collect();
-    let lanes = active
-        .into_iter()
-        .skip(lane_page * LANES)
-        .take(LANES)
-        .collect::<Vec<_>>();
     let mut board = board::Board {
         ui,
         tk,
         hide,
         index,
         first,
-        lane_page,
+        offset: position.fract() * cell_w,
         columns: cols,
         lanes: &lanes,
         labels: &labels,
@@ -498,14 +359,23 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         node_limit: tk.r(17.),
     };
     board.fit_amounts();
+    board.offset = position.fract() * board.cell_w;
+    board.width = board.width.max(label_w + board.cell_w * visible as f32);
     let (graph, details) = board.render();
     card = card
-        .child(ui::table::hscroll(
-            GRID,
-            t("transactions:timeline.title"),
-            board.width,
-            interactive_plot(graph, &board, width),
-        ))
+        .child(col().key(GRID).w_full().min_w(0.).child({
+            let plot = navigation::interactive_plot(graph, &board, width, visible);
+            if board.width > width + 0.5 {
+                ui::table::hscroll(
+                    "history-wide-amount",
+                    t("transactions:timeline.title"),
+                    board.width,
+                    plot,
+                )
+            } else {
+                plot
+            }
+        }))
         .child(navigation);
     if let Some(list) = details {
         card = card.child(list.key("history-selection"));
@@ -534,181 +404,247 @@ fn description(r: &Row, hide: bool) -> String {
 }
 
 fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) -> El {
-    let pages = activity.rows.len().div_ceil(EVENTS);
-    let page = ui.timeline.event_page.min(pages - 1);
-    let mut header = controls(tk).child(
-        text(heading.to_owned())
-            .font(tk.tsm(600.))
-            .color(tk.fg)
-            .truncate()
-            .shrink()
-            .help_when_truncated(heading.to_owned()),
-    );
-    if pages > 1 {
-        header = header.child(pager(
+    let header = controls(tk)
+        .child(
+            text(heading.to_owned())
+                .font(tk.tsm(600.))
+                .color(tk.fg)
+                .truncate()
+                .shrink()
+                .help_when_truncated(heading.to_owned()),
+        )
+        .child(caption(
             tk,
-            "events",
-            page,
-            pages,
-            &t("transactions:table.title"),
-            |h, p| h.event_page = p,
+            tc("transactions:timeline.events", activity.rows.len(), &[]),
         ));
-    }
     let mut list = col().w_full().gap(tk.r(0.375)).child(header);
-    for (pos, &i) in activity
-        .rows
-        .iter()
-        .enumerate()
-        .skip(page * EVENTS)
-        .take(EVENTS)
-    {
-        let r = &ui.rows[i];
-        let id = r.id.clone();
-        let generation = ui.generation;
-        let label = description(r, hide);
-        let action = t("transactions:timeline.show");
-        let reveal = button(
-            tk,
-            format!("history-show-{pos}"),
-            Variant::Outline,
-            Size::Xs,
+    if activity.rows.len() <= 4 {
+        for (pos, &i) in activity.rows.iter().enumerate() {
+            list = list.child(event_row(ui, tk, pos, i, hide));
+        }
+        return list;
+    }
+    let pos = ui.timeline.event_pos.min(activity.rows.len() - 1);
+    // Keep dense intervals usable in a tall window. Measure from the page
+    // origin so scrolling the page itself cannot resize the nested list.
+    let row_h = tk.r(2.25);
+    let list_h = match (
+        rune::memo::layout_size("app-main"),
+        rune::memo::layout("txs-page"),
+        rune::memo::layout("history-event-scroll"),
+    ) {
+        (Some([_, height]), Some([_, page_y, ..]), Some([_, list_y, ..])) => {
+            (height - (list_y - page_y) - tk.page_pad())
+                .clamp(4. * row_h, activity.rows.len() as f32 * row_h)
+        }
+        _ => 5. * row_h,
+    };
+    let tk_row = tk.clone();
+    let rows = col()
+        .key("history-event-rows")
+        .w_full()
+        .growth(rune::GrowthSpec::default())
+        .virtual_rows(
+            activity.rows.len(),
+            row_h,
+            |a: &App, pos| {
+                let i = selected_row(&a.txs, pos).unwrap_or(usize::MAX);
+                format!("history-event-{i}").into()
+            },
+            move |a: &App, pos| match selected_row(&a.txs, pos) {
+                Some(i) => event_row(&a.txs, &tk_row, pos, i, a.prefs.hide_sensitive()),
+                None => rune::el(),
+            },
+        )
+        .virtual_rows_version((
+            ui.generation,
+            ui.timeline.index_version,
+            &ui.timeline.selected,
+        ))
+        .virtual_overscan(0.5, 0.25);
+    let target = activity.rows[pos];
+    list.child(
+        col()
+            .key("history-event-scroll")
+            .w_full()
+            .h(list_h)
+            .role("region")
+            .label(heading.to_owned())
+            .focusable(true)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(rows),
+    )
+    .child(
+        rune::el()
+            .absolute(0., 0.)
+            .size(0., 0.)
+            .key(format!("history-focus-{target}"))
+            .on_mount(move |_: &mut App, tx| {
+                tx.scroll_center_in_instant(
+                    "history-event-scroll",
+                    format!("history-event-{target}"),
+                );
+            }),
+    )
+}
+
+// Rune can remount a virtual row without running the surrounding view.
+fn selected_row(ui: &TxUi, pos: usize) -> Option<usize> {
+    ui.timeline.activity()?.rows.get(pos).copied()
+}
+
+fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
+    let mut list = col().w_full().py(tk.r(0.19)).gap(tk.r(0.375));
+    let r = &ui.rows[i];
+    if !hide && r.status == super::model::Status::Review && ui.timeline.event_pos == pos {
+        list = list.fill(tk.row_active).radius(tk.r(0.375));
+    }
+    let id = r.id.clone();
+    let generation = ui.generation;
+    let label = description(r, hide);
+    let action = t("transactions:timeline.show");
+    let reveal = button(
+        tk,
+        format!("history-show-{pos}"),
+        Variant::Outline,
+        Size::Xs,
+        None,
+        &action,
+        true,
+    )
+    .label(format!("{action} · {} · {label}", pos + 1))
+    .on_press(move |a: &mut App, tx: &mut Tx| {
+        if a.txs.generation != generation || !a.txs.filtered.contains(&i) {
+            return;
+        }
+        a.txs.expanded = true;
+        a.txs.highlighted.insert(id.clone());
+        a.txs.highlight_until = a.clock + 6.;
+        tx.scroll_to_instant("app-main", 0., 0.);
+        tx.scroll_center_in_instant("txs-scroll", id.clone());
+    });
+    let action = t("transactions:table.row.classify");
+    let id = r.id.clone();
+    let classify = ui::button::icon_button(
+        tk,
+        format!("history-classify-{pos}"),
+        Variant::Outline,
+        tk.r(1.75),
+        &I::PENCIL,
+        tk.r(0.875),
+        format!("{action} · {} · {label}", pos + 1),
+    )
+    .on_press(move |a: &mut App| {
+        if a.txs.generation == generation
+            && a.txs.filtered.contains(&i)
+            && !a.prefs.hide_sensitive()
+        {
+            super::open_detail(a, &id, "classify");
+        }
+    });
+    let mut actions = row().gap(tk.r(0.25)).child(reveal);
+    if !hide {
+        actions = actions.child(classify);
+    }
+    if !hide && let Some(category) = index::gap(r) {
+        let reason = r.quarantine_reason.as_deref().unwrap_or_default();
+        let cause = crate::review::model::cause_copy_with_root(
+            reason,
+            category,
+            &serde_json::Value::Null,
+            Some(&r.wallet),
+            Some(&r.asset),
             None,
-            &action,
-            true,
-        )
-        .label(format!("{action} · {} · {label}", pos + 1))
-        .on_press(move |a: &mut App, tx: &mut Tx| {
-            if a.txs.generation != generation || !a.txs.filtered.contains(&i) {
-                return;
-            }
-            a.txs.expanded = true;
-            a.txs.highlighted.insert(id.clone());
-            a.txs.highlight_until = a.clock + 6.;
-            tx.scroll_to_instant("app-main", 0., 0.);
-            tx.scroll_center_in_instant("txs-scroll", id.clone());
+        );
+        let connect = reason == "ownership_transfer_destination_missing_ref";
+        let action = t(if connect {
+            "journals:quarantine.cta.connectWallet"
+        } else {
+            "journals:quarantine.cta.importHistory"
         });
-        let action = t("transactions:table.row.classify");
-        let id = r.id.clone();
-        let classify = ui::button::icon_button(
-            tk,
-            format!("history-classify-{pos}"),
-            Variant::Outline,
-            tk.r(1.75),
-            &I::PENCIL,
-            tk.r(0.875),
-            format!("{action} · {} · {label}", pos + 1),
-        )
-        .on_press(move |a: &mut App| {
-            if a.txs.generation == generation
-                && a.txs.filtered.contains(&i)
-                && !a.prefs.hide_sensitive()
-            {
-                super::open_detail(a, &id, "classify");
-            }
-        });
-        let mut actions = row().gap(tk.r(0.25)).child(reveal);
-        if !hide {
-            actions = actions.child(classify);
-        }
-        if !hide && let Some(category) = index::gap(r) {
-            let reason = r.quarantine_reason.as_deref().unwrap_or_default();
-            let cause = crate::review::model::cause_copy_with_root(
-                reason,
-                category,
-                &serde_json::Value::Null,
-                Some(&r.wallet),
-                Some(&r.asset),
-                None,
-            );
-            let connect = reason == "ownership_transfer_destination_missing_ref";
-            let action = t(if connect {
-                "journals:quarantine.cta.connectWallet"
-            } else {
-                "journals:quarantine.cta.importHistory"
-            });
-            let name = format!("{action} · {} · {label}", cause.title);
-            list = list.child(
-                controls(tk)
-                    .key(format!("history-gap-{pos}"))
-                    .px(tk.r(0.6))
-                    .py(tk.r(0.35))
-                    .radius(tk.r(0.45))
-                    .fill(tk.warn.bg)
-                    .child(
-                        row()
-                            .min_w(0.)
-                            .center_y()
-                            .gap(tk.r(0.4))
-                            .shrink()
-                            .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
-                            .child(
-                                text(cause.title)
-                                    .font(tk.tsm(600.))
-                                    .color(tk.warn.text)
-                                    .wrap()
-                                    .shrink()
-                                    .help(cause.provide),
-                            ),
-                    )
-                    .child(
-                        button(
-                            tk,
-                            format!("history-recover-{pos}"),
-                            Variant::Outline,
-                            Size::Xs,
-                            Some(if connect { &I::WALLET } else { &I::FILE_INPUT }),
-                            &action,
-                            true,
-                        )
-                        .label(name)
-                        .on_press(move |a: &mut App| {
-                            if a.route.path() != "/transactions"
-                                || a.locked
-                                || a.switching()
-                                || a.prefs.hide_sensitive()
-                                || a.ov.add_open
-                                || crate::wallets::add::submitting(a)
-                                || a.txs.generation != generation
-                                || !a.txs.filtered.contains(&i)
-                                || !a.txs.timeline.open
-                                || a.txs.expanded
-                                || a.txs.list != ListState::Ready
-                                || a.txs.refreshing
-                            {
-                                return;
-                            }
-                            // The list carries display labels, never an authoritative wallet ID.
-                            // Leave the target unselected, even when the name looks unique.
-                            if connect {
-                                crate::wallets::add::open(a, Some("descriptor"));
-                                a.wallets.add.form.sync_after = false;
-                            } else {
-                                crate::wallets::add::open_history(a, None);
-                            }
-                        }),
-                    ),
-            );
-        }
+        let name = format!("{action} · {} · {label}", cause.title);
         list = list.child(
-            row()
-                .w_full()
-                .min_w(0.)
-                .center_y()
-                .gap(tk.r(0.5))
-                .child(super::flow_tile(tk, r.flow))
+            controls(tk)
+                .key(format!("history-gap-{pos}"))
+                .px(tk.r(0.6))
+                .py(tk.r(0.35))
+                .radius(tk.r(0.45))
+                .fill(tk.warn.bg)
                 .child(
-                    text(label.clone())
-                        .font(tk.txs(500.))
-                        .color(tk.fg)
-                        .grow(1.)
+                    row()
                         .min_w(0.)
-                        .truncate()
-                        .help_when_truncated(label),
+                        .center_y()
+                        .gap(tk.r(0.4))
+                        .shrink()
+                        .child(ui::ic(&I::LINK_2_OFF, tk.r(1.), tk.warn.text))
+                        .child(
+                            text(cause.title)
+                                .font(tk.tsm(600.))
+                                .color(tk.warn.text)
+                                .wrap()
+                                .shrink()
+                                .help(cause.provide),
+                        ),
                 )
-                .child(actions),
+                .child(
+                    button(
+                        tk,
+                        format!("history-recover-{pos}"),
+                        Variant::Outline,
+                        Size::Xs,
+                        Some(if connect { &I::WALLET } else { &I::FILE_INPUT }),
+                        &action,
+                        true,
+                    )
+                    .label(name)
+                    .on_press(move |a: &mut App| {
+                        if a.route.path() != "/transactions"
+                            || a.locked
+                            || a.switching()
+                            || a.prefs.hide_sensitive()
+                            || a.ov.add_open
+                            || crate::wallets::add::submitting(a)
+                            || a.txs.generation != generation
+                            || !a.txs.filtered.contains(&i)
+                            || !a.txs.timeline.open
+                            || a.txs.expanded
+                            || a.txs.list != ListState::Ready
+                            || a.txs.refreshing
+                        {
+                            return;
+                        }
+                        // The list carries display labels, never an authoritative wallet ID.
+                        // Leave the target unselected, even when the name looks unique.
+                        if connect {
+                            crate::wallets::add::open(a, Some("descriptor"));
+                            a.wallets.add.form.sync_after = false;
+                        } else {
+                            crate::wallets::add::open_history(a, None);
+                        }
+                    }),
+                ),
         );
     }
-    list
+    list.child(
+        row()
+            .w_full()
+            .min_w(0.)
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(super::flow_tile(tk, r.flow))
+            .child(
+                text(label.clone())
+                    .font(tk.txs(500.))
+                    .color(tk.fg)
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate()
+                    .help_when_truncated(label),
+            )
+            .child(actions),
+    )
 }
 
 #[cfg(test)]
@@ -752,6 +688,6 @@ pub(super) fn scene(app: &mut App, focused: bool) {
     ui.timeline.zoom = -1;
     if focused {
         ui.timeline
-            .select(Slot::new("2025-05-04", Scale::Month), "Vault".to_owned());
+            .select(Slot::new("2025-05-04", Scale::Month), "Vault".to_owned(), 0);
     }
 }

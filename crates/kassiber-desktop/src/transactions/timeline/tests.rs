@@ -80,7 +80,15 @@ fn scene(width: f32, lang: Lang) -> Runtime<App> {
         i18n::set_lang(a.prefs.lang);
         let mut layer = vec![];
         let body = transactions::view(a, cx, &a.tk(), &mut layer);
-        rune_kit::root(body, layer)
+        let main = col()
+            .key("app-main")
+            .w_full()
+            .h_full()
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(body);
+        rune_kit::root(main, layer)
     });
     let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.));
     rt.update(|a, _| {
@@ -225,8 +233,8 @@ fn keyboard_drilldown_is_bounded_and_reveals_the_selected_virtual_row_without_a_
     assert!(rt.state.txs.timeline.scale == Scale::Day);
     press(&mut rt, "history-cell-0-0");
     assert!(rt.find("history-show-0").is_some());
-    assert!(rt.find("history-show-4").is_none());
-    press(&mut rt, "history-events-next");
+    assert!(rt.find("history-show-150").is_none());
+    assert!(rt.find("history-events-next").is_none());
     assert!(rt.find("history-show-4").is_some());
     let id = rt.state.txs.rows
         [rt.state.txs.timeline.index(&rt.state.txs).columns[0].lanes[&0].rows[4]]
@@ -289,9 +297,15 @@ fn older_pages_and_scale_changes_follow_the_selected_date_and_failed_reloads_hid
         a.txs.next_cursor = Some("old-cursor".into());
     });
     settle(&mut rt);
-    assert!(rt.find("history-more").is_some());
+    assert!(rt.find("history-more").is_none());
     assert!(rt.find("history-cell-0-15").is_some());
-    press(&mut rt, "history-time-prev");
+    assert!(rt.accessibility_action("history-plot", rune::accesskit::Action::Focus, None));
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Left,
+        mods: Default::default(),
+    });
+    settle(&mut rt);
     assert!(rt.find("history-cell-0-15").is_none());
     let key = rt
         .elements()
@@ -418,7 +432,7 @@ fn dragging_moves_the_window_wheel_keeps_the_target_and_click_pins() {
 }
 
 #[test]
-fn keyboard_zoom_and_review_visit_dense_pages_without_loading_a_detail() {
+fn keyboard_zoom_and_review_visit_individual_events_without_loading_a_detail() {
     let mut rt = scene(1150., Lang::En);
     press(&mut rt, "history-zoom-in");
     assert_eq!(rt.state.txs.timeline.zoom, 1);
@@ -427,7 +441,8 @@ fn keyboard_zoom_and_review_visit_dense_pages_without_loading_a_detail() {
     press(&mut rt, "history-review-next");
     assert!(rt.find("history-classify-0").is_some());
     press(&mut rt, "history-review-next");
-    assert!(rt.find("history-classify-4").is_some());
+    assert_eq!(rt.state.txs.timeline.event_pos, 1);
+    assert!(rt.find("history-classify-1").is_some());
     assert!(rt.state.sent.is_empty());
     assert!(rt.state.pending.is_empty());
 }
@@ -455,7 +470,7 @@ fn unknown_source_opens_the_local_event_and_pairs_visit_only_one_review_destinat
 }
 
 #[test]
-fn explicit_history_gaps_jump_to_the_affected_dense_page_and_keep_the_target_open() {
+fn explicit_history_gaps_jump_to_the_affected_event_and_keep_the_target_open() {
     let mut rt = scene(870., Lang::De);
     rt.update(|a, _| {
         let mut rows: Vec<_> = (0..1000).map(|i|json!({
@@ -480,15 +495,15 @@ fn explicit_history_gaps_jump_to_the_affected_dense_page_and_keep_the_target_ope
     let index = rt.state.txs.timeline.index(&rt.state.txs);
     assert_eq!(index.gaps, 3);
     assert_eq!(index.counts(0..index.columns.len()), (1018, 3));
-    assert_eq!(index.gap_pages.len(), 3);
+    assert_eq!(index.gap_targets.len(), 3);
     assert!(rt.find("history-review-next").is_none());
-    assert_eq!(index.gap_pages[0].2, 250);
-    assert_eq!(index.gap_pages[2].0, Slot::Unknown);
-    assert!(rt.find("history-more").is_some());
+    assert_eq!(index.gap_targets[0].2, 1000);
+    assert_eq!(index.gap_targets[2].0, Slot::Unknown);
+    assert!(rt.find("history-more").is_none());
     assert!(rt.find("history-overview").is_some());
     press(&mut rt, "history-strip-0");
     assert!(rt.find("history-recover-1000").is_some());
-    assert_eq!(rt.state.txs.timeline.event_page, 250);
+    assert_eq!(rt.state.txs.timeline.event_pos, 1000);
     press(&mut rt, "history-gap-next");
     assert_eq!(rt.state.txs.timeline.selected.as_ref().unwrap().1, "Vault");
     press(&mut rt, "history-gap-next");
@@ -564,4 +579,225 @@ fn gap_markers_do_not_infer_history_from_blank_dates_missing_prices_or_ambiguous
     settle(&mut rt);
     assert!(rt.find("history-gap-next").is_none());
     assert!(rt.find("history-recover-0").is_none());
+}
+
+fn begin_stream(a: &mut App) {
+    a.txs.list_key = r#"{"limit":100}"#.into();
+    a.txs.has_more = true;
+    a.txs.next_cursor = Some("cursor".into());
+}
+
+fn deliver(a: &mut App, rows: Value, cursor: Option<&str>, error: Option<&str>) {
+    transactions::on_reply(
+        a,
+        "txs.list",
+        &Reply {
+            kind: "ui.transactions.list".into(),
+            data: json!({"txs":rows, "hasMore":cursor.is_some(), "nextCursor":cursor}),
+            error: error.map(str::to_owned),
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
+}
+
+#[test]
+fn scrolling_prefetches_once_preserves_the_calendar_and_stops_at_a_stuck_cursor() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        let rows: Vec<_> = (2011..=2026).rev().map(|year| json!({
+            "id":format!("tx-{year}"), "date":format!("{year}-05-04 10:45"),"account":"Savings"
+        })).collect();
+        page(a, json!(rows), false);
+        begin_stream(a);
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("history-cell-0-13").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(30., 0.).at(x, y));
+    settle(&mut rt);
+    assert!((rt.find("history-cell-0-13").unwrap().0 - x - 30.).abs() < 1.);
+    rt.update(|a, _| assert!(!prefetch(a)));
+    assert!(rt.accessibility_action("history-plot", rune::accesskit::Action::Focus, None));
+    settle(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Home,
+        mods: Default::default(),
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("history-cell-0-1").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(-30., 0.).at(x, y));
+    settle(&mut rt);
+    let before = rt.find("history-cell-0-1").unwrap();
+    rt.update(|a, _| {
+        assert!(prefetch(a));
+        assert!(!prefetch(a));
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, "ui.transactions.list");
+        assert_eq!(a.sent[0].1, json!({"limit":500,"cursor":"cursor"}));
+        deliver(
+            a,
+            json!([
+                {"id":"tx-2011","account":"duplicate"},
+                {"id":"older","date":"2010-03-14 08:55","account":"Savings"},
+                {"id":"oldest","date":"2009-01-03 09:00","account":"Savings"}
+            ]),
+            Some("next"),
+            None,
+        );
+        assert_eq!(a.txs.rows.len(), 18);
+        assert!(!prefetch(a));
+    });
+    settle(&mut rt);
+    assert!((rt.find("history-cell-0-3").unwrap().0 - before.0).abs() < 1.);
+    press(&mut rt, "history-strip-0");
+    rt.update(|a, _| {
+        assert!(prefetch(a));
+        deliver(a, json!([]), Some("next"), None);
+        assert!(!prefetch(a));
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-retry-more");
+    rt.update(|a, _| {
+        assert!(a.txs.loading_more);
+        deliver(a, json!([]), None, Some("read failed"));
+        assert!(!prefetch(a));
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-retry-more");
+    rt.update(|a, _| {
+        deliver(a, json!([]), None, None);
+        assert!(!prefetch(a));
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-retry-more").is_none());
+}
+
+#[test]
+fn ascending_history_grows_on_the_right_and_hidden_views_do_not_fetch() {
+    use transactions::model::{Dir, SortKey};
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a,_|{
+        begin_stream(a);
+        a.txs.filters.sort=Some((SortKey::Date,Dir::Asc));
+        a.prefs.privacy=Privacy::HideAll;
+        assert!(!prefetch(a));
+        a.prefs.privacy=Privacy::Normal;
+        a.txs.expanded=true;
+        assert!(!prefetch(a));
+        a.txs.expanded=false;
+        a.locked=true;
+        assert!(!prefetch(a));
+        a.locked=false;
+        assert!(prefetch(a));
+        let rows:Vec<_>=(2017..=2026).map(|year|json!({
+            "id":format!("tx-{year}"), "date":format!("{year}-05-04 10:45"),"account":"private-wallet"
+        })).collect();
+        deliver(a,json!(rows),Some("next"),None);
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-cell-0-0").is_some());
+    rt.update(|a, _| assert!(!prefetch(a)));
+    press(&mut rt, "history-strip-10");
+    rt.update(|a, _| assert!(prefetch(a)));
+}
+
+#[test]
+fn wallet_lanes_scroll_and_jump_to_offscreen_gaps() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        let mut rows:Vec<_>=(0..14).map(|i|json!({
+            "id":format!("tx-{i}"), "date":"2025-01-01 10:45","account":format!("Wallet {i:02}")
+        })).collect();
+        rows[13]["queueStatus"] = json!("review");
+        rows[13]["quarantineReason"] = json!("missing_cost_basis");
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    let scroll = "history-wallet-scroll";
+    let (x, y) = rt.find(scroll).unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., -90.).at(x, y));
+    settle(&mut rt);
+    let offset = rt.scroll_offset_f64(scroll).unwrap().1;
+    assert!(offset > 0.);
+    press(&mut rt, "history-gap-next");
+    assert!(rt.scroll_offset_f64(scroll).unwrap().1 > offset);
+    assert!(rt.find("history-recover-0").is_some());
+}
+
+#[test]
+fn long_event_lists_scroll_with_bounded_widgets_and_keep_the_review_target_on_append() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        let mut rows: Vec<_> = (0..10000)
+            .map(|i| {
+                json!({
+                    "id":format!("tx-{i:05}"), "date":"2025-01-02 10:45","account":"Phoenix"
+                })
+            })
+            .collect();
+        rows[7000]["queueStatus"] = json!("review");
+        page(a, json!(rows), false);
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-cell-0-0");
+    let scroll = "history-event-scroll";
+    let (x, y) = rt.find(scroll).unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., -500.).at(x, y));
+    settle(&mut rt);
+    assert!(rt.scroll_offset_f64(scroll).unwrap().1 > 0.);
+    press(&mut rt, "history-review-next");
+    assert!(rt.find("history-show-7000").is_some());
+    rt.update(|a, _| {
+        page(
+            a,
+            json!([{"id":"older","date":"2025-01-01 10:45","account":"Phoenix"}]),
+            true,
+        );
+        assert_eq!(a.txs.timeline.event_pos, 7001);
+        assert_eq!(a.txs.timeline.selected_event(), Some(7000));
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-show-7001").is_some());
+    let viewport = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(scroll))
+        .unwrap()
+        .rect;
+    assert!(viewport[3] > rt.state.tk().r(11.25), "{viewport:?}");
+    assert!(viewport[1] + viewport[3] <= 850.5, "{viewport:?}");
+    assert!(
+        rt.elements()
+            .iter()
+            .filter(|e| e
+                .key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("history-show-")))
+            .count()
+            < 40
+    );
+}
+
+#[test]
+fn empty_local_filter_continues_scanning_until_a_match_or_end() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        a.txs.filters.txids = vec!["wanted".into()];
+        a.txs.refilter(false);
+        begin_stream(a);
+        assert!(prefetch(a));
+        deliver(a, json!([{"id":"other"}]), Some("new"), None);
+        assert!(a.txs.filtered.is_empty());
+        assert!(prefetch(a));
+        deliver(
+            a,
+            json!([{"id":"wanted","date":"2013-01-01","account":"Vault"}]),
+            None,
+            None,
+        );
+        assert!(!prefetch(a));
+        assert_eq!(a.sent.len(), 2);
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-cell-0-0").is_some());
 }

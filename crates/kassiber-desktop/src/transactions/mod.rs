@@ -75,6 +75,7 @@ pub struct TxUi {
     pub list: ListState,
     pub refreshing: bool,
     pub loading_more: bool,
+    more_failed: bool,
     /// The args (JSON) of the rows on screen; a change starts a fresh load.
     pub list_key: String,
     /// In-flight list requests in send order: (args key, is a next-page load). None: asked
@@ -133,6 +134,7 @@ impl Default for TxUi {
             list: ListState::Idle,
             refreshing: false,
             loading_more: false,
+            more_failed: false,
             list_key: String::new(),
             queue: VecDeque::new(),
             dash: None,
@@ -213,12 +215,14 @@ impl TxUi {
     }
 
     fn append_from(&mut self, start: usize, fiat: bool) {
-        self.timeline.invalidate();
         let started = Instant::now();
         let sorted = self.filtered.len();
         let matches = row_filter(&self.filters, &self.candidates);
         self.filtered
             .extend((start..self.rows.len()).filter(|&i| matches(&self.rows[i])));
+        if start == 0 || self.filtered.len() != sorted {
+            self.timeline.invalidate();
+        }
         if sort_indices(
             &self.rows,
             &mut self.filtered,
@@ -566,7 +570,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
     }
     let changed = step(app);
-    export::poll(app, tx) || changed
+    let prefetched = timeline::prefetch(app);
+    export::poll(app, tx) || changed || prefetched
 }
 
 /// Headless runs render on a virtual clock: load the screen's reads before frame 0 (scenes).
@@ -708,6 +713,10 @@ pub fn load_more(app: &mut App) {
     };
     let mut args: Value = serde_json::from_str(&ui.list_key).unwrap_or(json!({}));
     args["cursor"] = json!(cursor);
+    // Cursor identity depends on filters and sort, not the batch size.
+    if ui.timeline.open && !ui.expanded {
+        args["limit"] = json!(500);
+    }
     let key = ui.list_key.clone();
     app.txs.loading_more = true;
     app.txs.queue.push_back((Some(key), true));
@@ -847,6 +856,7 @@ fn on_list(app: &mut App, r: &Reply) {
         app.txs.refreshing = false;
     }
     if let Some(e) = &r.error {
+        app.txs.more_failed = more;
         if !more || app.txs.rows.is_empty() {
             // A failed replacement leaves the old rows in memory. They cannot
             // describe the newly selected period or supply its next cursor.
@@ -874,6 +884,11 @@ fn on_list(app: &mut App, r: &Reply) {
     let previous_len = ui.filtered.len();
     let was_empty_loader = previous_len == 0 && ui.has_more;
     if more {
+        let selected = if ui.timeline.open && !ui.expanded {
+            ui.timeline.selected_event()
+        } else {
+            None
+        };
         let start = ui.rows.len();
         ui.rows.extend(
             new_rows
@@ -891,6 +906,9 @@ fn on_list(app: &mut App, r: &Reply) {
             ui.append_from(start, fiat);
         } else {
             ui.refilter(fiat);
+        }
+        if let Some(row) = selected {
+            timeline::Timeline::restore_event(ui, row);
         }
         if was_empty_loader && !ui.filtered.is_empty() {
             ui.order_version = next_version();
@@ -918,9 +936,11 @@ fn on_list(app: &mut App, r: &Reply) {
     let previous_cursor = ui.next_cursor.take();
     ui.next_cursor = d["nextCursor"].as_str().map(str::to_owned);
     ui.has_more = d["hasMore"].as_bool().unwrap_or(false) && ui.next_cursor.is_some();
+    ui.more_failed = more && ui.has_more && ui.next_cursor == previous_cursor;
     ui.list = ListState::Ready;
     // Rune need not report the same range twice. The empty loader also occupies one row.
     if ui.has_more
+        && (!ui.timeline.open || ui.expanded)
         && (previous_len == ui.filtered.len() || was_empty_loader && ui.filtered.len() == 1)
         && ui.visible_end.is_some_and(|end| end + 8 >= previous_len)
         && (!more || ui.next_cursor != previous_cursor)

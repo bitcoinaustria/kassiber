@@ -30,7 +30,7 @@ pub(super) enum Scale {
 }
 
 // Undated observations follow the time axis, outside the calendar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Slot {
     Dated(Day),
     Unknown,
@@ -108,7 +108,7 @@ impl Activity {
 pub(super) struct Column {
     pub slot: Slot,
     pub lanes: BTreeMap<usize, Activity>,
-    // Paired events occur once in counts and jump targets even across wallet pages.
+    // Paired events occur once in counts and jump targets even across wallet lanes.
     through_events: usize,
     through_gaps: usize,
 }
@@ -116,9 +116,9 @@ pub(super) struct Column {
 pub(super) struct Index {
     pub columns: Vec<Column>,
     pub wallets: Vec<String>,
-    // Sorted destinations, one per drilldown page containing unresolved items.
+    // Sorted destinations, one per unresolved transaction.
     review: Vec<(Slot, usize, usize)>,
-    pub gap_pages: Vec<(Slot, usize, usize)>,
+    pub gap_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
 }
 
@@ -139,27 +139,27 @@ impl Index {
     }
 
     pub fn has_other_reviews(&self) -> bool {
-        self.review.len() > self.gap_pages.len()
+        self.review.len() > self.gap_targets.len()
     }
 
     pub fn next_review(
         &self,
         selected: Option<&(Slot, String)>,
-        event_page: usize,
+        event_pos: usize,
         gaps_only: bool,
     ) -> Option<(Slot, String, usize)> {
         let targets = if gaps_only {
-            &self.gap_pages
+            &self.gap_targets
         } else {
             &self.review
         };
         let start = selected.map_or(0, |(date, w)| {
             targets.partition_point(|&(d, lane, p)| {
-                (d, &self.wallets[lane], p) <= (*date, w, event_page)
+                (d, &self.wallets[lane], p) <= (*date, w, event_pos)
             })
         });
-        let &(date, lane, page) = targets.get(start).or_else(|| targets.first())?;
-        Some((date, self.wallets[lane].clone(), page))
+        let &(date, lane, pos) = targets.get(start).or_else(|| targets.first())?;
+        Some((date, self.wallets[lane].clone(), pos))
     }
 
     pub fn build(rows: &[Row], filtered: &[usize], scale: Scale) -> Self {
@@ -183,7 +183,7 @@ impl Index {
             }
         }
         let mut review = Vec::new();
-        let mut gap_pages = Vec::new();
+        let mut gap_targets = Vec::new();
         let mut gaps = 0;
         let mut events = 0;
         let columns = columns
@@ -204,15 +204,13 @@ impl Index {
                             continue;
                         }
                         events += 1;
-                        let destination = (slot, lane, pos / super::EVENTS);
-                        if row.status == Status::Review && review.last() != Some(&destination) {
+                        let destination = (slot, lane, pos);
+                        if row.status == Status::Review {
                             review.push(destination);
                         }
                         if is_gap {
                             gaps += 1;
-                            if gap_pages.last() != Some(&destination) {
-                                gap_pages.push(destination);
-                            }
+                            gap_targets.push(destination);
                         }
                     }
                 }
@@ -227,7 +225,7 @@ impl Index {
         Self {
             review,
             gaps,
-            gap_pages,
+            gap_targets,
             columns,
             wallets: by_name.keys().map(|s| (*s).to_owned()).collect(),
         }
