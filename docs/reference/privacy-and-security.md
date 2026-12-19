@@ -784,6 +784,10 @@ until that process stops. `kassiber status` reports the effective root.
   clean old backups. Workspace and profile names, tax rules and accounting
   currency are no longer copied from the book into the preferences.
   The project catalog and approved folder paths remain separate local metadata.
+  After the first version 2 save, older desktops treat preferences as
+  read-only. They can open Welcome instead of the previous book and lose
+  changes to settings, including privacy choices, on restart. Use a version 2
+  desktop to keep those changes. The book database stays compatible.
   The preferences hold no notifications. On macOS the app config directory
   is the native state root, so the file sits in `~/.kassiber` until the
   default-root migration moves it. Notification
@@ -1270,7 +1274,10 @@ scripted runs) record what they would do instead of doing it.
 A live window opened with the Rune inspector alone still runs the macOS
 screen-share detector. To follow the desktop's Time Machine setting, start
 the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
-the same saved preferences file the regular desktop uses. The inspector
+the same saved preferences file the regular desktop uses. Upgrade the
+inspector together with the desktop. A version 1 inspector cannot read the
+Time Machine choice in a version 2 file. Updating it later cannot recall
+backup copies already made in the meantime. The inspector
 cannot discover another launch's override. It reads the setting when a book
 opens or changes and once a minute while open, even when exclusions are off.
 Without an explicit file and a readable saved choice it leaves existing marks
