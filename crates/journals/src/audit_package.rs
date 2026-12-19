@@ -140,6 +140,7 @@ pub fn export(
         } else {
             without_url_attachments(&summary)
         };
+        kassiber_reports::report_design::stamp_build(&mut manifest);
         let reference_count = references.len();
         let evidence_count = evidence_files.len();
         set_key(

@@ -20,6 +20,7 @@ path = "src/main.rs"
 # kinds, and the KASSIBER_RUST_TEST_PROBE implementation probe the hybrid
 # test candidate routes on. Never in a release build.
 test-harness = [
+  "kassiber-reports/test-harness",
   "kassiber-wallets/test-harness",
   "kassiber-ai/test-harness",
   "kassiber-diagnostics/test-hooks",

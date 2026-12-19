@@ -27,6 +27,13 @@ fn check_csv(files: &[(String, Vec<u8>)], name: &str) {
         serde_json::from_slice(&files.last().unwrap().1).expect("manifest.json");
     assert_eq!(files.last().unwrap().0, "manifest.json");
     assert_eq!(manifest["schema"], "kassiber.report/1");
+    let commit = env!("KASSIBER_SHORT_COMMIT");
+    assert_eq!(
+        manifest.get("kassiber_commit"),
+        (commit != "unknown")
+            .then(|| serde_json::json!(commit))
+            .as_ref()
+    );
     let listed = manifest["files"].as_array().unwrap();
     assert_eq!(listed.len(), files.len() - 1, "{name}");
     for ((file, bytes), entry) in files.iter().zip(listed) {

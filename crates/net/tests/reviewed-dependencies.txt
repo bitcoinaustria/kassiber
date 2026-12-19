@@ -100,7 +100,8 @@ kassiber-imports
 kassiber-wallets test-harness
 kassiber-workspace
 # Stored-journal reports: SQLite/Decimal/JSON only; no transport or process API.
-kassiber-reports
+# Historical export replay. Forwards only the wallet harness and store version override.
+kassiber-reports test-harness
 # Journal composition and review probes reuse existing local services only.
 kassiber-journals test-harness timing
 

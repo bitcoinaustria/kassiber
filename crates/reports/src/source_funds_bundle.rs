@@ -320,6 +320,7 @@ pub fn export(
         ("evidence", Value::List(evidence)),
         ("note", s(NOTE)),
     ]);
+    report_design::stamp_build(&mut manifest);
     if selective {
         if let Value::Dict(fields) = &mut manifest {
             fields.retain(|(k, _)| {

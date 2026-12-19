@@ -80,7 +80,18 @@ fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
         }
         let bytes = std::fs::read(&path).unwrap();
         match String::from_utf8(bytes) {
-            Ok(text) => {
+            Ok(mut text) => {
+                // Check the build stamp separately. Every other byte must
+                // still match the frozen transcript, including copied files.
+                if path.file_name().unwrap() == "manifest.json" {
+                    let manifest: Value = serde_json::from_str(&text).unwrap();
+                    let commit = kassiber_reports::report_design::build_commit();
+                    assert_eq!(manifest["kassiber_commit"].as_str(), commit);
+                    if let Some(hash) = commit {
+                        text =
+                            text.replacen(&format!("  \"kassiber_commit\": \"{hash}\",\n"), "", 1);
+                    }
+                }
                 let _ = write!(line, " text:\n{text}");
                 if !text.ends_with('\n') {
                     line.push_str("\n<no newline>");
