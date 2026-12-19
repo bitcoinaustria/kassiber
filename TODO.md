@@ -140,10 +140,12 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
   transfers under **Transactions → Matches**. Share [economic comparisons](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
   across desktop, CLI and agent reads. Separate recorded fees, unexplained
   differences, local quotes and current journal results.
+- [x] **F3–F4** — Reconstruct [possible sequences](docs/reference/daemon.md#transfer-pairs-and-exchange-economics)
+  of existing purchases, swaps, transfers and sales. Include exact isolated
+  splits and merges, competing matches and overall rates in Matches and agent reads.
 - [ ] **F3–F4** — Add [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
-  with Bisq return exclusions, ambiguous intermediaries and an unresolved leg.
-  The current adjacent-step hint covers a unique equal amount in the same
-  wallet within 24 hours. Multi-hop allocation and competing paths remain open.
+  with intermediary discovery, mediated Bisq exceptions, explicit allocation
+  review and dismissal. Preserve unresolved legs when evidence is missing.
 - [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
   navigation, rendering and memory. Extend loaded transaction pages with
   bounded whole-history summaries, inline answers for unknowns and undo.

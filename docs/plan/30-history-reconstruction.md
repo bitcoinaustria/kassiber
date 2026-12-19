@@ -17,9 +17,11 @@ minimal selected facts, supports one approval for up to 250 eligible payments
 and provides annual premium coverage. Estimates can be withdrawn and have
 no accounting effect. **Transactions → Matches** now places these alongside
 exchange trades and linked transfers. The [economic comparison](../reference/daemon.md#transfer-pairs-and-exchange-economics)
-can show an adjacent step when an equal amount arrives and leaves the same
-wallet once within a day. It leaves allocation and missing-wallet discovery
-for F3–F4.
+connects existing events across wallets and rails using exact same-wallet
+movements within 24 hours per hop. It also shows isolated splits and merges,
+stops at competing matches and compares known end amounts on linear paths.
+These paths remain advisory. Missing-wallet discovery, arbitrary shared
+allocations and unresolved intermediary review remain open for F3–F4.
 
 [Bank statement matching](../reference/bank-statements.md#matching-and-review)
 already supports a unique outgoing payment and an existing inbound BTC buy

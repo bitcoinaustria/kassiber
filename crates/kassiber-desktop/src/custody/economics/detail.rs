@@ -1,6 +1,6 @@
 use super::*;
 
-fn leg_amount(v: &Value) -> String {
+pub(super) fn leg_amount(v: &Value) -> String {
     if s(v, "asset") == "BTC"
         && let Ok(n) = s(v, "msat").parse::<i128>()
     {
@@ -152,18 +152,7 @@ pub(super) fn view(tk: &Tk, v: &Value, data: &Value, width: f32) -> El {
             .child(rates.w_full())
             .child(money.w_full())
     };
-    detail = detail.child(grid);
-    for key in ["possible_previous", "possible_next"] {
-        if v[key].is_object() {
-            detail = detail.child(
-                col()
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .child(hint(tk, l(key)))
-                    .child(flow(tk, &v[key], width > tk.r(30.))),
-            );
-        }
-    }
+    detail = detail.children(route::view(tk, v, data, width)).child(grid);
     if v["estimated"] == true
         && let Some(version) = data["input_version"].as_u64()
     {

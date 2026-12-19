@@ -1,5 +1,6 @@
 //! One read-only activity list. Existing review workspaces own all decisions.
 mod detail;
+mod route;
 mod scenes;
 use crate::{
     app::{App, Reply, Ticket},
@@ -16,7 +17,7 @@ use crate::{
     },
 };
 use rune::{Cx, El, col, row, text};
-pub(super) use scenes::sample;
+pub(super) use scenes::{sample, sample_open, sample_route};
 use serde_json::{Value, json};
 const PAGE: usize = 25;
 #[derive(Default)]
@@ -173,42 +174,47 @@ fn percent(raw: &str) -> String {
     };
     format!("{sign}{} %", number(raw))
 }
-fn flow(tk: &Tk, event: &Value, horizontal: bool) -> El {
-    let leg = |key| {
-        let v = &event[key];
-        let asset = s(v, "asset");
-        let (glyph, tint) = match (asset, s(v, "rail")) {
-            (_, "lightning") => (&I::ZAP, tk.chart_btc),
-            ("BTC" | "LBTC", _) => (&I::BITCOIN, tk.chart_btc),
-            _ if v["basis"].is_string() => (&I::LANDMARK, tk.sky.solid),
-            _ => (&I::COINS, super::kit::emerald_icon(tk)),
-        };
-        let face = row()
-            .size(tk.r(1.45), tk.r(1.45))
-            .radius(tk.r(0.75))
-            .center()
-            .fill(tint.alpha(0.16))
-            .child(ic(glyph, tk.r(0.95), tint))
-            .a11y_hidden();
-        let same = event["in"]["asset"] == event["out"]["asset"]
-            && event["in"]["rail"] != event["out"]["rail"];
-        let note = match s(v, "basis") {
-            "reported" => Some(l("reported")),
-            "consideration" => Some(l("consideration")),
-            "missing" if !event["market_value"].is_string() => Some(l("noAmount")),
-            _ if same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
-                Some(l(s(v, "rail")))
-            }
-            _ => None,
-        };
-        let value = if v["basis"] == "missing" && event["market_value"].is_string() {
-            format!("≈ {}", amount(s(event, "market_value"), asset))
-        } else {
-            amount(s(v, "amount"), asset)
-        };
-        pairing::Size::List.leg(tk, face, None, value, false, note.map(|n| hint(tk, n)))
+fn leg(tk: &Tk, event: &Value, key: &str, show_rail: bool) -> El {
+    let v = &event[key];
+    let asset = s(v, "asset");
+    let (glyph, tint) = match (asset, s(v, "rail")) {
+        (_, "lightning") => (&I::ZAP, tk.chart_btc),
+        ("BTC" | "LBTC", _) => (&I::BITCOIN, tk.chart_btc),
+        _ if v["basis"].is_string() => (&I::LANDMARK, tk.sky.solid),
+        _ => (&I::COINS, super::kit::emerald_icon(tk)),
     };
-    pairing::Size::List.flow(tk, leg("out"), leg("in"), horizontal)
+    let face = row()
+        .size(tk.r(1.45), tk.r(1.45))
+        .radius(tk.r(0.75))
+        .center()
+        .fill(tint.alpha(0.16))
+        .child(ic(glyph, tk.r(0.95), tint))
+        .a11y_hidden();
+    let same = event["in"]["asset"] == event["out"]["asset"]
+        && event["in"]["rail"] != event["out"]["rail"];
+    let note = match s(v, "basis") {
+        "reported" => Some(l("reported")),
+        "consideration" => Some(l("consideration")),
+        "missing" if !event["market_value"].is_string() => Some(l("noAmount")),
+        _ if show_rail && same && matches!(s(v, "rail"), "bitcoin" | "lightning" | "liquid") => {
+            Some(l(s(v, "rail")))
+        }
+        _ => None,
+    };
+    let value = if v["basis"] == "missing" && event["market_value"].is_string() {
+        format!("≈ {}", amount(s(event, "market_value"), asset))
+    } else {
+        amount(s(v, "amount"), asset)
+    };
+    pairing::Size::List.leg(tk, face, None, value, false, note.map(|n| hint(tk, n)))
+}
+fn flow(tk: &Tk, event: &Value, horizontal: bool) -> El {
+    pairing::Size::List.flow(
+        tk,
+        leg(tk, event, "out", true),
+        leg(tk, event, "in", true),
+        horizontal,
+    )
 }
 fn badge(tk: &Tk, v: &Value) -> El {
     let pct = s(v, "effective_premium_pct");
@@ -244,24 +250,28 @@ fn badge(tk: &Tk, v: &Value) -> El {
 fn entry(tk: &Tk, v: &Value, i: usize, p: &State, width: f32) -> El {
     let wide = width >= tk.r(52.);
     let open = p.expanded == Some(i);
+    let mut stamp = date(s(v, "occurred_at"));
+    if let Some(path) = p.data.as_ref().and_then(|d| route::lookup(v, d)) {
+        stamp.push_str(" · ");
+        stamp.push_str(&route::count(path));
+    }
     let meta = col()
         .gap(tk.r(0.125))
         .child(strong(tk, title(v)))
-        .child(hint(tk, date(s(v, "occurred_at"))));
-    let end = row()
-        .center_y()
-        .gap(tk.r(0.65))
-        .justify_end()
-        .child(badge(tk, v).min_w(0.).shrink())
-        .child(ic(
-            if open {
-                &I::CHEVRON_UP
-            } else {
-                &I::CHEVRON_DOWN
-            },
-            tk.r(1.),
-            tk.muted_fg,
-        ));
+        .child(hint(tk, stamp));
+    let mut end = row().center_y().gap(tk.r(0.65)).justify_end();
+    if !open || v["route_index"].is_null() {
+        end = end.child(badge(tk, v).min_w(0.).shrink());
+    }
+    let end = end.child(ic(
+        if open {
+            &I::CHEVRON_UP
+        } else {
+            &I::CHEVRON_DOWN
+        },
+        tk.r(1.),
+        tk.muted_fg,
+    ));
     let body = pairing::line(
         tk,
         if wide { meta.w(tk.r(11.5)) } else { meta },

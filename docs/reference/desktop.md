@@ -978,6 +978,14 @@ estimate or a trade without a comparable rate contributes no premium.
 Only current, unambiguous journal entries supply booked basis or gain.
 Missing prices or stale journals leave the remaining observations visible.
 
+Expand a row with a step count to follow a possible sequence of purchases,
+swaps, transfers and sales. The selected event is highlighted. On a linear
+path, the overall rate compares a known fiat payment with the final quantity
+received or original quantity sent. Branches show which steps supplied each
+amount. A partial view shows up to 12 nearby steps. An unresolved match
+stops that branch and leaves earlier steps visible. These [local suggestions](daemon.md#transfer-pairs-and-exchange-economics)
+leave the book unchanged.
+
 **Matches → Transfers** (`/transfers?section=tools`) opens on **Linked**.
 The suggestions shortcut opens **Needs you** for questions and candidates.
 **Linked** shows
