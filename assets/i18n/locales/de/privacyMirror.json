@@ -37,6 +37,10 @@
     "walk": "Beobachtete Hops: {{n}}. Die Pfeile zeigen die Richtung der Ausgaben. Eine Zuordnung der Beträge bleibt offen.",
     "limits": "Weitere beobachtete Outputs · bis zu drei pro Station. Aus den lokalen Daten folgt kein vollständiger Verlauf.",
     "branch": "Weiterer Output",
+    "explain": "Input {{n}} mit {{amount}} deckt Zahlung und aktuelle Gebühr. Beim Wechsel berechnet Kassiber Gebühr und Wechselgeld neu.",
+    "try": "Nur diesen Input prüfen",
+    "multi": "Wer die Zahlung sieht, kann diese Inputs miteinander verknüpfen.",
+    "alone": "Dieser Entwurf verwendet nur einen Input.",
     "count": "Inputs · {{n}}",
     "received": "Letzte Transaktion mit einem Output für dein Wallet. Lokal bekannte Inputs: {{n}}.",
     "spent": "Dein Wallet gibt hier mindestens einen Output aus. Lokal bekannte Inputs: {{n}}."

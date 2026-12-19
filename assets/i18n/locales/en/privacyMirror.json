@@ -37,6 +37,10 @@
     "walk": "Observed hops between the highlighted points: {{n}}. The path does not identify which input funded which output.",
     "limits": "Other observed outputs · up to three per step. Local history can be incomplete.",
     "branch": "Other output",
+    "explain": "Input {{n}} with {{amount}} covers the amount and current fee. Trying it alone recalculates the fee and change.",
+    "try": "Try this input alone",
+    "multi": "This payment would publicly link the selected inputs.",
+    "alone": "This draft spends only one input.",
     "count": "Inputs · {{n}}",
     "received": "The last transaction creates an output for your wallet. Locally known inputs: {{n}}.",
     "spent": "The last transaction spends at least one of your outputs. Locally known inputs: {{n}}."

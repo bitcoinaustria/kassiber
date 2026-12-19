@@ -683,6 +683,11 @@ fn build(conn: &Connection, args: &Value, hardware: bool) -> Result<Value> {
         &organization,
         &review["wallet_outputs"],
     );
+    // Advisory comparison against this exact quote only. A reduced input set
+    // must be rebuilt by BDK, including change, fee and policy checks.
+    if let Some(i) = single_input(&review, &input_values) {
+        review["hints"]["single_input_index"] = json!(i);
+    }
     review["review_id"] = json!(review_id);
     Ok(review)
 }
@@ -727,3 +732,62 @@ mod observed_tests;
 mod payment_tests;
 #[cfg(all(test, feature = "pro"))]
 mod tests;
+
+#[cfg(all(test, feature = "pro"))]
+#[test]
+fn single_input_is_a_conservative_hint_for_ordinary_quotes_only() {
+    let mut r =
+        json!({"recipient":"demo","amount_sat":10000,"fee_sat":500,"wallet_outputs":[false,true]});
+    assert_eq!(single_input(&r, &[11500, 10500, 8000]), Some(1));
+    assert_eq!(single_input(&r, &[10499, 500]), None);
+    assert_eq!(single_input(&r, &[11500]), None);
+    for k in [
+        "send_max",
+        "fee_bump",
+        "self_spend",
+        "external",
+        "absolute_fee",
+        "recipients",
+        "subtract_fee_from",
+    ] {
+        let mut special = r.clone();
+        special[k] = json!(true);
+        assert_eq!(single_input(&special, &[11500, 10500]), None);
+    }
+    r["amount_sat"] = json!(u64::MAX);
+    assert_eq!(single_input(&r, &[u64::MAX, 500]), None);
+}
+
+#[cfg(feature = "pro")]
+fn single_input(review: &Value, values: &[u64]) -> Option<usize> {
+    if values.len() < 2
+        || [
+            "external",
+            "acceleration",
+            "fee_bump",
+            "self_spend",
+            "send_max",
+            "subtract_fee_from",
+            "recipients",
+            "absolute_fee",
+        ]
+        .iter()
+        .any(|key| review.get(key).is_some())
+        || !review["recipient"].is_string()
+        || !review["wallet_outputs"]
+            .as_array()?
+            .iter()
+            .any(|mine| mine == false)
+    {
+        return None;
+    }
+    let needed = review["amount_sat"]
+        .as_u64()?
+        .checked_add(review["fee_sat"].as_u64()?)?;
+    values
+        .iter()
+        .enumerate()
+        .filter(|(_, value)| **value >= needed)
+        .min_by_key(|(_, value)| **value)
+        .map(|(i, _)| i)
+}

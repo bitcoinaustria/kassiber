@@ -538,6 +538,13 @@ debit and review action in the bottom bar. Editing a transaction hides its
 previous total and graph until a matching local preview is available.
 Expand **Network fee** for fee options and mempool estimates. Open
 **Coin control and options** to inspect inputs and spending rules.
+For a single external payment at a fee rate, the preview flags the link
+created by spending several inputs together. If one selected input covers
+the payment and current fee, **Try this input alone** keeps the smallest
+qualifying input and switches to manual selection. The local builder must
+recalculate fees, change and policy checks. Review the new preview or
+change the inputs in coin control. This action never approves a payment.
+
 During signing, wide windows show keys, USB devices and PSBT exchange
 beside the transaction details. Narrow windows show signing options first.
 The bottom action bar stays in view while you scroll.

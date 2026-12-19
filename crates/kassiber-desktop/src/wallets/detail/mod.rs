@@ -2112,6 +2112,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.theme = crate::app::ThemeMode::Light;
     }),
     #[cfg(feature = "pro")]
+    ("wallets-pro-privacy-quote", |a| {
+        a.prefs.experimental_pro = true;
+        open_by_label(a, "Betriebsausgaben");
+        if a.wallets.detail.wallet == "expenses" {
+            draft::scene_privacy_quote(a);
+        }
+    }),
+    #[cfg(feature = "pro")]
     ("wallets-pro-compose-pair", |a| {
         scene_payment(a, 1);
         draft::scene_pair(a, false);
