@@ -31,15 +31,25 @@ fn parameter(args: &Value, key: &str, default: usize, max: usize) -> Result<usiz
 pub(super) fn list(conn: &Connection, scope: &Scope<'_>, args: &Value) -> Result<Value> {
     let limit = parameter(args, "limit", 50, 250)?;
     let offset = parameter(args, "offset", 0, usize::MAX)?;
+    let grouped = match get(args, "group_routes") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        _ => {
+            return Err(AppError::new(
+                "validation",
+                "Invalid economics group_routes",
+            ))
+        }
+    };
     let index = get(args, "annual_index")
         .filter(|v| !matches!(v, Value::Null))
         .map(|_| parameter(args, "annual_index", 0, usize::MAX))
         .transpose()?;
     if !conn.is_autocommit() {
-        return read(conn, scope, offset, limit, index);
+        return read(conn, scope, offset, limit, index, grouped);
     }
     let tx = conn.unchecked_transaction().map_err(error)?;
-    let result = read(&tx, scope, offset, limit, index);
+    let result = read(&tx, scope, offset, limit, index, grouped);
     kassiber_store::debug_assert_no_write(&tx, true, "transfer economics");
     tx.rollback().map_err(error)?;
     result
@@ -181,6 +191,7 @@ fn read(
     offset: usize,
     limit: usize,
     index: Option<usize>,
+    grouped: bool,
 ) -> Result<Value> {
     let (version,currency,fresh):(i64,String,bool)=conn.query_row(
         &format!("SELECT journal_input_version,upper(fiat_currency),
@@ -301,7 +312,13 @@ fn read(
         }
     }
     let annual = annual.finish();
-    let mut selected: Vec<_> = (0..events.len()).collect();
+    // Annual drilldowns list precisely the trades counted in that group.
+    let grouped = grouped && index.is_none();
+    let mut selected: Vec<_> = if grouped {
+        graph.rows()
+    } else {
+        (0..events.len()).collect()
+    };
     if let Some(i) = index {
         let group = annual
             .get(i)
@@ -315,7 +332,11 @@ fn read(
         });
     }
     let total = selected.len();
-    let (page, routes) = graph.page(&events, selected.into_iter().skip(offset).take(limit));
+    let (page, routes) = graph.page(
+        &events,
+        selected.into_iter().skip(offset).take(limit),
+        grouped,
+    );
     let next = offset.saturating_add(page.len());
     codec::from_json(&json!({"input_version":version,"currency":currency,"journal_current":fresh,
         "events":page,"routes":routes,"wallet_search":coverage,"annual":annual,"total":total,"skipped":skipped,"inactive_count":inactive,"next_offset":(next<total).then_some(next)}))

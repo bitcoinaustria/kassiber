@@ -69,6 +69,7 @@ pub fn execute_as(
         };
         let include_unlinked = flag("include_unlinked")?;
         let priced = flag("priced")?;
+        let group_routes = flag("group_routes")?;
         if flag("economics")? {
             if priced || include_unlinked {
                 return Err(AppError::new(
@@ -76,19 +77,22 @@ pub fn execute_as(
                     "economics cannot be combined with priced or include_unlinked",
                 ));
             }
-            let payload = dict(
+            let mut payload = dict(
                 ["workspace", "profile", "limit", "offset", "annual_index"]
                     .into_iter()
                     .filter_map(|key| get(args, key).map(|value| (key, value.clone()))),
             );
+            if group_routes {
+                kassiber_envelope::set(&mut payload, "group_routes", Value::Bool(true));
+            }
             return book
                 .transfers("transfers.economics", &payload)
                 .map(exact_integers);
         }
-        if get(args, "offset").is_some() || get(args, "annual_index").is_some() {
+        if group_routes || get(args, "offset").is_some() || get(args, "annual_index").is_some() {
             return Err(AppError::new(
                 "validation",
-                "offset and annual_index require economics",
+                "offset, annual_index and group_routes require economics",
             ));
         }
         // The desktop also uses limit for the list of previously unlinked pairs.
@@ -1241,6 +1245,7 @@ mod dispatch_tests {
         }
         for (name, value) in [
             ("priced", Value::Bool(true)),
+            ("group_routes", s("yes")),
             ("include_unlinked", Value::Bool(true)),
             ("economics", s("true")),
         ] {
@@ -1250,6 +1255,14 @@ mod dispatch_tests {
             assert_eq!(error.code, "validation");
         }
         assert!(execute(&mut Capture, kind, Some(&page)).is_err());
+        let mut grouped = dict([("group_routes", Value::Bool(true))]);
+        assert!(execute(&mut Capture, kind, Some(&grouped)).is_err());
+        set(&mut grouped, "economics", Value::Bool(true));
+        let out = execute(&mut Capture, kind, Some(&grouped)).unwrap();
+        assert_eq!(
+            get(get(&out, "args").unwrap(), "group_routes"),
+            Some(&Value::Bool(true))
+        );
         let plain = execute(&mut Capture, kind, None).unwrap();
         assert_eq!(
             get(get(&plain, "pairs").unwrap(), "operation"),

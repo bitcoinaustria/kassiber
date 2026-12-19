@@ -705,6 +705,7 @@ fn economics_is_a_scoped_local_read_with_bounded_events() {
         ("limit", 0.into()),
         ("offset", Value::Int((-1).into())),
         ("annual_index", Value::Int((-1).into())),
+        ("group_routes", Value::Bool(true)),
         ("profile", s("other")),
         ("priced", Value::Bool(true)),
         ("include_unlinked", Value::Bool(true)),

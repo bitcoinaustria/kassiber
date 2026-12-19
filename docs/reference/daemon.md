@@ -487,6 +487,18 @@ figures unavailable. The comparison can still use the local observations.
 Pass `next_offset` as `offset` until it is null. Restart if `input_version`
 or `wallet_search.graph_revision` changes. The CLI uses `--limit` and `--offset`.
 
+The desktop requests `group_routes: true` with `economics: true` for its
+Matches list. The default, CLI and assistant views still page individual
+events. In the grouped view, each complete possible sequence of 2–12 events
+occupies one row at its newest event's position. `total`, `offset`, `limit`
+and `next_offset` count those rows. Keep the same mode while paging.
+For a route with `grouped: true`, the event in the list is its newest
+member. Its prices and fees apply only to that member. The route's
+`steps` contain the full public events with `next` links, including every
+branch. Open and truncated paths keep their individual rows. Annual
+statistics always use individual purchases and sales. An `annual_index`
+filter restores individual rows even when grouping was requested.
+
 For purchases and sales, `execution_rate` divides consideration by principal,
 while `effective_rate` uses the payment and wallet movement. A positive
 `effective_premium_pct` means the buyer paid above market or the seller
@@ -517,8 +529,8 @@ The annual summaries remain complete.
 
 **Possible sequences.** An event's zero-based `route_index` selects an entry
 in this response's `routes`. The read constructs paths before filtering and
-paging, so a step may come from another page or annual group. Count only
-`events` for activity totals. Each route has `status: "possible"`, chronological
+paging, so a step may come from another page or annual group. Use the
+default ungrouped `events` for activity totals. Each route has `status: "possible"`, chronological
 `steps`, and `branched` and `truncated` flags. A step's `next` lists the IDs
 of its direct successors in this view. Follow those links when a path
 branches. A branch can split into several payments or combine several credits.

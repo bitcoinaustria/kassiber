@@ -174,6 +174,48 @@ fn multihop(c: &Connection) {
 }
 
 #[test]
+fn grouped_pages_count_routes_once_and_keep_all_the_underlying_evidence() {
+    let (_d, b) = book();
+    let c = b.connection();
+    multihop(c);
+    c.execute_batch("INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,asset,direction,amount,fee,occurred_at,kind,created_at) VALUES
+        ('extra','w','p','a','extra','BTC','inbound',1000000,0,'2024-01-01T11:00:00Z','buy','2024-01-01')").unwrap();
+    let all = read(c, json!({}));
+    assert_eq!(all["total"], 4);
+    let page = read(c, json!({"limit":1,"group_routes":true}));
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["next_offset"], 1);
+    assert_eq!(page["annual"], all["annual"]);
+    assert_eq!(page["routes"][0]["grouped"], true);
+    let steps = page["routes"][0]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3);
+    for (step, original) in steps.iter().rev().zip(all["events"].as_array().unwrap()) {
+        for key in [
+            "id",
+            "provider",
+            "out",
+            "in",
+            "fees",
+            "effective_rate",
+            "effective_delta",
+            "journal",
+            "benchmark",
+        ] {
+            assert_eq!(step[key], original[key]);
+        }
+    }
+    let tail = read(c, json!({"limit":1,"offset":1,"group_routes":true}));
+    assert_eq!(tail["events"][0]["id"], "trade:extra");
+    assert!(tail["next_offset"].is_null());
+    for i in 0..all["annual"].as_array().unwrap().len() {
+        assert_eq!(
+            read(c, json!({"group_routes":true,"annual_index":i})),
+            read(c, json!({"annual_index":i}))
+        );
+    }
+}
+
+#[test]
 fn route_uses_settlement_and_fee_inclusive_debit_across_filters() {
     let (_d, b) = book();
     let c = b.connection();
@@ -219,6 +261,7 @@ fn decoys_stop_at_the_ambiguous_hop_even_when_they_are_not_trades() {
     let route = &out["routes"][0];
     assert_eq!(route["steps"].as_array().unwrap().len(), 2);
     assert_eq!(route["steps"][1]["open_after"], "competing");
+    assert_eq!(read(c, json!({"group_routes":true})), out);
     assert!(route["effective_rate"].is_null());
     assert!(!out.to_string().contains("decoy"));
     for change in [
@@ -256,6 +299,11 @@ fn isolated_exact_splits_and_merges_do_not_allocate_basis_or_choose_between_path
         let out = read(c, json!({}));
         let r = &out["routes"][0];
         assert_eq!(r["branched"], true, "{out}");
+        let grouped = read(c, json!({"group_routes":true}));
+        assert_eq!(grouped["total"], 1);
+        assert_eq!(grouped["routes"][0]["steps"].as_array().unwrap().len(), 3);
+        assert_eq!(grouped["routes"][0]["branched"], true);
+        assert!(grouped["routes"][0]["effective_rate"].is_null());
         assert!(r["effective_rate"].is_null());
         assert_eq!(
             r["steps"][0]["next"].as_array().unwrap().len(),

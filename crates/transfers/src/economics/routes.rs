@@ -53,6 +53,10 @@ struct Node {
     open_after: Option<&'static str>,
 }
 impl Node {
+    fn open(&self) -> bool {
+        self.open_before.is_some() || self.open_after.is_some()
+    }
+
     fn stop(&mut self, forward: bool, reason: &'static str) {
         if forward {
             self.open_after = Some(reason);
@@ -170,12 +174,45 @@ impl Graph {
         }
     }
 
+    // Group before paging. The newest member stands for the entire component
+    // only when we can show every step, including every arm of a split.
+    pub(super) fn rows(&self) -> Vec<usize> {
+        let mut seen = vec![false; self.0.len()];
+        let mut visible = vec![true; self.0.len()];
+        let mut members = Vec::new();
+        for i in 0..self.0.len() {
+            if seen[i] || self.0[i].neighbors().next().is_none() {
+                continue;
+            }
+            members.clear();
+            members.push(i);
+            seen[i] = true;
+            let mut cursor = 0;
+            while cursor < members.len() {
+                for j in self.0[members[cursor]].neighbors() {
+                    if !seen[j] {
+                        seen[j] = true;
+                        members.push(j);
+                    }
+                }
+                cursor += 1;
+            }
+            if members.len() <= WINDOW && members.iter().all(|&j| !self.0[j].open()) {
+                for &j in &members[1..] {
+                    visible[j] = false;
+                }
+            }
+        }
+        (0..visible.len()).filter(|&i| visible[i]).collect()
+    }
+
     // The full book determines matches. Only project components touching
     // this page, once each, with a bounded neighborhood for long chains.
     pub(super) fn page(
         &self,
         events: &[Event],
         selected: impl Iterator<Item = usize>,
+        grouped: bool,
     ) -> (Vec<Json>, Vec<Json>) {
         let mut routes = Vec::new();
         let mut index = BTreeMap::new();
@@ -206,7 +243,7 @@ impl Graph {
                             index.insert(j, routes.len());
                         }
                     }
-                    routes.push(self.project(events, &members, truncated));
+                    routes.push(self.project(events, &members, truncated, grouped));
                 }
                 v["route_index"] = json!(index[&i]);
                 for (key, adj, forward) in [
@@ -233,11 +270,18 @@ impl Graph {
         (page, routes)
     }
 
-    fn project(&self, events: &[Event], members: &BTreeSet<usize>, truncated: bool) -> Json {
+    fn project(
+        &self,
+        events: &[Event],
+        members: &BTreeSet<usize>,
+        truncated: bool,
+        grouped: bool,
+    ) -> Json {
         // Events are sorted newest first. An edge always advances time.
         let mut steps = Vec::new();
         let mut branched = false;
-        let mut open = false;
+        let open = members.iter().any(|&j| self.0[j].open());
+        let grouped = grouped && !truncated && !open;
         for &i in members.iter().rev() {
             let v = &events[i].body;
             let node = &self.0[i];
@@ -247,8 +291,15 @@ impl Graph {
                 .filter(|j| members.contains(j))
                 .map(|&j| &events[j].body["id"])
                 .collect();
-            open |= node.open_before.is_some() || node.open_after.is_some();
             branched |= node.previous.len() > 1 || node.next.len() > 1;
+            if grouped {
+                // Preserve the public prices, journal and observations that
+                // would otherwise have appeared on the individual rows.
+                let mut step = v.clone();
+                step["next"] = json!(next);
+                steps.push(step);
+                continue;
+            }
             steps.push(
                 json!({"id":v["id"],"kind":v["kind"],"provider":v["provider"],
                 "market_value":v["market_value"],"occurred_at":v["occurred_at"],"out":v["out"],"in":v["in"],"fees":v["fees"],
@@ -257,6 +308,9 @@ impl Graph {
         }
         let mut route =
             json!({"status":"possible","steps":steps,"branched":branched,"truncated":truncated});
+        if grouped {
+            route["grouped"] = json!(true);
+        }
         if !truncated && !branched && !open {
             if let Some(rate) = end_rate(&steps[0]["out"], &steps[steps.len() - 1]["in"]) {
                 route["effective_rate"] = rate;
@@ -316,7 +370,8 @@ mod tests {
                 })
                 .collect(),
         );
-        let (page, paths) = graph.page(&events, [0, 250, 499].into_iter());
+        assert_eq!(graph.rows(), (0..n).collect::<Vec<_>>());
+        let (page, paths) = graph.page(&events, [0, 250, 499].into_iter(), true);
         assert_eq!(paths.len(), 3);
         for (row, path) in page.iter().zip(&paths) {
             assert_eq!(path["truncated"], true);
