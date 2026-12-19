@@ -1045,7 +1045,11 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
     })
     .key("inbox-drop")
     .w_full()
-    .padding(tk.r(if compact { 0.75 } else { 1.25 }))
+    .padding(if compact {
+        tk.card_gap()
+    } else {
+        tk.page_pad().max(tk.r(1.25))
+    })
     .gap(tk.r(0.625))
     .radius(tk.r(0.75))
     .border(1., if st.hover { tk.ring } else { tk.border })
@@ -1093,7 +1097,11 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> El {
                 a.wallets.imports.inbox.hover = hover && active(a);
             });
     }
-    let mut body = col().key("inbox-body").w_full().gap(tk.r(0.75)).child(drop);
+    let mut body = col()
+        .key("inbox-body")
+        .w_full()
+        .gap(tk.section_gap())
+        .child(drop);
     if let Some(receipt) = &st.receipt
         && !app.prefs.hide_sensitive()
     {
@@ -1522,6 +1530,36 @@ mod tests {
                 .iter()
                 .any(|(k, _)| matches!(k.as_str(), "ui.wallets.create" | "ui.wallets.import_file"))
         );
+    }
+
+    #[test]
+    fn page_spacing_follows_the_available_area_and_aligns_the_title() {
+        for (size, inset, gap) in [
+            ((980., 700.), 16., 16.),
+            ((1250., 820.), 24., 20.),
+            ((2000., 1255.), 32., 24.),
+            ((1800., 680.), 16., 16.),
+        ] {
+            let spec = rune::App::new(rune::AppSpec::<App> {
+                fonts: crate::FONTS,
+                families: (crate::sans_stack(), crate::MONO),
+                ..rune::AppSpec::new("Kassiber", size, start, crate::view)
+            });
+            let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.));
+            rt.state.onboarding.identity = Some(Default::default());
+            rt.state.prefs.nav_collapsed = false;
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let rect = |key| rt.presented(key).unwrap().0;
+            let [x, y, w, _] = rect("app-main");
+            let [left, top, width, height] = rect("inbox-drop");
+            assert_eq!([left - x, top - y, x + w - left - width], [inset; 3]);
+            assert_eq!(rect("imports-manual")[1] - top - height, gap);
+            if size.0 >= 1100. {
+                assert_eq!(rect("sh-page-title")[0], left);
+            }
+        }
     }
 
     #[test]

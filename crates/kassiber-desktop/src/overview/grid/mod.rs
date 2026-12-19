@@ -452,6 +452,9 @@ pub fn view(
     let total = geo.total(rows(&cells));
     let mut grid = col()
         .key("ov-grid")
+        // A dock can change both the page inset and the grid width. Land the
+        // grid with its resized tiles while keeping their reorder animations.
+        .frame_motion(Anim::INSTANT)
         .role("group")
         .label(copy::grid_aria())
         .w_full()

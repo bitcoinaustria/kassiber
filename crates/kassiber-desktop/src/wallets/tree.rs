@@ -931,7 +931,7 @@ mod tests {
                 let x = rect(rt, "sh-page-title")[0];
                 let forward = rect(rt, "sh-forward");
                 let after_arrows = forward[0] + forward[2] + rt.state.tk().r(0.75);
-                let content = rect(rt, "app-main")[0] + rt.state.tk().page_pad();
+                let content = rect(rt, "wd-header")[0];
                 assert!(
                     (x - content.max(after_arrows)).abs() <= 1.,
                     "{x} {content} {after_arrows}"

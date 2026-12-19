@@ -206,9 +206,9 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let mut bar = row()
         .w_full()
-        .px(tk.r(1.5))
-        .pt(tk.r(1.0))
-        .pb(tk.r(0.75))
+        .px(tk.page_pad())
+        .pt(tk.page_pad())
+        .pb(tk.card_gap())
         .gap(tk.r(0.5))
         .center_y()
         .justify_end()

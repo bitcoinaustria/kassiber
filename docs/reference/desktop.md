@@ -389,10 +389,13 @@ stay in reach. The assistant's confirmations focus OK; Settings' confirmations,
 which include deleting a backend or a provider and forgetting remembered
 unlock, open with the dialog itself focused, so Enter never approves them.
 
-Screens share one spacing scale in `src/theme.rs` (page inset, gap between
-cards, gap between blocks, card padding). Page titles with a chevron open
-choices for that page. Select **Transactions** to choose a year when available,
-**Reports** to change the tax year or **Assistant** to open saved chats.
+Screens share a spacing scale in `src/theme.rs`. At the default scale,
+the page inset grows from 16 to 24 to 32 points as the available area
+gets wider and taller. Related cards stay closer together than separate
+sections. Table rows and controls keep their size. The toolbar in
+**Transactions** lets you choose a year when available. Use the date range
+in **Reports** to change the tax year or **History** in **Assistant** to
+open saved chats.
 When the assistant or transaction details dock beside the page, the cards
 use the space left for the page. Widening the dock can move cards onto
 another row. Closing it restores the wider layout. A sheet over the page

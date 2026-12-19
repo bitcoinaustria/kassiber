@@ -25,16 +25,38 @@ pub struct Tone {
     pub solid: Color,
 }
 
-// One spacing scale for every screen, in rem (owner request, 2026-11: the Overview was a little
-// cramped, the other screens a little loose; both converge here). It replaces the web's
-// `--kb-page-gutter` 1.25 / `--kb-page-gap` 0.75 and the Overview's 0.75 inset and gutter.
-// Read it through `Tk::page_pad`, `card_gap`, `section_gap` and `card_pad`.
-/// The page's inset.
-pub const PAGE_PAD: f32 = 1.0;
-/// Between sibling cards and tiles, both axes.
-pub const CARD_GAP: f32 = 0.875;
-/// Between a page's header row and its first card (and between later page blocks).
-pub const SECTION_GAP: f32 = 0.875;
+/// Page geometry in rem. Only the space around groups grows with the viewport.
+/// Keep control sizes, table rows and card interiors independent of window size.
+struct PageSpacing {
+    inset: f32,
+    section: f32,
+    card: f32,
+}
+
+impl PageSpacing {
+    fn for_size(width: f32, height: f32) -> Self {
+        if width >= 84. && height >= 54. {
+            Self {
+                inset: 2.,
+                section: 1.5,
+                card: 1.,
+            }
+        } else if width >= 60. && height >= 44. {
+            Self {
+                inset: 1.5,
+                section: 1.25,
+                card: 0.75,
+            }
+        } else {
+            Self {
+                inset: 1.,
+                section: 1.,
+                card: 0.75,
+            }
+        }
+    }
+}
+
 /// A card's inner padding.
 pub const CARD_PAD: f32 = 1.0;
 
@@ -219,17 +241,24 @@ impl Tk {
         rem * self.rem
     }
 
-    /// The page's inset from the content panel's edges (every screen, the Overview included).
+    /// The scroll viewport excludes the sidebar and any dock. Its dimensions
+    /// are independent of the content's padding, including on the first layout.
+    fn page_spacing(&self) -> PageSpacing {
+        let [w, h] = rune::memo::layout_size("app-main").unwrap_or_default();
+        PageSpacing::for_size(w / self.rem, h / self.rem)
+    }
+
+    /// The title bar and the page share this inset.
     pub fn page_pad(&self) -> f32 {
-        self.r(PAGE_PAD)
+        self.r(self.page_spacing().inset)
     }
     /// The space between sibling cards and tiles, across and down.
     pub fn card_gap(&self) -> f32 {
-        self.r(CARD_GAP)
+        self.r(self.page_spacing().card)
     }
     /// The space between a page's blocks: its header row and the first card, and below.
     pub fn section_gap(&self) -> f32 {
-        self.r(SECTION_GAP)
+        self.r(self.page_spacing().section)
     }
     /// A card's (and an Overview tile's) inner padding.
     pub fn card_pad(&self) -> f32 {

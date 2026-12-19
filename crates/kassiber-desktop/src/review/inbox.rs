@@ -58,7 +58,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .key("review")
         .w_full()
         .padding(tk.page_pad())
-        .gap(tk.r(0.65))
+        .gap(tk.card_gap())
         .fill(tk.background)
         .child(checks(app, tk, layer, clear, attention, header, selection))
         .children(report.details);
@@ -77,7 +77,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
-    let free_height = || crate::ui::feedback::free_height(app, tk, tk.r(2.65));
+    let free_height = || crate::ui::feedback::free_height(app, tk, tk.r(2.) + tk.card_gap());
     if centered {
         page = page.child(
             col()

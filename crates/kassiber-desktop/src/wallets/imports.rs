@@ -219,7 +219,22 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         }
         grid = grid.child(line);
     }
-    page.child(
+    let heading = col()
+        .min_w(0.)
+        .gap(tk.r(0.25))
+        .child(
+            text(t("review:imports.sourcesHeading"))
+                .font(tk.tbase(600.))
+                .color(tk.fg)
+                .role("heading"),
+        )
+        .child(
+            text(t("review:imports.sourcesSubHeading"))
+                .font(tk.txs(400.))
+                .color(tk.muted_fg)
+                .wrap(),
+        );
+    let sources = col().w_full().gap(tk.card_gap()).child(
         row()
             .key("imports-manual")
             .w_full()
@@ -227,21 +242,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             .center_y()
             .justify_between()
             .gap(tk.r(0.5))
-            .child(
-                text(t("review:imports.sourcesHeading"))
-                    .font(tk.tbase(600.))
-                    .color(tk.fg)
-                    .role("heading"),
-            )
+            .child(heading)
             .child(row().key("imports-tabs").child(tabs)),
-    )
-    .child(
-        text(t("review:imports.sourcesSubHeading"))
-            .font(tk.txs(400.))
-            .color(tk.muted_fg)
-            .wrap(),
-    )
-    .child(grid)
+    );
+    page.child(sources.child(grid))
 }
 
 pub fn poll(_app: &mut App, _tx: &mut Tx) -> bool {
