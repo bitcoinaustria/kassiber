@@ -1017,6 +1017,20 @@ Review count (`review`: `quarantine_attention` plus transfer candidates)
 counts what needs the user. An ownership-graph candidate is proposed for a
 held transaction that already counts as a root, so it counts once, there.
 
+One missing acquisition price can explain many later sales. Review asks
+for that price once when a single unpriced receipt covers **all** held
+sales in the same wallet and asset, including fees. This uses exact
+wallet movements in msat. The receipt must be a buy, deposit or receive.
+Each later disposal needs an explicit `sell` classification and only an
+`insufficient_lots` hold. Unclassified movements and withdrawals stay
+open for review. Competing receipts, other holds in the
+same wallet and asset, custody links, ambiguous timing or even a one-msat
+shortfall keep the sales in attention. Live cases and AI investigations
+use a fresh build. Stored pages, groups and badges apply the rule only
+to current journals. The sales remain visible under `waiting` with their
+original reasons. Entering a price and processing again determines what
+actually clears. Grouping alone changes no booking or report gate.
+
 A `reviewed_residual_suspense` hold most often comes from a pair whose legs
 are not one movement: a pair review splits whatever the source sent beyond
 the destination and fee into a suspense leg. When the held transaction is one

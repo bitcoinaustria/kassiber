@@ -8,6 +8,8 @@ use kassiber_pyjson::{dumps, Options, PyStr};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod investigation;
+mod pricing;
+pub use pricing::price_dependencies;
 
 fn validation(message: &str) -> AppError {
     AppError::new("validation", message)
@@ -620,6 +622,16 @@ fn inspect_core<E: From<AppError>>(
             })
             .collect();
         let mut waiting = waiting_roots(&held, &details);
+        let prices = price_dependencies(
+            conn,
+            scope.profile_id,
+            held.iter()
+                .map(|(id, row)| (id.as_str(), text(row, "reason"), &details[id])),
+            waiting.values(),
+            // These holds were just built on the same read snapshot.
+            || Ok(true),
+        )?;
+        waiting.extend(prices);
         // A shared transaction may have a held row in every involved wallet.
         // Coalesce before paging, so one question never spans several pages.
         let mut representatives = BTreeMap::new();
