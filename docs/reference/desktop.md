@@ -1713,6 +1713,8 @@ whose wallets are all hidden indicates that its wallet links still exist.
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
   **Collapse all** reduces the sections to their headers and payment methods.
+  At narrow widths, payment methods and sync warnings wrap below the store
+  name. **Manage**, the balance and the actions menu share a separate row.
   **Manage** opens payment methods, the latest record sync status and
   available invoice and payout counts. A failed record sync also appears
   in the store header and on linked wallets in the default view.

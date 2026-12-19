@@ -2161,6 +2161,7 @@ fn build_display_row(
                 tk,
                 g,
                 *collapsed,
+                w.len() == 2,
                 table_w,
                 bal_w,
                 if *members_empty && !g.wallets.is_empty() {
@@ -3912,6 +3913,112 @@ mod tests {
                 assert!(fx >= bx + bw, "facts beside balance at {w}");
                 assert_eq!(*original.get_or_insert(w), w);
             }
+        }
+    }
+
+    #[test]
+    fn store_keeps_its_toggle_methods_and_actions_visible_at_compact_and_wide_widths_in_german() {
+        let plugin = "PLUGIN".repeat(16);
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Wallet","balance":1234.12345678}
+        ]));
+        rt.update(|a, _| {
+            a.prefs.lang = crate::i18n::Lang::De;
+            a.wallets.list.group_by_store = true;
+            *a.wallets.list.groups_mut() = Some(serde_json::json!({"groups":[{
+                "key":"shop", "backend":"server", "store_id":"shop", "label":"Kaffeerösterei",
+                "record_sync":{"failed":true},
+                "wallets":[{"wallet_id":"cold","role":"wallet_source",
+                    "payment_methods":[{"id":"BTC","settlement":"btc_onchain"}]}],
+                "records_only":[{"id":"BTC-LN","settlement":"lightning"},
+                    {"id":"BTC-LNURL","settlement":"lnurl"},
+                    {"id":"LBTC","settlement":"liquid_onchain"},
+                    {"id":plugin,"settlement":"plugin"}]
+            }]}));
+            a.wallets.list.groups_generation = Some(a.book_generation);
+            a.wallets.list.collapsed.insert("shop".into());
+        });
+        for (width, scale, compact) in [
+            (440., 1., true),
+            (480., 1., true),
+            (680., 1.2, true),
+            (1440., 1., false),
+        ] {
+            rt.set_viewport((width, 1200.), 1.);
+            rt.update(|a, _| a.prefs.scale = scale);
+            for _ in 0..4 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(rt.find("wallets-sort").is_some(), compact);
+            let els = rt.elements();
+            let keyed = |key: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("missing {key} at {width}"))
+            };
+            let [left, _, table_w, _] = keyed("wallets-table-scroll").rect;
+            let toggle = keyed("wallets-group-shop");
+            let [x, y, w, h] = toggle.rect;
+            assert!(x >= left && x + w <= left + table_w + 0.5);
+            let prefix = format!("{}/", toggle.path);
+            let mut previous = None;
+            for label in [
+                "Kaffeerösterei".to_owned(),
+                t("connections:groups.failed"),
+                t("connections:groups.method.btc_onchain"),
+                t("connections:groups.method.liquid_onchain"),
+                t("connections:groups.method.lightning"),
+                t("connections:groups.method.lnurl"),
+                plugin.clone(),
+            ] {
+                let [lx, ly, lw, lh] = els
+                    .iter()
+                    .find(|e| e.path.starts_with(&prefix) && e.text.as_ref() == Some(&label))
+                    .unwrap_or_else(|| panic!("missing {label} at {width}"))
+                    .rect;
+                assert!(
+                    lw > 0.
+                        && lh > 0.
+                        && lx >= x
+                        && lx + lw <= x + w
+                        && ly >= y
+                        && ly + lh <= y + h,
+                    "{label} outside store toggle at {width}"
+                );
+                if let Some((right, bottom)) = previous {
+                    assert!(lx >= right || ly >= bottom, "{label} overlaps at {width}");
+                }
+                previous = Some((lx + lw, ly + lh));
+            }
+            let [mx, my, mw, _] = keyed("wallets-methods-shop").rect;
+            let [ax, _, aw, _] = keyed("wallets-more-shop").rect;
+            assert!(mx >= left && ax + aw <= left + table_w + 0.5);
+            if compact {
+                assert!(my >= y + h);
+            } else {
+                assert!(mx >= x + w);
+            }
+            for key in ["wallets-group-bal-shop", "wallets-group-bal2-shop"] {
+                let [bx, by, bw, _] = keyed(key).rect;
+                assert!(!compact || by >= y + h);
+                assert!(bx >= mx + mw && bx + bw <= ax);
+            }
+            rt.click("wallets-group-shop");
+            rt.frame(1. / 60.);
+            assert!(rt.find("wallets-row-shop-cold").is_some());
+            rt.click("wallets-group-shop");
+            rt.frame(1. / 60.);
+            assert!(rt.find("wallets-row-shop-cold").is_none());
+            rt.click("wallets-methods-shop");
+            let list = &rt.state.wallets.list;
+            assert_eq!(list.store_dialog.as_ref().unwrap().store, "shop");
+            assert!(list.collapsed.contains("shop"));
+            rt.update(|a, _| super::super::store_methods::close(a));
+            rt.frame(1. / 60.);
+            rt.click("wallets-more-shop");
+            assert!(rt.state.wallets.list.row_menu.is_some());
+            assert!(rt.state.wallets.list.collapsed.contains("shop"));
+            rt.update(|a, _| a.wallets.list.row_menu = None);
         }
     }
 
