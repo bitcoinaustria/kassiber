@@ -1875,6 +1875,15 @@ because the previous year's figures under the new heading would be wrong.
 Filter and period changes on Transactions keep the previous rows dimmed while
 the new ones load.
 
+The Transactions table fits the space left by the sidebar and any docked
+chat or transaction details. Larger text or a narrower page moves amounts and
+status below the transaction name, with the row menu beside the name. Date
+and amount sorting stay available. Use **Filters** for status and payment
+method even when their column headers are hidden. As space permits, the table
+adds accounting, pricing and network columns. **Expand** uses the full
+page width inside the page margins. **Restore** brings back the dashboard
+and any docked chat.
+
 Long lists load more as their end scrolls into view, with no Show more or
 Load more button: rows already read show first, then the daemon's next page.
 A list shorter than the window keeps filling until the window can scroll.
