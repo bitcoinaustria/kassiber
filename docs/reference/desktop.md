@@ -1645,7 +1645,8 @@ Coverage counts sources current for today, even when the table shows a past peri
 
 When the window narrows or a docked chat takes more space, the second card
 moves below the balance. The table drops composition bars first, then moves
-details under each wallet name to keep balances and actions in view. Choose
+details under each wallet name. If the remaining columns still do not fit,
+scroll horizontally to reach the balances and actions. Choose
 **Sort** to change the field and select the current field to reverse the order.
 Closing the dock restores the wider layout.
 

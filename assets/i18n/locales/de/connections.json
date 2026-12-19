@@ -10,7 +10,7 @@
     "balanceChain": "Beobachteter On-chain-Bestand",
     "balanceBooks": "Verarbeiteter Buchsaldo",
     "balanceTransactions": "Vorläufiger Transaktionssaldo",
-    "balanceMixed": "On-chain, sonst Buchsaldo",
+    "balanceMixed": "Je Wallet der On-chain-Bestand, sonst der Buchsaldo",
     "balanceNeedsJournals": "Vorläufig bis zur Journalverarbeitung",
     "balanceQuarantines_one": "{{count}} in Quarantäne · Buchhaltungsansicht kann sich nach Prüfung ändern",
     "balanceQuarantines_other": "{{count}} in Quarantäne · Buchhaltungsansicht kann sich nach Prüfung ändern",

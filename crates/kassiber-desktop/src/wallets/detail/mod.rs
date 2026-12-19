@@ -383,21 +383,14 @@ pub fn fiat(app: &App) -> (String, f64) {
     }
 }
 
-/// `eurRateMissing`.
+/// List, store subtotals and detail must use the same quote as the displayed amount.
 pub fn rate_missing(app: &App) -> bool {
-    app.snapshot()
-        .map(|s| {
-            let book = s
-                .market_rate
-                .as_ref()
-                .and_then(|m| m.fiat_currency.clone())
-                .unwrap_or_else(|| "EUR".into())
-                .to_uppercase();
-            s.price_eur <= 0.0
-                || s.price_eur.is_nan()
-                || (book == "EUR" && s.fiat.completeness.market_rate_missing)
-        })
-        .unwrap_or(true)
+    let Some(s) = app.snapshot() else { return true };
+    let book = s.book_currency();
+    s.fiat_currency() != book
+        || crate::overview::assets::btc_rate(s).is_none()
+        // Only EUR and USD have dedicated fallback prices in the snapshot.
+        || (!matches!(book.as_str(), "EUR" | "USD") && s.market_rate_value().is_none())
 }
 
 /// `formatBtc`: `₿ X.XXXXXXXX`, optionally signed with `+ ` / `− `.

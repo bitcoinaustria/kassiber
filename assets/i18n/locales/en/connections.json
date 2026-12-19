@@ -10,7 +10,7 @@
     "balanceChain": "Observed on-chain balance",
     "balanceBooks": "Processed book balance",
     "balanceTransactions": "Provisional transaction balance",
-    "balanceMixed": "On-chain or, if unavailable, book balance",
+    "balanceMixed": "On-chain per wallet where available, book balance otherwise",
     "balanceNeedsJournals": "Provisional until journals are processed",
     "balanceQuarantines_one": "{{count}} quarantine · accounting view may change after review",
     "balanceQuarantines_other": "{{count}} quarantines · accounting view may change after review",
