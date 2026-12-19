@@ -1023,6 +1023,64 @@ mod switch_tests {
     }
 
     #[test]
+    fn changing_row_layout_drops_old_measurements_for_offscreen_transactions() {
+        let extent = |wide: bool, visit_middle: bool| {
+            let size = (if wide { 1450. } else { 560. }, 900.);
+            let spec = rune::AppSpec::new(
+                "transactions",
+                size,
+                crate::app::tests::quiet_app,
+                crate::view,
+            );
+            let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.onboarding.identity = Some(Default::default());
+                crate::assistant::hide_panel(a);
+                a.route = Route("/transactions".into());
+                a.txs.dash = Some(Default::default());
+                a.txs.expanded = true;
+                let rows = (0..200)
+                    .map(|i| {
+                        json!({
+                            "id": format!("row-{i}"), "date": "2026-01-02",
+                            "account": "Cold storage", "amountSat": 123456789, "conf": 0
+                        })
+                    })
+                    .collect();
+                page(a, false, Value::Array(rows));
+            });
+            let settle = |rt: &mut rune::Runtime<App>| {
+                for _ in 0..5 {
+                    rt.frame(1. / 60.);
+                }
+            };
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_some(), wide);
+            if visit_middle {
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 8500.));
+                settle(&mut rt);
+                assert!(rt.state.txs.visible_end.unwrap() > 50);
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 0.));
+                settle(&mut rt);
+            }
+            rt.set_viewport((if wide { 560. } else { 1450. }, 900.), 1.);
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_none(), wide);
+            let height = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("txs-rows"))
+                .unwrap()
+                .rect[3];
+            assert!(height > 10000., "{height}");
+            height
+        };
+        for wide in [true, false] {
+            assert_eq!(extent(wide, false), extent(wide, true));
+        }
+    }
+
+    #[test]
     fn transaction_columns_follow_chat_expansion_and_text_scale() {
         let size = (1600., 1050.);
         let spec = rune::AppSpec::new(

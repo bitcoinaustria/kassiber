@@ -676,7 +676,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         .role("row")
         .cursor(rune::Cursor::Pointer)
         .on_press(move |a: &mut App| open_detail(a, &open_id, "details"))
-        .child(cells)
+        .child(cells.key(if c.stacked { "stacked" } else { "columns" }))
 }
 
 // ---- Row menu -----------------------------------------------------------------------------
@@ -1712,13 +1712,23 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // Keep the loading indicator outside the virtual list so a page only appends
     // keys. For an empty filtered page it is the one visible row, triggering load_more.
     let empty_loader = ui.filtered.is_empty() && ui.has_more;
+    // Rune keeps measured heights by transaction ID, including offscreen rows.
+    // A changed per-row baseline invalidates those measurements without losing
+    // the scroll anchor. The uniform estimate alone only affects unvisited rows.
+    let mut row_height = sc(tk, ROW_EST);
+    if c.stacked {
+        row_height += tk.r(3.0); // Amount and status below the title, plus bottom inset.
+        if table_w < sc(tk, W_STATUS + W_AMOUNT) + tk.r(1.5) {
+            row_height += tk.r(3.0); // Two insets and the gap no longer fit on one line.
+        }
+    }
     let rows = col()
         .key("txs-rows")
         .w_full()
         .growth(GrowthSpec::default())
         .virtual_rows(
             ui.filtered.len() + usize::from(empty_loader),
-            sc(tk, ROW_EST),
+            row_height,
             |s: &App, i| match s.txs.filtered.get(i) {
                 Some(&ri) => Cow::Borrowed(s.txs.rows[ri].id.as_str()),
                 None => Cow::Borrowed("txs-loader"),
@@ -1726,6 +1736,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             move |s: &App, i| row_el(s, &tk2, i, c),
         )
         .virtual_rows_version((ui.order_version, empty_loader))
+        .virtual_row_heights(move |_: &App, _| row_height)
+        .virtual_row_heights_version(row_height.to_bits())
         .virtual_rows_append_only()
         // Rows have many text runs. Keep half a viewport prebuilt on each side.
         .virtual_overscan(0.5, 0.25)
