@@ -5770,6 +5770,8 @@
       "type": "string"
      },
      "wallets": {
+      "description": "Select one or more wallets by ID for summary and wealth reports. Use wallet alone for a single wallet in full, summary or wealth reports. Other reports reject wallet filters.",
+      "minItems": 1,
       "type": "array",
       "items": {
        "type": "string"
