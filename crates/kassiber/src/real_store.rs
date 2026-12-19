@@ -1978,6 +1978,9 @@ impl Book for RealBook {
         if operation == "ui.wallets.identify" {
             return self.identify_wallets(args);
         }
+        if operation == "ui.wallets.output_descriptor" {
+            return kassiber_wallets::descriptors::output_descriptor(self.conn()?, args);
+        }
         if kassiber_chain::probes::KINDS.contains(&operation) {
             use kassiber_net::{Gate, Ledger};
             let args = serde_json::from_str::<serde_json::Value>(

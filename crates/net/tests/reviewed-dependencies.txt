@@ -169,6 +169,8 @@ rune-notify
 # Graph vertex uploads, BBQR raw-DEFLATE decoder and macOS camera queue.
 bytemuck derive
 miniz_oxide
+# Desktop descriptor QR encoding with no optional features or transport.
+qr_code
 dispatch2
 
 # Offline WebAssembly extensions. No WASI or host imports.

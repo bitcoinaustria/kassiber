@@ -631,6 +631,15 @@ counts bound the balance; a capped inventory says how many coins it covers. Deta
 Samourai and BTCPay provenance panels. All of these are local display reads;
 none starts a sync.
 
+For a Bitcoin descriptor wallet, **Details → Output descriptor** lets you
+show the checksummed public descriptor as text or QR, copy it for 30 seconds,
+or save it to a new `.txt` file. Large descriptors use rotating BBQr frames
+up to 32 KiB. Only an explicit action requests the descriptor. Hiding sensitive
+data, leaving Details or locking the book closes the viewer. Anyone with
+the descriptor can follow the wallet's activity. Keep saved copies private.
+**More → Copy wallet export** remains the separate authenticated way to
+recover the original stored material.
+
 The Coins tab includes a read-only UTXOs table for chain-backed
 wallet sources. Refreshing a descriptor/xpub/address wallet updates the local
 output inventory, and the table shows current unspent transaction outputs with

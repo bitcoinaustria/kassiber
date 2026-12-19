@@ -39,7 +39,9 @@ zeroize = "1.8"
 # BBQR wallet-material scans (src/wallets/add/bbqr.rs): the `Z` encoding is raw DEFLATE, which the
 # web inflates with pako.
 miniz_oxide = "0.8.9"
-# Publish receipt PDFs without overwriting an existing file.
+# Offline output descriptor QR encoding. Rune and the scanner only display or read images.
+qr_code = { version = "=2.0.0", default-features = false }
+# Publish receipt PDFs and descriptor text without overwriting an existing file.
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -255,6 +255,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.output_descriptor",
     "ui.wallets.detect_script_types",
     "ui.wallets.identify",
     "ui.wallets.identify_onchain",

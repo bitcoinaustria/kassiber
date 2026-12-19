@@ -167,7 +167,9 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             None,
         ));
     }
-    if wd
+    if super::descriptor::available(app, c) {
+        rows.push(super::descriptor::controls(app, tk));
+    } else if wd
         .and_then(|w| w.get("descriptor"))
         .and_then(Value::as_bool)
         == Some(true)
