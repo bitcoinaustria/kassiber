@@ -1384,6 +1384,27 @@ pub(super) fn scene_receive(a: &mut App, checking: bool, compared: bool) {
         ..Default::default()
     });
 }
+pub(super) fn scene_privacy_quote(a: &mut App) {
+    // The local pro_demo book. Only prefill, so both fee quotes use the daemon.
+    let Some(inv) = a.wallets.detail.utxos.ready() else {
+        return;
+    };
+    let selected = coins::eligible(a, inv)
+        .filter(|(_, sat)| matches!(sat, 800_000 | 320_000))
+        .map(|(op, value)| (op.to_owned(), value))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if selected.len() != 2 {
+        return;
+    }
+    let payment=intent::Payment::restore(&json!({"recipient":"tb1qru0378clru0378clru0378clru0378clnfp0rf","amount_sat":400000,"sat_vb":2})).unwrap();
+    a.wallets.detail.draft = Some(Form {
+        selected,
+        payment,
+        ..Default::default()
+    });
+    quote::scene_preview(a);
+}
+
 /// Two inputs and a historical price, at the same amount before and after the
 /// first signature. Display data only. No proposal or key material is loaded.
 pub(super) fn scene_pair(a: &mut App, signing: bool) {
