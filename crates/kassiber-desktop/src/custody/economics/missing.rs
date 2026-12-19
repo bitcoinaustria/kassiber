@@ -40,6 +40,8 @@ fn points(tk: &Tk, v: &Value) -> Vec<track::Point> {
             let transaction = side.and_then(|k| entity_id(v[k]["transaction_id"].as_str()));
             track::Point {
                 marker: marker(tk, side.is_some()),
+                provider: None,
+                inferred_after: false,
                 caption: None,
                 accent: side.is_some(),
                 help: transaction.as_ref().map(|_| {

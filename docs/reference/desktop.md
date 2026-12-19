@@ -972,7 +972,8 @@ sales, transfers and swaps. A payment matched to a Bitcoin movement appears
 once, alongside trades from exchanges. The comparison uses local prices.
 The execution rate, the effective rate including known costs, and the
 market rate can differ. A difference from market price can include spread or
-timing and does not establish a fee. The **Market comparison** chart icon in the toolbar
+timing and does not establish a fee. The title bar puts **Transfers** and
+payment matching beside the page name. Its **Market comparison** chart icon
 shows the average deviation of effective rates from market prices for
 purchases and sales by year, provider, side, asset and currency. Select a
 group to filter the history. The filter remains visible when you close the
@@ -985,10 +986,22 @@ Expand a row to follow the amounts from left to right, or from top to bottom
 in a narrow window. Select a station backed by a transaction to open it.
 An approximate market value marked **≈** leaves the payment unknown. Each
 arrow shows the recorded fees for that step in their original units.
-Rates, open differences and journal figures appear below the amounts.
+The first price comparison shows the market rate, effective rate and
+deviation when available. **Calculation** reveals secondary amounts,
+quote sources and available journal figures.
 
-Expand a row with a step count to follow a possible sequence of purchases,
-swaps, transfers and sales. The selected event is highlighted. On a linear
+Complete possible sequences appear once, with the original outgoing amount
+and final receipt. Splits and merges keep each endpoint separate. Expand
+the row to follow the intermediate amounts. Solid lines show individual
+movements. Dashes mark a possible connection between bookings or an
+estimated amount. Hover or tab to a row to preview up to three intermediate
+asset symbols when the full linear path fits. Hover or focus a transaction
+on the expanded path to see its time and rail. Hover over the market rate
+to see the quote source, also available under **Calculation**.
+**Steps and rates** gives access to the individual
+transactions, rates and journal figures. The comparison filter, open
+matches and longer paths keep individual rows with the selected event
+highlighted in the sequence. On a linear
 path, the overall rate compares a known fiat payment with the final quantity
 received or original quantity sent. Branches show which steps supplied each
 amount. A partial view shows up to 12 nearby steps. An unresolved match

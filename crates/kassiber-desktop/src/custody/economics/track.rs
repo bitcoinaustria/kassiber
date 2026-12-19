@@ -3,6 +3,10 @@
 use super::super::{route::entity_id, show_transaction};
 use super::*;
 
+pub(super) fn fade() -> rune::Curve {
+    rune::Curve::tween(0.14, rune::Easing::EASE_IN_OUT)
+}
+
 // Only the core's itemized charges belong to a conversion. Keep each
 // amount in its native unit and the evidence kind available on hover.
 pub(super) struct Fee {
@@ -12,7 +16,9 @@ pub(super) struct Fee {
 
 impl Fee {
     pub fn view(&self, tk: &Tk) -> El {
-        let label = hint(tk, &self.text).font(c::tnum(tk.txs(500.)));
+        let label = hint(tk, &self.text)
+            .font(c::tnum(tk.txs(500.)))
+            .group_color(tk.fg);
         if self.text == self.evidence {
             label
         } else {
@@ -46,6 +52,8 @@ pub(super) fn fees(event: &Value) -> Vec<Fee> {
 
 pub(super) struct Point {
     pub marker: El,
+    pub provider: Option<El>,
+    pub inferred_after: bool,
     pub label: String,
     pub amount: String,
     pub caption: Option<String>,
@@ -72,6 +80,8 @@ impl Point {
         let transaction = entity_id(v["transaction_id"].as_str());
         Self {
             marker,
+            provider: None,
+            inferred_after: side == "out" && unknown_cash(event),
             label,
             amount: value,
             caption: None,
@@ -112,7 +122,46 @@ pub(super) fn pair(
     view(tk, points.into(), width, step)
 }
 
-fn track(tk: &Tk, marker: El, before: Option<f32>, after: Option<f32>, height: f32) -> El {
+pub(super) fn unknown_cash(event: &Value) -> bool {
+    event["out"]["basis"] == "missing" || event["in"]["basis"] == "missing"
+}
+
+pub(super) fn dashes(tk: &Tk, width: f32) -> El {
+    let mut shape = rune::Shape::new();
+    let mut x = 0.;
+    while x < width {
+        shape = shape.line(
+            [x, 1.],
+            [(x + tk.r(0.25)).min(width), 1.],
+            1.,
+            rune::LineCap::Butt,
+            tk.muted_fg.alpha(0.6),
+        );
+        x += tk.r(0.5);
+    }
+    rune::canvas(shape).size(width, 2.).a11y_hidden()
+}
+
+pub(super) fn connector(tk: &Tk, inferred: bool, width: f32) -> El {
+    let bar = row().w(0.).grow(1.).a11y_hidden();
+    if inferred {
+        bar.clip_x().child(dashes(tk, width))
+    } else {
+        bar.h(1.)
+            .fill(tk.muted_fg.alpha(0.45))
+            .group_fill(tk.sky.text.alpha(0.85))
+    }
+}
+
+fn track(
+    tk: &Tk,
+    marker: El,
+    before: Option<f32>,
+    after: Option<f32>,
+    height: f32,
+    inferred: bool,
+    cell_width: f32,
+) -> El {
     // Each point contributes half the connector on either side of its marker.
     let half = |link: Option<f32>, arrow: bool| {
         let mut stem = row().w(0.).grow(1.).center_y().a11y_hidden();
@@ -120,9 +169,11 @@ fn track(tk: &Tk, marker: El, before: Option<f32>, after: Option<f32>, height: f
             if arrow {
                 stem = stem.child(rune::el().w(gap / 2.));
             }
-            stem = stem.child(rune::el().grow(1.).h(1.).fill(tk.muted_fg.alpha(0.5)));
+            stem = stem.child(connector(tk, inferred && !arrow, cell_width / 2.));
             if arrow {
-                stem = stem.child(ic(&I::CHEVRON_RIGHT, tk.r(0.625), tk.muted_fg));
+                stem = stem.child(
+                    ic(&I::CHEVRON_RIGHT, tk.r(0.625), tk.muted_fg).group_color(tk.sky.text),
+                );
             } else {
                 stem = stem.child(rune::el().w(gap / 2.));
             }
@@ -147,7 +198,7 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
     let cell = points
         .iter()
         .map(|p| {
-            measure(&p.label, tk.txs(400.))
+            (measure(&p.label, tk.txs(400.)) + if p.provider.is_some() { tk.r(1.25) } else { 0. })
                 .max(measure(&p.amount, amount_font))
                 .max(
                     p.caption
@@ -175,75 +226,114 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
         .iter()
         .map(|p| tk.r(p.fees.len() as f32))
         .fold(tk.r(2.), f32::max);
-    let mut path = if wide { row() } else { col() }.w_full().py(tk.r(0.35));
+    let mut path = if wide { row() } else { col() }
+        .w_full()
+        .py(tk.r(0.35))
+        .hover_motion_within(fade(), fade());
+    let mut inferred_before = false;
     for (i, p) in points.into_iter().enumerate() {
+        let key = match step {
+            Some(n) => format!("route-step-{n}-point-{i}"),
+            None => format!("path-point-{i}"),
+        };
+        // The fee straddles the boundary between two points. Paint focus
+        // on the symbol, so the adjacent point cannot cover the fee.
+        let marker = p
+            .marker
+            .group_scale(1.08)
+            .focus_ring_for(key.clone(), 1.5, 2., tk.sky.text)
+            .focus_ring_radius(tk.r(1.));
         let link = widths[i];
         let label = hint(tk, p.label).color(if p.accent { tk.sky.text } else { tk.muted_fg });
-        let amount = strong(tk, p.amount).font(amount_font);
-        let caption = p.caption.map(|s| hint(tk, s));
-        let delta = p.delta.map(|s| hint(tk, s).font(delta_font));
-        let mut node =
-            if wide {
-                if i > 0 && link > 0. {
-                    path = path.child(
-                        col()
-                            .key(format!("path-change-{i}"))
-                            .w(link)
-                            .mx(-link / 2.)
-                            .h(height)
-                            .center()
-                            .children(delta)
-                            .children(p.fees.iter().map(|fee| fee.view(tk))),
-                    );
-                }
-                col()
-                    .w(0.)
-                    .grow(1.)
-                    .center_y()
-                    .gap(tk.r(0.15))
-                    .child(track(
-                        tk,
-                        p.marker,
-                        (i > 0).then_some(link),
-                        widths.get(i + 1).copied(),
-                        height,
-                    ))
-                    .child(amount)
-                    .child(label)
-                    .children(caption)
+        let label = row()
+            .center_y()
+            .gap(tk.r(0.35))
+            .children(p.provider)
+            .child(label.min_w(0.).shrink());
+        let amount = strong(tk, p.amount)
+            .font(amount_font)
+            .group_color(tk.sky.text);
+        // Never hide a cash basis, a rail without a transaction, or a gap.
+        // Only a focusable station can defer the extra timestamp line.
+        let caption = p.caption.map(|s| {
+            let caption = hint(tk, s);
+            if p.transaction.is_some() {
+                caption.group_opacity(0., 1.).group_color(tk.sky.text)
             } else {
-                if !p.fees.is_empty() {
-                    path =
-                        path.child(
+                caption
+            }
+        });
+        let delta = p.delta.map(|s| hint(tk, s).font(delta_font));
+        let mut node = if wide {
+            if i > 0 && link > 0. {
+                path = path.child(
+                    col()
+                        .key(format!("path-change-{i}"))
+                        .hover_group_shared(key.clone())
+                        .w(link)
+                        .mx(-link / 2.)
+                        .h(height)
+                        .center()
+                        .children(delta)
+                        .children(p.fees.iter().map(|fee| fee.view(tk))),
+                );
+            }
+            col()
+                .w(0.)
+                .grow(1.)
+                .center_y()
+                .gap(tk.r(0.15))
+                .child(track(
+                    tk,
+                    marker,
+                    (i > 0).then_some(link),
+                    widths.get(i + 1).copied(),
+                    height,
+                    p.inferred_after,
+                    width / len as f32,
+                ))
+                .child(amount)
+                .child(label)
+                .children(caption)
+        } else {
+            if !p.fees.is_empty() || inferred_before {
+                path = path.child(
+                    row()
+                        .key(format!("path-change-{i}"))
+                        .hover_group_shared(key.clone())
+                        .center_y()
+                        .gap(tk.r(0.5))
+                        .child(row().w(tk.r(1.85)).center().child(if inferred_before {
                             row()
-                                .key(format!("path-change-{i}"))
-                                .center_y()
-                                .gap(tk.r(0.5))
-                                .child(row().w(tk.r(1.85)).center().child(
-                                    ic(&I::ARROW_DOWN, tk.r(0.85), tk.muted_fg).a11y_hidden(),
-                                ))
-                                .child(
-                                    col()
-                                        .shrink()
-                                        .min_w(0.)
-                                        .children(p.fees.iter().map(|fee| fee.view(tk))),
-                                ),
-                        );
-                }
-                let name = row()
-                    .center_y()
-                    .gap(tk.r(0.5))
-                    .child(p.marker)
-                    .child(col().min_w(0.).shrink().child(label).children(caption));
-                let values = row()
-                    .center_y()
-                    .gap(tk.r(0.8))
-                    .flex_wrap()
-                    .justify_end()
-                    .children(delta)
-                    .child(amount);
-                line(tk).py(tk.r(0.2)).child(name).child(values)
-            };
+                                .size(tk.r(1.), tk.r(1.))
+                                .center()
+                                .child(dashes(tk, tk.r(1.)).rotate(std::f32::consts::FRAC_PI_2))
+                        } else {
+                            ic(&I::ARROW_DOWN, tk.r(0.85), tk.muted_fg).a11y_hidden()
+                        }))
+                        .child(
+                            col()
+                                .shrink()
+                                .min_w(0.)
+                                .children(p.fees.iter().map(|fee| fee.view(tk))),
+                        ),
+                );
+            }
+            let name = row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .child(marker)
+                .child(col().min_w(0.).shrink().child(label).children(caption));
+            let values = row()
+                .center_y()
+                .gap(tk.r(0.8))
+                .flex_wrap()
+                .justify_end()
+                .children(delta)
+                .child(amount);
+            line(tk).py(tk.r(0.2)).child(name).child(values)
+        };
+        inferred_before = p.inferred_after;
         if let Some(help) = p.help {
             node = node.help(help);
         }
@@ -251,16 +341,10 @@ pub(super) fn view(tk: &Tk, points: Vec<Point>, width: f32, step: Option<usize>)
             node = node
                 .role("button")
                 .focusable(true)
-                .radius(tk.r(0.4))
-                .hover(tk.row_hover)
-                .focus_highlight(tk.accent)
+                .no_focus_ring()
                 .on_press(move |a: &mut App| show_transaction(a, &id, None));
         }
-        let key = match step {
-            Some(n) => format!("route-step-{n}-point-{i}"),
-            None => format!("path-point-{i}"),
-        };
-        path = path.child(node.key(key));
+        path = path.child(node.hover_group_shared(key.clone()).key(key));
     }
     path
 }

@@ -36,7 +36,7 @@ pub(in crate::custody) fn sample(a: &mut App, expanded: Option<usize>) {
         generation: a.book_generation,
         expanded,
         data: Some(
-            json!({"input_version":1,"total":6,"routes":[{"status":"possible","steps":[stable,swap]}],"events":[buy,sale,rail,swap,stable,estimate],"annual":groups}),
+            json!({"input_version":1,"total":5,"routes":[{"status":"possible","grouped":true,"steps":[stable,swap]}],"events":[buy,sale,rail,swap,estimate],"annual":groups}),
         ),
         ..Default::default()
     };
@@ -85,10 +85,10 @@ pub(in crate::custody) fn sample_fees(a: &mut App) {
         .push(json!({"asset":"BTC","kind":"provider","amount":"0.00001","msat":"1000000"}));
 }
 
-pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {
-    sample(a, Some(0));
+pub(in crate::custody) fn sample_route(a: &mut App, split: bool, expanded: bool) {
+    sample(a, expanded.then_some(3));
     let data = a.custody.economics.data.as_mut().unwrap();
-    let mut buy = data["events"][4].clone();
+    let mut buy = data["routes"][0]["steps"][0].clone();
     let mut swap = data["events"][3].clone();
     let mut last = data["events"][2].clone();
     last["id"] = json!("lightning");
@@ -98,13 +98,20 @@ pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {
     last["in"] = json!({"amount":"0.009","msat":"900000000","asset":"BTC","rail":"lightning"});
     last["difference"] = json!("0.000078");
     last["difference_msat"] = json!("7800000");
-    let mut steps = if split {
+    last["next"] = json!([]);
+    last["out"]["transaction_id"] = json!("send");
+    last["in"]["transaction_id"] = json!("receipt");
+    buy["in"]["transaction_id"] = json!("buy");
+    swap["out"]["transaction_id"] = json!("swap-out");
+    swap["in"]["transaction_id"] = json!("swap-in");
+    let steps = if split {
         let sale = json!({"id":"sale","route_index":0,"kind":"sell","occurred_at":"2026-02-14T10:15:00Z","provider":"Peach","asset":"BTC","currency":"EUR",
             "out":{"asset":"BTC","amount":"0.003","msat":"300000000"},"in":{"asset":"EUR","amount":"301","basis":"payment"},
             "payment":"301","market_value":"300","market_rate":"100000","effective_premium_pct":"0.33"});
         last["out"] =
             json!({"amount":"0.006108","msat":"610800000","asset":"BTC","rail":"bitcoin"});
-        last["in"] = json!({"amount":"0.006","msat":"600000000","asset":"BTC","rail":"lightning"});
+        last["in"] = json!({"amount":"0.006","msat":"600000000","asset":"BTC","rail":"lightning","transaction_id":"receipt"});
+        last["out"]["transaction_id"] = json!("send");
         swap["next"] = json!(["sale", "lightning"]);
         vec![buy, swap, sale, last]
     } else {
@@ -112,24 +119,21 @@ pub(in crate::custody) fn sample_route(a: &mut App, split: bool) {
         swap["next"] = json!(["lightning"]);
         vec![buy, swap, last]
     };
-    let mut path = json!({"status":"possible","steps":steps,"branched":split,"truncated":false});
+    let mut path = json!({"status":"possible","grouped":true,"steps":steps,"branched":split,"truncated":false});
     if !split {
         path["effective_rate"] = json!({"amount":"102222.2222222222222","display_amount":"102222.22","currency":"EUR","asset":"BTC"});
     }
-    steps.reverse();
-    data["total"] = json!(steps.len());
     data["routes"] = json!([path]);
-    data["events"] = json!(steps);
-    data["annual"] = json!([]);
+    data["events"][3] = steps.last().unwrap().clone();
 }
 
 pub(in crate::custody) fn sample_open(a: &mut App) {
-    sample_route(a, false);
+    sample(a, Some(0));
     let data = a.custody.economics.data.as_mut().unwrap();
-    let mut swap = data["events"][1].clone();
+    let mut swap = data["routes"][0]["steps"][1].clone();
     swap["next"] = json!([]);
     swap["open_after"] = json!("competing");
-    let buy = data["events"][2].clone();
+    let buy = data["routes"][0]["steps"][0].clone();
     data["routes"] = json!([{"status":"possible","steps":[buy,swap]}]);
     data["events"] = json!([swap, buy]);
     data["total"] = json!(2);

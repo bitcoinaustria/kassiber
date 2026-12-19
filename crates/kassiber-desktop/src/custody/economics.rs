@@ -39,6 +39,7 @@ pub struct State {
     page_version: Option<(Value, Value)>,
     show_all: bool,
     show_comparison: bool,
+    show_details: bool,
 }
 fn eligible(a: &App) -> bool {
     a.route.0 == super::route::HOME && !a.locked && !a.switching() && !a.prefs.hide_sensitive()
@@ -53,6 +54,7 @@ fn move_to(a: &mut App, offset: usize, group: Option<usize>) {
     p.selected_group = group.and_then(|i| p.data.as_ref()?.get("annual")?.get(i).cloned());
     p.offset = offset;
     p.expanded = None;
+    p.show_details = false;
     p.group = group;
     p.data = None;
     p.failed = false;
@@ -75,7 +77,7 @@ pub(super) fn poll(a: &mut App) -> bool {
     if s(&scope, "profile_id").is_empty() || s(&scope, "workspace_id").is_empty() {
         return false;
     }
-    let mut args = json!({"economics":true,"limit":PAGE,"offset":p.offset,"expected_scope":scope});
+    let mut args = json!({"economics":true,"group_routes":true,"limit":PAGE,"offset":p.offset,"expected_scope":scope});
     if let Some(i) = p.group {
         args["annual_index"] = json!(i)
     }
@@ -220,20 +222,40 @@ fn leg_value(event: &Value, key: &str, sats: bool) -> (String, Option<String>) {
     };
     (value, note)
 }
-fn flow(tk: &Tk, marks: AssetMarks<'_>, event: &Value, available: f32) -> El {
+fn flow(
+    tk: &Tk,
+    marks: AssetMarks<'_>,
+    event: &Value,
+    group: Option<&Value>,
+    available: f32,
+) -> El {
     let horizontal = available >= tk.r(22.);
     let leg = |key: &str| {
-        let (value, note) = leg_value(event, key, false);
-        pairing::Size::List.leg(
-            tk,
-            marks.icon(tk, asset_mark(&event[key]), role::RAIL),
-            None,
-            value,
-            false,
-            note.map(|n| hint(tk, n)),
-        )
+        let endpoint = |e: &Value| {
+            let (value, note) = leg_value(e, key, group.is_some());
+            pairing::Size::List.leg(
+                tk,
+                marks.icon(tk, asset_mark(&e[key]), role::RAIL),
+                None,
+                value,
+                false,
+                note.map(|n| hint(tk, n)),
+            )
+        };
+        match group {
+            Some(path) => col()
+                .min_w(0.)
+                .shrink()
+                .gap(tk.r(0.35))
+                .children(route::endpoints(path, key).map(endpoint)),
+            None => endpoint(event),
+        }
     };
-    let fees = track::fees(event);
+    let fees = if group.is_some() {
+        Vec::new()
+    } else {
+        track::fees(event)
+    };
 
     let charges = col()
         .min_w(0.)
@@ -259,14 +281,26 @@ fn flow(tk: &Tk, marks: AssetMarks<'_>, event: &Value, available: f32) -> El {
     // Reserve the same fee lane across the page, including rows without charges.
     // Keep at least 8.25 rem for the incoming amount after the arrow and gaps.
     let minimum = tk.r(14.).min(available - tk.r(10.55));
-    let from = leg("out")
-        .child(
-            rune::el()
-                .grow(1.)
-                .h(1.)
-                .fill(tk.muted_fg.alpha(0.35))
-                .a11y_hidden(),
-        )
+    let inferred = group.is_some() || event["kind"] == "wallet_path" || track::unknown_cash(event);
+    let slot = minimum.max((available - tk.r(2.3)) / 2.);
+    let preview = group.and_then(|path| route::preview(tk, marks, path, slot));
+    let connector = track::connector(tk, inferred, available);
+    let connector = if let Some(preview) = preview {
+        row()
+            .w(0.)
+            .grow(1.)
+            .center_y()
+            .h(tk.r(1.5))
+            .child(connector.group_opacity(1., 0.35))
+            .child(preview)
+    } else {
+        connector
+    };
+    let from = row()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(leg("out").min_w(0.).shrink())
+        .child(connector)
         .children((!fees.is_empty()).then_some(charges));
     pairing::Size::List.slots_with_minimum(tk, from, leg("in"), minimum)
 }
@@ -309,29 +343,66 @@ fn badge(tk: &Tk, v: &Value) -> El {
 fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: f32) -> El {
     let wide = width >= tk.r(43.);
     let open = p.expanded == Some(i);
-    let mut stamp = date(s(v, "occurred_at"));
-    if v["kind"] == "wallet_path"
-        && let (Some(a), Some(b)) = (
-            format::Day::parse(s(v, "occurred_at")),
-            format::Day::parse(s(v, "received_at")),
-        )
-        && a.iso() != b.iso()
+    let path = p.data.as_ref().and_then(|d| route::lookup(v, d));
+    let grouped = path.filter(|path| path["grouped"] == true);
+    let first = grouped.and_then(|g| arr(g, "steps").first()).unwrap_or(v);
+    let last = if v["kind"] == "wallet_path" {
+        s(v, "received_at")
+    } else {
+        s(v, "occurred_at")
+    };
+    let mut stamp = date(s(first, "occurred_at"));
+    if let (Some(a), Some(b)) = (
+        format::Day::parse(s(first, "occurred_at")),
+        format::Day::parse(last),
+    ) && a.iso() != b.iso()
     {
         stamp = format!("{} – {}", a.numeric_ui(), b.numeric_ui());
     }
-    if let Some(path) = p.data.as_ref().and_then(|d| route::lookup(v, d)) {
+    if let Some(path) = path.filter(|_| grouped.is_none()) {
         stamp.push_str(" · ");
         stamp.push_str(&route::count(path, open.then_some(v)));
     }
-    let meta = if open {
-        row().center_y().flex_wrap().gap(tk.r(0.55))
+    let label = if grouped.is_some() {
+        l("route")
     } else {
-        col().gap(tk.r(0.125))
-    }
-    .child(strong(tk, title(v)).font(tk.tsm(if open { 600. } else { 500. })))
-    .child(hint(tk, stamp));
+        title(v)
+    };
+    let icon = if let Some(group) = grouped {
+        Some(
+            ic(
+                if group["branched"] == true {
+                    &I::GIT_BRANCH
+                } else {
+                    &I::LINK_2
+                },
+                tk.r(1.25),
+                tk.muted_fg,
+            )
+            .a11y_hidden(),
+        )
+    } else {
+        marks.provider(tk, s(v, "provider"), 1.25)
+    };
+    let meta = row().center_y().gap(tk.r(0.55)).children(icon).child(
+        if open && width >= tk.r(35.) {
+            row().center_y().flex_wrap().gap(tk.r(0.55))
+        } else {
+            col().gap(tk.r(0.125))
+        }
+        .min_w(0.)
+        .shrink()
+        .child(strong(tk, label).font(tk.tsm(if open { 600. } else { 500. })))
+        .child(hint(tk, stamp)),
+    );
     let mut end = row().center_y().gap(tk.r(0.65)).justify_end();
-    if !open
+    if let Some(path) = grouped {
+        let rate = open.then(|| route::rate_label(tk, path)).flatten();
+        end = end
+            .min_w(0.)
+            .shrink()
+            .child(rate.unwrap_or_else(|| hint(tk, route::count(path, None))));
+    } else if !open
         || v["kind"] == "wallet_path"
         || v["estimated"] == true
         || v["partial"] == true
@@ -349,7 +420,12 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         tk.muted_fg,
     ));
     let body = if open {
-        line(tk).child(meta.w(0.).grow(1.)).child(end)
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk.r(0.5))
+            .child(meta.w(0.).grow(1.))
+            .child(end.max_w(width * 0.56))
     } else {
         let (left, right) = if width >= tk.r(52.) {
             (11.5, 10.)
@@ -360,7 +436,7 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         pairing::line(
             tk,
             if wide { meta.w(tk.r(left)) } else { meta },
-            flow(tk, marks, v, available),
+            flow(tk, marks, v, grouped, available),
             if wide { end.w(tk.r(right)) } else { end },
             wide,
         )
@@ -380,6 +456,8 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     let btn = row()
         .w_full()
         .key(format!("economics-{i}"))
+        .hover_group()
+        .hover_motion_within(track::fade(), track::fade())
         .px(tk.r(0.65))
         .py(tk.r(0.625))
         .child(body)
@@ -388,7 +466,15 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
         .expanded(open)
         .hover(tk.row_hover)
         .focus_highlight(tk.accent)
-        .on_press(move |a: &mut App| a.custody.economics.expanded = (!open).then_some(i));
+        .on_press(move |a: &mut App| {
+            a.custody.economics.expanded = (!open).then_some(i);
+            a.custody.economics.show_details = false;
+        });
+    let btn = if grouped.is_some() || track::unknown_cash(v) {
+        btn.help(l("inferred"))
+    } else {
+        btn
+    };
     if open {
         let content = if v["kind"] == "wallet_path" {
             missing::view(tk, v, width, marks.app.prefs.developer_tools)
@@ -405,118 +491,112 @@ fn entry(tk: &Tk, marks: AssetMarks<'_>, v: &Value, i: usize, p: &State, width: 
     }
     outer
 }
-fn actions(tk: &Tk, comparison: Option<bool>) -> El {
-    let chart = comparison.map(|open| {
-        icon_button(
-            tk,
-            "economic-chart",
-            Variant::Ghost,
-            tk.r(1.75),
-            if open { &I::X } else { &I::CHART_COLUMN },
-            tk.r(1.),
-            l("compare"),
-        )
-        .expanded(open)
-        .on_press(|a: &mut App| a.custody.economics.show_comparison ^= true)
-    });
-    row()
-        .center_y()
-        .gap(tk.r(0.35))
-        .flex_wrap()
-        .children(chart)
-        .child(
-            button(
-                tk,
-                "economics-tools",
-                Variant::Ghost,
-                Size::Sm,
-                Some(&I::ARROW_LEFT_RIGHT),
-                &t("review:transfersPage.title"),
-                true,
-            )
-            .on_press(super::open_transfers),
-        )
-        .child(
-            button(
-                tk,
-                "economics-payment",
-                Variant::Outline,
-                Size::Sm,
-                Some(&I::LANDMARK),
-                &pay("title"),
-                true,
-            )
-            .on_press(super::open_payment),
-        )
+fn can_compare(p: &State, data: &Value) -> bool {
+    p.group.is_some() || arr(data, "annual").iter().any(|g| magnitude(g).is_some())
 }
 
-fn history_header(tk: &Tk, p: &State, data: &Value, total: usize, can_compare: bool) -> El {
-    let mut nav = row().w_full().center_y().gap(tk.r(0.25)).flex_wrap();
-    if total > PAGE || p.offset > 0 {
-        let n = arr(data, "events").len();
-        if n > 0 {
-            let count = format!(
-                "{}–{} / {}",
-                format::count(p.offset + 1),
-                format::count(p.offset + n),
-                format::count(total)
-            );
-            nav = nav.child(hint(tk, count));
-        }
-        for next in [false, true] {
-            let offset = if next {
-                data["next_offset"].as_u64().map(|n| n as usize)
-            } else {
-                p.offset.checked_sub(PAGE)
-            };
-            let group = p.group;
-            nav = nav.child(
-                icon_button(
-                    tk,
-                    format!("economics-more-{next}"),
-                    Variant::Ghost,
-                    tk.r(1.75),
-                    if next {
-                        &I::CHEVRON_RIGHT
-                    } else {
-                        &I::CHEVRON_LEFT
-                    },
-                    tk.r(1.),
-                    pay(if next { "nextPage" } else { "prevPage" }),
-                )
-                .disabled(offset.is_none())
-                .focusable(offset.is_some())
-                .opacity(if offset.is_some() { 1. } else { 0.4 })
-                .on_press(move |a: &mut App| {
-                    if let Some(offset) = offset {
-                        move_to(a, offset, group)
-                    }
-                }),
-            );
-        }
+pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+    if app.route.0 != super::route::HOME
+        || app.locked
+        || app.switching()
+        || crate::txdetail::view::page_hidden(app)
+    {
+        return None;
     }
-    nav.child(rune::el().grow(1.))
-        .child(actions(tk, can_compare.then_some(p.show_comparison)))
+    let actions = row().center_y().pl(tk.r(0.35));
+    let transfers = |key| {
+        ui::icon_button(
+            tk,
+            key,
+            &I::ARROW_LEFT_RIGHT,
+            &t("review:transfersPage.title"),
+        )
+    };
+    if app.prefs.hide_sensitive() {
+        return Some(
+            actions.child(transfers("economics-private-tools").on_press(super::open_tools)),
+        );
+    }
+    let p = &app.custody.economics;
+    let chart =
+        (current(app) && p.data.as_ref().is_some_and(|data| can_compare(p, data))).then(|| {
+            ui::icon_button(
+                tk,
+                "economic-chart",
+                if p.show_comparison {
+                    &I::X
+                } else {
+                    &I::CHART_COLUMN
+                },
+                &l("compare"),
+            )
+            .expanded(p.show_comparison)
+            .on_press(|a: &mut App| a.custody.economics.show_comparison ^= true)
+        });
+    Some(
+        actions
+            .children(chart)
+            .child(transfers("economics-tools").on_press(super::open_transfers))
+            .child(
+                ui::icon_button(tk, "economics-payment", &I::LANDMARK, &pay("title"))
+                    .on_press(super::open_payment),
+            ),
+    )
+}
+
+fn pagination(tk: &Tk, p: &State, data: &Value, total: usize) -> Option<El> {
+    if total <= PAGE && p.offset == 0 {
+        return None;
+    }
+    let mut nav = row().center_y().gap(tk.r(0.25));
+    let n = arr(data, "events").len();
+    if n > 0 {
+        let count = format!(
+            "{}–{} / {}",
+            format::count(p.offset + 1),
+            format::count(p.offset + n),
+            format::count(total)
+        );
+        nav = nav.child(hint(tk, count));
+    }
+    for next in [false, true] {
+        let offset = if next {
+            data["next_offset"].as_u64().map(|n| n as usize)
+        } else {
+            p.offset.checked_sub(PAGE)
+        };
+        let group = p.group;
+        nav = nav.child(
+            icon_button(
+                tk,
+                format!("economics-more-{next}"),
+                Variant::Ghost,
+                tk.r(1.75),
+                if next {
+                    &I::CHEVRON_RIGHT
+                } else {
+                    &I::CHEVRON_LEFT
+                },
+                tk.r(1.),
+                pay(if next { "nextPage" } else { "prevPage" }),
+            )
+            .disabled(offset.is_none())
+            .focusable(offset.is_some())
+            .opacity(if offset.is_some() { 1. } else { 0.4 })
+            .on_press(move |a: &mut App| {
+                if let Some(offset) = offset {
+                    move_to(a, offset, group)
+                }
+            }),
+        );
+    }
+    Some(nav)
 }
 
 pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let mut page = c::shell(tk).key("economics");
     let h = c::free_h(app, tk);
     if !eligible(app) {
-        page = page.child(
-            row().child(
-                button(
-                    tk,
-                    "economics-private-tools",
-                    Variant::Outline,
-                    Size::Sm,
-                    Some(&I::ARROW_LEFT_RIGHT),
-                    &t("review:transfersPage.title"),
-                    true,
-                )
-                .on_press(super::open_tools),
-            ),
-        );
         return page.child(c::centered(
             tk,
             "economics-hidden",
@@ -530,29 +610,27 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     }
     let p = &app.custody.economics;
     if current(app) && p.failed {
-        return page
-            .child(row().w_full().justify_end().child(actions(tk, None)))
-            .child(c::centered(
-                tk,
-                "economics-error",
-                &I::CIRCLE_ALERT,
-                tk.warn.text,
-                l("error"),
-                String::new(),
-                Some(
-                    button(
-                        tk,
-                        "economics-retry",
-                        Variant::Outline,
-                        Size::Sm,
-                        Some(&I::REFRESH_CW),
-                        &l("retry"),
-                        true,
-                    )
-                    .on_press(|a: &mut App| a.custody.economics = State::default()),
-                ),
-                h,
-            ));
+        return page.child(c::centered(
+            tk,
+            "economics-error",
+            &I::CIRCLE_ALERT,
+            tk.warn.text,
+            l("error"),
+            String::new(),
+            Some(
+                button(
+                    tk,
+                    "economics-retry",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::REFRESH_CW),
+                    &l("retry"),
+                    true,
+                )
+                .on_press(|a: &mut App| a.custody.economics = State::default()),
+            ),
+            h,
+        ));
     }
     let Some(data) = p.data.as_ref().filter(|_| current(app)) else {
         return page.child(
@@ -568,7 +646,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     let width = crate::shell::content_width(app, cx, tk);
     let groups = arr(data, "annual");
     let events = arr(data, "events");
-    let can_compare = p.group.is_some() || groups.iter().any(|g| magnitude(g).is_some());
+
     let total = data["total"].as_u64().unwrap_or(0) as usize;
     if let Some(n) = data["skipped"].as_u64().filter(|n| *n > 0) {
         page = page.child(hint(
@@ -594,7 +672,7 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             tk.muted_fg,
             l("empty"),
             l(if limited { "pathLimited" } else { "emptyHint" }),
-            Some(actions(tk, None)),
+            None,
             h,
         ));
     }
@@ -606,43 +684,39 @@ pub(super) fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     for (i, event) in events.iter().enumerate() {
         rows = rows.child(entry(tk, marks, event, i, p, width))
     }
-    let mut head =
-        col()
-            .w_full()
-            .gap(tk.r(0.35))
-            .child(history_header(tk, p, data, total, can_compare));
-    if let Some(group) = p.group.and_then(|i| groups.get(i)) {
-        head = head.child(
-            row().child(
-                button(
-                    tk,
-                    "economic-clear",
-                    Variant::Outline,
-                    Size::Xs,
-                    Some(&I::X),
-                    &format!(
-                        "{} · {} · {}/{}",
-                        title(group),
-                        s(group, "year"),
-                        s(group, "asset"),
-                        s(group, "currency")
-                    ),
-                    true,
-                )
-                .help(pay("clearGroup"))
-                .on_press(|a: &mut App| move_to(a, 0, None)),
-            ),
-        );
-    }
+    let clear = p.group.and_then(|i| groups.get(i)).map(|group| {
+        row().child(
+            button(
+                tk,
+                "economic-clear",
+                Variant::Outline,
+                Size::Xs,
+                Some(&I::X),
+                &format!(
+                    "{} · {} · {}/{}",
+                    title(group),
+                    s(group, "year"),
+                    s(group, "asset"),
+                    s(group, "currency")
+                ),
+                true,
+            )
+            .help(pay("clearGroup"))
+            .on_press(|a: &mut App| move_to(a, 0, None)),
+        )
+    });
+    let pages = pagination(tk, p, data, total);
+    let head =
+        (pages.is_some() || clear.is_some()).then(|| line(tk).children(clear).children(pages));
     page.child(
         col()
             .key("economics-history")
             .w_full()
             .gap(tk.r(0.3))
-            .child(head)
+            .children(head)
             .children(
-                (can_compare && p.show_comparison)
-                    .then(|| chart(tk, p, groups, width >= tk.r(40.))),
+                (can_compare(p, data) && p.show_comparison)
+                    .then(|| chart(tk, marks, p, groups, width >= tk.r(40.))),
             )
             .child(rows),
     )
@@ -690,7 +764,7 @@ fn bar(tk: &Tk, group: &Value, max: f32) -> El {
     bar
 }
 
-fn chart(tk: &Tk, p: &State, groups: &[Value], wide: bool) -> El {
+fn chart(tk: &Tk, marks: AssetMarks<'_>, p: &State, groups: &[Value], wide: bool) -> El {
     let mut panel = surface(tk)
         .key("economics-comparison")
         .w_full()
@@ -735,10 +809,18 @@ fn chart(tk: &Tk, p: &State, groups: &[Value], wide: bool) -> El {
         );
         let name = format!("{} · {}", title(g), s(g, "year"));
         let details = format!("{}/{} · {all}", s(g, "asset"), s(g, "currency"));
-        let info = col()
-            .gap(tk.r(0.1))
-            .child(strong(tk, name.clone()))
-            .child(hint(tk, details.clone()));
+        let info = row()
+            .center_y()
+            .gap(tk.r(0.5))
+            .children(marks.provider(tk, s(g, "provider"), 1.25))
+            .child(
+                col()
+                    .shrink()
+                    .min_w(0.)
+                    .gap(tk.r(0.1))
+                    .child(strong(tk, name.clone()))
+                    .child(hint(tk, details.clone())),
+            );
         let val = percent(s(g, "average_premium_percent"));
         let mark = bar(tk, g, max);
         let pct = row()
@@ -838,6 +920,63 @@ mod tests {
         a.pump();
     }
     #[test]
+    fn grouped_row_hides_the_middle_and_keeps_each_transaction_accessible() {
+        for (expanded, details) in [(false, false), (true, false), (true, true)] {
+            let mut a = book();
+            sample_route(&mut a, false, expanded);
+            a.custody.economics.show_details = details;
+            let items = crate::ui::oneline::probe::elements(720., move || {
+                let state = &a.custody.economics;
+                let event = &state.data.as_ref().unwrap()["events"][3];
+                entry(
+                    &Tk::new(true, 1.),
+                    AssetMarks { app: &a, scale: 1. },
+                    event,
+                    3,
+                    state,
+                    720.,
+                )
+            });
+            let has = |label: &str| items.iter().any(|e| e.text.as_deref() == Some(label));
+            assert!(has(&amount("920", "EUR")));
+            assert!(has(&crate::custody::model::msat_sats(900_000_000)));
+            assert_eq!(has(&amount("1000", "USDT")), expanded);
+            assert_eq!(
+                has(&format!("{} {}", l("fee"), amount("2", "EUR"))),
+                expanded
+            );
+            for id in ["0-in", "1-out", "1-in", "2-out", "2-in"] {
+                let key = format!("economics-step-{id}");
+                assert_eq!(
+                    items.iter().any(|e| e.key.as_deref() == Some(key.as_str())),
+                    details
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn title_actions_follow_visibility_and_hide_comparisons_in_private_mode() {
+        for mode in [Privacy::Normal, Privacy::HideAmounts, Privacy::HideAll] {
+            let mut a = book();
+            a.custody.economics.scope = a.expected_scope();
+            a.custody.economics.generation = a.book_generation;
+            a.custody.economics.data = Some(json!({"annual":[{"average_premium_percent":"1.0"}]}));
+            a.prefs.privacy = mode;
+            let items = crate::ui::oneline::probe::elements(720., move || {
+                title_actions(&a, &Tk::new(true, 1.)).unwrap()
+            });
+            let has = |key| items.iter().any(|e| e.key.as_deref() == Some(key));
+            assert_eq!(has("economic-chart"), mode == Privacy::Normal);
+            assert_eq!(has("economics-payment"), mode == Privacy::Normal);
+            assert_eq!(has("economics-private-tools"), mode != Privacy::Normal);
+        }
+        let mut a = book();
+        a.route = Route(crate::custody::route::TOOLS.into());
+        assert!(title_actions(&a, &Tk::new(true, 1.)).is_none());
+    }
+
+    #[test]
     fn toolbar_leaves_the_title_to_the_shell_and_only_counts_when_paging() {
         for paged in [false, true] {
             let items = crate::ui::oneline::probe::elements(720., move || {
@@ -845,17 +984,16 @@ mod tests {
                     offset: if paged { PAGE } else { 0 },
                     ..State::default()
                 };
-                history_header(
+                col().children(pagination(
                     &Tk::new(true, 1.),
                     &state,
                     &json!({"events":[{},{}]}),
                     state.offset + 2,
-                    true,
-                )
+                ))
             });
             assert!(!items.iter().any(|e| e.role == "heading"));
             assert!(
-                items
+                !items
                     .iter()
                     .any(|e| e.key.as_deref() == Some("economic-chart"))
             );
@@ -882,7 +1020,9 @@ mod tests {
         let data = json!({"annual":[{"provider":"Peach","count":42}],"events":[{"kind":"buy"}]});
         respond(&mut a, data.clone());
         assert_eq!(a.custody.economics.data, Some(data.clone()));
+        a.custody.economics.show_details = true;
         move_to(&mut a, 0, Some(0));
+        assert!(!a.custody.economics.show_details);
         assert!(poll(&mut a));
         respond(&mut a, data);
         move_to(&mut a, 25, Some(0));
@@ -895,6 +1035,7 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(req["offset"], 25);
+        assert_eq!(req["group_routes"], true);
         assert_eq!(req["annual_index"], 0);
         assert_eq!(req["expected_scope"], a.expected_scope());
         respond(

@@ -1,10 +1,25 @@
-//! A route lives inside its selected booking, including steps off this page.
+//! Complete routes have one row. Partial routes stay attached to each booking.
 use super::*;
 
 pub(super) fn lookup<'a>(v: &Value, data: &'a Value) -> Option<&'a Value> {
     let path = arr(data, "routes").get(usize::try_from(v["route_index"].as_u64()?).ok()?)?;
     (path["status"] == "possible" && arr(path, "steps").iter().any(|e| e["id"] == v["id"]))
         .then_some(path)
+}
+
+// Follow direct successors instead of assuming a single first and last leg.
+pub(super) fn endpoints<'a>(path: &'a Value, side: &str) -> impl Iterator<Item = &'a Value> {
+    let steps = arr(path, "steps");
+    let incoming = side == "in";
+    steps.iter().filter(move |step| {
+        if incoming {
+            arr(step, "next").is_empty()
+        } else {
+            !steps
+                .iter()
+                .any(|other| arr(other, "next").contains(&step["id"]))
+        }
+    })
 }
 
 pub(super) fn count(path: &Value, selected: Option<&Value>) -> String {
@@ -19,6 +34,44 @@ pub(super) fn count(path: &Value, selected: Option<&Value>) -> String {
         );
     }
     tr("review:economics.steps", &[("n", &steps.len().to_string())])
+}
+
+// Keep the line's full width at rest. A preview is useful only when the
+// entire middle fits and the order is linear.
+pub(super) fn preview(tk: &Tk, marks: AssetMarks<'_>, path: &Value, slot: f32) -> Option<El> {
+    let steps = arr(path, "steps");
+    if path["branched"] == true || !(2..=4).contains(&steps.len()) {
+        return None;
+    }
+    let (value, note) = leg_value(&steps[0], "out", true);
+    let used = ui::table::text_width(&value, c::tnum(tk.tsm(500.))).max(
+        note.as_deref()
+            .map_or(0., |s| ui::table::text_width(s, tk.txs(400.))),
+    );
+    let middle = &steps[..steps.len() - 1];
+    if slot < used + tk.r(3. + middle.len() as f32 * 1.65)
+        || middle
+            .iter()
+            .any(|e| matches!(asset_mark(&e["in"]), AssetMark::Other))
+    {
+        return None;
+    }
+    Some(
+        row()
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .center()
+            .gap(tk.r(0.35))
+            .group_opacity(0., 1.)
+            .group_scale(1.06)
+            .a11y_hidden()
+            .children(
+                middle
+                    .iter()
+                    .map(|e| marks.icon(tk, asset_mark(&e["in"]), (1.05, 1.25))),
+            ),
+    )
 }
 
 fn marker(tk: &Tk, i: usize, len: usize, current: bool, branch: bool) -> El {
@@ -83,7 +136,8 @@ fn timestamp(step: &Value, selected: &Value) -> Option<String> {
 
 // On a continuous path the right side of a step is exactly the left
 // side of its successor. Draw that balance just once.
-fn sequence(tk: &Tk, marks: AssetMarks<'_>, steps: &[Value], selected: &Value, width: f32) -> El {
+fn sequence(tk: &Tk, marks: AssetMarks<'_>, path: &Value, selected: &Value, width: f32) -> El {
+    let steps = arr(path, "steps");
     let first = &steps[0];
     let mut start = track::Point::leg(
         marks.icon(tk, asset_mark(&first["out"]), role::ASSET_BADGE_SM),
@@ -94,7 +148,7 @@ fn sequence(tk: &Tk, marks: AssetMarks<'_>, steps: &[Value], selected: &Value, w
     start.accent = false;
     let mut points = vec![start];
     for (i, step) in steps.iter().enumerate() {
-        let current = step["id"] == selected["id"];
+        let current = path["grouped"] != true && step["id"] == selected["id"];
         let mut point = track::Point::leg(
             marks.icon(tk, asset_mark(&step["in"]), role::ASSET_BADGE_SM),
             step,
@@ -108,6 +162,12 @@ fn sequence(tk: &Tk, marks: AssetMarks<'_>, steps: &[Value], selected: &Value, w
             captions.push(point.label);
         }
         point.label = title(step);
+        point.provider = marks.provider(tk, s(step, "provider"), 0.9);
+        // Joining a receipt to a later spend is inferred, even at an exact amount.
+        point.inferred_after = i + 1 < steps.len();
+        if track::unknown_cash(step) {
+            points.last_mut().unwrap().inferred_after = true;
+        }
         point.caption = (!captions.is_empty()).then(|| captions.join(" · "));
         point.accent = current;
         if current {
@@ -134,6 +194,22 @@ fn stop(reason: &str) -> Option<String> {
     }
 }
 
+pub(super) fn rate_label(tk: &Tk, path: &Value) -> Option<El> {
+    let rate = &path["effective_rate"];
+    let raw = rate["display_amount"]
+        .as_str()
+        .or_else(|| rate["amount"].as_str())?;
+    let unit = format!("{}/{}", s(rate, "currency"), s(rate, "asset"));
+    Some(
+        row()
+            .center_y()
+            .gap(tk.r(0.5))
+            .flex_wrap()
+            .child(hint(tk, l("routeRate")))
+            .child(strong(tk, amount(raw, &unit)).min_w(0.).shrink()),
+    )
+}
+
 pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, width: f32) -> El {
     let Some(path) = lookup(v, data) else {
         return col()
@@ -143,74 +219,69 @@ pub(super) fn view(tk: &Tk, marks: AssetMarks<'_>, v: &Value, data: &Value, widt
     };
     let steps = arr(path, "steps");
     let branch = path["branched"] == true;
-    let mut head = line(tk).child(
-        row()
-            .center_y()
-            .gap(tk.r(0.5))
+    let head = (path["grouped"] != true).then(|| {
+        line(tk)
             .child(
-                ic(
-                    if branch { &I::GIT_BRANCH } else { &I::LINK_2 },
-                    tk.r(1.),
-                    tk.muted_fg,
-                )
-                .a11y_hidden(),
+                row()
+                    .center_y()
+                    .gap(tk.r(0.5))
+                    .child(
+                        ic(
+                            if branch { &I::GIT_BRANCH } else { &I::LINK_2 },
+                            tk.r(1.),
+                            tk.muted_fg,
+                        )
+                        .a11y_hidden(),
+                    )
+                    .child(strong(tk, l("route"))),
             )
-            .child(strong(tk, l("route"))),
-    );
-    let rate = &path["effective_rate"];
-    if let Some(raw) = rate["display_amount"]
-        .as_str()
-        .or_else(|| rate["amount"].as_str())
-    {
-        let unit = format!("{}/{}", s(rate, "currency"), s(rate, "asset"));
-        head = head.child(
-            row()
-                .center_y()
-                .gap(tk.r(0.5))
-                .flex_wrap()
-                .child(hint(tk, l("routeRate")))
-                .child(strong(tk, amount(raw, &unit))),
-        );
-    }
+            .children(rate_label(tk, path))
+    });
     let continuous = !branch
         && !steps
             .iter()
             .any(|e| e["open_before"].is_string() || e["open_after"].is_string());
     let rows = if continuous {
-        sequence(tk, marks, steps, v, width)
+        sequence(tk, marks, path, v, width)
     } else {
-        timeline(tk, marks, steps, v, width, branch)
+        timeline(tk, marks, path, v, width)
     };
     col()
         .key("economics-route")
         .w_full()
         .gap(tk.r(0.35))
-        .child(head)
+        .children(head)
         .child(rows)
 }
 
-fn timeline(
-    tk: &Tk,
-    marks: AssetMarks<'_>,
-    steps: &[Value],
-    v: &Value,
-    width: f32,
-    branch: bool,
-) -> El {
+fn timeline(tk: &Tk, marks: AssetMarks<'_>, path: &Value, v: &Value, width: f32) -> El {
+    let steps = arr(path, "steps");
+    let branch = path["branched"] == true;
     let mut rows = col().w_full();
     for (i, step) in steps.iter().enumerate() {
-        let current = step["id"] == v["id"];
+        let current = path["grouped"] != true && step["id"] == v["id"];
         let mut meta = col()
             .min_w(0.)
             .gap(tk.r(0.1))
-            .child(strong(tk, title(step)).color(if current { tk.sky.text } else { tk.fg }))
+            .child(
+                row()
+                    .center_y()
+                    .gap(tk.r(0.35))
+                    .children(marks.provider(tk, s(step, "provider"), 1.))
+                    .child(
+                        strong(tk, title(step))
+                            .min_w(0.)
+                            .shrink()
+                            .color(if current { tk.sky.text } else { tk.fg }),
+                    ),
+            )
             .children(timestamp(step, v).map(|time| hint(tk, time)));
         if branch && let Some(from) = parents(steps, step) {
             meta = meta.child(
                 row()
                     .center_y()
                     .gap(tk.r(0.25))
-                    .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.75), tk.muted_fg).a11y_hidden())
+                    .child(track::dashes(tk, tk.r(1.)))
                     .child(hint(tk, from)),
             );
         }
@@ -248,6 +319,19 @@ fn timeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_and_merges_keep_all_external_legs_in_order() {
+        let path = json!({"steps":[{"id":"a","next":["c"]},{"id":"b","next":["c"]},
+            {"id":"c","next":["d","e"]},{"id":"d","next":[]},{"id":"e","next":[]}]});
+        let ids = |side| {
+            endpoints(&path, side)
+                .map(|v| s(v, "id"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids("out"), ["a", "b"]);
+        assert_eq!(ids("in"), ["d", "e"]);
+    }
 
     #[test]
     fn only_the_day_in_the_open_heading_can_be_omitted() {

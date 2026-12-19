@@ -108,6 +108,8 @@ const BOUNDS: &[(u64, [f32; 4])] = &[
     (0x018cc8eca40bf8d3, [0.000, 0.000, 1.000, 1.000]), // strike.jpg
     (0xe3b2adbb888fb228, [0.000, 0.000, 1.000, 1.000]), // swan-bitcoin.svg
     (0x8c8bfb7caacd6e65, [0.207, 0.041, 0.793, 0.959]), // trezor.svg
+    (0x678aa146762d21af, FULL),                         // peach.svg
+    (0x91538254a8e3c119, FULL),                         // boltz.svg
     (0x912680557c4e5d12, FULL),                         // usdt.svg
     (0x0ac3498bf1d4be40, [0.000, 0.000, 1.000, 1.000]), // wasabi.png
 ];
@@ -349,6 +351,43 @@ impl AssetMark {
 }
 
 impl AssetMarks<'_> {
+    pub fn provider(self, tk: &crate::theme::Tk, name: &str, size: f32) -> Option<El> {
+        let id = match name {
+            "Pocket Bitcoin" => "pocket-bitcoin",
+            "Bull Bitcoin" => "bullbitcoin",
+            "" | "other" | "cash" => return None,
+            _ => name,
+        };
+        let logo = match id {
+            "Peach" => Logo::svg(web_asset!("peach.svg")),
+            "Boltz" => Logo::svg(web_asset!("boltz.svg")),
+            "RoboSats" => {
+                return Some(
+                    row()
+                        .size(tk.r(size), tk.r(size))
+                        .radius(tk.r(size / 2.))
+                        .fill(tk.sky.solid.alpha(0.18))
+                        .center()
+                        .a11y_hidden()
+                        .child(rune::text("R").font(tk.txs(600.)).color(tk.sky.text)),
+                );
+            }
+            _ => {
+                let source = crate::overview::catalog::SOURCES
+                    .iter()
+                    .find(|src| src.id.eq_ignore_ascii_case(id))?;
+                crate::wallets::add::picker::logo_file(tk, source)?
+            }
+        };
+        Some(fitted_at(
+            self.app,
+            self.scale,
+            logo,
+            tk.r(size),
+            tk.r(size),
+        ))
+    }
+
     pub fn icon(self, tk: &crate::theme::Tk, mark: AssetMark, (art, slot): (f32, f32)) -> El {
         let logo = |logo| fitted_at(self.app, self.scale, logo, tk.r(art), tk.r(slot));
         let glyph = match mark {

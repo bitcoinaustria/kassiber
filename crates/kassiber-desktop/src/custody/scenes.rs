@@ -21,7 +21,12 @@ fn sub(list: &[crate::app::Scene], name: &str, a: &mut App) {
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("matches", |a| go(a, super::route::HOME)),
-    ("matches-list", |a| super::economics::sample(a, None)),
+    ("matches-list", |a| {
+        super::economics::sample_route(a, false, false)
+    }),
+    ("matches-split-list", |a| {
+        super::economics::sample_route(a, true, false)
+    }),
     ("matches-fees", super::economics::sample_fees),
     ("matches-comparison", super::economics::sample_comparison),
     ("matches-buy", |a| super::economics::sample(a, Some(0))),
@@ -33,12 +38,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("matches-payout", |a| super::economics::sample_move(a, true)),
     ("matches-swap", |a| super::economics::sample(a, Some(3))),
     ("matches-route", |a| {
-        super::economics::sample_route(a, false)
+        super::economics::sample_route(a, false, true)
     }),
-    ("matches-split", |a| super::economics::sample_route(a, true)),
+    ("matches-split", |a| {
+        super::economics::sample_route(a, true, true)
+    }),
     ("matches-open", super::economics::sample_open),
     ("matches-wallet-path", super::economics::sample_missing),
-    ("matches-estimate", |a| super::economics::sample(a, Some(5))),
+    ("matches-estimate", |a| super::economics::sample(a, Some(4))),
     ("custody", |a| go(a, super::route::TOOLS)),
     ("custody-light", |a| {
         a.prefs.theme = ThemeMode::Light;
