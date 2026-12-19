@@ -269,6 +269,8 @@ pub struct Ui {
     pub sub: Option<subpage::Sub>,
     /// The discard prompt of a sub-page with changes: where leaving goes once confirmed.
     pub discard: Option<subpage::After>,
+    /// One local journal link waiting for this book's settings submission.
+    pending_journal: bool,
     /// A sub-page a deep link asked for, waiting on a read: (anchor, asked at).
     pub pending_page: Option<(&'static str, f64)>,
     /// What the preferences do outside the page (idle lock, OS notifications).
@@ -658,6 +660,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
+    app.settings.pending_journal = false;
     app.settings.extensions = Default::default();
     app.shell.settings_open = false;
     clear_query(app);
@@ -2176,6 +2179,67 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn backend_fields_stay_fixed_until_save_finishes() {
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        let original = rt.state.settings.backend.name.text.clone();
+        rt.update(|a, _| a.settings.backend.saving = true);
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.settings.backend.name.text, original);
+        rt.update(|a, tx| {
+            a.settings.backend.saving = false;
+            tx.focus("set-be-name", true);
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.backend.name.text.contains("changed"));
+    }
+
+    #[test]
+    fn paired_wallet_precedes_journal_processing_after_a_backend_save() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p"}), None),
+        );
+        open_section(&mut a, "bitcoin#addBackend");
+        a.settings.backend.name.text = "Node".into();
+        a.settings.backend.saving = true;
+        let id = backend::submit_save(
+            &mut a,
+            "ui.backends.create",
+            json!({}),
+            Some(json!({"backend":"Node"})),
+        );
+        subpage::leave(
+            &mut a,
+            subpage::After::Native(crate::native::intent::Intent::Action("process-journals")),
+        );
+        assert!(a.settings.discard.is_some());
+        a.sent.clear();
+        a.deliver_as(
+            "settings.backend_save",
+            &id,
+            crate::scene_reply(json!({}), None),
+        );
+        let position = |name| a.sent.iter().position(|(kind, _)| kind == name).unwrap();
+        assert!(position("ui.wallets.create") < position("ui.journals.process"));
     }
 
     #[test]

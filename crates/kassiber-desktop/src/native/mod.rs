@@ -210,6 +210,67 @@ fn flush_pending(app: &mut App) -> bool {
 }
 
 #[test]
+fn journal_link_waits_for_book_submission_and_runs_once() {
+    let mut app = crate::app::tests::quiet_app();
+    app.onboarding.identity = Some(Default::default());
+    app.reads.insert(
+        "ui.profiles.snapshot".into(),
+        crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+    );
+    crate::settings::open_section(&mut app, "book");
+    app.reports.books.form.page = true;
+    app.reports.books.submitting = true;
+    receive(&mut app, "kassiber://workflow/process-journals");
+    assert!(flush_pending(&mut app));
+    let mut tx = Tx::default();
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(crate::settings::showing(&app));
+    assert!(!app.busy.processing);
+    app.reports.books.submitting = false;
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(!crate::settings::showing(&app));
+    assert!(app.busy.processing);
+    app.busy.processing = false;
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(!app.busy.processing);
+}
+
+#[test]
+fn busy_journal_link_cannot_close_settings_or_discard_a_draft() {
+    for (dirty, busy_before_link) in [(false, true), (true, true), (true, false)] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "bitcoin#addBackend");
+        if dirty {
+            app.settings.backend.name.text = "Edited".into();
+        }
+        app.busy.syncing = busy_before_link;
+        receive(&mut app, "kassiber://workflow/process-journals");
+        assert!(flush_pending(&mut app));
+        if !busy_before_link {
+            assert!(app.settings.discard.is_some());
+            app.busy.processing = true;
+            crate::settings::subpage::discard_confirmed(&mut app);
+        }
+        assert!(crate::settings::showing(&app));
+        assert!(app.settings.discard.is_none());
+        assert!(app.settings.backend.open);
+        if dirty {
+            assert_eq!(app.settings.backend.name.text, "Edited");
+        }
+        assert!(
+            !app.sent
+                .iter()
+                .any(|(kind, _)| kind == "ui.journals.process")
+        );
+    }
+}
+
+#[test]
 fn journal_link_respects_settings_drafts_and_runs_in_the_main_window() {
     for choice in ["clean", "cancel", "discard"] {
         let mut app = crate::app::tests::quiet_app();

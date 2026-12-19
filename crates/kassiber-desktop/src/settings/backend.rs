@@ -1275,9 +1275,10 @@ fn test_is_current(app: &mut App) -> bool {
 fn save(app: &mut App) {
     drop_stale_pin(app);
     let d = derive(app);
-    if !can_add(app, &d) {
+    if app.settings.backend.saving || !can_add(app, &d) {
         return;
     }
+    app.settings.select = None;
     let f = &mut app.settings.backend;
     f.saving = true;
     if f.test == "ok" || d.is_cln {
@@ -1406,6 +1407,13 @@ fn saved_backend(app: &mut App, r: &Reply) {
         return;
     };
     let run = app.settings.backend_saves.swap_remove(index);
+    // Resuming navigation can start journal processing or a read of the wallet
+    // list. Queue the paired Core Lightning wallet on the daemon first.
+    if r.error.is_none()
+        && let Some(wallet) = run.pending_wallet
+    {
+        send(app, "ui.wallets.create", wallet, "settings.backend_wallet");
+    }
     let f = &mut app.settings.backend;
     if f.save_ticket.as_ref() == Some(&run.ticket) {
         f.save_ticket = None;
@@ -1418,9 +1426,6 @@ fn saved_backend(app: &mut App, r: &Reply) {
         }
     }
     if r.error.is_none() {
-        if let Some(wallet) = run.pending_wallet {
-            send(app, "ui.wallets.create", wallet, "settings.backend_wallet");
-        }
         super::refresh_backends(app);
     }
 }
@@ -2811,6 +2816,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             t(&format!("{copy_key}.description")),
         ),
     };
+    // Save may resume a pending navigation. Keep this revision fixed from
+    // the connection test through the write, leaving Back and Cancel usable.
+    if f.saving {
+        body = body.inert();
+        side = side.into_iter().map(El::inert).collect();
+    }
     super::subpage::Parts {
         title,
         description: Some(description),

@@ -62,6 +62,25 @@ pub enum After {
     Native(crate::native::intent::Intent),
 }
 
+impl After {
+    fn journal_link(&self) -> bool {
+        matches!(
+            self,
+            Self::Native(crate::native::intent::Intent::Action("process-journals"))
+        )
+    }
+
+    // Recheck at confirmation too. A refresh may have started under the prompt.
+    fn allowed(&self, app: &App) -> bool {
+        !self.journal_link()
+            || (super::showing(app)
+                && crate::native::intent::has_workspace(app)
+                && !app.switching()
+                && !app.busy.syncing
+                && !app.busy.processing)
+    }
+}
+
 /// The page whose form is open, if any.
 pub fn active(app: &App) -> Option<Kind> {
     let s = &app.settings;
@@ -118,6 +137,7 @@ fn fingerprint(app: &App, kind: Kind) -> Vec<u64> {
                 h(&f.ln_cli.text),
                 h(&f.ln_dir.text),
                 h(&f.rpc_file.text),
+                h(&f.parallel),
             ]
         }
         Kind::AiProvider => {
@@ -258,6 +278,9 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
         return false;
     }
     if app.reports.books.submitting {
+        if after.journal_link() {
+            app.settings.pending_journal = true;
+        }
         return true;
     }
     if crate::reports::books::settings::page_changed(app) {
@@ -269,7 +292,7 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
 
 /// Leaves the open page: at once when nothing changed, else after the discard prompt.
 pub fn leave(app: &mut App, after: After) {
-    if app.settings.discard.is_some() {
+    if app.settings.discard.is_some() || !after.allowed(app) {
         return;
     }
     if active(app).is_none() {
@@ -295,6 +318,7 @@ pub(super) fn saved(app: &mut App) {
     close_page(app);
     if let Some(after) = after
         && super::showing(app)
+        && after.allowed(app)
     {
         finish(app, after);
     }
@@ -302,7 +326,9 @@ pub(super) fn saved(app: &mut App) {
 
 /// "Discard" in the prompt.
 pub fn discard_confirmed(app: &mut App) {
-    if let Some(after) = app.settings.discard.take() {
+    if let Some(after) = app.settings.discard.take()
+        && after.allowed(app)
+    {
         if super::current(app) == super::BOOK {
             crate::reports::books::settings::close_page(app);
         }
@@ -329,6 +355,16 @@ fn finish(app: &mut App, after: After) {
 /// Every frame (with `Tx`): a page closed by its own flow (saved, deleted) drops its frame;
 /// a page just opened takes focus.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
+    if app.settings.pending_journal && !app.reports.books.submitting {
+        app.settings.pending_journal = false;
+        if super::current(app) == super::BOOK && app.reports.books.form.page {
+            leave(
+                app,
+                After::Native(crate::native::intent::Intent::Action("process-journals")),
+            );
+            return true;
+        }
+    }
     let kind = active(app);
     let mut changed = false;
     match (kind, app.settings.sub.as_ref()) {
