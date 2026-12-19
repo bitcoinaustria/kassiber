@@ -409,13 +409,6 @@ pub fn side_card(tk: &Tk, key: &str, title: Option<String>, children: Vec<El>) -
 /// Two columns (form | side rail) from this pane width; one column below it.
 const TWO_COLUMNS_FROM: f32 = 48.75;
 
-fn section_label(i: usize) -> String {
-    t(&format!(
-        "settings:nav.section.{}.label",
-        super::SECTIONS[i].key
-    ))
-}
-
 /// The page, laid over the (inert) section in the content area.
 pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> (String, El) {
     let parts = match kind {
@@ -619,18 +612,29 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 }
 
 /// Return to the parent section.
-pub fn crumb(tk: &Tk, parent: usize) -> El {
-    let label = section_label(parent);
-    crate::ui::button::icon_button(
-        tk,
-        "set-page-back",
-        Variant::Ghost,
-        tk.r(1.875),
-        &crate::icons::ARROW_LEFT,
-        tk.r(1.),
-        label,
-    )
-    .on_press(|a: &mut App| leave(a, After::Back))
+pub fn crumb(tk: &Tk, label: String) -> El {
+    row()
+        .center_y()
+        .gap(tk.r(0.5))
+        .child(
+            row()
+                .key("set-page-back")
+                .h(tk.r(2.))
+                .center_y()
+                .role("link")
+                .label(label.clone())
+                .focusable(true)
+                .hover_group()
+                .cursor(rune::Cursor::Pointer)
+                .child(
+                    text(label)
+                        .font(tk.tsm(500.))
+                        .color(tk.muted_fg)
+                        .group_color(tk.fg),
+                )
+                .on_press(|a: &mut App| leave(a, After::Back)),
+        )
+        .child(crate::ui::ic(&crate::icons::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
 }
 
 /// Page anchors a deep link may name (`/settings/<slug>#<anchor>`): the section they belong to.

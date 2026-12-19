@@ -806,7 +806,6 @@ pub fn prime(app: &mut App) {
 // ---- Full-window settings ----
 
 const DRAG_HEIGHT: f32 = 40.;
-const BACK_SLOT_REM: f32 = 2.25;
 
 struct Layout {
     rail: f32,
@@ -828,7 +827,7 @@ fn layout(app: &App, tk: &Tk) -> Layout {
     let inset = (w * 0.045)
         .clamp(tk.r(1.25), tk.r(4.))
         .min((w - rail - tk.r(40.)) * 0.5)
-        .max(tk.r(BACK_SLOT_REM));
+        .max(tk.r(1.));
     let width = (w - rail - 2. * inset).clamp(0., tk.r(54.));
     Layout {
         rail,
@@ -902,26 +901,25 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("main")
         .label(t("settings:page.title"));
     // Keep the parent scroll position while editing a nested form.
-    let (key, title, back) = if let Some(k) = subpage::active(app) {
+    let (key, title, parent) = if let Some(k) = subpage::active(app) {
         scroll = scroll.inert().a11y_hidden();
         let (title, form) = subpage::view(app, tk, k, layer);
         area = area.child(scroll).child(form);
-        ("set-form-heading", title, Some(subpage::crumb(tk, sec)))
+        ("set-form-heading", title, Some(subpage::crumb(tk, heading)))
     } else {
         area = area.child(scroll);
         ("set-heading", heading, None)
     };
     dialogs::mount(app, tk, layer);
     // Align the pinned title with Back to app below the window controls.
-    // Reserve the form arrow's slot on both pages so the title never shifts.
-    let slot = tk.r(BACK_SLOT_REM);
     let header = row()
+        .key("set-heading-row")
         .w_full()
         .h(tk.r(2.))
         .center_y()
-        .pl((metrics.content_x - metrics.rail - slot).max(0.))
-        .pr(tk.r(0.5))
-        .child(row().w(slot).center_y().children(back))
+        .px(metrics.content_x - metrics.rail)
+        .gap(tk.r(0.5))
+        .children(parent)
         .child(
             crate::shell::titlebar::page_heading(tk, key, title)
                 .w(0.)
@@ -2102,7 +2100,7 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_titles_keep_the_same_position_and_width() {
+    fn section_and_form_breadcrumbs_share_the_content_edge_and_baseline() {
         for size in [(980., 700.), (1440., 960.), (2000., 1255.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
@@ -2118,7 +2116,7 @@ mod tests {
             let [_, back_y, _, back_h] = rt.presented("set-close").unwrap().0;
             assert!(back_y >= DRAG_HEIGHT);
             assert!((reference[1] + reference[3] / 2. - back_y - back_h / 2.).abs() <= 1.);
-            assert!(reference[2] > size.0 * 0.5);
+            assert!(rt.find("set-page-back").is_none());
             for (i, section) in SECTIONS.iter().enumerate() {
                 if visible(&rt.state, i) {
                     rt.update(|a, _| assert!(open_index(a, i)));
@@ -2134,7 +2132,13 @@ mod tests {
                 assert!(open_index(a, BITCOIN));
                 backend::open_add(a, Some("electrum"));
             });
-            assert_eq!(heading(&mut rt, "set-form-heading"), reference);
+            let form = heading(&mut rt, "set-form-heading");
+            let parent = rt.presented("set-page-back").unwrap().0;
+            assert_eq!(parent[0], reference[0]);
+            assert!(form[0] > parent[0] + parent[2]);
+            assert_eq!(form[1], reference[1]);
+            assert!((form[0] + form[2] - reference[0] - reference[2]).abs() <= 1.);
+            assert_eq!(rt.presented("set-page-footer").unwrap().0[0], parent[0]);
             rt.click("set-page-back");
             assert_eq!(heading(&mut rt, "set-heading"), reference);
         }

@@ -193,8 +193,10 @@ sidebar is collapsed, select the initials. The sidebar toggle and history
 buttons sit on the left of the 40pt title bar. The current page title lines
 up with the content below. When the sidebar collapses, the title moves next
 to the history buttons. Year selectors and chat history stay in the page
-toolbar. In Settings, the section or form title stays level with **Back to
-app** below the window controls as the content scrolls.
+toolbar. In Settings, the section title stays level with **Back to app**
+below the window controls as the content scrolls. A nested form shows a
+breadcrumb such as **Bitcoin › Add backend**. Select the parent to return
+to the section. Unsaved changes still prompt before leaving.
 Privacy, lock and the right panel have
 dedicated buttons. **More actions** (the ellipsis) opens **Refresh**,
 **Appearance** (theme and display currency), and network status. Offline
