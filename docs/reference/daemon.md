@@ -158,6 +158,28 @@ long histories. `summary.peakMonth` gives the month and `volume_msat` of
 the greatest combined external inflows and outflows. Transfers and swaps
 are excluded. Zero volume has no peak.
 
+The optional `timeline` object on `ui.transactions.list` uses the list's
+filters and chronological UTC periods. Omit it for ordinary list results.
+
+- Set `scale` to `year`, `month` (default) or `day`. The response includes
+  a `snapshot`, empty `txs` and `buckets` with `slot`, `count`, `gaps` and
+  `reviews`. Slots are active years, months, dates or `?` for undated rows.
+  A reviewed pair counts once. Its representative prioritizes documented
+  gaps, then review, then the most recent matching leg.
+- Repeat the filters and scale, put the returned snapshot in
+  `timeline.snapshot` and request up to 20 keys in `timeline.slots`.
+  Each wallet-period cell in `cells` references one preview in `txs`.
+  A movement can appear in both lanes. Use bucket totals for overall counts.
+- With one slot and its exact `timeline.wallet` lane label, `events` links
+  chronological positions to `txs`. Use a zero-based `timeline.offset` to
+  jump directly. `nextGap` and `nextReview` locate subsequent affected
+  events in that lane and period.
+
+All modes honor the top-level `limit` (maximum 500). For further records
+pass `nextCursor` as `cursor` on the same request, omitting `timeline.offset`.
+Restart from the overview on `stale_timeline` after a change of journal
+inputs, processing state, scale or filters.
+
 `ui.transactions.extremes` accepts `byMagnitude: true` for nonzero
 movements ranked by absolute amount. Without an explicit asset this mode
 selects Bitcoin and Liquid Bitcoin. Rows carry the ranked `movementMsat`.

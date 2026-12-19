@@ -187,9 +187,10 @@ impl TxUi {
             && !self.dash_failed
     }
 
-    /// The period actually shown: `auto` resolves through the daemon's `history.autoPeriod`.
+    /// Auto shows all history on the timeline and the dashboard's suggested period in the table.
     pub fn resolved(&self) -> Period {
         match self.period {
+            Period::Auto if self.timeline.open => Period::Range(Range::All),
             Period::Auto => self
                 .dash
                 .as_ref()
@@ -570,7 +571,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
     }
     let changed = step(app);
-    let prefetched = timeline::prefetch(app);
+    let prefetched = timeline::poll(app);
     export::poll(app, tx) || changed || prefetched
 }
 
@@ -676,8 +677,10 @@ fn step(app: &mut App) -> bool {
         );
     }
     // `auto` waits for the daemon's resolution before the first list load.
-    let waiting_auto =
-        app.txs.period == Period::Auto && app.txs.dash.is_none() && !app.txs.dash_failed;
+    let waiting_auto = app.txs.period == Period::Auto
+        && !app.txs.timeline.open
+        && app.txs.dash.is_none()
+        && !app.txs.dash_failed;
     if !waiting_auto {
         let fiat = fiat_mode(app);
         let ui = &app.txs;
@@ -705,7 +708,12 @@ fn step(app: &mut App) -> bool {
 /// Loads the next page (infinite scroll).
 pub fn load_more(app: &mut App) {
     let ui = &app.txs;
-    if !ui.has_more || ui.loading_more || ui.refreshing || app.busy.syncing {
+    if !ui.has_more
+        || ui.loading_more
+        || ui.refreshing
+        || app.busy.syncing
+        || timeline::showing_single_row(ui)
+    {
         return;
     }
     let Some(cursor) = ui.next_cursor.clone() else {
@@ -734,6 +742,7 @@ pub fn refresh_all(app: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "txs.list" => on_list(app, r),
+        "txs.timeline" => timeline::reply(app, r),
         "txs.dash" => on_dash(app, r),
         "txs.loans" if r.error.is_none() => {
             app.txs.loans = r.data["marks"]
@@ -968,6 +977,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     if app.txs.expanded {
         app.txs.expanded = false;
+        timeline::restore_filter(app);
         return true;
     }
     false

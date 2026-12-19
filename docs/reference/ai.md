@@ -1852,6 +1852,12 @@ stays per leg. The desktop
 shows that value but never saves it: the edit form changes the authored
 `reviewStatus`, and a save sends `review_status` only when the user changed
 it.
+For historical questions the agent can use the optional
+[`timeline` read](daemon.md#desktop-invoke-contract) on `ui.transactions.list`.
+It can count activity and documented gaps over the filtered book, then inspect
+specific wallet periods. An idle period provides no evidence of missing
+history. A zero gap count cannot establish report readiness.
+
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed

@@ -8,10 +8,12 @@ point. Coordinate navigation changes there.
 
 ## Three views of the same selection
 
-The [desktop timeline](../reference/desktop.md) follows the local transaction
-cursor as the user scrolls. It shows wallet lanes, paired flows, date zoom,
-an activity overview and direct jumps to documented gaps and reviews. Complete
-historical summaries and cross-domain edits remain open.
+The [desktop timeline](../reference/desktop.md) covers the full local
+selection with UTC activity counts, wallet lanes, paired flows, date zoom
+and jumps to documented gaps and reviews. The [daemon](../reference/daemon.md)
+and agent can request counts, wallet previews and event slices independently
+of the table cursor. Asset totals, coverage evidence, cross-domain edits
+and performance measurements remain open.
 
 - **Overview.** Aggregate reviewed flows between wallets, historical accounts
   and counterparties. Keep asset units separate. Selecting a flow opens the

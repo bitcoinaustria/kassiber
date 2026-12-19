@@ -27,9 +27,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         .center_y()
         .gap(tk.r(0.375))
         .flex_wrap();
-    if !hide
-        && let Some((date, name, pos)) = index.next_review(h.selected.as_ref(), h.event_pos, true)
-    {
+    if !hide && let Some((date, name, pos)) = h.next_review(index, true) {
         let label = tc("transactions:timeline.gaps", index.gaps, &[]);
         let next = t("transactions:timeline.nextGap");
         group = group.child(
@@ -54,7 +52,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
                 .on_press(move |a: &mut App| {
                     if !a.prefs.hide_sensitive() {
                         let h = &mut a.txs.timeline;
-                        h.select(date, name.clone(), pos);
+                        h.target(date, name.clone(), pos, true);
                     }
                 }),
         );
@@ -63,7 +61,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
     // when it can reach something the gap button cannot.
     let showing_gaps = !hide && index.gaps > 0;
     if (!showing_gaps || index.has_other_reviews())
-        && let Some((date, name, pos)) = index.next_review(h.selected.as_ref(), h.event_pos, false)
+        && let Some((date, name, pos)) = h.next_review(index, false)
     {
         let label = t("transactions:timeline.nextReview");
         let review = if showing_gaps {
@@ -81,7 +79,7 @@ pub(super) fn tools(tk: &Tk, h: &Timeline, index: &Index, hide: bool) -> El {
         };
         group = group.child(review.on_press(move |a: &mut App| {
             let h = &mut a.txs.timeline;
-            h.select(date, name.clone(), pos);
+            h.target(date, name.clone(), pos, false);
         }));
     }
     group
@@ -251,7 +249,7 @@ impl Board<'_> {
             for &lane in self.lanes {
                 if let Some(activity) = column.lanes.get(&lane) {
                     let value = amount(
-                        &self.ui.rows[self.preview(activity)],
+                        &self.ui.timeline.rows(self.ui)[self.preview(activity)],
                         Some(&self.index.wallets[lane]),
                     );
                     let width = ui::table::text_width(&value, self.tk.txs(600.));
@@ -266,7 +264,7 @@ impl Board<'_> {
     // Surface missing history even if a routine payment came first. Every
     // arrow, caption and local jump must refer to the same displayed event.
     fn preview(&self, activity: &Activity) -> usize {
-        activity.rows[if self.hide {
+        activity.rows[if self.hide || activity.rows.len() == 1 {
             0
         } else {
             activity.first_gap.unwrap_or(0)
@@ -295,7 +293,7 @@ impl Board<'_> {
     // A group spans two lanes only when both show the very same observed
     // movement. A shared wallet, candidate or hidden row in a stack is not a link.
     fn peer(&self, column: &Column, lane: usize, id: usize) -> Option<usize> {
-        let r = &self.ui.rows[id];
+        let r = &self.ui.timeline.rows(self.ui)[id];
         if !matches!(r.pair.as_ref()?["type"].as_str(), Some("transfer" | "swap")) {
             return None;
         }
@@ -327,7 +325,7 @@ impl Board<'_> {
         pinned: bool,
     ) -> El {
         let tk = self.tk;
-        let r = &self.ui.rows[self.preview(activity)];
+        let r = &self.ui.timeline.rows(self.ui)[self.preview(activity)];
         let gap = !self.hide && activity.first_gap.is_some();
         let pos = if gap {
             activity.first_gap.unwrap_or(0)
@@ -368,13 +366,13 @@ impl Board<'_> {
             heading.to_owned(),
             top.clone(),
             bottom.clone(),
-            tc("transactions:timeline.events", activity.rows.len(), &[]),
+            tc("transactions:timeline.events", activity.total, &[]),
         ];
         parts.extend(activity.kinds().map(Flow::label));
         if activity.review {
             parts.push(t("transactions:status.review"))
         }
-        let more = activity.rows.len() - 1;
+        let more = activity.total - 1;
         let detail = if more > 0 && !gap {
             tc("transactions:timeline.more", more, &[])
         } else {
@@ -391,7 +389,7 @@ impl Board<'_> {
         );
         if gap && more > 0 {
             footer = footer.child(
-                text(format!("+{}", activity.rows.len() - 1))
+                text(format!("+{}", activity.total - 1))
                     .font(tk.txs(600.))
                     .color(tk.fg),
             );
@@ -579,7 +577,7 @@ impl Board<'_> {
                     details = Some(events(self.ui, tk, activity, &heading, self.hide));
                 }
                 let id = self.preview(activity);
-                let r = &self.ui.rows[id];
+                let r = &self.ui.timeline.rows(self.ui)[id];
                 let peer = self.peer(column, lane, id);
                 let pinned = self.selected(column, lane)
                     || peer.is_some_and(|j| self.selected(column, self.lanes[j]));

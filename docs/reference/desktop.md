@@ -594,32 +594,39 @@ the current record and show a preview before confirmation. Leaving the
 payment form discards the preview. Saving a statement as evidence is separate.
 
 The icons next to **Transactions** switch between the table and timeline
-and open the export dialog. Both views share the same period and filters.
+and open the export dialog. Both views share filters
+and explicit periods. With the automatic period, the timeline opens the
+whole local history and the table keeps its suggested period.
 In the timeline, choose a range or a calendar year under **Filters → Time**.
 The year, month and day selector changes how the diagram groups the results.
 
 **Transactions → Timeline** groups filtered transactions by wallet and UTC
 year, month or day. Time runs left to right. Scroll horizontally, drag the
 diagram or hold Shift while using the mouse wheel. With the diagram focused,
-use Left and Right for one period or Home and End for the loaded edges.
+use Left and Right for one period or Home and End for the first and last active periods.
 Scroll vertically through long wallet lists and through events in a selection.
 
-The timeline automatically reads more local transactions near the left edge
-or, with dates sorted ascending, near the right edge. The table's sort order
-determines which records arrive next. Sorting by amount can fill in earlier
-or later dates within the diagram. The footer counts loaded matches. A read
-failure leaves them in place and offers a retry. An ellipsis skips periods
-without matching loaded rows. Undated rows, including placeholder timestamps,
-have a separate column. Neither an empty interval nor the end of the list
-establishes wallet coverage.
+For large selections, the timeline first reads counts for all matching
+periods from the book. Scroll or jump directly to an old date without
+loading the intervening transactions. The app reads wallet previews around
+the visible dates and fetches events as you scroll through a selection.
+When the table already has all the rows it builds the diagram locally.
+For filters that need additional checks in the app or with an older daemon,
+a partial count indicates that more rows will load as you scroll. A failed
+read offers a retry.
+
+An ellipsis skips periods without matching transactions. Undated rows,
+including placeholder timestamps, have a separate column. Neither an
+empty interval nor the end of the list establishes wallet coverage.
 
 When dates extend beyond the window, the strip above the wallet lanes shows
 the number of transactions in each group of active periods across all
-loaded wallets in the filter. The underline marks the visible range.
+wallets in the filter. When there is room each year has a labeled bar.
+The underline marks the visible range.
 Choose a bar to jump to that range. A dot marks a group containing a
 history gap and takes you directly to its first affected transaction.
 
-The **history gaps** count covers loaded transactions with a journal
+The **history gaps** count covers matching transactions with a journal
 reason for missing wallet or acquisition history. It skips excluded rows
 and reasons that need more evidence to interpret. Use the count to step
 through affected transactions. The explanation offers **Import history** or

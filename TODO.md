@@ -149,14 +149,12 @@ and the [investigation benchmark](docs/reference/investigation-benchmark.md).
 - [ ] **F3–F4** — Extend [missing-wallet and cross-rail candidates](docs/plan/30-history-reconstruction.md)
   with branched intermediary discovery, mediated Bisq exceptions, explicit allocation
   review and dismissal. Preserve unresolved legs when evidence is missing.
-- [ ] **G0–G3** — Measure dense [timeline](docs/plan/31-history-timeline.md)
-  navigation, rendering and memory. Extend loaded transaction pages with
-  bounded whole-history summaries, inline answers for unknowns and undo.
-  The timeline automatically loads more local rows at the calendar edge,
-  scrolls wallet lanes and virtualizes dense event lists. It previews and
-  pins paired legs, shares the table's period through Filters and jumps
-  directly to affected transactions from the overview or gap count.
-  Test matching totals across zoom levels and privacy modes.
+- [x] **G1** — Read filtered [timeline](docs/plan/31-history-timeline.md)
+  counts and documented gaps across the local book. Jump to older periods,
+  load wallet previews around the viewport and scroll dense event slices.
+- [ ] **G0–G3** — Measure dense navigation, rendering and memory. Add
+  coverage evidence and per-asset totals, inline answers for unknowns and
+  undo. Test matching totals across zoom levels and privacy modes.
 
 ## Python removal
 

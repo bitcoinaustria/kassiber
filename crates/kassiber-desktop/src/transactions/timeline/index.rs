@@ -87,6 +87,7 @@ impl Slot {
 #[derive(Default)]
 pub(super) struct Activity {
     pub rows: Vec<usize>,
+    pub total: usize,
     pub review: bool,
     pub first_gap: Option<usize>,
     pub flows: [bool; 5],
@@ -95,6 +96,7 @@ pub(super) struct Activity {
 impl Activity {
     fn add(&mut self, i: usize, row: &Row) {
         self.rows.push(i);
+        self.total += 1;
         self.review |= row.status == Status::Review;
         // A suggested pairing must not turn an observed receipt into an internal move.
         self.flows[row.flow as usize] = true;
@@ -109,17 +111,19 @@ pub(super) struct Column {
     pub slot: Slot,
     pub lanes: BTreeMap<usize, Activity>,
     // Paired events occur once in counts and jump targets even across wallet lanes.
-    through_events: usize,
-    through_gaps: usize,
+    pub through_events: usize,
+    pub through_gaps: usize,
 }
 
+#[derive(Default)]
 pub(super) struct Index {
     pub columns: Vec<Column>,
     pub wallets: Vec<String>,
     // Sorted destinations, one per unresolved transaction.
-    review: Vec<(Slot, usize, usize)>,
+    pub review: Vec<(Slot, usize, usize)>,
     pub gap_targets: Vec<(Slot, usize, usize)>,
     pub gaps: usize,
+    pub reviews: usize,
 }
 
 impl Index {
@@ -139,7 +143,7 @@ impl Index {
     }
 
     pub fn has_other_reviews(&self) -> bool {
-        self.review.len() > self.gap_targets.len()
+        self.reviews > self.gaps
     }
 
     pub fn next_review(
@@ -155,11 +159,15 @@ impl Index {
         };
         let start = selected.map_or(0, |(date, w)| {
             targets.partition_point(|&(d, lane, p)| {
-                (d, &self.wallets[lane], p) <= (*date, w, event_pos)
+                (d, self.wallets.get(lane), p) <= (*date, Some(w), event_pos)
             })
         });
         let &(date, lane, pos) = targets.get(start).or_else(|| targets.first())?;
-        Some((date, self.wallets[lane].clone(), pos))
+        Some((
+            date,
+            self.wallets.get(lane).cloned().unwrap_or_default(),
+            pos,
+        ))
     }
 
     pub fn build(rows: &[Row], filtered: &[usize], scale: Scale) -> Self {
@@ -223,6 +231,7 @@ impl Index {
             })
             .collect();
         Self {
+            reviews: review.len(),
             review,
             gaps,
             gap_targets,

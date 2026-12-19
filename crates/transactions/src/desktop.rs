@@ -6,6 +6,7 @@ mod lineage;
 mod render;
 mod resolve;
 mod sql;
+mod timeline;
 
 pub use dashboard::Zones;
 
@@ -699,6 +700,12 @@ fn page(
     args: &Value,
     extremes: bool,
 ) -> Result<Value> {
+    let calendar = get(args, "timeline").is_some();
+    if calendar && (kind != "ui.transactions.list" || extremes) {
+        return Err(invalid(
+            "timeline is available only on the transaction list",
+        ));
+    }
     unknown(
         args,
         kind,
@@ -726,6 +733,7 @@ fn page(
             "quick",
             "sort",
             "order",
+            "timeline",
         ],
     )?;
     let query = optional(args, "query")?.unwrap_or_default();
@@ -948,6 +956,21 @@ fn page(
             conditions.push(bitcoin_filter());
         }
         conditions.push(format!("({column}) > 0"));
+    }
+    if calendar {
+        return timeline::read(
+            conn,
+            scope,
+            timeline::Query {
+                options: get(args, "timeline").unwrap(),
+                filters,
+                conditions: conditions.join(" AND "),
+                bind,
+                current,
+                limit,
+                cursor: optional(args, "cursor")?,
+            },
+        );
     }
     let count = rows(
         conn,

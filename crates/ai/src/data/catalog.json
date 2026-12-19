@@ -35,7 +35,7 @@
   {
    "name": "ui.transactions.list",
    "wire_name": "ui_transactions_list",
-   "description": "Read a bounded list of recent transactions for the active profile.",
+   "description": "Read a bounded list of transactions or aggregate the filtered history by UTC period. Timeline buckets count observations and documented gaps, not balances or wallet coverage.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -44,7 +44,22 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 500,
-      "description": "Maximum number of transactions to return."
+      "description": "Maximum number of transactions or timeline records to return."
+     },
+     "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "scale": {"type": "string", "enum": ["year", "month", "day"]},
+       "snapshot": {"type": "string", "description": "Copy from the overview with the same scale and filters."},
+       "slots": {"type": "array", "items": {"type": "string"}, "maxItems": 20, "description": "Overview slot keys to inspect. Omit for aggregate counts."},
+       "wallet": {"type": "string", "description": "Exact lane label from a cell. Requires a single slot and returns its chronological events."},
+       "offset": {"type": "integer", "minimum": 0, "description": "Start at this event position within the requested lane. Omit when using cursor."}
+      }
+     },
+     "cursor": {
+      "type": "string",
+      "description": "Exact nextCursor for the same selection and filters."
      },
      "direction": {
       "type": "string",

@@ -1,9 +1,12 @@
-//! An alternative to the workbench on the same local transaction pages.
+//! Filtered local history with a calendar overview and bounded detail reads.
 mod board;
+mod calendar;
+pub(super) use calendar::{poll, reply};
 mod index;
 mod navigation;
 mod overview;
-pub(super) use navigation::prefetch;
+#[cfg(test)]
+use navigation::prefetch;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
@@ -39,24 +42,78 @@ pub(super) struct Timeline {
     drag: Option<(Slot, f32, f32)>,
     visible: std::cell::Cell<usize>,
     index_version: u64,
+    focus_version: u64,
     selected: Option<(Slot, String)>,
     event_pos: usize,
+    calendar: Option<calendar::Calendar>,
+    pending_jump: Option<(Slot, bool)>,
+    table_filter: Option<(String, Vec<String>)>,
+}
+
+pub(super) fn showing_single_row(ui: &TxUi) -> bool {
+    ui.timeline
+        .table_filter
+        .as_ref()
+        .is_some_and(|(id, _)| ui.filters.txids == [id.as_str()])
+}
+
+pub(super) fn restore_filter(a: &mut App) {
+    if let Some((id, previous)) = a.txs.timeline.table_filter.take()
+        && a.txs.filters.txids == [id]
+    {
+        a.txs.filters.txids = previous;
+        super::changed(a);
+    }
 }
 
 impl Timeline {
+    fn remote(&self) -> Option<&calendar::Calendar> {
+        self.calendar.as_ref().filter(|c| c.ready)
+    }
+
+    fn rows<'a>(&'a self, ui: &'a TxUi) -> &'a [Row] {
+        self.remote()
+            .map_or(ui.rows.as_slice(), |c| c.previews.as_slice())
+    }
+
+    fn target(&mut self, slot: Slot, wallet: String, pos: usize, gaps: bool) {
+        if wallet.is_empty() && self.remote().is_some() {
+            self.jump(slot);
+            self.pending_jump = Some((slot, gaps));
+        } else {
+            self.select(slot, wallet, pos);
+        }
+    }
+
+    fn next_review(&self, index: &Index, gaps: bool) -> Option<(Slot, String, usize)> {
+        if let Some(selection) = &self.selected
+            && let Some(next) = self
+                .remote()
+                .and_then(|c| c.next_event(selection, self.event_pos, gaps))
+        {
+            return Some((selection.0, selection.1.clone(), next));
+        }
+        index.next_review(self.selected.as_ref(), self.event_pos, gaps)
+    }
+
     pub fn invalidate(&mut self) {
         self.index.take();
         self.index_version = super::next_version();
     }
 
     fn index<'a>(&'a self, ui: &TxUi) -> &'a Index {
-        self.index
-            .get_or_init(|| Index::build(&ui.rows, &ui.filtered, self.scale))
+        self.index.get_or_init(|| match self.remote() {
+            Some(c) => c.index(self.scale),
+            None => Index::build(&ui.rows, &ui.filtered, self.scale),
+        })
     }
 
     // Prepending older rows inside the selected day must not change the
     // transaction a review jump points at. Row indices survive an append.
     pub(super) fn selected_event(&self) -> Option<usize> {
+        if self.remote().is_some() {
+            return None;
+        }
         self.activity()?.rows.get(self.event_pos).copied()
     }
 
@@ -84,6 +141,10 @@ impl Timeline {
 
     fn select(&mut self, slot: Slot, wallet: String, pos: usize) {
         self.jump(slot);
+        if let Some(c) = &mut self.calendar {
+            c.wanted = None;
+        }
+        self.focus_version = super::next_version();
         self.selected = Some((slot, wallet));
         self.event_pos = pos;
     }
@@ -99,6 +160,10 @@ impl Timeline {
 
     // Board clicks toggle the drilldown. Explicit review jumps always open it.
     fn toggle_cell(&mut self, slot: Slot, wallet: &str, pos: usize) {
+        self.pending_jump = None;
+        if let Some(c) = &mut self.calendar {
+            c.wanted = None;
+        }
         if self
             .selected
             .as_ref()
@@ -107,6 +172,7 @@ impl Timeline {
             self.selected = None;
             self.event_pos = 0;
         } else {
+            self.focus_version = super::next_version();
             self.selected = Some((slot, wallet.to_owned()));
             self.event_pos = pos;
         }
@@ -123,6 +189,10 @@ pub(super) fn toggle(app: &App, tk: &Tk) -> El {
     ui::icon_button(tk, "history-toggle", glyph, &name).on_press(|a: &mut App, tx: &mut Tx| {
         let ui = &mut a.txs;
         ui.timeline.open = !ui.timeline.open;
+        if !ui.timeline.open {
+            ui.timeline.calendar = None;
+            ui.timeline.invalidate();
+        }
         ui.popup = None;
         ui.visible_end = None;
         tx.scroll_to_instant("app-main", 0.0, 0.0);
@@ -211,7 +281,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     let width = ui::table::viewport_w(GRID).unwrap_or(tk.r(60.));
-    let ready = !ui.refreshing && ui.list == ListState::Ready && !ui.filtered.is_empty();
+    let total = h.remote().map_or(ui.filtered.len(), |c| c.total);
+    let ready = !ui.refreshing && ui.list == ListState::Ready && total > 0;
     let mut header = controls(tk)
         .key("history-toolbar")
         .role("toolbar")
@@ -253,7 +324,33 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if ui.refreshing || ui.list != ListState::Ready {
         return card.child(caption(tk, t("transactions:table.virtual.refreshing")));
     }
-    let count = if ui.has_more && ui.loading_more {
+    if h.calendar.as_ref().is_some_and(|c| c.failed) {
+        return card.child(
+            controls(tk)
+                .child(caption(tk, t("transactions:route.unavailable.title")).role("alert"))
+                .child(
+                    button(
+                        tk,
+                        "history-retry-summary",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
+                        &t("common:actions.retry"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| {
+                        a.txs.timeline.calendar = None;
+                        a.txs.timeline.invalidate();
+                    }),
+                ),
+        );
+    }
+    if h.calendar.as_ref().is_some_and(|c| !c.ready && !c.fallback) {
+        return card.child(caption(tk, t("transactions:table.virtual.refreshing")).role("status"));
+    }
+    let count = if h.remote().is_some() {
+        tc("transactions:timeline.events", total, &[])
+    } else if ui.has_more && ui.loading_more {
         tc(
             "transactions:table.virtual.loadingMoreInline",
             ui.filtered.len(),
@@ -290,8 +387,8 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .on_press(super::load_more),
         );
     }
-    if ui.filtered.is_empty() {
-        return if ui.has_more {
+    if total == 0 {
+        return if ui.has_more && h.remote().is_none() {
             card.child(scope)
         } else {
             card.child(caption(tk, t("transactions:table.empty")).wrap().w_full())
@@ -318,6 +415,18 @@ pub(super) fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     if index.columns.len() > visible {
         card = card.child(overview::strip(tk, h, index, first..end, width, hide));
+    }
+    if lanes.is_empty() {
+        return card
+            .child(
+                col()
+                    .key(GRID)
+                    .w_full()
+                    .min_h(tk.r(15.))
+                    .center()
+                    .child(caption(tk, t("transactions:table.virtual.refreshing")).role("status")),
+            )
+            .child(navigation);
     }
     let grid_w = width.max(label_w + min_w);
     let cell_w = (grid_w - label_w) / visible as f32;
@@ -415,16 +524,16 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
         )
         .child(caption(
             tk,
-            tc("transactions:timeline.events", activity.rows.len(), &[]),
+            tc("transactions:timeline.events", activity.total, &[]),
         ));
     let mut list = col().w_full().gap(tk.r(0.375)).child(header);
-    if activity.rows.len() <= 4 {
-        for (pos, &i) in activity.rows.iter().enumerate() {
-            list = list.child(event_row(ui, tk, pos, i, hide));
+    if activity.total <= 4 {
+        for pos in 0..activity.total {
+            list = list.child(event_row(ui, tk, pos, hide));
         }
         return list;
     }
-    let pos = ui.timeline.event_pos.min(activity.rows.len() - 1);
+    let pos = ui.timeline.event_pos.min(activity.total - 1);
     // Keep dense intervals usable in a tall window. Measure from the page
     // origin so scrolling the page itself cannot resize the nested list.
     let row_h = tk.r(2.25);
@@ -435,34 +544,57 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
     ) {
         (Some([_, height]), Some([_, page_y, ..]), Some([_, list_y, ..])) => {
             (height - (list_y - page_y) - tk.page_pad())
-                .clamp(4. * row_h, activity.rows.len() as f32 * row_h)
+                .clamp(4. * row_h, activity.total as f32 * row_h)
         }
         _ => 5. * row_h,
     };
     let tk_row = tk.clone();
+    let remote = ui.timeline.remote().is_some();
     let rows = col()
         .key("history-event-rows")
         .w_full()
         .growth(rune::GrowthSpec::default())
         .virtual_rows(
-            activity.rows.len(),
+            activity.total,
             row_h,
-            |a: &App, pos| {
-                let i = selected_row(&a.txs, pos).unwrap_or(usize::MAX);
-                format!("history-event-{i}").into()
+            move |a: &App, pos| {
+                let key = if remote {
+                    pos
+                } else {
+                    a.txs
+                        .timeline
+                        .activity()
+                        .and_then(|a| a.rows.get(pos))
+                        .copied()
+                        .unwrap_or(pos)
+                };
+                format!("history-event-{key}").into()
             },
-            move |a: &App, pos| match selected_row(&a.txs, pos) {
-                Some(i) => event_row(&a.txs, &tk_row, pos, i, a.prefs.hide_sensitive()),
-                None => rune::el(),
-            },
+            move |a: &App, pos| event_row(&a.txs, &tk_row, pos, a.prefs.hide_sensitive()),
         )
         .virtual_rows_version((
             ui.generation,
             ui.timeline.index_version,
             &ui.timeline.selected,
         ))
-        .virtual_overscan(0.5, 0.25);
-    let target = activity.rows[pos];
+        .virtual_overscan(0.5, 0.25)
+        .on_visible_rows(|a: &mut App, r: std::ops::Range<usize>| {
+            let h = &mut a.txs.timeline;
+            let Some(c) = &mut h.calendar else {
+                return false;
+            };
+            if h.selected.is_none() || r.is_empty() {
+                return false;
+            }
+            let center = r.start + r.len() / 2;
+            if c.wanted == Some(center) {
+                return false;
+            }
+            c.wanted = Some(center);
+            true
+        });
+    let target = if remote { pos } else { activity.rows[pos] };
+    let focus = ui.timeline.focus_version;
     list.child(
         col()
             .key("history-event-scroll")
@@ -480,7 +612,7 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
         rune::el()
             .absolute(0., 0.)
             .size(0., 0.)
-            .key(format!("history-focus-{target}"))
+            .key(format!("history-focus-{focus}-{target}"))
             .on_mount(move |_: &mut App, tx| {
                 tx.scroll_center_in_instant(
                     "history-event-scroll",
@@ -491,18 +623,49 @@ fn events(ui: &TxUi, tk: &Tk, activity: &Activity, heading: &str, hide: bool) ->
 }
 
 // Rune can remount a virtual row without running the surrounding view.
-fn selected_row(ui: &TxUi, pos: usize) -> Option<usize> {
-    ui.timeline.activity()?.rows.get(pos).copied()
+fn selected_row(ui: &TxUi, pos: usize) -> Option<&Row> {
+    let h = &ui.timeline;
+    let activity = h.activity()?;
+    if let Some(c) = h.remote() {
+        if let Some(row) = c.event(h.selected.as_ref()?, pos) {
+            return Some(row);
+        }
+        if pos == activity.first_gap.unwrap_or(0) {
+            return c.previews.get(*activity.rows.first()?);
+        }
+        return None;
+    }
+    ui.rows.get(*activity.rows.get(pos)?)
 }
 
-fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
+fn event_row(ui: &TxUi, tk: &Tk, pos: usize, hide: bool) -> El {
     let mut list = col().w_full().py(tk.r(0.19)).gap(tk.r(0.375));
-    let r = &ui.rows[i];
+    let Some(r) = selected_row(ui, pos) else {
+        return list.h(tk.r(2.25)).justify_center().child(
+            row()
+                .w(tk.r(12.))
+                .h(tk.r(0.5))
+                .radius(tk.r(0.25))
+                .fill(tk.muted),
+        );
+    };
     if !hide && r.status == super::model::Status::Review && ui.timeline.event_pos == pos {
         list = list.fill(tk.row_active).radius(tk.r(0.375));
     }
     let id = r.id.clone();
     let generation = ui.generation;
+    let index_version = ui.timeline.index_version;
+    let valid = move |a: &App| {
+        a.txs.generation == generation
+            && a.txs.timeline.index_version == index_version
+            && a.txs.timeline.open
+            && !a.txs.expanded
+            && !a.txs.refreshing
+            && !a.locked
+            && !a.switching()
+            && a.route.path() == "/transactions"
+            && !a.prefs.hide_shares()
+    };
     let label = description(r, hide);
     let action = t("transactions:timeline.show");
     let reveal = button(
@@ -516,8 +679,13 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
     )
     .label(format!("{action} · {} · {label}", pos + 1))
     .on_press(move |a: &mut App, tx: &mut Tx| {
-        if a.txs.generation != generation || !a.txs.filtered.contains(&i) {
+        if !valid(a) || selected_row(&a.txs, pos).is_none_or(|r| r.id != id) {
             return;
+        }
+        if !a.txs.row_ids.contains(&id) {
+            let previous = std::mem::replace(&mut a.txs.filters.txids, vec![id.clone()]);
+            a.txs.timeline.table_filter = Some((id.clone(), previous));
+            super::changed(a);
         }
         a.txs.expanded = true;
         a.txs.highlighted.insert(id.clone());
@@ -537,8 +705,8 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
         format!("{action} · {} · {label}", pos + 1),
     )
     .on_press(move |a: &mut App| {
-        if a.txs.generation == generation
-            && a.txs.filtered.contains(&i)
+        if valid(a)
+            && selected_row(&a.txs, pos).is_some_and(|r| r.id == id)
             && !a.prefs.hide_sensitive()
         {
             super::open_detail(a, &id, "classify");
@@ -565,6 +733,7 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
             "journals:quarantine.cta.importHistory"
         });
         let name = format!("{action} · {} · {label}", cause.title);
+        let id = r.id.clone();
         list = list.child(
             controls(tk)
                 .key(format!("history-gap-{pos}"))
@@ -606,8 +775,8 @@ fn event_row(ui: &TxUi, tk: &Tk, pos: usize, i: usize, hide: bool) -> El {
                             || a.prefs.hide_sensitive()
                             || a.ov.add_open
                             || crate::wallets::add::submitting(a)
-                            || a.txs.generation != generation
-                            || !a.txs.filtered.contains(&i)
+                            || !valid(a)
+                            || selected_row(&a.txs, pos).is_none_or(|r| r.id != id)
                             || !a.txs.timeline.open
                             || a.txs.expanded
                             || a.txs.list != ListState::Ready

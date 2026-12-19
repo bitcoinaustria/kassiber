@@ -13,6 +13,7 @@ impl Timeline {
     pub(super) fn jump(&mut self, slot: super::Slot) {
         self.start = Some(slot);
         self.fraction = 0.;
+        self.pending_jump = None;
         self.selected = None;
         self.event_pos = 0;
     }
@@ -70,7 +71,7 @@ fn near_edge(ui: &TxUi, capacity: usize) -> bool {
 
 /// Called after the transaction query has been reconciled, never during
 /// view construction. Only one local list read can be in flight.
-pub(in crate::transactions) fn prefetch(app: &mut App) -> bool {
+pub(super) fn prefetch(app: &mut App) -> bool {
     let ui = &app.txs;
     let h = &ui.timeline;
     if !h.open

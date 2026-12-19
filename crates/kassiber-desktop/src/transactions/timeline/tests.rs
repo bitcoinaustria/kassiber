@@ -785,7 +785,8 @@ fn empty_local_filter_continues_scanning_until_a_match_or_end() {
         a.txs.filters.txids = vec!["wanted".into()];
         a.txs.refilter(false);
         begin_stream(a);
-        assert!(prefetch(a));
+        assert!(poll(a));
+        assert_eq!(a.sent.last().unwrap().1["cursor"], "cursor");
         deliver(a, json!([{"id":"other"}]), Some("new"), None);
         assert!(a.txs.filtered.is_empty());
         assert!(prefetch(a));
@@ -800,4 +801,168 @@ fn empty_local_filter_continues_scanning_until_a_match_or_end() {
     });
     settle(&mut rt);
     assert!(rt.find("history-cell-0-0").is_some());
+}
+
+fn timeline_answer(a: &mut App, data: Value) {
+    let (id, _) = a
+        .pending
+        .iter()
+        .find(|(_, (tag, _, _))| *tag == "txs.timeline")
+        .expect("pending timeline");
+    let id = id.clone();
+    crate::app::tests::drop_answers(a);
+    crate::app::tests::answer(a, &id, "ui.transactions.list", data);
+    a.pump();
+}
+
+#[test]
+fn whole_history_skips_the_table_cursor_and_opens_an_unloaded_gap_in_a_dense_year() {
+    let mut rt = scene(870., Lang::De);
+    rt.update(|a, _| {
+        begin_stream(a);
+        assert!(poll(a));
+        assert!(!poll(a));
+        assert_eq!(
+            a.sent[0].1,
+            json!({"timeline":{"scale":"month"},"limit":500})
+        );
+        let buckets: Vec<_> = (2013..=2026)
+            .map(|year| {
+                json!({
+                    "slot":format!("{year}-01"), "count":if year==2013 {10000}else{1},
+                    "reviews":if year==2013 {2}else{0}, "gaps":if year==2013{2}else{0}
+                })
+            })
+            .collect();
+        timeline_answer(
+            a,
+            json!({"snapshot":"snapshot","scale":"month","buckets":buckets,"txs":[]}),
+        );
+    });
+    settle(&mut rt);
+    let summary = rt.state.txs.timeline.index(&rt.state.txs);
+    assert_eq!(summary.counts(0..14), (10013, 2));
+    assert!(rt.find("history-gap-next").is_some());
+    press(&mut rt, "history-strip-0");
+    rt.update(|a,_|{
+        assert!(poll(a));
+        let sent=&a.sent.last().unwrap().1;
+        assert_eq!(sent["timeline"]["slots"][0],"2013-01");
+        assert_eq!(sent["timeline"]["snapshot"],"snapshot");
+        assert!(sent.get("cursor").is_none());
+        assert!(!sent["timeline"]["slots"].as_array().unwrap().contains(&json!("2026-01")));
+        timeline_answer(a,json!({"snapshot":"snapshot","scale":"month","cells":[
+            {"slot":"2013-01","lane":"Phoenix","count":10000,"firstGap":7000,"review":1,"jumpGap":7000,"jumpReview":7000,"id":"gap"}
+        ],"txs":[{"id":"gap","date":"2013-01-02","account":"Phoenix","queueStatus":"review","quarantineReason":"missing_cost_basis"}]}));
+        assert_eq!(a.txs.timeline.event_pos,7000);
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-recover-7000").is_some());
+    rt.update(|a,_|{
+        assert!(poll(a));
+        let sent=&a.sent.last().unwrap().1;
+        let start=sent["timeline"]["offset"].as_u64().unwrap() as usize;
+        assert!((start..start+128).contains(&7000),"{sent}");
+        let mut events=vec![];
+        let mut rows=vec![];
+        for pos in start..start+128 {
+            let id=if pos==7000{"gap".to_owned()}else{format!("ln-{pos}")};
+            events.push(json!({"slot":"2013-01","lane":"Phoenix","id":id,"pos":pos,"nextGap":9600,"nextReview":9600}));
+            rows.push(json!({"id":id,"account":"Phoenix","date":"2013-01-02","queueStatus":"review","quarantineReason":"missing_cost_basis"}));
+        }
+        timeline_answer(a,json!({"snapshot":"snapshot","scale":"month","events":events,"txs":rows,"hasMore":true}));
+    });
+    settle(&mut rt);
+    assert!(rt.find("history-recover-7000").is_some());
+    assert!(rt.find("history-show-7001").is_some());
+    rt.update(|a, _| assert!(!poll(a)));
+    press(&mut rt, "history-show-7001");
+    assert!(rt.state.txs.expanded);
+    assert_eq!(rt.state.txs.filters.txids, ["ln-7001"]);
+    press(&mut rt, "txs-expand");
+    assert!(rt.state.txs.filters.txids.is_empty());
+    assert_eq!(rt.state.txs.timeline.event_pos, 7000);
+    press(&mut rt, "history-gap-next");
+    assert_eq!(rt.state.txs.timeline.event_pos, 9600);
+    rt.update(|a, _| {
+        assert!(poll(a));
+        let sent = &a.sent.last().unwrap().1;
+        let start = sent["timeline"]["offset"].as_u64().unwrap() as usize;
+        assert!((start..start + 128).contains(&9600), "{sent}");
+        assert_eq!(a.txs.rows.len(), 200);
+        assert_eq!(a.txs.next_cursor.as_deref(), Some("cursor"));
+        assert!(a.sent.iter().all(|(k, _)| k == "ui.transactions.list"));
+    });
+}
+
+#[test]
+fn timeline_scope_privacy_and_superseded_scales_drop_old_answers() {
+    let mut rt = scene(870., Lang::En);
+    rt.update(|a, _| {
+        begin_stream(a);
+        assert_eq!(
+            a.txs.resolved(),
+            transactions::model::Period::Range(transactions::model::Range::All)
+        );
+        a.prefs.privacy = Privacy::HideAll;
+        assert!(!poll(a));
+        a.prefs.privacy = Privacy::Normal;
+        assert!(poll(a));
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-day");
+    rt.update(|a,_|{
+        timeline_answer(a,json!({"snapshot":"old","scale":"month","buckets":[],"txs":[]}));
+        assert!(a.txs.timeline.remote().is_none());
+        assert!(poll(a));
+        assert_eq!(a.sent.last().unwrap().1["timeline"]["scale"],"day");
+        timeline_answer(a,json!({"snapshot":"new","scale":"day","buckets":[{"slot":"2020-05-01","count":201,"gaps":0,"reviews":0}],"txs":[]}));
+        assert_eq!(a.txs.timeline.remote().unwrap().total,201);
+        page(a,json!([{"id":"new","account":"Other","date":"2026-08-01"}]),false);
+        poll(a);
+        assert!(a.txs.timeline.remote().is_none());
+    });
+}
+
+#[test]
+fn summary_paging_keeps_dates_and_rejects_mixed_snapshots() {
+    let mut rt = scene(1080., Lang::En);
+    rt.update(|a, _| {
+        begin_stream(a);
+        assert!(poll(a));
+        timeline_answer(
+            a,
+            json!({"snapshot":"v1","scale":"month","buckets":[
+            {"slot":"2010-01","count":180,"gaps":0,"reviews":1}
+        ],"txs":[],"hasMore":true,"nextCursor":"more-months"}),
+        );
+        assert!(a.txs.timeline.remote().is_none());
+        assert!(poll(a));
+        let sent = &a.sent.last().unwrap().1;
+        assert_eq!(sent["cursor"], "more-months");
+        assert_eq!(sent["timeline"]["snapshot"], "v1");
+        timeline_answer(
+            a,
+            json!({"snapshot":"v1","scale":"month","buckets":[
+            {"slot":"2026-01","count":220,"gaps":1,"reviews":1}
+        ],"txs":[]}),
+        );
+        let index = a.txs.timeline.index(&a.txs);
+        assert_eq!(index.counts(0..2), (400, 1));
+        assert!(poll(a));
+        timeline_answer(
+            a,
+            json!({"snapshot":"v2","scale":"month","cells":[],"txs":[]}),
+        );
+        assert!(!poll(a));
+    });
+    settle(&mut rt);
+    press(&mut rt, "history-retry-summary");
+    rt.update(|a, _| {
+        assert!(poll(a));
+        assert_eq!(
+            a.sent.last().unwrap().1,
+            json!({"timeline":{"scale":"month"},"limit":500})
+        );
+    });
 }

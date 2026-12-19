@@ -1375,6 +1375,9 @@ fn expand_button(app: &App, tk: &Tk) -> El {
     )
     .on_press(|a: &mut App, tx: &mut Tx| {
         a.txs.expanded = !a.txs.expanded;
+        if !a.txs.expanded {
+            super::timeline::restore_filter(a);
+        }
         a.txs.popup = None;
         tx.scroll_to_instant("app-main", 0.0, 0.0);
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
