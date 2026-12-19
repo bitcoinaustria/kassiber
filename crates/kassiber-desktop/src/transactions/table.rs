@@ -1508,6 +1508,12 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
                 Some(p2.clone())
             }
         })
+        // Even a sub-point resize can remove the anchor without firing on_layout.
+        .on_unmount(move |a: &mut App, _| {
+            if a.txs.popup.as_ref() == Some(&popup) {
+                a.txs.popup = None;
+            }
+        })
         .child(text(label).font(tk.tsm(500.0)).color(color))
         .child(ic(&I::SLIDERS_HORIZONTAL, tk.r(0.875), color));
     if active {
@@ -1541,8 +1547,10 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
 /// The sticky header row: `h-10 bg-muted/50 border-b`, `TableHead` = `px-2 align-middle
 /// text-sm font-medium text-muted-foreground`.
 fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
-    let th = |w: Option<f32>, child: El| {
+    // Keep each filter's parent stable as earlier columns appear or disappear.
+    let th = |key: &'static str, w: Option<f32>, child: El| {
         let r = row()
+            .key(key)
             .h(tk.r(2.5))
             .px(tk.r(0.5))
             .center_y()
@@ -1559,8 +1567,9 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
         .fill(tk.muted.alpha(0.5))
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .role("row")
-        .child(th(None, sort_button(app, tk, SortKey::Date)).key("txs-th-lead"))
+        .child(th("txs-th-lead", None, sort_button(app, tk, SortKey::Date)))
         .child(th(
+            "txs-th-amount",
             Some(W_AMOUNT),
             row()
                 .w_full()
@@ -1569,24 +1578,34 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
         ));
     if c.accounting {
         r = r.child(th(
+            "txs-th-accounting",
             Some(W_ACCOUNTING),
             plain("transactions:table.column.accounting"),
         ));
     }
     if c.pricing {
         r = r.child(th(
+            "txs-th-pricing",
             Some(W_PRICING),
             plain("transactions:table.column.pricing"),
         ));
     }
     if c.network {
-        r = r.child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)));
+        r = r.child(th(
+            "txs-th-network",
+            Some(W_NETWORK),
+            header_filter(app, tk, layer, false),
+        ));
     }
     if c.stacked {
         r
     } else {
-        r.child(th(Some(W_STATUS), header_filter(app, tk, layer, true)))
-            .child(th(Some(W_ACTIONS), el()))
+        r.child(th(
+            "txs-th-status",
+            Some(W_STATUS),
+            header_filter(app, tk, layer, true),
+        ))
+        .child(th("txs-th-actions", Some(W_ACTIONS), el()))
     }
 }
 
@@ -1742,15 +1761,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .px(inset)
-        .on_layout(move |a: &mut App, rect: [f32; 4]| {
-            // A header filter loses its anchor when the column disappears.
-            let next = cols(rect[2] - 2. * inset, a.prefs.scale);
-            if (next.stacked && a.txs.popup == Some(Popup::StatusHeader))
-                || (!next.network && a.txs.popup == Some(Popup::NetworkHeader))
-            {
-                a.txs.popup = None;
-            }
-        })
         .pb(if ui.expanded { 0.0 } else { tk.r(1.0) })
         // `tabIndex={0}`: the region is a Tab stop on the web.
         .focusable(true)
@@ -1906,6 +1916,56 @@ pub(crate) fn flow_tile(tk: &Tk, flow: Flow) -> El {
         .border_layout()
         .a11y_hidden()
         .child(ic(glyph, tk.r(0.875), fc.fg))
+}
+
+#[test]
+fn subpoint_column_changes_dismiss_only_the_unmounted_header_filter() {
+    let size = (1400., 700.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "transaction-headers",
+        size,
+        crate::app::tests::quiet_app,
+        |app: &App, _| {
+            let tk = Tk::new(true, 1.);
+            let mut layer = vec![];
+            let c = cols(app.shell.window_w, 1.);
+            col()
+                .w_full()
+                .child(header(app, &tk, &mut layer, c))
+                .children(layer)
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    let status = W_LEAD + W_AMOUNT + W_STATUS + W_ACTIONS;
+    let network = status + W_ACCOUNTING + W_PRICING + W_NETWORK;
+    for (width, popup, key) in [
+        (network, Popup::NetworkHeader, "txs-head-network"),
+        (status, Popup::StatusHeader, "txs-head-status"),
+    ] {
+        rt.update(|a, _| a.shell.window_w = width);
+        rt.frame(1. / 60.);
+        rt.click(key);
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.txs.popup, Some(popup));
+        rt.update(|a, _| a.shell.window_w = width - 0.25);
+        rt.frame(1. / 60.);
+        assert!(rt.find(key).is_none());
+        assert!(rt.state.txs.popup.is_none());
+        rt.update(|a, _| a.shell.window_w = width);
+        rt.frame(1. / 60.);
+        assert!(rt.find(key).is_some());
+        assert!(rt.state.txs.popup.is_none());
+    }
+    rt.update(|a, _| a.shell.window_w = network);
+    rt.frame(1. / 60.);
+    rt.click("txs-head-status");
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.txs.popup, Some(Popup::StatusHeader));
+    rt.update(|a, _| a.shell.window_w = network - 0.25);
+    rt.frame(1. / 60.);
+    assert!(rt.find("txs-head-network").is_none());
+    assert!(rt.find("txs-head-status").is_some());
+    assert_eq!(rt.state.txs.popup, Some(Popup::StatusHeader));
 }
 
 #[test]
