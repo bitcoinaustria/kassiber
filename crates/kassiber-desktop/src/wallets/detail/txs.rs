@@ -201,7 +201,7 @@ struct RowData {
     flow: &'static str,
     type_label: String,
     counterparty: String,
-    amount_btc: f64,
+    amount: String,
     fiat: Option<f64>,
     fiat_cur: Option<String>,
     status: &'static str,
@@ -227,24 +227,68 @@ fn short_txid(v: &str) -> String {
     format!("{head}…{tail}")
 }
 
+// The daemon's *Sat fields are 10^-8 of the row's asset, with up to
+// three fractional digits. Keep the integer units through formatting.
+fn units(v: &Value) -> Option<i128> {
+    if let Some(sats) = v.as_i64() {
+        return sats.checked_mul(1000).map(i128::from);
+    }
+    // Bound decimal input before scaling (sign, 16 digits, dot, 3 digits).
+    // Parse the text so smaller fractions cannot round to a whole unit.
+    let raw = match v {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().to_owned(),
+        _ => return None,
+    };
+    if raw.len() > 21 {
+        return None;
+    }
+    let n = crate::custody::link_model::msat_from_sats(&Value::String(raw))?;
+    i64::try_from(n).ok().map(i128::from)
+}
+
+fn amount_text(units: Option<i128>, asset: &str) -> String {
+    let Some(n) = units.filter(|_| !asset.is_empty()) else {
+        return "—".into();
+    };
+    if asset == "BTC" {
+        return if n == 0 {
+            btc(0., 8, false)
+        } else {
+            crate::format::signed_msat_btc(n)
+        };
+    }
+    let sign = match n.cmp(&0) {
+        std::cmp::Ordering::Less => "− ",
+        std::cmp::Ordering::Greater => "+ ",
+        std::cmp::Ordering::Equal => "",
+    };
+    format!(
+        "{sign}{}",
+        crate::custody::model::msat_asset(n, asset, false)
+    )
+}
+
 fn parse_row(tx: &Value) -> RowData {
     let ty = s(tx, "type").unwrap_or("");
-    let amount_sat = f(tx, "amountSat").unwrap_or(0.0);
-    let fee = f(tx, "feeSat").unwrap_or(0.0);
-    let display_sat = if ty == "Consolidation" && amount_sat == 0.0 && fee != 0.0 {
-        -fee.abs()
-    } else {
-        amount_sat
+    // For a cross-asset pair the daemon already chose this leg's amount,
+    // asset and rate. Never compare the pair's raw quantities.
+    let asset = s(tx, "asset").unwrap_or("").trim().to_ascii_uppercase();
+    let amount = match units(&tx["amountSat"]) {
+        Some(0) if ty == "Consolidation" && !tx["feeSat"].is_null() => {
+            units(&tx["feeSat"]).map(|fee| -fee.abs())
+        }
+        amount => amount,
     };
     let eur = tx.get("eur").and_then(Value::as_f64);
     let rate = tx.get("rate").and_then(Value::as_f64);
-    let fiat = eur.or_else(|| rate.map(|r| display_sat / 1e8 * r));
+    let fiat = eur.or_else(|| amount.zip(rate).map(|(n, r)| n as f64 / 1e11 * r));
     let internal = tx.get("internal").and_then(Value::as_bool).unwrap_or(false);
     let flow = if internal || matches!(ty, "Transfer" | "Consolidation" | "Rebalance") {
         "transfer"
     } else if matches!(ty, "Swap" | "Mint" | "Melt") {
         "swap"
-    } else if amount_sat >= 0.0 {
+    } else if amount.is_none_or(|n| n >= 0) {
         "incoming"
     } else {
         "outgoing"
@@ -304,7 +348,7 @@ fn parse_row(tx: &Value) -> RowData {
         flow,
         type_label,
         counterparty,
-        amount_btc: display_sat / 1e8,
+        amount: amount_text(amount, &asset),
         fiat,
         fiat_cur: s(tx, "fiatCurrency").map(str::to_owned),
         status,
@@ -494,9 +538,8 @@ fn recent(app: &App, tk: &Tk, rows: &[Value], width: f32) -> El {
                 line = line.child(state);
             }
         }
-        let amount = btc(r.amount_btc, 8, r.amount_btc != 0.);
         let mut values = col().items_end().gap(tk.r(0.18)).child(sensitive(
-            amount,
+            r.amount,
             tk.tsm(560.).features("'tnum' 1"),
             amount_ink(tk, r.flow),
             hide,
@@ -621,27 +664,24 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     // layout measures it); the description takes the rest (`max-w-0 w-full`).
     let chars = |s: &str| s.chars().count() as f32;
     let hdr = |k: &str| chars(&t(k)) * 7.4;
+    // Measure the actual rendered text, including privacy masks, so hidden
+    // amounts and tags cannot affect column widths.
+    let measure = |s: &str, style: rune::TextStyle| {
+        rune::text::measure(if hide { crate::theme::MASK } else { s }, &[], style, None).0 + 1.0
+    };
     let w_type = visible
         .iter()
         .map(|r| {
-            rune::text::measure(&r.type_label, &[], tk.tsm(400.0), None).0
-                + 1.0
+            measure(&r.type_label, tk.tsm(400.0))
                 + tk.r(crate::ui::table::LEAD + crate::ui::table::LEAD_GAP)
         })
         .fold(hdr("connections:detail.transactionsTable.type"), f32::max)
         + tk.r(1.0);
     // Amounts and values are measured in their own font, never cut: a character estimate ran
     // an 8-decimal amount past its cell.
-    let measure =
-        |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0 + 1.0;
     let w_amount = visible
         .iter()
-        .map(|r| {
-            measure(
-                &btc(r.amount_btc, 8, r.amount_btc != 0.0),
-                tk.tsm(500.0).features("'tnum' 1"),
-            )
-        })
+        .map(|r| measure(&r.amount, tk.tsm(500.0).features("'tnum' 1")))
         .fold(hdr("connections:detail.transactionsTable.amount"), f32::max)
         + tk.r(1.0);
     let w_value = visible
@@ -750,14 +790,13 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
             tb::cell_text(r.counterparty.clone(), tk.tsm(400.0), tk.fg)
         };
         tr_ = tr_.child(row().grow(1.0).w(0.0).min_w(0.0).px(tk.r(0.5)).child(desc));
-        let amount = btc(r.amount_btc, 8, r.amount_btc != 0.0);
         tr_ = tr_.child(
             row()
                 .w(w_amount)
                 .px(tk.r(0.5))
                 .justify_end()
                 .child(sensitive(
-                    amount,
+                    r.amount,
                     tk.tsm(500.0).features("'tnum' 1"),
                     amount_ink(tk, r.flow),
                     hide,
@@ -875,7 +914,7 @@ fn row_label(r: &RowData, hide: bool, cur: &str) -> String {
         r.date,
         mask(r.type_label.clone()),
         mask(r.counterparty.clone()),
-        mask(btc(r.amount_btc, 8, r.amount_btc != 0.0)),
+        mask(r.amount.clone()),
         mask(value),
         t(&format!("overview:txStatus.{}", r.status))
     )
@@ -890,6 +929,47 @@ fn _e() -> El {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cross_asset_swap_preserves_its_own_leg_and_rate() {
+        let row = parse_row(&json!({
+            "type":"Swap", "asset":"ETH", "amountSat":-123456789.123, "rate":1000,
+            "pair":{"crossAsset":true, "outAsset":"ETH","outAmountSat":123456789.123,
+                    "inAsset":"BTC","inAmountSat":200000000}
+        }));
+        assert_eq!(row.amount, "− 1.23456789123 ETH");
+        assert!((row.fiat.unwrap() + 1234.56789123).abs() < 1e-10);
+        assert!(row_label(&row, false, "EUR").contains(&row.amount));
+        let private = row_label(&row, true, "EUR");
+        assert!(!private.contains("ETH") && !private.contains("1.23456789123"));
+    }
+
+    #[test]
+    fn row_amounts_keep_integer_units_and_never_assume_bitcoin() {
+        for (tx, expected) in [
+            (json!({"asset":"BTC","amountSat":1}), "+ ₿ 0.00000001"),
+            (
+                json!({"asset":"BTC","amountSat":-0.001}),
+                "− ₿ 0.00000000001",
+            ),
+            (
+                json!({"asset":"BTC","type":"Consolidation","amountSat":0,"feeSat":120}),
+                "− ₿ 0.00000120",
+            ),
+            (json!({"asset":"USDT","amountSat":150000000}), "+ 1.5 USDT"),
+            (
+                json!({"asset":"ETH","amountSat":0.001}),
+                "+ 0.00000000001 ETH",
+            ),
+            (json!({"asset":"LBTC","amountSat":0}), "0 LBTC"),
+            (json!({"asset":"ETH","amountSat":0.0001}), "—"),
+            (json!({"asset":"ETH","amountSat":i64::MAX}), "—"),
+            (json!({"amountSat":100}), "—"),
+            (json!({"asset":"BTC"}), "—"),
+        ] {
+            assert_eq!(parse_row(&tx).amount, expected, "{tx}");
+        }
+    }
 
     #[test]
     fn waiting_for_confirmation_keeps_explicit_review_status() {

@@ -588,9 +588,13 @@ In Wallets & sources, on-chain wallets open on **Overview**. The balance
 panel shows the wallet's balance, UTXOs, transaction count and date span,
 last sync and backend. Below it, up to four recent transactions open in the
 docked detail panel. **View all** switches to the wallet's Transactions tab.
+Both views show each transaction in its own asset. For swaps between different
+assets, the amount and rate belong to the displayed leg.
 Other sources keep their existing tabs and monthly balance panel.
 
 The chart uses the local booked balances from `ui.reports.balance_history`.
+Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
+Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
 On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as
 history permits. Short histories use daily or hourly points, with hours in
 UTC. The chart starts at the first available balance. A single point stands

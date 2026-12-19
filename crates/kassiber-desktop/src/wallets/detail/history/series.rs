@@ -87,7 +87,7 @@ fn number(v: &Value) -> Option<f64> {
 }
 
 impl Series {
-    fn parse(data: &Value, interval: Interval, now: i64) -> Option<Self> {
+    fn parse(data: &Value, interval: Interval, now: i64, btc_only: bool) -> Option<Self> {
         let truncated = data["summary"]["truncated"].as_bool().unwrap_or(false);
         let mut by = BTreeMap::<i64, Point>::new();
         let today = Day::from_epoch_days(now.div_euclid(86_400));
@@ -97,10 +97,10 @@ impl Series {
             return None;
         }
         for r in rows {
-            if !matches!(
-                r["asset"].as_str()?.to_ascii_uppercase().as_str(),
-                "BTC" | "LBTC" | "L-BTC"
-            ) {
+            // Short windows can include every asset. Match the BTC filter
+            // on Bitcoin wallets and the core's Bitcoin family elsewhere.
+            let asset = r["asset"].as_str()?.trim().to_ascii_uppercase();
+            if asset != "BTC" && (btc_only || !matches!(asset.as_str(), "LBTC" | "L-BTC")) {
                 continue;
             }
             let stamp = r["period_start"].as_str()?;
@@ -189,8 +189,9 @@ impl History {
     pub(in crate::wallets::detail) fn scene(data: Value) -> Self {
         let at = Day::parse("2026-12-13").unwrap().epoch_days() * 86_400;
         Self {
-            months: Series::parse(&data, Interval::Month, at),
+            months: Series::parse(&data, Interval::Month, at, true),
             workspace: true,
+            bitcoin: true,
             at,
             ..Default::default()
         }
@@ -337,7 +338,7 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
     let workspace = c.as_ref().is_some_and(detail::overview::active);
     let bitcoin = workspace
         && c.as_ref()
-            .is_some_and(|c| c.chain.as_deref() == Some("bitcoin"));
+            .is_some_and(|c| detail::wallet_chain(a, c) == "bitcoin");
     let d = &mut a.wallets.detail;
     d.history = History {
         at: now_secs() as i64,
@@ -408,7 +409,7 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         h.failed = true;
         return;
     }
-    let Some(series) = Series::parse(&r.data, interval, h.at) else {
+    let Some(series) = Series::parse(&r.data, interval, h.at, h.bitcoin) else {
         h.failed = true;
         return;
     };
@@ -647,6 +648,35 @@ mod tests {
     }
 
     #[test]
+    fn non_bitcoin_holdings_cannot_start_or_price_the_chart() {
+        let mut a = new_wallet();
+        let other =
+            json!({"asset":"ETH","period_start":"2020-01-01","quantity":100,"market_value":20000});
+        emit(&mut a, "month", json!([other]));
+        assert!(!has_history(&a));
+        assert!(a.pending.is_empty());
+
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([other, row("2026-12-01", 0.125)]));
+        assert!(a.sent.last().unwrap().1.get("asset").is_none());
+        emit(
+            &mut a,
+            "day",
+            json!([
+                {"asset":"USDT","period_start":"2026-12-01","quantity":42,"market_value":42},
+                {"asset":"BTC","period_start":"2026-12-12","quantity":0.125,"market_value":9000},
+                {"asset":"WBTC","period_start":"2026-12-12","quantity":1,"market_value":72000},
+                {"asset":"LBTC","period_start":"2026-12-12","quantity":1,"market_value":72000},
+                {"asset":"ETH","period_start":"2026-12-13","quantity":10,"market_value":20000}
+            ]),
+        );
+        let pts = a.wallets.detail.history.points(Range::All);
+        assert_eq!(pts.len(), 2);
+        assert_eq!((pts[0].qty, pts[0].value), (0.125, Some(9000.)));
+        assert_eq!((pts[1].qty, pts[1].value), (0., Some(0.)));
+    }
+
+    #[test]
     fn truncated_history_omits_split_bucket_and_preserves_unpriced_balances() {
         let at = Day {
             y: 2026,
@@ -660,7 +690,7 @@ mod tests {
             {"asset":"LBTC","period_start":"2026-12-12","quantity":0.5,"market_value":1000},
             row("2026-12-13",0.4)
         ]});
-        let s = Series::parse(&data, Interval::Day, at).unwrap();
+        let s = Series::parse(&data, Interval::Day, at, false).unwrap();
         assert!(s.truncated);
         assert_eq!(s.points.len(), 2);
         assert_eq!(s.points[0].qty, 0.75);
@@ -670,7 +700,7 @@ mod tests {
             row("2026-00-12", 0.4),
             json!({"period_start":"2026-12-13","asset":"BTC","quantity":"NaN"}),
         ] {
-            assert!(Series::parse(&json!({"rows":[bad]}), Interval::Day, at).is_none());
+            assert!(Series::parse(&json!({"rows":[bad]}), Interval::Day, at, false).is_none());
         }
     }
 }

@@ -110,8 +110,16 @@ mod tests {
         d.txs = Read::Ready(
             (0..6)
                 .map(|i| {
+                    if i == 1 {
+                        return json!({
+                            "id":"row1","type":"Swap","asset":"ETH","amountSat":-12345678.901,
+                            "note":"Private description","tag":"Private tag","date":"2026-12-13 12:00",
+                            "pair":{"crossAsset":true,"outAsset":"ETH","outAmountSat":12345678.901,
+                                    "inAsset":"BTC","inAmountSat":2000000}
+                        });
+                    }
                     json!({
-                        "id":format!("row{i}"), "amountSat":12345678, "note":"Private description",
+                        "id":format!("row{i}"), "asset":"BTC", "amountSat":12345678, "note":"Private description",
                         "tag":"Private tag", "date":"2026-12-13 12:00", "queueStatus":"pending"
                     })
                 })
@@ -178,7 +186,23 @@ mod tests {
                 .iter()
                 .any(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
+        let check_swap = |rt: &rune::Runtime<App>| {
+            let amount = "− 0.12345678901 ETH";
+            let els = rt.elements();
+            let text = els
+                .iter()
+                .find(|e| !e.exiting && e.text.as_deref() == Some(amount))
+                .unwrap();
+            assert!(text.rect[0] >= 0. && text.rect[0] + text.rect[2] <= size.0 + 1.);
+            let row = els
+                .iter()
+                .find(|e| !e.exiting && e.key.as_deref() == Some("wd-tx-row1"))
+                .unwrap();
+            let name = row.accessible_name.as_deref().unwrap();
+            assert!(name.contains(amount) && !name.contains('₿'), "{name}");
+        };
         assert!(has(&rt, "wd-history-plot") && !has(&rt, "wd-tx-row4"));
+        check_swap(&rt);
         rt.click("wd-all-txs");
         rt.settle_all();
         rt.frame(1. / 60.);
@@ -192,8 +216,9 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert!(!has(&rt, "wd-history-plot"));
-        rt.click("wd-tab-overview");
+        check_swap(&rt);
         for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+            rt.click("wd-tab-overview");
             rt.update(|a, _| {
                 a.prefs.privacy = privacy;
                 a.wallets.detail.hist_hover = Some(0);
@@ -201,16 +226,25 @@ mod tests {
             rt.settle_all();
             rt.frame(1. / 60.);
             assert!(has(&rt, "wd-activity") && !has(&rt, "wd-balance-history"));
-            for e in rt.elements() {
-                for s in [&e.text, &e.label, &e.help, &e.accessible_name]
-                    .into_iter()
-                    .flatten()
-                {
-                    assert!(
-                        !s.contains("Private") && !s.contains("12345678"),
-                        "{:?} leaked {s}",
-                        e.key
-                    );
+            for tab in [Tab::Overview, Tab::Transactions] {
+                if tab == Tab::Transactions {
+                    rt.click("wd-all-txs");
+                    rt.settle_all();
+                    rt.frame(1. / 60.);
+                }
+                assert_eq!(rt.state.wallets.detail.tab, tab);
+                assert!(has(&rt, "wd-tx-row1"));
+                for e in rt.elements() {
+                    for s in [&e.text, &e.label, &e.help, &e.accessible_name]
+                        .into_iter()
+                        .flatten()
+                    {
+                        assert!(
+                            !s.contains("Private") && !s.contains("12345678") && !s.contains("ETH"),
+                            "{:?} leaked {s}",
+                            e.key
+                        );
+                    }
                 }
             }
         }
