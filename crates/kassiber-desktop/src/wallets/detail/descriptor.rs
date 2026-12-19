@@ -7,6 +7,7 @@ use crate::{
     app::{App, Reply, Ticket, ToastTone},
     i18n::{t, tr},
     icons as I,
+    osleaks::clipboard::Publication,
     theme::Tk,
     ui::button::{Size, Variant, button, icon_button},
     wallets::conn::Conn,
@@ -32,8 +33,20 @@ pub(super) struct Output {
     generation: u64,
     mode: Mode,
     pending: Option<Ticket>,
+    copy: Option<(rune::SecretCopy, f64)>,
     value: Option<Rc<Zeroizing<String>>>,
     qr: Option<qr::Frames>,
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        // A dismissed or invalidated view must not publish a queued write later.
+        if let Some((handle, _)) = &self.copy
+            && handle.state() == rune::SecretState::Pending
+        {
+            handle.clear_now();
+        }
+    }
 }
 
 pub(super) fn available(a: &App, c: &Conn) -> bool {
@@ -69,6 +82,7 @@ fn open(a: &mut App, mode: Mode) {
         generation: a.book_generation,
         mode,
         pending: Some(pending),
+        copy: None,
         value: None,
         qr: None,
     }));
@@ -137,11 +151,48 @@ fn switch(a: &mut App) {
 }
 
 fn copy_ready(a: &mut App, tx: &mut Tx) {
-    let Some(value) = current(a).and_then(|o| o.value.as_ref()) else {
+    let Some(value) = current(a)
+        .filter(|o| o.copy.is_none())
+        .and_then(|o| o.value.as_ref())
+    else {
         return;
     };
-    crate::osleaks::clipboard::copy_descriptor(tx, value);
+    let publication = crate::osleaks::clipboard::copy_descriptor(tx, value);
+    track_copy(a, tx, publication);
+}
 
+fn track_copy(a: &mut App, tx: &mut Tx, publication: Publication) {
+    match publication {
+        Publication::Complete(copied) => copy_result(a, tx, copied),
+        Publication::Queued(handle) => {
+            a.wallets.detail.copied = None;
+            let o = a.wallets.detail.output.as_mut().unwrap();
+            if o.mode == Mode::Copy {
+                o.value = None;
+            }
+            o.copy = Some((handle, a.clock + 5.0));
+            tx.wake_after(std::time::Duration::from_millis(30));
+        }
+    }
+}
+
+fn copy_result(a: &mut App, tx: &mut Tx, copied: bool) {
+    if let Some(o) = a.wallets.detail.output.as_mut() {
+        o.copy = None;
+        if o.mode == Mode::Copy {
+            close(a);
+        }
+    }
+    if !copied {
+        a.wallets.detail.copied = None;
+        a.toast(
+            ToastTone::Error,
+            &t("connections:detail.reveal.publicCopyFailed"),
+            None,
+            Some("descriptor-copy"),
+        );
+        return;
+    }
     tx.wake_after(std::time::Duration::from_millis(1500));
     a.wallets.detail.copied = Some((COPY.into(), a.clock + 1.5));
     a.toast(
@@ -160,9 +211,21 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
         close(a);
         return true;
     };
-    if o.mode == Mode::Copy && o.value.is_some() {
+    if let Some((handle, deadline)) = &o.copy {
+        match handle.state() {
+            rune::SecretState::Pending if a.clock < *deadline => {
+                tx.wake_after(std::time::Duration::from_millis(30));
+            }
+            state => {
+                if state == rune::SecretState::Pending {
+                    handle.clear_now();
+                }
+                copy_result(a, tx, state == rune::SecretState::Holding);
+                return true;
+            }
+        }
+    } else if o.mode == Mode::Copy && o.value.is_some() {
         copy_ready(a, tx);
-        close(a);
         return true;
     }
     a.wallets
@@ -349,7 +412,7 @@ pub(super) fn dialog(a: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                         } else {
                             "common:actions.copy"
                         }),
-                        true,
+                        o.copy.is_none(),
                     )
                     .on_press(copy_ready),
                 ),
@@ -432,6 +495,63 @@ mod tests {
         answer(a, &id, KIND, data);
         a.pump();
         assert!(a.read(KIND).is_none());
+    }
+
+    #[test]
+    fn a_failed_copy_does_not_keep_the_previous_success_indicator() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        copy_result(&mut a, &mut tx, true);
+        assert!(a.wallets.detail.is_copied(COPY, a.clock));
+        copy_result(&mut a, &mut tx, false);
+        assert!(!a.wallets.detail.is_copied(COPY, a.clock));
+        assert_eq!(a.toasts.len(), 1);
+        assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Error);
+    }
+
+    #[test]
+    fn a_queued_copy_waits_for_publication_and_rejects_replacement_or_timeout() {
+        for timeout in [false, true] {
+            let mut a = test_wallet();
+            let mut tx = Tx::default();
+            open(&mut a, Mode::Copy);
+            deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
+            let (write, handle) =
+                rune::ClipboardWrite::secret("example".into(), clipboard::CLEAR_DELAY);
+            track_copy(&mut a, &mut tx, Publication::Queued(handle.clone()));
+            assert!(!poll(&mut a, &mut tx));
+            assert!(current(&a).unwrap().value.is_none());
+            assert!(!a.wallets.detail.is_copied(COPY, a.clock));
+            assert!(a.toasts.is_empty());
+            if timeout {
+                a.clock += 6.;
+                assert!(poll(&mut a, &mut tx));
+                drop(write);
+                assert_eq!(handle.state(), rune::SecretState::Cleared);
+            } else {
+                drop(write);
+                assert_eq!(handle.state(), rune::SecretState::Replaced);
+                assert!(poll(&mut a, &mut tx));
+            }
+            assert!(a.wallets.detail.output.is_none());
+            assert_eq!(a.toasts.last().unwrap().tone, ToastTone::Error);
+        }
+    }
+
+    #[test]
+    fn locking_discards_a_queued_descriptor_copy() {
+        let mut a = test_wallet();
+        let mut tx = Tx::default();
+        open(&mut a, Mode::Text);
+        deliver(&mut a, json!({"wallet":"w","descriptor":"public"}));
+        let (write, handle) =
+            rune::ClipboardWrite::secret("example".into(), clipboard::CLEAR_DELAY);
+        track_copy(&mut a, &mut tx, Publication::Queued(handle.clone()));
+        a.locked = true;
+        assert!(poll(&mut a, &mut tx));
+        drop(write);
+        assert_eq!(handle.state(), rune::SecretState::Cleared);
+        assert!(a.toasts.is_empty());
     }
 
     #[test]
