@@ -195,9 +195,50 @@ fn flush_pending(app: &mut App) -> bool {
     }
     app.native.pending_since = None;
     for i in std::mem::take(&mut app.native.pending) {
-        intent::dispatch(app, &i);
+        // A public journal link leaves Settings through its draft guard. The
+        // deferred action rechecks the workspace gate in the main window.
+        if i == Intent::Action("process-journals")
+            && crate::settings::showing(app)
+            && menu::MenuState::of(app).enabled(menu::Gate::Workspace)
+        {
+            crate::settings::subpage::leave(app, crate::settings::subpage::After::Native(i));
+        } else {
+            intent::dispatch(app, &i);
+        }
     }
     true
+}
+
+#[test]
+fn journal_link_respects_settings_drafts_and_runs_in_the_main_window() {
+    for choice in ["clean", "cancel", "discard"] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "bitcoin#addBackend");
+        if choice != "clean" {
+            app.settings.backend.name.text = "Edited".into();
+        }
+        receive(&mut app, "kassiber://workflow/process-journals");
+        assert!(flush_pending(&mut app));
+        if choice != "clean" {
+            assert!(crate::settings::showing(&app));
+            assert!(!app.busy.processing);
+            if choice == "cancel" {
+                crate::settings::back(&mut app);
+                assert_eq!(app.settings.backend.name.text, "Edited");
+            } else {
+                crate::settings::subpage::discard_confirmed(&mut app);
+            }
+        }
+        assert!(!flush_pending(&mut app));
+        assert_eq!(crate::settings::showing(&app), choice == "cancel");
+        assert_eq!(app.busy.processing, choice != "cancel");
+        assert!(!app.busy.syncing);
+    }
 }
 
 /// Every frame: the menu's state, waiting links, update checks.

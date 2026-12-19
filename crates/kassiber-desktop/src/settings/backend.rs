@@ -14,7 +14,7 @@ use super::controls::{
 };
 use super::model::{self, Backend, Net, Owner, Posture, Proxy};
 use super::{certtrust, send};
-use crate::app::{App, Reply, ToastTone};
+use crate::app::{App, Reply, Ticket, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
@@ -493,8 +493,8 @@ pub struct BackendForm {
     /// The backend Save is waiting to write once its test passes.
     pub save_after_test: bool,
     pub deleting: Option<String>,
-    /// A Core Lightning wallet created once its backend saves.
-    pub pending_wallet: Option<Value>,
+    pub(super) test_run: Option<(Ticket, String)>,
+    pub(super) save_ticket: Option<Ticket>,
     /// The "Ask this backend" card of a saved Bitcoin backend.
     pub node: super::nodecard::Node,
     /// The certificate trust dialog over the page: an edited TLS backend, or a new one whose
@@ -504,6 +504,12 @@ pub struct BackendForm {
     /// for: editing the kind, URL or proxy drops it (and the form's certificate, if it still
     /// names the pin), so the pin never reaches a server nobody reviewed it for.
     pub pinned: Option<Pinned>,
+}
+
+pub(super) struct SaveRun {
+    ticket: Ticket,
+    /// A Core Lightning wallet belongs to the submitted backend, even if the form reopens.
+    pending_wallet: Option<Value>,
 }
 
 /// A pin trusted from the Add backend form.
@@ -1193,9 +1199,8 @@ fn test_connection(app: &mut App) {
     f.test = "testing";
     let (kind, args, tag) = test_request(app, &d);
     let key = format!("{kind}{args}");
-    if send(app, kind, args, tag) {
-        app.settings.backend_tests.push_back(key);
-    }
+    let ticket = app.send_ticket(kind, args, tag);
+    app.settings.backend.test_run = Some((ticket, key));
 }
 
 /// The test request for the form's current values: (kind, args, reply tag).
@@ -1258,10 +1263,12 @@ fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
 /// Whether a test reply belongs to the form's current values (else the form was edited, or
 /// another form opened, since it was sent: its result says nothing about these values).
 fn test_is_current(app: &mut App) -> bool {
-    let asked = app.settings.backend_tests.pop_front();
+    let Some((_, asked)) = app.settings.backend.test_run.take() else {
+        return false;
+    };
     let d = derive(app);
     let (kind, args, _) = test_request(app, &d);
-    asked.as_deref() == Some(format!("{kind}{args}").as_str())
+    asked == format!("{kind}{args}")
 }
 
 /// `save`: tests first unless the last test of these values passed.
@@ -1358,15 +1365,63 @@ fn save_now(app: &mut App) {
         ..Backend::default()
     };
     let mut payload = model::backend_payload(&backend);
-    match &initial {
+    let kind = match &initial {
         Some(b) => {
             payload["name"] = json!(b.id);
-            send(app, "ui.backends.update", payload, "settings.backend_save");
+            "ui.backends.update"
         }
-        None => {
-            app.settings.backend.pending_wallet = (backend.kind.as_deref() == Some("coreln")).then(|| json!({"label": backend.name, "kind": "coreln", "backend": backend.name, "chain": backend.chain, "network": backend.network}));
-            send(app, "ui.backends.create", payload, "settings.backend_save");
+        None => "ui.backends.create",
+    };
+    let wallet = (initial.is_none() && backend.kind.as_deref() == Some("coreln")).then(|| {
+        json!({
+            "label": backend.name, "kind": "coreln", "backend": backend.name,
+            "chain": backend.chain, "network": backend.network
+        })
+    });
+    submit_save(app, kind, payload, wallet);
+}
+
+pub(super) fn submit_save(
+    app: &mut App,
+    kind: &str,
+    payload: Value,
+    pending_wallet: Option<Value>,
+) -> String {
+    let (id, ticket) = app.send_ticket_id(kind, payload, "settings.backend_save");
+    app.settings.backend.save_ticket = Some(ticket.clone());
+    app.settings.backend_saves.push(SaveRun {
+        ticket,
+        pending_wallet,
+    });
+    id
+}
+
+fn saved_backend(app: &mut App, r: &Reply) {
+    let Some(index) = app
+        .settings
+        .backend_saves
+        .iter()
+        .position(|run| run.ticket.answers(app))
+    else {
+        return;
+    };
+    let run = app.settings.backend_saves.swap_remove(index);
+    let f = &mut app.settings.backend;
+    if f.save_ticket.as_ref() == Some(&run.ticket) {
+        f.save_ticket = None;
+        f.saving = false;
+        if let Some(error) = &r.error {
+            f.test = "fail";
+            f.test_log = error.clone();
+        } else if f.open {
+            super::subpage::saved(app);
         }
+    }
+    if r.error.is_none() {
+        if let Some(wallet) = run.pending_wallet {
+            send(app, "ui.wallets.create", wallet, "settings.backend_wallet");
+        }
+        super::refresh_backends(app);
     }
 }
 
@@ -1446,25 +1501,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             };
             after_test(app, ok);
         }
-        "settings.backend_save" => match &r.error {
-            Some(e) => {
-                f.saving = false;
-                f.test = "fail";
-                f.test_log = e.clone();
-            }
-            None => {
-                if let Some(w) = f.pending_wallet.take() {
-                    send(app, "ui.wallets.create", w, "settings.backend_wallet");
-                }
-                let f = &mut app.settings.backend;
-                let saved_here = f.open && f.saving;
-                f.saving = false;
-                if saved_here {
-                    super::subpage::saved(app);
-                }
-                super::refresh_backends(app);
-            }
-        },
+        "settings.backend_save" => saved_backend(app, r),
         "settings.cert_fetch" | "settings.cert_trust" => {
             certtrust::on_reply(app, &CERT_HOST, tag, r);
         }
@@ -3321,10 +3358,13 @@ mod stale_test_tests {
     #[test]
     fn an_earlier_values_test_saves_nothing() {
         let mut app = crate::app::tests::quiet_app();
-        app.settings
-            .backend_tests
-            .push_back("ui.backends.http.test{\"url\":\"A\"}".into());
+        let (id, ticket) = app.send_ticket_id(
+            "ui.backends.http.test",
+            json!({"url":"A"}),
+            "settings.backend_test_http",
+        );
         let f = &mut app.settings.backend;
+        f.test_run = Some((ticket, "ui.backends.http.test{\"url\":\"A\"}".into()));
         f.test = "testing";
         f.save_after_test = true;
         f.saving = true;
@@ -3335,7 +3375,7 @@ mod stale_test_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         };
-        on_reply(&mut app, "settings.backend_test_http", &ok);
+        app.deliver_as("settings.backend_test_http", &id, ok);
         let f = &app.settings.backend;
         assert_eq!(f.test, "idle");
         assert!(!f.save_after_test && !f.saving, "nothing saved");

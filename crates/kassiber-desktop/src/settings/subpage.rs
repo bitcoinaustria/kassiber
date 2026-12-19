@@ -237,6 +237,8 @@ pub fn adopt(app: &mut App, before: Option<Vec<u64>>) {
 pub fn close_page(app: &mut App) {
     let s = &mut app.settings;
     s.backend.open = false;
+    s.backend.test_run = None;
+    s.backend.save_ticket = None;
     // The certificate dialog goes with its page: a fetch or trust still running answers nobody.
     s.backend.cert = Default::default();
     s.aiform.open = false;

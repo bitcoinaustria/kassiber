@@ -389,10 +389,13 @@ Alt+Left and the mouse Back button step out one level at a time. They
 clear a search, return from a form or Book review, then leave Settings.
 Leaving an edited form or Book settings asks before discarding changes,
 including when you use a page shortcut or Cmd/Ctrl+Shift+A to add a wallet.
-Cancelling keeps the draft. If a backend save finishes successfully while
-the prompt is open, navigation continues to the requested destination.
-Sync All Wallets and Process Journals are disabled while Settings fills the
-window. Return to the app to start them and follow their progress.
+Cancelling keeps the draft. If the current backend editor's save succeeds
+while the prompt is open, navigation continues to the requested destination.
+A reply from a previous editor cannot close the current one.
+The Sync All Wallets and Process Journals menu items and shortcuts are disabled
+while Settings fills the window. The `kassiber://workflow/process-journals`
+link returns to the main window before starting work so progress is visible.
+If you have unsaved edits, cancelling the discard prompt also cancels the link.
 
 Each section keeps its `/settings/<slug>` route for links, the native menu,
 app search and `kassiber://` intents. Opening logs, resuming setup or locking
