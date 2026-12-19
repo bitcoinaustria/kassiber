@@ -539,7 +539,11 @@ reader process for Poppler and Tesseract. Linux requires Bubblewrap at
 network namespace and a minimal filesystem containing the chosen executable,
 system libraries, fonts and reader data. macOS uses `/usr/bin/sandbox-exec`
 with a deny-by-default profile permitting the reader and system and package
-resources. The parent provides the document on standard input and collects
+resources. On macOS the system loader can open the root directory itself
+and map the dyld cache in the OS cryptex. It can read metadata under the
+Homebrew `opt` directories to follow library links into the permitted Cellar.
+These rules grant no recursive read access from the filesystem root.
+The parent provides the document on standard input and collects
 bounded output. No book or output directory is shared. If confinement fails
 or the platform has no supported sandbox, extraction is unavailable.
 On Linux, readers in `/usr/bin` and `/bin` take priority when those directories
