@@ -182,6 +182,7 @@ pub struct Open {
     /// The attachment label and selection while this panel is parked.
     parked_rename: Option<TextEdit>,
     pub links_open: bool,
+    parked_links: Option<TextEdit>,
     pub links_error: Option<String>,
     pub explorer_open: bool,
     pub explorer_error: Option<String>,
@@ -269,6 +270,7 @@ impl Open {
             rename: None,
             parked_rename: None,
             links_open: false,
+            parked_links: None,
             links_error: None,
             explorer_open: false,
             explorer_error: None,
@@ -513,6 +515,7 @@ pub(crate) fn open_search_result(app: &mut App, id: &str) {
                     || o.dirty().count > 0
                     || o.pending_review()
                     || o.rename.is_some()
+                    || o.links_open
                     || o.busy.split
                     || o.split_asset != DEFAULT_SPLIT_ASSET
                     || o.split_policy != DEFAULT_SPLIT_POLICY
@@ -581,6 +584,11 @@ fn park_active(app: &mut App) {
             let mut edit = std::mem::take(&mut app.detail.rename);
             edit.focused = false;
             o.parked_rename = Some(edit);
+        }
+        if o.links_open {
+            let mut edit = std::mem::take(&mut app.detail.links);
+            edit.focused = false;
+            o.parked_links = Some(edit);
         }
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
@@ -823,7 +831,7 @@ pub fn sync_edits(app: &mut App, d: &Draft) {
 
 /// Restore inputs outside the draft, starting empty for a new panel.
 fn restore_panel_inputs(app: &mut App) {
-    let (tag, rename, [out, payout, counterparty, notes]) = app
+    let (tag, rename, links, [out, payout, counterparty, notes]) = app
         .detail
         .open
         .as_mut()
@@ -832,6 +840,7 @@ fn restore_panel_inputs(app: &mut App) {
                 std::mem::take(&mut o.tag_text),
                 // A rename may have completed while its panel was parked.
                 o.parked_rename.take().filter(|_| o.rename.is_some()),
+                o.parked_links.take().filter(|_| o.links_open),
                 std::mem::take(&mut o.split_text),
             )
         })
@@ -839,6 +848,7 @@ fn restore_panel_inputs(app: &mut App) {
     let ui = &mut app.detail;
     ui.tag = TextEdit::new(tag);
     ui.rename = rename.unwrap_or_default();
+    ui.links = links.unwrap_or_default();
     ui.split_out = TextEdit::new(out);
     ui.split_payout = TextEdit::new(payout);
     ui.split_counterparty = TextEdit::new(counterparty);
@@ -1411,6 +1421,74 @@ mod split_tests {
     }
 
     #[test]
+    fn search_keeps_attachment_links_with_their_transaction_until_the_batch_finishes() {
+        for parked in [false, true] {
+            for error in [None, Some("Failed")] {
+                let mut app = crate::app::tests::quiet_app();
+                open(&mut app, "first", "details");
+                pin(&mut app);
+                open(&mut app, "edited", "details");
+                let o = app.detail.open.as_mut().unwrap();
+                o.record = Some(json!({"id":"edited"}));
+                o.links_open = true;
+                let url = "https://example.org/invoice";
+                app.detail.links = TextEdit::new(url);
+                app.detail.links.set_selection(8, 19);
+                if parked {
+                    activate(&mut app, 0);
+                    assert!(app.detail.links.text.is_empty());
+                }
+                open_search_result(&mut app, "next");
+                assert_eq!(app.detail.tabs.len(), 3);
+                assert!(app.detail.links.text.is_empty());
+                let o = app.detail.open.as_mut().unwrap();
+                o.record = Some(json!({"id":"next"}));
+                o.links_open = true;
+                app.detail.links = TextEdit::new("https://example.org/other");
+                open_search_result(&mut app, "edited");
+                assert_eq!(app.detail.links.text, url);
+                assert_eq!(app.detail.links.selected(), "example.org");
+                actions::attach_links(&mut app);
+                let (kind, args) = app.sent.last().unwrap();
+                assert_eq!(kind, "ui.attachments.add");
+                assert_eq!(args["transaction"], "edited");
+                assert_eq!(args["url"], url);
+                open_search_result(&mut app, "next");
+                on_reply(
+                    &mut app,
+                    "txd.attach_link",
+                    &crate::scene_reply(json!({}), error),
+                );
+                assert_eq!(app.detail.links.text, "https://example.org/other");
+                close(&mut app);
+                let o = app.detail.open.as_ref().unwrap();
+                assert_eq!(o.links_open, error.is_some());
+                assert_eq!(o.links_error.as_deref(), error);
+                assert_eq!(
+                    app.detail.links.text,
+                    if error.is_some() { url } else { "" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unchanged_attachment_rename_reports_failure_inline_only() {
+        let mut app = crate::app::tests::quiet_app();
+        open(&mut app, "edited", "details");
+        actions::start_rename(&mut app, "x", "New");
+        actions::commit_rename(&mut app);
+        on_reply(
+            &mut app,
+            "txd.rename",
+            &crate::scene_reply(json!({}), Some("Failed")),
+        );
+        let edit = app.detail.open.as_ref().unwrap().rename.as_ref().unwrap();
+        assert_eq!(edit.error.as_deref(), Some("Failed"));
+        assert!(app.toasts.is_empty());
+    }
+
+    #[test]
     fn older_rename_replies_leave_newer_attachment_edits_intact() {
         for parked in [false, true] {
             for error in [None, Some("Old failure")] {
@@ -1454,6 +1532,12 @@ mod split_tests {
                     let o = app.detail.open.as_ref().unwrap();
                     let edit = o.rename.as_ref().expect("newer edit survives");
                     assert!(edit.error.is_none());
+                    assert_eq!(
+                        app.toasts
+                            .iter()
+                            .any(|toast| toast.tone == ToastTone::Error),
+                        error.is_some()
+                    );
                     assert_eq!(app.detail.rename.text, next);
                     assert_eq!(
                         o.attachments.as_ref().unwrap()[0]["label"],

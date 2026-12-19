@@ -399,8 +399,9 @@ searches text and dates. Up to eight transactions appear. Enter opens the
 selected transaction in the side panel on the current page. When the book
 refreshes or more matches arrive, the same result stays selected while it
 remains in the list. Search brings an existing tab back into view and keeps
-edited previews open, including unfinished tags, acquisition classifications
-and BTCPay review choices.
+edited previews open, including unfinished tags, attachment labels and
+links, acquisition classifications and BTCPay review choices. A link draft
+stays with its transaction. Cancelling the link dialog clears the draft.
 
 Search uses the current snapshot and local reads only. After typing pauses,
 the palette checks full transaction records for older notes and tags or
@@ -410,7 +411,9 @@ keeps the snapshot results available. Search terms can match different fields on
 same transaction, including a wallet name and an older tag. The eight-result
 limit applies after matching all terms. Paste a complete Bitcoin address to find matching
 wallets using the local Reconcile check. This uses the book's inventory,
-address lists and configured derivation coverage. Multiple matches stay
+address lists and configured derivation coverage. The local check may derive
+addresses for current and retired policies, which can delay other requests
+on books with many policies or deep scans. Multiple matches stay
 visible and a missing match cannot establish that an address is external.
 Opening a transaction follows the usual [graph lookup preference](privacy-and-security.md#external-requests-complete-list).
 Both privacy modes hide wallet and transaction results and suppress those

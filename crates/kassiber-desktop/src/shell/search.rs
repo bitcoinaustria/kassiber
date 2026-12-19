@@ -1264,7 +1264,8 @@ fn on_change(s: &mut App, tx: &mut Tx) {
     s.shell.clear_search_cache();
 }
 
-/// Only the local, cache-only wallet check is available from the palette.
+/// Local Reconcile only. A zero scan floor still respects each wallet's
+/// configured derivation coverage and gap limit.
 fn request(raw: &str) -> Option<(&'static str, Value)> {
     use crate::wallets::add::libs::address_list;
     let (filter, term) = query(raw);
@@ -1841,6 +1842,7 @@ mod tests {
         let (kind, args) = request(&q).unwrap();
         assert_eq!(kind, "ui.wallets.identify");
         assert_eq!(args["addresses"], json!([address]));
+        assert_eq!(args["scan_to_index"], 0);
         assert!(request("wallet 1BoatSLRHtKNngkdXEeobR76b53LETtpyU").is_none());
         assert!(request("> settings").is_none());
         assert!(request("tx 123 sats").is_none());

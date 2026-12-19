@@ -320,6 +320,9 @@ pub fn attach_links(app: &mut App) {
     let (urls, errors) = parse_links(&app.detail.links.text);
     let Some(id) = rec_id(app) else { return };
     let o = app.detail.open.as_mut().unwrap();
+    if !o.links_open || o.busy.links > 0 {
+        return;
+    }
     if let Some(e) = errors.first() {
         o.links_error = Some(e.clone());
         return;
@@ -868,6 +871,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     let done = o.busy.links == 0 && o.links_error.is_none();
                     if done {
                         o.links_open = false;
+                        o.parked_links = None;
                     }
                     done
                 }
@@ -898,6 +902,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         }
         "txd.rename" => {
+            let mut inline_error = false;
             let shown = is_active(app, &to).then(|| app.detail.rename.text.clone());
             if let Some(o) = panel_mut(app, &to) {
                 let text = shown
@@ -911,6 +916,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     edit.submitted = None;
                     if unchanged {
                         if let Some(e) = &err {
+                            inline_error = true;
                             edit.error = Some(if e.is_empty() {
                                 t("transactions:attachments.couldNotRename")
                             } else {
@@ -924,19 +930,19 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                 if err.is_none() {
                     upsert(o, &r.data);
                 }
-            } else if let Some(e) = &err {
-                toast_fail(
+            }
+            match &err {
+                Some(e) if !inline_error => toast_fail(
                     app,
                     "transactions:notification.linkTextUpdateFailed.title",
                     e,
-                );
-            }
-            if err.is_none() {
-                toast_ok(
+                ),
+                Some(_) => {}
+                None => toast_ok(
                     app,
                     "transactions:notification.linkTextUpdated.title",
                     Some(t("transactions:notification.linkTextUpdated.body")),
-                );
+                ),
             }
         }
         "txd.remove" => match err {
