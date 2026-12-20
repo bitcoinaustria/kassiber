@@ -29,7 +29,7 @@ pub struct State {
     /// The wallet the read belongs to.
     pub wallet: String,
     pub read: Read<Value>,
-    read_ticket: Option<Ticket>,
+    pub(super) read_ticket: Option<Ticket>,
     /// The book refresh cycle the read follows (`App::book_generation`).
     pub generation: u64,
     /// Check file contents: in flight, and its answer (`same` | `different` | `unknown`).

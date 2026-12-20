@@ -143,6 +143,47 @@ pub struct Consent {
     pub can_allow_session: bool,
 }
 
+impl Consent {
+    /// Keep the card, notice and screen reader announcement in the same language.
+    pub fn display_summary(&self) -> String {
+        use crate::i18n::{t, tc};
+        match self.name.as_str() {
+            "ui.wallets.addresses" => {
+                let args = &self.arguments_preview;
+                let (Some(wallet), Some(index), Some(count)) = (
+                    args["wallet"].as_str(),
+                    args["index"].as_u64(),
+                    args["count"].as_u64(),
+                ) else {
+                    return self.summary.clone();
+                };
+                let branch = match args["branch"].as_u64() {
+                    Some(0) => t("connections:explorer.deposit"),
+                    Some(1) => t("connections:explorer.change"),
+                    _ => return self.summary.clone(),
+                };
+                tc(
+                    "connections:explorer.share",
+                    count as usize,
+                    &[
+                        ("wallet", wallet),
+                        ("branch", &branch),
+                        ("index", &index.to_string()),
+                    ],
+                )
+            }
+            "ui.wallets.groups.save" if self.arguments_preview.get("group").is_none() => format!(
+                "{}. {}",
+                t("connections:accountGroups.organize"),
+                t("connections:accountGroups.compatibility")
+            ),
+            "ui.wallets.groups.save" => t("connections:accountGroups.replaceSummary"),
+            "ui.wallets.groups.dissolve" => t("connections:accountGroups.dissolveSummary"),
+            _ => self.summary.clone(),
+        }
+    }
+}
+
 /// A file of this chat as the composer shows it.
 #[derive(Clone, Debug)]
 pub struct ChatFile {

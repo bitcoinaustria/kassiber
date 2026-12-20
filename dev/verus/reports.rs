@@ -6,14 +6,14 @@ verus! {
 // the case where a revision changed but the number of transactions did not.
 struct Context {
     network_ok: bool, known: bool, austria_ok: bool,
-    components: usize, issues: usize, collateral: bool,
+    components: usize, issues: usize, collateral: Option<()>,
     semantics: bool, processed: bool, active: i64, previous: i64,
     inputs: i64, processed_inputs: i64,
 }
 
 spec fn current(c: Context, austrian: bool) -> bool {
     &&& c.network_ok && c.known && (!austrian || c.austria_ok)
-    &&& c.components == 0 && c.issues == 0 && !c.collateral
+    &&& c.components == 0 && c.issues == 0 && c.collateral.is_none()
     &&& c.semantics && c.processed
     &&& c.active == c.previous && c.inputs == c.processed_inputs
 }

@@ -1646,6 +1646,7 @@ fn managed_evidence_inspection_keeps_mail_local_and_binds_the_agent_plan() {
 
 #[test]
 fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
+    use std::os::unix::fs::PermissionsExt;
     let sandbox = sandbox("empty");
     sandbox.sql(r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
         INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026');
@@ -1670,6 +1671,7 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     let options = call("ui_wallets_groups_options", json!({}), false);
     let data = &options["envelope"]["data"];
     assert_eq!(options["ok"], true, "{options}");
+    assert_eq!(data["activates_group_schema"], true);
     let save = json!({"members":["one","two"],"label":"Family","revision":data["revision"],"expected_input_version":data["input_version"]});
     assert_eq!(
         call("ui_wallets_groups_save", save.clone(), false)["reason"],
@@ -1678,6 +1680,42 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     assert_eq!(
         request("ui.wallets.groups.save", save.clone())["kind"],
         "error"
+    );
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"operator","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mcp_save = |args: &Value| {
+        sandbox.machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "w",
+            "--profile",
+            "p",
+            "--tool",
+            "wallets_groups_save",
+            "--arguments",
+            &args.to_string(),
+        ])
+    };
+    let denied = mcp_save(&save);
+    assert_eq!(
+        denied.json()["error"]["code"],
+        "interaction_required",
+        "{}",
+        denied.text()
+    );
+    assert_eq!(
+        denied.json()["error"]["details"]["reason"],
+        "account_group_upgrade_required"
+    );
+    assert_eq!(
+        request("ui.wallets.groups.options", json!({}))["data"]["activates_group_schema"],
+        true
     );
     let done = call("ui_wallets_groups_save", save, true);
     assert_eq!(done["ok"], true, "{done}");
@@ -1711,6 +1749,17 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
         );
     }
     let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["activates_group_schema"], false);
+    let edit = json!({"group":group,"members":["one","two"],"label":"Household",
+        "revision":selected["data"]["revision"],"expected_input_version":selected["data"]["input_version"]});
+    let edited = mcp_save(&edit);
+    assert_eq!(edited.code, 0, "{}", edited.text());
+    assert_eq!(
+        mcp_save(&edit).json()["error"]["code"],
+        "wallet_accounts_changed"
+    );
+    let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["label"], "Household");
     let mut dissolve = json!({"group":group,"expected_input_version":selected["data"]["input_version"],"revision":selected["data"]["revision"],
         "expected_scope":{"profile_id":"other","workspace_id":"w"}});
     assert_eq!(
@@ -1725,4 +1774,164 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     assert!(sandbox
         .query_strings("SELECT wallet_id FROM bitcoin_account_memberships")
         .is_empty());
+    let fresh = call("ui_wallets_groups_options", json!({}), false);
+    let options = &fresh["envelope"]["data"];
+    assert_eq!(options["activates_group_schema"], false);
+    let recreated = mcp_save(&json!({"members":["one","two"],"label":"Family",
+        "revision":options["revision"],"expected_input_version":options["input_version"]}));
+    assert_eq!(recreated.code, 0, "{}", recreated.text());
+}
+
+#[test]
+fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // A real, empty signet observer at genesis. BDK stores the block hash in
+    // serialized byte order, while the freshness checkpoint uses display order.
+    let sandbox = sandbox("empty");
+    let key = "tpubD6NzVbkrYhZ4YNMyR58196b7FMyx5eXHTt7rzpoicpbcr3t1iwGbvm2HNfVHDbmGx9XNVHv7NxJoqago4HyeuuQAeen37uT6K3juYEJzjF6";
+    let config = json!({"descriptor":format!("wpkh({key}/0/*)"),
+        "change_descriptor":format!("wpkh({key}/1/*)"), "chain":"bitcoin","network":"signet"});
+    let observer =
+        kassiber_wallets::observer_state::instance_id("cold", "cold", "descriptor:default");
+    let genesis = kassiber_chain::genesis::hash("bitcoin", "signet").unwrap();
+    let hash: String = (0..64)
+        .step_by(2)
+        .rev()
+        .map(|i| &genesis[i..i + 2])
+        .collect();
+    let checkpoint = json!({"observer_instances":{(observer.as_str()):{
+        "observer":"bdk","tip_height":0,"tip_hash":genesis
+    }}});
+    let snapshot = json!({"schema_version":1,"bdk_changeset":{
+        "schema_version":1,"network":"SIGNET","descriptor":config["descriptor"],
+        "change_descriptor":config["change_descriptor"],"local_chain":[{"height":0,"hash":hash}],
+        "tx_graph":{"txs":[],"txouts":[],"anchors":[],"last_seen":[],"first_seen":[],"last_evicted":[]},
+        "indexer":[],"locked_outpoints":[]
+    }});
+    sandbox.sql(&format!("INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
+        INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026'),('q','w','Other','2026');
+        INSERT INTO settings(key,value) VALUES('context_workspace','w'),('context_profile','p');
+        INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at)
+        VALUES('p','network','signet','{{}}','{{}}','test','2026');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+        VALUES('cold','w','p','Cold','descriptor','{config}','2026');
+        INSERT INTO chain_observer_instances VALUES('{observer}','w','p','cold','cold','descriptor:default','bdk','bitcoin','signet',1,7,'{snapshot}','2026','2026');
+        INSERT INTO freshness_source_states(profile_id,source_key,source_type,source_label,last_success_at,updated_at,checkpoint_json)
+        VALUES('p','onchain_wallet:cold','onchain_wallet','Cold','2026','2026','{checkpoint}');"));
+
+    let args = json!({"wallet":"cold","branch":1,"index":4,"count":2});
+    let access = |mode: &str| {
+        let path = sandbox.path("agents.json");
+        std::fs::write(
+            &path,
+            json!({"agent_access":mode,"grant":"read","mcp_enabled":true,"schema_version":1})
+                .to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let mcp = |profile: &str, request: &Value| {
+        sandbox
+            .machine(&[
+                "mcp",
+                "call",
+                "--workspace",
+                "w",
+                "--profile",
+                profile,
+                "--tool",
+                "wallets_addresses",
+                "--arguments",
+                &request.to_string(),
+            ])
+            .json()
+    };
+    access("restricted");
+    assert_eq!(mcp("p", &args)["error"]["code"], "agent_access_restricted");
+    access("full");
+    // The active book already contains this wallet. A terminal server
+    // following the active context must still refuse the disclosure.
+    let messages = [
+        json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":"ordinary","method":"tools/call","params":{"name":"status","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":"range","method":"tools/call","params":{"name":"wallets_addresses","arguments":args}}),
+    ];
+    let result = |lines: &[String], id: &str| {
+        lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|reply| reply["id"] == id)
+            .unwrap()["result"]["structuredContent"]
+            .clone()
+    };
+    let check_pin_required = |flags: &[&str], label: &str| {
+        let lines = crate::mcp::serve(&sandbox, &messages, flags);
+        assert_eq!(result(&lines, "ordinary")["book"]["profile"], label);
+        let range = result(&lines, "range");
+        assert_eq!(range["error"]["code"], "book_pin_required");
+        assert!(range.get("data").is_none());
+    };
+    check_pin_required(&[], "Book");
+    // Reassign the other book's label to the book containing the wallet.
+    // Ordinary reads still accept labels. Address disclosure requires both IDs.
+    sandbox.sql(
+        "UPDATE profiles SET label='Renamed' WHERE id='q';
+         UPDATE profiles SET label='Other' WHERE id='p';",
+    );
+    check_pin_required(&["--workspace", "w", "--profile", "Other"], "Other");
+    check_pin_required(&["--workspace", "Main", "--profile", "p"], "Other");
+    let empty_pin = sandbox
+        .machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "",
+            "--profile",
+            "",
+            "--tool",
+            "wallets_addresses",
+            "--arguments",
+            &args.to_string(),
+        ])
+        .json();
+    assert_eq!(empty_pin["error"]["code"], "book_pin_required");
+    assert_eq!(mcp("q", &args)["error"]["code"], "addresses_unavailable");
+    for (field, value) in [
+        ("export", json!(true)),
+        ("path", json!("addresses.csv")),
+        ("count", json!(21)),
+    ] {
+        let mut invalid = args.clone();
+        invalid[field] = value;
+        assert_eq!(mcp("p", &invalid)["error"]["code"], "validation", "{field}");
+    }
+    let reply = mcp("p", &args);
+    let data = &reply["data"]["data"];
+    assert_eq!(data["branch"], 1, "{reply}");
+    let rows = data["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["index"], 4);
+    assert_eq!(rows[1]["index"], 5);
+    assert_eq!(rows[0]["outputs"], 0);
+    assert_eq!(rows[0]["coins"], 0);
+    assert_eq!(rows[0]["balance_msat"], 0);
+    assert!(rows[0]["address"].as_str().unwrap().starts_with("tb1"));
+    assert_ne!(rows[0]["address"], rows[1]["address"]);
+    assert!(!reply.to_string().contains(key));
+
+    let full = state(REMOTE, "desktop", json!({"provider_full_access":true}));
+    let read = |consent| {
+        chat_file_call(
+            &sandbox,
+            &full,
+            "ui_wallets_addresses",
+            args.clone(),
+            "range",
+            consent,
+        )
+    };
+    assert_eq!(read(false)["reason"], "consent_required");
+    assert_eq!(read(true)["envelope"]["data"], *data);
 }

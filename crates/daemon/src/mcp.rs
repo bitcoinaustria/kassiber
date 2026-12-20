@@ -252,9 +252,19 @@ fn run(
     if let Some(refusal) = refusal_for(tool, request.grant, request.agent_access) {
         return Err(refusal);
     }
-    if !tool.read_only() && !(request.workspace.is_some() && request.profile.is_some()) {
-        // Unpinned, each call follows whichever book is active when it runs,
-        // so a task could read one book and change another.
+    // Missing or empty selectors can fall back to the currently active book.
+    // A per-call SQLite pin would then follow a book switch between calls.
+    let has_pin = request.workspace.is_some_and(|id| !id.trim().is_empty())
+        && request.profile.is_some_and(|id| !id.trim().is_empty());
+    let addresses = tool.requires_book_ids();
+    let address_pin_required = || {
+        AppError::new("book_pin_required", "sharing wallet addresses requires workspace and profile IDs")
+            .with_hint("Ask the user to pin --workspace and --profile by ID. Labels can be reassigned. The desktop supplies both IDs.")
+    };
+    if addresses && !has_pin {
+        return Err(address_pin_required());
+    }
+    if !has_pin && !tool.read_only() {
         return Err(AppError::new("book_pin_required", "changing a book needs a server pinned to it")
             .with_hint("Ask the user to start the server with `kassiber mcp serve --workspace ... --profile ...` (the desktop's command pins it)."));
     }
@@ -263,6 +273,14 @@ fn run(
     let (workspace_id, profile_id) = daemon
         .book_mut()?
         .resolve_scope(workspace.as_ref(), profile.as_ref())?;
+    // The resolver also accepts labels. A long-running server resolves them
+    // anew on each call, so a renamed book's label could select its successor.
+    if addresses
+        && (request.workspace != Some(workspace_id.as_str())
+            || request.profile != Some(profile_id.as_str()))
+    {
+        return Err(address_pin_required());
+    }
     let call = ParsedCall::new(
         call_id(),
         tool.entry.name.as_str(),
@@ -297,6 +315,33 @@ fn run(
     ran.scope = Some((workspace_id.clone(), profile_id.clone()));
     // The resolved rows' labels, before the tool runs (a write may rename).
     let context = pinned(daemon, scope, false, &mut |daemon| {
+        if tool.entry.name == "ui.wallets.groups.save" {
+            // Host approval is book-scoped. The first save permanently changes
+            // which builds can open *every* book in this project. Check before
+            // allowing writes or taking an automatic restore point. The writer
+            // rechecks this same revision (including table presence) under lock.
+            let mut selection = Value::Dict(vec![]);
+            if let Some(group) = get(request.arguments, "group") {
+                kassiber_envelope::set(&mut selection, "group", group.clone());
+            }
+            let options = daemon
+                .book_mut()?
+                .service("ui.wallets.groups.options", &selection)?;
+            if get(&options, "activates_group_schema") != Some(&Value::Bool(false)) {
+                return Err(AppError::new(
+                    "interaction_required",
+                    "The first account group upgrades the whole project database.",
+                )
+                .with_details(dict([("reason", s("account_group_upgrade_required"))]))
+                .with_hint("Ask the user to review compatibility and save the first group in Kassiber, then read the group options again."));
+            }
+            if get(&options, "revision") != get(request.arguments, "revision") {
+                return Err(AppError::new(
+                    "wallet_accounts_changed",
+                    "Reload the wallet and review the accounts again.",
+                ));
+            }
+        }
         daemon.book_mut()?.context()
     })?;
     // The host's approval of this call is the consent, for a write and for

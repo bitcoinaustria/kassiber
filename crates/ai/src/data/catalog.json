@@ -10130,7 +10130,7 @@
   {
    "name": "ui.wallets.groups.options",
    "wire_name": "ui_wallets_groups_options",
-   "description": "Read the available Bitcoin accounts, current selection, revision and input_version before changing a display group. Omit group to create one. Review unavailable members with the user before removing them.",
+   "description": "Read the available Bitcoin accounts, current selection, revision and input_version before changing a display group. Omit group to create one. If activates_group_schema is true, explain the permanent database upgrade before saving. Review unavailable members with the user before removing them.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -10150,7 +10150,7 @@
   {
    "name": "ui.wallets.groups.save",
    "wire_name": "ui_wallets_groups_save",
-   "description": "With consent, create or replace a named Bitcoin account group using the full set of available members reviewed with the user. Omitted accounts leave the group. Changes display only. Read fresh options for this exact group first.",
+   "description": "With consent, create or replace a named Bitcoin account group using the complete membership reviewed with the user. Omitted accounts leave the group. Read fresh options for this exact group first. If activates_group_schema is true, saving permanently prevents older Rust versions without groups from opening any book in this project database, even after ungrouping. Accounting stays unchanged.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,
@@ -10190,7 +10190,7 @@
    },
    "kind_class": "mutating",
    "daemon_kind": "ui.wallets.groups.save",
-   "summary_template": "Save a Bitcoin account group",
+   "summary_template": "Save a Bitcoin account group. After the first save, older Rust builds without group support can no longer open any book in this project database, even after ungrouping.",
    "egresses": false,
    "reversible": false
   },
@@ -10223,7 +10223,54 @@
    },
    "kind_class": "mutating",
    "daemon_kind": "ui.wallets.groups.dissolve",
-   "summary_template": "Dissolve a Bitcoin account group",
+   "summary_template": "Remove the group name and all memberships. Accounts and observations are kept.",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.addresses",
+   "wire_name": "ui_wallets_addresses",
+   "description": "With full agent access and consent, share one Bitcoin wallet's indexed addresses, observed output and unspent coin counts, and balance_msat at the local BDK checkpoint. These rows link addresses to the same wallet. No sync or reservation. Unseen does not mean unused. Never recommend these addresses for payment.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet",
+     "branch",
+     "index",
+     "count"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact wallet ID in the active book."
+     },
+     "branch": {
+      "type": "integer",
+      "enum": [
+       0,
+       1
+      ],
+      "description": "0 for receive, 1 for change."
+     },
+     "index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "First non-hardened address index."
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "Maximum number of addresses to share."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.addresses",
+   "summary_template": null,
    "egresses": false,
    "reversible": false
   }

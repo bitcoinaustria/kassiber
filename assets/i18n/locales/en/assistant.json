@@ -128,7 +128,7 @@
       },
       "full_access": {
         "label": "Full access",
-        "description": "Approves changes and network actions automatically. Workbook ownership and private links still need confirmation."
+        "description": "Approves changes and network actions automatically. You still confirm each address range you share, account group save or removal, wallet ownership and private workbook links."
       },
       "notApplied": {
         "title": "Permission mode not changed for this answer",

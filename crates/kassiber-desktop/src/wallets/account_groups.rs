@@ -55,16 +55,20 @@ impl State {
         self.editor.is_some()
     }
 
-    fn current(&self, a: &App) -> bool {
-        !a.locked
+    fn same_book(&self, a: &App) -> bool {
+        a.route.path() == "/connections"
+            && !a.locked
             && !a.prefs.hide_sensitive()
-            && self.generation == Some(a.book_generation)
             && a.read("ui.profiles.snapshot").is_some_and(|p| {
                 p["activeProfileId"].is_string()
                     && p["activeProfileId"] == self.scope["profile_id"]
                     && p["activeWorkspaceId"].is_string()
                     && p["activeWorkspaceId"] == self.scope["workspace_id"]
             })
+    }
+
+    fn current(&self, a: &App) -> bool {
+        self.generation == Some(a.book_generation) && self.same_book(a)
     }
 }
 
@@ -80,10 +84,17 @@ pub(super) fn poll(a: &mut App) -> bool {
         }
         return changed;
     }
-    if a.wallets.account_groups.current(a) || conn::snapshot(a).is_none() {
+    if a.wallets.account_groups.current(a) {
         return false;
     }
     let scope = a.expected_scope();
+    if a.wallets.account_groups.generation.is_some() && scope != a.wallets.account_groups.scope {
+        a.wallets.account_groups = State::default();
+        return true;
+    }
+    if conn::snapshot(a).is_none() {
+        return false;
+    }
     if !scope["profile_id"].is_string() || !scope["workspace_id"].is_string() {
         return false;
     }
@@ -92,10 +103,16 @@ pub(super) fn poll(a: &mut App) -> bool {
         json!({"expected_scope":scope}),
         "wallets.groups.list",
     );
-    a.wallets.account_groups = State {
+    let state = &mut a.wallets.account_groups;
+    if let Some(editor) = &mut state.editor {
+        editor.invalidate();
+    }
+    *state = State {
         generation: Some(a.book_generation),
         scope,
         loading: Some(ticket),
+        editor: state.editor.take(),
+        expanded: std::mem::take(&mut state.expanded),
         ..Default::default()
     };
     true
@@ -108,7 +125,9 @@ pub(super) fn on_reply(a: &mut App, tag: &str, r: &Reply) {
     // These reads belong only to the requesting page or editor.
     a.reads.remove_unique(&r.kind);
     let state = &a.wallets.account_groups;
-    if !state.current(a) {
+    // A submitted write still belongs to this editor if a refresh started
+    // before its response. Reads must match the generation as well.
+    if !state.same_book(a) || (tag != "wallets.groups.save" && !state.current(a)) {
         return;
     }
     match tag {
@@ -136,12 +155,16 @@ fn manage(a: &mut App, group: Option<String>) {
     if !a.wallets.account_groups.current(a) {
         return;
     }
+    let ticket = options(a, group.as_deref());
+    a.wallets.account_groups.editor = Some(editor::Editor::loading(group, ticket));
+}
+
+fn options(a: &mut App, group: Option<&str>) -> Ticket {
     let mut args = json!({"expected_scope":a.wallets.account_groups.scope});
     if group.is_some() {
         args["group"] = json!(group);
     }
-    let ticket = a.send_ticket("ui.wallets.groups.options", args, "wallets.groups.options");
-    a.wallets.account_groups.editor = Some(editor::Editor::loading(group, ticket));
+    a.send_ticket("ui.wallets.groups.options", args, "wallets.groups.options")
 }
 
 pub(super) fn escape(a: &mut App) -> bool {
@@ -157,7 +180,16 @@ pub(super) fn escape(a: &mut App) -> bool {
 }
 
 fn amount(msat: Option<i64>) -> String {
-    msat.map_or_else(|| "—".into(), |n| format!("{} BTC", format_msat_as_btc(n)))
+    use crate::i18n::Lang;
+    let Some(n) = msat else {
+        return "—".into();
+    };
+    let exact = format_msat_as_btc(n);
+    let local = match crate::i18n::lang() {
+        Lang::En | Lang::DeCh => exact,
+        Lang::De | Lang::DeDe => exact.replace('.', ","),
+    };
+    format!("{local} BTC")
 }
 
 fn group_row(a: &App, tk: &Tk, g: &Group) -> El {
@@ -282,7 +314,13 @@ fn group_row(a: &App, tk: &Tk, g: &Group) -> El {
 
 pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn]) -> Option<El> {
     let state = &a.wallets.account_groups;
-    if !state.current(a) || state.loading.is_some() {
+    if !state.current(a) {
+        return None;
+    }
+    // The draft must remain reachable even if the list is reloading, failed,
+    // or the last eligible accounts have disappeared.
+    editor::mount(a, tk, layer);
+    if state.loading.is_some() {
         return None;
     }
     if state.failed {
@@ -320,7 +358,6 @@ pub(super) fn panel(a: &App, tk: &Tk, layer: &mut Vec<El>, conns: &[conn::Conn])
     {
         return None;
     }
-    editor::mount(a, tk, layer);
     let mut card = ui::card(tk).padding(tk.r(0.85)).gap(tk.r(0.45)).child(
         row()
             .w_full()
@@ -386,6 +423,21 @@ mod tests {
             assert!(!a.ov.add_open);
             assert!(a.shell.popup.is_none());
             assert!(a.wallets.account_groups.editing());
+        }
+    }
+
+    #[test]
+    fn exact_group_balances_follow_the_wallet_decimal_separator() {
+        use crate::i18n::{Lang, set_lang};
+        for lang in [Lang::De, Lang::DeDe] {
+            set_lang(lang);
+            assert_eq!(amount(Some(150_000_000_000)), "1,50000000 BTC");
+            assert_eq!(amount(Some(9_007_199_254_741_001)), "90071,99254741001 BTC");
+            assert_eq!(amount(None), "—");
+        }
+        for lang in [Lang::DeCh, Lang::En] {
+            set_lang(lang);
+            assert_eq!(amount(Some(150_000_000_000)), "1.50000000 BTC");
         }
     }
 

@@ -86,6 +86,7 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.sources.attest_coverage",
     "ui.reports.wealth_preview",
     "ui.wallets.checkpoints.add",
+    "ui.wallets.addresses",
     "ui.wallets.groups.list",
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",

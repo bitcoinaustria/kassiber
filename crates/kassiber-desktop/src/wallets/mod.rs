@@ -70,6 +70,17 @@ pub struct Ui {
     pub(super) conn_cache: std::cell::RefCell<conn::Cache>,
 }
 
+impl Ui {
+    /// Cancel only outstanding page reads. Keep the last committed view while
+    /// the new generation loads and leave explicit user actions alone.
+    pub(crate) fn invalidate_page_reads(&mut self) {
+        self.detail.invalidate_page_reads();
+        self.sources.read_ticket = None;
+        self.list.groups_ticket = None;
+        self.checks.card.read_ticket = None;
+    }
+}
+
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"

@@ -132,7 +132,7 @@ pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 67] = [
     // Rust only: a coverage statement, set or cleared, replaces the last one.
     ("ui.sources.attest_coverage", false, true),
     // Each group edit consumes the reviewed membership revision.
-    ("ui.wallets.groups.save", false, false),
+    ("ui.wallets.groups.save", true, false),
     ("ui.wallets.groups.dissolve", true, false),
     // Rust only (docs/reference/balance-checkpoints.md); removing deletes.
     ("ui.wallets.checkpoints.add", false, false),
@@ -292,6 +292,11 @@ impl McpTool {
     pub fn read_only(&self) -> bool {
         self.entry.kind_class == kassiber_ai::KindClass::ReadOnly
     }
+
+    /// These reads must never follow a reassigned label or a mutable default.
+    pub fn requires_book_ids(&self) -> bool {
+        self.entry.name == "ui.wallets.addresses"
+    }
 }
 
 /// `mcp_tool_name(entry)`: the catalog's wire name with `.` as `_` and
@@ -433,7 +438,14 @@ fn title(name: &str) -> String {
 }
 
 fn definition(tool: &McpTool) -> Value {
+    const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older Rust builds without group support from opening any book in this project database. Read fresh options afterwards.";
     let title = title(&tool.name);
+    let description = match tool.entry.name.as_str() {
+        "ui.wallets.addresses" => s(format!("Requires a server pinned by workspace and profile IDs. Labels are rejected. {}", tool.entry.description)),
+        "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),
+        "ui.wallets.groups.save" => s(format!("With consent, create or replace a Bitcoin account group in the pinned book. Read wallets_groups_options for this selection first. Review the complete membership before saving. Omitted accounts leave the group. {GROUP_SETUP}")),
+        _ => s(tool.entry.description.as_str()),
+    };
     let mut schema = tool.entry.parameters.clone();
     if let Value::Dict(pairs) = &mut schema {
         if !pairs.iter().any(|(key, _)| *key == Key::from("type")) {
@@ -443,7 +455,7 @@ fn definition(tool: &McpTool) -> Value {
     dict([
         ("name", s(tool.name.as_str())),
         ("title", s(title.as_str())),
-        ("description", s(tool.entry.description.as_str())),
+        ("description", description),
         ("inputSchema", schema),
         (
             "annotations",

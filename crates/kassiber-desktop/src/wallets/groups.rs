@@ -148,6 +148,16 @@ pub fn backend_count(v: &Value) -> usize {
 }
 
 impl Group {
+    /// Search each membership separately. Keep full IDs and server hosts out
+    /// of the sidebar's visible and accessible store names.
+    pub(super) fn search_fields(&self, app: &App) -> [String; 3] {
+        [
+            self.name().to_lowercase(),
+            self.store_id.to_lowercase(),
+            server_label(app, &self.backend).to_lowercase(),
+        ]
+    }
+
     /// The store's name, or its shortened id when setup never recorded one.
     pub fn name(&self) -> String {
         match &self.label {
@@ -219,6 +229,8 @@ pub fn method_label(m: &Method) -> String {
 /// A payment method as an outlined pill.
 fn pill(app: &App, scale: f32, tk: &Tk, method: &Method) -> El {
     row()
+        .min_w(0.)
+        .shrink()
         .px(tk.r(0.375))
         .py(tk.r(0.0625))
         .radius(tk.r(0.375))
@@ -230,12 +242,11 @@ fn pill(app: &App, scale: f32, tk: &Tk, method: &Method) -> El {
             let size = tk.r(1.0);
             logos::fitted_at(app, scale, rail.logo(tk.dark), size, size).a11y_hidden()
         }))
-        .child(
-            text(method_label(method))
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg)
-                .single_line(),
-        )
+        .child(crate::ui::table::cell_text(
+            method_label(method),
+            tk.txs(500.0),
+            tk.muted_fg,
+        ))
 }
 
 /// The store's section header: chevron, BTCPay mark, name, server and wallet count, every payment
@@ -247,6 +258,7 @@ pub fn header_at(
     tk: &Tk,
     g: &Group,
     collapsed: bool,
+    compact: bool,
     table_w: f32,
     bal_w: f32,
     balance: El,
@@ -263,7 +275,21 @@ pub fn header_at(
         ..Default::default()
     };
     let logo = super::common::asset_badge_at(app, scale, tk, &store, None, false, None);
-    let mut chips = row().gap(tk.r(0.375)).center_y().wrap();
+    let mut chips = row()
+        .min_w(0.)
+        .shrink()
+        .gap(tk.r(0.375))
+        .center_y()
+        .flex_wrap();
+    let failed = g.record_sync.as_ref().is_some_and(|s| s.failed);
+    if failed {
+        chips = chips.child(chip(
+            tk,
+            Tone::Warning,
+            Some(&I::TRIANGLE_ALERT),
+            t("connections:groups.failed"),
+        ));
+    }
     if collapsed {
         for m in g.all_methods() {
             chips = chips.child(pill(app, scale, tk, m));
@@ -271,10 +297,18 @@ pub fn header_at(
     }
     let key = g.key.clone();
     let methods_key = key.clone();
-    let mut heading = row()
+    // A compact wallet's name column can be just 9 rem. Let the disclosure and
+    // chips use the full table width, with the independent controls below them.
+    let heading = if compact {
+        col().w_full()
+    } else {
+        row().w(0.).grow(1.).center_y().flex_wrap()
+    };
+    let heading = heading
         .key(format!("wallets-group-{}", g.key))
-        .w_full()
-        .items_stretch()
+        .min_w(0.)
+        .padding(tk.r(0.5))
+        .gaps(tk.r(0.75), tk.r(0.375))
         .hover(tk.muted.alpha(0.5))
         .role("button")
         .label(tr(
@@ -306,9 +340,6 @@ pub fn header_at(
             row()
                 .min_w(0.0)
                 .grow(1.0)
-                .pl(tk.r(0.5))
-                .pr(tk.r(1.5))
-                .py(tk.r(0.5))
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(ic(
@@ -322,8 +353,9 @@ pub fn header_at(
                 ))
                 .child(logo)
                 .child(
-                    rune::col()
+                    col()
                         .min_w(0.0)
+                        .shrink()
                         .child(crate::ui::table::cell_text(
                             name.clone(),
                             tk.tsm(600.0),
@@ -337,26 +369,11 @@ pub fn header_at(
                             )
                             .mt(tk.r(0.125)),
                         ),
-                )
-                .child(rune::el().grow(1.0))
-                .child(chips),
-        );
-    if g.record_sync.as_ref().is_some_and(|s| s.failed) {
-        heading = heading.child(chip(
-            tk,
-            Tone::Warning,
-            Some(&I::TRIANGLE_ALERT),
-            t("connections:groups.failed"),
-        ));
-    }
-    row()
-        .w(table_w)
-        .hover_group()
-        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
-        .border_layout()
+                ),
+        )
+        .children((collapsed || failed).then_some(chips));
+    let actions = row()
         .center_y()
-        .fill(tk.muted.alpha(0.3))
-        .child(heading.min_w(0.0).grow(1.0).center_y())
         .child(
             button(
                 tk,
@@ -379,6 +396,7 @@ pub fn header_at(
                 )
             }),
         )
+        .children(compact.then(|| rune::el().grow(1.)))
         .child(
             row()
                 .w(bal_w)
@@ -394,7 +412,18 @@ pub fn header_at(
             format!("wallets-more-{}", g.key),
             super::store_link::Target::Store(g.key.clone()),
             &name,
-        ))
+        ));
+    let header = if compact {
+        col().child(heading).child(actions.w_full().pl(tk.r(0.5)))
+    } else {
+        row().center_y().child(heading).child(actions)
+    };
+    header
+        .w(table_w)
+        .hover_group()
+        .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
+        .border_layout()
+        .fill(tk.muted.alpha(0.3))
 }
 
 /// The type column already names the common case (e.g. Lightning).

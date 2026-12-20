@@ -3,6 +3,8 @@
 
 use crate::spec::*;
 
+const MCP_PIN_HELP: &str = "For wallets_addresses, supply both --workspace and --profile by ID or use a pinned desktop agent session. Labels and the terminal operator lease's default book can change and are rejected. Writes require a book pin, which a broker lease can supply. Other reads can use the active book.";
+
 macro_rules! ext_parser {
     ($name:literal, $actions:expr, $options:expr, $indices:expr) => {
         Parser { prog: concat!("kassiber ext ", $name), description: None, actions: $actions, options: $options, mutex_groups: &[], sections: &[Section { title: "options", description: None, actions: $indices }], defaults: &[] }
@@ -315,7 +317,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
     },
     Parser {
         prog: "kassiber mcp serve",
-        description: None,
+        description: Some(MCP_PIN_HELP),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Book set (workspace) id or label to pin; defaults to the active one per call"), metavar: None, choices: None, subparsers: None },
@@ -375,7 +377,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
     },
     Parser {
         prog: "kassiber mcp call",
-        description: None,
+        description: Some(MCP_PIN_HELP),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--tool"], dest: Some("tool"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("MCP tool name from `kassiber mcp tools`"), metavar: None, choices: None, subparsers: None },

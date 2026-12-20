@@ -111,7 +111,6 @@ pub struct ShellUi {
     pub nav_peek: bool,
     pub search: TextEdit,
     search_cache: std::cell::RefCell<search::Cache>,
-    pub search_sel: usize,
     lookup: Option<search::Lookup>,
     pub books_filter: TextEdit,
     pub books_sel: usize,
@@ -154,7 +153,6 @@ impl Default for ShellUi {
             nav_peek: false,
             search: TextEdit::new(""),
             search_cache: Default::default(),
-            search_sel: 0,
             lookup: None,
             books_filter: TextEdit::new(""),
             books_sel: 0,
@@ -192,7 +190,6 @@ impl ShellUi {
             self.clear_search_cache();
             self.search = TextEdit::new("");
             self.search.focused = true;
-            self.search_sel = 0;
         }
         if self.popup == Some(Popup::Books) {
             self.books_filter = TextEdit::new("");

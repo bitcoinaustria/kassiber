@@ -27,9 +27,20 @@ pub(super) fn load(app: &mut App) {
     );
     let d = &mut app.wallets.detail;
     d.tx_first = Some(ticket);
+    d.tx_interrupted = false;
     d.tx_fetch = None;
-    d.tx_cursor = None;
-    d.txs = Read::Loading;
+    // Keep the committed page and its cursor together while the book refresh
+    // holds replies. A wallet change starts with a fresh detail state.
+    if d.txs.ready().is_none() {
+        d.tx_cursor = None;
+        d.txs = Read::Loading;
+    }
+}
+
+fn current(app: &App) -> bool {
+    let d = &app.wallets.detail;
+    d.generation == app.book_generation
+        && crate::wallets::route_id(app).as_deref() == Some(&d.wallet)
 }
 
 pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
@@ -41,12 +52,14 @@ pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
     {
         return;
     }
-    let current = d.generation == app.book_generation
-        && crate::wallets::route_id(app).as_deref() == Some(&d.wallet);
+    let current = current(app);
     let d = &mut app.wallets.detail;
     d.tx_first = None;
-    if current
-        && r.kind == "ui.transactions.list"
+    if !current {
+        d.tx_interrupted = true;
+        return;
+    }
+    if r.kind == "ui.transactions.list"
         && r.error.is_none()
         && r.data["filters"]["wallet"] == d.wallet
         && let Some(rows) = r.data["txs"].as_array()
@@ -54,6 +67,7 @@ pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
         d.txs = Read::Ready(rows.clone());
         d.tx_cursor = super::next_cursor(r);
     } else {
+        d.tx_cursor = None;
         d.txs = Read::Failed(t("connections:detail.recentTransactions.unavailable"));
     }
 }
@@ -61,6 +75,9 @@ pub(super) fn on_first(app: &mut App, r: &crate::app::Reply) {
 /// Shows the next `PAGE` rows: from the rows already read, and once those run out, the
 /// wallet's next page from the daemon (the cursor of the first read, its filters unchanged).
 fn more(app: &mut App) {
+    if !current(app) || app.wallets.detail.tx_first.is_some() || app.wallets.detail.tx_interrupted {
+        return;
+    }
     let d = &mut app.wallets.detail;
     let Read::Ready(rows) = &d.txs else {
         return;
@@ -99,9 +116,14 @@ pub(super) fn on_more(app: &mut App, r: &crate::app::Reply) {
     if !ours {
         return;
     }
+    let current = current(app);
     let d = &mut app.wallets.detail;
     d.tx_fetch = None;
-    if r.error.is_some() || r.data["filters"]["wallet"] != d.wallet {
+    if !current
+        || r.kind != "ui.transactions.list"
+        || r.error.is_some()
+        || r.data["filters"]["wallet"] != d.wallet
+    {
         // The cursor stays: the next scroll to the bottom asks again.
         return;
     }
@@ -265,10 +287,14 @@ fn amount_text(units: Option<i128>, asset: &str) -> String {
         std::cmp::Ordering::Greater => "+ ",
         std::cmp::Ordering::Equal => "",
     };
-    format!(
-        "{sign}{}",
-        crate::custody::model::msat_asset(n, asset, false)
-    )
+    let magnitude = n.unsigned_abs();
+    let scale = 100_000_000_000;
+    let raw = format!("{}.{:011}", magnitude / scale, magnitude % scale);
+    // Austrian amounts use a dot where plain counts use a nonbreaking space.
+    let amount =
+        crate::review::model::format_exact_decimal(raw.trim_end_matches('0').trim_end_matches('.'))
+            .replace('\u{a0}', ".");
+    format!("{sign}{amount} {asset}")
 }
 
 fn parse_row(tx: &Value) -> RowData {
@@ -831,7 +857,8 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     }
     // While rows are left to show (read, or still with the daemon), the next show as the
     // table's end scrolls into view.
-    if remaining > 0 || d.tx_cursor.is_some() {
+    // Re-mount the end marker after a refresh, even if the row count is unchanged.
+    if d.tx_first.is_none() && !d.tx_interrupted && (remaining > 0 || d.tx_cursor.is_some()) {
         body = body.child(crate::ui::more::end("wd-tx", n, more));
     }
     let label = c.label.clone();
@@ -944,6 +971,31 @@ mod tests {
         assert!(row_label(&row, false, "EUR").contains(&row.amount));
         let private = row_label(&row, true, "EUR");
         assert!(!private.contains("ETH") && !private.contains("1.23456789123"));
+    }
+
+    #[test]
+    fn non_bitcoin_amounts_localize_only_the_quantity_and_keep_every_digit() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let previous = lang();
+        for (locale, group, decimal) in [
+            (Lang::De, '.', ','),
+            (Lang::DeDe, '.', ','),
+            (Lang::DeCh, '’', '.'),
+            (Lang::En, ',', '.'),
+        ] {
+            set_lang(locale);
+            let tx = json!({"asset":"USDT", "amountSat":100050000000_i64});
+            assert_eq!(
+                parse_row(&tx).amount,
+                format!("+ 1{group}000{decimal}5 USDT")
+            );
+            let tx = json!({"asset":"USDC.E", "amountSat":"-123456789.123"});
+            assert_eq!(
+                parse_row(&tx).amount,
+                format!("− 1{decimal}23456789123 USDC.E")
+            );
+        }
+        set_lang(previous);
     }
 
     #[test]
@@ -1066,11 +1118,101 @@ mod tests {
     }
 
     fn page_of(app: &mut App, loaded: usize, cursor: Option<&str>) {
+        app.route = crate::app::Route("/connections/w1".into());
         let d = &mut app.wallets.detail;
         d.wallet = "w1".into();
+        d.generation = app.book_generation;
         d.txs = Read::Ready(rows(0..loaded));
         d.tx_cursor = cursor.map(str::to_owned);
         d.tx_visible = PAGE;
+    }
+
+    #[test]
+    fn a_held_refresh_swaps_rows_and_cursor_together_and_cancels_the_old_page() {
+        use crate::app::{
+            Phase,
+            tests::{answer, drop_answers, quiet_app},
+        };
+        let mut a = quiet_app();
+        page_of(&mut a, PAGE, Some("old"));
+        more(&mut a);
+        let old_page = fetch_id(&a);
+        a.cycle.phase = Phase::Refetch;
+        a.cycle.holding = true;
+        a.book_generation += 1;
+        a.wallets.detail.generation = a.book_generation;
+        load(&mut a);
+        let first = a.pending.keys().find(|k| **k != old_page).unwrap().clone();
+        drop_answers(&mut a);
+        let kind = "ui.transactions.list";
+        assert_eq!(a.wallets.detail.txs.ready().unwrap(), &rows(0..PAGE));
+        answer(
+            &mut a,
+            &old_page,
+            kind,
+            json!({"filters":{"wallet":"w1"}, "txs":rows(PAGE..PAGE+4)}),
+        );
+        answer(
+            &mut a,
+            &first,
+            kind,
+            json!({"filters":{"wallet":"w1"}, "txs":rows(100..125),
+            "hasMore":true,"nextCursor":"new"}),
+        );
+        a.pump();
+        assert_eq!(a.cycle.phase, Phase::EndRev);
+        assert_eq!(a.wallets.detail.txs.ready().unwrap(), &rows(0..PAGE));
+        assert_eq!(a.wallets.detail.tx_cursor.as_deref(), Some("old"));
+        more(&mut a);
+        assert_eq!(fetches(&a).len(), 1);
+        let revision = a
+            .pending
+            .iter()
+            .find(|(_, (tag, _, _))| *tag == "app.revision")
+            .unwrap()
+            .0
+            .clone();
+        drop_answers(&mut a);
+        answer(&mut a, &revision, "status", json!({"revision":"r"}));
+        a.pump();
+        assert_eq!(a.wallets.detail.txs.ready().unwrap(), &rows(100..125));
+        assert_eq!(a.wallets.detail.tx_cursor.as_deref(), Some("new"));
+        more(&mut a);
+        assert_eq!(fetches(&a)[1]["cursor"], "new");
+    }
+
+    #[test]
+    fn leaving_mid_refresh_retries_on_return_without_losing_committed_rows() {
+        use crate::app::tests::{answer, drop_answers, quiet_app};
+        let mut a = quiet_app();
+        page_of(&mut a, PAGE, Some("old"));
+        a.reads.insert("ui.overview.snapshot".into(), crate::scene_reply(
+            json!({"connections":[{"id":"w1","label":"First","kind":"descriptor","chain":"bitcoin"}]}), None));
+        load(&mut a);
+        let old = a.pending.keys().next().unwrap().clone();
+        a.wallets.detail.leave();
+        assert!(a.wallets.detail.tx_interrupted);
+        drop_answers(&mut a);
+        answer(
+            &mut a,
+            &old,
+            "ui.transactions.list",
+            json!({"filters":{"wallet":"w1"},"txs":[]}),
+        );
+        a.pump();
+        let mut tx = rune::Tx::default();
+        crate::wallets::detail::poll(&mut a, &mut tx);
+        crate::wallets::detail::poll(&mut a, &mut tx);
+        assert_eq!(a.wallets.detail.txs.ready().unwrap(), &rows(0..PAGE));
+        assert!(!a.wallets.detail.tx_interrupted);
+        assert!(a.wallets.detail.tx_first.is_some());
+        assert_eq!(
+            a.sent
+                .iter()
+                .filter(|(k, _)| k == "ui.transactions.list")
+                .count(),
+            2
+        );
     }
 
     /// Past the rows read, the bottom asks for the next page once (the first read's filters and

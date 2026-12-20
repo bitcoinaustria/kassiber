@@ -114,6 +114,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.profiles.switch",
     "ui.profiles.reset_data",
     "ui.report.blockers",
+    "ui.report.blockers.snapshot",
     "ui.reports.capital_gains",
     "ui.reports.explain_capital_gain",
     "ui.reports.summary",

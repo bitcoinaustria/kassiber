@@ -110,6 +110,17 @@ single-sig, multisig, and Liquid. Supply `--change-descriptor` /
 `--change-descriptor-file` (or a `<0;1>` multipath descriptor) only for a
 non-standard change chain.
 
+## Indexed Bitcoin addresses
+
+For a requested address lookup, use `ui_wallets_addresses` if offered.
+Pass the exact wallet ID, branch (0 receive or 1 change), first index and
+a count of 1–20. Ask only for the range needed. Sharing it links the
+addresses, observed outputs and balances to this wallet. Each chat call
+needs separate approval. This reads the local checkpoint and never
+reserves an address. Zero observed outputs cannot establish that an address
+is unused. Never recommend the result for payment. For a CSV, direct the
+user to the wallet's Addresses tab.
+
 ## Descriptor wallets
 
 Bitcoin example:

@@ -589,6 +589,7 @@ impl<H: Host + 'static> BookTools<H> {
             ]))
             .retryable(true));
         }
+        let agent_scope = matches!(get(&status, "agent_scope"), Some(Value::Bool(true)));
         let default_scope = match get(&status, "default_scope") {
             Some(scope @ Value::Dict(_)) => scope.clone(),
             _ => Value::Dict(Vec::new()),
@@ -596,6 +597,9 @@ impl<H: Host + 'static> BookTools<H> {
         let pick = |pinned: &Option<String>, key: &str| -> Option<PyStr> {
             match pinned.as_deref().filter(|value| !value.is_empty()) {
                 Some(value) => Some(PyStr::from(value)),
+                // A terminal lease follows context changes. Only the desktop
+                // agent lease keeps the same IDs for its entire lifetime.
+                None if tool.requires_book_ids() && !agent_scope => None,
                 None => get(&default_scope, key)
                     .filter(|value| truthy(value))
                     .map(py_str_value),
@@ -610,7 +614,7 @@ impl<H: Host + 'static> BookTools<H> {
                 "a brokered book needs an explicit book scope",
             )
             .with_hint(
-                "Start the server with `kassiber mcp serve --workspace ... --profile ...`.",
+                "Start the server with `kassiber mcp serve --workspace <workspace-id> --profile <profile-id>`.",
             ));
         };
         let text = |value: &PyStr| {
@@ -645,7 +649,6 @@ impl<H: Host + 'static> BookTools<H> {
             // One token, so a name can never read as another option.
             argv.push(format!("--client={client_name}"));
         }
-        let agent_scope = matches!(get(&status, "agent_scope"), Some(Value::Bool(true)));
         // The desktop's "Unlock for agents" session admits only processes
         // the user allowed; register this one so it can be allowed.
         let mut session = if agent_scope {

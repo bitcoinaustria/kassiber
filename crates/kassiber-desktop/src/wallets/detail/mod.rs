@@ -77,7 +77,7 @@ impl Tab {
         Tab::Addresses,
         Tab::Details,
     ];
-    fn for_connection(self, c: &Conn) -> Self {
+    pub(super) fn for_connection(self, c: &Conn) -> Self {
         if self == Tab::Overview && !overview::active(c) {
             Tab::Transactions
         } else {
@@ -280,6 +280,8 @@ pub struct State {
     page_reads: Vec<crate::app::Ticket>,
     /// Returning to the same wallet after leaving with reads still pending.
     resume_reads: bool,
+    /// A list dialog sets the wallet id without loading the detail page.
+    list_only: bool,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -293,6 +295,7 @@ pub struct State {
     address_index: Option<u32>,
     pub txs: Read<Vec<Value>>,
     tx_first: Option<crate::app::Ticket>,
+    tx_interrupted: bool,
     pub dash: Read<Value>,
     pub utxos: Read<Value>,
     history: history::History,
@@ -441,21 +444,14 @@ pub fn fiat(app: &App) -> (String, f64) {
     }
 }
 
-/// `eurRateMissing`.
+/// List, store subtotals and detail must use the same quote as the displayed amount.
 pub fn rate_missing(app: &App) -> bool {
-    app.snapshot()
-        .map(|s| {
-            let book = s
-                .market_rate
-                .as_ref()
-                .and_then(|m| m.fiat_currency.clone())
-                .unwrap_or_else(|| "EUR".into())
-                .to_uppercase();
-            s.price_eur <= 0.0
-                || s.price_eur.is_nan()
-                || (book == "EUR" && s.fiat.completeness.market_rate_missing)
-        })
-        .unwrap_or(true)
+    let Some(s) = app.snapshot() else { return true };
+    let book = s.book_currency();
+    s.fiat_currency() != book
+        || crate::overview::assets::btc_rate(s).is_none()
+        // Only EUR and USD have dedicated fallback prices in the snapshot.
+        || (!matches!(book.as_str(), "EUR" | "USD") && s.market_rate_value().is_none())
 }
 
 /// `formatBtc`: `₿ X.XXXXXXXX`, optionally signed with `+ ` / `− `.
@@ -475,6 +471,13 @@ pub fn count(n: f64) -> String {
 }
 
 impl State {
+    pub(super) fn invalidate_page_reads(&mut self) {
+        self.page_reads.clear();
+        self.tx_first = None;
+        self.tx_fetch = None;
+        self.history.cancel_pending();
+    }
+
     /// Leaving the wallet's page: `ConnectionDetail`'s `useState`s (tab, paging, sort, range,
     /// menus, the edit / delete / reveal / rollback dialogs, the last sync error and its
     /// certificate offer) start over. Keep completed reads and the flags of a sync or probe
@@ -483,9 +486,11 @@ impl State {
         let k = std::mem::take(self);
         *self = State {
             wallet: k.wallet,
+            list_only: k.list_only,
             generation: k.generation,
             resume_reads: k.resume_reads || !k.page_reads.is_empty(),
             txs: k.txs,
+            tx_interrupted: k.tx_interrupted || k.tx_first.is_some(),
             tx_cursor: k.tx_cursor,
             dash: k.dash,
             utxos: k.utxos,
@@ -536,14 +541,13 @@ fn send_reads(app: &mut App, id: &str) {
     super::checks::read_card(app, id);
 }
 
-/// Starts every read the page makes on mount for `c` (all local).
-pub(super) fn load(app: &mut App, c: &Conn) {
-    let id = c.id.clone();
+/// Drop all reads and cursors together before assigning another wallet id.
+fn reset_target(app: &mut App, id: &str) {
     // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
     // wallet it was for, and nothing new starts before it.
     let old = std::mem::take(&mut app.wallets.detail);
     app.wallets.detail = State {
-        wallet: id.clone(),
+        wallet: id.into(),
         generation: app.book_generation,
         tx_visible: txs::PAGE,
         utxo_visible: coins::PAGE,
@@ -556,13 +560,18 @@ pub(super) fn load(app: &mut App, c: &Conn) {
         archives: old.archives,
         ..State::default()
     };
+}
+
+/// Starts every read the page makes on mount for `c` (all local).
+pub(super) fn load(app: &mut App, c: &Conn) {
+    reset_target(app, &c.id);
     app.send("status", Value::Null, "wallets.detail.status");
     app.send(
         "ui.backends.options",
         Value::Null,
         "wallets.detail.backends",
     );
-    send_reads(app, &id);
+    send_reads(app, &c.id);
 }
 
 /// The book was refreshed since the shown reads: read the wallet again, keeping the page's
@@ -615,9 +624,13 @@ pub fn reload(app: &mut App) {
 /// Use the same forms over the overview. Never hydrate the wallet page's
 /// transaction, graph or history views just to change a setting.
 fn list_target(app: &mut App, id: &str) {
+    if app.wallets.detail.wallet != id {
+        reset_target(app, id);
+    } else {
+        app.wallets.detail.leave();
+    }
     let d = &mut app.wallets.detail;
-    d.leave();
-    d.wallet = id.into();
+    d.list_only = true;
     d.encrypted = app.encrypted;
     d.wallets = Read::Loading;
     d.backends.clear();
@@ -724,12 +737,13 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return changed;
     };
     actions::take_pending_copy(app, tx);
-    if app.wallets.detail.wallet != c.id {
+    if app.wallets.detail.list_only || app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
     } else {
         changed |= follow_generation(app) || history::resume(app);
-        if app.wallets.detail.txs.loading() && app.wallets.detail.tx_first.is_none() {
+        let detail = &app.wallets.detail;
+        if (detail.tx_interrupted || detail.txs.loading()) && detail.tx_first.is_none() {
             txs::load(app);
             changed = true;
         }

@@ -4436,6 +4436,47 @@ fn test_watched_desktop_disconnect_never_revokes_replacement_terminal_lease() {
 }
 
 #[test]
+fn terminal_unlock_cannot_admit_an_address_read_from_the_previous_agent_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let data_root = root(&tmp);
+    grant(&service, &data_root, 900).unwrap();
+    let session = service
+        .open_agent_session(&data_root, Some(AGENT_PID), None)
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+    // The server has copied the desktop lease's book IDs into its arguments.
+    let mut args = mcp_call(&data_root);
+    let tool = args.iter().position(|arg| arg == "--tool").unwrap() + 1;
+    args[tool] = "wallets_addresses".into();
+    let arguments = args.iter().position(|arg| arg == "--arguments").unwrap() + 1;
+    args[arguments] = r#"{"wallet":"cold","branch":1,"index":4,"count":2}"#.into();
+
+    // A terminal replaces the lease before the broker admits the request.
+    unlock(&service, &data_root).unwrap();
+    let stale = service.submit(
+        &data_root,
+        &args,
+        SubmitRequest {
+            peer_pid: Some(AGENT_PID),
+            agent_session_token: Some(session.token),
+            ..SubmitRequest::default()
+        },
+    );
+    assert_eq!(
+        reason(stale),
+        ("interaction_required".into(), "agent_session_ended".into())
+    );
+    // A new, explicitly pinned terminal call still works.
+    let op = submit(&service, &data_root, args).unwrap();
+    assert_eq!(
+        text(&wait_terminal(&service, &id(&op)), "state"),
+        "completed"
+    );
+}
+
+#[test]
 fn test_terminal_unlock_replacing_agent_lease_withholds_completed_agent_output() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::new();

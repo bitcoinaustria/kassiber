@@ -677,10 +677,19 @@ fn execute_read_only_inner(
             Some(&agent_access_remediation()),
         );
     }
+    if entry.name == "ui.wallets.addresses" && !full_access(runtime.state) {
+        return tool_result_denied_with(
+            "agent_access_restricted",
+            Some(&PyStr::from(
+                "Sharing wallet addresses requires full agent access.",
+            )),
+            Some(&agent_access_remediation()),
+        );
+    }
     if !planned_auto_read && !is_advertised(entry, runtime.state) {
         return tool_result_denied("tool_not_advertised", None);
     }
-    match read(entry, call, runtime, host) {
+    match read(entry, call, runtime, host, planned_auto_read) {
         Ok(result) => result,
         Err(error) => {
             let denial = denial_for_ref(&error, Some(&entry.name));
@@ -695,6 +704,7 @@ fn read(
     call: &ParsedCall,
     runtime: &mut Runtime<'_>,
     host: &mut dyn ReadHost,
+    planned_auto_read: bool,
 ) -> Result<Value, ToolError> {
     validate_arguments(entry, &call.arguments)?;
     if entry.name == "read_skill_reference" {
@@ -787,6 +797,10 @@ fn read(
             )?,
         );
         payload = projections::partial_basis_for_ai(kind, payload);
+        if planned_auto_read && kind == "ui.report.blockers" {
+            payload =
+                projections::readiness_summary(payload, crate::planner::AUTO_CONTEXT_LIST_LIMIT);
+        }
         if SAFETY_COMPOSITES.contains(&kind) {
             if let Some(mut safety @ Value::Dict(_)) = get(&payload, "safety").cloned() {
                 let contacted = auto_sync_data.is_some();
@@ -811,7 +825,10 @@ fn read(
             let blockers = book.report_blockers(auto_sync_data.as_ref())?;
             result.push((
                 Key::from("auto_report_blockers"),
-                success("ui.report.blockers", blockers),
+                success(
+                    "ui.report.blockers",
+                    projections::refresh_failure_for_ai(&blockers),
+                ),
             ));
         }
         result.extend(metadata);

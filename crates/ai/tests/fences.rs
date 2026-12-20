@@ -26,6 +26,7 @@ struct FakeBook {
     written: Vec<Value>,
     audits: Vec<Value>,
     auto_sync: Option<Value>,
+    blockers: Option<Value>,
     previewed: Option<Result<Value, String>>,
     in_scope: bool,
     context: (Value, Value),
@@ -97,6 +98,9 @@ impl Book for FakeBook {
     }
     fn report_blockers(&mut self, auto_sync: Option<&Value>) -> Result<Value, ToolError> {
         self.reads.push("ui.report.blockers".into());
+        if let Some(snapshot) = &self.blockers {
+            return Ok(snapshot.clone());
+        }
         Ok(dict([("ready", Value::Bool(auto_sync.is_none()))]))
     }
     fn dataset_preview(&mut self, _arguments: &Value) -> Result<Value, ToolError> {
@@ -161,6 +165,7 @@ fn book() -> FakeBook {
         written: Vec::new(),
         audits: Vec::new(),
         auto_sync: None,
+        blockers: None,
         previewed: None,
         in_scope: true,
         context: (s("w1"), s("p1")),
@@ -354,6 +359,90 @@ fn mutating_and_unknown_tools_never_reach_the_read_executor() {
 }
 
 #[test]
+fn address_disclosure_needs_full_access_a_frozen_book_and_this_calls_consent() {
+    use kassiber_envelope::set;
+    let name = "ui_wallets_addresses";
+    let args = dict([
+        ("wallet", s("w")),
+        ("branch", Value::from(1)),
+        ("index", Value::from(7)),
+        ("count", Value::from(1)),
+    ]);
+    let mut fake = book();
+    let mut state = dict([("consented_call_ids", Value::List(vec![s("call_1")]))]);
+    for planned in [false, true] {
+        let denied = run(&mut fake, &mut state, name, args.clone(), planned);
+        assert_eq!(reason(&denied).as_deref(), Some("agent_access_restricted"));
+    }
+    set(&mut state, "provider_full_access", Value::Bool(true));
+    set(
+        &mut state,
+        "consented_call_ids",
+        Value::List(vec![s("other")]),
+    );
+    let denied = run(&mut fake, &mut state, name, args.clone(), false);
+    assert_eq!(reason(&denied).as_deref(), Some("consent_required"));
+    set(
+        &mut state,
+        "consented_call_ids",
+        Value::List(vec![s("call_1")]),
+    );
+    for (field, value) in [
+        ("export", Value::Bool(true)),
+        ("expected_scope", empty()),
+        ("path", s("file.csv")),
+        ("count", Value::from(21)),
+        ("count", Value::from(0)),
+        ("branch", Value::from(2)),
+        ("index", Value::from(2147483648_i64)),
+    ] {
+        let mut bad = args.clone();
+        set(&mut bad, field, value);
+        let denied = run(&mut fake, &mut state, name, bad, false);
+        assert_eq!(reason(&denied).as_deref(), Some("validation"), "{field}");
+    }
+    assert_eq!(fake.visits, 0);
+    let unbound = run(&mut fake, &mut state, name, args.clone(), false);
+    assert_eq!(reason(&unbound).as_deref(), Some("stale_context"));
+    set(&mut state, "scope_workspace_id", s("w1"));
+    set(&mut state, "scope_profile_id", s("p2"));
+    let switched = run(&mut fake, &mut state, name, args.clone(), false);
+    assert_eq!(reason(&switched).as_deref(), Some("stale_context"));
+    assert!(fake.reads.is_empty());
+
+    set(&mut state, "scope_profile_id", s("p1"));
+    let row = dict([
+        ("address", s("synthetic-address")),
+        ("index", Value::from(7)),
+        ("outputs", Value::from(3)),
+        ("coins", Value::from(1)),
+        ("balance_sat", Value::from(123)),
+        ("future_field", s("private-row")),
+    ]);
+    fake.payload = Some(dict([
+        ("wallet", s("w")),
+        ("network", s("bitcoin")),
+        ("branch", Value::from(1)),
+        ("start", Value::from(7)),
+        ("tip", Value::from(900000)),
+        ("epoch", Value::from(42)),
+        ("future_field", s("private-page")),
+        ("rows", Value::List(vec![row])),
+    ]));
+    let result = run(&mut fake, &mut state, name, args, false);
+    assert_eq!(fake.reads, ["ui.wallets.addresses:gui"]);
+    assert_eq!(get(&fake.read_args[0], "export"), Some(&Value::Bool(false)));
+    let output = model_output(&result);
+    assert!(output.contains("synthetic-address"), "{output}");
+    assert!(output.contains(r#""balance_msat":123000"#));
+    assert!(
+        !output.contains("private-")
+            && !output.contains("epoch")
+            && !output.contains("balance_sat")
+    );
+}
+
+#[test]
 fn evidence_inspection_needs_consent_for_this_call() {
     let name = "ui.source_funds.evidence.inspect";
     let args = || dict([("target_transaction", s("t")), ("attachment_id", s("a"))]);
@@ -522,7 +611,8 @@ fn on_device_only_tools_are_never_offered_to_other_providers() {
         .filter(|tool| on_device_only(tool.provider_name()))
         .map(|tool| tool.name.as_str())
         .collect();
-    assert_eq!(stripped.len(), 11);
+    assert_eq!(stripped.len(), 12);
+    assert!(stripped.contains(&"ui.wallets.addresses"));
     assert_eq!(strip_on_device_only(all.clone(), true).len(), all.len());
     // The executor refuses them too: after the scope check, as Python does,
     // and before any analysis read or reference.
@@ -601,6 +691,7 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         "ui.backends.query",
                         "ui.wallets.list",
                         "ui.wallets.utxos",
+                        "ui.wallets.addresses",
                         "ui.wallets.identify",
                         "ui.wallets.analyze_file",
                         "ui.wallets.sync",
@@ -1528,6 +1619,109 @@ fn dataset_imports_are_bound_to_the_completed_preview() {
 }
 
 #[test]
+fn failed_refresh_attaches_only_the_sync_blocker_to_other_tools() {
+    let mut fake = book();
+    fake.auto_sync = Some(dict([("ok", Value::Bool(false))]));
+    let snapshot = dict([
+        ("ready", Value::Bool(false)),
+        (
+            "blockers",
+            Value::List(vec![
+                dict([
+                    ("id", s("loan_return_unresolved")),
+                    ("group_count", 3.into()),
+                    ("transaction_id", s("collateral-row")),
+                ]),
+                dict([
+                    ("id", s("sync_failed")),
+                    ("severity", s("blocking")),
+                    ("sources", Value::List(vec![s("source-row")])),
+                ]),
+            ]),
+        ),
+        ("health", dict([("label", s("book-label"))])),
+    ]);
+    fake.blockers = Some(snapshot.clone());
+    let result = run(&mut fake, &mut empty(), "ui.rates.coverage", empty(), true);
+    let attachment = get(&result, "auto_report_blockers").unwrap();
+    assert_eq!(
+        get(attachment, "data"),
+        Some(&dict([
+            ("ready", Value::Bool(false)),
+            (
+                "blockers",
+                Value::List(vec![dict([
+                    ("id", s("sync_failed")),
+                    ("severity", s("blocking")),
+                ])])
+            ),
+        ]))
+    );
+
+    let direct = run(
+        &mut fake,
+        &mut empty(),
+        "ui.report.blockers",
+        empty(),
+        false,
+    );
+    assert_eq!(
+        get(get(&direct, "envelope").unwrap(), "data"),
+        Some(&snapshot)
+    );
+    assert!(get(&direct, "auto_report_blockers").is_none());
+}
+
+#[test]
+fn automatic_readiness_keeps_the_warning_and_reserves_collateral_details_for_direct_calls() {
+    let mut fake = book();
+    let snapshot = dict([
+        ("ready", Value::Bool(false)),
+        (
+            "blockers",
+            Value::List(vec![dict([
+                ("id", s("loan_return_unresolved")),
+                ("daemon_kind", s("ui.loans.list")),
+                ("transaction_id", s("collateral-row")),
+                ("group_count", 3.into()),
+            ])]),
+        ),
+    ]);
+    fake.blockers = Some(snapshot.clone());
+    let mut state = dict([(
+        "advertised_tools",
+        Value::List(vec![s("ui_report_blockers")]),
+    )]);
+    let mut records = Vec::new();
+    let context = kassiber_ai::executor::run_auto_reads(
+        &[kassiber_ai::planner::AutoRead {
+            name: "ui.report.blockers",
+            arguments: empty(),
+        }],
+        &mut Runtime {
+            data_root: "/data",
+            state: &mut state,
+        },
+        &mut fake,
+        &mut |record| records.push(record),
+        &|| false,
+    )
+    .unwrap();
+    for output in [context, model_output(&Value::List(records))] {
+        assert!(output.contains("loan_return_unresolved"));
+        assert!(output.contains("ui.loans.list"));
+        assert!(!output.contains("group_count"));
+        assert!(!output.contains("transaction_id"));
+        assert!(!output.contains("collateral-row"));
+    }
+    let direct = run(&mut fake, &mut state, "ui_report_blockers", empty(), false);
+    assert_eq!(
+        get(get(&direct, "envelope").unwrap(), "data"),
+        Some(&snapshot)
+    );
+}
+
+#[test]
 fn composite_reads_report_the_refresh_they_ran() {
     let failed = dict([("ok", Value::Bool(false)), ("reason", s("sync_failed"))]);
     for (auto_sync, contacted) in [(None, false), (Some(failed.clone()), true)] {
@@ -1770,6 +1964,39 @@ fn reversible_writes_name_the_call_that_takes_them_back() {
     );
     let data = get(get(&saved, "envelope").unwrap(), "data").unwrap();
     assert_eq!(get(data, "undo"), None);
+}
+
+#[test]
+fn group_creation_consent_explains_the_database_upgrade_before_writing() {
+    let mut fake = book();
+    let mut state = empty();
+    let mut runtime = Runtime {
+        data_root: "/data",
+        state: &mut state,
+    };
+    let entry = get_tool("ui.wallets.groups.save").unwrap();
+    let mut args = dict([
+        ("label", s("Family")),
+        ("members", Value::List(vec![s("one"), s("two")])),
+        ("revision", s("reviewed")),
+        ("expected_input_version", 1.into()),
+    ]);
+    for creating in [true, false] {
+        if !creating {
+            kassiber_envelope::set(&mut args, "group", s("existing"));
+        }
+        let call = ParsedCall::new("call_1", "ui.wallets.groups.save", args.clone());
+        let card = consent_request(entry, &call, &mut runtime, &mut fake).unwrap();
+        let summary = get(&card, "summary").unwrap();
+        let summary = kassiber_envelope::py_str(summary);
+        assert_eq!(
+            summary.contains("any book in this project database"),
+            creating
+        );
+        assert_eq!(summary.contains("even after ungrouping"), creating);
+        assert_eq!(summary.contains("older Rust builds"), creating);
+    }
+    assert!(fake.writes.is_empty() && fake.reads.is_empty());
 }
 
 #[test]

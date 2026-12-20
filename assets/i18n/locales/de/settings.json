@@ -1067,6 +1067,8 @@
     "saveBackend": "Backend speichern",
     "addSyncBackend": "Sync-Backend hinzufügen",
     "connectAndSave": "Verbinden & speichern",
+    "saveCancelled": "Speichern des Backends während des Verbindungstests abgebrochen.",
+    "saved": "Backend gespeichert.",
     "clnTestLog": "Die Read-only-Verbindung zu Core Lightning wird während des Wallet-Syncs geprüft.",
     "electrumTestFailed": "Electrum-Test fehlgeschlagen.",
     "httpTestFailed": "HTTP-Test fehlgeschlagen.",

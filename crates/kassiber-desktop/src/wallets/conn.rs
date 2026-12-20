@@ -11,6 +11,7 @@ use rune::Color;
 use serde_json::Value;
 
 use crate::app::App;
+use crate::i18n::t;
 use crate::theme::Tk;
 
 /// One `Connection` of the overview snapshot (camelCase keys as the daemon sends them).
@@ -170,8 +171,8 @@ impl Conn {
                 .as_deref()
                 .map(str::trim)
                 .filter(|x| !x.is_empty())
-                .unwrap_or("Backend endpoint")
-                .to_owned();
+                .map(str::to_owned)
+                .unwrap_or_else(|| t("connections:table.backendEndpoint"));
         }
         if let Some(fmt) = self
             .source_format
@@ -179,9 +180,7 @@ impl Conn {
             .map(str::trim)
             .filter(|x| !x.is_empty())
         {
-            return source_format_label(fmt)
-                .map(str::to_owned)
-                .unwrap_or_else(|| fmt.to_owned());
+            return source_format_label(fmt);
         }
         if self.sync_mode.as_deref() == Some("btcpay")
             || self.sync_source.as_deref() == Some("btcpay")
@@ -192,19 +191,21 @@ impl Conn {
             };
         }
         match self.kind.as_str() {
-            "xpub" | "descriptor" => "Wallet export",
-            "silent-payment" => "Silent Payments watch-only",
-            "address" => "Address list",
-            "samourai" => "Samourai watch-only",
+            "xpub" | "descriptor" => return t("connections:catalog.sources.descriptor.title"),
+            "silent-payment" => return t("connections:detail.syncMode.backendSilentPayment"),
+            "address" => return t("connections:catalog.sources.address-list.title"),
+            "samourai" => return t("connections:table.sourceType.samourai"),
             "core-ln" => "Core Lightning API",
             "lnd" => "LND API",
             "nwc" => "NWC API",
-            "cashu" => "Cashu wallet",
+            "cashu" => return t("connections:table.sourceType.cashu"),
             "btcpay" => "BTCPay API",
-            "csv" => "Generic CSV",
-            "bip329" => "BIP329 labels",
-            "custom" => "Custom source",
-            k => kind_label(k),
+            "csv" => return t("connections:table.sourceType.csv"),
+            "bip329" => return t("connections:catalog.sources.bip329.title"),
+            k => match kind_label(k) {
+                "Custom" => return t("connections:table.sourceType.custom"),
+                name => name,
+            },
         }
         .to_owned()
     }
@@ -345,10 +346,10 @@ pub fn kind_label(kind: &str) -> &'static str {
 }
 
 /// `sourceFormatLabels`.
-pub fn source_format_label(fmt: &str) -> Option<&'static str> {
-    Some(match fmt {
-        "csv" => "Generic CSV",
-        "json" => "Generic JSON",
+fn source_format_label(fmt: &str) -> String {
+    match fmt {
+        "csv" => return t("connections:table.sourceType.csv"),
+        "json" => return t("connections:table.sourceType.json"),
         "phoenix_csv" => "Phoenix CSV",
         "coinosv3_csv" => "coinos v3 CSV",
         "river_csv" => "River CSV",
@@ -360,12 +361,13 @@ pub fn source_format_label(fmt: &str) -> Option<&'static str> {
         "strike_csv" => "Strike CSV",
         "bitstamp_csv" => "Bitstamp CSV",
         "ledgerlive_csv" => "Ledger Live CSV",
-        "binance_supplemental_csv" => "Binance supplemental CSV",
-        "binance_history_csv" => "Binance Transaction History CSV",
-        "wasabi_bundle" => "Wasabi export",
-        "generic_ledger" => "Generic ledger",
-        _ => return None,
-    })
+        "binance_supplemental_csv" => return t("connections:table.sourceType.binanceSupplemental"),
+        "binance_history_csv" => return t("connections:table.sourceType.binanceHistory"),
+        "wasabi_bundle" => return t("connections:table.sourceType.wasabi"),
+        "generic_ledger" => return t("connections:catalog.sources.generic-ledger.title"),
+        _ => fmt,
+    }
+    .to_owned()
 }
 
 /// Cached parsed connections from the raw `ui.overview.snapshot` reply.

@@ -254,9 +254,8 @@ pub struct Ui {
     extensions: extensions::State,
     pub(crate) extension_write: Option<extensions::WriteReceipt>,
     pub backend: backend::BackendForm,
-    /// The request (kind + arguments) of each backend connection test in flight, oldest first;
-    /// kept outside the form, which starts over when it opens.
-    pub backend_tests: std::collections::VecDeque<String>,
+    /// Submitted writes outlive the editor so they can refresh the list on success.
+    backend_saves: Vec<backend::SaveRun>,
     pub aiform: aiform::AiForm,
     /// The form copy and tested values (`aiform::TestRun::target`) of each provider test in
     /// flight, oldest first; kept outside the forms, which start over each time they open.
@@ -270,6 +269,8 @@ pub struct Ui {
     pub sub: Option<subpage::Sub>,
     /// The discard prompt of a sub-page with changes: where leaving goes once confirmed.
     pub discard: Option<subpage::After>,
+    /// The latest destination waiting on a submission, bound to the requesting book.
+    pending_navigation: Option<(subpage::After, Value)>,
     /// A sub-page a deep link asked for, waiting on a read: (anchor, asked at).
     pub pending_page: Option<(&'static str, f64)>,
     /// What the preferences do outside the page (idle lock, OS notifications).
@@ -659,6 +660,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// `closeSettings`.
 pub fn close(app: &mut App) {
+    app.settings.pending_navigation = None;
     app.settings.extensions = Default::default();
     app.shell.settings_open = false;
     clear_query(app);
@@ -694,6 +696,7 @@ fn open_target(app: &mut App, i: usize, link: Option<&str>) -> bool {
         }
     }
     app.shell.popup = None;
+    app.settings.pending_navigation = None;
     app.shell.settings_open = true;
     clear_query(app);
     app.settings.pending_anchor = None;
@@ -2151,17 +2154,28 @@ mod tests {
             open_section(&mut a, "bitcoin#addBackend");
             a.settings.backend.name.text = "Edited".into();
             a.settings.backend.saving = true;
+            let id = backend::submit_save(&mut a, "ui.backends.create", json!({}), None);
             let intent = Intent::Navigate("/reports");
             dispatch(&mut a, &intent);
-            assert_eq!(a.settings.discard, Some(subpage::After::Native(intent)));
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
             if case == "cancel" {
                 back(&mut a);
+                assert_eq!(a.settings.discard, Some(subpage::After::Back));
+                back(&mut a);
                 assert!(a.settings.discard.is_none());
+                assert!(a.settings.pending_navigation.is_none());
             }
-            backend::on_reply(
-                &mut a,
+            a.deliver_as(
                 "settings.backend_save",
-                &crate::scene_reply(json!({}), (case == "failure").then_some("Failed")),
+                &id,
+                crate::scene_reply(json!({}), (case == "failure").then_some("Failed")),
             );
             subpage::poll(&mut a, &mut Tx::default());
             assert_eq!(a.settings.backend.open, case == "failure");
@@ -2175,6 +2189,140 @@ mod tests {
                     "/transactions"
                 }
             );
+        }
+    }
+
+    #[test]
+    fn backend_fields_stay_fixed_until_save_finishes() {
+        let mut rt = settings_runtime((980., 700.));
+        rt.state.navigate("/settings/bitcoin#addBackend");
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| tx.focus("set-be-name", true));
+        rt.frame(1. / 60.);
+        let original = rt.state.settings.backend.name.text.clone();
+        rt.update(|a, _| a.settings.backend.saving = true);
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.settings.backend.name.text, original);
+        rt.update(|a, tx| {
+            a.settings.backend.saving = false;
+            tx.focus("set-be-name", true);
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Text("changed".into()),
+            mods: Default::default(),
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.state.settings.backend.name.text.contains("changed"));
+    }
+
+    #[test]
+    fn paired_wallet_precedes_journal_processing_after_a_backend_save() {
+        let mut a = crate::app::tests::quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p"}), None),
+        );
+        open_section(&mut a, "bitcoin#addBackend");
+        a.settings.backend.name.text = "Node".into();
+        a.settings.backend.saving = true;
+        let id = backend::submit_save(
+            &mut a,
+            "ui.backends.create",
+            json!({}),
+            Some(json!({"backend":"Node"})),
+        );
+        subpage::leave(
+            &mut a,
+            subpage::After::Native(crate::native::intent::Intent::Action("process-journals")),
+        );
+        assert!(a.settings.pending_navigation.is_some());
+        assert!(a.settings.discard.is_none());
+        a.sent.clear();
+        a.deliver_as(
+            "settings.backend_save",
+            &id,
+            crate::scene_reply(json!({}), None),
+        );
+        subpage::poll(&mut a, &mut Tx::default());
+        let position = |name| a.sent.iter().position(|(kind, _)| kind == name).unwrap();
+        assert!(position("ui.wallets.create") < position("ui.journals.process"));
+    }
+
+    #[test]
+    fn late_backend_reply_cannot_release_another_editors_navigation() {
+        use crate::native::intent::{Intent, dispatch};
+
+        for error in [None, Some("Old save failed")] {
+            let mut a = crate::app::tests::quiet_app();
+            a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p"}), None),
+            );
+            let start = |a: &mut App, name: &str| {
+                open_section(a, "bitcoin#addBackend");
+                a.settings.backend.name.text = name.into();
+                a.settings.backend.saving = true;
+                backend::submit_save(
+                    a,
+                    "ui.backends.create",
+                    json!({"name":name}),
+                    Some(json!({"backend":name})),
+                )
+            };
+            let old = start(&mut a, "A");
+            subpage::leave(&mut a, subpage::After::Back);
+            subpage::discard_confirmed(&mut a);
+            let new = start(&mut a, "B");
+            let intent = Intent::Navigate("/reports");
+            dispatch(&mut a, &intent);
+            a.sent.clear();
+            a.deliver_as(
+                "settings.backend_save",
+                &old,
+                crate::scene_reply(json!({}), error),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert!(a.settings.backend.open && a.settings.backend.saving);
+            assert!(a.settings.backend.test_log.is_empty());
+            assert_eq!(a.toasts.last().unwrap().body.as_deref(), error);
+            assert_eq!(
+                a.toasts.last().unwrap().tone,
+                if error.is_some() {
+                    ToastTone::Error
+                } else {
+                    ToastTone::Success
+                }
+            );
+            assert!(a.settings.discard.is_none());
+            assert_eq!(
+                a.settings
+                    .pending_navigation
+                    .as_ref()
+                    .map(|(after, _)| after),
+                Some(&subpage::After::Native(intent))
+            );
+            let wallet = a.sent.iter().find(|(kind, _)| kind == "ui.wallets.create");
+            assert_eq!(
+                wallet.map(|(_, args)| &args["backend"]),
+                error.is_none().then_some(&json!("A"))
+            );
+            a.deliver_as(
+                "settings.backend_save",
+                &new,
+                crate::scene_reply(json!({}), None),
+            );
+            subpage::poll(&mut a, &mut Tx::default());
+            assert!(!showing(&a));
+            assert_eq!(a.route.path(), "/reports");
+            assert!(a.settings.backend_saves.is_empty());
         }
     }
 

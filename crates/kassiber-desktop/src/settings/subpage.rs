@@ -62,6 +62,27 @@ pub enum After {
     Native(crate::native::intent::Intent),
 }
 
+impl After {
+    fn journal_link(&self) -> bool {
+        matches!(
+            self,
+            Self::Native(crate::native::intent::Intent::Action("process-journals"))
+        )
+    }
+
+    fn in_scope(&self, app: &App) -> bool {
+        !self.journal_link()
+            || (super::showing(app)
+                && crate::native::intent::has_workspace(app)
+                && !app.switching())
+    }
+
+    // Recheck at confirmation too. A refresh may have started under the prompt.
+    fn allowed(&self, app: &App) -> bool {
+        self.in_scope(app) && !(self.journal_link() && (app.busy.syncing || app.busy.processing))
+    }
+}
+
 /// The page whose form is open, if any.
 pub fn active(app: &App) -> Option<Kind> {
     let s = &app.settings;
@@ -118,6 +139,7 @@ fn fingerprint(app: &App, kind: Kind) -> Vec<u64> {
                 h(&f.ln_cli.text),
                 h(&f.ln_dir.text),
                 h(&f.rpc_file.text),
+                h(&f.parallel),
             ]
         }
         Kind::AiProvider => {
@@ -186,6 +208,7 @@ pub fn changes(app: &App) -> usize {
 /// section and records what "unchanged" means.
 pub fn opened(app: &mut App, kind: Kind, trigger: Option<String>) {
     let baseline = fingerprint(app, kind);
+    app.settings.pending_navigation = None;
     app.settings.select = None;
     app.settings.discard = None;
     app.settings.sub = Some(Sub {
@@ -235,8 +258,20 @@ pub fn adopt(app: &mut App, before: Option<Vec<u64>>) {
 
 /// Shuts the open page (its form state is dropped with the flag; nothing is sent).
 pub fn close_page(app: &mut App) {
+    if app.settings.backend.open && app.settings.backend.save_after_test && super::showing(app) {
+        app.toast(
+            crate::app::ToastTone::Info,
+            &t("settings:backendModal.saveCancelled"),
+            None,
+            None,
+        );
+    }
     let s = &mut app.settings;
     s.backend.open = false;
+    s.backend.save_after_test = false;
+    s.backend.saving = false;
+    s.backend.test_run = None;
+    s.backend.save_ticket = None;
     // The certificate dialog goes with its page: a fetch or trust still running answers nobody.
     s.backend.cert = Default::default();
     s.aiform.open = false;
@@ -256,6 +291,9 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
         return false;
     }
     if app.reports.books.submitting {
+        if matches!(after, After::Native(_) | After::Link(_) | After::Section(_)) {
+            defer(app, after);
+        }
         return true;
     }
     if crate::reports::books::settings::page_changed(app) {
@@ -265,16 +303,28 @@ pub(super) fn guard_book(app: &mut App, after: After) -> bool {
     false
 }
 
+fn defer(app: &mut App, after: After) {
+    app.settings.pending_navigation = Some((after, app.expected_scope()));
+}
+
 /// Leaves the open page: at once when nothing changed, else after the discard prompt.
 pub fn leave(app: &mut App, after: After) {
-    if app.settings.discard.is_some() {
+    if app.settings.discard.is_some() || !after.allowed(app) {
         return;
     }
+    app.settings.pending_navigation = None;
     if active(app).is_none() {
         if matches!(after, After::Close | After::Native(_)) && guard_book(app, after.clone()) {
             return;
         }
         finish(app, after);
+        return;
+    }
+    let backend = &app.settings.backend;
+    // Wait through both the test and the write. Only an explicit exit
+    // should offer to discard a draft while its save is still pending.
+    if backend.open && backend.saving && matches!(after, After::Native(_) | After::Link(_)) {
+        defer(app, after);
         return;
     }
     if changes(app) > 0 {
@@ -294,19 +344,31 @@ pub(super) fn saved(app: &mut App) {
     if let Some(after) = after
         && super::showing(app)
     {
-        finish(app, after);
+        if after.allowed(app) {
+            finish(app, after);
+        } else {
+            defer(app, after);
+        }
     }
 }
 
 /// "Discard" in the prompt.
 pub fn discard_confirmed(app: &mut App) {
-    if let Some(after) = app.settings.discard.take() {
-        if super::current(app) == super::BOOK {
-            crate::reports::books::settings::close_page(app);
+    let Some(after) = app.settings.discard.take() else {
+        return;
+    };
+    if !after.allowed(app) {
+        if after.in_scope(app) {
+            // Still our journal link, but busy. Keep the draft and ask again when idle.
+            defer(app, after);
         }
-        close_page(app);
-        finish(app, after);
+        return;
     }
+    if super::current(app) == super::BOOK {
+        crate::reports::books::settings::close_page(app);
+    }
+    close_page(app);
+    finish(app, after);
 }
 
 fn finish(app: &mut App, after: After) {
@@ -327,6 +389,19 @@ fn finish(app: &mut App, after: After) {
 /// Every frame (with `Tx`): a page closed by its own flow (saved, deleted) drops its frame;
 /// a page just opened takes focus.
 pub fn poll(app: &mut App, tx: &mut rune::Tx) -> bool {
+    if let Some((after, scope)) = &app.settings.pending_navigation {
+        if !super::showing(app) || app.switching() || *scope != app.expected_scope() {
+            app.settings.pending_navigation = None;
+        } else if !app.reports.books.submitting
+            && !app.settings.backend.saving
+            && app.settings.discard.is_none()
+            && after.allowed(app)
+        {
+            let after = after.clone();
+            leave(app, after);
+            return true;
+        }
+    }
     let kind = active(app);
     let mut changed = false;
     match (kind, app.settings.sub.as_ref()) {

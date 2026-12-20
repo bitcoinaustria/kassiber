@@ -7,6 +7,7 @@ pub(super) struct Editor {
     pub saving: bool,
     pub confirm: bool,
     options: Value,
+    has_draft: bool,
     name: TextEdit,
     query: TextEdit,
     choices: Vec<Account>,
@@ -23,6 +24,24 @@ impl Editor {
         }
     }
 
+    /// Keep the user's input, but never let it authorize a write against a
+    /// snapshot the user has not seen. An already submitted save owns its ticket.
+    pub(super) fn invalidate(&mut self) {
+        self.options = Value::Null;
+        self.choices.clear();
+        self.confirm = false;
+        if !self.saving {
+            self.loading = None;
+            self.error = Some("changed");
+        }
+    }
+
+    fn warn_compatibility(&self) -> bool {
+        self.options["activates_group_schema"]
+            .as_bool()
+            .unwrap_or(self.group.is_none())
+    }
+
     fn load(&mut self, data: &Value) {
         let Ok(choices) = serde_json::from_value::<Vec<Account>>(data["accounts"].clone()) else {
             self.error = Some("unsupported");
@@ -36,12 +55,22 @@ impl Editor {
             return;
         }
         self.options = data.clone();
-        self.name = TextEdit::new(data["label"].as_str().unwrap_or_default());
-        self.selected = choices
-            .iter()
-            .filter(|c| c.selected && c.available)
-            .map(|c| c.wallet.clone())
-            .collect();
+        if self.has_draft {
+            // A selected account may now be unavailable or in a different
+            // group. Show all the updated choices for review, without a filter.
+            self.query = TextEdit::default();
+            self.selected
+                .retain(|id| choices.iter().any(|c| c.available && c.wallet == *id));
+        } else {
+            self.name = TextEdit::new(data["label"].as_str().unwrap_or_default());
+            self.selected = choices
+                .iter()
+                .filter(|c| c.selected && c.available)
+                .map(|c| c.wallet.clone())
+                .collect();
+            self.has_draft = true;
+        }
+        self.error = None;
         self.choices = choices;
     }
 
@@ -96,6 +125,22 @@ impl Editor {
     }
 }
 
+fn reload(a: &mut App) {
+    let state = &a.wallets.account_groups;
+    let Some(e) = state.editor.as_ref() else {
+        return;
+    };
+    if !state.current(a) || e.loading.is_some() {
+        return;
+    }
+    let group = e.group.clone();
+    let ticket = options(a, group.as_deref());
+    if let Some(e) = &mut a.wallets.account_groups.editor {
+        e.loading = Some(ticket);
+        e.error = None;
+    }
+}
+
 fn save(a: &mut App) {
     let state = &a.wallets.account_groups;
     if !state.current(a) {
@@ -120,9 +165,17 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
     e.saving = false;
     if r.error.is_some() {
         e.confirm = false;
+        if e.options.is_null() && tag.ends_with("save")
+            || matches!(
+                r.error_detail["code"].as_str(),
+                Some("wallet_accounts_changed" | "stale_context")
+            )
+        {
+            e.invalidate();
+            return;
+        }
         e.error = Some(match r.error_detail["code"].as_str() {
             Some("wallet_accounts_duplicate") => "duplicate",
-            Some("wallet_accounts_changed" | "stale_context") => "changed",
             _ if tag.ends_with("options") => "unsupported",
             _ => "invalid",
         });
@@ -309,6 +362,15 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
         if e.selected.len() < 2 {
             body = body.child(ui::helper(tk, &key("minimum")));
         }
+        if e.warn_compatibility() {
+            body = body.child(
+                text(key("compatibility"))
+                    .color(tk.warn.text)
+                    .font(tk.tsm(400.))
+                    .wrap()
+                    .w_full(),
+            );
+        }
         let mut footer = row().w_full().center_y().gap(tk.r(0.5));
         if e.group.is_some() {
             footer = footer.child(
@@ -344,8 +406,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     if let Some(error) = e.error {
         body = body.child(crate::ui::error_line(tk, key(error)));
-        if error == "changed" {
-            let group = e.group.clone();
+        if error == "changed" || error == "unsupported" {
             body = body.child(
                 button(
                     tk,
@@ -356,7 +417,7 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
                     &key("reload"),
                     true,
                 )
-                .on_press(move |a: &mut App| manage(a, group.clone())),
+                .on_press(reload),
             );
         }
     }
@@ -375,6 +436,146 @@ pub(super) fn mount(a: &App, tk: &Tk, layer: &mut Vec<El>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{
+        Privacy, Route,
+        tests::{inject_ticket, quiet_app},
+    };
+
+    fn editing() -> App {
+        let mut a = quiet_app();
+        a.route = Route("/connections".into());
+        a.prefs.privacy = Privacy::Normal;
+        a.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(json!({"activeProfileId":"p","activeWorkspaceId":"w"}), None),
+        );
+        a.reads.insert(
+            "ui.overview.snapshot".into(),
+            crate::scene_reply(json!({}), None),
+        );
+        let mut e = Editor {
+            group: Some("g".into()),
+            ..Default::default()
+        };
+        e.load(
+            &json!({"group":"g","revision":"orig","input_version":1,"label":"Family","accounts":[
+                {"wallet":"a","name":"First","available":true,"selected":true},
+                {"wallet":"b","name":"Second","available":true,"selected":true},
+                {"wallet":"c","name":"Third","available":true}
+            ]}),
+        );
+        e.name = TextEdit::new("Draft");
+        e.toggle("b");
+        e.toggle("c");
+        assert!(e.can_save());
+        a.wallets.account_groups = State {
+            generation: Some(a.book_generation),
+            scope: a.expected_scope(),
+            editor: Some(e),
+            ..Default::default()
+        };
+        a
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_draft_but_requires_review_of_current_options() {
+        let mut a = editing();
+        a.wallets.account_groups.editor.as_mut().unwrap().confirm = true;
+        a.book_generation += 1;
+        assert!(poll(&mut a));
+        let e = a.wallets.account_groups.editor.as_ref().unwrap();
+        assert_eq!(e.name.text, "Draft");
+        assert!(!e.confirm);
+        assert!(e.request().is_none());
+        save(&mut a);
+        assert_eq!(a.sent.last().unwrap().0, "ui.wallets.groups.list");
+        reload(&mut a);
+        assert_eq!(a.sent.last().unwrap().0, "ui.wallets.groups.options");
+        let (id, ticket) = inject_ticket(
+            &mut a,
+            "ui.wallets.groups.options",
+            "wallets.groups.options",
+        );
+        a.wallets.account_groups.editor.as_mut().unwrap().loading = Some(ticket);
+        a.deliver_as(
+            "wallets.groups.options",
+            &id,
+            crate::scene_reply(
+                json!({"group":"g","revision":"new","input_version":2,"label":"Family","accounts":[
+                    {"wallet":"a","name":"First","available":true,"selected":true},
+                    {"wallet":"b","name":"Second","available":true,"selected":true},
+                    {"wallet":"c","name":"Third","available":true}
+                ]}),
+                None,
+            ),
+        );
+        let e = a.wallets.account_groups.editor.as_mut().unwrap();
+        let (kind, args) = e.request().unwrap();
+        assert_eq!(kind, "ui.wallets.groups.save");
+        assert_eq!(args["label"], "Draft");
+        assert_eq!(args["members"], json!(["a", "c"]));
+        assert_eq!(args["revision"], "new");
+        assert_eq!(args["expected_input_version"], 2);
+        e.invalidate();
+        e.load(
+            &json!({"group":"g","revision":"next","input_version":3,"label":"Family","accounts":[
+                {"wallet":"a","name":"First","available":true,"selected":true},
+                {"wallet":"b","name":"Second","available":true,"selected":true}
+            ]}),
+        );
+        assert_eq!(e.selected, BTreeSet::from(["a".to_owned()]));
+        assert!(!e.can_save());
+    }
+
+    #[test]
+    fn a_refresh_preserves_the_submitted_write_ticket_until_it_answers() {
+        let mut a = editing();
+        let (id, ticket) = inject_ticket(&mut a, "ui.wallets.groups.save", "wallets.groups.save");
+        let e = a.wallets.account_groups.editor.as_mut().unwrap();
+        e.saving = true;
+        e.loading = Some(ticket);
+        a.book_generation += 1;
+        assert!(poll(&mut a));
+        a.deliver_as(
+            "wallets.groups.save",
+            &id,
+            crate::scene_reply(json!({}), Some("Failed")),
+        );
+        let e = a.wallets.account_groups.editor.as_ref().unwrap();
+        assert!(!e.saving && e.loading.is_none());
+        assert_eq!(e.name.text, "Draft");
+        assert_eq!(e.error, Some("changed"));
+        assert!(e.request().is_none());
+    }
+
+    #[test]
+    fn drafts_never_cross_a_book_change_mask_or_navigation() {
+        for case in ["book", "profile", "masked", "locked", "left"] {
+            let mut a = editing();
+            a.book_generation += 1;
+            match case {
+                "book" => a.wallets.account_groups.scope["workspace_id"] = json!("other"),
+                "profile" => a.wallets.account_groups.scope["profile_id"] = json!("other"),
+                "masked" => a.prefs.privacy = Privacy::HideAmounts,
+                "locked" => a.locked = true,
+                _ => a.route = Route("/transactions".into()),
+            }
+            assert!(poll(&mut a));
+            assert!(a.wallets.account_groups.editor.is_none(), "{case}");
+        }
+    }
+
+    #[test]
+    fn new_groups_warn_before_activating_the_schema_even_with_older_options() {
+        let mut e = Editor::default();
+        e.load(&json!({"group":null,"revision":"r","input_version":1,"accounts":[]}));
+        assert!(e.warn_compatibility());
+        e.options["activates_group_schema"] = json!(true);
+        assert!(e.warn_compatibility());
+        e.options["activates_group_schema"] = json!(false);
+        assert!(!e.warn_compatibility());
+    }
+
     #[test]
     fn edit_uses_reviewed_membership_and_version_and_confirms_dissolution_separately() {
         let mut e = Editor {

@@ -20,6 +20,7 @@ pub(crate) enum Zoom {
 pub(crate) struct Viewer {
     page: u64,
     ticket: Option<Ticket>,
+    collateral: Option<String>,
     sheets: Vec<Sheet>,
     detail: Option<(u64, Image)>,
     layout: Option<Layout>,
@@ -183,6 +184,7 @@ impl Viewer {
         Self {
             page,
             ticket: Some(ticket),
+            collateral: None,
             zoom,
             status_pending: previous
                 .is_none_or(|(p, keep_status)| !keep_status || p.layout.is_none()),
@@ -216,6 +218,12 @@ impl Viewer {
         let mut next = Self {
             page: self.page,
             ticket: None,
+            collateral: reply.error.as_ref().and_then(|_| {
+                super::report::model::collateral_target(
+                    &reply.error_detail["code"],
+                    &reply.error_detail["details"],
+                )
+            }),
             zoom: self.zoom,
             sheets: Vec::new(),
             detail: None,
@@ -770,11 +778,23 @@ impl Viewer {
         ready: bool,
     ) -> El {
         if self.failed() {
-            return body
-                .padding(tk.page_pad())
-                .gap(tk.section_gap())
-                .child(crate::ui::error_box(tk, t("reports:print.failed")));
+            return body.padding(tk.page_pad()).gap(tk.section_gap()).child(
+                if let Some(id) = &self.collateral {
+                    use super::report::blockers::{Action, notice};
+                    notice(
+                        tk,
+                        "print-collateral",
+                        &t("reports:readiness.coreBlocked.title"),
+                        &t("reports:readiness.loanReturn"),
+                        Some(Action::Collateral(id.clone())),
+                        None,
+                    )
+                } else {
+                    crate::ui::error_box(tk, t("reports:print.failed"))
+                },
+            );
         }
+
         // The report template starts on portrait A4. Use only its paper
         // geometry until the service returns the actual page dimensions.
         let (aspect, natural_width) = self

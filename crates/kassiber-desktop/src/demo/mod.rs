@@ -13,7 +13,7 @@
 //!   database), and each new copy carries over the providers set up in the one before it, so
 //!   a provider paired in the demo stays paired across Reset demo and Leave demo.
 //! - The demo never becomes the remembered book: while it is open the preferences file keeps
-//!   the real book's identity and route (`persisted_identity`, `persisted_route`), and leaving
+//!   the real book's launch target and route (`persisted_book`, `persisted_route`), and leaving
 //!   restores the daemon's previous data root. The copy stays on disk until the next **Try the
 //!   demo**, which carries its providers into the new copy and then removes it.
 //! - **Every way out is the same.** The demo's preference files travel with the daemon switch
@@ -37,7 +37,7 @@ use crate::app::{App, ToastTone};
 use crate::assistant::model::RowId;
 use crate::i18n::t;
 use crate::icons as I;
-use crate::onboarding::model::Identity;
+use crate::onboarding::model::{Identity, LaunchBook};
 use crate::theme::Tk;
 use crate::ui::ic;
 
@@ -95,7 +95,7 @@ pub struct Session {
 #[derive(Clone, Debug, Default)]
 pub struct Saved {
     root: Option<PathBuf>,
-    identity: Option<Identity>,
+    book: Option<LaunchBook>,
     route: String,
     /// The assistant's model choice (`assistant.selection`) and the row it was made on
     /// (`assistant.selection_row`): the demo starts without one and leaving gives this one back.
@@ -167,11 +167,12 @@ impl Demo {
     }
 }
 
-/// The identity the preferences file keeps: the real book's while the demo is open.
-pub fn persisted_identity(app: &App) -> Option<Identity> {
-    match (&app.demo.active, &app.demo.saved) {
-        (Some(_), Some(saved)) => saved.identity.clone(),
-        _ => app.onboarding.identity.clone(),
+/// The demo never replaces the real launch target, even on a reset.
+pub fn persisted_book(app: &App) -> Option<LaunchBook> {
+    if app.demo.active.is_some() {
+        app.demo.saved.as_ref()?.book.clone()
+    } else {
+        app.onboarding.identity.as_ref().map(Identity::launch_book)
     }
 }
 
@@ -418,7 +419,7 @@ fn open(app: &mut App, session: Session, handoff: Option<ChildStdin>) {
     } else {
         Some(Saved {
             root: app.daemon.launch.data_root.clone(),
-            identity: app.onboarding.identity.clone(),
+            book: persisted_book(app),
             route: app.route.0.clone(),
             selection: app.assistant.selection.clone(),
             selection_row: app.assistant.selection_row.clone(),
@@ -536,9 +537,9 @@ pub fn leave_then(app: &mut App, then: Then) {
                 ended(app);
             }
             match then {
-                Then::Restore => match saved.identity {
+                Then::Restore => match saved.book {
                     Some(identity) => {
-                        crate::onboarding::enter_app(app, identity);
+                        crate::onboarding::enter_app(app, identity.resume());
                         if !saved.route.is_empty() && saved.route != "/" {
                             app.navigate(&saved.route);
                         }
@@ -554,8 +555,8 @@ pub fn leave_then(app: &mut App, then: Then) {
                     app.launch.explicit_root = explicit;
                 }
                 Then::SelectProject(id) => {
-                    if let Some(identity) = saved.identity {
-                        crate::onboarding::enter_app(app, identity);
+                    if let Some(identity) = saved.book {
+                        crate::onboarding::enter_app(app, identity.resume());
                     }
                     crate::shell::books::select_project(app, &id);
                 }
@@ -1038,6 +1039,9 @@ mod tests {
         app.onboarding.seed_explicit = true;
         app.onboarding.identity = Some(Identity {
             name: "Home".into(),
+            workspace: "Private workspace".into(),
+            encrypted: true,
+            imported: Some(crate::persist::model::book_key(app.daemon.data_root())),
             ..Identity::default()
         });
         app.route = Route("/transactions".into());
@@ -1086,6 +1090,24 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_demo_started_from_welcome_leaves_no_launch_target() {
+        let mut app = stub_app();
+        app.onboarding.identity = None;
+        app.route = Route("/".into());
+        let session = copy("welcome");
+        open(&mut app, session.clone(), None);
+        app.settle(Duration::from_secs(20));
+        assert!(app.demo.active.is_some());
+        assert!(persisted_book(&app).is_none());
+        leave(&mut app);
+        app.settle(Duration::from_secs(20));
+        assert!(crate::onboarding::shows(&app));
+        assert!(persisted_book(&app).is_none());
+        remove_copy(&session.state_root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn every_way_out_leaves_the_demo_completely() {
         for exit in [
             Exit::Leave,
@@ -1111,8 +1133,10 @@ mod tests {
             assert_eq!(app.daemon.launch.env, session.env);
             assert_eq!(app.daemon.data_root(), Some(session.data_root.as_path()));
             assert_eq!(
-                persisted_identity(&app).map(|i| i.name),
-                Some("Home".into()),
+                persisted_book(&app).unwrap().resume().imported,
+                Some(crate::persist::model::book_key(Some(Path::new(
+                    "home-book"
+                )))),
                 "the real book stays the remembered one"
             );
             assert_eq!(persisted_route(&app), "/transactions");
@@ -1182,9 +1206,12 @@ mod tests {
             assert_ne!(app.daemon.pid(), demo_pid);
             match exit {
                 Exit::Leave => {
+                    let home = app.onboarding.identity.as_ref().unwrap();
+                    assert!(home.is_encrypted());
+                    assert!(home.name.is_empty() && home.workspace.is_empty());
                     assert_eq!(
-                        app.onboarding.identity.as_ref().map(|i| i.name.as_str()),
-                        Some("Home")
+                        home.imported,
+                        Some(crate::persist::model::book_key(app.daemon.data_root()))
                     );
                     assert_eq!(app.route.path(), "/transactions");
                 }
@@ -1248,8 +1275,10 @@ mod tests {
         assert!(!pending.exists());
         assert!(!first.state_root.exists());
         assert_eq!(
-            persisted_identity(&app).map(|i| i.name),
-            Some("Home".into())
+            persisted_book(&app).unwrap().resume().imported,
+            Some(crate::persist::model::book_key(Some(Path::new(
+                "home-book"
+            ))))
         );
         leave(&mut app);
         app.settle(Duration::from_secs(20));
