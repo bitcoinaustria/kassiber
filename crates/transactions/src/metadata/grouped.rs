@@ -13,6 +13,8 @@ pub struct GroupedUpdate {
     pub tags: Option<Value>,
     pub excluded: Option<Value>,
     pub pricing: Option<PricingUpdate>,
+    /// Standalone edit of the evidence for an existing manual price.
+    pub pricing_evidence: Option<Value>,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,
     pub at_regime: Option<Value>,
@@ -591,6 +593,19 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
     }
     if let Some(input) = &input.pricing {
         updates.extend(pricing(conn, scope, &tx, input)?);
+    }
+    if let Some(reference) = &input.pricing_evidence {
+        if input.pricing.is_some() || text(&tx, "pricing_source_kind") != "manual_override" {
+            return Err(AppError::new(
+                "validation",
+                "A separate evidence edit requires an existing manual price.",
+            ));
+        }
+        let reference = optional(reference, "pricing_external_ref", 500)?;
+        updates.insert(
+            "pricing_external_ref".into(),
+            reference.map_or(Value::Null, s),
+        );
     }
     let source = history::source(&input.source)?;
     let reason = input

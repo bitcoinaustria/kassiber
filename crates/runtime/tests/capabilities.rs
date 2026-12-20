@@ -170,6 +170,10 @@ fn tables_match_python() {
         ("ui.wallets.output_descriptor", "wallets.reveal_descriptor"),
         ("ui.wallets.sync_checked", "ui.wallets.sync"),
         (
+            "ui.reports.export_austrian_e1kv_pdf_checked",
+            "ui.reports.export_austrian_e1kv_pdf",
+        ),
+        (
             "ui.connections.exchange.create",
             "ui.connections.btcpay.create",
         ),

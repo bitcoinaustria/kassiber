@@ -88,7 +88,7 @@ pub fn on_leave(app: &mut App, from: &str) {
 /// Every daemon reply; act only on this area's own request tags (`"reports.…"`).
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if let Some(rest) = tag.strip_prefix("reports.") {
-        if matches!(tag, "reports.report.export" | "reports.ledger.exit.export") {
+        if tag == "reports.ledger.exit.export" {
             report::print::exported(app, tag, r);
         }
         match rest.split('.').next() {

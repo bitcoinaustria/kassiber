@@ -61,7 +61,15 @@ the authoritative tax handoff.
 `ui.reports.export_austrian_e1kv_pdf` covers the entire book for the filing
 year. It rejects wallet filters. Its optional `include_snapshot` flag defaults
 to false and adds a dated appendix of today's holdings. The year's movements
-are always separate. PDF preview accepts the same options.
+are always separate. PDF preview accepts the same options. An omitted or
+null snapshot option means no appendix in both cases.
+
+The desktop writes through `ui.reports.export_austrian_e1kv_pdf_checked` only.
+It requires that kind in `daemon.ready` and sends an explicit boolean.
+The checked route uses the same book, readiness and export checks. Older
+daemons cannot silently ignore the selection. The desktop verifies the
+returned filing year, scope and `sections` (including whether
+`bestandsuebersicht` is present) before offering the saved PDF.
 
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
@@ -1136,7 +1144,13 @@ The same grouped save accepts `review_status`, `taxable`, `at_regime`,
 `pricing_external_ref`. Omitted fields preserve authored state; explicit null
 clears nullable note/review/tax fields. Null tags preserve the current set,
 while an empty array clears it. Prices must be finite decimals and preserve
-their exact scale; missing rate/value is derived from the observed amount.
+their exact scale. For a manual sale, derive the missing rate or proceeds
+from the principal after subtracting any included network fee. An unknown
+included fee or a fee-only debit requires a unit rate. For an existing
+manual price, sending only `pricing_source_kind: "manual_override"` and
+`pricing_external_ref` as pricing fields changes only the evidence reference.
+A null reference clears it. Both exact prices retain their stored values,
+including an absent total.
 Exclusion preserves active custody evidence and kind overrides validate the
 observed direction. One real save appends one audit event atomically with all
 changes and journal invalidation; no-op saves append nothing.

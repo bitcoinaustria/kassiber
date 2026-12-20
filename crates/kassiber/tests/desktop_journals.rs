@@ -589,6 +589,104 @@ fn journals_quarantine_resolve_matches_python_envelope_and_book() {
     }
 }
 
+#[test]
+fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
+    const UPDATE: &str = "ui.transactions.metadata.update";
+    for (amount, included, price, conflict) in [
+        (
+            310000000,
+            1,
+            r#""fiat_value":"650""#,
+            r#""fiat_rate":"216666.66666666666","fiat_value":"650""#,
+        ),
+        (
+            0,
+            0,
+            r#""fiat_rate":"65000""#,
+            r#""fiat_rate":"65000","fiat_value":"6.5""#,
+        ),
+    ] {
+        let desk = journal_desk("manual_evidence", "plain-blocked-processed");
+        desk.change(&format!(
+            "UPDATE transactions SET direction='outbound',amount={amount},fee=10000000,
+             amount_includes_fee={included},pricing_source_kind='generic_import' WHERE id='a'"
+        ));
+        let mut daemon = Daemon::spawn(&desk, &[]);
+        daemon.step("open", "status", None);
+        let evidence = r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_external_ref":" receipt "}"#;
+        // A stale editor must not overwrite an import's own reference.
+        let stale = daemon.step("stale", UPDATE, Some(evidence));
+        assert_eq!(
+            path(&stale, &["error", "code"]).and_then(text),
+            Some("validation")
+        );
+        let manual = |fields: &str| {
+            format!(r#"{{"transaction":"a","pricing_source_kind":"manual_override",{fields}}}"#)
+        };
+        let original = daemon.step("price", UPDATE, Some(&manual(price)));
+        assert_eq!(kind_of(&original), UPDATE, "{original:?}");
+        let rate = path(&original, &["data", "fiat_rate_exact"])
+            .and_then(text)
+            .unwrap();
+        if included == 1 {
+            assert!(rate.starts_with("216666.66666666666666"));
+        } else {
+            assert_eq!(rate, "65000");
+            assert_eq!(
+                path(&original, &["data", "fiat_value_exact"]),
+                Some(&Value::Null)
+            );
+        }
+        let invalid = daemon.step("conflict", UPDATE, Some(&manual(conflict)));
+        assert_eq!(
+            path(&invalid, &["error", "code"]).and_then(text),
+            Some("validation")
+        );
+        for (id, args, expected) in [
+            ("attach", evidence, Some("receipt")),
+            (
+                "clear",
+                r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_external_ref":null}"#,
+                None,
+            ),
+        ] {
+            let result = daemon.step(id, UPDATE, Some(args));
+            assert_eq!(kind_of(&result), UPDATE, "{result:?}");
+            assert_eq!(
+                path(&result, &["data", "pricing_external_ref"]).and_then(text),
+                expected
+            );
+            for key in [
+                "fiat_rate_exact",
+                "fiat_value_exact",
+                "fiat_rate",
+                "fiat_value",
+                "pricing_source_kind",
+            ] {
+                assert_eq!(
+                    path(&result, &["data", key]),
+                    path(&original, &["data", key]),
+                    "{key}"
+                );
+            }
+            let event = path(&result, &["data", "history_event_id"])
+                .and_then(text)
+                .unwrap();
+            let fields: String = desk
+                .connection()
+                .query_row(
+                    "SELECT group_concat(field) FROM transaction_edit_fields WHERE event_id=?",
+                    [event],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(fields, "pricing_external_ref");
+        }
+        daemon.step("stop", "daemon.shutdown", None);
+        daemon.exit_cleanly();
+    }
+}
+
 // --- quarantine root causes (tests/test_rust_quarantine_groups.py) ---
 
 /// `a` is a root waiting rows name; `b` and `s` wait on it; `i` is

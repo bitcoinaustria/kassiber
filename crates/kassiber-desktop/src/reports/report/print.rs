@@ -373,7 +373,7 @@ fn selection(app: &App, form: Form) -> Option<Selection> {
             let report = match kind {
                 "ui.reports.export_summary_pdf" => "summary",
                 "ui.reports.export_pdf" => "full",
-                "ui.reports.export_austrian_e1kv_pdf" => "austrian_e1kv",
+                super::CHECKED_FILING => "austrian_e1kv",
                 "ui.reports.export_wealth_pdf" => "wealth",
                 _ => return None,
             };
@@ -3027,6 +3027,76 @@ mod tests {
             env: vec![],
         });
         (app, root, file)
+    }
+
+    #[test]
+    fn filing_save_requires_checked_daemon_and_matching_sections() {
+        use super::super::{CHECKED_FILING, request, send_export};
+        let (mut app, root, file) = book_with_pdf();
+        // Record requests without starting a real sidecar. Inject its answers below.
+        app.daemon = crate::daemon::Supervisor::new(crate::daemon::Launch {
+            data_root: Some(root.join("data")),
+            explicit_root: false,
+            bin_flag: None,
+            binary: "kassiber".into(),
+            env: vec![],
+        });
+        app.daemon_error = None;
+        app.daemon_ready = Some(json!({"supported_kinds":["ui.reports.export_austrian_e1kv_pdf"]}));
+        let sent = app.sent.len();
+        for draft in [false, true] {
+            let (kind, args) = request(&app.reports.report, Fmt::Pdf, 2026, true, draft);
+            send_export(&mut app, Fmt::Pdf, 2026, draft, kind, args);
+            assert!(app.reports.report.active.is_none());
+            assert_eq!(app.sent.len(), sent);
+        }
+
+        app.daemon_ready = Some(json!({"supported_kinds":[CHECKED_FILING]}));
+        let filing = "austrian_e1kv";
+        let plain = || json!(["steuerformulare"]);
+        let appendix = || json!(["steuerformulare", "bestandsuebersicht"]);
+        for (requested, scope, year, sections, valid) in [
+            (false, filing, 2026, Value::Null, false),
+            (false, filing, 2026, json!([]), false),
+            (false, filing, 2026, appendix(), false),
+            (true, filing, 2026, plain(), false),
+            (false, "summary", 2026, plain(), false),
+            (true, filing, 2025, appendix(), false),
+            (false, filing, 2026, plain(), true),
+            (true, filing, 2026, appendix(), true),
+        ] {
+            app.daemon_error = None;
+            let before = app.sent.len();
+            app.reports.report.filing_snapshot_year = requested.then_some(2026);
+            let (kind, args) = request(&app.reports.report, Fmt::Pdf, 2026, true, false);
+            send_export(&mut app, Fmt::Pdf, 2026, false, kind, args);
+            assert_eq!(app.sent.len(), before + 1);
+            assert_eq!(app.sent.last().unwrap().0, CHECKED_FILING);
+            app.reports.report.filing_snapshot_year = (!requested).then_some(2026);
+            let reply = Reply {
+                kind: CHECKED_FILING.into(),
+                data: json!({"file":file.canonicalize().unwrap(), "scope":scope, "tax_year":year, "sections":sections}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            };
+            crate::reports::on_reply(&mut app, "reports.report.export", &reply);
+            let status = app.reports.report.status.as_ref().unwrap();
+            if valid {
+                assert_eq!(
+                    status.pdf.as_ref().unwrap().contents,
+                    Contents::Balances {
+                        snapshot: requested
+                    }
+                );
+            } else {
+                assert!(
+                    status.pdf.is_none() && status.open_path.is_none() && status.actions.is_empty()
+                );
+                assert_eq!(status.message, t("reports:print.filingUnverified"));
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -90,6 +90,15 @@ fn public_descriptors_are_only_for_the_local_desktop() {
 
 #[test]
 fn only_the_desktop_can_request_report_layouts() {
+    let checked = "ui.reports.export_austrian_e1kv_pdf_checked";
+    assert!(desktop_allowlist().contains(checked));
+    assert!(!desktop_allowlist().contains("ui.reports.export_austrian_e1kv_pdf"));
+    assert!(supported().contains(checked));
+    assert!(!desktop_list("AI_RUNTIME_KINDS").contains(checked));
+    assert!(kassiber_ai::get_tool(checked).is_none());
+    assert!(!kassiber_mcp::tools::mcp_tools()
+        .iter()
+        .any(|tool| tool.entry.daemon_kind.as_deref() == Some(checked)));
     let layout = "ui.reports.preview_layout";
     assert!(desktop_allowlist().contains(layout));
     assert!(supported().contains(layout));

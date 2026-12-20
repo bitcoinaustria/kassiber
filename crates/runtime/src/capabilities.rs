@@ -240,6 +240,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.backends.lightning.test ui.backends.query ui.backends.certificate.fetch ui.reports.export_pdf
     ui.reports.export_summary_pdf ui.reports.export_csv ui.reports.export_xlsx
     ui.reports.export_capital_gains_csv ui.reports.export_austrian_e1kv_pdf
+    ui.reports.export_austrian_e1kv_pdf_checked
     ui.reports.export_austrian_e1kv_xlsx ui.reports.export_austrian_e1kv_csv
     ui.reports.export_exit_tax_pdf ui.reports.export_exit_tax_xlsx
     ui.reports.export_wealth_pdf ui.reports.export_wealth_xlsx ui.reports.export_wealth_csv
