@@ -146,6 +146,9 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.wallets.output_descriptor",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
@@ -1008,6 +1011,8 @@ impl Daemon {
             kind_text.as_str(),
             "ui.wallets.output_descriptor"
                 | "ui.wallets.addresses"
+                | "ui.wallets.inbox_plan"
+                | "ui.wallets.inbox_apply"
                 | freshness::product::CHECKED_SYNC
         ) && args
             .as_ref()
