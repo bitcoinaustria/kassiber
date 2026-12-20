@@ -409,7 +409,7 @@ pub(super) fn load(
     }) {
         return Ok((Value::Null, vec![]));
     }
-    let (index, warnings) = build(conn, profile_id, false)?;
+    let (index, warnings) = build(conn, profile_id, false, None)?;
     let mut references = BTreeSet::new();
     for row in rows {
         let native = serde_json::json!({"raw_json":row.get("raw_json")});
@@ -447,7 +447,7 @@ pub fn owned_index(
     profile_id: &str,
     references: &BTreeSet<String>,
 ) -> Result<(Value, Vec<Value>)> {
-    let (index, warnings) = build(conn, profile_id, true)?;
+    let (index, warnings) = build(conn, profile_id, true, Some(references))?;
     Ok((index.encode(references), warnings))
 }
 
@@ -458,7 +458,7 @@ pub fn owned_index_and_wallets(
     profile_id: &str,
     references: &BTreeSet<String>,
 ) -> Result<(Value, Vec<Value>, BTreeSet<String>)> {
-    let (index, warnings) = build(conn, profile_id, true)?;
+    let (index, warnings) = build(conn, profile_id, true, None)?;
     let wallets = [&index.scripts, &index.addresses, &index.outpoints]
         .into_iter()
         .flat_map(|groups| &groups.entries)
@@ -525,14 +525,14 @@ fn derive(plan: &descriptors::Plan, ceiling: u32) -> Batch {
         return batch.clone();
     }
     let batch = plan
-        .derive(None, 0, ceiling)
+        .ownership_targets(ceiling)
         .map(|targets| {
             Arc::new(
                 targets
                     .iter()
                     .map(|target| Target {
                         branch_label: target["branch_label"].as_str().unwrap_or("").to_owned(),
-                        script_pubkey: target["script_pubkey"].as_str().map(str::to_owned),
+                        script_pubkey: target["script_pubkey"].as_str().map(str::to_lowercase),
                         address: target["address"].as_str().unwrap_or("").to_owned(),
                         unconfidential_address: target["unconfidential_address"]
                             .as_str()
@@ -555,7 +555,12 @@ fn derive(plan: &descriptors::Plan, ceiling: u32) -> Batch {
     batch
 }
 
-fn build(conn: &Connection, profile_id: &str, branches: bool) -> Result<(Index, Vec<Value>)> {
+fn build(
+    conn: &Connection,
+    profile_id: &str,
+    branches: bool,
+    references: Option<&BTreeSet<String>>,
+) -> Result<(Index, Vec<Value>)> {
     let wallets=query(conn,"SELECT w.id,w.label,w.kind,w.config_json,a.code AS account_code,a.label AS account_label FROM wallets w LEFT JOIN accounts a ON a.id=w.account_id WHERE w.profile_id=? ORDER BY w.label ASC",[profile_id])?;
     let mut summary_rows = query(
         conn,
@@ -611,6 +616,21 @@ fn build(conn: &Connection, profile_id: &str, branches: bool) -> Result<(Index, 
             highest.entry(wallet_id).or_default().entry(branch).and_modify(|n|*n=n.clone().max(value.clone())).or_insert(value.clone());
         } }
     }
+    // A legacy observation can identify an outpoint only through an
+    // independently owned address. If any requested outpoint might need this
+    // fallback, keep all address owners, including retired and competing ones.
+    let mut lists = query(conn,"SELECT external_id,wallet_id,raw_json FROM transactions WHERE profile_id=? AND external_id IS NOT NULL AND raw_json IS NOT NULL AND substr(ltrim(raw_json, ' ' || char(9) || char(10) || char(13)), 1, 1)='['",[profile_id])?;
+    if let Some(keys) = references {
+        let parents: BTreeSet<_> = keys
+            .iter()
+            .filter_map(|key| key.rsplit_once(':').map(|(id, _)| id))
+            .collect();
+        lists.retain(|row| {
+            let id = text(get(row, "external_id"));
+            parents.contains(kassiber_pytext::strip(&id).to_lowercase().as_str())
+        });
+    }
+    let script_filter = references.filter(|_| lists.is_empty());
     for wallet in &wallets {
         let wallet_id = text(get(wallet, "id"));
         let config = match summaries.get(&wallet_id) {
@@ -724,6 +744,17 @@ fn build(conn: &Connection, profile_id: &str, branches: bool) -> Result<(Index, 
                 },
             );
             for target in targets.iter() {
+                // Still derive the full horizon and report every warning. Avoid
+                // constructing wallet facts for thousands of unused targets.
+                if let Some(keys) = script_filter {
+                    if !target
+                        .script_pubkey
+                        .as_ref()
+                        .is_some_and(|script| keys.contains(script))
+                    {
+                        continue;
+                    }
+                }
                 let item = with_branch(branches, &item, target.branch_label.clone());
                 index.script(target.script_pubkey.clone(), &item);
                 index.address(&Value::from(target.address.as_str()), &item);
@@ -733,21 +764,54 @@ fn build(conn: &Connection, profile_id: &str, branches: bool) -> Result<(Index, 
             }
         }
     }
-    for row in query(conn,"SELECT external_id,wallet_id,raw_json FROM transactions WHERE profile_id=? AND external_id IS NOT NULL AND raw_json IS NOT NULL AND substr(ltrim(raw_json, ' ' || char(9) || char(10) || char(13)), 1, 1)='['",[profile_id])? {
-        let txid=text(get(&row,"external_id")); let txid=kassiber_pytext::strip(&txid).to_lowercase();
-        if txid.len()!=64 || !txid.bytes().all(|b|b.is_ascii_hexdigit()) { continue; }
-        let Value::List(observations)=parsed(get(&row,"raw_json")) else { continue; };
+    for row in lists {
+        let txid = text(get(&row, "external_id"));
+        let txid = kassiber_pytext::strip(&txid).to_lowercase();
+        if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Value::List(observations) = parsed(get(&row, "raw_json")) else {
+            continue;
+        };
         for observation in observations {
-            if !matches!(observation,Value::Dict(_)) { continue; }
-            let observed=if truth(get(&observation,"txid")) { text(get(&observation,"txid")) } else { String::new() };
-            if kassiber_pytext::strip(&observed).to_lowercase()!=txid { continue; }
-            let address=if truth(get(&observation,"address")) { text(get(&observation,"address")) } else { String::new() };
-            if kassiber_pytext::strip(&address).is_empty() || matches!(get(&observation,"vout"),Value::Bool(_)) { continue; }
-            let Some(vout)=integer(get(&observation,"vout")).filter(|v|*v>=0.into()) else { continue; };
-            let matches=index.addresses.matches(&address_key(&Value::from(kassiber_pytext::strip(&address)))).to_vec();
-            let owners=matches.iter().map(|item|text(get(item,"wallet_id"))).collect::<BTreeSet<_>>();
-            if owners != BTreeSet::from([text(get(&row,"wallet_id"))]) { continue; }
-            for item in &matches { index.outpoint(&Value::from(txid.clone()),&Value::from(vout.clone()),item)?; }
+            if !matches!(observation, Value::Dict(_)) {
+                continue;
+            }
+            let observed = if truth(get(&observation, "txid")) {
+                text(get(&observation, "txid"))
+            } else {
+                String::new()
+            };
+            if kassiber_pytext::strip(&observed).to_lowercase() != txid {
+                continue;
+            }
+            let address = if truth(get(&observation, "address")) {
+                text(get(&observation, "address"))
+            } else {
+                String::new()
+            };
+            if kassiber_pytext::strip(&address).is_empty()
+                || matches!(get(&observation, "vout"), Value::Bool(_))
+            {
+                continue;
+            }
+            let Some(vout) = integer(get(&observation, "vout")).filter(|v| *v >= 0.into()) else {
+                continue;
+            };
+            let matches = index
+                .addresses
+                .matches(&address_key(&Value::from(kassiber_pytext::strip(&address))))
+                .to_vec();
+            let owners = matches
+                .iter()
+                .map(|item| text(get(item, "wallet_id")))
+                .collect::<BTreeSet<_>>();
+            if owners != BTreeSet::from([text(get(&row, "wallet_id"))]) {
+                continue;
+            }
+            for item in &matches {
+                index.outpoint(&Value::from(txid.clone()), &Value::from(vout.clone()), item)?;
+            }
         }
     }
     Ok((index, warnings))
@@ -756,6 +820,68 @@ fn build(conn: &Connection, profile_id: &str, branches: bool) -> Result<(Index, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_index_keeps_derived_scripts_and_all_legacy_address_owners() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE accounts(id,code,label);
+            CREATE TABLE wallets(id,label,kind,config_json,account_id,profile_id);
+            CREATE TABLE wallet_utxos(wallet_id,txid,vout,address,script_pubkey,branch_label,branch_index,address_index,chain,network,profile_id);
+            CREATE TABLE wallet_policy_epochs(private_material_json,profile_id,wallet_id,status,created_at,id);
+            CREATE TABLE transactions(external_id,wallet_id,raw_json,profile_id);").unwrap();
+        let cfg = serde_json::json!({"chain":"bitcoin","network":"main",
+            "descriptor":"wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)"});
+        let plan = descriptors::load(&cfg)
+            .ok()
+            .flatten()
+            .expect("valid descriptor");
+        let target = &plan.derive(None, 0, 1).ok().unwrap()[0];
+        let script = target["script_pubkey"].as_str().unwrap();
+        let insert = |id: &str| {
+            db.execute(
+                "INSERT INTO wallets VALUES(?1,?1,'descriptor',?2,NULL,'p')",
+                [id, &cfg.to_string()],
+            )
+            .unwrap()
+        };
+        let txid = "ab".repeat(32);
+        let point = format!("{txid}:7");
+        let raw = serde_json::json!([{"txid":txid,"address":target["address"],"vout":7}]);
+        db.execute(
+            "INSERT INTO transactions VALUES(?,'a',?,'p')",
+            [txid.to_uppercase(), raw.to_string()],
+        )
+        .unwrap();
+        let matches = |section: &str, key: &str| {
+            let refs = BTreeSet::from([key.to_owned()]);
+            let (index, warnings) = owned_index(&db, "p", &refs).unwrap();
+            let (full, all_warnings, _) = owned_index_and_wallets(&db, "p", &refs).unwrap();
+            assert_eq!(warnings, all_warnings);
+            assert_eq!(index, full);
+            truth(get(get(&index, section), key))
+        };
+        // The observed address and exact transaction alone grant no ownership.
+        assert!(!matches("by_outpoint", &point));
+        insert("a");
+        assert!(matches("by_script", script));
+        assert!(!matches("by_script", "00"));
+        assert!(!matches("by_outpoint", &format!("{txid}:8")));
+        assert!(matches("by_outpoint", &point));
+        // A competing retired policy must suppress the legacy inference even
+        // when this lookup doesn't request the matching script.
+        db.execute(
+            "INSERT INTO wallets VALUES('b','b','descriptor','{}',NULL,'p')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO wallet_policy_epochs VALUES(?,'p','b','retired',0,1)",
+            [cfg.to_string()],
+        )
+        .unwrap();
+        assert!(!matches("by_outpoint", &point));
+        assert!(matches("by_script", script));
+    }
 
     #[test]
     fn native_loader_ownership_helpers_keep_scope_and_evidence_separate() {
