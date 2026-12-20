@@ -152,8 +152,8 @@
   {
     "id": "RVA-grouped-write",
     "file": "crates/transactions/src/metadata/grouped.rs",
-    "find": "            if !updates.is_empty() {",
-    "replace": "            for (column, value) in &updates {\n                conn.execute(&format!(\"UPDATE transactions SET {column}=? WHERE id=?\"), params![cursor::bind(value)?, text(&tx, \"id\")]).map_err(error)?;\n            }\n            if false && !updates.is_empty() {",
+    "find": "if !updates.is_empty() {",
+    "replace": "for (column, value) in &updates {\n            conn.execute(&format!(\"UPDATE transactions SET {column}=? WHERE id=?\"), params![cursor::bind(value)?, text(&tx, \"id\")]).map_err(error)?;\n        }\n        if false && !updates.is_empty() {",
     "expect_failing": [
       "review_apply_matches_python_receipts_authorship_and_complete_database_rows"
     ],
