@@ -236,17 +236,16 @@ still show operator-facing endpoint rows through the existing first-party
 backend-settings permission; that richer local UI view is separate from the
 privacy-hygiene payload and is not what the AI tool receives.
 
-`ui.reports.privacy_mirror` is the north-star local privacy report behind the
-Privacy Mirror page, wallet/transaction detail privacy panels,
-`kassiber reports privacy-mirror`, and the assistant read tool
-`ui_reports_privacy_mirror`. It composes the redacted linkage graph and
-privacy-hygiene facts into exposure summary, adversary cards, wallet,
-transaction, UTXO, timeline, coverage, unknown, evidence-drilldown, and
-worst-risk rows. It is local-only, read-only, advisory-only, and carries
-`evidence_level` on every result. The payload uses the same AI/export redaction
-rules as privacy hygiene: no addresses, scripts, descriptors, xpubs, backend
-URLs/tokens, wallet config JSON, raw JSON, branch/index values, or derivation
-paths. `ui.reports.psbt_privacy` is a desktop/CLI local preflight path for raw
+`ui.reports.privacy_mirror` returns the public-observer findings, coverage
+and conditional interpretations from the local Chain Analysis index. The
+desktop can also receive `local_trails`, up to twelve observed Bitcoin paths
+with physical references for navigation. The report uses wallet ownership
+to select relevant examples without inferring ownership along a path.
+`kassiber reports privacy-mirror` and the assistant tool
+`ui_reports_privacy_mirror` omit these paths and use opaque references for
+investigations. No report read contacts a backend or changes accounting.
+
+`ui.reports.psbt_privacy` is a desktop/CLI local preflight path for raw
 unsigned PSBT text; it is not in the assistant tool catalog, and raw PSBT
 contents must not be exposed to AI. See
 [`privacy-mirror.md`](privacy-mirror.md) for methodology, degraded states,

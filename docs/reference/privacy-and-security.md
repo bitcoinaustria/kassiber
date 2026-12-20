@@ -2059,8 +2059,11 @@ book-local derived index and source-change feed, inside the caller's transaction
 Stored wallet configuration and observations supply local evidence; they grant
 no acquisition consent or accounting authority. Installation, synchronization,
 expiry handling and recovery perform no DNS, socket, HTTP, RPC, loopback or
-provider operation. The Mirror report (`ui.reports.privacy_mirror`) and its
-redacted AI tool are registered.
+provider operation. The desktop Mirror report (`ui.reports.privacy_mirror`)
+can include observed Bitcoin paths from that local index. Their raw references
+stay out of the CLI report and the assistant's Mirror tool, including for
+providers with full access. The desktop obtains opaque references through
+`ui.chain_analysis.ai_context` before a finding-specific assistant handoff.
 
 Native Chain Analysis graph and synchronous entropy reads now use this derived
 publication boundary. Saved-case, label and dataset metadata/claim reads use
