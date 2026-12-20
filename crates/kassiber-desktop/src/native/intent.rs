@@ -134,6 +134,9 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
             leave_settings(app, intent)
         }
         Intent::Action("add-wallet") => add_wallet(app),
+        // A delayed menu event or a deep link must obey the same gate as the menu.
+        Intent::Action("sync-all-wallets" | "process-journals")
+            if !super::menu::MenuState::of(app).enabled(super::menu::Gate::Maintenance) => {}
         Intent::Action("sync-all-wallets") => wallet_sync(app),
         Intent::Action("process-journals") => app.process_journals(),
         Intent::Action(_) => {}

@@ -84,6 +84,13 @@ freshly drawn pages to the desktop, which displays them as inert images.
 The preview accepts only report selections. It cannot open PDF bytes, file
 paths, URLs or attached invoices. The page images stay in memory and leave
 the view when the book changes, the app locks or masking is enabled.
+
+The live preview in Reports uses the same local renderer. Portfolio and
+wealth previews and exports use only the confirmed wallet IDs. Changing
+that selection clears permission to show names and IDs for a single PDF.
+The separate **This visit** permission lasts until revoked or you leave
+Reports. Austrian filing PDFs cover the whole book.
+
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.
 An authorized assistant or MCP report export saves a new receipt in the
@@ -478,7 +485,10 @@ browser's normal GitHub cookies and privacy context.
 No other Kassiber-owned path makes network calls. CLI `rates set`, `rates
 latest`, `rates range`, and `rates pairs`; journal processing; metadata CRUD;
 and reports are fully offline unless the user enabled their documented
-report-read sync feature. The desktop daemon kind `ui.rates.latest` is a
+report-read sync feature. Opening Review reads stored report blockers with
+`ui.report.blockers.snapshot` and skips that refresh even when enabled.
+If the daemon lacks this read, Review leaves readiness unknown.
+The desktop daemon kind `ui.rates.latest` is a
 different, explicitly live refresh operation and is rejected unless the
 per-book market-rate permission is enabled.
 
@@ -539,7 +549,11 @@ reader process for Poppler and Tesseract. Linux requires Bubblewrap at
 network namespace and a minimal filesystem containing the chosen executable,
 system libraries, fonts and reader data. macOS uses `/usr/bin/sandbox-exec`
 with a deny-by-default profile permitting the reader and system and package
-resources. The parent provides the document on standard input and collects
+resources. On macOS the system loader can open the root directory itself
+and map the dyld cache in the OS cryptex. It can read metadata under the
+Homebrew `opt` directories to follow library links into the permitted Cellar.
+These rules grant no recursive read access from the filesystem root.
+The parent provides the document on standard input and collects
 bounded output. No book or output directory is shared. If confinement fails
 or the platform has no supported sandbox, extraction is unavailable.
 On Linux, readers in `/usr/bin` and `/bin` take priority when those directories
@@ -772,11 +786,27 @@ desktop or operator owner defers migration; startup keeps using the legacy root
 until that process stops. `kassiber status` reports the effective root.
 
 - The desktop's UI preferences (`desktop-ui.json` in the app's config
-  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`:
-  language, theme, privacy mode, panel layout, the open book's identity
-  without paths, table sorts, the main window's frame, and similar) hold no
-  notifications. On macOS that directory is the native state root, so the file
-  sits in `~/.kassiber` until the default-root migration moves it. Notification
+  directory `at.bitcoinaustria.kassiber`, or `KASSIBER_DESKTOP_PREFS_FILE`)
+  store language, theme, privacy mode, panel layout, table sorts and window
+  position in owner-only plaintext. Processes running as the same
+  OS user may be able to read them. To reopen a book, schema 2 saves only a
+  launch target (the launch root or a hash identifying an approved folder),
+  the encryption flag and whether backend setup was custom. The hash is a
+  lookup hint, never a credential. First-sync markers also use root hashes.
+  On upgrade, the desktop replaces the old identity and removes name-based
+  markers on its first preferences save, even while locked. This does not
+  clean old backups. Workspace and profile names, tax rules and accounting
+  currency are no longer copied from the book into the preferences.
+  The project catalog and approved folder paths remain separate local metadata.
+  Close older desktops before upgrading. An older desktop already running
+  can overwrite the new file with its in-memory settings, including cached
+  book details. An older desktop started after a version 2 save treats that
+  file as read-only. It can open Welcome instead of the previous book and
+  lose changes to settings, including privacy choices, on restart. Use a
+  version 2 desktop to keep those changes. The book database stays compatible.
+  The preferences hold no notifications. On macOS the app config directory
+  is the native state root, so the file sits in `~/.kassiber` until the
+  default-root migration moves it. Notification
   text, detail lines, book and source scope, timestamps, and actions stay in
   RAM for the session; reading an older preferences shape drops any
   notifications it stored, and none is ever restored, so a stored Retry cannot run against
@@ -1279,7 +1309,10 @@ scripted runs) record what they would do instead of doing it.
 A live window opened with the Rune inspector alone still runs the macOS
 screen-share detector. To follow the desktop's Time Machine setting, start
 the inspector with `KASSIBER_DESKTOP_PREFS_FILE` set to the absolute path of
-the same saved preferences file the regular desktop uses. The inspector
+the same saved preferences file the regular desktop uses. Upgrade the
+inspector together with the desktop. A version 1 inspector cannot read the
+Time Machine choice in a version 2 file. Updating it later cannot recall
+backup copies already made in the meantime. The inspector
 cannot discover another launch's override. It reads the setting when a book
 opens or changes and once a minute while open, even when exclusions are off.
 Without an explicit file and a readable saved choice it leaves existing marks
@@ -1305,14 +1338,20 @@ An inherited `OTEL_EXPORTER_OTLP_ENDPOINT` alone cannot start loopback requests.
   `NSPasteboardContentsCurrentHostOnly`, so Universal Clipboard / Handoff does
   not send it to other devices, and adds `org.nspasteboard.ConcealedType` and
   `org.nspasteboard.TransientType`, so clipboard managers that follow
-  nspasteboard.org skip it. On Windows the copy carries
+  nspasteboard.org skip it. Kassiber prepares the text and both markers as
+  one item before publishing it on the event thread. Only the cleanup timer
+  runs in the background, so a pending write cannot arrive after lock.
+  On Windows the copy carries
   `ExcludeClipboardContentFromMonitorProcessing`, which keeps it out of
   clipboard history and cloud clipboard. On Linux it carries
   `x-kde-passwordManagerHint=secret`, which Klipper and history tools that read
   the hint honor; other history tools may still record it. With **Clear
-  clipboard after copy** (on by default) a copy is cleared after 30 seconds,
-  but only if the clipboard still holds it (compared by change count, so a
-  later copy by the user is never cleared). A copy still held is also cleared
+  clipboard after copy** (on by default) Kassiber requests clearing after
+  30 seconds if the clipboard still holds its copy. On macOS a fresh random ID
+  identifies the item when Kassiber records its change count. Kassiber checks
+  that count again just before clearing. AppKit has no atomic conditional clear,
+  so a simultaneous copy in another app during that final gap can be lost.
+  A copy still held is also cleared
   when the session locks and when Kassiber quits. On Windows and Linux the
   exclusion marks only exist on the self-clearing path, so with clearing off a
   copy is held for 24 hours and then cleared if unchanged. The public output
@@ -1578,9 +1617,16 @@ before using a remote provider.
 The local [Bitcoin account group tools](ai.md#bitcoin-account-groups) can
 show an assistant or authorized MCP client which accounts the user grouped,
 their labels, IDs, network, observed balances, coin counts and freshness.
-The editor returns an opaque revision and input version. It withholds
-descriptors, derivation paths, keys, wallet configuration and stored identity
-hashes. Reading or editing a group contacts no backend.
+The editor returns an opaque revision, input version and a flag indicating
+whether saving would upgrade the project database. This flag discloses
+whether the optional table exists, even if the active book has no groups.
+An MCP grant cannot authorize the first save that upgrades the project.
+The editor and the Assistant show the compatibility warning before that
+save. Desktop and terminal chat ask for confirmation each time they create,
+replace or dissolve a group, even in Full access. A standing chat grant or
+a switch to Full access cannot release a pending group change.
+The editor withholds descriptors, derivation paths, keys, wallet configuration
+and stored identity hashes. Reading or editing a group contacts no backend.
 
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.
@@ -1635,9 +1681,10 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
 - **A chat's permission mode decides who approves its writes.** `approval`
   asks before every consented tool call. `auto` approves only tools another
   AI tool can undo that stay on this machine; anything that contacts the
-  network still asks. `full_access` requires separate confirmation for workbook
-  wallet ownership and private links. It automatically approves ordinary calls including
-  wallet sync, live-rate fetches, maintenance refreshes and chain-analysis
+  network still asks. `full_access` requires separate confirmation for saving
+  or dissolving account groups, workbook wallet ownership and private links.
+  It automatically approves ordinary calls including wallet sync, live-rate fetches,
+  maintenance refreshes and chain-analysis
   acquisition: choosing that mode for a chat is the user's consent for those
   requests in that chat, and each run is still recorded in the egress ledger.
   See [permission modes](ai.md#permission-modes).

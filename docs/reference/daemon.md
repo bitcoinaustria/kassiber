@@ -329,6 +329,13 @@ total as a `node` balance checkpoint. It accepts `wallet`, an optional
 answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
 [checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
+The command palette calls `ui.transactions.list` with `match_all_terms: true`
+and a nonempty `query` of up to 160 bytes. Each whitespace-separated term
+must occur literally in a field or tag on the same transaction. Both the
+query and the record use Unicode lowercase, preserving accents. The filter
+applies before counting and paging and is bound to the cursor. Omitting the
+flag preserves the usual single-pattern search.
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display
@@ -413,11 +420,17 @@ document bytes, backend identities, descriptors, xpubs, and raw importer JSON
 are removed before provider context. The kind is AI-only and intentionally
 absent from the desktop invoke allowlist.
 
-`ui.report.blockers` (read, arguments ignored) is the core's report-readiness
-barrier: `ready` and the `blockers` that hold the book's reports back. It is
-a maintained read like `ui.reports.capital_gains` (a book whose report-read
-refresh policy is on may refresh first; nothing else leaves the machine). The
-AI tools and the desktop Reports page read it.
+`ui.report.blockers` returns the core's `ready` verdict and the book's
+`blockers`. By default this is a maintained read like
+`ui.reports.capital_gains`. A book whose report-read refresh policy is on
+may refresh first. Desktop Review uses `ui.report.blockers.snapshot` to read
+stored state without maintenance. Older daemons reject this distinct request,
+and Review then shows readiness as unavailable. The Reports page and AI tools
+keep their existing refresh policies. The collateral blocker includes the
+number of unresolved groups in `group_count` and the `transaction_id` of
+the first group's invalid entry or latest unmatched return.
+Strict report failures with code `loan_return_unresolved` include the first
+such target in `details.transaction_id`.
 
 `ui.transfers.dismissals.list` reads the profile's transfer-candidate
 dismissals (`include_expired`, `limit` up to 500) with both legs' full ids,
@@ -471,7 +484,10 @@ they do not take.
 `ui.review.worklist` is the AI-only bounded accounting queue. It composes
 report readiness, quarantine, stale edits, transfer candidates, and heuristic
 loan locks by default; commercial and source-funds sections are opt-in
-categories. Chat requires explicit consent for the first profile list
+categories. Its readiness section omits the collateral blocker's
+`group_count` and `transaction_id`.
+
+Chat requires explicit consent for the first profile list
 or book-set overview per answer, including in full access mode. Both reads
 are limited to the original workspace and keep every book boundary visible.
 The consent record has `can_allow_session: false`. An explicit
@@ -1147,6 +1163,15 @@ The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
 observed integer `balance_msat` or null, and `overlap` and `stale` flags.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
+The response field `activates_group_schema` is true when saving would
+create the optional membership table for the entire project database.
+Show the compatibility warning before saving. The revision covers this
+flag, which is not a request argument. MCP checks the pinned book's
+options before allowing a write. It refuses to enable the project-wide
+table and requires a fresh revision after the user enables it in Kassiber.
+In chat, every group change requires individual approval in every permission
+mode. Wait for `ai.chat.tool_consent_required` before prompting. It includes
+the summary of the change and sets `can_allow_session` to false.
 Both `ui.wallets.groups.save` and `ui.wallets.groups.dissolve` require
 `expected_scope`, the options' `revision` and its `input_version` as
 `expected_input_version`. Save replaces the complete `members` list of wallet

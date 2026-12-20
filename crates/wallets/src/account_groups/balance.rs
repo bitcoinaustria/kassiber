@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 struct Inventory {
     amount: i64,
-    count: i64,
+    points: HashSet<OutPoint>,
     stale: bool,
 }
 
@@ -17,14 +17,14 @@ fn inventory(
     catalog: &Catalog,
     backends: &Config,
     account: &Account,
-    points: &mut HashSet<OutPoint>,
-    overlap: &mut bool,
 ) -> Result<Option<Inventory>> {
     if account.info.is_none() {
         return Ok(None);
     }
     let config = projection(&account.config);
-    let summary = utxos::backend_summary("descriptor", &config, &backends.default_backend);
+    let mut summary = utxos::backend_summary("descriptor", &config, &backends.default_backend);
+    // Sync resolves backend names case-insensitively and writes the canonical name.
+    summary.name = summary.name.to_lowercase();
     let backend = backends.configured(&summary.name);
     let support = utxos::support(&config, &summary, backend)?;
     if get(&support, "supported") != Some(&Py::Bool(true)) {
@@ -55,7 +55,10 @@ fn inventory(
     let Some((expected, seen, stale)) = refresh else {
         return Ok(None);
     };
-    if seen.is_empty() || expected < 0 {
+    let Ok(expected) = usize::try_from(expected) else {
+        return Ok(None);
+    };
+    if seen.is_empty() {
         return Ok(None);
     }
     let mut statement = conn.prepare(&format!(
@@ -70,7 +73,7 @@ fn inventory(
         .query(params_from_iter(input()))
         .map_err(database_error)?;
     let mut amount = 0i64;
-    let mut count = 0i64;
+    let mut points = HashSet::new();
     while let Some(row) = rows.next().map_err(database_error)? {
         let txid: String = row.get(0).map_err(database_error)?;
         let vout: i64 = row.get(1).map_err(database_error)?;
@@ -85,21 +88,18 @@ fn inventory(
             || row.get::<_, String>(4).map_err(database_error)? != "BTC"
             || !row.get::<_, bool>(5).map_err(database_error)?
             || point.parse::<OutPoint>().ok() != Some(key)
+            || !points.insert(key)
         {
             return Ok(None);
-        }
-        if !points.insert(key) {
-            *overlap = true;
         }
         let Some(next) = amount.checked_add(msat).filter(|n| *n <= max_msat()) else {
             return Ok(None);
         };
         amount = next;
-        count += 1;
     }
-    Ok((count == expected).then_some(Inventory {
+    Ok((points.len() == expected).then_some(Inventory {
         amount,
-        count,
+        points,
         stale,
     }))
 }
@@ -116,15 +116,19 @@ pub(super) fn groups(conn: &Connection, catalog: &Catalog, backends: &Config) ->
         let mut accounts = Vec::new();
         for a in members {
             let mut item = a.summary();
-            let inventory = inventory(conn, catalog, backends, a, &mut points, &mut overlap)?;
+            let inventory = inventory(conn, catalog, backends, a)?;
             total = total
                 .and_then(|n| n.checked_add(inventory.as_ref()?.amount))
                 .filter(|n| *n <= max_msat());
             if let Some(i) = inventory {
                 item["balance_msat"] = json!(i.amount);
-                item["utxos"] = json!(i.count);
+                item["utxos"] = json!(i.points.len());
                 item["stale"] = json!(i.stale);
                 stale |= i.stale;
+                // Only complete, internally consistent accounts can establish overlap.
+                for point in i.points {
+                    overlap |= !points.insert(point);
+                }
             }
             accounts.push(item);
         }

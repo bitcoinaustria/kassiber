@@ -70,6 +70,90 @@ fn vectors(group: &str) {
 }
 
 #[test]
+fn palette_terms_match_across_fields_before_count_and_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    // A newer payment from the same wallet must not crowd out the tagged one.
+    conn.execute(
+        "UPDATE transactions SET occurred_at='2025-03-01T00:00:00Z' WHERE id='g'",
+        [],
+    )
+    .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let list = |query: &str, all_terms: bool, cursor: Value| {
+        let args = kassiber_envelope::dict([
+            ("query", s(query)),
+            ("match_all_terms", Value::Bool(all_terms)),
+            ("limit", Value::Int(1.into())),
+            ("cursor", cursor),
+        ]);
+        execute(conn, &scope, "ui.transactions.list", Some(&args))
+    };
+    let query = "Cold  LAST merchant first 2025-02";
+    let page = list(query, true, Value::Null).unwrap();
+    assert_eq!(get(&page, "total"), Some(&Value::Int(1.into())));
+    let Some(Value::List(txs)) = get(&page, "txs") else {
+        panic!("missing rows")
+    };
+    assert_eq!(get(&txs[0], "id"), Some(&s("a")));
+    for (q, mode) in [
+        (query, false),
+        ("Cold last 2025-03", true),
+        ("Cold %", true),
+    ] {
+        let page = list(q, mode, Value::Null).unwrap();
+        assert_eq!(get(&page, "total"), Some(&Value::Int(0.into())));
+    }
+    let page = list("Cold", true, Value::Null).unwrap();
+    let cursor = get(&page, "nextCursor").unwrap().clone();
+    assert_ne!(cursor, Value::Null);
+    assert!(list("Cold", true, cursor.clone()).is_ok());
+    assert!(list("Cold", false, cursor).is_err());
+    assert!(list(&"a".repeat(161), true, Value::Null).is_err());
+}
+
+#[test]
+fn palette_matches_unicode_in_notes_and_tags_like_the_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let book = Book::create(tmp.path(), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/desktop.sql"))
+        .unwrap();
+    conn.execute(
+        "UPDATE transactions SET note='MÖBEL Rechnung' WHERE id='a'",
+        [],
+    )
+    .unwrap();
+    conn.execute("UPDATE tags SET label='BÜRO' WHERE id='z'", [])
+        .unwrap();
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    for (query, expected) in [
+        ("MÖBEL Rechnung", 1),
+        ("büro möbel Cold", 1),
+        ("Möbel BÜRO absent", 0),
+        ("mobel", 0),
+    ] {
+        let args =
+            kassiber_envelope::dict([("query", s(query)), ("match_all_terms", Value::Bool(true))]);
+        let page = execute(conn, &scope, "ui.transactions.list", Some(&args)).unwrap();
+        assert_eq!(
+            get(&page, "total"),
+            Some(&Value::Int(expected.into())),
+            "{query}"
+        );
+    }
+}
+
+#[test]
 fn desktop_filters_preserve_wallet_population_query_ids_and_exact_instants() {
     vectors("filters");
 }

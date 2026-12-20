@@ -1646,6 +1646,7 @@ fn managed_evidence_inspection_keeps_mail_local_and_binds_the_agent_plan() {
 
 #[test]
 fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
+    use std::os::unix::fs::PermissionsExt;
     let sandbox = sandbox("empty");
     sandbox.sql(r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2026');
         INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','w','Book','2026');
@@ -1670,6 +1671,7 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     let options = call("ui_wallets_groups_options", json!({}), false);
     let data = &options["envelope"]["data"];
     assert_eq!(options["ok"], true, "{options}");
+    assert_eq!(data["activates_group_schema"], true);
     let save = json!({"members":["one","two"],"label":"Family","revision":data["revision"],"expected_input_version":data["input_version"]});
     assert_eq!(
         call("ui_wallets_groups_save", save.clone(), false)["reason"],
@@ -1678,6 +1680,42 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     assert_eq!(
         request("ui.wallets.groups.save", save.clone())["kind"],
         "error"
+    );
+    let access = sandbox.path("agents.json");
+    std::fs::write(
+        &access,
+        r#"{"agent_access":"full","grant":"operator","mcp_enabled":true,"schema_version":1}"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&access, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mcp_save = |args: &Value| {
+        sandbox.machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "w",
+            "--profile",
+            "p",
+            "--tool",
+            "wallets_groups_save",
+            "--arguments",
+            &args.to_string(),
+        ])
+    };
+    let denied = mcp_save(&save);
+    assert_eq!(
+        denied.json()["error"]["code"],
+        "interaction_required",
+        "{}",
+        denied.text()
+    );
+    assert_eq!(
+        denied.json()["error"]["details"]["reason"],
+        "account_group_upgrade_required"
+    );
+    assert_eq!(
+        request("ui.wallets.groups.options", json!({}))["data"]["activates_group_schema"],
+        true
     );
     let done = call("ui_wallets_groups_save", save, true);
     assert_eq!(done["ok"], true, "{done}");
@@ -1711,6 +1749,17 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
         );
     }
     let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["activates_group_schema"], false);
+    let edit = json!({"group":group,"members":["one","two"],"label":"Household",
+        "revision":selected["data"]["revision"],"expected_input_version":selected["data"]["input_version"]});
+    let edited = mcp_save(&edit);
+    assert_eq!(edited.code, 0, "{}", edited.text());
+    assert_eq!(
+        mcp_save(&edit).json()["error"]["code"],
+        "wallet_accounts_changed"
+    );
+    let selected = request("ui.wallets.groups.options", json!({"group":group}));
+    assert_eq!(selected["data"]["label"], "Household");
     let mut dissolve = json!({"group":group,"expected_input_version":selected["data"]["input_version"],"revision":selected["data"]["revision"],
         "expected_scope":{"profile_id":"other","workspace_id":"w"}});
     assert_eq!(
@@ -1725,4 +1774,10 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
     assert!(sandbox
         .query_strings("SELECT wallet_id FROM bitcoin_account_memberships")
         .is_empty());
+    let fresh = call("ui_wallets_groups_options", json!({}), false);
+    let options = &fresh["envelope"]["data"];
+    assert_eq!(options["activates_group_schema"], false);
+    let recreated = mcp_save(&json!({"members":["one","two"],"label":"Family",
+        "revision":options["revision"],"expected_input_version":options["input_version"]}));
+    assert_eq!(recreated.code, 0, "{}", recreated.text());
 }

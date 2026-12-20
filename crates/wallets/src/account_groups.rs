@@ -103,9 +103,6 @@ struct Membership {
 }
 
 fn memberships(conn: &Connection, profile: &str) -> Result<BTreeMap<String, Membership>> {
-    if !present(conn)? {
-        return Ok(BTreeMap::new());
-    }
     let mut statement = conn
         .prepare(
             "SELECT m.wallet_id,m.group_id,m.label,m.binding,m.revision
@@ -133,6 +130,9 @@ fn memberships(conn: &Connection, profile: &str) -> Result<BTreeMap<String, Memb
 // Keep the shared CLI, desktop and AI list free of keys, derivation paths,
 // signing data and configuration. Old books retain exactly their old shape.
 pub(crate) fn annotate(conn: &Connection, profile: &str, rows: &mut [Py]) -> Result<()> {
+    if !present(conn)? {
+        return Ok(());
+    }
     let links = memberships(conn, profile)?;
     if links.is_empty() {
         return Ok(());
@@ -165,6 +165,7 @@ impl Account {
 
 struct Catalog {
     version: i64,
+    activates_group_schema: bool,
     profile: String,
     workspace: String,
     network: String,
@@ -178,7 +179,14 @@ impl Catalog {
         let context = kassiber_setup::context::snapshot(conn)?;
         let profile = py_str(get(&context, "profile_id").ok_or_else(changed)?);
         let workspace = py_str(get(&context, "workspace_id").ok_or_else(changed)?);
-        let links = memberships(conn, &profile)?;
+        // The schema belongs to the project database, even if this book
+        // has no memberships or its last group has already been dissolved.
+        let activates_group_schema = !present(conn)?;
+        let links = if activates_group_schema {
+            BTreeMap::new()
+        } else {
+            memberships(conn, &profile)?
+        };
         let version = conn
             .query_row(
                 "SELECT journal_input_version FROM profiles WHERE id=? AND workspace_id=?",
@@ -266,6 +274,7 @@ impl Catalog {
         }
         Ok(Self {
             version,
+            activates_group_schema,
             profile,
             workspace,
             network,
@@ -320,6 +329,7 @@ impl Catalog {
             self.instance,
             group,
             self.version,
+            self.activates_group_schema,
             rows
         ]))
     }
@@ -343,6 +353,7 @@ impl Catalog {
         free.sort_by_key(|a| a.name.to_lowercase());
         options.extend(free.into_iter().map(Account::summary));
         Ok(json!({"group": group, "label":label, "accounts":options,
+            "activates_group_schema":self.activates_group_schema,
             "input_version": self.version, "revision":self.revision(group)}))
     }
 

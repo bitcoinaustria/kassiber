@@ -120,8 +120,12 @@ fn explicit_edit_is_reversible_scoped_and_free_of_accounting_side_effects() {
     assert!(!present(&b.conn).unwrap());
     assert!(b.call("options", json!({"export":true})).is_err());
     let original = b.save(None, json!(["w", "b"]));
+    assert_eq!(
+        b.call("options", json!({})).unwrap()["activates_group_schema"],
+        true
+    );
     let g = b.group();
-    assert!(b.call("save", original).is_err());
+    assert!(b.call("save", original.clone()).is_err());
     let mut rename = b.save(Some(&g), json!(["w", "b"]));
     rename["label"] = json!("Cold storage");
     assert_eq!(b.call("save", rename).unwrap()["group"], g);
@@ -135,6 +139,15 @@ fn explicit_edit_is_reversible_scoped_and_free_of_accounting_side_effects() {
     b.call("dissolve", dissolve.clone()).unwrap();
     assert!(b.call("dissolve", dissolve).is_err());
     assert_eq!(b.count("bitcoin_account_memberships"), 0);
+    // Same members and journal version, but the reviewed compatibility effect changed.
+    assert_eq!(
+        b.call("options", json!({})).unwrap()["activates_group_schema"],
+        false
+    );
+    assert_eq!(
+        b.call("save", original).unwrap_err().code,
+        "wallet_accounts_changed"
+    );
     assert_eq!(b.count("wallets"), 2);
     assert_eq!(b.count("wallet_utxos"), 2);
     assert_eq!(version(), old);
@@ -195,6 +208,36 @@ fn only_explicit_eligible_public_accounts_can_join() {
 }
 
 #[test]
+fn repeated_outpoint_inside_one_member_withholds_its_subtotal_and_count() {
+    let b = Book::seed();
+    b.group();
+    b.conn.execute_batch(
+        "INSERT INTO wallet_utxo_refreshes SELECT 'b',workspace_id,profile_id,backend_name,backend_kind,chain,network,0,0,last_seen_at FROM wallet_utxo_refreshes WHERE wallet_id='w';
+         UPDATE wallet_utxos SET txid=upper(txid),vout=0,outpoint=upper(txid)||':0' WHERE id='u2'"
+    ).unwrap();
+    let summary = b.summary();
+    assert_eq!(summary["overlap"], false);
+    assert!(summary["balance_msat"].is_null() && summary["utxos"].is_null());
+    let accounts = summary["accounts"].as_array().unwrap();
+    let invalid = accounts.iter().find(|a| a["wallet"] == "w").unwrap();
+    assert!(invalid["balance_msat"].is_null() && invalid["utxos"].is_null());
+    let empty = accounts.iter().find(|a| a["wallet"] == "b").unwrap();
+    assert_eq!(empty["balance_msat"], 0);
+    assert_eq!(empty["utxos"], 0);
+}
+
+#[test]
+fn group_inventory_uses_the_canonical_sync_backend_name() {
+    let b = Book::seed();
+    b.conn.execute_batch(
+        "UPDATE wallets SET config_json=json_set(config_json,'$.backend','TestServer');
+         INSERT INTO wallet_utxo_refreshes SELECT 'b',workspace_id,profile_id,backend_name,backend_kind,chain,network,0,0,last_seen_at FROM wallet_utxo_refreshes WHERE wallet_id='w'"
+    ).unwrap();
+    b.group();
+    assert_eq!(b.summary()["balance_msat"], 250000000);
+}
+
+#[test]
 fn source_bound_exact_inventory_rejects_misleading_totals() {
     let b = Book::seed();
     b.group();
@@ -206,8 +249,26 @@ fn source_bound_exact_inventory_rejects_misleading_totals() {
     sql("UPDATE wallet_utxo_refreshes SET active_count=1,observed_count=1 WHERE wallet_id='b';
         INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,backend_name,backend_kind,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,first_seen_at,last_seen_at)
         SELECT 'dupe',workspace_id,profile_id,'b',backend_name,backend_kind,chain,network,asset,amount,upper(txid),vout,outpoint,confirmation_status,first_seen_at,last_seen_at FROM wallet_utxos WHERE id='u'");
-    assert_eq!(b.summary()["overlap"], true);
-    assert!(b.summary()["balance_msat"].is_null());
+    let shared = b.summary();
+    assert_eq!(shared["overlap"], true);
+    assert!(shared["balance_msat"].is_null() && shared["utxos"].is_null());
+    let accounts = shared["accounts"].as_array().unwrap();
+    for (id, amount, count) in [("w", 250000000, 2), ("b", 200000000, 1)] {
+        let account = accounts.iter().find(|a| a["wallet"] == id).unwrap();
+        assert_eq!(account["balance_msat"], amount);
+        assert_eq!(account["utxos"], count);
+
+        // Reject an incomplete member before comparing outpoints, in either order.
+        sql("SAVEPOINT change");
+        b.conn.execute(
+            "UPDATE wallet_utxo_refreshes SET observed_count=observed_count+1,active_count=active_count+1 WHERE wallet_id=?",
+            [id],
+        ).unwrap();
+        let incomplete = b.summary();
+        assert_eq!(incomplete["overlap"], false);
+        assert!(incomplete["balance_msat"].is_null());
+        sql("ROLLBACK TO change; RELEASE change");
+    }
     sql("UPDATE wallet_utxos SET vout=3,outpoint=txid||':3',amount=9007199254741000 WHERE id='dupe'");
     assert_eq!(b.summary()["balance_msat"], 9007199504741000i64);
     sql("SAVEPOINT change;

@@ -105,7 +105,7 @@ fn rust_only_tools_are_exposed_at_their_grant() {
     for (name, grant, destructive) in [
         ("list", "read", false),
         ("options", "read", false),
-        ("save", "operator", false),
+        ("save", "operator", true),
         ("dissolve", "operator", true),
     ] {
         let tool = mcp_tools()
@@ -115,6 +115,25 @@ fn rust_only_tools_are_exposed_at_their_grant() {
         assert_eq!(tool.required.as_str(), grant);
         assert!(!tool.egress);
         assert_eq!(tool.destructive, destructive);
+        if matches!(name, "options" | "save") {
+            let defs = tool_definitions("operator", "full");
+            let definition = defs
+                .iter()
+                .find(|d| field(d, "name") == &s(tool.name.as_str()))
+                .unwrap();
+            assert_eq!(
+                field(field(definition, "annotations"), "destructiveHint"),
+                &Value::Bool(destructive)
+            );
+            let Value::Str(description) = field(definition, "description") else {
+                panic!("missing description")
+            };
+            let description = description.as_str().unwrap();
+            assert!(description.contains("only the user can enable groups"));
+            assert!(description.contains("activates_group_schema"));
+            assert!(description.contains("any book in this project database"));
+            assert!(description.contains("older Rust builds"));
+        }
         assert_eq!(
             refusal_for(tool, "read", "restricted").is_some(),
             grant != "read"

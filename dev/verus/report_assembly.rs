@@ -56,7 +56,7 @@ pub(super) fn build() -> String {
         .replace("issues.is_empty()", "(issues == 0)")
         .replace(detail, "")
         .replace(
-            "kassiber_transactions::loans::needs_review(conn, &id)?",
+            "kassiber_transactions::loans::first_unresolved(conn, &id)?",
             "c.collateral",
         )
         .replace(query, "c.active")

@@ -551,7 +551,7 @@ fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
     } else {
         return None;
     };
-    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.summary.clone());
+    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.display_summary());
     Some(tr(
         if allowed {
             "assistant:work.allowed"

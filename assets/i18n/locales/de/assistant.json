@@ -6,7 +6,7 @@
     "stay": "Nur aktuelles Buch",
     "included": "Bücher einbezogen",
     "stayed": "Nur aktuelles Buch verwendet",
-    "checking": "Prüfe aktuelles Buch",
+    "checking": "Aktuelles Buch wird geprüft…",
     "checked": "Aktuelles Buch geprüft"
   },
   "page": {
@@ -128,7 +128,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Wallets und private Links aus Tabellen brauchen weiterhin eine Bestätigung."
+        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Du bestätigst jedes Speichern und Auflösen von Kontogruppen sowie die Zuordnung von Wallets und private Links aus Tabellen."
       },
       "notApplied": {
         "title": "Berechtigungsmodus für diese Antwort nicht geändert",

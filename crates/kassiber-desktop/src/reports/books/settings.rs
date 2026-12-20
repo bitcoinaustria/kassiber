@@ -224,6 +224,16 @@ fn seeded(s: &Settings) -> Seeded {
 /// refreshes every field the user has not edited since the last read; edited fields stay, so a
 /// re-read never overwrites edits and a review never proposes reverting an outside change.
 fn seed(app: &mut App, s: Settings) {
+    let b = &mut app.reports.books;
+    if !s.label.trim().is_empty()
+        && b.form
+            .base
+            .as_ref()
+            .is_none_or(|old| b.name.text.trim() == old.label)
+        && b.name.text != s.label
+    {
+        b.name = te(&s.label);
+    }
     let f = form(app);
     let new = seeded(&s);
     let old = f.base.as_ref().map(seeded);
@@ -2233,6 +2243,37 @@ mod reseed_tests {
             timezone: "UTC".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn saved_rename_reopens_clean_and_a_later_read_keeps_a_new_draft() {
+        let mut a = crate::app::tests::quiet_app();
+        let mut base = saved("FIFO");
+        base.label = "Old".into();
+        base.max_rate_age = 60;
+        a.reports.books.cache.insert("p".into(), base.clone());
+        open_page(&mut a, "w", "p", "Old");
+        a.reports.books.name = te("New");
+        review(&mut a);
+        assert_eq!(a.reports.books.form.rename.as_deref(), Some("New"));
+        super::super::dialogs::on_reply(
+            &mut a,
+            "reports.books.rename_profile",
+            &crate::scene_reply(json!({}), None),
+        );
+        assert_eq!(a.reports.books.name.text, "New");
+        assert!(!page_changed(&a));
+        base.label = "New".into();
+        seed(&mut a, base.clone());
+        assert!(!page_changed(&a));
+        base.label = "External".into();
+        seed(&mut a, base.clone());
+        assert_eq!(a.reports.books.name.text, "External");
+        a.reports.books.name = te("Draft");
+        base.label = "External again".into();
+        seed(&mut a, base);
+        assert_eq!(a.reports.books.name.text, "Draft");
+        assert!(page_changed(&a));
     }
 
     #[test]
