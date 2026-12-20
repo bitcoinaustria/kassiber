@@ -1759,6 +1759,7 @@ impl App {
         self.chart.show_last = c.show_last;
         let old_chart = retire_async.then(|| c.install(None, None));
         self.ov.add_open = false;
+        self.ov.first_source = false;
         let sh = &mut self.shell;
         sh.popup = None;
         sh.settings_open = false;

@@ -618,20 +618,18 @@ pub(crate) fn page_heading(tk: &Tk, key: &'static str, name: String) -> El {
         .help_when_truncated(name)
 }
 
-/// Locked: the title bar keeps only the Alpha chip, right-aligned.
-fn locked_bar(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
-    // Only the alpha chip while locked, at the bar's right end as on Welcome and Setup (never by
-    // the lock's wordmark); still the window's drag region: with drag-regions-only chrome
-    // (`main.rs`), a bar without `.window_drag()` cannot move the window.
+/// Transparent drag region over the sky. Match the native traffic lights
+/// and keep controls below the Windows caption buttons.
+pub(crate) const ENTRY_INSET: f32 = 40.;
+pub(crate) fn entry(app: &App, tk: &Tk, chrome: rune::ChromeInsets, layer: &mut Vec<El>) -> El {
     let mut bar = row()
         .key("titlebar")
         .w_full()
-        .h(40.0)
+        .h(ENTRY_INSET)
         .center_y()
         .justify_end()
         // The chip ends where the Windows caption buttons start.
         .pr(tk.r(0.75) + chrome.trailing)
-        .fill(tk.chrome)
         .window_drag();
     if app.prefs.alpha_visible {
         bar = bar.child(alpha_chip(app, tk, layer));
@@ -814,7 +812,7 @@ pub fn view(
     layer: &mut Vec<El>,
 ) -> El {
     if app.locked {
-        return locked_bar(app, tk, chrome, layer);
+        return entry(app, tk, chrome, layer);
     }
     // macOS keeps the traffic lights' 80 pt free, except in full screen, where the lights are gone
     // and the bar's controls move to the edge (as T3 Code does).

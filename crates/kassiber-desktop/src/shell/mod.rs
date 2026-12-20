@@ -1138,8 +1138,6 @@ fn page_body(
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
         body = body.child(sidebar::view(app, cx, tk, folded, layer));
-    } else {
-        body = body.pl(tk.r(0.375));
     }
     let column = crate::wallets::page_column(app, task)
         .grow(1.)
@@ -1148,100 +1146,101 @@ fn page_body(
     if task {
         return body.child(column.w(0.).child(page));
     }
+    let entry_height = || (cx.window_size().1 - titlebar::ENTRY_INSET).max(tk.r(30.0));
     let main_content = if app.onboarding.import_root_error.is_some() {
-        overlays::import_root_screen(app, tk)
+        overlays::import_root_screen(app, tk, entry_height())
     } else if app.locked {
-        overlays::lock_screen(app, tk, layer)
+        overlays::lock_screen(app, tk, layer, entry_height())
     } else {
         page
     };
-    let mut panel = col()
+    let panel = col()
         .key("page-panel")
         .on_layout(|s: &mut App, r: [f32; 4]| s.shell.panel_rect = r)
         .grow(1.0)
         .min_w(0.0)
-        .h_full()
-        .fill(tk.background)
-        .radius(tk.r(1.0))
-        // The 1 px border takes layout room, as the web's does; nothing else insets the page.
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .clip_rounded(tk.r(1.0))
-        // The lock's night side under its page (`crate::art`).
-        .children(
-            (app.locked && app.onboarding.import_root_error.is_none()).then(|| {
-                let (w, h) = crate::art::lock_panel_size(app, tk);
-                crate::art::backdrop(app, w, h, &crate::art::lock_light(app, tk, w, h))
-            }),
+        .h_full();
+    let (column, panel) = if app.locked {
+        (column, panel)
+    } else {
+        (
+            column.pr(tk.r(0.375)).pb(tk.r(0.375)),
+            panel
+                .fill(tk.background)
+                .radius(tk.r(1.0))
+                .border(1.0, tk.border.alpha(tk.border.a * 0.7))
+                .border_layout()
+                .clip_rounded(tk.r(1.0)),
         )
-        .child({
-            // The docked transaction detail panel sits beside the scrolling page (both screens).
-            let main = col()
-                .key("app-main")
-                .role("main")
-                .label(if app.locked {
-                    t("chrome:shell.lockKassiber")
-                } else {
-                    navigation_title(app)
-                })
-                .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children((!crate::txdetail::view::page_hidden(app)).then_some(main_content));
-            let main = if app.reports.print.is_none()
-                && matches!(app.route.path(), "/reports" | "/exit-tax")
-                && crate::reports::report::print::current_receipt(app).is_some()
-            {
-                main.scroll_margin(tk.page_pad())
+    };
+    let mut panel = panel.child({
+        // The docked transaction detail panel sits beside the scrolling page (both screens).
+        let main = col()
+            .key("app-main")
+            .role("main")
+            .label(if app.locked {
+                t("chrome:shell.lockKassiber")
             } else {
-                main
-            };
-            // The PDF reader has its own scroll view. Keep the form's last
-            // offset while it is unmounted, including when a menu opened it.
-            let main = if matches!(app.route.path(), "/reports" | "/exit-tax")
-                && app.reports.print.is_none()
-                && app.reports.return_to_export.is_none()
-            {
-                let offset = app.reports.form_scroll.clone();
-                main.on_scroll_offset(move |pos| offset.set(Some(pos.offset[1])))
-            } else {
-                main
-            };
-            let main = crate::wallets::detail::track_position(app, main);
-            // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
-            let main = crate::nav::swipe_area(main);
-            // The assistant's approval notice and closed bar sit under the page's scroll.
-            let below = if app.locked || crate::txdetail::view::page_hidden(app) {
-                vec![]
-            } else {
-                crate::assistant::closed::below_page(app, cx, tk, layer)
-            };
-            // Keep the scroll view in the same slot when the closed chat bar
-            // gives way to the dock (and back).
-            let main = col()
-                .grow(1.0)
-                .w(0.)
-                .min_w(0.0)
-                .h_full()
-                .child(main.h(0.0).min_h(0.0).w_full())
-                .children(below);
-            let dock = if app.locked {
-                None
-            } else {
-                crate::assistant::dock(app, cx, tk, layer)
-                    .or_else(|| crate::txdetail::dock(app, cx, tk, layer))
-            };
-            row()
-                .key("page-dock-row")
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .child(main)
-                .children(dock)
-        });
+                navigation_title(app)
+            })
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children((!crate::txdetail::view::page_hidden(app)).then_some(main_content));
+        let main = if app.reports.print.is_none()
+            && matches!(app.route.path(), "/reports" | "/exit-tax")
+            && crate::reports::report::print::current_receipt(app).is_some()
+        {
+            main.scroll_margin(tk.page_pad())
+        } else {
+            main
+        };
+        // The PDF reader has its own scroll view. Keep the form's last
+        // offset while it is unmounted, including when a menu opened it.
+        let main = if matches!(app.route.path(), "/reports" | "/exit-tax")
+            && app.reports.print.is_none()
+            && app.reports.return_to_export.is_none()
+        {
+            let offset = app.reports.form_scroll.clone();
+            main.on_scroll_offset(move |pos| offset.set(Some(pos.offset[1])))
+        } else {
+            main
+        };
+        let main = crate::wallets::detail::track_position(app, main);
+        // A two-finger horizontal swipe over the page goes back or forward (`crate::nav`).
+        let main = crate::nav::swipe_area(main);
+        // The assistant's approval notice and closed bar sit under the page's scroll.
+        let below = if app.locked || crate::txdetail::view::page_hidden(app) {
+            vec![]
+        } else {
+            crate::assistant::closed::below_page(app, cx, tk, layer)
+        };
+        // Keep the scroll view in the same slot when the closed chat bar
+        // gives way to the dock (and back).
+        let main = col()
+            .grow(1.0)
+            .w(0.)
+            .min_w(0.0)
+            .h_full()
+            .child(main.h(0.0).min_h(0.0).w_full())
+            .children(below);
+        let dock = if app.locked {
+            None
+        } else {
+            crate::assistant::dock(app, cx, tk, layer)
+                .or_else(|| crate::txdetail::dock(app, cx, tk, layer))
+        };
+        row()
+            .key("page-dock-row")
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .child(main)
+            .children(dock)
+    });
     // The card shows for a running or failed book refresh until "Continue in background"
     // (running) or "Close" (failed); while it is closed the progress seam shows the job, and
     // reads that take a moment.
@@ -1265,7 +1264,7 @@ fn page_body(
     }
     // The books just opened: the sunrise over where the lock stood, then the page fades in.
     layer.extend(crate::art::sunrise_overlay(app, tk));
-    body = body.child(column.pr(tk.r(0.375)).pb(tk.r(0.375)).child(panel));
+    body = body.child(column.child(panel));
     if app.prefs.right_panel_open
         && app.prefs.ai_features
         && !app.locked
@@ -1294,7 +1293,13 @@ fn frame(
         .key("sh-root")
         .w_full()
         .h_full()
-        .fill(tk.chrome)
+        .fill(if app.locked { tk.background } else { tk.chrome })
+        .children(
+            (app.locked && app.onboarding.import_root_error.is_none()).then(|| {
+                let (w, h) = cx.window_size();
+                crate::art::backdrop(app, w, h, &crate::art::lock_light(app, tk, w, h))
+            }),
+        )
         .on_layout(|s: &mut App, r: [f32; 4]| {
             s.shell.window_w = r[2];
             s.shell.window_h = r[3];

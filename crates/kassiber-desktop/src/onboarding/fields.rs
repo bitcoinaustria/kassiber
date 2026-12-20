@@ -792,149 +792,21 @@ fn shown_steps(ui: &super::Ui, count: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// A step's marker: a soft orange disc with a check once done, solid orange with its number
-/// while current, a grey disc with its number after.
-fn step_node(tk: &Tk, position: usize, done: bool, active: bool) -> El {
-    let i = ink(tk);
-    let orange = crate::art::orange();
-    let d = tk.r(1.5);
-    let node = row().size(d, d).center().radius(d / 2.0).a11y_hidden();
-    if done {
-        // Done: a soft orange disc with an orange check (a deeper orange on light).
-        let check = if tk.dark {
-            orange
-        } else {
-            rune::color::hex("#b45309").expect("hex")
-        };
-        node.fill(orange.alpha(if tk.dark { 0.2 } else { 0.18 }))
-            .child(ic(&I::CHECK, tk.r(0.875), check))
-    } else if active {
-        // Current: the one solid mark on the rail.
-        node.fill(orange).child(
-            text(position.to_string())
-                .font(tk.txs(600.0))
-                .color(rune::color::hex("#111111").expect("hex")),
-        )
-    } else {
-        node.fill(tk.fg.alpha(0.06))
-            .child(text(position.to_string()).font(tk.txs(500.0)).color(i.ink3))
-    }
-}
-
-/// Setup's progress down the panel's left (wide windows): the steps down a line, each done one with
-/// what was chosen under its name, so the rail reads as the setup so far. Done steps jump back.
-pub fn rail(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &super::Ui) -> El {
-    let i = ink(tk);
-    let shown = shown_steps(ui, labels.len());
-    let total = shown.len();
-    let mut list = col()
-        .w_full()
-        .role("navigation")
-        .label(t("onboarding:stepper.ariaLabel"));
-    for (k, &(n, position)) in shown.iter().enumerate() {
-        let last = k + 1 == total;
-        let done = n < ui.step;
-        let active = n == ui.step;
-        let can_jump = done && !ui.submitting;
-        let summary = summaries[n].clone().filter(|_| done);
-        let name = match &summary {
-            Some(s) => format!("{}: {s}", labels[n]),
-            None => labels[n].clone(),
-        };
-        // The line under the marker runs to the next one; it is lit up to the current step.
-        let mut spine = col()
-            .items_center()
-            .child(step_node(tk, position, done, active));
-        if !last {
-            spine = spine.child(
-                el().w(1.0)
-                    .grow(1.0)
-                    .min_h(tk.r(0.75))
-                    .my(tk.r(0.25))
-                    .fill(if done {
-                        crate::art::orange().alpha(0.5)
-                    } else {
-                        tk.border
-                    })
-                    .a11y_hidden(),
-            );
-        }
-        let mut words = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(tk.r(0.125))
-            // Room for the summary line on every step, so finishing one moves nothing.
-            .min_h(if last { 0.0 } else { tk.r(2.625) })
-            .pb(if last { 0.0 } else { tk.r(0.75) })
-            .child(
-                text(labels[n].clone())
-                    .font(
-                        tk.tsm(if active {
-                            600.0
-                        } else if done {
-                            500.0
-                        } else {
-                            400.0
-                        })
-                        .lh(tk.r(1.5)),
-                    )
-                    .color(if done || active { i.ink } else { i.ink3 })
-                    .wrap_anywhere(),
-            );
-        if let Some(s) = summary {
-            // One line, cut at its end: a long name must not push the steps down (the whole
-            // summary is in the step's accessible name).
-            words = words.child(
-                crate::ui::oneline::line(s, crate::ui::oneline::Cut::End)
-                    .font(tk.txs(400.0).lh(tk.r(1.0)))
-                    .color(i.ink3),
-            );
-        }
-        let mut b = row()
-            .key(format!("onb-step-{n}"))
-            .w_full()
-            .items_stretch()
-            .gap(tk.r(0.75))
-            .px(tk.r(0.5))
-            .pt(tk.r(0.375))
-            .radius(tk.r(0.5))
-            .role("button")
-            .label(name)
-            .position_in_set(position, total)
-            .focusable(can_jump)
-            .disabled(!can_jump)
-            .child(spine)
-            .child(words);
-        if active {
-            b = b.current(rune::Current::Step);
-        }
-        if can_jump {
-            b = b
-                .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
-                .on_press(move |a: &mut App| super::jump(a, n));
-        }
-        list = list.child(b);
-    }
-    list
-}
-
-/// Setup's progress over the step where the window is too narrow for the rail: one thin
-/// segment per step across the column (done ones jump back), and "Step 3 of 5 · AI" under it.
+/// Compact progress beside the wordmark. Completed steps remain keyboard accessible.
 pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &super::Ui) -> El {
     let i = ink(tk);
     let shown = shown_steps(ui, labels.len());
     let total = shown.len();
     let mut segments = row()
-        .w_full()
         .gap(tk.r(0.25))
         .role("navigation")
         .label(t("onboarding:stepper.ariaLabel"));
-    let mut current = (1, labels[ui.step.min(labels.len() - 1)].clone());
+    let mut current = 1;
     for &(n, position) in &shown {
         let done = n < ui.step;
         let active = n == ui.step;
         if active {
-            current = (position, labels[n].clone());
+            current = position;
         }
         let can_jump = done && !ui.submitting;
         let name = match (&summaries[n], done) {
@@ -948,16 +820,15 @@ pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &supe
             .fill(if active {
                 crate::art::orange()
             } else if done {
-                tk.fg.alpha(0.55)
+                tk.chart_btc.alpha(0.58)
             } else {
-                tk.border
+                i.line2
             })
             .a11y_hidden();
         // A 28 pt hit area around the thin bar.
         let mut seg = col()
             .key(format!("onb-step-{n}"))
-            .grow(1.0)
-            .min_w(0.0)
+            .w(tk.r(1.5))
             .py(tk.r(0.78125))
             .radius(tk.r(0.25))
             .role("button")
@@ -976,21 +847,18 @@ pub fn strip(tk: &Tk, labels: &[String], summaries: &[Option<String>], ui: &supe
         }
         segments = segments.child(seg);
     }
-    let words = format!(
-        "{} · {}",
-        tr(
-            "onboarding:stepper.position",
-            &[
-                ("current", &current.0.to_string()),
-                ("total", &total.to_string()),
-            ],
-        ),
-        current.1
+    let words = tr(
+        "onboarding:stepper.position",
+        &[
+            ("current", &current.to_string()),
+            ("total", &total.to_string()),
+        ],
     );
-    col()
-        .w_full()
+    row()
+        .center_y()
+        .gap(tk.r(0.75))
+        .child(text(words).font(tk.txs(500.)).color(i.ink3).role("status"))
         .child(segments)
-        .child(text(words).font(tk.txs(500.0)).color(i.ink3).role("status"))
 }
 
 /// The error banner (`role="alert"`, destructive tint).

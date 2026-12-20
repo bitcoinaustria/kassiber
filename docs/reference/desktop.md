@@ -158,8 +158,14 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
-Welcome also supports [setting up a device](kassiber-pro.md#set-up-another-device)
-from an invitation. Opening the form, pasting and scanning stay local.
+On Welcome, **Create new books** opens setup for new books. **Try the demo** offers
+private and business examples. If a demo fails to open, a message stays
+under the button until you retry or choose another action. A saved assistant
+panel or composer waits until a book opens before reading its providers.
+**Open** leads to the local folder picker.
+In Pro, **Open** first offers **Open a local folder** or **Connect a device**
+to [set up another device](kassiber-pro.md#set-up-another-device) from an
+invitation. Opening the form, pasting and scanning stay local.
 Only **Connect** enables experimental sync and starts the requested connection.
 The validated copy opens through the same approved folder picker flow.
 
@@ -197,16 +203,20 @@ mode and network issues also show a network icon in the bar.
 On macOS the window uses an overlay
 title bar with the traffic lights in that row; only the bar's empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
-presses. Full-window surfaces (dialogs, sheets, the lock screen) start below
-the bar so it stays reachable. In full screen the traffic lights are gone and
+presses. Dialogs and sheets start below the bar so it stays reachable.
+In full screen the traffic lights are gone and
 the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
-buttons at its trailing edge. Linux keeps its native decorated frame, and the
-row is an in-app toolbar. Screens outside the shell
-(setup, loading, the error boundary) and the lock and import-restore screens use
-the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen is one glass card about the book it opens, a little
-above centre: a small wordmark, the book's name as the heading, and whether it is encrypted. Under
+buttons at its trailing edge. On Linux the desktop can provide a separate
+frame. Where Rune draws the buttons it follows the desktop's button layout.
+
+On the start screen, during setup and while locked, the sky fills the
+window behind the window controls. The top 40 pt remain a transparent
+drag area. The optional alpha chip leaves room for any window buttons
+on the right using the inset reported by Rune.
+
+The lock screen shows one glass card a little above centre with a small
+wordmark, the book's name as the heading and whether it is encrypted. Under
 that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
@@ -214,8 +224,8 @@ sits over a full-width Unlock button, with "Use Touch ID instead" under it when
 Touch ID can be used; a plaintext book gets an Open books button. One reserved
 line under the button shows a refusal, or a Caps Lock note while the passphrase
 is typed. Open other books and Try the demo sit in a tray along the card's foot,
-the app version at the foot of the panel; the alpha chip sits at the title bar's right end, as on the start
-screen and in setup. Open other books only clears the UI session and returns to
+with the app version at the bottom of the window.
+Open other books only clears the UI session and returns to
 the start screen; it deletes no books. While the native Touch ID prompt is open,
 the Touch ID button shows a spinner and the waiting status. Cancelling the
 prompt leaves the button ready again; a refusal that asks for the passphrase
@@ -241,15 +251,19 @@ the new book's passphrase the same way.
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
 inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
-It is dimmed behind text and appears nowhere else, never behind book data. The
-lock shows the night side; a refused unlock dims it for a moment. When the books
+The light dims behind text and stays off book pages. A reflection crosses
+the horizon once when Welcome, the lock screen or the first setup step
+opens. On Welcome and the lock screen a pixel meteor occasionally crosses
+one outer margin when there is room. The horizon stays cached between
+passes. An unlock attempt stops the meteor and a refusal briefly dims the
+light. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
 0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
 sits low behind the step and rises a little with each step; the step's column
 stays clear of it from the top to just under its content. Light
 mode prints it in muted orange. The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
-reduced motion the unlock is a short crossfade.
+reduced motion the sky stays still and the unlock is a short crossfade.
 
 Continuous animations follow the display's refresh rate while the window has
 focus, including the dawn light, assistant animations and loading glyphs.
@@ -259,9 +273,9 @@ An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
 its deliberate 12 steps per second.
 
-Setup opens on one primary action, creating books, under the wordmark and the
-headline. A language select beside the highlights sets the UI language, the
-same setting as Settings → Appearance, before setup starts.
+Welcome centres the wordmark above the book and demo choices. The language
+control at the bottom right sets the UI language before setup starts and
+shares its setting with Settings → Appearance.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock
@@ -273,15 +287,18 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-Setup has no card: the step sits open on the panel in one centred column, with
-Back and Continue in a frosted band along the panel's foot. In windows 1024 pt
-and wider a rail runs down the panel's left like the app's sidebar: the
-wordmark and the steps down a line, each completed one with what was chosen on
-one line under its name. Narrower windows put a
-small wordmark over the column, one thin segment per step, and "Step 3 of 5 ·
-AI" under it. The progress and the actions stay visible while the form scrolls. Completed steps can be revisited from
-either. A change from Review returns there as soon
-as the required answers are complete. The controls lock while creating books.
+Setup uses one centred column for books and tax, Bitcoin and nodes, AI
+and privacy, security, and review. **Offline** leaves out the AI step.
+Expand the currency and method summary to edit the tax defaults.
+Progress beside the wordmark and the actions stay visible while the form
+scrolls. Select a completed step to revisit it. Editing an answer from
+Review returns to Review as soon as the required answers are complete.
+A new folder defaults to encryption. Keep the passphrase safe because
+Kassiber cannot recover it. The unencrypted option is for testing only.
+
+For a new folder, the first Overview offers source search, wallets,
+exchanges and file imports. **Explore first** shows the regular Overview.
+Pending node setup or missing Core credentials take priority.
 
 Sync recommends an existing node and waits for an explicit choice. Users can
 find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
@@ -338,14 +355,16 @@ folders. Offline skips that step and preserves the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. A selected provider becomes the default
+provider requests during onboarding. An external provider requires an
+acknowledgement. You can restrict its tools and results here. Review shows
+the selected access level. A selected provider becomes the default
 on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
-[privacy and security](privacy-and-security.md). Review lists every choice in
-step order as one open list, each with a plain note on who it reaches. Update
+[privacy and security](privacy-and-security.md). Review shows the book and tax settings, then summarises access to
+wallet queries, chat data, update requests and local storage. Update
 checks and credential migration can be changed directly in Review before
 creating books. The public server card shows hosts and protocols after
 the user selects an operator.
@@ -450,9 +469,9 @@ The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
 yourself. Kassiber never downloads or installs an update on its own.
 
-- **Consent.** Setup shows **Check for updates** switched on; nothing is
-  saved or contacted until setup finishes with it still on, and the Review
-  step lists it. **Settings → Privacy** turns it on or off. The app reads the
+- **Consent.** Setup shows **Check for updates** switched on by default.
+  Offline disables it. Review shows the effective choice, which is saved
+  when the user confirms setup. **Settings → Privacy** turns it on or off. The app reads the
   owner-only `<state-root>/config/update-checks.json` the CLI uses, fails
   closed when it is absent, malformed or disabled, and re-reads it before
   using a result, so a revocation from the CLI takes effect at once.

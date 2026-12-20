@@ -148,6 +148,7 @@ pub struct Ui {
     pub flow: Flow,
     pub step: usize,
     pub form: Form,
+    pub tax_expanded: bool,
     pub submitting: bool,
     pub finish_error: Option<String>,
     finishing: Option<Finished>,
@@ -363,6 +364,7 @@ pub fn enter_welcome(app: &mut App) {
 }
 
 pub fn enter_welcome_with(app: &mut App, probe: bool) {
+    app.demo.error = None;
     let keep_identity = app.onboarding.identity.take();
     let ui = std::mem::take(&mut *app.onboarding);
     *app.onboarding = Ui {
@@ -478,8 +480,17 @@ fn leave_to_welcome(app: &mut App) {
 
 // ---- Start choices ------------------------------------------------------------------------------
 
-/// "Create new books".
+impl Ui {
+    fn checking_folder(&self) -> bool {
+        self.step == 0
+            && self.form.backend_mode.is_none()
+            && (self.folder_read.is_some() || self.defaults_ticket.is_some())
+    }
+}
+
+/// Start setup for new books.
 pub fn begin_setup(app: &mut App) {
+    app.demo.error = None;
     let ui = &mut app.onboarding;
     cancel_folder_request(ui);
     ui.finish_error = None;
@@ -646,7 +657,7 @@ pub fn submit(app: &mut App) {
     }
     ui.finish_error = None;
     ui.select = None;
-    if !ui.form.step_complete(ui.step) {
+    if ui.checking_folder() || !ui.form.step_complete(ui.step) {
         return;
     }
     // A locked folder is unlocked here, so its books set names are known before Review.
@@ -704,7 +715,7 @@ fn finish(app: &mut App) -> Result<(), String> {
     } else {
         model::parse_long_term_days(&f.long_term_days.text).unwrap_or(365)
     };
-    let updates = !offline && f.update_checks;
+    let updates = f.checks_enabled();
     // `setAppUpdateChecksEnabled` first, before any book state; it fails closed. Only a tooling
     // run without a named consent file skips saving an "off", which is what "off" asks for.
     if updates || crate::settings::effects::update_preference_writable() {
@@ -885,6 +896,9 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
+    if c.kind != "local" && app.onboarding.form.ai.restrict {
+        args["agent_access"] = json!("restricted");
+    }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
     }
@@ -975,6 +989,7 @@ fn finish_done(app: &mut App) {
         ai_setup_mode: Some(fin.ai_mode.id().into()),
         imported: None,
     };
+    let first_source = !f.books_before.unwrap_or_else(|| f.folder.has_books());
     // Existing providers are shared across books. Only an explicit switch change
     // affects their visibility. "Set up later" preserves the desktop preference.
     if f.keeps_assistant() {
@@ -999,6 +1014,7 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
+    app.ov.first_source = first_source;
     // Setup ends as an unlock does: the sun breaks over the limb into the app, the wordmark
     // centred (no lock screen placed it).
     app.dawn.mark = None;
@@ -1014,6 +1030,7 @@ pub fn begin_import(app: &mut App, tx: &mut Tx) {
     if ui.importing || ui.submitting {
         return;
     }
+    app.demo.error = None;
     ui.finish_error = None;
     ui.import_error = None;
     ui.import_snapshot = None;
@@ -2144,6 +2161,21 @@ mod folder_tests {
     }
 
     #[test]
+    fn update_checks_follow_offline_without_forgetting_an_opt_out() {
+        let mut f = Form::default();
+        assert!(f.checks_enabled());
+        for enabled in [true, false] {
+            f.update_checks = enabled;
+            f.backend_mode = Some(BackendMode::Skip);
+            assert!(!f.checks_enabled());
+            for mode in [BackendMode::Default, BackendMode::Custom] {
+                f.backend_mode = Some(mode);
+                assert_eq!(f.checks_enabled(), enabled);
+            }
+        }
+    }
+
+    #[test]
     fn offline_requires_confirmation_before_creating_books_and_preserves_existing_providers() {
         for books in [false, true] {
             let mut app = at_review(
@@ -2177,6 +2209,7 @@ mod folder_tests {
             created(&mut app);
             assert!(app.onboarding.identity.is_some());
             assert_eq!(app.prefs.ai_features, books);
+            assert_eq!(app.ov.first_source, !books);
             assert_eq!(sent(&app, "ai.providers.create"), 0);
         }
     }
@@ -2208,6 +2241,34 @@ mod folder_tests {
             assert_eq!(sent(&app, "ai.providers.create"), 0);
             assert_eq!(sent(&app, "ui.agent_access.configure"), 0);
         }
+    }
+
+    #[test]
+    fn restricted_provider_requires_acknowledgement_and_is_saved_only_after_review() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        let ai = &mut app.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.restrict = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        app.onboarding.form.ai.remote_ack = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        created(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.create"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
     }
 
     #[test]

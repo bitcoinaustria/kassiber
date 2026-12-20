@@ -863,7 +863,7 @@ devices. Agree which device holds the version to keep before updating.
    separately on each device.
 2. Select a route below and choose **Create invitation**. Keep the QR and
    invitation private. They expire after five minutes.
-3. On the new device choose **Connect a device** in Welcome. Scan or paste
+3. On the new device choose **Open → Connect a device** in Welcome. Scan or paste
    the invitation and review the route. **Connect** enables experimental
    device sync locally and initiates the connection. No account is needed.
 4. Compare all three groups on a trusted channel and confirm on both devices.
