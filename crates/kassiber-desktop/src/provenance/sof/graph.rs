@@ -15,6 +15,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
+use crate::ui::oneline::{Cut, line};
 
 const HEIGHT: f32 = 360.0;
 const PHYSICAL: &str = "#168ca6";
@@ -483,14 +484,6 @@ fn hiding_graph_amounts_also_clears_the_accessible_and_hover_text() {
     assert!(!g.edges[0].title.contains("23456"));
 }
 
-fn trunc(s: &str, max: usize) -> String {
-    if s.chars().count() > max {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
-    } else {
-        s.to_owned()
-    }
-}
-
 /// Samples a cubic Bézier into a polyline.
 fn cubic(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], n: usize) -> Vec<[f32; 2]> {
     (0..=n)
@@ -573,6 +566,122 @@ fn dashes(pts: &[[f32; 2]], on: f32, off: f32) -> Vec<Vec<[f32; 2]>> {
         out.push(cur);
     }
     out
+}
+
+fn highlight_group(element: El, key: String) -> El {
+    let fade = rune::Curve::tween(0.14, rune::Easing::EASE_IN_OUT);
+    element
+        .hover_group_shared(key)
+        .hover_motion(fade, fade)
+        .hover_motion_within(fade, fade)
+}
+
+/// A stroke can brighten from either station or its midpoint. Keep the
+/// animated layers inside the visible stroke bounds, even while zoomed.
+fn edge_highlights(
+    layers: &mut Vec<El>,
+    keys: [String; 3],
+    pts: &[[f32; 2]],
+    scale: f32,
+    pattern: Option<(f32, f32)>,
+    ink: Color,
+    [w, h]: [f32; 2],
+) {
+    let pad = 2. * scale;
+    let (mut x, mut y, mut right, mut bottom) = (w, h, 0_f32, 0_f32);
+    for &[u, v] in pts {
+        x = x.min(u - pad);
+        y = y.min(v - pad);
+        right = right.max(u + pad);
+        bottom = bottom.max(v + pad);
+    }
+    let (x, y) = (x.max(0.), y.max(0.));
+    let (width, height) = (right.min(w) - x, bottom.min(h) - y);
+    if width <= 0. || height <= 0. {
+        return;
+    }
+    let local: Vec<_> = pts.iter().map(|[u, v]| [u - x, v - y]).collect();
+    let stroke = edge_stroke(Shape::new(), &local, scale, pattern, 2.5 * scale, ink);
+    for key in keys {
+        // The group has no hit area. Only its drawing is inert so that
+        // Rune still follows keyboard focus and hover on the named control.
+        let group = highlight_group(el().absolute(x, y).size(0., 0.).a11y_hidden(), key);
+        layers.push(
+            group.child(
+                canvas(stroke.clone())
+                    .absolute(0., 0.)
+                    .size(width, height)
+                    .inert()
+                    .group_opacity(0., 1.),
+            ),
+        );
+    }
+}
+
+fn edge_stroke(
+    mut shape: Shape,
+    pts: &[[f32; 2]],
+    scale: f32,
+    pattern: Option<(f32, f32)>,
+    width: f32,
+    color: Color,
+) -> Shape {
+    if let Some((on, off)) = pattern {
+        for d in dashes(pts, on * scale, off * scale) {
+            shape = shape.stroke_with(d, false, width, LineCap::Butt, color);
+        }
+    } else {
+        // Tight curves can double back. Avoid miter joins across a neighbouring branch.
+        for segment in pts.windows(2) {
+            shape = shape.stroke_with(segment.to_vec(), false, width, LineCap::Round, color);
+        }
+    }
+    shape
+}
+
+#[test]
+fn station_focus_traces_only_direct_edges_without_selecting_or_reading() {
+    let size = (1120., 640.);
+    let spec = rune::AppSpec::new(
+        "trace",
+        size,
+        || {
+            let mut app = crate::app::tests::quiet_app();
+            app.provenance.sof.case = Some(super::Case::new(&super::Draft::default(), "c"));
+            app
+        },
+        |app: &App, cx| {
+            let flow = serde_json::json!({
+                "levels":[{"nodes":[{"id":"a"},{"id":"b"},{"id":"c"}]}],
+                "edges":[{"id":"ab","from":"a","to":"b"},{"id":"bc","from":"b","to":"c"}]
+            });
+            view(app, cx, &app.tk(), "trace", &flow, false)
+        },
+    );
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let hidden =
+        |rt: &rune::Runtime<App>| rt.elements().iter().filter(|e| e.opacity < 0.01).count();
+    let rest = hidden(&rt);
+    let before = super::preview_args(rt.state.provenance.sof.case.as_ref().unwrap());
+    let origin = rt.find("sof-g-trace-n-b").unwrap();
+    for (key, edges) in [
+        ("sof-g-trace-n-a", 1),
+        ("sof-g-trace-n-b", 2),
+        ("sof-g-trace-e-bc", 1),
+    ] {
+        rt.update(|_, tx| tx.focus(key, true));
+        rt.frame(0.2);
+        rt.frame(0.2);
+        assert_eq!(hidden(&rt) + edges, rest, "{key}");
+        assert_eq!(rt.find("sof-g-trace-n-b"), Some(origin));
+        assert!(rt.state.pending.is_empty());
+        let case = rt.state.provenance.sof.case.as_ref().unwrap();
+        assert!(case.graph.is_empty());
+        assert_eq!(super::preview_args(case), before);
+    }
 }
 
 /// A rounded rectangle outline as a closed polyline.
@@ -971,6 +1080,7 @@ pub fn view(
     }
     let to_s = |p: [f32; 2]| [p[0] * cam.s + cam.x, p[1] * cam.s + cam.y];
     let mut hotspots: Vec<El> = vec![];
+    let mut highlights = Vec::new();
     for e in &g.edges {
         let (Some(a), Some(b)) = (l.pos.get(&e.source), l.pos.get(&e.target)) else {
             continue;
@@ -997,17 +1107,7 @@ pub fn view(
             "declared_source" if !folded => Some((2.0, 3.0)),
             _ => None,
         };
-        if let Some((on, off)) = pattern {
-            for d in dashes(&pts, on * cam.s, off * cam.s) {
-                shape = shape.stroke_with(d, false, width, LineCap::Butt, color);
-            }
-        } else {
-            // Tight curves can double back at the edge of a node. Avoid
-            // long miter joins that obscure the neighbouring branch.
-            for segment in pts.windows(2) {
-                shape = shape.stroke_with(segment.to_vec(), false, width, LineCap::Round, color);
-            }
-        }
+        shape = edge_stroke(shape, &pts, cam.s, pattern, width, color);
         // Arrowhead (`marker` 5 × stroke, tip one unit past the end).
         let end = *pts.last().expect("edge endpoint");
         let k = 0.75 * cam.s * if active { 2.0 } else { 1.0 };
@@ -1029,11 +1129,24 @@ pub fn view(
         let mid = pts[pts.len() / 2];
         let id = e.id.clone();
         let (gw, gh) = (w, h);
+        let edge_key = format!("sof-g-{key}-e-{}", e.id);
+        if !active {
+            // Only follow this explicit edge. Adjacent stations can have several
+            // branches, so never merge the endpoints into one transitive group.
+            let keys = [
+                format!("sof-g-{key}-n-{}", e.source),
+                format!("sof-g-{key}-n-{}", e.target),
+                edge_key.clone(),
+            ];
+            edge_highlights(&mut highlights, keys, &pts, cam.s, pattern, head, [w, h]);
+        }
         hotspots.push(
-            el().key(format!("sof-g-{key}-e-{}", e.id))
+            highlight_group(el(), edge_key.clone())
+                .key(edge_key)
                 .absolute(mid[0] - 10.0, mid[1] - 10.0)
                 .size(20.0, 20.0)
                 .radius(10.0)
+                .focus_ring(1.5, 1., tk.ring)
                 .role("button")
                 .label(e.label.clone())
                 .help(e.title.clone())
@@ -1067,7 +1180,7 @@ pub fn view(
         .absolute(0.0, 0.0)
         .size(w, h)
         .child(canvas(shape).size(w, h).a11y_hidden());
-    layer = layer.child(back);
+    layer = layer.child(back).children(highlights);
     for n in &g.nodes {
         let Some(p) = l.pos.get(&n.id) else { continue };
         let selected = gv
@@ -1681,15 +1794,17 @@ fn node_card(
     if subject {
         label = format!("{label} · {}", t("sourceFunds:journey.roles.target"));
     }
-    let mut station = el()
-        .key(format!("sof-g-{key}-n-{}", n.id))
+    let station_key = format!("sof-g-{key}-n-{}", n.id);
+    let mut station = highlight_group(el(), station_key.clone())
+        .key(station_key)
         .absolute(sx - 99.0, sy - 29.0)
         .size(198.0, 58.0)
         .scale(cam.s)
         .radius(8.0)
         .fill(fill)
         .border(if selected { 2.5 } else { 1.0 }, stroke)
-        .hover(if selected { fill } else { tk.card })
+        .hover(tk.fg.alpha(0.04))
+        .focus_ring(1.5, 2., tk.ring)
         .role("button")
         .label(n.title.clone())
         .help(label)
@@ -1708,16 +1823,19 @@ fn node_card(
     }
     station
         .child(
-            text(trunc(&n.label, 26))
+            line(&n.label, Cut::of(&n.label))
+                .w(198. - x - 12.)
                 .font(tk.px(14.0, 500.0))
                 .color(tk.fg)
                 .absolute(x, 15.0 - 4.0)
                 .a11y_hidden(),
         )
         .child(
-            text(trunc(&n.detail, 30))
+            line(&n.detail, Cut::End)
+                .w(198. - x - 12.)
                 .font(kit::tnum(tk.px(13.0, 400.0)))
                 .color(tk.muted_fg)
+                .group_color(tk.fg)
                 .absolute(x, 34.0 - 3.0)
                 .a11y_hidden(),
         )
