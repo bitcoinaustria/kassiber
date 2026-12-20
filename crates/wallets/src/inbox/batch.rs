@@ -112,7 +112,12 @@ impl Job {
         let wallet = match &self.existing {
             Some(id) => id.clone(),
             None => {
-                let mut config = json!({"source_file":path,"source_format":src.format.name()});
+                // Only Smart Import can replay a screened workbook. File sync reads CSV.
+                let mut config = if super::detect::has_zip_header(&src.bytes) {
+                    json!({})
+                } else {
+                    json!({"source_file":path,"source_format":src.format.name()})
+                };
                 if src.crypto {
                     config["asset_scope"] = json!("crypto");
                 }

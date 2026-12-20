@@ -2342,15 +2342,17 @@ fn run(
         }
     }
     let from_file = inline.is_none();
-    // The file as it was before its rows were read: the run records this
-    // snapshot only if the file is unchanged once the rows are in (Codex
-    // 4660357770), so a run never pairs one file's rows with another's hash.
-    let parsed_file = from_file.then(|| {
-        reviewed.map_or_else(
-            || file_snapshot(&request.file),
-            inbox::SelectedFile::snapshot,
-        )
-    });
+    // Ordinary readers open a path, so check it before and after parsing.
+    // Smart Import already captured the confirmed bytes during its fresh scan.
+    let before;
+    let parsed_file = if let Some(file) = reviewed {
+        Some(ParsedFile::Screened(file))
+    } else if from_file {
+        before = file_snapshot(&request.file);
+        Some(ParsedFile::Path(&before))
+    } else {
+        None
+    };
     let bundle = match inline {
         Some(payload) => Some(wasabi::load_payload(payload)?),
         None if request.format == Format::Wasabi => Some(wasabi::load(&request.file)?),
@@ -2555,7 +2557,7 @@ fn run(
             &mut ids,
             ledger::table::stored_plan(column_map, table).as_deref(),
             None,
-            parsed_file.as_ref(),
+            parsed_file,
             &mut selected,
         )
         .and_then(|mut result| {
@@ -3477,10 +3479,16 @@ fn apply(
         ids,
         column_map_json,
         None,
-        parsed,
+        parsed.map(ParsedFile::Path),
         &mut vec![],
     )
 }
+
+enum ParsedFile<'a> {
+    Path(&'a FileSnapshot),
+    Screened(&'a inbox::SelectedFile),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_records(
     conn: &Connection,
@@ -3499,7 +3507,7 @@ fn apply_records(
     // (`ledger::table::stored_plan`).
     column_map_json: Option<&str>,
     api_source: Option<&str>,
-    parsed: Option<&FileSnapshot>,
+    parsed: Option<ParsedFile<'_>>,
     // Out: the transaction each record is now (`Inserted::selected`).
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
@@ -3706,7 +3714,10 @@ fn apply_records(
     let batch = if !matches!(request.format, Format::Wasabi | Format::Document) {
         let batch = ids.next(conn)?;
         let snapshot = match parsed {
-            Some(before) => parsed_snapshot(&request.file, before)?,
+            Some(ParsedFile::Path(before)) => parsed_snapshot(&request.file, before)?,
+            // Hash the same bytes as the provider reader. Reopening the path
+            // here could leave the selected tree if a parent has changed.
+            Some(ParsedFile::Screened(file)) => file.snapshot(),
             None => FileSnapshot::default(),
         };
         let run = RunCoverage::of(records, snapshot);

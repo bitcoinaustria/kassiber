@@ -63,6 +63,57 @@ fn offline_folder_is_ordered_private_and_bound_to_the_reviewed_bytes() {
 }
 
 #[test]
+fn import_run_records_the_screened_bytes_even_if_the_path_disappears() {
+    use super::super as import;
+
+    let dir = Folder::new();
+    let path = dir.put("export", CT);
+    let captured = Scan::run(std::slice::from_ref(&dir.0), true)
+        .batch
+        .unwrap()
+        .remove(&1)
+        .unwrap();
+    // Simulate the path disappearing after the confirmation scan.
+    fs::remove_file(&path).unwrap();
+    let conn = import::tests::fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE wallets SET kind='cointracking' WHERE id='wallet'",
+        [],
+    )
+    .unwrap();
+    import::run(
+        &conn,
+        import::Request {
+            profile_id: "p".into(),
+            wallet: "Source".into(),
+            file: path.to_str().unwrap().into(),
+            format: captured.format,
+            mode: None,
+            companion: None,
+            timezone: None,
+            changed_rows: None,
+            amount_includes_fee: None,
+        },
+        None,
+        &ledger::Table::default(),
+        None,
+        Some(&captured),
+        None,
+    )
+    .unwrap();
+    let run: (String, i64, i64) = conn
+        .query_row(
+            "SELECT file_sha256,file_size,rows_inserted FROM import_batches",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(run, (import::sha256_hex(CT.as_bytes()), CT.len() as i64, 1));
+}
+
+#[test]
 fn identical_validated_tables_ignore_transport_differences_but_keep_the_original_binding() {
     let dir = Folder::new();
     for original in [CT, STAMP, BP] {

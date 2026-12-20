@@ -381,15 +381,66 @@ fn differences_and_repeated_idless_purchases_require_review() {
     }
 }
 
-#[test]
-fn historical_swaps_infer_scope_and_never_invent_prices() {
-    let csv = include_str!("fixtures/smart_import/mixed.csv");
+fn trade_workbook(csv: &str) -> Vec<u8> {
     let rows = csv
         .lines()
         .map(|line| line.split(',').collect::<Vec<_>>())
         .collect::<Vec<_>>();
     let rows = rows.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    let xlsx = kassiber_test_support::xlsx::workbook(&[("Trades", &rows)]);
+    kassiber_test_support::xlsx::workbook(&[("Trades", &rows)])
+}
+
+#[test]
+fn only_delimited_exports_become_repeat_sync_sources() {
+    for (csv, kind) in [(COINTRACKING, "cointracking"), (BLOCKPIT, "blockpit")] {
+        let xlsx = trade_workbook(csv);
+        for (source, repeatable) in [(csv.as_bytes(), true), (xlsx.as_slice(), false)] {
+            let desk = fresh_book();
+            let file = desk.base_path().join("trades");
+            fs::write(&file, source).unwrap();
+            let (_, args) = folder_plan(&desk, &file);
+            let result = apply_folder(&desk, &args);
+            assert_eq!(
+                result["data"]["imported"],
+                csv.lines().count() - 1,
+                "{result}"
+            );
+            let wallet_config = || {
+                let raw: String = desk
+                    .connection()
+                    .query_row(
+                        "SELECT config_json FROM wallets WHERE kind=?1",
+                        [kind],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                serde_json::from_str::<Value>(&raw).unwrap()
+            };
+            let config = wallet_config();
+            if repeatable {
+                assert_eq!(config["source_file"], json!(file));
+                assert_eq!(config["source_format"], format!("{kind}_csv"));
+            } else {
+                assert!(config.get("source_file").is_none());
+                assert!(config.get("source_format").is_none());
+            }
+            // Replaying the same bytes elsewhere must preserve the wallet's
+            // configured source, even if the new filename suggests CSV.
+            let copy = desk.base_path().join("renamed.csv");
+            fs::write(&copy, source).unwrap();
+            let (plan, args) = folder_plan(&desk, &copy);
+            assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+            let result = apply_folder(&desk, &args);
+            assert_eq!(result["data"]["imported"], 0, "{result}");
+            assert_eq!(wallet_config(), config);
+        }
+    }
+}
+
+#[test]
+fn historical_swaps_infer_scope_and_never_invent_prices() {
+    let csv = include_str!("fixtures/smart_import/mixed.csv");
+    let xlsx = trade_workbook(csv);
     for source in [csv.as_bytes(), xlsx.as_slice()] {
         let desk = fresh_book();
         let file = desk.base_path().join("mixed");

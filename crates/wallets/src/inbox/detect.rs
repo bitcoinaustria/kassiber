@@ -108,8 +108,12 @@ fn spreadsheet(book: workbook::Workbook) -> Candidate {
     }
 }
 
+pub(super) fn has_zip_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+}
+
 pub(super) fn classify(bytes: &[u8]) -> Candidate {
-    if bytes.starts_with(b"PK\x03\x04") {
+    if has_zip_header(bytes) {
         let Ok(book) = workbook::Workbook::spreadsheet_bytes(bytes.to_vec(), ".xlsx".to_owned())
         else {
             return Candidate::blocked("unsupported_archive");

@@ -113,7 +113,8 @@ fee and precision checks. It can plan whole exports for the following sources.
   and simple single-sheet XLSX tables with the same headings. Use complete
   exports. Workbooks need one visible table starting at A1 without hidden
   rows or columns, formulas, merged cells, comments or links. Stored values
-  determine amounts. Use Smart Import again for a newer workbook.
+  determine amounts. New wallets save a CSV path for repeat sync only when
+  the source is a delimited file. Use Smart Import again for a newer workbook.
 
 Mixed exports include the supported crypto assets, swap legs and fees.
 Existing wallets keep their asset scope. Missing prices stay unresolved.

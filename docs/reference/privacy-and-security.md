@@ -782,9 +782,12 @@ and raw rows. Treat the returned content digests as sensitive.
 Planning uses a temporary in-memory copy of the active book. The desktop
 keeps paths, wallet labels and the plan token in the import screen and
 discards the selection on navigation. No path-based inbox operation is
-available to chat or MCP. After confirmation, ordinary import storage rules
-apply, including source paths in new wallet configuration, file names and
-hashes in import runs, and original provider rows in the book.
+available to chat or MCP. Confirmation scans the selection again and checks
+it against the plan. The provider rows, file size and hash all come from
+the same in-memory copy of each confirmed file. The writer never reopens
+the source to record the run. The book stores file names, hashes and original
+provider rows. New wallets also save delimited file paths for repeat sync.
+Workbooks require another Smart Import.
 
 ## Local storage
 
