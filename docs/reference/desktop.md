@@ -627,8 +627,7 @@ same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
 smoked glass ribbons meet in a slim glass ring. A transaction spends all its inputs
 together. Their order does not say which input paid which output. Orange blocks
-mark your wallets. A fine pixel pattern fades into the wider ribbons near
-the blocks. The CPU fallback uses a static reflection in place of the GPU
+mark your wallets. The CPU fallback uses a static reflection in place of the GPU
 lighting effects. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
 of the same shape. The info button shows the legend for the current drawing.
 Inputs and outputs are listed below the graph, side by side when space permits. An input whose coin a row in this book

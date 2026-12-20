@@ -42,7 +42,6 @@ struct VOut {
     @location(1) @interpolate(flat) mat: u32,
     @location(2) @interpolate(flat) part: u32,
     @location(3) uv: vec2<f32>,
-    @location(4) pos: vec3<f32>,
 };
 
 @vertex
@@ -55,7 +54,6 @@ fn vs(v: VIn) -> VOut {
     o.mat = v.mat;
     o.part = v.part;
     o.uv = v.uv;
-    o.pos = v.pos;
     return o;
 }
 
@@ -206,17 +204,6 @@ fn shade(mi: u32, n_in: vec3<f32>, frag: vec2<f32>, front: bool) -> vec3<f32> {
     return color;
 }
 
-// Cells stay attached to the glass as the panel resizes.
-fn cell_ink(p: vec2<f32>, size: f32) -> f32 {
-    let edge = abs(fract(p) - 0.5);
-    return 1.0 - smoothstep(size - 0.045, size + 0.045, max(edge.x, edge.y));
-}
-
-fn grain(cell: vec2<f32>) -> f32 {
-    let q = floor(cell);
-    return fract(0.13*q.x + 0.41*q.y + 0.319*q.x*q.y);
-}
-
 // Opaque pass (satin): tone-mapped, as shown; its resolve is also what the glass refracts.
 @fragment
 fn fs_opaque(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -250,14 +237,6 @@ fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let glass = c * select(mix(0.56, 0.23, dark), mix(0.64, 0.48, dark), frost);
         let silver = vec3<f32>(0.96, 0.98, 1.0);
         c = glass + silver * (0.032*(1.0-x) + 0.14*reflection + 0.045*glint);
-        // Fade fine cells into the last stretch of each ribbon. The rest
-        // of the face and its silver edges stay smooth throughout a swap.
-        let grid = o.pos.xy * 8.5;
-        let noise = grain(grid);
-        let fade = smoothstep(0.82, 0.995, x + (noise - 0.5) * 0.11);
-        let cell = cell_ink(grid, 0.38);
-        let pixels = c * 0.30 + silver * cell * (0.13 + 0.38 * noise);
-        c = mix(c, pixels, fade * (1.0 - edge) * (0.48 + 0.22 * sweep));
         c += silver * (0.24*sweep + edge * mix(0.05, 0.53, dark) * (0.6 + reflection));
     }
     return vec4<f32>(neutral(c), 1.0);

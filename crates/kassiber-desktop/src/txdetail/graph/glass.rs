@@ -5,7 +5,7 @@
 //! mempool's band of 100 px). The scene is orthographic and nearly planar (ribbons are
 //! 0.07 deep, coins at most 0.5), so it is drawn by rotating every vertex with the same
 //! pitch/yaw pivot and projecting orthographically: ribbons with a static glass
-//! gradient, a fine pixel pattern at the coin and silver edges;
+//! gradient and silver edges;
 //! coins as shaded boxes (visible faces only, painter-sorted); the collar as a tube loop split
 //! into a back half (behind the ribbons) and a front half. What it cannot do: transmission,
 //! refraction, clearcoat reflections of the room environment and tone mapping.
@@ -472,66 +472,6 @@ fn glass_gradient(ring: [f32; 2], coin: [f32; 2], dark: bool, frosted: bool) -> 
     )
 }
 
-/// Both edges start at the coin. Interpolate between matching samples so
-/// cells follow the bend without crossing the silver rim. Bound the work
-/// independently of the window scale and skip hairlines and zero stubs.
-fn pixel_end(
-    mut shape: Shape,
-    left: &[[f32; 2]],
-    right: &[[f32; 2]],
-    px: f32,
-    frosted: bool,
-) -> Shape {
-    if px < 5.0 || left.len() <= 2 {
-        return shape;
-    }
-    let rows = (px / 3.0).round().clamp(2.0, 8.0) as usize;
-    let cell = px / rows as f32;
-    let mix =
-        |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    let mid = |i| mix(left[i], right[i], 0.5);
-    let start = mid(0);
-    let distance = |i| (mid(i)[0] - start[0]).abs();
-    let span = distance(left.len() - 1) * 0.19;
-    let cols = ((span / cell).round() as usize).clamp(1, 12);
-    let at = |x: f32, y: f32| {
-        let d = x * span / cols as f32;
-        let mut i = 1;
-        while i + 1 < left.len() && distance(i) < d {
-            i += 1;
-        }
-        let t = (d - distance(i - 1)) / (distance(i) - distance(i - 1)).max(0.001);
-        let edge = |j| mix(left[j], right[j], y / rows as f32);
-        mix(edge(i - 1), edge(i), t)
-    };
-    for col in 0..cols {
-        for row in 0..rows {
-            let noise = ((col * 13 + row * 7 + row * col * 3 + col * col) % 29) as f32 / 28.0;
-            let fade = (1.0 - col as f32 / cols as f32 + 0.4 * (noise - 0.5)).clamp(0.0, 1.0);
-            let alpha = fade * fade * (0.17 + 0.23 * noise);
-            if alpha < 0.035 {
-                continue;
-            }
-            let (x, y) = (col as f32, row as f32);
-            let ink = if frosted && noise < 0.5 {
-                Color::BLACK
-            } else {
-                Color::WHITE
-            };
-            shape = shape.fill(
-                [
-                    at(x + 0.1, y + 0.1),
-                    at(x + 0.9, y + 0.1),
-                    at(x + 0.9, y + 0.9),
-                    at(x + 0.1, y + 0.9),
-                ],
-                ink.alpha(alpha),
-            );
-        }
-    }
-    shape
-}
-
 fn shade(c: Color, light: f64) -> Color {
     // 0.65 ambient (hemisphere + environment) plus the key light, as a mix toward white/black.
     let k = (0.65 + 0.55 * light as f32).clamp(0.0, 1.25);
@@ -889,7 +829,6 @@ impl Draw<'_> {
                 let coin = project(r.points[0]);
                 shape =
                     shape.fill_gradient(face, glass_gradient(ring, coin, self.dark, r.estimated));
-                shape = pixel_end(shape, &lf, &rf, px, r.estimated);
                 let width = (0.024 * ppu).clamp(0.65, 1.6) as f32;
                 shape = shape
                     .stroke_with(lf, false, width, LineCap::Butt, rim.alpha(0.82))
@@ -1013,23 +952,5 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cpu_pixels_skip_stubs_and_hairlines_and_stay_bounded_at_large_scales() {
-        for direction in [-1.0, 1.0] {
-            let left = [[0., 0.], [direction * 20., 0.], [direction * 4000., 0.]];
-            let right = left.map(|[x, y]| [x, y + 100.]);
-            assert!(pixel_end(Shape::new(), &left[..2], &right[..2], 100., false).is_empty());
-            assert!(pixel_end(Shape::new(), &left, &right, 2., false).is_empty());
-            let pixels = pixel_end(Shape::new(), &left, &right, 100., false);
-            assert!((1..=12 * 8).contains(&pixels.ops.len()));
-            assert_eq!(pixels, pixel_end(Shape::new(), &left, &right, 100., false));
-        }
     }
 }
