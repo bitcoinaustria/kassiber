@@ -35,6 +35,21 @@ pub(super) fn operation(
             book.latest.get(id).map_or(Value::Null, |r| s(r.as_str())),
         ),
     ]);
+    // Make replacing a manual price a distinct, individually approved
+    // operation. A price added or changed since comparison invalidates it.
+    if matches!(payment.value, PaymentValue::Known(_))
+        && text(tx, "pricing_source_kind") == "manual_override"
+    {
+        set(
+            &mut trade,
+            "replace_manual_price",
+            dict([
+                ("currency", value(tx, "fiat_currency")),
+                ("rate", value(tx, "fiat_rate_exact")),
+                ("total", value(tx, "fiat_value_exact")),
+            ]),
+        );
+    }
     for k in [
         "principal_msat",
         "fee_msat",

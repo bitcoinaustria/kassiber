@@ -674,6 +674,9 @@ Compare up to 250 known payments with `payments` and `days`. For confirmed
 economics, plan one `p2p_batch` with the same fields, `expected_fingerprint`
 from the response and optional `except_transaction_ids`. Only unique
 matches qualify. Alternatively copy a returned `p2p_trade` operation.
+If it contains `replace_manual_price`, show the existing exact price and
+confirm that one change separately. Never add it to a batch. Imported
+prices and prices of unknown origin require separate review.
 Set the platform only if known. Show the exact proposal for one approval.
 A null payment saves only a market estimate. Use `history: true` for
 annual premium coverage and `retract_operation` for a saved estimate.

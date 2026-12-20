@@ -504,6 +504,59 @@ fn p2p_sale_prices_only_known_principal_and_only_the_current_booking_can_be_undo
     assert_eq!(undo(&separate)["data"]["updated"], true);
     book.sql("UPDATE transactions SET pricing_source_kind='exchange_execution',fiat_value_exact='999' WHERE id='sale'");
     assert!(movement(&compare(), "sale")["operation"].is_null());
+    for source in ["'generic_import'", "'wallet_export'", "NULL"] {
+        book.sql(&format!(
+            "UPDATE transactions SET pricing_source_kind={source} WHERE id='sale'"
+        ));
+        let data = compare();
+        let sale = movement(&data, "sale");
+        assert!(sale["operation"].is_null());
+        assert!(sale["reasons"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("existing_price")));
+    }
+}
+
+#[test]
+fn p2p_individual_confirmation_binds_the_manual_price_it_replaces() {
+    let book = Sandbox::book(&format!("{BOOK}{P2P_BOOK}"));
+    let compare = || {
+        request(
+            &book,
+            "ui.source_funds.bank_lines.p2p",
+            json!({"amount":"1000","currency":"EUR","booking_date":"2025-03-03"}),
+        )["data"]
+            .clone()
+    };
+    let plan = || {
+        let data = compare();
+        let op = &movement(&data, "sale")["operation"];
+        review(&book, &data["input_version"], json!([op]))
+    };
+    let before = plan();
+    book.sql("UPDATE transactions SET pricing_source_kind='manual_override',fiat_value_exact='941.00',fiat_currency='EUR' WHERE id='sale'");
+    assert!(commit_review(&book, &before, "new-price")["data"]["id"].is_null());
+    let confirmed = plan();
+    assert_eq!(
+        confirmed["operations"][0]["trade"]["replace_manual_price"]["total"],
+        "941.00"
+    );
+    book.sql("UPDATE transactions SET fiat_value_exact='942.00' WHERE id='sale'");
+    assert!(commit_review(&book, &confirmed, "different-price")["data"]["id"].is_null());
+    assert_eq!(
+        book.query_strings(
+            "SELECT fiat_value_exact FROM transactions WHERE id='sale' AND kind_override IS NULL"
+        ),
+        ["942.00"]
+    );
+    assert!(commit_review(&book, &plan(), "reviewed-price")["data"]["id"].is_string());
+    assert_eq!(
+        book.query_strings(
+            "SELECT fiat_value_exact FROM transactions WHERE id='sale' AND kind_override='sell'"
+        ),
+        ["1000.00"]
+    );
 }
 
 #[test]
@@ -531,7 +584,7 @@ fn p2p_batch_books_actual_fiat_once_and_rechecks_evidence() {
             .all(|r| r["status"] == "ambiguous" && r["movement"].is_null()),
         "{repeated}"
     );
-    book.sql("UPDATE transactions SET excluded=1 WHERE id='decoy'; UPDATE transactions SET pricing_source_kind='market',fiat_value_exact='940',fiat_currency='EUR' WHERE id='receipt'");
+    book.sql("UPDATE transactions SET excluded=1 WHERE id='decoy'; UPDATE transactions SET pricing_source_kind='fmv_provider',fiat_value_exact='940',fiat_currency='EUR' WHERE id='receipt'");
     let data = batch(json!([buy, sell]));
     let mut ops = Vec::new();
     for row in data["results"].as_array().unwrap() {
@@ -541,6 +594,21 @@ fn p2p_batch_books_actual_fiat_once_and_rechecks_evidence() {
         ops.push(op);
     }
     let artifact = review(&book, &data["input_version"], json!(ops));
+    for source in ["wallet_export", "generic_import", "manual_override"] {
+        book.sql(&format!(
+            "UPDATE transactions SET pricing_source_kind='{source}',fiat_value_exact='997.00',fiat_currency='EUR' WHERE id='sale'"
+        ));
+        assert!(commit_review(&book, &artifact, source)["data"]["id"].is_null());
+        assert!(book
+            .query_strings("SELECT id FROM transactions WHERE kind_override IS NOT NULL")
+            .is_empty());
+        assert_eq!(
+            book.query_strings("SELECT fiat_value_exact FROM transactions WHERE id='sale'"),
+            ["997.00"]
+        );
+        assert!(p2p_history(&book)["trades"].as_array().unwrap().is_empty());
+    }
+    book.sql("UPDATE transactions SET pricing_source_kind=NULL,fiat_value_exact=NULL,fiat_currency=NULL WHERE id='sale'");
     book.sql("UPDATE rates_cache SET rate_exact='47001' WHERE rate_exact='47000'");
     assert!(commit_review(&book, &artifact, "changed")["data"]["id"].is_null());
     assert!(book

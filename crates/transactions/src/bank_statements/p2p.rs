@@ -398,6 +398,9 @@ SELECT t.id,t.fingerprint,t.wallet_id,t.direction,t.amount,t.amount_includes_fee
     t.occurred_at,t.confirmed_at,t.raw_json,t.external_id,w.kind AS wallet_kind,w.config_json,
     lower(trim(coalesce(nullif(t.kind_override,''),t.kind,''))) AS kind,
     t.privacy_boundary,t.pricing_source_kind,t.pricing_method,
+    t.fiat_currency,t.fiat_rate_exact,t.fiat_value_exact,
+    (t.fiat_value_exact IS NOT NULL OR t.fiat_rate_exact IS NOT NULL
+        OR t.fiat_value IS NOT NULL OR t.fiat_rate IS NOT NULL) AS has_price,
     EXISTS(SELECT 1 FROM transaction_pairs p WHERE p.profile_id=t.profile_id
         AND p.deleted_at IS NULL AND (p.in_transaction_id=t.id OR p.out_transaction_id=t.id))
     OR EXISTS(SELECT 1 FROM direct_swap_payouts p WHERE p.profile_id=t.profile_id
@@ -689,6 +692,20 @@ fn compare(
             text(&tx, "wallet_kind") == "bisq"
                 || escrow.contains(&text(&tx, "external_id").to_ascii_lowercase()),
             "bisq_escrow",
+        );
+        // A price with no known origin may come from the original statement.
+        // Only a cached quote or a separately reviewed manual price can be
+        // superseded by this workflow.
+        exclude(
+            row["has_price"] == 1
+                && match text(&tx, "pricing_source_kind") {
+                    "manual_rate_cache" | "fmv_provider" => false,
+                    "manual_override" => {
+                        !supplied(&tx, "fiat_rate_exact") && !supplied(&tx, "fiat_value_exact")
+                    }
+                    _ => true,
+                },
+            "existing_price",
         );
         exclude(
             matches!(

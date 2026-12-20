@@ -2390,6 +2390,8 @@ With full access, compare up to 250 payments and use the
 The normal 65,536-character input cap applies to the selector.
 Expanded multi-payment artifacts have a 1,000,000-character replay limit.
 Only consent to the exact plan records a payment or an advisory estimate.
+An operation with `replace_manual_price` names the existing price and
+requires an individual review. A changed price invalidates the plan.
 Read `history: true` for active decisions and premium coverage.
 `ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;

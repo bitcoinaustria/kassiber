@@ -205,6 +205,14 @@ payment path before saving.
 The existing case-save and export grants still apply. See
 [records and holder statements](source-of-funds-review.md#records-and-holder-statements).
 
+Use `ui_source_funds_bank_lines_p2p` to compare a signed amount or saved
+line against local wallet movements, estimate a missing payment from a
+local quote, or read payment history. The tool accepts no file path.
+An estimate grants no basis and reserves no payment. To record a booking,
+save an estimate or retract one, use the [review workflow](bank-statements.md#confirm-estimate-or-undo)
+with the current input version. Applying the unchanged preview requires
+the accounting decisions grant and the normal confirmation.
+
 ## Extension authoring
 
 Choose the `build_extension` prompt in a client that supports MCP prompts.

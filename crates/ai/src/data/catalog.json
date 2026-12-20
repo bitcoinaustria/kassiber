@@ -6022,6 +6022,9 @@
           "line_id":{"type":["string","null"]},
           "observation":{"type":"string"},
           "previous":{"type":["string","null"]},
+          "replace_manual_price":{"type":"object","description":"Individually confirm replacement of this exact manual price. Never include it in a batch.","additionalProperties":false,"properties":{
+           "currency":{"type":["string","null"]},"rate":{"type":["string","null"]},"total":{"type":["string","null"]}
+          }},
           "principal_msat":{"type":"string"},
           "fee_msat":{"type":"string"},
           "asset":{"type":"string"},

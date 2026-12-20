@@ -297,7 +297,7 @@ fn review_schema_changes() -> Vec<(String, String)> {
     for (name, expected) in [
         (
             "ui.review.plan",
-            "d88da65031113957b5ca26c3888eb389bf2a6d6436b718b59742effed484a25f",
+            "1f4a2bb9f0b2005ec84f6fdedb6ae1dcf31a38134506374bfbaa701af51f698c",
         ),
         (
             "ui.review.apply",
@@ -541,7 +541,18 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
         let bytes = receipt["egress_bytes_out"].as_u64().unwrap() as usize;
         let sent_bytes: usize = requests[start..start + rounds]
             .iter()
-            .map(|r| r.body.len())
+            .map(|r| {
+                // The privacy receipt counts the method, request target and
+                // application headers, excluding HTTP framing and host.
+                assert!(r.authorization.is_none());
+                assert_eq!(r.accept.as_deref(), Some("text/event-stream"));
+                r.method.len()
+                    + r.path.len()
+                    + format!("Accept: {}\r\n", r.accept.as_ref().unwrap()).len()
+                    + "User-Agent: kassiber/ai\r\n".len()
+                    + "Content-Type: application/json\r\n".len()
+                    + r.body.len()
+            })
             .sum();
         assert_eq!(bytes, sent_bytes, "{rid}");
         start += rounds;
