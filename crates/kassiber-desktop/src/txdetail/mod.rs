@@ -19,6 +19,7 @@ pub mod collateral;
 pub(crate) mod confirmation;
 pub mod dialogs;
 pub mod draft;
+pub(crate) mod exclusion;
 pub mod graph;
 pub mod header;
 pub mod linked;
@@ -26,6 +27,7 @@ pub mod rail;
 pub mod scenes;
 pub mod tabs;
 pub mod tax;
+mod toolbar;
 pub mod view;
 pub mod widgets;
 
@@ -76,6 +78,7 @@ impl Tab {
 /// Which select menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Select {
+    Pricing,
     Label,
     Review,
     Category,
@@ -84,6 +87,11 @@ pub enum Select {
     ReuseSource,
     SplitAsset,
     SplitPolicy,
+    Export,
+    More,
+    Attach,
+    Exclusion,
+    Reason,
 }
 
 #[derive(Default)]
@@ -175,6 +183,7 @@ pub struct Open {
     pub next_after_save: bool,
     pub attachments: Option<Vec<Value>>,
     pub history: Option<Value>,
+    pub older_exclusion: Option<Value>,
     pub events: Option<Value>,
     pub commercial: Option<Value>,
     pub select: Option<Select>,
@@ -182,11 +191,14 @@ pub struct Open {
     /// The attachment label and selection while this panel is parked.
     parked_rename: Option<TextEdit>,
     pub links_open: bool,
-    parked_links: Option<TextEdit>,
+    pub link_label: TextEdit,
+    pub exclude_reason: TextEdit,
+    pub link_urls: TextEdit,
     pub links_error: Option<String>,
     pub explorer_open: bool,
     pub explorer_error: Option<String>,
     pub reuse: Option<Reuse>,
+    pub legend_open: bool,
     pub history_open: bool,
     pub history_focus: Option<String>,
     pub expanded: Vec<String>,
@@ -264,17 +276,21 @@ impl Open {
             next_after_save: false,
             attachments: None,
             history: None,
+            older_exclusion: None,
             events: None,
             commercial: None,
             select: None,
             rename: None,
             parked_rename: None,
             links_open: false,
-            parked_links: None,
+            link_urls: TextEdit::new(""),
+            link_label: TextEdit::new(""),
+            exclude_reason: TextEdit::new(""),
             links_error: None,
             explorer_open: false,
             explorer_error: None,
             reuse: None,
+            legend_open: false,
             history_open: false,
             history_focus: None,
             expanded: vec![],
@@ -381,7 +397,7 @@ pub struct DetailUi {
     /// one at a time and reply in order), so a reply finds its panel after a tab switch.
     /// With each, the draft that was submitted: only that becomes the saved baseline, so edits
     /// made while it saves stay dirty.
-    pub saving_ids: std::collections::VecDeque<(u64, String, Draft)>,
+    pub saving_ids: std::collections::VecDeque<(u64, String, Draft, bool)>,
     /// The panel each request in flight was sent for, per reply tag (replies with one tag arrive
     /// in the order they were sent, a stale-context re-read keeping its place), so a reply after a
     /// tab switch lands on its own panel, active or parked, or is dropped with it. Saves keep
@@ -405,7 +421,6 @@ pub struct DetailUi {
     pub value: TextEdit,
     pub source: TextEdit,
     pub rename: TextEdit,
-    pub links: TextEdit,
     pub split_out: TextEdit,
     pub split_payout: TextEdit,
     pub split_counterparty: TextEdit,
@@ -449,7 +464,6 @@ impl Default for DetailUi {
             value: TextEdit::new(""),
             source: TextEdit::new(""),
             rename: TextEdit::new(""),
-            links: TextEdit::new(""),
             split_out: TextEdit::new(""),
             split_payout: TextEdit::new(""),
             split_counterparty: TextEdit::new(""),
@@ -588,11 +602,10 @@ fn park_active(app: &mut App) {
             edit.focused = false;
             o.parked_rename = Some(edit);
         }
-        if o.links_open {
-            let mut edit = std::mem::take(&mut app.detail.links);
-            edit.focused = false;
-            o.parked_links = Some(edit);
-        }
+        o.select = None;
+        o.link_urls.focused = false;
+        o.link_label.focused = false;
+        o.exclude_reason.focused = false;
     }
     if let Some(slot) = app.detail.tabs.get_mut(app.detail.active_tab) {
         slot.parked = cur;
@@ -783,6 +796,13 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         o.trail.push(from);
     }
     o.confirmation = None;
+    if reset || base.excluded != prev_base.excluded {
+        o.older_exclusion = None;
+        o.exclude_reason = TextEdit::new("");
+        if matches!(o.select, Some(Select::Exclusion | Select::Reason)) {
+            o.select = None;
+        }
+    }
     o.record = Some(record);
     if o.generation.is_none() {
         o.generation = Some(generation);
@@ -806,6 +826,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
             rebind_changed(app, &d);
         }
     }
+    graph::ensure_local(app, &id);
     if !same_row || !keep_draft {
         let to = Target {
             panel,
@@ -814,9 +835,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         };
         side_reads(app, &to);
     }
-    // Every load (a reload after a book refresh too): the graph re-reads its local projection
-    // when the book changed since; otherwise the cached graph is reused.
-    graph::ensure(app, &id);
+    graph::ensure_lookups(app, &id);
 }
 
 /// Rebinds only the text fields whose draft value differs from what they show, so a field being
@@ -848,7 +867,7 @@ pub fn sync_edits(app: &mut App, d: &Draft) {
 
 /// Restore inputs outside the draft, starting empty for a new panel.
 fn restore_panel_inputs(app: &mut App) {
-    let (tag, rename, links, [out, payout, counterparty, notes]) = app
+    let (tag, rename, [out, payout, counterparty, notes]) = app
         .detail
         .open
         .as_mut()
@@ -857,7 +876,6 @@ fn restore_panel_inputs(app: &mut App) {
                 std::mem::take(&mut o.tag_text),
                 // A rename may have completed while its panel was parked.
                 o.parked_rename.take().filter(|_| o.rename.is_some()),
-                o.parked_links.take().filter(|_| o.links_open),
                 std::mem::take(&mut o.split_text),
             )
         })
@@ -865,7 +883,6 @@ fn restore_panel_inputs(app: &mut App) {
     let ui = &mut app.detail;
     ui.tag = TextEdit::new(tag);
     ui.rename = rename.unwrap_or_default();
-    ui.links = links.unwrap_or_default();
     ui.split_out = TextEdit::new(out);
     ui.split_payout = TextEdit::new(payout);
     ui.split_counterparty = TextEdit::new(counterparty);
@@ -983,6 +1000,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "txd.resolve" | "txd.reload" => {
             let Some(to) = target else { return };
             on_resolved(app, &to, tag == "txd.reload", r);
+        }
+        "txd.exclusion_reason" => {
+            if let Some(o) = target.as_ref().and_then(|to| panel_mut(app, to))
+                && r.error.is_none()
+            {
+                o.older_exclusion = r.data["events"].get(0).cloned();
+            }
         }
         "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial"
             if r.error.is_none() =>
@@ -1127,6 +1151,12 @@ pub(super) fn reload_to(app: &mut App, to: Target) {
 
 fn typing(app: &App) -> bool {
     let d = &app.detail;
+    if d.open
+        .as_ref()
+        .is_some_and(|o| o.exclude_reason.focused && o.draft.excluded && !o.base.excluded)
+    {
+        return true;
+    }
     [
         &d.note,
         &d.tag,
@@ -1135,7 +1165,6 @@ fn typing(app: &App) -> bool {
         &d.value,
         &d.source,
         &d.rename,
-        &d.links,
         &d.split_out,
         &d.split_payout,
         &d.split_counterparty,
@@ -1143,6 +1172,10 @@ fn typing(app: &App) -> bool {
     ]
     .iter()
     .any(|e| e.focused)
+}
+
+fn confirm_multiline(ev: &KeyEvent) -> bool {
+    ev.key == Key::Enter && (ev.mods.cmd || ev.mods.ctrl) && !ev.mods.alt && !ev.mods.shift
 }
 
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1176,6 +1209,18 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if typing(app) {
         return false;
     }
+    // Focused controls handle Return first. Never claim it for a background
+    // draft while working in the page beside the dock or in graph focus.
+    if ev.key == Key::Enter
+        && ev.mods == rune::Mods::default()
+        && (tx.focused_path().is_none() || tx.focus_within("txd-panel"))
+        && !graph::focus_shown(app)
+        && !o.saving
+        && o.dirty().count > 0
+    {
+        actions::confirm_edits(app);
+        return true;
+    }
     match &ev.key {
         Key::Escape => {
             close(app);
@@ -1189,7 +1234,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     true
                 }
                 "e" => {
-                    o.draft.excluded = !o.draft.excluded;
+                    exclusion::toggle(o);
                     true
                 }
                 "t" => {
@@ -1449,22 +1494,25 @@ mod split_tests {
                 o.record = Some(json!({"id":"edited"}));
                 o.links_open = true;
                 let url = "https://example.org/invoice";
-                app.detail.links = TextEdit::new(url);
-                app.detail.links.set_selection(8, 19);
+                o.link_urls = TextEdit::new(url);
+                o.link_urls.set_selection(8, 19);
                 if parked {
                     activate(&mut app, 0);
-                    assert!(app.detail.links.text.is_empty());
+                    assert!(app.detail.open.as_ref().unwrap().link_urls.text.is_empty());
                 }
                 open_search_result(&mut app, "next");
                 assert_eq!(app.detail.tabs.len(), 3);
-                assert!(app.detail.links.text.is_empty());
+                assert!(app.detail.open.as_ref().unwrap().link_urls.text.is_empty());
                 let o = app.detail.open.as_mut().unwrap();
                 o.record = Some(json!({"id":"next"}));
                 o.links_open = true;
-                app.detail.links = TextEdit::new("https://example.org/other");
+                o.link_urls = TextEdit::new("https://example.org/other");
                 open_search_result(&mut app, "edited");
-                assert_eq!(app.detail.links.text, url);
-                assert_eq!(app.detail.links.selected(), "example.org");
+                assert_eq!(app.detail.open.as_ref().unwrap().link_urls.text, url);
+                assert_eq!(
+                    app.detail.open.as_ref().unwrap().link_urls.selected(),
+                    "example.org"
+                );
                 actions::attach_links(&mut app);
                 let (kind, args) = app.sent.last().unwrap();
                 assert_eq!(kind, "ui.attachments.add");
@@ -1476,13 +1524,16 @@ mod split_tests {
                     "txd.attach_link",
                     &crate::scene_reply(json!({}), error),
                 );
-                assert_eq!(app.detail.links.text, "https://example.org/other");
+                assert_eq!(
+                    app.detail.open.as_ref().unwrap().link_urls.text,
+                    "https://example.org/other"
+                );
                 close(&mut app);
                 let o = app.detail.open.as_ref().unwrap();
                 assert_eq!(o.links_open, error.is_some());
                 assert_eq!(o.links_error.as_deref(), error);
                 assert_eq!(
-                    app.detail.links.text,
+                    app.detail.open.as_ref().unwrap().link_urls.text,
                     if error.is_some() { url } else { "" }
                 );
             }

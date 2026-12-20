@@ -13,12 +13,13 @@ struct Mat {
 struct Frame {
     rot: mat4x4<f32>,        // model → view rotation (pitch about X, then yaw about Y)
     half: vec4<f32>,         // frame half width, half height (scene units), target px w, h
-    bg: vec4<f32>,           // linear surface colour, w = dark theme
+    bg: vec4<f32>,           // linear background (the surface colour)
     sky: vec4<f32>,          // hemisphere sky colour × intensity, w = highlighted part id
     ground: vec4<f32>,       // hemisphere ground colour × intensity, w = environment intensity
     key: vec4<f32>,          // key light direction (view space), w = intensity
     env: vec4<f32>,          // wall low, wall high, light gain, lobe width
     env2: vec4<f32>,         // refraction strength, blur mix, sheen gain, reflection light gain
+    optics: vec4<f32>,       // dark theme, swap phase (-1 at rest), reserved
     mats: array<Mat, 12>,
 };
 
@@ -216,13 +217,17 @@ fn fs_opaque(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 @fragment
 fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var c = shade(o.mat, o.n, o.clip.xy, front);
-    // The light follows the ribbon surface, even on a bend.
+    // The light follows the surface, even on a bend. It expands from the
+    // common collar on both sides, never tracing one input into an output.
     let x = o.uv.x;
     let y = o.uv.y;
     // Input and output meshes wind in opposite directions. Light the screen-facing top edge of both.
     let orientation = select(1.0, -1.0, dpdy(y) > 0.0);
+    let phase = f.optics.y;
+    let dist = x - (phase * 1.55 - 0.26);
+    let sweep = exp(-dist * dist * 58.0);
     if (o.mat == 4u) {
-        c += vec3<f32>(0.1134);
+        c += vec3<f32>(0.27) * (0.42 + sweep);
     } else if (o.mat < 2u) {
         let frost = o.mat == 1u;
         let u = abs(y);
@@ -231,11 +236,10 @@ fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let rim = smoothstep(0.87, 0.998, u);
         let inner = pow(u, 5.0) * (0.037 + 0.064 * sky);
         // The light theme transmits a brighter background through the glass.
-        let dark = f.bg.w;
+        let dark = f.optics.x;
         let face = c * select(mix(0.56, 0.148, dark), mix(0.64, 0.425, dark), frost);
         let depth = 0.018 + 0.026 * sky * sky + 0.013 * (1.0-x);
-        let edge = rim * (0.145 + 0.26 * sky) * mix(0.24, 1.0, dark);
-        c = face + silver * (depth + inner + edge);
+        c = face + silver * (depth + inner + rim * (0.145 + 0.26 * sky) * mix(0.24, 1.0, dark) + (0.02 + 0.10*rim)*sweep);
     }
     return vec4<f32>(neutral(c), 1.0);
 }

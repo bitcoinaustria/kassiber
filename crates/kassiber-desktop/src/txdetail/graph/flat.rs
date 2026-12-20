@@ -35,7 +35,14 @@ fn rgb(r: u8, g: u8, b: u8) -> Color {
 }
 
 /// Sizes and strands for a canvas `width` points wide.
-pub fn layout(g: &Payload, hide: bool, expanded: bool, width: f64, window_h: f64) -> Flat {
+pub fn layout(
+    g: &Payload,
+    hide: bool,
+    expanded: bool,
+    width: f64,
+    window_h: f64,
+    inline: f64,
+) -> Flat {
     let max = if expanded {
         MAX_EXPANDED_ROWS
     } else {
@@ -47,12 +54,12 @@ pub fn layout(g: &Payload, hide: bool, expanded: bool, width: f64, window_h: f64
         .len()
         .max(lr.layout_destinations.len())
         .max(2);
-    let height = 280.0f64.max(rows as f64 * ROW_H + 90.0);
     let viewport = if expanded {
-        (0.72 * window_h).min(440.0f64.max((height + 24.0).min(760.0)))
+        (0.72 * window_h).max(320.)
     } else {
-        340.0f64.max((height + 8.0).min(430.0))
+        inline
     };
+    let height = viewport.max(rows as f64 * ROW_H + 90.0);
     let w = width.max(420.0).floor();
     let centre = w / 2.0;
     let pad = if expanded { 84.0 } else { 64.0 };

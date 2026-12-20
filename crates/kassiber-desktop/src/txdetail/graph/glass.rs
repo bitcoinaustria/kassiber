@@ -27,14 +27,16 @@ const ZERO_STUB: f64 = 60.0;
 const ZERO_TH: f64 = 4.0;
 const SAMPLES: usize = 40;
 pub const RIBBON_DEPTH: f64 = 0.07;
+pub(super) const OWN: &str = "#f7931a";
+pub(super) const OTHER: &str = "#848587";
 const BLOCK_W: f64 = 0.42;
 const BLOCK_D: f64 = 0.5;
 const MIN_BLOCK_H: f64 = 0.03;
 const EDGED: f64 = 0.08;
 
-/// The one angle the piece is seen from (yaw, pitch): the upper left, as in the lab renders,
-/// so block tops and inner faces show. The view does not turn (`stage.ts` `DEFAULT_VIEW`).
-pub const REST: (f32, f32) = (0.5, 0.3);
+/// A shallow angle shows the coin faces without forcing the ends of the graph
+/// into opposite corners of the viewport.
+pub const REST: (f32, f32) = (0.44, 0.22);
 
 /// `GLASS_LINE_LIMIT`: the glass piece keeps mempool's shape only while its legs fit the canvas
 /// height at minimum spacing, so a side shows this many legs and folds the rest into one
@@ -198,23 +200,36 @@ fn strand_points(l: &Line) -> Vec<[f64; 2]> {
     pts
 }
 
+type CachedLayout = (std::rc::Weak<Payload>, bool, std::rc::Rc<Scene>);
 thread_local! {
-    static CACHE: std::cell::RefCell<Option<(usize, bool, std::rc::Rc<Scene>)>> = const { std::cell::RefCell::new(None) };
+    static CACHE: std::cell::RefCell<Option<CachedLayout>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The layout for a payload, kept while the same payload is drawn (views re-run on every
-/// hover and drag step; the payload is shared by `Rc`, so its address identifies it).
+/// hover and drag step). A weak identity prevents a later allocation reusing a freed address.
 pub fn layout_cached(g: &std::rc::Rc<Payload>, hide: bool) -> std::rc::Rc<Scene> {
-    let id = std::rc::Rc::as_ptr(g) as usize;
+    let id = std::rc::Rc::downgrade(g);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((i, h, s)) = c.as_ref()
-            && *i == id
+            && i.ptr_eq(&id)
             && *h == hide
         {
             return s.clone();
         }
-        let s = std::rc::Rc::new(layout(g, hide));
+        let mut scene = layout(g, hide);
+        // Give the bowtie room across the detail pane without stretching the
+        // actual coin blocks, ribbon widths or the central collar.
+        const EXTRA_WIDTH: f64 = 0.28;
+        for r in &mut scene.ribbons {
+            for p in &mut r.points {
+                p[0] *= 1. + EXTRA_WIDTH;
+            }
+        }
+        for b in &mut scene.blocks {
+            b.x += b.x.signum() * (CANVAS_W / 2. - OUTER_EDGE) * UNIT * EXTRA_WIDTH;
+        }
+        let s = std::rc::Rc::new(scene);
         *c = Some((id, hide, s.clone()));
         s
     })
@@ -839,9 +854,9 @@ impl Draw<'_> {
                         h("#f59e0b")
                     }
                 } else if self.dark {
-                    h("#67e8f9")
+                    h("#fdfbf8")
                 } else {
-                    h("#06b6d4")
+                    h("#333436")
                 };
                 let (sl, sr) = edges(&r.points, r.thickness / 2.0 + 0.0175);
                 let (slf, srf) = (proj(&sl, face_z + 0.0175), proj(&sr, face_z + 0.0175));
@@ -856,14 +871,11 @@ impl Draw<'_> {
         }
 
         // Coins: visible faces of each box, nearest faces last.
-        let satin = |owned: bool, hover: bool| match (self.dark, owned, hover) {
-            (_, true, false) => h("#2563eb"),
-            (false, false, false) => h("#7b8798"),
-            (true, false, false) => h("#64748b"),
-            (false, true, true) => h("#3b82f6"),
-            (true, true, true) => h("#60a5fa"),
-            (false, false, true) => h("#a3adbb"),
-            (true, false, true) => h("#94a3b8"),
+        let satin = |owned: bool, hover: bool| match (owned, hover) {
+            (true, false) => h(OWN),
+            (false, false) => h(OTHER),
+            (true, true) => h("#ffb85d"),
+            (false, true) => h("#bcbdbf"),
         };
         let mut faces: Vec<(f64, Vec<[f32; 2]>, Color, usize)> = Vec::new();
         for (bi, b) in sc.blocks.iter().enumerate() {
@@ -952,6 +964,42 @@ impl Draw<'_> {
 
         shape = collar_half(shape, &projected, true, tube, collar_c, collar_core);
         (shape, picks.with_boxes())
+    }
+}
+
+#[test]
+fn compact_and_expanded_coin_hits_match_the_cpu_and_gpu_ribbons() {
+    let payload = std::rc::Rc::new(
+        Payload::parse(&serde_json::json!({
+            "inputs": [{"id":"a", "valueSats":100}, {"id":"b", "valueSats":200}],
+            "outputs": [{"id":"c", "valueSats":200}, {"id":"d", "valueSats":100}]
+        }))
+        .unwrap(),
+    );
+    for hide in [false, true] {
+        let scene = layout_cached(&payload, hide);
+        assert_eq!(scene.blocks.len(), 4);
+        for (w, h) in [(400., 190.), (1350., 560.)] {
+            let cam = Cam::new(scene.frame(), REST.0, REST.1, w, h);
+            let gpu = picks(&scene, cam);
+            let (_, cpu) = Draw {
+                scene: &scene,
+                cam,
+                dark: true,
+                highlight: None,
+            }
+            .render();
+            for block in &scene.blocks {
+                let ribbon = scene.ribbons.iter().find(|r| r.part == block.part).unwrap();
+                let [x, y] = ribbon.points[ribbon.points.len() / 4];
+                for point in [[block.x, block.y, 0.], [x, y, 0.]] {
+                    let hit = cam.project(point).0;
+                    assert!((0.0..w).contains(&hit[0]) && (0.0..h).contains(&hit[1]));
+                    assert_eq!(gpu.pick(hit).as_ref(), Some(&block.part));
+                    assert_eq!(cpu.pick(hit).as_ref(), Some(&block.part));
+                }
+            }
+        }
     }
 }
 

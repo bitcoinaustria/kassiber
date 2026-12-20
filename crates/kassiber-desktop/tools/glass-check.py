@@ -81,7 +81,7 @@ ov("settings-dialog", [], [("tap", "sh-settings"), ("tap", "set-nav-data"), ("ta
 ov("overview-add-connection", [], [("tap", "add-connection")], "add-connection-dialog", "dialog")
 ov("chart-controls-sheet", [], [("tap", "gear-0"), ("tap", "gear-menu-0-item9")], "controls-scrim", "root-level blur scrim; the sheet slides in")
 # ---- transaction detail ----
-ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
+ov("txdetail-dialog", S("detail-details"), [("wheel", 1100, 600, -1500), ("tap", "txd-attach"), ("tap", "txd-attach-links")], "txd-links-dialog", "dialog (never submitted)")
 ov("txdetail-select", TX + ["--tab", "classify"], [("wheel", 1100, 600, -400), ("tap", "txd-label")], "txd-label-menu", "select")
 ov("txdetail-add-menu", S("detail-details"), [("tap", "txd-add-surface")], "txd-add-menu", "menu")
 # ---- assistant ----

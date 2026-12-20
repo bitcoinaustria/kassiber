@@ -152,6 +152,9 @@ pub enum LegKey {
 #[serde(rename_all = "camelCase", default)]
 pub struct TxInfo {
     pub id: Option<String>,
+    pub direction: Option<String>,
+    pub amount_msat: Option<i64>,
+    pub fee_msat: Option<i64>,
     pub txid: Option<String>,
     pub external_id: Option<String>,
     pub chain: Option<String>,

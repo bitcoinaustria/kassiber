@@ -9,7 +9,6 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{Tk, Tone};
 use crate::ui::ic;
-use crate::ui::oneline::{Cut, revealed};
 
 /// An Info icon whose tooltip explains `label` (`InfoHint`): a 1 rem button (not a tab stop),
 /// `Info` at 0.75 rem, 60 % opacity, named "What does "<label>" mean?".
@@ -36,16 +35,6 @@ pub fn hint_named(tk: &Tk, name: String, body: String, color: Color) -> El {
 
 pub use crate::ui::button::{Size, Variant, button, icon_button};
 
-/// `kb-surface-inset`: card fill, 1 px border at 70 %, 0.5 rem radius.
-pub fn surface_inset(tk: &Tk) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .radius(tk.r(0.5))
-        .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-}
-
 /// The 6 px amber "Unsaved change" dot.
 pub fn dirty_dot(tk: &Tk) -> El {
     el().size(6.0, 6.0)
@@ -56,12 +45,11 @@ pub fn dirty_dot(tk: &Tk) -> El {
         .help(t("transactions:dirty.unsavedChange"))
 }
 
-/// An uppercase field label with optional hint and dirty dot (`text-2xs font-medium uppercase
-/// tracking-wide`, `gap-1`).
+/// Quiet captions for read-only transaction facts.
 pub fn label_row(tk: &Tk, label: &str, hint_text: Option<String>, dirty: bool) -> El {
     let mut r = row().h(tk.r(1.0)).gap(tk.r(0.25)).center_y().child(
-        text(label.to_uppercase())
-            .font(tk.t2xs(500.0).tracking(0.25))
+        text(label.to_owned())
+            .font(tk.txs(500.0))
             .color(tk.muted_fg),
     );
     if let Some(h) = hint_text {
@@ -105,54 +93,113 @@ pub fn value(tk: &Tk, s: impl Into<String>) -> El {
         .help_when_truncated(s)
 }
 
-/// The rune-kit tokens for shadcn form fields (`Input`, `Textarea`): `border-input`, `dark:bg-input/30`
-/// (`dark:hover:bg-input/50`), the ring colour on focus, muted placeholders, `rounded-md`.
-pub fn form_kit(tk: &Tk) -> rune_kit::Kit {
+use rune::Shadow;
+use rune_kit::{FieldMetrics, Kit, TextAreaMetrics};
+const FOCUS: f32 = 1.5;
+
+fn radius(tk: &Tk) -> f32 {
+    tk.r(0.5625)
+}
+fn surface(tk: &Tk) -> Color {
+    tk.fg.alpha(if tk.dark { 0.064 } else { 0.036 })
+}
+fn hover(tk: &Tk) -> Color {
+    tk.fg.alpha(if tk.dark { 0.036 } else { 0.025 })
+}
+fn stroke(tk: &Tk) -> Color {
+    tk.fg.alpha(if tk.dark { 0.135 } else { 0.16 })
+}
+fn focus(tk: &Tk) -> Color {
+    tk.fg.alpha(if tk.dark { 0.64 } else { 0.58 })
+}
+
+/// Native inputs use the kit's built-in focus, validation and disabled states.
+pub fn form_kit(tk: &Tk) -> Kit {
     let mut k = tk.kit();
-    k.c.bg_base = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.3)
-    } else {
-        Color::TRANSPARENT
-    };
-    k.c.hover = if tk.dark {
-        tk.input.alpha(tk.input.a * 0.2)
-    } else {
-        Color::TRANSPARENT
-    };
+    k.c.bg_base = surface(tk);
+    k.c.hover = hover(tk);
     k.c.text_faint = tk.muted_fg;
-    k.c.text_base = tk.fg;
-    k.c.border_focus = tk.ring;
-    // The border is drawn by `field` (a 1 px `border-input`); the kit's own ring is cleared.
-    k.elevation = k.elevation.clone().with_input(vec![rune::Shadow {
+    k.c.icon_muted = tk.muted_fg;
+    k.c.border_focus = focus(tk);
+    k.c.danger.fg = tk.destructive;
+    k.invalid_text = false;
+    k.ty.ui = tk.tsm(400.);
+    k.ty.ui_compact = k.ty.ui;
+    k.metrics.field = Some(FieldMetrics {
+        height: tk.r(2.25),
+        large_height: tk.r(2.5),
+        padding_x: tk.r(0.75),
+        radius: radius(tk),
+        focus_width: FOCUS,
+        focus_offset: -FOCUS,
+    });
+    k.metrics.text_area = Some(area(tk, k.ty.ui));
+    // An empty layer list falls back to the kit's button shadows.
+    k.elevation = k.elevation.with_input(vec![Shadow {
         color: Color::TRANSPARENT,
         ..Default::default()
     }]);
     k
 }
 
-/// A built rune-kit field in shadcn's frame: `border border-input`.
+pub fn area(tk: &Tk, style: TextStyle) -> TextAreaMetrics {
+    TextAreaMetrics {
+        style: style.lh(tk.r(1.25)),
+        padding: tk.r(0.75),
+    }
+}
+
+/// Add the same resting edge to kit inputs and custom frames.
 pub fn field(tk: &Tk, e: El) -> El {
-    e.border(1.0, tk.input)
+    e.radius(radius(tk)).border(1., stroke(tk))
+}
+
+pub fn focused_frame(tk: &Tk, e: El) -> El {
+    e.focus_within_ring(FOCUS, -FOCUS, focus(tk))
+}
+
+pub fn frame(tk: &Tk, e: El) -> El {
+    focused_frame(tk, field(tk, e).fill(surface(tk)).hover(hover(tk)))
+}
+
+/// Keep the leading edge of each option aligned with its field. Reserve the
+/// same trailing space on every row so changing the selection never resizes it.
+fn option(tk: &Tk, label: &str, checked: bool) -> El {
+    use crate::ui::oneline::{Cut, revealed};
+    row()
+        .w_full()
+        .min_h(tk.r(2.))
+        .center_y()
+        .pl(tk.r(0.625))
+        .pr(tk.r(2.125))
+        .role("option")
+        .checked(checked)
+        .label(label.to_owned())
+        .child(
+            revealed(label.to_owned(), Cut::of(label))
+                .font(tk.tsm(if checked { 500. } else { 400. }))
+                .color(tk.fg),
+        )
+        .children(checked.then(|| {
+            row()
+                .absolute(0., 0.)
+                .w_full()
+                .h_full()
+                .center_y()
+                .justify_end()
+                .pr(tk.r(0.625))
+                .a11y_hidden()
+                .child(ic(&I::CHECK, tk.r(0.9375), tk.fg))
+        }))
 }
 
 /// A `Label` (`flex items-center gap-2 text-sm leading-none font-medium`; call sites use
 /// `gap-1.5`), then the hint and dirty dot.
 pub fn field_label(tk: &Tk, label: &str, hint_text: Option<String>, dirty: bool) -> El {
-    field_label_ink(tk, label, hint_text, dirty, tk.fg)
-}
-
-/// `field_label` in another ink (`text-muted-foreground` for Review status).
-pub fn field_label_ink(
-    tk: &Tk,
-    label: &str,
-    hint_text: Option<String>,
-    dirty: bool,
-    ink: Color,
-) -> El {
     let mut r = row().gap(tk.r(0.375)).center_y().child(
         text(label.to_owned())
             .font(tk.tsm(500.0).lh(tk.r(0.875)))
-            .color(ink),
+            .color(tk.fg),
     );
     if let Some(h) = hint_text {
         r = r.child(hint(tk, label, h));
@@ -217,29 +264,15 @@ pub fn muted_badge(tk: &Tk, label: &str) -> El {
     badge(tk, label, tk.muted_fg, tk.muted, tk.border)
 }
 
-/// A `SelectTrigger` (`w-fit h-9 rounded-md border border-input px-3 py-2 text-sm`,
-/// `dark:bg-input/30 dark:hover:bg-input/50`, a muted 1 rem chevron); `.w_full()` where the web
-/// says `w-full`.
+/// Form select with a trailing chevron.
 pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, enabled: bool) -> El {
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
-    row()
-        .key(key.to_owned())
-        .h(tk.r(2.25))
+    frame(tk, row())
         .px(tk.r(0.75))
         .gap(tk.r(0.5))
         .center_y()
+        .key(key.to_owned())
+        .h(tk.r(2.25))
         .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .fill(fill)
-        .hover(hover)
         .role("combobox")
         .label(label.to_owned())
         .a11y_value(value.to_owned())
@@ -277,32 +310,38 @@ pub fn select_menu(
             format!("{anchor}-opt-{v}")
         };
         p.item(
-            row()
-                .w_full()
-                .min_h(tk.r(2.0))
-                .pr(tk.r(0.5))
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(tk.r(0.25))
-                .hover(tk.accent)
-                .focus_highlight(tk.accent)
-                .role("option")
-                .checked(checked)
-                .label(label.clone())
-                .on_press(move |a: &mut App| {
-                    close_select(a);
-                    pick(a, &v);
-                })
-                .child(row().w(tk.r(1.5)).center().child(if checked {
-                    ic(&I::CHECK, tk.r(0.875), tk.fg)
-                } else {
-                    el().size(1.0, 1.0)
-                }))
-                .child(
-                    revealed(label.clone(), Cut::of(&label))
-                        .font(tk.tsm(400.0))
-                        .color(tk.fg),
-                ),
+            option(tk, &label, checked).on_press(move |a: &mut App, tx: &mut rune::Tx| {
+                use super::Select;
+                let field = a.detail.open.as_ref().and_then(|o| o.select);
+                close_select(a);
+                pick(a, &v);
+                // After a changed choice, the next Return confirms the draft.
+                // Independent dialogs and unchanged values return to their trigger.
+                if !checked
+                    && matches!(
+                        field,
+                        Some(
+                            Select::Label
+                                | Select::Reason
+                                | Select::Review
+                                | Select::Category
+                                | Select::Kind
+                                | Select::Pricing
+                        )
+                    )
+                    && a.detail
+                        .open
+                        .as_ref()
+                        .is_some_and(|o| !o.saving && o.dirty().count > 0)
+                {
+                    let target = if field == Some(Select::Pricing) && v == "manual_override" {
+                        "txd-manual-price"
+                    } else {
+                        "txd-save"
+                    };
+                    tx.focus(target, tx.by_keys());
+                }
+            }),
             key,
             label,
             true,
@@ -310,8 +349,8 @@ pub fn select_menu(
         );
     }
     let list = col()
-        .min_w(tk.r(14.0))
-        .padding(tk.r(0.25))
+        .min_w(tk.r(12.0))
+        .padding(crate::shell::menu_pad(tk))
         .label(anchor.to_owned());
     let p = p.max_h(tk.r(22.0));
     p.mount(
@@ -333,6 +372,14 @@ pub fn close_select(a: &mut App) {
 pub fn toggle_select(a: &mut App, s: super::Select) {
     if let Some(o) = a.detail.open.as_mut() {
         o.select = if o.select == Some(s) { None } else { Some(s) };
+    }
+}
+
+pub(super) fn multiline_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘↵"
+    } else {
+        "Ctrl+Enter"
     }
 }
 
@@ -432,11 +479,7 @@ pub fn ledger_header(
         .gap(tk.r(0.375))
         .center_y()
         .child(ic(glyph, tk.r(0.75), tk.muted_fg))
-        .child(
-            text(title.to_uppercase())
-                .font(tk.t2xs(600.0).tracking(0.25))
-                .color(tk.muted_fg),
-        );
+        .child(text(title.to_owned()).font(tk.tsm(500.0)).color(tk.fg));
     if let Some(e) = extra {
         left = left.child(e);
     }
@@ -447,7 +490,6 @@ pub fn ledger_header(
         .gap(tk.r(0.5))
         .center_y()
         .justify_between()
-        .fill(tk.muted)
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .child(left);
     if let Some(a) = action {

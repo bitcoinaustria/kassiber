@@ -18,7 +18,7 @@
 pub mod mesh;
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytemuck::{Pod, Zeroable};
@@ -55,6 +55,7 @@ pub struct Job {
     /// The frame's vertical centre (scene units, view space), drawn at the slot's middle.
     pub cy: f64,
     pub highlight: Option<String>,
+    pub swap_frame: Option<u8>,
     pub dark: bool,
     /// The surface colour behind the glass (opaque, as the web's scene background).
     pub bg: Color,
@@ -74,17 +75,18 @@ pub fn compositor() -> GlassCompositor {
     GlassCompositor::default()
 }
 
+type CachedMeshes = (Weak<Scene>, Rc<SceneMeshes>);
 thread_local! {
-    static MESH_CACHE: std::cell::RefCell<Option<(usize, Rc<SceneMeshes>)>> = const { std::cell::RefCell::new(None) };
+    static MESH_CACHE: std::cell::RefCell<Option<CachedMeshes>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The meshes for a laid-out scene, kept while the same scene is drawn.
 pub fn meshes_for(scene: &Rc<Scene>) -> Rc<SceneMeshes> {
-    let id = Rc::as_ptr(scene) as usize;
+    let id = Rc::downgrade(scene);
     MESH_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if let Some((i, m)) = c.as_ref()
-            && *i == id
+            && i.ptr_eq(&id)
         {
             return m.clone();
         }
@@ -118,6 +120,7 @@ struct FrameUniform {
     key: [f32; 4],
     env: [f32; 4],
     env2: [f32; 4],
+    optics: [f32; 4],
     mats: [Mat; 12],
 }
 
@@ -125,6 +128,10 @@ struct FrameUniform {
 fn lin(hex: &str) -> [f32; 3] {
     let c = rune::color::hex(hex).expect("colour");
     [c.r, c.g, c.b]
+}
+
+fn color_lin(c: Color) -> [f32; 4] {
+    [c.r, c.g, c.b, 1.0]
 }
 
 /// (colour, attenuation, roughness, distance, transmission, glow, glow intensity, rim)
@@ -212,11 +219,11 @@ fn materials(dark: bool) -> [Mat; 12] {
     }
     m[4] = glass_mat(tones[4], 1.4);
     m[5] = satin_mat(if dark { "#58595b" } else { "#414244" });
-    m[6] = satin_mat("#2563eb");
-    m[7] = satin_mat(if dark { "#64748b" } else { "#7b8798" });
-    m[8] = satin_mat(if dark { "#60a5fa" } else { "#3b82f6" });
-    m[9] = satin_mat(if dark { "#94a3b8" } else { "#a3adbb" });
-    m[10] = basic_mat(if dark { "#67e8f9" } else { "#06b6d4" });
+    m[6] = satin_mat(super::glass::OWN);
+    m[7] = satin_mat(super::glass::OTHER);
+    m[8] = satin_mat("#ffb85d");
+    m[9] = satin_mat("#bcbdbf");
+    m[10] = basic_mat(if dark { "#ebe9e6" } else { "#47484a" });
     m[11] = basic_mat(if dark { "#fcd34d" } else { "#f59e0b" });
     m
 }
@@ -267,13 +274,7 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
             size.0 as f32,
             size.1 as f32,
         ],
-        // The surface is opaque. The fourth component selects the ribbon lighting.
-        bg: [
-            job.bg.r,
-            job.bg.g,
-            job.bg.b,
-            if job.dark { 1.0 } else { 0.0 },
-        ],
+        bg: color_lin(job.bg),
         sky: [sky_c[0] * hemi, sky_c[1] * hemi, sky_c[2] * hemi, hl as f32],
         ground: [
             ground_c[0] * hemi,
@@ -284,6 +285,13 @@ fn frame_uniform(job: &Job, size: (u32, u32)) -> FrameUniform {
         key: [-4.0 / kl, 7.0 / kl, 8.0 / kl, 2.2],
         env,
         env2,
+        optics: [
+            if job.dark { 1. } else { 0. },
+            job.swap_frame
+                .map_or(-1., |f| f32::from(f) / f32::from(super::SWAP_FRAMES - 1)),
+            0.,
+            0.,
+        ],
         mats: materials(job.dark),
     }
 }
@@ -679,20 +687,20 @@ fn texture(
         .create_view(&Default::default())
 }
 
-/// What a target holds: (pose, highlight, theme, background, size, meshes).
+/// The last frame for the meshes currently uploaded to this view.
 type Drawn = (
     u32,
     u32,
     u32,
+    Option<u8>,
     bool,
     [u32; 4],
     (u32, u32),
-    usize,
     (u32, u32, i64),
 );
 
 struct ViewGpu {
-    meshes: usize,
+    meshes: Weak<SceneMeshes>,
     opaque: Option<Buffers>,
     glass: Option<Buffers>,
     sleeves: Option<Buffers>,
@@ -717,7 +725,7 @@ impl ViewGpu {
             })
         };
         ViewGpu {
-            meshes: 0,
+            meshes: Weak::new(),
             opaque: None,
             glass: None,
             sleeves: None,
@@ -840,8 +848,8 @@ impl ViewGpu {
         job: &Job,
         size: (u32, u32),
     ) {
-        let mid = Rc::as_ptr(&job.meshes) as usize;
-        if self.meshes != mid {
+        let mid = Rc::downgrade(&job.meshes);
+        if !self.meshes.ptr_eq(&mid) {
             self.opaque = upload(device, queue, &job.meshes.opaque);
             self.glass = upload(device, queue, &job.meshes.glass);
             self.sleeves = upload(device, queue, &job.meshes.sleeves);
@@ -868,10 +876,10 @@ impl ViewGpu {
             job.yaw.to_bits(),
             job.pitch.to_bits(),
             hl,
+            job.swap_frame,
             job.dark,
             bg,
             size,
-            mid,
             half,
         );
         if self.drawn == Some(key) {

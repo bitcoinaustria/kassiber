@@ -583,8 +583,8 @@ understood it and a passphrase entered twice (at least 8 characters), and then
 calls `ui.diagnostics.replay_bundle.export`. The daemon writes the encrypted file
 under `exports/diagnostics/` and returns its path; the app never names a path.
 
-Open a confirmed incoming or outgoing transaction and choose the document
-with a check mark in the toolbar of any transaction tab. It opens an A4
+Open a confirmed incoming or outgoing transaction and choose **Export →
+Confirmation PDF** below the timestamp on any transaction tab. It opens an A4
 transaction confirmation in the app language. **Save PDF…** writes that
 page to a new local file. The action requires visible amounts and a saved
 entry in the active book. The service checks the confirmation time and
@@ -603,13 +603,41 @@ transaction ID can still appear in any mode. Both euro options require a
 usable EUR price or value on that entry. The receipt reports the local
 confirmation without a network check. It cannot authorize a payment.
 
-Transaction detail shows Transaction flow beside the tabs when the panel has
-room for both, and above them in a narrow panel. Maximizing the panel
-updates the layout immediately. Expanding the graph uses the available page
-width even after dragging the divider. The review checklist sits in the
-header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
-read-only flow view. Valued
-Bitcoin vin/vout become proportional input/output strands with a distinct fee
+In a narrow transaction panel, the tabs sit above the flow. **Details** starts
+with the graph. **Classify** puts the label and review status above tags and
+notes. **Pricing** selects the valuation source. The signed percentage beside
+the current value compares BTC rates in the same currency and disappears when
+amounts are masked. **Tax** groups the tax controls with the journal effect.
+**Linked** shows the movement's policy separately from the classification.
+Wide panels show the flow and editor side by side. The review checklist sits
+in the header's timeline.
+
+The header offers Chain Analysis, Export and a menu for copying the identifier,
+opening an explorer and asking the assistant when available. Choose **+** beside
+**Attachments** to attach files, reuse evidence or save links. A single link can
+have a display name. For several links, enter one URL per line. Kassiber stores
+the references without fetching them. A partial failure leaves only the
+remaining links in the dialog.
+
+The save bar appears when there are unsaved changes. Enter confirms the edits
+or a link name. In notes and multiline URL fields, Enter adds a line break and
+Command+Enter or Ctrl+Enter confirms. Focused menus, buttons and the tag editor
+handle Enter themselves.
+
+Press **E** or use **Tax** to change report inclusion. The header marks an
+excluded amount with a strikethrough. Type an optional reason in the save bar
+or pick one from the list. The table's exclusion confirmation also accepts a
+reason. Kassiber records it in the edit history. Choose **Excluded** to see
+the reason or include the transaction again. **Undo** in the notification
+reverses only the exclusion from that save. Other edits stay in place. An
+active custody review can block exclusion.
+
+The panel requests the local, read-only flow from `ui.transactions.graph`
+before attachments and history. Expand the graph to use the available page
+width. Escape or the upper-right restore button returns to the previous panel
+size and scroll position.
+
+Valued Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
 guessed graph. Liquid legs this book's wallets unblinded during sync keep their
@@ -630,11 +658,13 @@ same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
 smoked glass ribbons meet in one slim collar. Their upper edges catch more
 light than their lower edges in both the GPU view and the CPU fallback.
-A transaction spends its inputs together. The order of the ribbons does
-not say which input paid which output. Frosted
-ribbons carry no known amount, and hidden values give every leg an equal share
-of the same shape. The legend names only the swatches the drawing uses. As on mempool, the inputs and outputs are listed below the
-graph, inputs on the left. An input whose coin a row in this book
+The shallow camera angle and wider spread leave room for the coin blocks.
+Orange marks wallets in this book and grey marks other blocks. A transaction
+spends its inputs together. Ribbon order cannot tell which input paid which
+output. Frosted ribbons carry no known amount. Masking amounts gives every leg
+an equal share of the same shape. The info button toggles the legend for the
+current drawing. The input and output lists sit below the graph, side by side
+when space permits. An input whose coin a row in this book
 created, and an output this book later spent, open that row in place: the book's
 own history can be walked back and forth like an explorer, without a request,
 and the header's Back button returns along the coins followed. Pointing at a
@@ -644,7 +674,7 @@ into), and clicking an input or output leg brings
 its row into view, unfolding its column if needed (the fee and a folded
 "+N more" leg have no row to bring).
 The glass view renders on the GPU through Rune's compositor
-(`src/txdetail/graph/gpu/`), only when its pose, size, highlight or theme
+(`src/txdetail/graph/gpu/`), only when its pose, size, highlight, swap animation or theme
 changed, needs no network, and falls back to the 2.5D drawing when no GPU
 compositor is available or the window keeps to the CPU renderer (below). The
 header's amount and the listed legs and totals follow the app's bitcoin/fiat
@@ -683,7 +713,24 @@ complete for the current transaction. Hidden-sensitive mode keeps amounts and
 long references masked. Reviewed paired routes, including swaps and
 manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
-between legs is UI-only when the daemon data is already available.
+between legs is UI-only when the daemon data is already available. Choose a
+wallet above the tabs to switch the graph. A check marks the selection and
+the graph title names the wallet unless privacy hides it. The editor stays on
+the original transaction. Hover over the link for the recorded fee and link
+provenance. A short highlight travels towards the selected wallet. On the GPU
+the ribbon edges also light up from the centre. The CPU lighting stays static.
+
+A purchase or sale without a chain graph or linked route shows the asset and
+the trade value. Only a recorded total from an exact exchange execution
+supplies the fiat side. A manual price or market quote leaves it marked as
+unreported. A Lightning receipt shows the wallet and amount in payment order,
+including fractional sats and any recorded fee. A standalone fee appears once.
+Other amounts stay as recorded, even when they already include fees. The bolt
+identifies Lightning without implying a routing path. Payment hashes never
+trigger a chain lookup or open an explorer. Privacy mode masks both sides and
+hides the fee. The link between the two sides lights up once on opening.
+Both receipt and swap animations finish in under half a second and respect
+reduced motion.
 
 Open a wallet or Lightning node to replace the main sidebar links with
 the current book's wallets. The book switcher stays in place. Choose
