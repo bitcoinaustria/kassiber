@@ -3,7 +3,7 @@
 
 use crate::spec::*;
 
-const MCP_PIN_HELP: &str = "Writes and wallets_addresses require a book pin. Supply both --workspace and --profile unless a desktop session or broker lease supplies the pin. Other reads can use the active book.";
+const MCP_PIN_HELP: &str = "For wallets_addresses, supply both --workspace and --profile by ID or use a pinned desktop agent session. Labels and the terminal operator lease's default book can change and are rejected. Writes require a book pin, which a broker lease can supply. Other reads can use the active book.";
 
 macro_rules! ext_parser {
     ($name:literal, $actions:expr, $options:expr, $indices:expr) => {

@@ -75,7 +75,8 @@ executors, and result redaction, within the access the user grants.
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
   With full access, even the read grant includes `wallets_addresses`. This
-  tool requires a server pinned to one book. The host approves each call
+  tool requires the server to pin the workspace and profile by ID.
+  Labels can be reassigned to another book. The host approves each call
   under its own policy. Supply the exact `wallet` ID in
   the pinned book, `branch` (0 receive or 1 change), starting `index` and
   `count` (1–20). The local Bitcoin checkpoint links the returned addresses
@@ -285,9 +286,14 @@ neither is ever created.
   writes the database-wide active context the desktop and CLI share, and
   writing a pinned key fails closed. Without a pin, ordinary reads follow
   the book active at call time. Writes and `wallets_addresses` return
-  `book_pin_required` before resolving the active book. On a brokered book
-  the lease's default scope counts as the pin. Every result names the book
-  it used.
+  `book_pin_required` before resolving the active book. For
+  `wallets_addresses`, both selectors must match the resolved IDs exactly.
+  A label that resolves to a different ID also returns `book_pin_required`.
+  A desktop agent session supplies both IDs. A terminal operator lease
+  can change its default book after `context set`, so a server relying on
+  that default gets `operator_scope_required` for `wallets_addresses`.
+  Other tools can still use the lease's default. Every result names the
+  book it used.
 - **Plaintext and `unattended` books** open like an ordinary non-interactive
   CLI command (remembered unlock only in unattended mode) and close after the
   call. They never prompt.
@@ -298,8 +304,9 @@ neither is ever created.
   lease's capability covers what the call can do; project/database identity
   checks apply, the broker requires an explicit book, and the server process
   never sees the passphrase. The child runs with no more than the broker
-  admitted. A lease covers every book in its project; the book is the server
-  pin, else the lease's default scope. Without a lease, the call returns
+  admitted. An ordinary terminal lease covers every book in its project.
+  The server uses its own pin or, where allowed above, the lease's default
+  scope. Without a lease, the call returns
   `interaction_required` with `details.reason = operator_lease_required` and
   never starts a broker, even if one exits between the lease check and the
   submission. The agent asks the user to run
@@ -497,7 +504,10 @@ apply (a plaintext book's file stays readable to it), and book contents
 reaching that agent should be treated as possible prompt injection.
 
 For headless or CLI-only use without the desktop app, register a pinned server
-by hand (using an absolute path if `kassiber` is not on the host's `PATH`):
+by hand. Use an absolute path if `kassiber` is missing from the host's `PATH`.
+Find the workspace ID with `kassiber --project <project-id> workspaces list`.
+Then use `kassiber --project <project-id> profiles list --workspace <workspace-id>`
+to find the profile ID in that workspace.
 
 ```json
 {
@@ -505,14 +515,15 @@ by hand (using an absolute path if `kassiber` is not on the host's `PATH`):
     "kassiber": {
       "command": "kassiber",
       "args": ["--project", "<project-id>", "mcp", "serve",
-               "--workspace", "<book set>", "--profile", "<book>"]
+               "--workspace", "<workspace-id>", "--profile", "<profile-id>"]
     }
   }
 }
 ```
 
-For Claude Code: `claude mcp add kassiber -- kassiber mcp serve --workspace
-<book set> --profile <book>`; Codex takes the same form with `codex mcp add`.
+For Claude Code, use `claude mcp add kassiber -- kassiber --project <project-id>
+mcp serve --workspace <workspace-id> --profile <profile-id>`.
+Codex takes the same form with `codex mcp add`.
 Claude Code and Codex use the legacy handshake
 for local stdio servers by default and opt into `2026-07-28` separately; both
 eras work.

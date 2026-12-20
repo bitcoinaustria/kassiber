@@ -1858,8 +1858,7 @@ fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
         json!({"jsonrpc":"2.0","id":"ordinary","method":"tools/call","params":{"name":"status","arguments":{}}}),
         json!({"jsonrpc":"2.0","id":"range","method":"tools/call","params":{"name":"wallets_addresses","arguments":args}}),
     ];
-    let lines = crate::mcp::serve(&sandbox, &messages, &[]);
-    let result = |id: &str| {
+    let result = |lines: &[String], id: &str| {
         lines
             .iter()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
@@ -1867,8 +1866,22 @@ fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
             .unwrap()["result"]["structuredContent"]
             .clone()
     };
-    assert_eq!(result("ordinary")["book"]["profile"], "Book");
-    assert_eq!(result("range")["error"]["code"], "book_pin_required");
+    let check_pin_required = |flags: &[&str], label: &str| {
+        let lines = crate::mcp::serve(&sandbox, &messages, flags);
+        assert_eq!(result(&lines, "ordinary")["book"]["profile"], label);
+        let range = result(&lines, "range");
+        assert_eq!(range["error"]["code"], "book_pin_required");
+        assert!(range.get("data").is_none());
+    };
+    check_pin_required(&[], "Book");
+    // Reassign the other book's label to the book containing the wallet.
+    // Ordinary reads still accept labels. Address disclosure requires both IDs.
+    sandbox.sql(
+        "UPDATE profiles SET label='Renamed' WHERE id='q';
+         UPDATE profiles SET label='Other' WHERE id='p';",
+    );
+    check_pin_required(&["--workspace", "w", "--profile", "Other"], "Other");
+    check_pin_required(&["--workspace", "Main", "--profile", "p"], "Other");
     let empty_pin = sandbox
         .machine(&[
             "mcp",

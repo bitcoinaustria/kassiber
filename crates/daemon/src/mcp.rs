@@ -256,14 +256,16 @@ fn run(
     // A per-call SQLite pin would then follow a book switch between calls.
     let has_pin = request.workspace.is_some_and(|id| !id.trim().is_empty())
         && request.profile.is_some_and(|id| !id.trim().is_empty());
-    let addresses = tool.entry.name == "ui.wallets.addresses";
-    if !has_pin && (addresses || !tool.read_only()) {
-        let message = if addresses {
-            "sharing wallet addresses needs a server pinned to the book"
-        } else {
-            "changing a book needs a server pinned to it"
-        };
-        return Err(AppError::new("book_pin_required", message)
+    let addresses = tool.requires_book_ids();
+    let address_pin_required = || {
+        AppError::new("book_pin_required", "sharing wallet addresses requires workspace and profile IDs")
+            .with_hint("Ask the user to pin --workspace and --profile by ID. Labels can be reassigned. The desktop supplies both IDs.")
+    };
+    if addresses && !has_pin {
+        return Err(address_pin_required());
+    }
+    if !has_pin && !tool.read_only() {
+        return Err(AppError::new("book_pin_required", "changing a book needs a server pinned to it")
             .with_hint("Ask the user to start the server with `kassiber mcp serve --workspace ... --profile ...` (the desktop's command pins it)."));
     }
     let workspace = request.workspace.map(s);
@@ -271,6 +273,14 @@ fn run(
     let (workspace_id, profile_id) = daemon
         .book_mut()?
         .resolve_scope(workspace.as_ref(), profile.as_ref())?;
+    // The resolver also accepts labels. A long-running server resolves them
+    // anew on each call, so a renamed book's label could select its successor.
+    if addresses
+        && (request.workspace != Some(workspace_id.as_str())
+            || request.profile != Some(profile_id.as_str()))
+    {
+        return Err(address_pin_required());
+    }
     let call = ParsedCall::new(
         call_id(),
         tool.entry.name.as_str(),
