@@ -89,7 +89,9 @@ The live preview in Reports uses the same local renderer. Portfolio and
 wealth previews and exports use only the confirmed wallet IDs. Changing
 that selection clears permission to show names and IDs for a single PDF.
 The separate **This visit** permission lasts until revoked or you leave
-Reports. Austrian filing PDFs cover the whole book.
+Reports. Austrian filing PDFs cover the whole book. The preview and PDF
+omit current holdings by default. The optional dated appendix can disclose
+holdings acquired after the filing year, even when names and IDs are hidden.
 
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.

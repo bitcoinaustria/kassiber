@@ -188,9 +188,12 @@ their own scope note.
 
 ### Austrian sections
 
-The Austrian PDF overview places a short label above each euro amount
-and its Kennzahl below it. The FinanzOnline table retains the full field
-names. The workbook keeps self-contained labels for the same figures.
+The Austrian filing PDF lists each Kennzahl in the FinanzOnline table
+with the full field name. The workbook keeps its own summary. The PDF
+retains movements in the filing year and omits current holdings by default.
+Use `kassiber reports export-austrian-e1kv-pdf --year 2025 --include-snapshot --file report.pdf`
+to append a separately dated inventory. Portfolio PDFs omit the book-wide
+filing table even when the selection covers the full year.
 
 Today's Austrian report numbers its sections (1.1 Veräußerungen Altvermögen …
 4.5). The shared report keeps one Disposals and one Income table; each row
@@ -581,7 +584,7 @@ keep byte parity with Python except where the new format changes them:
 | Austrian CSV bundle | `files`, `sheets`, `report_snapshot.content_sha256` | the design's files (`summary.csv`, one per table, `manifest.json`) and table ids; `form`, `tax_year`, `rows` and `summary_rows` stay Python's |
 | Transactions and capital-gains CSV | `bytes` | the new columns' file; `rows`, `title`, `wallet`, `warnings` and `range` stay Python's |
 | Source-of-funds bundle | `bytes` | The ZIP includes the declaration PDF and updated hash. The manifest explains what hashes can establish. Minimal includes only selected originals with neutral names and omits book and case identifiers. |
-| Austrian E 1kv | `pages`, `bytes`, `report_snapshot.content_sha256`, `renderer` | the new PDF's; `renderer` is `typst` instead of `reportlab`; `title`, `sections` (Python's section ids, each still present in the new layout), `assumptions` and `transactions` stay Python's |
+| Austrian E 1kv | `pages`, `bytes`, `report_snapshot.content_sha256`, `renderer` | the new PDF's; `renderer` is `typst` instead of `reportlab`; `title`, `sections` (includes `bestandsuebersicht` only with the appendix), `assumptions` and `transactions` stay Python's |
 
 ## Owner decisions (2026-11-04)
 

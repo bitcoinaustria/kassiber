@@ -148,7 +148,13 @@ fn python_catalog() -> Value {
         let Value::List(arguments) = field(command, "arguments") else {
             panic!("arguments")
         };
-        if kind == "update" {
+        if matches!(
+            kind.as_str(),
+            "reports.export-austrian-e1kv-pdf" | "reports.export-austrian"
+        ) {
+            // Both names for the Austrian filing PDF expose the same opt-in appendix.
+            arguments.push(kassiber_pytext::loads(r#"{"name":"include_snapshot","flags":["--include-snapshot"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Append current holdings to the tax-year PDF"}"#).unwrap());
+        } else if kind == "update" {
             let status = compact(arguments.last().expect("--status"));
             let once = status
                 .replace("\"status\"", "\"once\"")

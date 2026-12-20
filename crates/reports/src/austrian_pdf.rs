@@ -1,7 +1,6 @@
 //! The Austrian E 1kv report PDF (`export_austrian_e1kv_pdf_report`) in the
-//! shared report design. The model is what Python hands to its writer: the
-//! E 1kv report, the current portfolio, the tax year's transactions and the
-//! report clock; the design renders it.
+//! shared report design. The filing includes the year's transactions and
+//! can append the current portfolio on explicit request.
 use super::*;
 use artifact_csv::{File, Prepared};
 
@@ -60,12 +59,29 @@ pub fn model(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
+    read_model(conn, workspace, profile, args, sources, true)
+}
+
+// CSV and XLSX retain their existing workbook projection. A PDF must
+// explicitly request current holdings, even for an older filing year.
+fn read_model(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+    snapshot: bool,
+) -> Result<Value> {
     austrian::validate(profile)?;
     let report = austrian::report(conn, workspace, profile, args)?;
     let year = int(&report, "tax_year");
     let transactions = transactions(conn, profile, year)?;
     let generated_at = sources.now(conn)?;
-    let portfolio = holdings::report(conn, profile, true)?;
+    let portfolio = if snapshot {
+        holdings::report(conn, profile, true)?
+    } else {
+        Value::Null
+    };
     let mut model = dict([
         ("report", report),
         ("portfolio", portfolio),
@@ -97,8 +113,7 @@ pub fn model(
     Ok(model)
 }
 
-/// The sections Python's envelope lists for its own layout, kept so the
-/// envelope stays Python's.
+/// Retain the established section identifiers for the included content.
 const SECTIONS: [&str; 9] = [
     "steuerpflichtige_gesamtuebersicht",
     "steuerpflichtige_detailuebersicht",
@@ -124,8 +139,18 @@ pub(super) fn pdf_document(
     } else {
         Vec::new()
     };
-    let model = model(conn, workspace, profile, args, sources)?;
-    let mut doc = report_design::austrian(&model);
+    let snapshot = match value(args, "include_snapshot") {
+        Value::Bool(v) => *v,
+        Value::Null => false,
+        _ => {
+            return Err(AppError::new(
+                "validation",
+                "include_snapshot must be a boolean",
+            ))
+        }
+    };
+    let model = read_model(conn, workspace, profile, args, sources, snapshot)?;
+    let mut doc = report_design::austrian_filing(&model);
     if privacy_mode(args) {
         doc.apply_privacy_mode_for(&wealth::wallet_custody_map(conn, &text(profile, "id"))?);
     }
@@ -166,7 +191,19 @@ pub(super) fn prepare(
             ("tax_year", year.clone()),
             ("form", value(report, "form").clone()),
             ("assumptions", value(report, "assumptions").clone()),
-            ("sections", Value::List(SECTIONS.map(s).to_vec())),
+            (
+                "sections",
+                Value::List(
+                    SECTIONS
+                        .into_iter()
+                        .filter(|section| {
+                            *section != "bestandsuebersicht"
+                                || !matches!(value(&model, "portfolio"), Value::Null)
+                        })
+                        .map(s)
+                        .collect(),
+                ),
+            ),
             (
                 "transactions",
                 Value::Int(

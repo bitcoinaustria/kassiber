@@ -214,6 +214,8 @@ pub struct Ui {
     /// Selected format while the export dialog is open.
     pub dialog: Option<Fmt>,
     pub no_cover: bool,
+    /// A separate, per-year choice for the book-wide Austrian filing.
+    filing_snapshot_year: Option<i32>,
     /// Opt in per visit to sharing book and wallet labels and transaction IDs.
     pub include_identifiers: bool,
     pub hidden_by_preview: bool,
@@ -304,6 +306,7 @@ impl Ui {
         self.wallet_filter = rune::TextEdit::new("");
         self.wallet_draft.clear();
         self.no_cover = false;
+        self.filing_snapshot_year = None;
         self.include_identifiers = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
@@ -912,7 +915,10 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             "ui.reports.export_austrian_e1kv_xlsx",
             json!({"year": year}),
         ),
-        Fmt::Pdf if austrian => ("ui.reports.export_austrian_e1kv_pdf", json!({"year": year})),
+        Fmt::Pdf if austrian => (
+            "ui.reports.export_austrian_e1kv_pdf",
+            json!({"year": year,"include_snapshot":ui.filing_snapshot_year==Some(year)}),
+        ),
         Fmt::Csv => ("ui.reports.export_csv", json!({})),
         Fmt::Xlsx => ("ui.reports.export_xlsx", json!({})),
         Fmt::Pdf => ("ui.reports.export_pdf", json!({})),
@@ -2047,7 +2053,27 @@ mod transient_tests {
         ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
-        assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));
+        assert_eq!(
+            args,
+            json!({"year": 2025, "privacy_mode": true,"include_snapshot":false})
+        );
+        ui.filing_snapshot_year = Some(2025);
+        assert_eq!(
+            request(&ui, Fmt::Pdf, 2025, true, true).1["include_snapshot"],
+            true
+        );
+        assert_eq!(
+            request(&ui, Fmt::Pdf, 2024, true, false).1["include_snapshot"],
+            false
+        );
+        for (fmt, at) in [(Fmt::Csv, true), (Fmt::Xlsx, true), (Fmt::Pdf, false)] {
+            assert!(
+                request(&ui, fmt, 2025, at, false)
+                    .1
+                    .get("include_snapshot")
+                    .is_none()
+            );
+        }
         let (kind, args) = request(&ui, Fmt::YearHandoff, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_year_handoff");
         assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));

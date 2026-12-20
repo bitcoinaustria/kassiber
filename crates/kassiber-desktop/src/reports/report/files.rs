@@ -1816,7 +1816,20 @@ fn mount_export(
             } else {
                 tr("reports:files.tax.e1kv", &[("year", &y)])
             };
-            ("reports:files.tax.title", detail, refused, None)
+            let appendix = (at && !refused && fmt == Fmt::Pdf).then(|| {
+                switch_row(
+                    tk,
+                    "rep-filing-snapshot",
+                    t("reports:files.summary.coverToggle"),
+                    t("reports:files.tax.snapshotDetail"),
+                    ui.filing_snapshot_year == Some(year),
+                    move |app| {
+                        let chosen = &mut app.reports.report.filing_snapshot_year;
+                        *chosen = (*chosen != Some(year)).then_some(year);
+                    },
+                )
+            });
+            ("reports:files.tax.title", detail, refused, appendix)
         }
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
             "reports:files.wealth.title",

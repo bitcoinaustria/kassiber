@@ -2405,7 +2405,10 @@ The export tool's `year` reaches the capital-gains,
 E 1kv and summary exports. For the summary it selects the book's own tax year.
 Summary and wealth reports accept either `wallet` or a non-empty `wallets` list.
 Full reports accept a single `wallet`. Other reports, including E 1kv, reject
-wallet filters so the export cannot silently broaden its scope. Stale journals may also be
+wallet filters so the export cannot silently broaden its scope. The summary
+and Austrian filing PDFs include current holdings only on explicit request
+with `include_snapshot: true`. The consent summary calls out that choice.
+Stale journals may also be
 refreshed automatically before read/report tools as local maintenance. Wallet
 sync before report reads is disabled by default; it runs automatically only
 after `ui_maintenance_configure` enables that active-profile setting, or when

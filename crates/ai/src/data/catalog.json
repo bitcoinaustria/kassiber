@@ -5784,6 +5784,10 @@
      "include_regime": {
       "type": "boolean"
      },
+     "include_snapshot": {
+      "type": "boolean",
+      "description": "Include current holdings in a summary or Austrian tax PDF only when explicitly requested. Defaults to false."
+     },
      "include_valuation": {
       "type": "boolean"
      },

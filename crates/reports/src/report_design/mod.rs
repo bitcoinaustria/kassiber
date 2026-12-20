@@ -31,6 +31,7 @@ mod us;
 mod wealth;
 mod year_handoff;
 pub use austrian::austrian;
+pub(crate) use austrian::austrian_filing;
 pub use cross_check::cross_check;
 pub use exit::exit_tax;
 pub use full::full;
