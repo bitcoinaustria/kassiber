@@ -796,6 +796,9 @@ fn after_unlock(app: &mut App, r: &Reply, then: AfterNames) {
     // The passphrase opened the folder; the form keeps no copy of it.
     ui.form.passphrase = TextEdit::new("");
     ui.after_names = Some(then);
+    if ui.defaults.is_none() && ui.defaults_ticket.is_none() {
+        request_defaults(app);
+    }
     app.onboarding.folder_request =
         Some(app.send_ticket("ui.profiles.snapshot", Value::Null, TAG_NAMES));
 }
@@ -1807,6 +1810,8 @@ pub fn poll(app: &mut App) -> bool {
         app.lock = Default::default();
         app.daemon_auth_required = false;
         let msg = t("onboarding:shell.passphraseRequired");
+        // A lock retires both setup reads. Retry missing presets only after unlock.
+        app.onboarding.defaults_ticket = None;
         // The folder's `status` answered with its passphrase challenge: its books are encrypted.
         if app.onboarding.folder_read.take().is_some() {
             app.onboarding.form.folder = Folder::Locked;
@@ -2951,16 +2956,32 @@ mod folder_tests {
         begin_setup(&mut app);
         // The folder's `status` answered with its challenge: the app locked, and Welcome
         // takes the lock back.
-        app.locked = true;
+        app.lock_session(false);
         poll(&mut app);
         assert!(!app.locked);
         assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        app.onboarding.form.workspace = rune::TextEdit::new("Second");
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, 1);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
         app.onboarding.form.passphrase = rune::TextEdit::new("");
         assert!(!app.onboarding.form.security_complete());
         app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
         assert!(app.onboarding.form.security_complete());
         // Finishing unlocks the folder, then creates the books in it.
         let folder = app.onboarding.form.passphrase.clone();
+        app.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        submit(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_STEP_UNLOCK, status.clone(), None);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 1);
+        deliver(&mut app, TAG_NAMES, json!({"workspaces": []}), None);
+        assert_eq!(app.onboarding.step, STEPS.len() - 1);
+
+        // A folder locked again at Review requires a fresh unlock.
         let mut app2 = at_review(Folder::Locked, DbMode::Plaintext);
         app2.onboarding.form.passphrase = folder;
         submit(&mut app2);
@@ -2976,8 +2997,6 @@ mod folder_tests {
         );
         app2.pending.clear();
         submit(&mut app2);
-        let status =
-            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
         deliver(&mut app2, TAG_FOLDER_UNLOCK, status, None);
         // The folder's names first: the books are created only under a free name.
         assert_eq!(sent(&app2, "ui.onboarding.complete"), 0);
