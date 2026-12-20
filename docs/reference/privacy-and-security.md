@@ -1298,6 +1298,11 @@ change addresses locally from the last successful BDK sync, including
 addresses outside the scanned range. It makes no backend request. Address
 pages stay in the open tab, outside the shared read cache. Closing the tab
 or hiding sensitive details discards the pages and pending export.
+The optional **Key exposure** column reads stored history for the selected
+wallet locally. The desktop saves only the display switch
+(`walletKeyExposure`, off by default). The assessment and filter stay in
+the tab and disappear with it. The browser does not show keys or add any
+report fields to CSV, chat or MCP.
 **Export CSV** writes a plaintext file only after you
 choose a new destination. Keep it private. It links up to 1,000 addresses
 to one wallet and includes their observed activity and local balances.
@@ -1688,10 +1693,11 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   a PDF as its text (extracted on this device) or, for a scan, as page images.
   A restricted provider is shown none of them. Turning a photo or PDF into
   rows (`ui_wallets_read_document`) uses only a local provider on a loopback
-  address, after consent, whatever provider serves the chat. The user can restrict
-  any off-device provider in its form or with
-  `kassiber ai providers update <name> --agent-access restricted`, which keeps
-  it to the projected surface those tools used to be limited to. A provider on
+  address, after consent, whatever provider serves the chat. During first
+  setup you can restrict any off-device provider offered there. To restrict
+  the CLI proxy or another saved off-device provider, use Settings → Assistant
+  or run `kassiber ai providers update <name> --agent-access restricted`.
+  Restricted providers receive only the projected results. A provider on
   this device always has full access. Neither mode sends descriptors, xpubs,
   wallet configuration, secrets, local paths or URLs, or offers a shell; see
   [agent access](ai.md#agent-access).

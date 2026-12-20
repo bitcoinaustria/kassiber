@@ -722,7 +722,9 @@
     "existingFolder": "Dieser Ordner enthält bereits Bücher. Ihre Server bleiben, wie sie sind; ein Server, den du hier hinzufügst, gilt für alle."
   },
   "aiStep": {
-    "title": "Assistenten einrichten"
+    "title": "Assistenten einrichten",
+    "restrictHint": "Begrenzt Tools und schwärzt Ergebnisse. Sonst kann der Provider auch Beträge, Adressen und Inhalte von Anhängen erhalten.",
+    "remoteWarning": "Auch über eine lokale App können Nachrichten und Buchdaten an externe Dienste gehen. Gib keine Zugangsdaten, Wallet-Exporte oder privaten Deskriptoren ein."
   },
   "review": {
     "title": "Setup prüfen",
@@ -763,7 +765,8 @@
       "valueEnabled": "Ein",
       "valueDisabled": "Aus",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Erhält die Buchdaten, die du freigibst.",
+      "noteRemote": "Mit vollem Zugriff kann der Provider beim Chatten Beträge, Adressen und Notizen aus Tool-Ergebnissen erhalten.",
+      "noteRestricted": "Mit eingeschränktem Zugriff erhält der Provider deine Nachrichten und geschwärzte Tool-Ergebnisse.",
       "valueLater": "Später",
       "valueKept": "Bisherige Einrichtung, unverändert"
     },

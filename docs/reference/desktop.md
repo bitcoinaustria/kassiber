@@ -324,9 +324,13 @@ folders. Offline skips that step and preserves the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. A selected provider becomes the default
+provider requests during onboarding. For an off-device provider, acknowledge
+that prompts may leave the device and choose whether to restrict agent access.
+Review shows the access level before you create the books. A selected provider becomes the default
 on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
+If the folder locks during the initial checks, setup retries missing server
+presets after you unlock it on the Security step.
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
@@ -379,8 +383,9 @@ settings section or a wallet's name.
 
 Settings fills the window. **Back to app** returns to the previous page
 with its route, query and history intact. The section list and content
-scroll independently. Sections and nested forms share the same title
-position and content width. In Book settings, explanations sit beside
+scroll independently. Nested forms show a breadcrumb such as **Bitcoin ›
+Add backend**. Select the parent section to return to it. If you have
+unsaved edits, you can discard them or keep editing. In Book settings, explanations sit beside
 the controls. The compact editor in Books stacks the fields.
 
 In Settings, Cmd/Ctrl+F and Cmd/Ctrl+K focus the local search. Up and Down
@@ -801,6 +806,14 @@ Scrolling loads 50 more entries on that branch. Copy takes the full address.
 **Not observed** means the local snapshot has no output for that address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
+
+Turn on **Key exposure** to check both branches against the wallet's
+[local report](key-exposure.md). The switch starts off and the desktop
+remembers it across wallets. Select a key icon to see the assessment and
+the recorded receive, spend and unspent counts. A dash means the report
+has no matching assessment. Filters apply to the rows already loaded in
+each list. While filtering, use **Load 50 more** on either list to extend
+that branch. Filters leave the CSV range and contents unchanged.
 
 **Export CSV** lets you choose either branch and any inclusive range of up
 to 1,000 addresses between indices 0 and 2147483647, including rows outside
@@ -1388,7 +1401,9 @@ one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
 default, kept for the session across pages and books; off re-reads with
 `taproot_hidden`). "Addresses by wallet" draws one square per funded address,
 most exposed kind and then largest amount first, at most 120 per wallet before
-a "+N more" toggle. Pressing a square opens and
+a "+N more" toggle. Select an active Bitcoin descriptor wallet's name
+to open its **Addresses** tab with key exposure visible for this visit.
+This shortcut leaves the saved switch unchanged. Pressing a square opens and
 scrolls to its row, clearing a filter that hides it. The address list shows
 funded addresses, most exposed first, 100 rows at a time, each as its colour,
 address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
