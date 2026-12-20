@@ -589,6 +589,160 @@ fn journals_quarantine_resolve_matches_python_envelope_and_book() {
     }
 }
 
+fn reviewed_price_args(daemon: &mut Daemon, args: &str) -> String {
+    let reply = daemon.step(
+        "review_price",
+        "ui.transactions.resolve",
+        Some(r#"{"query":"a","include_pricing_revision":true}"#),
+    );
+    let revision = path(&reply, &["data", "transaction", "pricingRevision"])
+        .and_then(text)
+        .unwrap_or_else(|| panic!("{reply:?}"));
+    format!(
+        r#"{{"expected_pricing_revision":"{revision}",{}"#,
+        &args[1..]
+    )
+}
+
+#[test]
+fn manual_switch_uses_the_stored_exact_rate_and_never_a_gross_or_synthetic_total() {
+    const UPDATE: &str = "ui.transactions.metadata.update";
+    let switch = r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_quality":"exact","inherit_stored_rate":true}"#;
+    for (amount, included, exact, total) in [
+        (400000000, 1, "'100000'", Some("300.000")),
+        (
+            400000000,
+            1,
+            "'100000.00000000000001'",
+            Some("300.00000000000000003"),
+        ),
+        (0, 0, "'100000'", None),
+        (400000000, 1, "NULL", None),
+    ] {
+        let desk = journal_desk("inherit_price", "plain-blocked-processed");
+        desk.change(&format!(
+            "UPDATE transactions SET direction='outbound',amount={amount},fee=100000000,
+             amount_includes_fee={included},pricing_source_kind='generic_import',
+             fiat_rate=CASE WHEN {exact} IS NOT NULL THEN 100000 END,fiat_rate_exact={exact},
+             fiat_value=CASE WHEN {amount}>0 THEN 400 END,fiat_value_exact=CASE WHEN {amount}>0 THEN '400' END
+             WHERE id='a'"
+        ));
+        let mut daemon = Daemon::spawn(&desk, &[]);
+        daemon.step("open", "status", None);
+        let missing = daemon.step("missing", UPDATE, Some(switch));
+        assert_eq!(
+            path(&missing, &["error", "code"]).and_then(text),
+            Some("conflict")
+        );
+        let bound = reviewed_price_args(&mut daemon, switch);
+        let reused = daemon.step("switch", UPDATE, Some(&bound));
+        if exact == "NULL" {
+            assert_eq!(
+                path(&reused, &["error", "code"]).and_then(text),
+                Some("validation"),
+                "{reused:?}"
+            );
+            let source: String = desk
+                .connection()
+                .query_row(
+                    "SELECT pricing_source_kind FROM transactions WHERE id='a'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(source, "generic_import");
+        } else {
+            assert_eq!(kind_of(&reused), UPDATE, "{reused:?}");
+            assert_eq!(
+                path(&reused, &["data", "fiat_rate_exact"]).and_then(text),
+                Some(exact.trim_matches('\''))
+            );
+            assert_eq!(
+                path(&reused, &["data", "fiat_value_exact"]).and_then(text),
+                total
+            );
+            let stale = daemon.step("again", UPDATE, Some(&bound));
+            assert_eq!(
+                path(&stale, &["error", "code"]).and_then(text),
+                Some("conflict")
+            );
+        }
+        daemon.exit_cleanly();
+    }
+}
+
+#[test]
+fn manual_price_guards_cannot_be_bypassed_by_ai_corrections_or_undo() {
+    let desk = journal_desk("price_guard", "plain-blocked-processed");
+    let mut daemon = Daemon::spawn(&desk, &[]);
+    daemon.step("open", "status", None);
+    let update = "ui.transactions.metadata.update";
+    let price = r#"{"transaction":"a","pricing_source_kind":"manual_override","fiat_rate":"42"}"#;
+    let correction = r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_external_ref":"receipt"}"#;
+    assert_eq!(kind_of(&daemon.step("first", update, Some(price))), update);
+    let bound = reviewed_price_args(&mut daemon, correction);
+    let result = daemon.step("correction", update, Some(&bound));
+    let event = path(&result, &["data", "history_event_id"])
+        .and_then(text)
+        .unwrap();
+    let pending = reviewed_price_args(
+        &mut daemon,
+        r#"{"transaction":"a","pricing_source_kind":"manual_override","fiat_currency":"USD","pricing_external_ref":"different"}"#,
+    );
+    let newer = r#"{"transaction":"a","pricing_source_kind":"manual_override","fiat_rate":"97","pricing_external_ref":"receipt"}"#;
+    assert_eq!(kind_of(&daemon.step("new", update, Some(newer))), update);
+    let undo = format!(r#"{{"transaction":"a","event":"{event}"}}"#);
+    let field = format!(
+        r#"{{"transaction":"a","event":"{event}","field":"pricing_external_ref","check_pricing_revision":true}}"#
+    );
+    for (kind, args) in [
+        (update, &pending),
+        ("ui.transactions.history.revert", &undo),
+        ("ui.transactions.history.revert", &field),
+    ] {
+        let failed = daemon.step("stale", kind, Some(args));
+        assert_eq!(
+            path(&failed, &["error", "code"]).and_then(text),
+            Some("conflict"),
+            "{failed:?}"
+        );
+    }
+    for (name, arguments, reason) in [
+        ("ui_transactions_metadata_update", correction, "conflict"),
+        (
+            "ui_transactions_metadata_update",
+            bound.as_str(),
+            "validation",
+        ),
+        ("ui_transactions_history_revert", undo.as_str(), "conflict"),
+    ] {
+        let args = format!(
+            r#"{{"name":"{name}","arguments":{arguments},"call_id":"c","state":{{"provider_kind":"local","provider_on_device":true,"scope_workspace_id":"w","scope_profile_id":"p","consented_call_ids":["c"]}}}}"#
+        );
+        let response = daemon.step("ai", "test.ai_tool", Some(&args));
+        let output = path(&response, &["data", "output"])
+            .and_then(text)
+            .unwrap_or_else(|| panic!("{response:?}"));
+        let tool = kassiber_pytext::loads(output).unwrap();
+        assert_eq!(
+            path(&tool, &["reason"]).and_then(text),
+            Some(reason),
+            "{tool:?}"
+        );
+    }
+    let preserved: bool = desk
+        .connection()
+        .query_row(
+            "SELECT fiat_rate_exact='97' AND pricing_external_ref='receipt'
+         AND fiat_currency='EUR' AND pricing_pair='BTC-EUR' FROM transactions WHERE id='a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(preserved);
+    daemon.exit_cleanly();
+}
+
 #[test]
 fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
     const UPDATE: &str = "ui.transactions.metadata.update";
@@ -615,7 +769,8 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
         daemon.step("open", "status", None);
         let evidence = r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_external_ref":" receipt "}"#;
         // A stale editor must not overwrite an import's own reference.
-        let stale = daemon.step("stale", UPDATE, Some(evidence));
+        let imported = reviewed_price_args(&mut daemon, evidence);
+        let stale = daemon.step("stale", UPDATE, Some(&imported));
         assert_eq!(
             path(&stale, &["error", "code"]).and_then(text),
             Some("validation")
@@ -624,7 +779,8 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
             format!(r#"{{"transaction":"a","pricing_source_kind":"manual_override",{fields}}}"#)
         };
         let currency = manual(r#""fiat_currency":" usd ""#);
-        let stale = daemon.step("stale_currency", UPDATE, Some(&currency));
+        let imported = reviewed_price_args(&mut daemon, &currency);
+        let stale = daemon.step("stale_currency", UPDATE, Some(&imported));
         assert_eq!(
             path(&stale, &["error", "code"]).and_then(text),
             Some("validation")
@@ -648,6 +804,11 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
             path(&invalid, &["error", "code"]).and_then(text),
             Some("validation")
         );
+        let unbound = daemon.step("unbound", UPDATE, Some(evidence));
+        assert_eq!(
+            path(&unbound, &["error", "code"]).and_then(text),
+            Some("conflict")
+        );
         for (id, args) in [
             ("empty", manual(r#""fiat_currency":"""#)),
             ("null", manual(r#""fiat_currency":null"#)),
@@ -660,7 +821,8 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
                 r#"{"transaction":"a","fiat_currency":"USD"}"#.into(),
             ),
         ] {
-            let invalid = daemon.step(id, UPDATE, Some(&args));
+            let bound = reviewed_price_args(&mut daemon, &args);
+            let invalid = daemon.step(id, UPDATE, Some(&bound));
             assert_eq!(
                 path(&invalid, &["error", "code"]).and_then(text),
                 Some("validation")
@@ -697,8 +859,14 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
                 "pricing_external_ref",
             ),
         ] {
-            let result = daemon.step(id, UPDATE, Some(args));
+            let bound = reviewed_price_args(&mut daemon, args);
+            let result = daemon.step(id, UPDATE, Some(&bound));
             assert_eq!(kind_of(&result), UPDATE, "{result:?}");
+            let retried = daemon.step("retry", UPDATE, Some(&bound));
+            assert_eq!(
+                path(&retried, &["error", "code"]).and_then(text),
+                Some("conflict")
+            );
             assert_eq!(
                 path(&result, &["data", "fiat_currency"]).and_then(text),
                 Some(code)

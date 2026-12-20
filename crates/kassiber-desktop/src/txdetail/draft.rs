@@ -350,6 +350,7 @@ pub struct Draft {
     pub at_category: String,
     pub pricing_source_kind: Option<String>,
     pub pricing_quality: String,
+    pub pricing_revision: Option<String>,
     pub manual_currency: String,
     pub manual_price: String,
     pub manual_value: String,
@@ -417,6 +418,7 @@ pub fn baseline(r: &Value) -> Draft {
         at_category: opt_s(r, "atCategory").unwrap_or_else(|| cat.into()),
         pricing_source_kind: opt_s(r, "pricingSourceKind")
             .or_else(|| rate.map(|_| "generic_import".into())),
+        pricing_revision: opt_s(r, "pricingRevision"),
         pricing_quality: opt_s(r, "pricingQuality").unwrap_or_else(|| {
             if rate.is_some() {
                 "exact".into()
@@ -497,6 +499,11 @@ pub fn diff(a: &Draft, b: &Draft) -> Dirty {
 /// (a save's normalized form, a change made elsewhere); a field the user edited keeps the edit.
 pub fn rebase(old: &Draft, fresh: &Draft, draft: &Draft) -> Draft {
     let mut out = draft.clone();
+    // A background reload cannot grant an in-progress price edit consent
+    // to change a newer valuation, even when both display identically.
+    if !diff(draft, old).pricing {
+        out.pricing_revision = fresh.pricing_revision.clone();
+    }
     macro_rules! take {
         ($($f:ident),*) => {$(
             if draft.$f == old.$f {
@@ -601,16 +608,24 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     }
     // The baseline holds display numbers. A rate can be rounded, and a
     // fee's displayed value can be calculated even when no total is stored.
+    let numbers_changed =
+        d.manual_price != base.manual_price || d.manual_value != base.manual_value;
     let reprice = d.pricing_source_kind != base.pricing_source_kind
         || d.pricing_quality != base.pricing_quality
-        || d.manual_price != base.manual_price
-        || d.manual_value != base.manual_value;
+        || numbers_changed;
     let currency_changed = d.manual_currency != base.manual_currency;
     let reference_changed = d.manual_source != base.manual_source;
+    if reprice || currency_changed || reference_changed {
+        args["expected_pricing_revision"] = json!(d.pricing_revision);
+    }
     if reprice {
         args["pricing_quality"] = json!(d.pricing_quality);
-        args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
-        args["fiat_value"] = decimal_text(&d.manual_value).map_or(Value::Null, |v| json!(v));
+        if !numbers_changed && d.pricing_source_kind.as_deref() == Some("manual_override") {
+            args["inherit_stored_rate"] = json!(true);
+        } else {
+            args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
+            args["fiat_value"] = decimal_text(&d.manual_value).map_or(Value::Null, |v| json!(v));
+        }
         args["pricing_source_kind"] = json!(d.pricing_source_kind);
     } else if currency_changed || reference_changed {
         // Older daemons reject a manual source without a price. Sending
@@ -687,7 +702,7 @@ mod tests {
         for (kind, rate, eur) in [("Sell", 216666.66666666666, -650.0), ("Fee", 65000.0, 6.5)] {
             let base = baseline(&json!({
                 "type":kind, "rate":rate, "eur":eur, "pricingSourceKind":"manual_override",
-                "pricingQuality":"exact", "pricingExternalRef":"old"
+                "pricingQuality":"exact", "pricingExternalRef":"old", "pricingRevision":"reviewed"
             }));
             let mut draft = base.clone();
             for (reference, expected) in [(" receipt ", json!("receipt")), ("", Value::Null)] {
@@ -695,25 +710,30 @@ mod tests {
                 let args = save_args("t1", &draft, &base, &[], Value::Null);
                 assert_eq!(
                     args,
-                    json!({"transaction":"t1","expected_scope":null,"pricing_source_kind":"manual_override","pricing_external_ref":expected})
+                    json!({"transaction":"t1","expected_scope":null,"pricing_source_kind":"manual_override","pricing_external_ref":expected,"expected_pricing_revision":"reviewed"})
                 );
             }
         }
     }
 
-    /// Converting an outgoing row to manual pricing uses the magnitude.
+    /// Ask the service for the stored rate, never a displayed gross total.
     #[test]
-    fn an_outgoing_row_prices_by_magnitude() {
-        let mut r = row();
-        r["type"] = json!("Withdrawal");
-        r["amountSat"] = json!(-534123);
-        r["eur"] = json!(-472.27);
-        let base = baseline(&r);
-        assert_eq!(base.manual_value, "472.27");
-        let mut d = base.clone();
-        d.pricing_source_kind = Some("manual_override".into());
-        let a = save_args("t1", &d, &base, &[], Value::Null);
-        assert_eq!(a["fiat_value"], json!("472.27"));
+    fn manual_switch_and_quality_edits_never_author_display_numbers() {
+        for (kind, source, total) in [
+            ("Sell", "generic_import", -400.0_f64),
+            ("Fee", "manual_override", 100.0),
+        ] {
+            let base = baseline(&json!({"type":kind, "rate":100000.0, "eur":total,
+                "pricingSourceKind":source,"pricingQuality":"provider_sample","pricingRevision":"old"}));
+            assert_eq!(base.manual_value, js_num(total.abs()));
+            let mut d = base.clone();
+            d.pricing_source_kind = Some("manual_override".into());
+            d.pricing_quality = "exact".into();
+            let a = save_args("t1", &d, &base, &[], Value::Null);
+            assert_eq!(a["expected_pricing_revision"], "old");
+            assert_eq!(a["inherit_stored_rate"], true);
+            assert!(a.get("fiat_value").is_none() && a.get("fiat_rate").is_none());
+        }
     }
 
     #[test]

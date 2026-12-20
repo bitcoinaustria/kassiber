@@ -478,6 +478,11 @@ pub fn scope_args(kind: &str, args: Value, scope: &Value) -> Value {
     let Value::Object(mut map) = args else {
         return args;
     };
+    // Older daemons must reject Undo before a stale price correction
+    // reaches the book, including from Activity and assistant action cards.
+    if kind == "ui.transactions.history.revert" {
+        map.insert("check_pricing_revision".into(), Value::Bool(true));
+    }
     if map.contains_key("expected_scope")
         || !(kinds::is_book_mutation(kind) || kinds::is_private_read(kind))
     {
@@ -2767,6 +2772,13 @@ pub(crate) mod tests {
     #[test]
     fn book_bound_writes_carry_the_open_book() {
         let scope = json!({"workspace_id": "w", "profile_id": "p"});
+        let args = scope_args(
+            "ui.transactions.history.revert",
+            json!({"event": "e"}),
+            &scope,
+        );
+        assert_eq!(args["check_pricing_revision"], true);
+        assert_eq!(args["expected_scope"], scope);
         let args = scope_args("ui.loans.mark", json!({"transaction_id": "t"}), &scope);
         assert_eq!(args["expected_scope"], scope);
         let args = scope_args("ui.attachments.add", json!({"transaction_id": "t"}), &scope);

@@ -15,7 +15,23 @@ pub(super) fn execute(
         return Err(invalid("ui snapshot args must be an object")
             .with_details(dict([("type", s(type_name(args)))])));
     }
-    unknown(args, "ui.transactions.resolve", &["query"])?;
+    unknown(
+        args,
+        "ui.transactions.resolve",
+        &["query", "include_pricing_revision"],
+    )?;
+    let revision = match get(args, "include_pricing_revision") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => return Err(invalid("include_pricing_revision must be a boolean")),
+    };
+    // Resolve display and revision from one SQLite row, including when a
+    // qualified txid selects a leg. Never expose the extra columns.
+    let extra = if revision {
+        ",t.workspace_id,t.profile_id,t.wallet_id,t.amount_includes_fee,t.fiat_rate_exact,t.fiat_value_exact,t.fiat_price_source,t.pricing_review_accepted_price"
+    } else {
+        ""
+    };
     let query = get(args, "query")
         .and_then(crate::sql::string)
         .map(strip)
@@ -39,7 +55,7 @@ pub(super) fn execute(
             " ORDER BY t.occurred_at DESC,t.created_at DESC,t.id DESC LIMIT 1"
         };
         let sql = format!(
-            "SELECT {COLUMNS},{} AS payment_method {FROM} WHERE t.profile_id=? AND {column} IN ({}){order_limit}",
+            "SELECT {COLUMNS}{extra},{} AS payment_method {FROM} WHERE t.profile_id=? AND {column} IN ({}){order_limit}",
             sql::PAYMENT,
             vec!["?"; candidates.len()].join(",")
         );
@@ -57,7 +73,7 @@ pub(super) fn execute(
             crate::lookup::find_transaction(conn, scope.profile_id, &s(query), None)?
         {
             let sql = format!(
-                "SELECT {COLUMNS},{} AS payment_method {FROM} WHERE t.profile_id=? AND t.id=?",
+                "SELECT {COLUMNS}{extra},{} AS payment_method {FROM} WHERE t.profile_id=? AND t.id=?",
                 sql::PAYMENT
             );
             selected = rows(
@@ -96,6 +112,13 @@ pub(super) fn execute(
         let pairs = render::pairs(conn, std::slice::from_ref(&row), current)?;
         let pair = pairs.get(text(&row, "id"));
         let mut payload = render::row(conn, &row, pair)?;
+        if revision {
+            set(
+                &mut payload,
+                "pricingRevision",
+                s(crate::metadata::valuation::revision(&row)?),
+            );
+        }
         if let Some(pair) = pair {
             let focused = lower(text(&row, "id")) == lower(query);
             if focused {

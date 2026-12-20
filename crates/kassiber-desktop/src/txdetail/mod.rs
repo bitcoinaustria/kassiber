@@ -656,7 +656,7 @@ fn open_inner(app: &mut App, id: &str, tab: Tab, trail: Vec<String>, follow_from
     send_for(
         app,
         "ui.transactions.resolve",
-        json!({ "query": id }),
+        json!({ "query": id, "include_pricing_revision": true }),
         "txd.resolve",
         Value::Null,
     );
@@ -761,7 +761,9 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
     let prev_base = o.base.clone();
     // A refetched row keeps in-progress edits (§3.2); fields the user left alone take the read.
     let reset = !(keep_draft && same_row);
-    let moved = !reset && draft::diff(&prev_base, &base).count > 0;
+    let moved = !reset
+        && (draft::diff(&prev_base, &base).count > 0
+            || prev_base.pricing_revision != base.pricing_revision);
     if let Some(from) = o.follow_from.take().filter(|f| *f != id) {
         o.trail.push(from);
     }
@@ -963,9 +965,37 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     // the panel it was sent for, shown or parked.
     let target = take_target(app, tag);
     match tag {
-        "txd.resolve" | "txd.reload" => {
+        "txd.resolve" | "txd.reload" | "txd.resolve_legacy" | "txd.reload_legacy" => {
             let Some(to) = target else { return };
-            on_resolved(app, &to, tag == "txd.reload", r);
+            let keep = matches!(tag, "txd.reload" | "txd.reload_legacy");
+            // Older services can still show the row and edit notes. Retry
+            // only the read, once. Price writes require a bound revision.
+            if matches!(tag, "txd.resolve" | "txd.reload")
+                && r.error.is_some()
+                && r.error_detail["code"] == "validation"
+                && r.error_detail["details"]["unknown"] == json!(["include_pricing_revision"])
+                && let Some(panel) = panel_mut(app, &to)
+            {
+                let query = if keep {
+                    to.tx.clone()
+                } else {
+                    panel.query.clone()
+                };
+                let retry = if keep {
+                    "txd.reload_legacy"
+                } else {
+                    "txd.resolve_legacy"
+                };
+                send_to(
+                    app,
+                    to,
+                    "ui.transactions.resolve",
+                    json!({"query":query}),
+                    retry,
+                );
+                return;
+            }
+            on_resolved(app, &to, keep, r);
         }
         "txd.attachments" | "txd.history" | "txd.events" | "txd.commercial"
             if r.error.is_none() =>
@@ -1100,7 +1130,7 @@ pub(super) fn reload_to(app: &mut App, to: Target) {
         app,
         to.clone(),
         "ui.transactions.resolve",
-        json!({ "query": query }),
+        json!({ "query": query, "include_pricing_revision": true }),
         "txd.reload",
     );
     side_reads(app, &to);

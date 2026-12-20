@@ -427,6 +427,12 @@ supersede or undo, plan an import rollback, and so on. A plan-bound inverse
 names its plan tool. No hint means nothing to undo (an edit that changed
 nothing) or no single call (several components created at once).
 
+The desktop binds standalone manual currency and evidence corrections
+to the reviewed pricing revision. Agent tools do not receive this revision
+and cannot apply these corrections. An explicitly authored price still
+uses the usual review and consent flow. History undo shares the core's
+revision checks and refuses a superseded correction.
+
 Codex, Claude, OpenCode, and GitHub Copilot CLI providers are
 supported for convenience, but they are not a local-privacy guarantee. The
 broker denies provider-native tools in layers — Claude loads no

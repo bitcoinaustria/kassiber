@@ -67,7 +67,7 @@ pub(super) fn source(raw: &str) -> Result<String> {
     Ok(clean)
 }
 
-fn load(raw: &Value) -> Value {
+pub(super) fn load(raw: &Value) -> Value {
     if matches!(raw, Value::Null) {
         return Value::Null;
     }
@@ -158,7 +158,7 @@ fn revert_scope(fields: &[Value]) -> Option<&'static str> {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn revert(
-    conn: &Connection,
+    conn: &kassiber_store::WriteLock<'_>,
     scope: &Scope<'_>,
     reference: &str,
     event: &str,
@@ -206,6 +206,7 @@ pub(super) fn revert(
         }
         _ => {}
     }
+    valuation::check_reversal(conn, &tx, &fields, field)?;
     if let Some(field) = field.filter(|s| !s.is_empty()) {
         if !FIELDS.iter().any(|f| f.0 == field) {
             return Err(
@@ -325,52 +326,50 @@ pub(super) fn revert(
         })?;
     }
     let new_event = if changed {
-        s(atomic(conn, || {
-            if changes.iter().any(|(f, _, _)| *f == "tags") {
-                let ids = next_tags
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|label| ensure_tag(conn, scope, label))
-                    .collect::<Result<Vec<_>>>()?;
+        if changes.iter().any(|(f, _, _)| *f == "tags") {
+            let ids = next_tags
+                .unwrap_or_default()
+                .iter()
+                .map(|label| ensure_tag(conn, scope, label))
+                .collect::<Result<Vec<_>>>()?;
+            conn.execute(
+                "DELETE FROM transaction_tags WHERE transaction_id=?",
+                [text(&tx, "id")],
+            )
+            .map_err(error)?;
+            for id in ids {
                 conn.execute(
-                    "DELETE FROM transaction_tags WHERE transaction_id=?",
-                    [text(&tx, "id")],
-                )
-                .map_err(error)?;
-                for id in ids {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id) VALUES(?,?)",
-                        [text(&tx, "id"), &id],
-                    )
-                    .map_err(error)?;
-                }
-            }
-            // One statement, as Python's audited update, so row triggers
-            // fire once per revert rather than once per column.
-            if !updates.is_empty() {
-                let assignments = updates
-                    .iter()
-                    .map(|(column, _)| format!("{column}=?"))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut values = updates
-                    .iter()
-                    .map(|(_, after)| cursor::bind(after))
-                    .collect::<Result<Vec<_>>>()?;
-                values.push(kassiber_store::rusqlite::types::Value::Text(
-                    text(&tx, "id").into(),
-                ));
-                conn.execute(
-                    &format!("UPDATE transactions SET {assignments} WHERE id=?"),
-                    kassiber_store::rusqlite::params_from_iter(values),
+                    "INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id) VALUES(?,?)",
+                    [text(&tx, "id"), &id],
                 )
                 .map_err(error)?;
             }
-            changes.sort_by_key(|(field, _, _)| {
-                FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999)
-            });
-            append_fields(conn, scope, &tx, &changes, &source, reason)
-        })?)
+        }
+        // One statement, as Python's audited update, so row triggers
+        // fire once per revert rather than once per column.
+        if !updates.is_empty() {
+            let assignments = updates
+                .iter()
+                .map(|(column, _)| format!("{column}=?"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut values = updates
+                .iter()
+                .map(|(_, after)| cursor::bind(after))
+                .collect::<Result<Vec<_>>>()?;
+            values.push(kassiber_store::rusqlite::types::Value::Text(
+                text(&tx, "id").into(),
+            ));
+            conn.execute(
+                &format!("UPDATE transactions SET {assignments} WHERE id=?"),
+                kassiber_store::rusqlite::params_from_iter(values),
+            )
+            .map_err(error)?;
+        }
+        changes
+            .sort_by_key(|(field, _, _)| FIELDS.iter().position(|f| f.0 == *field).unwrap_or(999));
+        let appended: Result<String> = append_fields(conn, scope, &tx, &changes, &source, reason);
+        s(appended?)
     } else {
         Value::Null
     };
@@ -446,7 +445,8 @@ fn field_payload(row: &Value) -> Result<Value> {
     let before = load(&value(row, "before_value"));
     let after = load(&value(row, "after_value"));
     let diff = load(&value(row, "diff_json"));
-    let diff = if truthy(&diff) {
+    // The local optimistic-concurrency guard is never a public history diff.
+    let diff = if truthy(&diff) && get(&diff, "pricing_revision_after").is_none() {
         diff
     } else {
         dict::<&str>([])

@@ -17,6 +17,8 @@ pub struct GroupedUpdate {
     /// Corrections to an existing manual price that leave both numbers alone.
     pub pricing_evidence: Option<Value>,
     pub manual_currency: Option<Value>,
+    pub expected_pricing_revision: Option<String>,
+    pub inherit_stored_rate: bool,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,
     pub at_regime: Option<Value>,
@@ -310,11 +312,23 @@ fn pricing(
     scope: &Scope<'_>,
     tx: &Value,
     input: &PricingUpdate,
+    inherit_stored_rate: bool,
 ) -> Result<Vec<(String, Value)>> {
     let source = optional(&input.source_kind, "pricing_source_kind", 64)?;
     let quality = optional(&input.quality, "pricing_quality", 64)?;
     let source = supported(source, "pricing_source_kind", SOURCES)?;
     let mut quality = supported(quality, "pricing_quality", QUALITIES)?;
+    if inherit_stored_rate
+        && (source != s("manual_override")
+            || quality == s("missing")
+            || input.fiat_rate != Value::Null
+            || input.fiat_value != Value::Null)
+    {
+        return Err(AppError::new(
+            "validation",
+            "Choose a stored rate or supply a manual price.",
+        ));
+    }
     let fallback = if kassiber_envelope::truthy(&value(tx, "fiat_currency")) {
         value(tx, "fiat_currency")
     } else {
@@ -362,7 +376,20 @@ fn pricing(
             "exact"
         });
     }
-    let mut rate = decimal(&input.fiat_rate, "fiat_rate")?;
+    // Imported totals may cover a different quantity, and the display may
+    // show a rounded or paired price. Only a stored exact rate can carry over.
+    let mut rate = if inherit_stored_rate {
+        let rate = decimal(&value(tx, "fiat_rate_exact"), "fiat_rate")?;
+        if rate.is_none() {
+            return Err(AppError::new(
+                "validation",
+                "No exact unit rate is stored. Enter a manual price.",
+            ));
+        }
+        rate
+    } else {
+        decimal(&input.fiat_rate, "fiat_rate")?
+    };
     let mut total = decimal(&input.fiat_value, "fiat_value")?;
     let basis = pricing_basis(tx, &source)?;
     let quantity = match basis {
@@ -516,14 +543,19 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
 // replaced the price while this save was waiting.
 fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate) -> Result<Value> {
     let tx = transaction(conn, scope.profile_id, &input.transaction)?;
+    let correction = input.manual_currency.is_some() || input.pricing_evidence.is_some();
+    if input.inherit_stored_rate && input.pricing.is_none() {
+        return Err(AppError::new(
+            "validation",
+            "A stored rate requires a manual price update.",
+        ));
+    }
+    if correction || input.inherit_stored_rate || input.expected_pricing_revision.is_some() {
+        valuation::check(&tx, input.expected_pricing_revision.as_deref())?;
+    }
     let accepted = input
         .accept_coarse_price
-        .then(|| {
-            accepted_coarse_price(
-                &tx,
-                input.pricing.is_some() || input.manual_currency.is_some(),
-            )
-        })
+        .then(|| accepted_coarse_price(&tx, input.pricing.is_some() || correction))
         .transpose()?;
     let mut updates = BTreeMap::<String, Value>::new();
     if let Some(note) = &input.note {
@@ -612,8 +644,11 @@ fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate)
         // Bound to this exact value: a changed price is reviewed again.
         updates.insert("pricing_review_accepted_price".into(), s(accepted));
     }
-    if input.manual_currency.is_some() || input.pricing_evidence.is_some() {
-        if input.pricing.is_some() || text(&tx, "pricing_source_kind") != "manual_override" {
+    if correction {
+        if input.pricing.is_some()
+            || text(&tx, "pricing_source_kind") != "manual_override"
+            || reviewed_price(&tx)?.is_none()
+        {
             return Err(AppError::new(
                 "validation",
                 "A currency or evidence correction requires an existing manual price.",
@@ -634,8 +669,8 @@ fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate)
                 reference.map_or(Value::Null, s),
             );
         }
-    } else if let Some(input) = &input.pricing {
-        updates.extend(pricing(conn, scope, &tx, input)?);
+    } else if let Some(price) = &input.pricing {
+        updates.extend(pricing(conn, scope, &tx, price, input.inherit_stored_rate)?);
     }
     let source = history::source(&input.source)?;
     let reason = input

@@ -49,6 +49,18 @@ pub fn save(app: &mut App, close_after: bool, next: bool) {
     if o.saving || o.dirty().count == 0 {
         return;
     }
+    if o.dirty().pricing
+        && (o.draft.pricing_revision.is_none()
+            || o.draft.pricing_revision != o.base.pricing_revision
+            || o.scope.as_ref() != Some(&scope))
+    {
+        o.save_error = Some(t(if o.base.pricing_revision.is_none() {
+            "transactions:pricing.unavailable"
+        } else {
+            "transactions:pricing.stale"
+        }));
+        return;
+    }
     // A minus typed into the manual price or value: the backend stores magnitudes (the row's
     // direction says sent or received) and refuses it with an English message; say it here.
     let signed = |v: &str| draft::parse_decimal(v).is_some_and(|x| x < 0.0);
@@ -1315,8 +1327,10 @@ mod tests {
                 let mut panel = shown("a");
                 let record = json!({
                     "id":"a", "type":kind, "rate":rate, "eur":eur, "fiatCurrency":"EUR",
-                    "pricingSourceKind":"manual_override", "pricingQuality":"exact", "pricingExternalRef":"old"
+                    "pricingSourceKind":"manual_override", "pricingQuality":"exact", "pricingExternalRef":"old",
+                    "pricingRevision":"reviewed"
                 });
+                panel.scope = Some(app.expected_scope());
                 panel.base = draft::baseline(&record);
                 panel.draft = panel.base.clone();
                 panel.record = Some(record);
@@ -1325,7 +1339,7 @@ mod tests {
                 app.detail.cur = rune::TextEdit::new("usd");
                 let mut expected = json!({
                     "transaction":"a", "expected_scope":{"workspace_id":"w","profile_id":"p"},
-                    "pricing_source_kind":"manual_override", "fiat_currency":"USD"
+                    "pricing_source_kind":"manual_override", "fiat_currency":"USD", "expected_pricing_revision":"reviewed"
                 });
                 if change_reference {
                     app.detail.source = rune::TextEdit::new(" new receipt ");
@@ -1338,6 +1352,81 @@ mod tests {
                 assert_eq!(args, &expected);
             }
         }
+    }
+
+    #[test]
+    fn older_services_allow_notes_but_never_receive_an_unbound_price_edit() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            ok(json!({"activeWorkspaceId":"w", "activeProfileId":"p"})),
+        );
+        super::super::open_inner(&mut app, "a", super::super::Tab::Details, vec![], None);
+        let mut unsupported = ok(Value::Null);
+        unsupported.error = Some("unsupported filters".into());
+        unsupported.error_detail =
+            json!({"code":"validation","details":{"unknown":["include_pricing_revision"]}});
+        super::super::on_reply(&mut app, "txd.resolve", &unsupported);
+        assert_eq!(app.sent.last().unwrap().1, json!({"query":"a"}));
+        super::super::on_reply(
+            &mut app,
+            "txd.resolve_legacy",
+            &ok(
+                json!({"workspaceId":"w","profileId":"p","transaction":{"id":"a","rate":42.0,"pricingSourceKind":"manual_override"}}),
+            ),
+        );
+        let sent = app.sent.len();
+        app.detail.open.as_mut().unwrap().draft.manual_source = "receipt".into();
+        save(&mut app, false, false);
+        assert_eq!(app.sent.len(), sent);
+        assert!(app.detail.open.as_ref().unwrap().save_error.is_some());
+        discard(&mut app);
+        app.detail.open.as_mut().unwrap().draft.note = "unrelated".into();
+        save(&mut app, false, false);
+        assert_eq!(
+            app.sent.last().unwrap().1,
+            json!({"transaction":"a","note":"unrelated",
+            "expected_scope":{"workspace_id":"w","profile_id":"p"}})
+        );
+    }
+
+    #[test]
+    fn refreshing_a_price_never_retargets_a_pending_correction() {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            ok(json!({"activeWorkspaceId":"w", "activeProfileId":"p"})),
+        );
+        let mut panel = shown("a");
+        let mut record = json!({"id":"a","pricingSourceKind":"manual_override",
+            "pricingQuality":"exact","rate":100000.0,"pricingRevision":"before"});
+        panel.scope = Some(app.expected_scope());
+        panel.base = draft::baseline(&record);
+        panel.draft = panel.base.clone();
+        panel.record = Some(record.clone());
+        panel.draft.manual_source = "my receipt".into();
+        app.detail.open = Some(panel);
+        super::super::reload(&mut app);
+        record["pricingRevision"] = json!("after");
+        super::super::on_reply(
+            &mut app,
+            "txd.reload",
+            &ok(json!({"workspaceId":"w","profileId":"p","transaction":record})),
+        );
+        let sent = app.sent.len();
+        save(&mut app, false, false);
+        assert_eq!(app.sent.len(), sent);
+        let o = app.detail.open.as_ref().unwrap();
+        assert!(o.save_error.is_some());
+        assert_eq!(o.draft.manual_source, "my receipt");
+        assert_eq!(o.base.pricing_revision.as_deref(), Some("after"));
+        discard(&mut app);
+        app.detail.open.as_mut().unwrap().draft.manual_source = "new receipt".into();
+        save(&mut app, false, false);
+        assert_eq!(
+            app.sent.last().unwrap().1["expected_pricing_revision"],
+            "after"
+        );
     }
 
     /// A transaction saved here and later excluded elsewhere (the Transactions table, the
