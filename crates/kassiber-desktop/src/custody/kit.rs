@@ -893,3 +893,13 @@ pub fn currency_toggle(
 pub fn money(app: &App, value: f64) -> String {
     crate::format::fiat(value, &crate::format::book_currency(app))
 }
+/// The row, menu and route must agree on what assistive technology may read.
+pub fn route_label(from: &str, to: &str, hidden: bool) -> String {
+    if hidden {
+        return crate::i18n::t("review:inbox.transfers.title");
+    }
+    crate::i18n::tr(
+        "review:inbox.transfers.route",
+        &[("from", from), ("to", to)],
+    )
+}

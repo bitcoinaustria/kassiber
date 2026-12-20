@@ -452,7 +452,9 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
         if !c.reverting {
             undo = undo.on_press(move |a: &mut App| confirm(a, e2.clone(), None));
         }
-        body = body.child(row().child(undo));
+        if ev["revert_scope"] != "recompare" {
+            body = body.child(row().child(undo));
+        }
         li = li.child(body);
     }
     li
@@ -510,7 +512,7 @@ pub(super) fn field_diff(tk: &Tk, ev: &Value, f: &Value, c: &RowCtx) -> El {
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg),
         )
-        .child(revert);
+        .children(ev["revert_scope"].is_null().then_some(revert));
     let added: Vec<String> = f["diff"]["added"]
         .as_array()
         .map(|v| {

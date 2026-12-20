@@ -60,7 +60,11 @@ pub fn leaves(from: &str, to: &str) -> bool {
 /// (routes a handler sets directly, e.g. after deleting a connection). Idempotent; true when a
 /// page was left.
 pub fn on_leave(app: &mut App) -> bool {
-    let to = app.route.path().to_owned();
+    let to = if crate::review::payments::active(app) {
+        app.route.0.clone()
+    } else {
+        app.route.path().to_owned()
+    };
     if app.shell.page.is_empty() {
         app.shell.page = to;
         return false;
@@ -69,7 +73,7 @@ pub fn on_leave(app: &mut App) -> bool {
         return false;
     }
     let from = std::mem::replace(&mut app.shell.page, to);
-    leave_page(app, &from);
+    leave_page(app, from.split('?').next().unwrap_or(&from));
     true
 }
 

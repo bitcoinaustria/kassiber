@@ -6,6 +6,9 @@
 //! of the suggestions, or the developer-gated advanced tools (`section=advanced`, a tab, a gap).
 
 use crate::app::App;
+pub const HOME: &str = "/transfers";
+pub const PAYMENT: &str = "/transfers?section=payment";
+pub const STATEMENT: &str = "/transfers?section=payment&source=file";
 
 /// `link=new`: "Link manually" with nothing picked yet.
 pub const LINK_NEW: &str = "new";
@@ -225,6 +228,9 @@ pub fn href(s: &Search) -> String {
 /// The router's handling of `/transfers`, `/swaps` and `/custody-gaps` (`routeTree.tsx`): the
 /// canonical target, or None when `to` already is it.
 pub fn redirect(app: &App, path: &str, query_str: &str) -> Option<String> {
+    if matches!(format!("{path}{query_str}").as_str(), PAYMENT | STATEMENT) {
+        return None;
+    }
     let raw = params(query_str);
     let dev = app.prefs.developer_tools;
     let target = match path {

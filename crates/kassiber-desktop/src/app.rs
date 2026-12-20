@@ -478,7 +478,9 @@ pub fn scope_args(kind: &str, args: Value, scope: &Value) -> Value {
     let Value::Object(mut map) = args else {
         return args;
     };
-    if map.contains_key("expected_scope") || !kinds::is_book_mutation(kind) {
+    if map.contains_key("expected_scope")
+        || !(kinds::is_book_mutation(kind) || kinds::is_private_read(kind))
+    {
         return Value::Object(map);
     }
     // Book management (`ui.profiles.*`) addresses its book by `profile_id`; other kinds act on the
@@ -1425,6 +1427,8 @@ impl App {
                     | "wallets.detail.txs"
                     | "wallets.detail.txs_more"
             )
+            && !tag.starts_with("review.payments.")
+            && !kinds::is_private_read(&kind)
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"

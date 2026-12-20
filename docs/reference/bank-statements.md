@@ -121,6 +121,18 @@ lines even when the target transaction ID is included.
 Use one signed payment to investigate a missing trade export. A debit looks
 for receipts and a credit looks for sends. Choose one input per search.
 
+On desktop, open **Review → Tools → Match payment**. Enter the signed
+amount, select a saved payment, or preview a CSV or CAMT.053 statement.
+The statement picker uses a local dry run and can require an account label
+for a CSV. It compares up to 250 rows. Check the selection, inspect any
+ambiguous rows individually, then preview the proposed bookings and their
+effects before confirming. When the preview reaches 250 rows, check for
+competing payments outside the preview and select the trades explicitly.
+**P2P history** shows active bookings and
+estimates. Choose a year and platform to inspect the payments behind the
+displayed premium. Use **Add payment** to complete an estimate or withdraw
+it separately. The app reloads the estimate before either action.
+
 ```sh
 kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --booking-date 2025-03-03 --days 3
 kassiber --machine source-funds bank-lines p2p --line LINE_ID
@@ -193,9 +205,13 @@ and effects before confirming the unchanged artifact with `review apply`.
 - A confirmed payment sets the buy or sell classification and the total
   fiat value together, including when a cached rate was already available.
   The total prices the principal. Check any separate fiat fees independently.
+  Imported prices and prices with unknown origin block the proposal.
+  Replacing a manual price requires an individual confirmation that names
+  the old price. A later change invalidates that preview.
   The payment is reserved against reuse. Revert the whole booking through
-  transaction history. To restore it, check the payment again in Review
-  because another trade may now use it.
+  transaction history. Only the current, unchanged booking can be undone.
+  Changed or missing observations stay reserved. To restore a reversed
+  booking, compare the payment again because another trade may now use it.
 - With no amount, saving records the quoted estimate and its source in the
   review receipt only. This supplies no journal price, trade classification,
   tax basis or payment. Use the history row's `retract_operation` alone in
@@ -240,5 +256,5 @@ kassiber source-funds bank-lines accept|reject --line LINE [--line ...] --transa
 
 Daemon kinds of the same names (`ui.documents.import_statement`,
 `.statement_imports`, `.rollback_statement`, `ui.source_funds.bank_lines.list`,
-`.suggest`, `.accept`, `.reject`) take the same arguments through one parser
+`.suggest`, `.p2p`, `.accept`, `.reject`) take the same arguments through one parser
 (`Command::from_args`).

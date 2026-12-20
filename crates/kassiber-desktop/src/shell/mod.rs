@@ -1301,3 +1301,17 @@ pub fn skip_link_poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     app.shell.skip_focused = focused;
     changed
 }
+pub(crate) fn content_width(app: &App, cx: &Cx<App>, tk: &Tk) -> f32 {
+    let width = cx
+        .layout_size("app-main")
+        .map(|[w, _]| w)
+        .filter(|w| *w > 0.)
+        .unwrap_or_else(|| {
+            let win = cx
+                .layout_size("sh-root")
+                .map_or(app.shell.window_w, |[w, _]| w);
+            let win = if win > 0. { win } else { 1440. };
+            win - tk.r(if nav_folded(app, cx) { 3. } else { 16. }) - tk.r(0.375) - 2.
+        });
+    (width - 2. * tk.page_pad()).max(0.)
+}

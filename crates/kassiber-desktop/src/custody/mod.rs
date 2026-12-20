@@ -65,6 +65,13 @@ pub struct Ui {
 pub fn owns(path: &str) -> bool {
     path == "/transfers"
 }
+pub fn open_payment(app: &mut App) {
+    app.navigate(route::PAYMENT);
+}
+
+pub fn open_estimate(app: &mut App, tx_id: &str, retract: bool, input_version: u64) {
+    crate::review::payments::open_estimate(app, tx_id, retract, input_version);
+}
 
 /// The router's redirects for `/transfers`, `/swaps` and `/custody-gaps` (called by
 /// `shell::redirect`): the canonical target, or None to navigate as asked.
@@ -82,6 +89,8 @@ pub fn current_view(app: &App) -> route::View {
 /// bulk dismiss) close, as the web unmounts them; one whose request is in flight stays until
 /// it answers.
 pub fn on_leave(app: &mut App) {
+    app.custody.seen.clear();
+    crate::review::payments::close(app);
     page::leave(app);
     if !app.custody.link.preview.applying {
         link::close(app);
@@ -113,6 +122,9 @@ pub fn select(app: &mut App, s: route::Search) {
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if crate::review::payments::active(app) {
+        return crate::review::payments::view(app, cx, tk);
+    }
     page::view(app, cx, tk, layer)
 }
 
@@ -138,7 +150,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
     }
     let path = app.route.path().to_owned();
-    if !owns(&path) {
+    if !owns(&path) || crate::review::payments::active(app) {
         if !app.custody.seen.is_empty() {
             app.custody.seen.clear();
             page::leave(app);
@@ -173,8 +185,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             tx.wake_at(at);
         }
     }
-    changed |= page::poll(app, tx);
-    changed |= suggestions::poll(app, tx);
+    if !crate::review::payments::active(app) {
+        changed |= page::poll(app, tx);
+        changed |= suggestions::poll(app, tx);
+    }
     changed |= link::poll(app, tx);
     changed |= unlink::poll(app, tx);
     changed |= rules::poll(app, tx);
@@ -218,6 +232,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::review::payments::active(app) {
+        return ev.key == Key::Escape && crate::review::payments::escape(app);
+    }
     if !owns(app.route.path()) {
         return false;
     }
@@ -238,6 +255,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Headless runs: load what the current route needs before the first frame (block on the
 /// daemon, as `transactions::prime` does). Called by the `route` scene after navigating.
 pub fn prime(app: &mut App) {
+    if crate::review::payments::active(app) {
+        crate::review::payments::poll(app);
+        return;
+    }
     app.custody.scope = app.expected_scope().to_string();
     app.custody.seen = app.route.0.clone();
     page::mount(app, true);
@@ -298,7 +319,7 @@ pub fn processing(app: &App) -> bool {
 
 /// The journals were recalculated (ours or the shell's): every read on the screen is stale.
 pub fn invalidate(app: &mut App) {
-    if !owns(app.route.path()) {
+    if !owns(app.route.path()) || crate::review::payments::active(app) {
         app.custody.seen.clear();
         return;
     }

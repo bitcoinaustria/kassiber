@@ -1,4 +1,4 @@
-//! Review (`/review`, the quarantine cases) and Reconcile (`/reconcile`).
+//! Review inbox and focused, local checks launched from it or from an import.
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies) through the
 //! functions below; everything else for this area lives under `src/review/`.
@@ -7,8 +7,10 @@
 //! - `state`: what the Review screen reads and decides (reads, refetches, decisions, dialogs).
 //! - `inbox` / `cards` / `dialogs`: the Review screen's view (Review.tsx, ReviewTransfers.tsx,
 //!   the quarantine cause panel, the waiting list, the fix and proposal dialogs).
-//! - `reconcile` / `tools`: Reconcile's two modes (Reconcile.tsx, ToolCrossCheck.tsx).
+//! - `reconcile` / `tools`: ownership checks and tax exports.
+//! - `payments`: payment comparisons opened from Review or a statement preview.
 
+mod batch;
 mod cards;
 mod dialogs;
 mod inbox;
@@ -16,10 +18,13 @@ pub(crate) mod kit;
 mod links;
 mod links_scenes;
 pub mod model;
+pub(crate) mod payments;
+pub(crate) use payments::open_statement;
 mod reconcile;
 mod scenes;
 mod state;
 mod tools;
+pub(crate) mod transfer;
 
 use rune::{Cx, El, Key, KeyEvent, Tx};
 
@@ -29,6 +34,7 @@ use crate::theme::Tk;
 /// An open popover or menu of this area (one at a time).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Checks,
     /// An `InfoNote` by its button key.
     Info(String),
     /// A cause card's unit select (by cause key).
@@ -47,6 +53,10 @@ pub struct Ui {
     pub rv: state::Review,
     pub rc: reconcile::State,
     pub tools: tools::State,
+    payments: Option<payments::State>,
+    // A confirmed write can finish after the private screen is closed.
+    // Keep only its ticket and book generation so the journal views refresh.
+    payment_apply: Option<(crate::app::Ticket, u64)>,
     pub popup: Option<Popup>,
     /// The route path the reads were last started for (a new visit re-reads, as a mount does).
     seen: String,
@@ -62,8 +72,8 @@ pub fn owns(path: &str) -> bool {
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.path() {
-        "/reconcile" => reconcile::view(app, cx, tk, layer),
-        _ => inbox::view(app, cx, tk, layer),
+        "/review" => inbox::view(app, cx, tk, layer),
+        _ => reconcile::view(app, cx, tk, layer),
     }
 }
 
@@ -100,17 +110,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= state::poll(app, tx);
     changed |= tools::poll(app, tx);
+    changed |= payments::poll(app);
     changed
 }
 
-/// Leaving `/review` or `/reconcile` (`crate::shell::on_leave`). The inbox remounts on its own
-/// (`state::mount` on the next visit). Reconcile's entries, filter, results, expanded rows and
-/// CSV are `Reconcile`'s `useState`s: they start over unless a check or verify is in flight
-/// (its answer fills them as before). The cross-check keeps what the web keeps per session
-/// (`keptCrossCheck`); its file error is the component's own.
+/// Keep an active verification alive. Transfers closes its own payment forms.
 pub fn on_leave(app: &mut App, from: &str) {
     app.review.popup = None;
-    if from == "/reconcile" {
+    if from != "/review" {
         if !app.review.rc.checking && !app.review.rc.verifying {
             app.review.rc = reconcile::State::default();
         }
@@ -123,7 +130,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("review.") {
         return;
     }
-    if tag.starts_with("review.rc.") {
+    if tag.starts_with("review.payments.") {
+        payments::reply(app, tag, r);
+    } else if tag.starts_with("review.rc.") {
         reconcile::on_reply(app, tag, r);
     } else if tag.starts_with("review.tools.") {
         tools::on_reply(app, tag, r);
@@ -153,7 +162,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if app.route.path() == "/reconcile" {
+    if app.route.path() != "/review" {
         return reconcile::on_key(app, ev, tx);
     }
     false
@@ -237,3 +246,31 @@ pub fn toggle(app: &mut App, p: Popup) {
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `review-`.
 pub const SCENES: &[crate::app::Scene] = scenes::SCENES;
+
+/// Localize the day without changing the source's time zone or precision.
+fn display_date(raw: &str) -> String {
+    if crate::format::is_unknown_time(raw) {
+        return crate::i18n::t("journals:review.unknownDate");
+    }
+    let Some(day) = crate::format::Day::parse(raw) else {
+        return raw.to_owned();
+    };
+    let date = day.long_ui();
+    match raw.get(10..) {
+        Some("") => date,
+        Some(rest) if rest.starts_with(['T', ' ']) => {
+            let time = &rest[1..];
+            if let Some(utc) = time.strip_suffix('Z') {
+                let clock = if utc.len() == 8 {
+                    utc.strip_suffix(":00").unwrap_or(utc)
+                } else {
+                    utc
+                };
+                format!("{date} · {clock} UTC")
+            } else {
+                format!("{date} · {time}")
+            }
+        }
+        _ => raw.to_owned(),
+    }
+}

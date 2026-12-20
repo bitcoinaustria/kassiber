@@ -701,7 +701,7 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, anchor: &str) {
         Entry::Item(
             Item::new(t("assistant:panel.changes.undo"))
                 .icon(&I::ROTATE_CCW)
-                .disabled(app.reports.diag.act.reverting)
+                .disabled(app.reports.diag.act.reverting || ev["revert_scope"] == "recompare")
                 .on_select(move |a: &mut App| {
                     close_menu(a);
                     a.reports.diag.act.confirm = Some((e2.clone(), None));

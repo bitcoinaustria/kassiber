@@ -2523,6 +2523,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
   disclosure, CLI/daemon/desktop/assistant surfaces. See
   [bank statements](docs/reference/bank-statements.md).
+- [x] Compare signed payments and local market quotes, keep estimates
+  retractable, and review exact transfers or payments with explicit
+  exceptions. Recheck the selected operations when applying the plan.
 - [ ] Bank statements follow-ups: a desktop rollback action, and Windows-1252 decoding beyond the Latin-1
   fallback; the CAMT `EndToEndId` as line identity when `AcctSvcrRef` is
   absent (two such transfers on one day and amount refuse today as

@@ -79,6 +79,10 @@ fn lengthen_wallet_names(a: &mut App) {
 
 pub const SCENES: &[crate::app::Scene] = &[
     ("review", review),
+    ("review-checking", |a| {
+        clear(a);
+        a.review.rv.readiness = crate::reports::report::model::CoreReadiness::Checking;
+    }),
     // Nothing to review: the centred empty state (the plain demo book, kept clear synthetically).
     ("review-clear", clear),
     ("review-clear-light", |a| {
@@ -226,24 +230,40 @@ pub const SCENES: &[crate::app::Scene] = &[
         if first_candidates(a, 2).is_empty() {
             synthetic_links(a);
         }
+        a.review.rv.tr.expanded = true;
         for k in first_candidates(a, 2) {
             super::state::toggle_selected(a, &k);
         }
     }),
-    // The same list on any book: one-click links, a likely match, a rule's terms, a swap.
-    ("review-links-synthetic", |a| {
-        review(a);
+    // Exercise the focused row alongside the active book's real readiness state.
+    ("review-inbox-synthetic", |a| {
+        a.navigate("/review");
+        super::prime(a);
         synthetic_links(a);
+    }),
+    // The expanded list includes one-click links, a likely match, a rule and a swap.
+    ("review-links-long-wallets", |a| {
+        clear(a);
+        synthetic_links(a);
+        lengthen_wallet_names(a);
+        a.review.rv.tr.expanded = true;
+    }),
+    ("review-links-synthetic", |a| {
+        clear(a);
+        synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-de", |a| {
         a.prefs.lang = Lang::De;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
     }),
     ("review-links-synthetic-light", |a| {
         a.prefs.theme = ThemeMode::Light;
         review(a);
         synthetic_links(a);
+        a.review.rv.tr.expanded = true;
         if let Some(k) = first_candidates(a, 1).pop() {
             a.review.popup = Some(super::Popup::MoveMenu(k));
         }
@@ -259,6 +279,40 @@ pub const SCENES: &[crate::app::Scene] = &[
         synthetic_unlinked(a);
     }),
     ("review-reconcile", |a| reconcile(a, false)),
+    ("review-reconcile-payments", |a| {
+        a.navigate(super::payments::ROUTE);
+        crate::custody::prime(a);
+    }),
+    ("review-p2p-history", |a| {
+        super::payments::history_scene(a, false)
+    }),
+    ("review-p2p-history-filter", |a| {
+        super::payments::history_scene(a, true)
+    }),
+    ("review-p2p-batch", super::payments::batch_scene),
+    ("review-p2p-batch-light", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::batch_scene(a);
+    }),
+    ("review-p2p-batch-hidden", |a| {
+        super::payments::batch_scene(a);
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        super::payments::poll(a);
+    }),
+    ("review-p2p-history-light", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::history_scene(a, false);
+    }),
+    ("review-p2p-estimate-light", |a| {
+        a.prefs.theme = ThemeMode::Light;
+        super::payments::estimate_scene(a, true);
+    }),
+    ("review-p2p-estimate", |a| {
+        super::payments::estimate_scene(a, false)
+    }),
+    ("review-p2p-estimate-result", |a| {
+        super::payments::estimate_scene(a, true)
+    }),
     ("review-reconcile-tools", |a| reconcile(a, true)),
     ("review-reconcile-light", |a| {
         a.prefs.theme = ThemeMode::Light;
