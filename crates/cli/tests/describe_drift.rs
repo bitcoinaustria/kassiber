@@ -148,6 +148,9 @@ fn python_catalog() -> Value {
         let Value::List(arguments) = field(command, "arguments") else {
             panic!("arguments")
         };
+        if kind == "review.cases" {
+            arguments.push(kassiber_pytext::loads(r#"{"name":"investigate","flags":["--investigate"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Group live review cases using a JSON object with optional asset, direction, reason, from_date, through_date and finding_id"}"#).unwrap());
+        }
         if kind == "update" {
             let status = compact(arguments.last().expect("--status"));
             let once = status

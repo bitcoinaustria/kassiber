@@ -95,6 +95,7 @@ fn tables_match_python() {
         ("documents.statement-imports", "documents.list"),
         ("documents.rollback-statement", "imports.rollback"),
         ("source-funds.bank-lines.list", "source-funds.links.list"),
+        ("source-funds.bank-lines.p2p", "source-funds.links.list"),
         ("source-funds.bank-lines.suggest", "source-funds.links.list"),
         (
             "source-funds.bank-lines.accept",
@@ -223,6 +224,10 @@ fn tables_match_python() {
         ("ui.documents.rollback_statement", "ui.imports.rollback"),
         (
             "ui.source_funds.bank_lines.list",
+            "ui.source_funds.links.list",
+        ),
+        (
+            "ui.source_funds.bank_lines.p2p",
             "ui.source_funds.links.list",
         ),
         (

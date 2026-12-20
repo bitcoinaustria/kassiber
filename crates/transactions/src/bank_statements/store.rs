@@ -250,14 +250,8 @@ fn sorted_json(value: &Value) -> Result<String> {
     kassiber_pyjson::dumps(value, &options).map_err(|e| invalid(e.to_string()))
 }
 
-/// Import (or preview) one statement file.
-pub fn import_statement(
-    conn: &Connection,
-    scope: &Scope<'_>,
-    attachments_root: &Path,
-    request: &ImportRequest,
-) -> Result<Value> {
-    let path = crate::documents::expanded(&request.file)?;
+pub(super) fn read_statement(file: &str) -> Result<(std::path::PathBuf, Vec<u8>)> {
+    let path = crate::documents::expanded(file)?;
     // The path often carries the account number: never echoed.
     let missing = || {
         AppError::new("not_found", "The statement file was not found")
@@ -273,6 +267,17 @@ pub fn import_statement(
         )));
     }
     let bytes = fs::read(&path).map_err(|_| missing())?;
+    Ok((path, bytes))
+}
+
+/// Import (or preview) one statement file.
+pub fn import_statement(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    attachments_root: &Path,
+    request: &ImportRequest,
+) -> Result<Value> {
+    let (path, bytes) = read_statement(&request.file)?;
     let file_sha256 = hex(Sha256::digest(&bytes));
     let statement = parse(&bytes, &request.options)?;
     let mut accounts: Vec<&str> = statement

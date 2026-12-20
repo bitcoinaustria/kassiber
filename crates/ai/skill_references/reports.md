@@ -653,6 +653,18 @@ and uncompared assets. Quote rows by their `kassiber.ref` / `tool.row`. The
 
 ## Source of funds (Mittelherkunftsnachweis)
 
+For a missing P2P trade, use `ui.source_funds.bank_lines.p2p` with a
+stored `line_id` or the owner's signed decimal `amount`, `currency`
+and `booking_date`. Negative means fiat paid. When the payment is lost,
+use `estimate` (`buy` or `sell`), `currency` and an approximate `booking_date`
+with a window of up to 31 days on each side. Report each candidate's
+`estimated_market_value` as a local benchmark only. Leave the actual payment,
+premium and tax basis unknown. Never request banking text,
+account numbers or a statement path. Show competing payments, exclusions,
+fees and benchmark coverage. A candidate is a question for the owner.
+Confirm the economics separately before considering a provenance link.
+Never pass a candidate to bank-line acceptance as an exact suggestion.
+
 Target-anchored proof-of-source workflow: pick the outgoing target
 transaction (e.g. a planned exchange sale), link upstream funding evidence,
 review gates, then export a PDF rendered only from a saved immutable case

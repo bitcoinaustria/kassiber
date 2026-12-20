@@ -362,17 +362,68 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             turn("process", Some("full_access"), vec![]),
         ],
     );
+    // Keep the frozen write/consent transcript byte-exact. Verify the two
+    // later read schema additions on every real request, then project just
+    // those bytes and their receipt costs out of the historical comparison.
+    use kassiber_ai::catalog::get_tool;
+    use kassiber_envelope::get;
+    let p2p = get_tool("ui.source_funds.bank_lines.p2p")
+        .unwrap()
+        .to_responses_tool();
+    let review = get_tool("ui.review.cases").unwrap();
+    let query = get(
+        get(&review.parameters, "properties").unwrap(),
+        "investigation",
+    )
+    .unwrap();
+    let dump = |v| kassiber_pyjson::dumps(v, &Default::default()).unwrap();
+    let additions = [
+        format!(", {}", dump(&p2p)),
+        format!(", \"investigation\": {}", dump(query)),
+    ];
+    let extra: usize = additions.iter().map(String::len).sum();
     let mut sent = String::new();
-    for request in provider.requests() {
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 7);
+    for request in &requests {
+        let mut body = String::from_utf8(request.body.clone()).unwrap();
+        for added in &additions {
+            assert_eq!(body.matches(added).count(), 1);
+            body = body.replacen(added, "", 1);
+        }
         let _ = writeln!(
             sent,
             "{} {} {:?}\n{}",
-            request.method,
-            request.path,
-            request.authorization,
-            String::from_utf8_lossy(&request.body)
+            request.method, request.path, request.authorization, body
         );
     }
+    for (rid, rounds) in [("r3", 3), ("r4", 2), ("r5", 2)] {
+        let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
+        assert_eq!(receipt["egress_records"], rounds);
+        assert_eq!(receipt["advertised_tool_count"], 202);
+        let bytes = receipt["egress_bytes_out"].as_u64().unwrap() as usize;
+        let prior = bytes - rounds * extra;
+        t.mask(move |text| {
+            text.replace(
+                &format!(r#""egress_bytes_out":{bytes},"#),
+                &format!(r#""egress_bytes_out":{prior},"#),
+            )
+            .replace(
+                &format!(r#"egress_bytes_out\": {bytes},"#),
+                &format!(r#"egress_bytes_out\": {prior},"#),
+            )
+        });
+    }
+    t.mask(|text| {
+        text.replace(
+            r#""advertised_tool_count":202,"#,
+            r#""advertised_tool_count":201,"#,
+        )
+        .replace(
+            r#"advertised_tool_count\": 202,"#,
+            r#"advertised_tool_count\": 201,"#,
+        )
+    });
     t.section("provider requests", &sandbox.scrub(&sent));
     t.changes(&sandbox, &before, "after the session");
     let results = |rid: &str| -> BTreeMap<String, Value> {

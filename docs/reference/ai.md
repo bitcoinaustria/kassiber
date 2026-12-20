@@ -2368,8 +2368,12 @@ proposing individual references. Disclose the split and final fee only on
 request and review the exact amounts separately from the IDs. Keep the
 local investigation separate from the recipient PDF.
 
-Bank-statement evidence ([bank statements](bank-statements.md)) has one read
-and two consent-gated writes. `ui_source_funds_bank_lines_suggest` returns the
+Bank-statement evidence ([bank statements](bank-statements.md)) has two reads
+and two consent-gated writes. `ui_source_funds_bank_lines_p2p` compares a
+known payment or estimates the historical market value of a possible trade
+using local quotes. Without payment evidence, the amount paid and premium
+remain unknown. The estimate grants no ownership or tax basis.
+`ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;
 every bank-statement result the assistant sees is projected first: IBANs
 stay masked, a counterparty name appears only when it names a curated
@@ -2540,6 +2544,30 @@ and input version. These local tools use the
 turn's book scope. MCP grants the reads at `read` and edits at `operator`
 once the project supports groups. External agents cannot enable the
 optional table. See [MCP grants](mcp.md).
+
+### Investigate current review cases
+
+Ask the assistant to group unresolved review cases by wallet and explain
+what evidence is missing. `ui_review_cases` with `{"investigation":{}}`
+builds the current cases locally, even before the first journal run.
+This option works with restricted and full access, through the MCP
+`review_cases` read and [manually in the CLI](custody-resolution.md#investigate-current-review-cases).
+The [offline benchmark](investigation-benchmark.md) covers a book where
+stored groups are unavailable and two similar receipts have different origins.
+
+Each finding describes one wallet, asset, direction and reason. A finding
+can include unrelated transactions. Inspect its members, split exceptions
+and check the transaction context before asking about common evidence.
+In chat, use `ui_review_request_input` for selected cases only. The existing
+plan, approval and receipt workflow governs any later accounting changes.
+
+At the turn budget, the visible review checkpoint includes the filters,
+the last page's finding IDs and the continuation cursor. Keep going can
+use those references after a restart if the conversation was saved.
+Each read checks the active book and access again. On
+`review_cursor_stale`, drop the cursor and finding ID and start again.
+Applying a review clears that turn's investigation references. No new
+background job or separate investigation history is created.
 
 ### Balance checkpoints
 

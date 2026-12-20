@@ -12,7 +12,7 @@ macro_rules! ext_parser {
 }
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 446] = [
+pub(crate) static PARSERS: [Parser; 447] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -1492,10 +1492,11 @@ pub(crate) static PARSERS: [Parser; 446] = [
         Action { kind: ActionKind::Store, option_strings: &["--cursor"], dest: Some("cursor"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("next_cursor returned by the preceding page"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--investigate"], dest: Some("investigate"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Group live review cases using a JSON object with optional asset, direction, reason, from_date, through_date and finding_id"), metavar: Some("JSON"), choices: None, subparsers: None },
         ],
-        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4)],
+        options: &[("-h", 0), ("--help", 0), ("--limit", 1), ("--cursor", 2), ("--workspace", 3), ("--profile", 4), ("--investigate", 5)],
         mutex_groups: &[],
-        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5] }],
         defaults: &[],
     },
     Parser {
@@ -6021,7 +6022,7 @@ pub(crate) static PARSERS: [Parser; 446] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400)], choice_help: &[] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("source_funds_bank_lines_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 397), ("suggest", 398), ("accept", 399), ("reject", 400), ("p2p", 446)], choice_help: &[] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6622,6 +6623,27 @@ pub(crate) static PARSERS: [Parser; 446] = [
     ext_parser!("erase", &[EXT_HELP, EXT_STATE, EXT_FD, EXT_APPROVAL, ext_option(&["--record-key"],"record_key","Root record and its children",true)],
         &[("-h",0),("--help",0),("--state",1),("--passphrase-fd",2),("--approval",3),("--record-key",4)], &[0,1,2,3,4]),
     ext_parser!("prompt", &[EXT_HELP, ext_option(&["--request"],"request","Plain requirements, or - for stdin. Omit private data.",true)], &[("-h",0),("--help",0),("--request",1)], &[0,1]),
+    Parser {
+        prog: "kassiber source-funds bank-lines p2p",
+        description: Some("Compare a payment with Bitcoin movements or estimate their market value without a payment. Read only. No statement is saved."),
+        actions: &[
+            EXT_HELP,
+            ext_option(&["--workspace"], "workspace", "Workspace", false),
+            ext_option(&["--profile"], "profile", "Book", false),
+            ext_option(&["--line"], "line_id", "Stored bank line ID", false),
+            ext_option(&["--amount"], "amount", "Signed exact fiat amount (negative for a purchase)", false),
+            Action { choices: Some(&["buy", "sell"]), ..ext_option(&["--estimate"], "estimate", "No payment amount known. Estimate local market value for a possible buy or sell.", false) },
+            ext_option(&["--currency"], "currency", "Fiat currency of the payment or estimate", false),
+            ext_option(&["--booking-date"], "booking_date", "Booking day or approximate trade day for an estimate (YYYY-MM-DD)", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--days"], "days", "Days either side of booking (0–31, default 3)", false) },
+            ext_option(&["--file"], "file", "Local CSV or CAMT.053 statement to read once", false),
+            Action { value_type: ValueType::Int, ..ext_option(&["--row"], "row", "Booked CSV row or CAMT entry number, starting at 1", false) },
+        ],
+        options: &[("-h",0),("--help",0),("--workspace",1),("--profile",2),("--line",3),("--amount",4),("--estimate",5),("--currency",6),("--booking-date",7),("--days",8),("--file",9),("--row",10)],
+        mutex_groups: &[],
+        sections: &[Section { title: "options", description: None, actions: &[0,1,2,3,4,5,6,7,8,9,10] }],
+        defaults: &[],
+    },
 ];
 
 const EXT_DEST: Action = ext_option(&["--destination"],"destination","Path for the new file",true);
