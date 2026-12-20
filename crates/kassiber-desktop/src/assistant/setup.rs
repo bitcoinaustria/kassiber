@@ -178,6 +178,14 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
+    // Keep the off-device acknowledgement and access choice together. The
+    // selected card's header returns to the other choices.
+    if host == Host::Onboarding
+        && let Some(route @ ("api" | "app")) = f.route
+        && !offline(app)
+    {
+        return c.child(way(app, tk, host, f, route));
+    }
     for (id, _) in ROUTES {
         c = c.child(way(app, tk, host, f, id));
     }
@@ -2074,7 +2082,11 @@ mod tests {
         for (name, setup) in cases {
             let (sent, tree) = sent_by(*setup);
             // Not vacuous: the setup is on screen.
-            let shown = crate::i18n::t("assistant:setup.way.local.title");
+            let shown = crate::i18n::t(match *name {
+                "onboarding subscription" => "assistant:setup.way.app.title",
+                "onboarding api" => "assistant:setup.way.api.title",
+                _ => "assistant:setup.way.local.title",
+            });
             assert!(tree.contains(&shown), "{name}: the setup is drawn");
             if name.starts_with("onboarding") {
                 assert_eq!(
