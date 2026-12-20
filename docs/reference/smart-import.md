@@ -142,7 +142,9 @@ both. A fresh plan for the same exports should add no transactions.
   30-second budget between entries. A read or parser can finish later.
 - Regular files are limited to 8 MiB each and 32 MiB in total. Links, special
   files, parent traversal and network path syntax are rejected. Use local
-  storage. An operating system can present a mounted share as a local path.
+  storage. Windows checks each component for reparse points and verifies
+  the opened file's path and identity before reading. An operating system
+  can present a mounted share as a local path.
 - Delimited text uses UTF-8 with an optional byte order mark, up to 20,000
   data records, 128 columns and 250,000 cells. Spreadsheet candidates use
   the bounded ZIP and XML reader.

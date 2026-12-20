@@ -147,22 +147,23 @@ impl Scan {
         if !kassiber_paths::core_storage::local_path(path) {
             return self.reject("unsafe_path");
         }
-        let Ok(meta) = fs::symlink_metadata(path) else {
+        #[cfg(windows)]
+        let Ok(checked) = kassiber_paths::windows::ImportEntry::inspect(path) else {
+            return self.reject("unsafe_path");
+        };
+        #[cfg(windows)]
+        let metadata = checked.metadata();
+        #[cfg(not(windows))]
+        let metadata = fs::symlink_metadata(path);
+        let Ok(meta) = metadata else {
             return self.reject("unreadable");
         };
         if meta.is_symlink() {
             return self.reject("unsafe_path");
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            // Junctions and other reparse points must not extend a chosen tree.
-            if meta.file_attributes() & 0x400 != 0 {
-                return self.reject("unsafe_path");
-            }
-        }
-        // Even intermediate links would let a child point outside the tree.
-        // Recheck identity after opening, before reading any selected bytes.
+        // Windows already resolved every component from its no-follow handle.
+        // Elsewhere reject intermediate links and recheck after opening.
+        #[cfg(not(windows))]
         if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
             return self.reject("unsafe_path");
         }
@@ -196,9 +197,15 @@ impl Scan {
         if meta.len() > self.remaining.min(MAX_FILE) {
             return self.reject("limit");
         }
+        #[cfg(windows)]
+        let Ok(file) = checked.reader() else {
+            return self.reject("unsafe_path");
+        };
+        #[cfg(not(windows))]
         let Ok(file) = kassiber_paths::open_regular_nofollow(path) else {
             return self.reject("unreadable");
         };
+        #[cfg(not(windows))]
         if kassiber_paths::canonicalize(path).as_deref().ok() != Some(path) {
             return self.reject("unsafe_path");
         }
