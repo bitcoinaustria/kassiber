@@ -403,9 +403,10 @@ and sensitive reads.
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Workbook wallet ownership, private link storage and managed document
-  inspection always require individual confirmation. Reading other books
-  requires one decision per answer, even after switching modes or passing
+  Saving an account group, confirming workbook wallet ownership, storing
+  a private link and inspecting a managed document always require individual
+  confirmation. Reading other books requires one decision per answer,
+  even after switching modes or passing
   `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
@@ -1274,9 +1275,9 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting. Custody review, workbook wallet ownership
-and saving a private workbook link each require a fresh interactive answer to
-the daemon-validated preview.
+that chat session without prompting. Custody review, saving an account group,
+workbook wallet ownership and saving a private workbook link each require
+a fresh interactive answer to the daemon-validated preview.
 Sharing the book list and summaries always needs an interactive decision for
 that answer, even with `--yes`. Declining lets the assistant continue with
 the current book. Cancelling stops the turn.
@@ -1731,7 +1732,8 @@ Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
 network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks about wallet ownership and private workbook links. New chats start in the mode set at Settings →
+actions. It still asks before saving an account group and when confirming
+wallet ownership or private workbook links. New chats start in the mode set at Settings →
 Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
@@ -2505,8 +2507,9 @@ to create a group. If `activates_group_schema` is true, explain before
 approval that the first save permanently upgrades the entire project
 database. Versions without group support will no longer open any of its
 books, even after ungrouping. Review the full membership with the user, including
-unavailable accounts that would leave the group. The consented
-`ui_wallets_groups_save` and `ui_wallets_groups_dissolve` tools require the
+unavailable accounts that would leave the group. Desktop and terminal chat
+ask for confirmation every time you create or replace a group, even in
+Full access. The `ui_wallets_groups_save` and `ui_wallets_groups_dissolve` tools require the
 same selection, revision and input version. These local tools use the
 turn's book scope. MCP grants the reads at `read` and edits at `operator`
 once the project supports groups. External agents cannot enable the

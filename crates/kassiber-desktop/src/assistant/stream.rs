@@ -25,7 +25,8 @@ pub fn make_id(prefix: &str) -> String {
 pub const NOTICE_PHASES: [&str; 2] = ["fast_mode_unavailable", "reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
-const ONCE_ONLY: [&str; 6] = [
+const ONCE_ONLY: [&str; 7] = [
+    "ui.wallets.groups.save",
     "ui.journals.quarantine.resolve",
     "ui.transfers.components.apply",
     "ui.review.apply",
@@ -623,7 +624,11 @@ mod tests {
 
     #[test]
     fn consent_requests_respect_once_only_tools() {
-        for name in ["ui.profiles.snapshot", "ui.workspace.overview.snapshot"] {
+        for name in [
+            "ui.profiles.snapshot",
+            "ui.workspace.overview.snapshot",
+            "ui.wallets.groups.save",
+        ] {
             let card = consent_request(
                 &json!({"call_id": "books", "name": name, "can_allow_session": true}),
             )

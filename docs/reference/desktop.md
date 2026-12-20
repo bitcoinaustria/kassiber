@@ -1579,6 +1579,8 @@ Saving the first group permanently upgrades the project database. Older
 versions without group support can no longer open **any book** in that
 database, even after you ungroup the accounts. Keep a backup from before
 the first save if you need to use an older version.
+The Assistant asks before each group save, even in Full access. The first
+save must happen in Kassiber before an external MCP client can edit groups.
 
 If the book refreshes while you edit, choose **Reload**. The editor keeps
 your draft name and the accounts that are still available. Review the

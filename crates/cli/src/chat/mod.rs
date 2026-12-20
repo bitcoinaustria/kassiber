@@ -1750,7 +1750,7 @@ fn allow_command(arg: &str, allowed: &mut Vec<String>, io: &mut Io<'_>) {
     {
         io.write(
             Target::Out,
-            "Workbook ownership and private links require confirmation each time.\n",
+            "Workbook ownership, private links and saving account groups require confirmation each time.\n",
         );
         matched.retain(|name| !kassiber_ai::consent::explicit_confirmation(name));
         if matched.is_empty() {
@@ -1790,7 +1790,7 @@ fn render_allowed(args: &Args, allowed: &[String], io: &mut Io<'_>) {
     if args.yes {
         io.write(
             Target::Out,
-            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership and private links.\n",
+            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership, private links and saving account groups.\n",
         );
         return;
     }
@@ -2118,6 +2118,7 @@ mod tests {
         for tool in [
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
+            "ui.wallets.groups.save",
             "ui.chat_files.wallets.apply",
             "ui.chat_files.reference.apply",
         ] {

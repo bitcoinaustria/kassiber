@@ -1690,6 +1690,38 @@ fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
 }
 
 #[test]
+fn full_access_still_requires_the_account_group_compatibility_decision() {
+    let provider = ScriptedProvider::new().unwrap();
+    let args = r#"{"members":["one","two"],"label":"Family","revision":"reviewed","expected_input_version":1}"#;
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call_with("group", "ui_wallets_groups_save", args)],
+                None,
+            ),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "group", "deny"));
+    let task = turn(&provider, &registry, TOOLS);
+    task.chat.consent.set_permission_mode("full_access");
+    Worker::new(task).run(&mut host);
+    assert_eq!(approvals(&host, "group"), [s("required")]);
+    let card = consent_card(&host, "group");
+    assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+    let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+    assert!(summary.contains("any book in this project database"));
+    assert_eq!(
+        get(&host.result("group"), "reason"),
+        Some(&s("user_denied"))
+    );
+}
+
+#[test]
 fn full_access_still_shows_recomputed_workbook_confirmations() {
     for name in [
         "ui_chat_files_wallets_apply",
