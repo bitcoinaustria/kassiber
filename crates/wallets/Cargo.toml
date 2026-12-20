@@ -133,11 +133,12 @@ bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
 # Inspect duplicate JSON fields and confine public text and QR decoding to a disposable process.
 serde = "1"
 kassiber-ipc = { path = "../ipc" }
-zeroize = "1"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 quircs = "=0.10.3"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
+# Clear the intake buffer even when a selected export fails screening.
+zeroize = "1"
 # Single-use Bitstamp request nonces; the standard library has no portable
 # cryptographic random-byte API.
 getrandom = "=0.4.3"
