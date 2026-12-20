@@ -1434,7 +1434,9 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
             wm = wm.radius(tk.r(0.5)).border(2., tk.chart_btc);
         }
     }
-    if let Some(fb) = material_feedback(app, tk) {
+    if (!importing || st(app).setup_error.is_none())
+        && let Some(fb) = material_feedback(app, tk)
+    {
         wm = wm.child(fb);
     }
     out.push(setup_field(
@@ -4218,6 +4220,8 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     text(e.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.destructive)
+                        .grow(1.)
+                        .min_w(0.)
                         .wrap(),
                 )
                 .role("alert"),
