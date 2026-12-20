@@ -1045,7 +1045,7 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 } else {
                     vec![]
                 },
-                pending: (active && form.public_server.is_some() && ui.defaults.is_none())
+                pending: (active && form.public_server.is_some() && ui.defaults_ticket.is_some())
                     .then(|| t("onboarding:network.loadingServers")),
             }),
             warning: false,

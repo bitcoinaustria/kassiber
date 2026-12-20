@@ -177,7 +177,7 @@ pub struct Ui {
     pub loading_regtest: bool,
     pub opening_regtest: bool,
     auto_opened_regtest: bool,
-    /// `ui.backends.public_defaults` (None until read).
+    /// Only a successful `ui.backends.public_defaults` reply can establish an empty list.
     pub defaults: Option<Vec<BackendRow>>,
     defaults_asked: bool,
     can_migrate_credentials: bool,
@@ -1392,9 +1392,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !app.onboarding.can_migrate_credentials {
                 app.onboarding.form.migrate_credentials = false;
             }
-            app.onboarding.defaults = Some(match &r.error {
-                Some(_) => vec![],
-                None => r.data["backends"]
+            app.onboarding.defaults = r.error.is_none().then(|| {
+                r.data["backends"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1414,7 +1413,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         }
                     })
                     .filter(|b| !b.name.is_empty() && !b.kind.is_empty() && !b.url.is_empty())
-                    .collect(),
+                    .collect()
             });
         }
         TAG_OFFLINE | TAG_SECRETS | TAG_COMPLETE | TAG_AI if !finish_claimed(app) => {}
@@ -1944,7 +1943,7 @@ pub fn prime(app: &mut App) {
         }
         pump_until(
             app,
-            |a| a.onboarding.defaults.is_some(),
+            |a| a.onboarding.defaults_ticket.is_none(),
             Duration::from_secs(20),
         );
     }
@@ -2980,6 +2979,44 @@ mod folder_tests {
                 .as_ref()
                 .is_some_and(|i| i.encrypted)
         );
+    }
+
+    #[test]
+    fn unlock_retries_failed_defaults_but_keeps_a_successful_empty_list() {
+        for failed in [false, true] {
+            let mut app = quiet_app();
+            enter_welcome_with(&mut app, false);
+            begin_setup(&mut app);
+            deliver(
+                &mut app,
+                TAG_DEFAULTS,
+                json!({"backends": []}),
+                failed.then(|| json!({"code": "internal_error", "message": "read failed"})),
+            );
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.lock_session(false);
+            poll(&mut app);
+            assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
+            app.onboarding.form.workspace = TextEdit::new("Second");
+            app.onboarding.form.passphrase = TextEdit::new("folder passphrase");
+            app.onboarding.step = SECURITY_STEP;
+            submit(&mut app);
+            let status = json!({"status": {"workspaces": 0, "database_encrypted": true}});
+            deliver(&mut app, TAG_STEP_UNLOCK, status, None);
+            assert_eq!(
+                sent(&app, "ui.backends.public_defaults"),
+                usize::from(failed)
+            );
+            if failed {
+                let rows = json!({"backends": [{
+                    "name": "Liquid", "kind": "electrum", "url": "ssl://example.invalid:995",
+                    "chain": "liquid", "liquid_opt_in": true
+                }]});
+                deliver(&mut app, TAG_DEFAULTS, rows, None);
+                assert!(app.onboarding.defaults.as_ref().unwrap()[0].liquid_opt_in);
+            }
+        }
     }
 
     #[test]
