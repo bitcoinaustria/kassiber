@@ -184,19 +184,20 @@ pub(super) enum Failure {
     Read,
 }
 
-// A same-wallet refresh may hold its replies for several frames. Retain
-// only the displayed series, never use it to answer a fresh range request.
+// Display only. Neither old points nor their controls establish coverage
+// for a fresh read. Each range can retain at most one chart.
 struct Previous {
     range: Range,
     points: Vec<Point>,
     options: Vec<Range>,
+    failed: bool,
 }
 
 #[derive(Default)]
 pub(in crate::wallets::detail) struct History {
     // Owns every interval and any previous points retained during a refresh.
     wallet: String,
-    previous: Option<Previous>,
+    previous: Vec<Previous>,
     months: Option<Series>,
     days: Option<Series>,
     hours: Option<Series>,
@@ -258,12 +259,31 @@ impl History {
         }
     }
 
+    fn previous(&self, range: Range) -> Option<&Previous> {
+        self.previous.iter().find(|old| old.range == range)
+    }
+
+    fn read_failed(&mut self, interval: Interval) {
+        self.failure = Some(Failure::Read);
+        // The user can switch between ranges sharing a pending read. A
+        // monthly request also gates every refinement until it succeeds.
+        let mut previous = std::mem::take(&mut self.previous);
+        for old in &mut previous {
+            if interval == Interval::Month || self.interval(old.range) == interval {
+                old.failed = true;
+            }
+        }
+        self.previous = previous;
+    }
+
     pub(super) fn points(&self, range: Range) -> &[Point] {
-        if let Some(old) = &self.previous
-            && old.range == range
-        {
+        if let Some(old) = self.previous(range) {
             return &old.points;
         }
+        self.series_points(range)
+    }
+
+    fn series_points(&self, range: Range) -> &[Point] {
         let series = self
             .series(self.interval(range))
             .filter(|s| !s.points.is_empty())
@@ -286,15 +306,27 @@ impl History {
         (!points.is_empty() && self.failure != Some(Failure::Collateral)).then(|| Previous {
             range,
             points: points.to_vec(),
-            options: self.options(),
+            options: self.options(range),
+            failed: self.failed(),
         })
     }
 
-    pub(super) fn options(&self) -> Vec<Range> {
-        if let Some(old) = &self.previous {
+    pub(super) fn options(&self, range: Range) -> Vec<Range> {
+        if let Some(old) = self.previous(range) {
             return old.options.clone();
         }
-        let all = self.points(Range::All);
+        // While monthly coverage is pending, keep the controls usable even
+        // on a range with no chart of its own yet.
+        if self.months.is_none()
+            && let Some(old) = self.previous.last()
+        {
+            return old.options.clone();
+        }
+        self.available()
+    }
+
+    fn available(&self) -> Vec<Range> {
+        let all = self.series_points(Range::All);
         Range::ALL
             .into_iter()
             .filter(|r| match r {
@@ -401,7 +433,7 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
     d.history = History {
         wallet: d.wallet.clone(),
         failure: previous.as_ref().and(old.failure),
-        previous,
+        previous: previous.into_iter().collect(),
         at: now_secs() as i64,
         workspace,
         bitcoin,
@@ -436,6 +468,13 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
     if d.history.failure == Some(Failure::Collateral) {
         return;
     }
+    if d.range != range {
+        d.history.failure = d
+            .history
+            .previous(range)
+            .filter(|old| old.failed)
+            .map(|_| Failure::Read);
+    }
     d.range = range;
     d.hist_hover = None;
     let h = &mut d.history;
@@ -462,10 +501,12 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
     let same_bucket = want.bucket(h.at) == want.bucket(now);
     let cached_end = h.series(want).map(|s| s.end);
     let current = cached_end == Some(want.bucket(now));
-    if cached_end.is_some() && !current {
-        // Keep the chart and its controls at the original cutoff for display
-        // only. A retry without a cached series must keep this snapshot.
-        h.previous = h.snapshot(range);
+    if cached_end.is_some()
+        && !current
+        && h.previous(range).is_none()
+        && let Some(old) = h.snapshot(range)
+    {
+        h.previous.push(old);
     }
     h.at = now;
     if h.pending
@@ -483,7 +524,7 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
         }
         request(a, want);
     } else {
-        h.previous = None;
+        h.previous.retain(|old| old.range != range);
         h.failure = None;
     }
 }
@@ -512,22 +553,19 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         let hold =
             current && r.error.is_some() && r.error_detail["code"] == "loan_return_unresolved";
         if !current || hold {
-            h.previous = None;
+            h.previous.clear();
         }
-        h.failure = Some(if hold {
-            Failure::Collateral
+        if hold {
+            h.failure = Some(Failure::Collateral);
         } else {
-            Failure::Read
-        });
+            h.read_failed(interval);
+        }
         return;
     }
     let Some(series) = Series::parse(&r.data, interval, h.at, h.bitcoin) else {
-        h.failure = Some(Failure::Read);
+        h.read_failed(interval);
         return;
     };
-    // Compute coverage from the new series only. Keep the last displayed
-    // chart through ordinary errors and any required refinement.
-    let previous = h.previous.take();
     if interval == Interval::Month {
         // The last year can be flat even though an older wallet has a rich history.
         if h.workspace
@@ -550,13 +588,23 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         Interval::Hour => &mut h.hours,
     } = Some(series);
     // A rescan or a more precise first booking can shorten the available history.
-    if d.range != Range::All && !h.options().contains(&d.range) {
+    let available = h.available();
+    if !available.contains(&d.range) {
         d.range = Range::All;
     }
+    // A successful day read replaces both 7- and 30-day charts, but a
+    // monthly or hourly reply cannot retire an outstanding daily chart.
+    let mut previous = std::mem::take(&mut h.previous);
+    previous.retain(|old| {
+        let needed = h.interval(old.range);
+        available.contains(&old.range)
+            && h.series(needed)
+                .is_none_or(|s| s.end != needed.bucket(h.at))
+    });
+    h.previous = previous;
     d.hist_hover = None;
     let want = h.interval(d.range);
     if h.series(want).is_none_or(|s| s.end != want.bucket(h.at)) {
-        h.previous = previous;
         request(a, want);
     } else {
         // A retry can itself require a refinement. Keep the warning until
@@ -820,12 +868,12 @@ mod tests {
         emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
         emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
         load(&mut a);
-        assert!(a.wallets.detail.history.previous.is_some());
+        assert!(!a.wallets.detail.history.previous.is_empty());
         a.wallets.detail.wallet = "b".into();
         a.route = Route("/connections/b".into());
         a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"][0]["id"] = json!("b");
         load(&mut a);
-        assert!(a.wallets.detail.history.previous.is_none());
+        assert!(a.wallets.detail.history.previous.is_empty());
     }
 
     #[test]
@@ -839,7 +887,7 @@ mod tests {
             emit(&mut a, "month", json!([row("2020-03-01", 1.)]));
             choose(&mut a, range);
             emit(&mut a, interval, json!([row(stamp, 0.25)]));
-            let options = a.wallets.detail.history.options();
+            let options = a.wallets.detail.history.options(range);
             let next = a.wallets.detail.history.at + step;
             let retained = |a: &App| {
                 let h = &a.wallets.detail.history;
@@ -848,7 +896,7 @@ mod tests {
                     Some(0.25),
                     "{range:?}"
                 );
-                assert_eq!(h.options(), options);
+                assert_eq!(h.options(range), options);
             };
             choose_at(&mut a, range, next);
             retained(&a);
@@ -872,7 +920,90 @@ mod tests {
             emit(&mut a, interval, json!([row(stamp, 0.5)]));
             let h = &a.wallets.detail.history;
             assert_eq!(h.points(range)[0].qty, 0.5);
-            assert!(!h.failed() && h.previous.is_none());
+            assert!(!h.failed() && h.previous.is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_daily_history_survives_other_ranges_until_a_daily_read_succeeds() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2020-03-01", 1.)]));
+        choose(&mut a, Range::D7);
+        emit(&mut a, "day", json!([row("2026-12-13", 0.25)]));
+        let tomorrow = a.wallets.detail.history.at + 86_400;
+        choose_at(&mut a, Range::D7, tomorrow);
+        for other in [Range::All, Range::H24] {
+            // Switching to 30 days keeps the same pending daily read.
+            if other == Range::All {
+                choose(&mut a, Range::D30);
+                assert_eq!(a.sent.iter().filter(|(k, _)| k == KIND).count(), 3);
+            }
+            emit(&mut a, "day", json!([{"asset":"BTC","quantity":"bad"}]));
+            assert!(a.wallets.detail.history.failed());
+            choose(&mut a, other);
+            if other == Range::H24 {
+                emit(&mut a, "hour", json!([row("2026-12-14T14:00:00Z", 0.75)]));
+            }
+            let h = &a.wallets.detail.history;
+            assert!(!h.failed() && !h.loading());
+            assert_eq!(
+                h.points(other)[0].qty,
+                if other == Range::All { 1. } else { 0.75 }
+            );
+            choose(&mut a, Range::D7);
+            let h = &a.wallets.detail.history;
+            assert_eq!(h.points(Range::D7).first().map(|p| p.qty), Some(0.25));
+            assert!(h.failed() && h.loading());
+            assert_eq!(a.sent.last().unwrap().1["interval"], "day");
+        }
+        choose(&mut a, Range::D30);
+        emit(&mut a, "day", json!([row("2026-12-14", 0.5)]));
+        choose(&mut a, Range::D7);
+        let h = &a.wallets.detail.history;
+        assert_eq!(h.points(Range::D7)[0].qty, 0.5);
+        assert!(!h.failed() && !h.loading());
+    }
+
+    #[test]
+    fn failed_daily_history_survives_a_month_change_or_book_refresh() {
+        for book_refresh in [false, true] {
+            let mut a = new_wallet();
+            emit(&mut a, "month", json!([row("2020-03-01", 1.)]));
+            choose(&mut a, Range::D7);
+            emit(&mut a, "day", json!([row("2026-12-13", 0.25)]));
+            let january = Day::parse("2027-01-01").unwrap().epoch_days() * 86_400;
+            let months = json!([row("2020-03-01", 1.)]);
+            if book_refresh {
+                load(&mut a);
+                a.wallets.detail.history.at = january;
+                emit(&mut a, "month", months.clone());
+            } else {
+                choose_at(&mut a, Range::D7, january);
+            }
+            emit(&mut a, "day", json!([{"asset":"BTC","quantity":"bad"}]));
+            choose(&mut a, Range::All);
+            assert!(
+                a.wallets
+                    .detail
+                    .history
+                    .options(Range::All)
+                    .contains(&Range::D7)
+            );
+            choose(&mut a, Range::D7);
+            let stale = |a: &App| {
+                let h = &a.wallets.detail.history;
+                assert_eq!(h.points(Range::D7).first().map(|p| p.qty), Some(0.25));
+                assert!(h.failed() && h.loading());
+            };
+            stale(&a);
+            if !book_refresh {
+                emit(&mut a, "month", months);
+                stale(&a);
+            }
+            emit(&mut a, "day", json!([row("2027-01-01", 0.5)]));
+            let h = &a.wallets.detail.history;
+            assert!(!h.failed() && !h.loading());
+            assert_eq!(h.points(Range::D7)[0].qty, 0.5);
         }
     }
 
@@ -906,12 +1037,12 @@ mod tests {
         emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
         emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
         choose(&mut a, Range::D7);
-        let options = a.wallets.detail.history.options();
+        let options = a.wallets.detail.history.options(Range::D7);
         let stale = |a: &App| {
             let h = &a.wallets.detail.history;
             assert!(matches!(h.failure, Some(Failure::Read)));
             assert_eq!(h.points(Range::D7)[0].qty, 0.25);
-            assert_eq!(h.options(), options);
+            assert_eq!(h.options(Range::D7), options);
         };
         let fail = |a: &mut App, code: &str| {
             drop_answers(a);
@@ -945,7 +1076,7 @@ mod tests {
         fail(&mut a, "loan_return_unresolved");
         let h = &a.wallets.detail.history;
         assert!(matches!(h.failure, Some(Failure::Collateral)));
-        assert!(h.previous.is_none());
+        assert!(h.previous.is_empty());
         assert!(h.points(Range::D7).is_empty());
     }
 
@@ -956,13 +1087,13 @@ mod tests {
         emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
         emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
         choose(&mut a, Range::D7);
-        let options = a.wallets.detail.history.options();
+        let options = a.wallets.detail.history.options(Range::D7);
         a.book_generation += 1;
         a.wallets.detail.generation = a.book_generation;
         load(&mut a);
         a.wallets.detail.history.at = at;
         assert_eq!(a.wallets.detail.history.points(Range::D7)[0].qty, 0.25);
-        assert_eq!(a.wallets.detail.history.options(), options);
+        assert_eq!(a.wallets.detail.history.options(Range::D7), options);
         choose(&mut a, Range::D7);
         assert_eq!(a.pending.len(), 1);
         emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
@@ -989,7 +1120,7 @@ mod tests {
         emit(&mut a, "hour", json!([row("2026-12-13T14:00:00Z", 0.125)]));
         assert!(has_history(&a));
         let h = &a.wallets.detail.history;
-        assert_eq!(h.options(), vec![Range::All]);
+        assert_eq!(h.options(Range::All), vec![Range::All]);
         assert_eq!(h.points(Range::All).len(), 1);
         assert_eq!(h.points(Range::All)[0].hour, 14);
         assert_eq!(h.points(Range::All)[0].qty, 0.125);
@@ -1039,7 +1170,10 @@ mod tests {
         assert_eq!(pts[0].qty, 0.5);
         assert_eq!(pts[1].qty, 0.);
         assert_eq!(pts[13].qty, 0.1);
-        assert_eq!(h.options(), vec![Range::H24, Range::D7, Range::All]);
+        assert_eq!(
+            h.options(Range::All),
+            vec![Range::H24, Range::D7, Range::All]
+        );
         assert!(a.pending.is_empty());
         choose(&mut a, Range::D7);
         assert!(!a.wallets.detail.history.loading());
@@ -1084,7 +1218,7 @@ mod tests {
         );
         let d = &a.wallets.detail;
         assert_eq!(d.range, Range::Y1);
-        assert_eq!(d.history.options(), Range::ALL);
+        assert_eq!(d.history.options(d.range), Range::ALL);
         assert!(a.pending.is_empty());
         choose(&mut a, Range::D30);
         assert_eq!(a.sent.last().unwrap().1["asset"], "BTC");

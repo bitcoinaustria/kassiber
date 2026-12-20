@@ -148,7 +148,7 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
         .center_y()
         .justify_between()
         .child(head_left);
-    let options = d.history.options();
+    let options = d.history.options(d.range);
     if options.len() > 1 {
         let mut chips = row()
             .gap(tk.r(0.125))
@@ -172,7 +172,11 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
                             && generation == a.book_generation
                             && a.wallets.detail.wallet == wallet
                             && crate::wallets::route_id(a).as_deref() == Some(&wallet)
-                            && a.wallets.detail.history.options().contains(&o)
+                            && a.wallets
+                                .detail
+                                .history
+                                .options(a.wallets.detail.range)
+                                .contains(&o)
                         {
                             series::choose(a, o);
                         }
