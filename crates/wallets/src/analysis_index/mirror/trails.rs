@@ -4,6 +4,25 @@ use super::*;
 
 const LIMIT: usize = 12;
 const HOPS: usize = 3;
+const EXTRA_INPUTS: usize = 6;
+const EXTRA_OUTPUTS: usize = 3;
+
+// The bounded graph may contain just one predecessor of a three-input
+// transaction. Only the public transaction feature can give the full counts.
+fn cardinalities(analysis: &Value) -> BTreeMap<&str, &Value> {
+    let mut result = BTreeMap::new();
+    for row in list(field(analysis, "transaction_features")) {
+        let features = list(field(field(row, "features"), "features"));
+        let mut matches = features.iter().filter(|f| text(f, "code") == "cardinality");
+        let Some(feature) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_none() && text(feature, "availability") == "observed" {
+            result.insert(text(row, "subject"), field(feature, "value"));
+        }
+    }
+    result
+}
 
 pub(super) fn examples(analysis: &Value, owned: &BTreeSet<String>) -> Value {
     let nodes: BTreeMap<_, _> = list(field(analysis, "nodes"))
@@ -45,6 +64,19 @@ pub(super) fn examples(analysis: &Value, owned: &BTreeSet<String>) -> Value {
             .or_insert(Some(tx));
     }
     let mut parents: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    // A spend can be observed at the edge of the local graph even if its
+    // creator is outside the result. It counts as an input, never as a hop.
+    let mut incoming: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (&out, &spender) in &spent {
+        let Some(tx) = spender else { continue };
+        if created
+            .get(out)
+            .is_some_and(|c| c.is_none() || *c == Some(tx))
+        {
+            continue;
+        }
+        incoming.entry(tx).or_default().push(out);
+    }
     let mut outputs: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (&out, &creator) in &created {
         let Some(tx) = creator else { continue };
@@ -59,7 +91,7 @@ pub(super) fn examples(analysis: &Value, owned: &BTreeSet<String>) -> Value {
     // example uses private knowledge. Neither branch gets an owner label.
     let mut candidates = Vec::new();
     for (&end, inputs) in &parents {
-        let spends_own = inputs.iter().any(|(_, o)| owned.contains(*o));
+        let spends_own = incoming[end].iter().any(|o| owned.contains(*o));
         if !spends_own
             && !outputs
                 .get(end)
@@ -98,7 +130,7 @@ pub(super) fn examples(analysis: &Value, owned: &BTreeSet<String>) -> Value {
             continue;
         }
         path.reverse();
-        candidates.push((path, second, end, spends_own, inputs.len()));
+        candidates.push((path, second, end, spends_own, incoming[end].len()));
     }
     candidates.sort_by_key(|(path, b, _, own, len)| {
         std::cmp::Reverse((
@@ -109,26 +141,62 @@ pub(super) fn examples(analysis: &Value, owned: &BTreeSet<String>) -> Value {
             std::cmp::Reverse(*len),
         ))
     });
+    let sizes = cardinalities(analysis);
+    let shape = |tx: &str| {
+        let Some(&size) = sizes.get(tx) else {
+            return Value::Null;
+        };
+        let inputs = text_number(field(size, "inputs"));
+        let created = text_number(field(size, "outputs"));
+        if inputs < incoming.get(tx).map_or(1, Vec::len)
+            || created < outputs.get(tx).map_or(1, Vec::len)
+        {
+            return Value::Null;
+        }
+        dict([("inputs", count(inputs)), ("outputs", count(created))])
+    };
     Value::List(
         candidates
             .into_iter()
             .take(LIMIT)
             .map(|(path, second, end, own, inputs)| {
-                let leg = |(tx, out): (&str, &str)| {
-                    let alternatives: Vec<_> =
-                        outputs[tx].iter().copied().filter(|o| *o != out).collect();
+                let leg = |(tx, out): (&str, &str), previous: Option<&str>| {
+                    let alternatives = outputs[tx].iter().copied().filter(|o| *o != out);
+                    let side_inputs = previous.map_or(&[][..], |_| incoming[tx].as_slice());
+                    let extra = side_inputs.iter().copied().filter(|&o| Some(o) != previous);
                     dict([
                         ("tx", s(tx)),
                         ("out", s(out)),
+                        ("cardinality", shape(tx)),
                         ("amount_msat", field(nodes[out], "amount_msat").clone()),
-                        ("others", strings(alternatives.iter().take(3))),
-                        ("other_count", count(alternatives.len())),
+                        (
+                            "other_input_count",
+                            count(side_inputs.len().saturating_sub(1)),
+                        ),
+                        ("other_inputs", strings(extra.take(EXTRA_INPUTS))),
+                        ("others", strings(alternatives.take(EXTRA_OUTPUTS))),
+                        ("other_count", count(outputs[tx].len() - 1)),
                     ])
                 };
+                let highlighted = path.last().unwrap().1;
+                let other_inputs = incoming[end]
+                    .iter()
+                    .copied()
+                    .filter(|&out| out != highlighted && second.is_none_or(|(_, b)| b != out))
+                    .take(EXTRA_INPUTS);
+                let steps = path
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &step)| leg(step, i.checked_sub(1).map(|k| path[k].1)));
                 dict([
-                    ("steps", Value::List(path.into_iter().map(leg).collect())),
-                    ("second", second.map(leg).unwrap_or(Value::Null)),
+                    ("steps", Value::List(steps.collect())),
+                    (
+                        "second",
+                        second.map(|step| leg(step, None)).unwrap_or(Value::Null),
+                    ),
                     ("end", s(end)),
+                    ("end_cardinality", shape(end)),
+                    ("other_inputs", strings(other_inputs)),
                     ("spends_own", Value::Bool(own)),
                     ("known_inputs", count(inputs)),
                 ])
