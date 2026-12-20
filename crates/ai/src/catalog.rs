@@ -50,11 +50,12 @@ impl ToolEntry {
         self.wire_name.as_deref().unwrap_or(&self.name)
     }
 
-    /// Mutations, network requests, managed documents and other books need consent.
+    /// Writes, network requests and sensitive disclosures need consent.
     pub fn requires_consent(&self) -> bool {
         self.kind_class == KindClass::Mutating
             || self.egresses
             || self.name == "ui.source_funds.evidence.inspect"
+            || self.name == "ui.wallets.addresses"
             || crate::consent::book_set_read(&self.name)
     }
 

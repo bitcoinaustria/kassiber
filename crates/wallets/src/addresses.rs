@@ -70,10 +70,18 @@ fn account(source: &str, branch: u32) -> Result<(&'static str, usize, Vec<Descri
     Ok((kind, threshold, keys))
 }
 
-fn snapshot(conn: &Connection, id: &str) -> Result<(Wallet, String, i64)> {
+fn snapshot(conn: &Connection, id: &str, scope: &Value) -> Result<(Wallet, String, i64)> {
     let ctx = kassiber_setup::context::snapshot(conn)?;
     let profile = py_str(get(&ctx, "profile_id").ok_or_else(unavailable)?);
     let workspace = py_str(get(&ctx, "workspace_id").ok_or_else(unavailable)?);
+    if scope["profile_id"].as_str() != Some(&profile)
+        || scope["workspace_id"].as_str() != Some(&workspace)
+    {
+        return Err(AppError::new(
+            "stale_context",
+            "The active book changed before reading wallet addresses",
+        ));
+    }
     let (network, instance) = network::binding(conn, &profile)?.ok_or_else(unavailable)?;
     let observer = observer_state::instance_id(id, id, "descriptor:default");
     let (raw, state, checkpoint, epoch): (String, String, String, i64) = conn.query_row(
@@ -143,7 +151,10 @@ fn snapshot(conn: &Connection, id: &str) -> Result<(Wallet, String, i64)> {
 }
 
 pub fn page(conn: &Connection, args: &Value) -> Result<Value> {
-    if args.as_object().is_none_or(|a| a.len() != 5) {
+    if args
+        .as_object()
+        .is_none_or(|a| a.len() != 6 || !a.contains_key("expected_scope"))
+    {
         return Err(invalid());
     }
     let id = args["wallet"]
@@ -169,8 +180,9 @@ pub fn page(conn: &Connection, args: &Value) -> Result<Value> {
         return Err(invalid());
     }
     let end = (start + count).min(LIMIT);
-    let (wallet, network, epoch) =
-        kassiber_setup::networks::read_snapshot(conn, || snapshot(conn, id))?;
+    let (wallet, network, epoch) = kassiber_setup::networks::read_snapshot(conn, || {
+        snapshot(conn, id, &args["expected_scope"])
+    })?;
     let mut rows = vec![(0u64, 0u64, 0u64); (end - start) as usize];
     for coin in wallet.list_output() {
         if coin.keychain != chain || !(start..end).contains(&coin.derivation_index) {

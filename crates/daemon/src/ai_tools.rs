@@ -740,6 +740,7 @@ fn native_read(
         return daemon.book_mut()?.evidence_summary(raw);
     }
     if kind == "ui.wallets.identify"
+        || kind == "ui.wallets.addresses"
         || kind == "ui.wallets.balance_trace"
         || kind == "ui.wallets.spend_cost"
     {

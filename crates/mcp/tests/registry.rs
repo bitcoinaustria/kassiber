@@ -87,6 +87,7 @@ fn rust_only(entry: &str) -> bool {
         || entry.starts_with("ui.wallets.groups.")
         || entry == "ui.wallets.checkpoints.check"
         || entry == "ui.wallets.spend_cost"
+        || entry == "ui.wallets.addresses"
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
         || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
         || source_funds_evidence_tool(entry)

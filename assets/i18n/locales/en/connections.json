@@ -42,6 +42,8 @@
     "to": "Through index",
     "rangeError": "Choose 1 to 1,000 consecutive indices between 0 and 2147483647.",
     "disclosure": "The file links all selected addresses and includes their local balances.",
+    "share_one": "Share {{count}} address, its observed activity and balance with the AI provider? Wallet {{wallet}} · {{branch}} · Index {{index}}",
+    "share_other": "Share up to {{count}} addresses, their observed activity and balances with the AI provider? Wallet {{wallet}} · {{branch}} · From index {{index}}",
     "export": "Export CSV",
     "tip": "Block {{height}}",
     "activity": "Activity",

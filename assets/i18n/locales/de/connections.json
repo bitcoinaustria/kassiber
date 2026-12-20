@@ -42,6 +42,8 @@
     "to": "Bis einschließlich",
     "rangeError": "Wähle 1 bis 1.000 aufeinanderfolgende Indizes zwischen 0 und 2147483647.",
     "disclosure": "Die Datei verknüpft alle ausgewählten Adressen und enthält deren lokale Guthaben.",
+    "share_one": "{{count}} Adresse samt beobachteter Aktivität und Guthaben mit dem KI-Provider teilen? Wallet {{wallet}} · {{branch}} · Index {{index}}",
+    "share_other": "Bis zu {{count}} Adressen samt beobachteter Aktivität und Guthaben mit dem KI-Provider teilen? Wallet {{wallet}} · {{branch}} · Ab Index {{index}}",
     "export": "CSV exportieren",
     "tip": "Block {{height}}",
     "activity": "Nutzung",

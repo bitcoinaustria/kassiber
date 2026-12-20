@@ -777,6 +777,11 @@ address, observed and unspent output counts, and balance in whole satoshis.
 Choose a new `.csv` file. Anyone who sees it can link the addresses and
 balances. A changed observer snapshot requires reopening the tab.
 
+[Assistant](ai.md#agent-access) and [MCP](mcp.md) address requests have
+separate permissions. With full agent access, a request can share up to 20
+addresses, their activity and balances. Chat asks you to confirm each
+range. MCP follows the host's approval policy. Neither can export the CSV.
+
 Overview leads with one readiness pill that names what holds the book back
 (sources, stale journals, open review, custody gaps, missing prices) and opens
 where that is dealt with; stale journals it reprocesses in place. Then three

@@ -1034,13 +1034,17 @@ impl Daemon {
                 if let Some(locked) = self.check_expected_scope(args.as_ref(), &request_id)? {
                     return Ok((Some(locked), false));
                 }
-                args = Some(Value::Dict(
-                    pairs
-                        .iter()
-                        .filter(|(key, _)| *key != Key::from("expected_scope"))
-                        .cloned()
-                        .collect(),
-                ));
+                // The address service rechecks scope in the same SQLite
+                // snapshot as the observer, including for desktop exports.
+                if kind_text != "ui.wallets.addresses" {
+                    args = Some(Value::Dict(
+                        pairs
+                            .iter()
+                            .filter(|(key, _)| *key != Key::from("expected_scope"))
+                            .cloned()
+                            .collect(),
+                    ));
+                }
             }
         }
         if kassiber_node::KINDS.contains(&kind_text.as_str()) {

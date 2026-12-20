@@ -87,7 +87,8 @@ fn local_pages_keep_spent_history_distinct_from_unseen_and_never_advance_the_wal
     let read = |branch: i64, index: i64, count: i64, export: bool| {
         page(
             &conn,
-            &json!({"wallet":"w","branch":branch,"index":index,"count":count,"export":export}),
+            &json!({"wallet":"w","branch":branch,"index":index,"count":count,"export":export,
+                "expected_scope":{"workspace_id":"ws","profile_id":"p"}}),
         )
     };
     let deposit = read(0, 0, 2, false).unwrap();
@@ -128,7 +129,13 @@ fn local_pages_keep_spent_history_distinct_from_unseen_and_never_advance_the_wal
 #[test]
 fn unrelated_or_stale_observers_cannot_supply_a_page() {
     let conn = book(Some("signet"));
-    let request = json!({"wallet":"w","branch":0,"index":0,"count":1,"export":false});
+    let request = json!({"wallet":"w","branch":0,"index":0,"count":1,"export":false,
+        "expected_scope":{"workspace_id":"ws","profile_id":"p"}});
+    for field in ["profile_id", "workspace_id"] {
+        let mut stale = request.clone();
+        stale["expected_scope"][field] = json!("other");
+        assert_eq!(page(&conn, &stale).unwrap_err().code, "stale_context");
+    }
     for binding in [None, Some("test")] {
         assert!(page(&book(binding), &request).is_err());
     }

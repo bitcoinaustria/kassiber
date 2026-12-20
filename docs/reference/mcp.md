@@ -74,6 +74,14 @@ executors, and result redaction, within the access the user grants.
   and the custody-gap, coverage, lineage, and chain-analysis source and
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
+  With full access, even the read grant includes `wallets_addresses`. The host
+  approves each call under its own policy. Supply the exact `wallet` ID in
+  the pinned book, `branch` (0 receive or 1 change), starting `index` and
+  `count` (1–20). The local Bitcoin checkpoint links the returned addresses
+  to that wallet, observed output counts, unspent coin counts and integer
+  `balance_msat`. Repeated calls can link larger ranges. This tool cannot
+  reserve an address or write a CSV. An address with no observed output
+  may already have been used.
 - **Not chat-only tools.** Tools that need a chat attachment
   (workbook tools, `wallets_analyze_file`, attachment import, keeping a chat file as
   evidence), a desktop handoff card (the

@@ -1690,6 +1690,40 @@ fn a_cli_proxy_chat_asks_consent_and_writes_through_chat_completions() {
 }
 
 #[test]
+fn sharing_addresses_always_shows_the_range_and_waits_for_consent() {
+    let provider = ScriptedProvider::new().unwrap();
+    let args = r#"{"wallet":"cold","branch":1,"index":87,"count":12}"#;
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                &[function_call_with("range", "ui_wallets_addresses", args)],
+                None,
+            ),
+            answer("ok"),
+        ],
+    );
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "range", "deny"));
+    let task = turn(&provider, &registry, TOOLS);
+    task.chat.consent.set_permission_mode("full_access");
+    Worker::new(task).run(&mut host);
+    let card = consent_card(&host, "range");
+    assert_eq!(get(&card, "can_allow_session"), Some(&Value::Bool(false)));
+    assert_eq!(get(&card, "arguments_preview"), Some(&load(args)));
+    let summary = kassiber_envelope::py_str(get(&card, "summary").unwrap());
+    for detail in ["cold", "change", "87", "12", "balances", "provider"] {
+        assert!(summary.contains(detail), "{summary}");
+    }
+    assert_eq!(
+        get(&host.result("range"), "reason"),
+        Some(&s("user_denied"))
+    );
+}
+
+#[test]
 fn full_access_still_requires_each_account_group_decision() {
     for (name, args, warning) in [
         (

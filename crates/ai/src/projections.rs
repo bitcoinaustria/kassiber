@@ -315,6 +315,26 @@ pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     }
 }
 
+/// The address browser uses sats and includes an internal observer epoch.
+/// Keep the agent surface explicit even when the desktop gains new fields.
+fn wallet_addresses_for_ai(page: Value) -> Result<Value, ToolError> {
+    let Some(Value::List(rows)) = get(&page, "rows") else {
+        return Err(ToolError::Unexpected);
+    };
+    let mut result = only(&page, &["wallet", "network", "branch", "start", "tip"]);
+    let mut projected = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(Value::Int(sats)) = get(row, "balance_sat") else {
+            return Err(ToolError::Unexpected);
+        };
+        let mut item = only(row, &["index", "address", "outputs", "coins"]);
+        set(&mut item, "balance_msat", Value::Int(sats * 1000));
+        projected.push(item);
+    }
+    set(&mut result, "rows", Value::List(projected));
+    Ok(result)
+}
+
 fn blocker_summary(item: &Value) -> Value {
     only(item, &["id", "severity", "title", "detail", "daemon_kind"])
 }
@@ -785,6 +805,10 @@ fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
         )
         .into());
     }
+    frozen_book_scope(state)
+}
+
+fn frozen_book_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
     match (
         get(state, "scope_workspace_id"),
         get(state, "scope_profile_id"),
@@ -796,7 +820,7 @@ fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
         }
         _ => Err(AppError::new(
             "stale_context",
-            "The AI book-set read is missing its original book scope",
+            "The AI read is missing its original book scope",
         )
         .into()),
     }
@@ -1345,6 +1369,22 @@ pub fn read_for_ai(
         }
         "ui.connections.node.snapshot" => {
             Ok(node_snapshot_for_ai(&book.read(kind, arguments, "gui")?))
+        }
+        "ui.wallets.addresses" => {
+            // assert_scope checked the active book. Never accept an unbound
+            // call, a caller-supplied scope or the desktop export mode.
+            let (workspace, profile) = frozen_book_scope(state)?;
+            let mut args = arguments.clone();
+            set(
+                &mut args,
+                "expected_scope",
+                dict([
+                    ("workspace_id", Value::Str(workspace.clone())),
+                    ("profile_id", Value::Str(profile.clone())),
+                ]),
+            );
+            set(&mut args, "export", Value::Bool(false));
+            wallet_addresses_for_ai(book.read(kind, &args, "gui")?)
         }
         "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
         "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
