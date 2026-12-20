@@ -542,8 +542,10 @@ once it lists models they appear as choices, and on the Assistant page
 **Use** *model* saves the provider, makes it the default and the chat's model.
 In Settings the footer saves without a test. Editing a saved provider opens
 its fields in one column (name, address, key, privacy, model and test).
-Onboarding has no book to ask yet, so its copy never tests or checks: it saves
-the choice when setup finishes. The desktop test
+Onboarding never tests or checks a provider. The restriction is optional
+and does not replace the off-device acknowledgement. Review shows the
+chosen access level before setup saves it, including for a subscription
+already listed in a new book. The desktop test
 `assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
 setup in every host, opens each way and chooses a preset, and fails on any
 request that would reach a provider.

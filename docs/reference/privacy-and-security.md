@@ -1689,7 +1689,7 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   A restricted provider is shown none of them. Turning a photo or PDF into
   rows (`ui_wallets_read_document`) uses only a local provider on a loopback
   address, after consent, whatever provider serves the chat. The user can restrict
-  any off-device provider in its form or with
+  any off-device provider during first setup, in its Settings form or with
   `kassiber ai providers update <name> --agent-access restricted`, which keeps
   it to the projected surface those tools used to be limited to. A provider on
   this device always has full access. Neither mode sends descriptors, xpubs,

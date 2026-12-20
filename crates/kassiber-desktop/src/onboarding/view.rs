@@ -1973,10 +1973,13 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             area: "ai",
             value: ai_value,
             address: ai_url,
-            note: choice
-                .as_ref()
-                .filter(|c| c.kind != "local")
-                .map(|_| t("onboarding:review.ai.noteRemote")),
+            note: choice.as_ref().filter(|c| c.kind != "local").map(|_| {
+                t(if form.ai.restrict {
+                    "onboarding:review.ai.noteRestricted"
+                } else {
+                    "onboarding:review.ai.noteRemote"
+                })
+            }),
             step: (!offline).then_some(2),
         },
         ReviewRow {

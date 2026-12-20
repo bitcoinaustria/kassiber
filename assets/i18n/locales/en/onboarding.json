@@ -722,7 +722,9 @@
     "existingFolder": "This folder already has books. Their servers stay as they are; a server you add here is added for all of them."
   },
   "aiStep": {
-    "title": "Set up the assistant"
+    "title": "Set up the assistant",
+    "restrictHint": "Limits tools and redacts results. Otherwise the provider may also receive amounts, addresses and attachment contents.",
+    "remoteWarning": "Even a local app can send messages and book data to external services. Keep credentials, wallet exports and private descriptors out of chat."
   },
   "review": {
     "title": "Review setup",
@@ -763,7 +765,8 @@
       "valueEnabled": "On",
       "valueDisabled": "Off",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Gets the book details you approve.",
+      "noteRemote": "With full access, the provider can receive amounts, addresses and notes from tool results during a chat.",
+      "noteRestricted": "With restricted access, the provider receives your messages and redacted tool results.",
       "valueLater": "Later",
       "valueKept": "Current setup, unchanged"
     },

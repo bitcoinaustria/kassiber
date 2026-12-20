@@ -324,9 +324,13 @@ folders. Offline skips that step and preserves the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. A selected provider becomes the default
+provider requests during onboarding. For an off-device provider, acknowledge
+that prompts may leave the device and choose whether to restrict agent access.
+Review shows the access level before you create the books. A selected provider becomes the default
 on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
+If the folder locks during the initial checks, setup retries missing server
+presets after you unlock it on the Security step.
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in

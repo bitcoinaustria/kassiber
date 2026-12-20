@@ -887,6 +887,9 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
+    if c.kind != "local" && app.onboarding.form.ai.restrict {
+        args["agent_access"] = json!("restricted");
+    }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
     }
@@ -2212,6 +2215,48 @@ mod folder_tests {
             assert_eq!(sent(&app, "ai.providers.create"), 0);
             assert_eq!(sent(&app, "ui.agent_access.configure"), 0);
         }
+    }
+
+    #[test]
+    fn restricted_provider_requires_acknowledgement_and_is_saved_only_after_review() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        let ai = &mut app.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.restrict = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        app.onboarding.form.ai.remote_ack = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        created(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.create"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
+        // A seeded subscription is updated after the create reports a conflict.
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.update"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
     }
 
     #[test]
