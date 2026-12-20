@@ -1,5 +1,6 @@
 {
   "shell": {
+    "projectFailed": "Could not create a separate book file. Check the file name and try again.",
     "finishError": "Could not finish onboarding.",
     "passphraseRequired": "Enter a passphrase.",
     "errorInitSqlcipher": "Could not create the encrypted database.",
@@ -610,6 +611,7 @@
     "proxyHost": "Proxy host",
     "proxyHostPlaceholder": "127.0.0.1",
     "proxyPortPlaceholder": "9050",
+    "testAfterSetup": "Your other file stays locked. You can test this connection in Settings after setup.",
     "testConnection": "Test connection",
     "testing": "Testing",
     "testHint": "Optional. Contacts this server now.",
@@ -643,6 +645,10 @@
   },
   "essentials": {
     "title": "Set up your books",
+    "fileName": "File name",
+    "fileDescription": "This name is visible on the lock screen and in the local folder. Your first book in this file is “{{profile}}”.",
+    "fileTaken": "A file with this name already exists.",
+    "fileInvalid": "Include at least one letter from A to Z or a digit in the file name.",
     "booksName": "Name",
     "booksNamePlaceholder": "My Books",
     "booksNameDescription": "Your first book is called “{{profile}}”. You can add more later.",
@@ -673,6 +679,7 @@
       "description": "Anyone with access to this computer can read it. For testing only."
     },
     "passphrase": "Passphrase",
+    "newPassphrase": "New passphrase for this file",
     "passphrasePlaceholder": "At least 12 characters",
     "confirmPassphrase": "Confirm passphrase",
     "confirmPassphrasePlaceholder": "Repeat passphrase",

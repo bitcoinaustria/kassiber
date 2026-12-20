@@ -125,6 +125,8 @@ pub enum Folder {
     /// Not read yet, or the read failed: finishing reads it first.
     #[default]
     Unknown,
+    /// A separate database, created only after the user confirms Review.
+    NewProject,
     Known {
         books: bool,
         encrypted: bool,

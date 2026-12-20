@@ -159,7 +159,15 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
-On Welcome, **Create new books** opens setup for new books. **Try the demo** offers
+On Welcome, **Create new books** uses a separate project if the current
+database is encrypted or already contains books. Choose a file name and a
+new passphrase. The file name appears in the local catalog and on the lock
+screen. The previous file can stay locked. Confirming Review creates the
+new file and opens it. Use the sidebar book switcher to return to the
+previous file with its own passphrase. Adding a book within a set from
+**Manage books** still shares that file's encryption.
+
+**Try the demo** offers
 private and business examples. If a demo fails to open, a message stays
 under the button until you retry or choose another action. A saved assistant
 panel or composer waits until a book opens before reading its providers.
@@ -350,9 +358,12 @@ for all books and the CLI before creating the books. Other choices leave
 that switch alone. In a new folder, Offline skips provider setup and hides
 the assistant. It can be enabled again in Settings → Assistant.
 
-Folders with books keep their servers, providers and storage settings. The
-assistant step offers the desktop-wide **Use the assistant** switch for these
-folders. Offline skips that step and preserves the existing switch.
+A separate file has its own server and assistant setup. If the previous
+file is locked, enter a server manually and test it in Settings after setup.
+An explicit `--data-root` confines setup to that folder. Existing books
+there share servers, providers and encryption. In that case the assistant
+step offers the desktop-wide **Use the assistant** switch and Offline
+skips the step, preserving the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
