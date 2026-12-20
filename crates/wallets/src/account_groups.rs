@@ -494,7 +494,7 @@ fn dispatch(conn: &Connection, action: &str, args: &Value, backends: &Config) ->
     }
     kassiber_setup::networks::read_snapshot(conn, || {
         if action == "activity" {
-            activity::page(conn, &Catalog::load(conn, false)?, &args)
+            activity::page(conn, &Catalog::load(conn, false)?, args)
         } else if action == "list" {
             if !present(conn)? {
                 return Ok(json!({"groups":[]}));

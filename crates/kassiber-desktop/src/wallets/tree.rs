@@ -891,8 +891,10 @@ mod tests {
     #[test]
     fn group_home_switch_account_and_back_keep_actions_on_real_wallets() {
         let mut rt = navigation((1440., 900.));
-        account_groups::grouped_book(&mut rt.state);
-        rt.state.sent.clear();
+        rt.update(|a, _| {
+            account_groups::grouped_book(a);
+            a.sent.clear();
+        });
         rt.frame(1. / 60.);
         rt.settle_all();
         press(&mut rt, "accounts-open-g");

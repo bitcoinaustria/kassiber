@@ -628,8 +628,13 @@ mod tests {
             assert!(poll(&mut a));
             assert!(!poll(&mut a));
             let kind = "ui.wallets.groups.activity";
-            let (id, ticket) = inject_ticket(&mut a, kind, "wallets.groups.activity");
-            a.wallets.account_groups.page.as_mut().unwrap().loading = Some(ticket);
+            let id = a
+                .pending
+                .iter()
+                .find(|(_, (tag, _, _))| *tag == "wallets.groups.activity")
+                .unwrap()
+                .0
+                .clone();
             let mut data = json!({"group":"g","version":"v","page":0,"entries":[],"more":true});
             match case {
                 "book" => a.book_generation += 1,
