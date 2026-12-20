@@ -14,8 +14,9 @@ pub struct GroupedUpdate {
     pub tags: Option<Value>,
     pub excluded: Option<Value>,
     pub pricing: Option<PricingUpdate>,
-    /// Standalone edit of the evidence for an existing manual price.
+    /// Corrections to an existing manual price that leave both numbers alone.
     pub pricing_evidence: Option<Value>,
+    pub manual_currency: Option<Value>,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,
     pub at_regime: Option<Value>,
@@ -291,6 +292,19 @@ fn pricing_basis(tx: &Value, source: &Value) -> Result<PricingBasis> {
     })
 }
 
+fn currency_code(raw: &Value) -> Result<String> {
+    let currency =
+        string(raw).ok_or_else(|| AppError::new("validation", "fiat_currency must be a string"))?;
+    let currency = upper(strip(currency));
+    if currency.chars().count() != 3 || !currency.chars().all(|c| is_alpha(c as u32)) {
+        return Err(AppError::new(
+            "validation",
+            "fiat_currency must be a 3-letter currency code",
+        ));
+    }
+    Ok(currency)
+}
+
 fn pricing(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -317,15 +331,7 @@ fn pricing(
     } else {
         &input.fiat_currency
     };
-    let currency = string(currency)
-        .ok_or_else(|| AppError::new("validation", "fiat_currency must be a string"))?;
-    let currency = upper(strip(currency));
-    if currency.chars().count() != 3 || !currency.chars().all(|c| is_alpha(c as u32)) {
-        return Err(AppError::new(
-            "validation",
-            "fiat_currency must be a 3-letter currency code",
-        ));
-    }
+    let currency = currency_code(currency)?;
     let keys = [
         "fiat_rate",
         "fiat_value",
@@ -512,7 +518,12 @@ fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate)
     let tx = transaction(conn, scope.profile_id, &input.transaction)?;
     let accepted = input
         .accept_coarse_price
-        .then(|| accepted_coarse_price(&tx, input.pricing.is_some()))
+        .then(|| {
+            accepted_coarse_price(
+                &tx,
+                input.pricing.is_some() || input.manual_currency.is_some(),
+            )
+        })
         .transpose()?;
     let mut updates = BTreeMap::<String, Value>::new();
     if let Some(note) = &input.note {
@@ -601,21 +612,30 @@ fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate)
         // Bound to this exact value: a changed price is reviewed again.
         updates.insert("pricing_review_accepted_price".into(), s(accepted));
     }
-    if let Some(input) = &input.pricing {
-        updates.extend(pricing(conn, scope, &tx, input)?);
-    }
-    if let Some(reference) = &input.pricing_evidence {
+    if input.manual_currency.is_some() || input.pricing_evidence.is_some() {
         if input.pricing.is_some() || text(&tx, "pricing_source_kind") != "manual_override" {
             return Err(AppError::new(
                 "validation",
-                "A separate evidence edit requires an existing manual price.",
+                "A currency or evidence correction requires an existing manual price.",
             ));
         }
-        let reference = optional(reference, "pricing_external_ref", 500)?;
-        updates.insert(
-            "pricing_external_ref".into(),
-            reference.map_or(Value::Null, s),
-        );
+        if let Some(raw) = &input.manual_currency {
+            let currency = currency_code(raw)?;
+            updates.insert(
+                "pricing_pair".into(),
+                s(format!("{}-{currency}", text(&tx, "asset"))),
+            );
+            updates.insert("fiat_currency".into(), s(currency));
+        }
+        if let Some(reference) = &input.pricing_evidence {
+            let reference = optional(reference, "pricing_external_ref", 500)?;
+            updates.insert(
+                "pricing_external_ref".into(),
+                reference.map_or(Value::Null, s),
+            );
+        }
+    } else if let Some(input) = &input.pricing {
+        updates.extend(pricing(conn, scope, &tx, input)?);
     }
     let source = history::source(&input.source)?;
     let reason = input

@@ -1129,11 +1129,18 @@ clears nullable note/review/tax fields. Null tags preserve the current set,
 while an empty array clears it. Prices must be finite decimals and preserve
 their exact scale. For a manual sale, derive the missing rate or proceeds
 from the principal after subtracting any included network fee. An unknown
-included fee or a fee-only debit requires a unit rate. For an existing
-manual price, sending only `pricing_source_kind: "manual_override"` and
-`pricing_external_ref` as pricing fields changes only the evidence reference.
-A null reference clears it. Both exact prices retain their stored values,
-including an absent total.
+included fee or a fee-only debit requires a unit rate.
+
+To correct an existing manual price's currency or evidence, send
+`pricing_source_kind: "manual_override"` and the changed `fiat_currency`,
+`pricing_external_ref` or both. Omit `fiat_rate`, `fiat_value` and
+`pricing_quality`. A currency correction requires a three-letter code and
+updates the pricing pair without converting the price. A null reference
+clears the evidence. Both exact numbers retain their stored values,
+including an absent total. A correction fails if an import has replaced
+the manual price. The grouped save takes the writer lock before looking
+up the transaction and holds it through validation, audit and invalidation.
+
 Exclusion preserves active custody evidence and kind overrides validate the
 observed direction. One real save appends one audit event atomically with all
 changes and journal invalidation; no-op saves append nothing.

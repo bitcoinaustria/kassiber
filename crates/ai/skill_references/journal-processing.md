@@ -105,6 +105,10 @@ debit or an included fee of unknown size. To change only the evidence for
 an existing manual price, use `ui.transactions.metadata.update` with
 `pricing_source_kind` set to `manual_override` and `pricing_external_ref`.
 Omit rate, total, currency and quality so the stored price stays exact.
+When the user confirms a manual price was labelled with the wrong currency,
+send `pricing_source_kind` set to `manual_override` and the corrected
+`fiat_currency` without rate, total or quality. This preserves the numbers.
+Never relabel a foreign price to bypass a currency mismatch.
 A `price_currency_mismatch` case is a row priced in another currency than the
 book's (its detail names both); only a price override in the book's currency
 releases it, and Kassiber never converts the stored price. `exclude` requires `transaction_id` and a

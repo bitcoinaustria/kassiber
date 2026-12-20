@@ -1303,6 +1303,43 @@ mod tests {
         assert!(app.detail.saving_ids.is_empty());
     }
 
+    #[test]
+    fn a_currency_correction_sends_only_the_edited_manual_fields() {
+        for (kind, rate, eur) in [("Sell", 216666.66666666666, -650.0), ("Fee", 65000.0, 6.5)] {
+            for change_reference in [false, true] {
+                let mut app = crate::app::tests::quiet_app();
+                app.reads.insert(
+                    "ui.profiles.snapshot".into(),
+                    ok(json!({"activeWorkspaceId":"w", "activeProfileId":"p"})),
+                );
+                let mut panel = shown("a");
+                let record = json!({
+                    "id":"a", "type":kind, "rate":rate, "eur":eur, "fiatCurrency":"EUR",
+                    "pricingSourceKind":"manual_override", "pricingQuality":"exact", "pricingExternalRef":"old"
+                });
+                panel.base = draft::baseline(&record);
+                panel.draft = panel.base.clone();
+                panel.record = Some(record);
+                super::super::sync_edits(&mut app, &panel.draft);
+                app.detail.open = Some(panel);
+                app.detail.cur = rune::TextEdit::new("usd");
+                let mut expected = json!({
+                    "transaction":"a", "expected_scope":{"workspace_id":"w","profile_id":"p"},
+                    "pricing_source_kind":"manual_override", "fiat_currency":"USD"
+                });
+                if change_reference {
+                    app.detail.source = rune::TextEdit::new(" new receipt ");
+                    expected["pricing_external_ref"] = json!("new receipt");
+                }
+                super::super::tabs::sync_text_fields(&mut app);
+                save(&mut app, false, false);
+                let (kind, args) = app.sent.last().unwrap();
+                assert_eq!(kind, "ui.transactions.metadata.update");
+                assert_eq!(args, &expected);
+            }
+        }
+    }
+
     /// A transaction saved here and later excluded elsewhere (the Transactions table, the
     /// assistant): the next read is the baseline, so a later save cannot include it again.
     #[test]

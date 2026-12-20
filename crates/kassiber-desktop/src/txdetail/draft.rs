@@ -601,25 +601,26 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     }
     // The baseline holds display numbers. A rate can be rounded, and a
     // fee's displayed value can be calculated even when no total is stored.
-    let pricing_changed = d.pricing_source_kind != base.pricing_source_kind
+    let reprice = d.pricing_source_kind != base.pricing_source_kind
         || d.pricing_quality != base.pricing_quality
-        || d.manual_currency != base.manual_currency
         || d.manual_price != base.manual_price
         || d.manual_value != base.manual_value;
-    if pricing_changed {
+    let currency_changed = d.manual_currency != base.manual_currency;
+    let reference_changed = d.manual_source != base.manual_source;
+    if reprice {
         args["pricing_quality"] = json!(d.pricing_quality);
-        args["fiat_currency"] = json!(d.manual_currency.trim().to_uppercase());
         args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
         args["fiat_value"] = decimal_text(&d.manual_value).map_or(Value::Null, |v| json!(v));
-    }
-    if pricing_changed || d.manual_source != base.manual_source {
+        args["pricing_source_kind"] = json!(d.pricing_source_kind);
+    } else if currency_changed || reference_changed {
         // Older daemons reject a manual source without a price. Sending
-        // the reference alone to one of them would clear the valuation.
-        args["pricing_source_kind"] = if pricing_changed {
-            json!(d.pricing_source_kind)
-        } else {
-            json!("manual_override")
-        };
+        // just currency or evidence to one of them could clear the price.
+        args["pricing_source_kind"] = json!("manual_override");
+    }
+    if reprice || currency_changed {
+        args["fiat_currency"] = json!(d.manual_currency.trim().to_uppercase());
+    }
+    if reprice || reference_changed {
         args["pricing_external_ref"] = if d.manual_source.trim().is_empty() {
             Value::Null
         } else {

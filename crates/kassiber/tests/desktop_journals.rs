@@ -623,6 +623,12 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
         let manual = |fields: &str| {
             format!(r#"{{"transaction":"a","pricing_source_kind":"manual_override",{fields}}}"#)
         };
+        let currency = manual(r#""fiat_currency":" usd ""#);
+        let stale = daemon.step("stale_currency", UPDATE, Some(&currency));
+        assert_eq!(
+            path(&stale, &["error", "code"]).and_then(text),
+            Some("validation")
+        );
         let original = daemon.step("price", UPDATE, Some(&manual(price)));
         assert_eq!(kind_of(&original), UPDATE, "{original:?}");
         let rate = path(&original, &["data", "fiat_rate_exact"])
@@ -642,16 +648,70 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
             path(&invalid, &["error", "code"]).and_then(text),
             Some("validation")
         );
-        for (id, args, expected) in [
-            ("attach", evidence, Some("receipt")),
+        for (id, args) in [
+            ("empty", manual(r#""fiat_currency":"""#)),
+            ("null", manual(r#""fiat_currency":null"#)),
+            (
+                "bad_code",
+                manual(r#""fiat_currency":"U5D","pricing_external_ref":"bad""#),
+            ),
+            (
+                "unguarded",
+                r#"{"transaction":"a","fiat_currency":"USD"}"#.into(),
+            ),
+        ] {
+            let invalid = daemon.step(id, UPDATE, Some(&args));
+            assert_eq!(
+                path(&invalid, &["error", "code"]).and_then(text),
+                Some("validation")
+            );
+        }
+        let both = manual(r#""fiat_currency":"CHF","pricing_external_ref":"new""#);
+        for (id, args, expected, code, changed) in [
+            (
+                "attach",
+                evidence,
+                Some("receipt"),
+                "EUR",
+                "pricing_external_ref",
+            ),
+            (
+                "currency",
+                currency.as_str(),
+                Some("receipt"),
+                "USD",
+                "fiat_currency,pricing_pair",
+            ),
+            (
+                "both",
+                both.as_str(),
+                Some("new"),
+                "CHF",
+                "fiat_currency,pricing_external_ref,pricing_pair",
+            ),
             (
                 "clear",
                 r#"{"transaction":"a","pricing_source_kind":"manual_override","pricing_external_ref":null}"#,
                 None,
+                "USD",
+                "pricing_external_ref",
             ),
         ] {
             let result = daemon.step(id, UPDATE, Some(args));
             assert_eq!(kind_of(&result), UPDATE, "{result:?}");
+            assert_eq!(
+                path(&result, &["data", "fiat_currency"]).and_then(text),
+                Some(code)
+            );
+            let pair: String = desk
+                .connection()
+                .query_row(
+                    "SELECT pricing_pair FROM transactions WHERE id='a'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(pair, format!("BTC-{code}"));
             assert_eq!(
                 path(&result, &["data", "pricing_external_ref"]).and_then(text),
                 expected
@@ -675,12 +735,28 @@ fn manual_evidence_edits_preserve_exact_prices_and_absent_totals() {
             let fields: String = desk
                 .connection()
                 .query_row(
-                    "SELECT group_concat(field) FROM transaction_edit_fields WHERE event_id=?",
+                    "SELECT group_concat(field) FROM (SELECT field FROM transaction_edit_fields WHERE event_id=? ORDER BY field)",
                     [event],
                     |r| r.get(0),
                 )
                 .unwrap();
-            assert_eq!(fields, "pricing_external_ref");
+            assert_eq!(fields, changed);
+            if id == "both" {
+                let reverted = daemon.step(
+                    "undo",
+                    "ui.transactions.history.revert",
+                    Some(&format!(r#"{{"transaction":"a","event":"{event}"}}"#)),
+                );
+                assert_eq!(
+                    path(&reverted, &["data", "transaction", "fiat_currency"]).and_then(text),
+                    Some("USD")
+                );
+                assert_eq!(
+                    path(&reverted, &["data", "transaction", "pricing_external_ref"])
+                        .and_then(text),
+                    Some("receipt")
+                );
+            }
         }
         daemon.step("stop", "daemon.shutdown", None);
         daemon.exit_cleanly();
