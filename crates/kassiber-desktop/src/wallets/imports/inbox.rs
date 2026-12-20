@@ -376,21 +376,21 @@ fn result_row(app: &App, cx: &Cx<App>, tk: &Tk, item: &Item, bounds: Option<(i64
                 .child(ic(glyph, tk.r(1.3), ink))
                 .a11y_hidden()
         });
-    let mut meta = vec![];
+    let mut details = vec![];
     if name != number {
-        meta.push(number.clone());
+        details.push(number.clone());
     }
     if !hidden && let Some(n) = item.rows {
-        meta.push(tc("connections:inbox.rows", n, &[]));
+        details.push(tc("connections:inbox.rows", n, &[]));
     }
     let mut source = col()
         .min_w(0.)
         .grow(1.)
         .gap(tk.r(0.2))
         .child(text(name).font(tk.tbase(600.)).color(tk.fg).wrap());
-    if !meta.is_empty() {
+    if !details.is_empty() {
         source = source.child(
-            text(meta.join(" · "))
+            text(details.join(" · "))
                 .font(tk.txs(400.))
                 .color(tk.muted_fg)
                 .wrap(),
