@@ -786,8 +786,17 @@ available to chat or MCP. Confirmation scans the selection again and checks
 it against the plan. The provider rows, file size and hash all come from
 the same in-memory copy of each confirmed file. The writer never reopens
 the source to record the run. The book stores file names, hashes and original
-provider rows. New wallets also save delimited file paths for repeat sync.
-Workbooks require another Smart Import.
+provider rows. A new wallet saves a path for repeat sync only for a directly
+selected delimited file. A later sync can read changed content at that path.
+Files discovered in folders and workbooks are one-time imports. The plan
+binds how each file was selected and shows whether it will save a path.
+Existing wallets keep their sync settings.
+
+On Windows, Smart Import checks for a local drive before opening path
+components. It opens each component without following reparse points and
+keeps the parent handles open during the visit. It checks the resolved
+handle path and file identity before reading through that same handle.
+If verification fails, the file is blocked.
 
 ## Local storage
 

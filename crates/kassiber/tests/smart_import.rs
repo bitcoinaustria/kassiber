@@ -469,6 +469,47 @@ fn trade_workbook(csv: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_folder_plan_cannot_be_upgraded_to_save_a_sync_path() {
+    let desk = fresh_book();
+    let root = desk.base_path().join("chosen");
+    let nested = root.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let file = nested.join("trades.csv");
+    fs::write(&file, COINTRACKING).unwrap();
+    let (direct, direct_args) = folder_plan(&desk, &file);
+    assert_eq!(direct["items"][0]["save_sync_path"], true);
+    let before = desk.tables();
+    for directory in [&nested, &root] {
+        let (plan, mut args) = folder_plan(&desk, directory);
+        assert_eq!(args["files"], direct_args["files"]);
+        assert_eq!(plan["items"][0]["save_sync_path"], false);
+        assert_ne!(plan["token"], direct["token"]);
+        args["paths"] = json!([file]);
+        assert_eq!(apply_folder(&desk, &args)["kind"], "error");
+        assert_eq!(desk.tables(), before);
+    }
+
+    // Desktop sends the approved index separately from the original roots.
+    let (_, args) = folder_plan(&desk, &root);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 1);
+    let (replay, args) = folder_plan(&desk, &file);
+    assert_eq!(replay["items"][0]["new_wallet"], false);
+    assert_eq!(replay["items"][0]["save_sync_path"], false);
+    assert_eq!(apply_folder(&desk, &args)["data"]["imported"], 0);
+    let config: String = desk
+        .connection()
+        .query_row(
+            "SELECT config_json FROM wallets WHERE kind='cointracking'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let config: Value = serde_json::from_str(&config).unwrap();
+    assert!(config.get("source_file").is_none());
+    assert!(config.get("source_format").is_none());
+}
+
+#[test]
 fn only_delimited_exports_become_repeat_sync_sources() {
     for (csv, kind) in [(COINTRACKING, "cointracking"), (BLOCKPIT, "blockpit")] {
         let xlsx = trade_workbook(csv);
@@ -476,7 +517,8 @@ fn only_delimited_exports_become_repeat_sync_sources() {
             let desk = fresh_book();
             let file = desk.base_path().join("trades");
             fs::write(&file, source).unwrap();
-            let (_, args) = folder_plan(&desk, &file);
+            let (plan, args) = folder_plan(&desk, &file);
+            assert_eq!(plan["items"][0]["save_sync_path"], repeatable);
             let result = apply_folder(&desk, &args);
             assert_eq!(
                 result["data"]["imported"],
@@ -504,13 +546,25 @@ fn only_delimited_exports_become_repeat_sync_sources() {
             }
             // Replaying the same bytes elsewhere must preserve the wallet's
             // configured source, even if the new filename suggests CSV.
-            let copy = desk.base_path().join("renamed.csv");
+            let directory = desk.base_path().join("later");
+            fs::create_dir(&directory).unwrap();
+            let copy = directory.join("renamed.csv");
             fs::write(&copy, source).unwrap();
-            let (plan, args) = folder_plan(&desk, &copy);
+            let (plan, args) = folder_plan(&desk, if repeatable { &directory } else { &copy });
             assert_eq!(plan["items"][0]["new_wallet"], false, "{plan}");
+            assert_eq!(plan["items"][0]["save_sync_path"], false);
             let result = apply_folder(&desk, &args);
             assert_eq!(result["data"]["imported"], 0, "{result}");
             assert_eq!(wallet_config(), config);
+            if !repeatable {
+                let before = desk.tables();
+                fs::write(&copy, trade_workbook(&csv.replace("2023-", "2025-"))).unwrap();
+                let (changed, args) = folder_plan(&desk, &copy);
+                assert_eq!(changed["files"][0]["status"], "ready", "{changed}");
+                assert_eq!(changed["review"], json!([1]), "{changed}");
+                assert_eq!(args["selected"], json!([]));
+                assert_eq!(desk.tables(), before);
+            }
         }
     }
 }
@@ -580,6 +634,11 @@ fn cli_plan_requires_explicit_confirmation_and_the_same_selection() {
     assert_eq!(planned["review"], json!([1, 3]));
     assert_eq!(planned["items"][0]["label"], "Blockpit");
     assert_eq!(planned["items"][1]["label"], "Ledger Live");
+    assert!(planned["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["save_sync_path"] == false));
     let token = planned["token"].as_str().unwrap();
     let chosen = ["--token", token, "--select", "2", "--select", "4"];
     assert!(!command("inbox-apply", &chosen).status.success());

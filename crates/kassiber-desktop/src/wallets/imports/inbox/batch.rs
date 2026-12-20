@@ -17,6 +17,7 @@ struct Entry {
     format: String,
     label: String,
     new_wallet: bool,
+    save_sync_path: bool,
     crypto: bool,
     #[serde(flatten)]
     counts: Counts,
@@ -293,7 +294,9 @@ fn line(app: &App, cx: &Cx<App>, tk: &Tk, entry: &Entry, on: bool) -> El {
         return row();
     };
     let file = tr("connections:inbox.number", &[("index", &index.to_string())]);
-    let target = t(if entry.new_wallet {
+    let target = t(if entry.save_sync_path {
+        "connections:inbox.batch.createSync"
+    } else if entry.new_wallet {
         "connections:inbox.batch.create"
     } else {
         "connections:inbox.batch.existing"
@@ -532,9 +535,9 @@ pub(super) fn view(app: &App, cx: &Cx<App>, tk: &Tk) -> Option<El> {
 pub(super) fn scene(app: &mut App) {
     let st = &mut app.wallets.imports.inbox;
     let mut plan: Plan = serde_json::from_value(json!({"token":"example","items":[
-        {"index":1,"format":"cointracking_csv","label":"CoinTracking","new_wallet":true,"crypto":false,"imported":362,"updated":0,"skipped":0},
-        {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":false,"crypto":false,"imported":123,"updated":4,"skipped":416},
-        {"index":4,"format":"bitvavo_csv","label":"Bitvavo","new_wallet":true,"crypto":true,"imported":107,"updated":0,"skipped":0}
+        {"index":1,"format":"cointracking_csv","label":"CoinTracking","new_wallet":true,"save_sync_path":false,"crypto":false,"imported":362,"updated":0,"skipped":0},
+        {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":false,"save_sync_path":false,"crypto":false,"imported":123,"updated":4,"skipped":416},
+        {"index":4,"format":"bitvavo_csv","label":"Bitvavo","new_wallet":true,"save_sync_path":true,"crypto":true,"imported":107,"updated":0,"skipped":0}
     ]})).expect("synthetic plan");
     plan.selected = [1, 3, 4].into();
     st.plan = Some(plan);

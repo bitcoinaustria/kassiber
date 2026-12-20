@@ -109,14 +109,18 @@ impl Job {
     ) -> Result<(Value, Value), AppError> {
         let src = &self.source;
         let path = src.path.to_str().ok_or_else(stale)?;
+        // A folder grants access for this import only. Repeat sync reads a
+        // directly selected delimited file and cannot replay a workbook.
+        let save_sync_path = self.existing.is_none()
+            && src.directly_selected
+            && !super::detect::has_zip_header(&src.bytes);
         let wallet = match &self.existing {
             Some(id) => id.clone(),
             None => {
-                // Only Smart Import can replay a screened workbook. File sync reads CSV.
-                let mut config = if super::detect::has_zip_header(&src.bytes) {
-                    json!({})
-                } else {
+                let mut config = if save_sync_path {
                     json!({"source_file":path,"source_format":src.format.name()})
+                } else {
+                    json!({})
                 };
                 if src.crypto {
                     config["asset_scope"] = json!("crypto");
@@ -187,6 +191,7 @@ impl Job {
             .ok_or_else(stale)?;
         let item = json!({
             "index": self.index, "format": src.format.name(), "label": self.label,
+            "save_sync_path": save_sync_path,
             "new_wallet": self.existing.is_none(), "crypto": Scope::of_wallet(conn, &wallet)? == Scope::Crypto,
             "imported": field("imported").as_u64().ok_or_else(stale)?,
             "updated": updated, "skipped": skipped
@@ -326,7 +331,11 @@ pub fn execute(
     for (&index, file) in &ready {
         let row = &scan.files[index - 1];
         let digest = row["digest"].as_str().ok_or_else(stale)?;
-        origins.push((index, file.path.to_str().ok_or_else(stale)?.to_owned()));
+        origins.push((
+            index,
+            file.path.to_str().ok_or_else(stale)?.to_owned(),
+            file.directly_selected,
+        ));
         if !recommended(row, index) {
             continue;
         }
@@ -372,7 +381,7 @@ pub fn execute(
     }
     let token = import::sha256_hex(
         json!([
-            "inbox-plan-v1",
+            "inbox-plan-v2",
             version,
             origins,
             scan.files,

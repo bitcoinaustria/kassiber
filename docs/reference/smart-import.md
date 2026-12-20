@@ -18,11 +18,18 @@ wallet or transaction. **Clear preview** returns to the manual source catalog.
 2. Choose **Import plan**. Kassiber runs the provider readers on a private
    in-memory copy of the active book. Check the existing or proposed wallet,
    asset scope and counts of new, updated and skipped transactions for each
-   file. A provider can refresh existing metadata or prices, even if a value
-   stays the same.
+   file. Check whether a new wallet will save the file path for sync.
+   A provider can refresh existing metadata or prices, even if a value stays
+   the same.
 3. Deselect any unwanted files. **Select all** covers every page. The import
    button confirms the selected files together. If the proposed destinations
    are wrong, go back and use the individual source setup instead.
+
+Confirming files found in a folder or its subfolders authorizes a one-time
+import. Only a delimited file selected directly can
+become a new wallet's sync source. A later sync reads the current contents
+of that path. Workbooks are always one-time imports. Existing wallets keep
+their sync settings.
 
 Kassiber rechecks the files and book at confirmation. It writes the selected
 wallets, transactions and import runs in one transaction. A stale plan, failed
@@ -49,6 +56,9 @@ kassiber --machine wallets inbox-plan --path ./exports
 ```
 
 Check `data.files`, then review the destinations and effects in `data.items`.
+An item with `save_sync_path` set to `true` will save the selected file path
+for future sync. Changing a folder argument to a file requires a new plan,
+even if both selections yield the same export.
 The indices in `data.review` require individual review. Use the exact
 `data.token` from the plan and repeat `--select` for each approved file.
 For example, after reviewing files 2 and 4 and setting `TOKEN` locally, run
@@ -118,8 +128,11 @@ fee and precision checks. It can plan whole exports for the following sources.
   and simple single-sheet XLSX tables with the same headings. Use complete
   exports. Workbooks need one visible table starting at A1 without hidden
   rows or columns, formulas, merged cells, comments or links. Stored values
-  determine amounts. New wallets save a CSV path for repeat sync only when
-  the source is a delimited file. Use Smart Import again for a newer workbook.
+  determine amounts. An exact replay can match the wallet from an active
+  import even if you renamed the workbook. If the workbook has changed and
+  no eligible match identifies the existing wallet, Smart Import leaves it
+  for individual review. Use the individual source setup to select the
+  intended wallet and a supported export.
 
 Mixed exports include the supported crypto assets, swap legs and fees.
 Existing wallets keep their asset scope. Missing prices stay unresolved.

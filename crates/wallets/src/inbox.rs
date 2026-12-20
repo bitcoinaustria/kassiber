@@ -67,6 +67,7 @@ impl Candidate {
 pub(super) struct SelectedFile {
     format: Format,
     path: PathBuf,
+    directly_selected: bool,
     bytes: Vec<u8>,
     tax_table: Option<Vec<Vec<String>>>,
     parsed: Vec<csv::Row>,
@@ -236,10 +237,10 @@ impl Scan {
             return self.reject("unreadable");
         }
         let item = detect::classify(&bytes);
-        self.record(item, path, &bytes);
+        self.record(item, path, &bytes, depth == 0);
     }
 
-    fn record(&mut self, item: Candidate, path: &Path, bytes: &[u8]) {
+    fn record(&mut self, item: Candidate, path: &Path, bytes: &[u8], directly_selected: bool) {
         let index = self.files.len() + 1;
         let mut row =
             json!({"index":index,"format":item.format,"status":item.status,"reason":item.reason});
@@ -280,6 +281,7 @@ impl Scan {
                             SelectedFile {
                                 format,
                                 path: path.to_path_buf(),
+                                directly_selected,
                                 bytes: bytes.to_vec(),
                                 tax_table: item.tax_table,
                                 parsed: item.parsed,

@@ -1021,8 +1021,8 @@ mod tests {
 
     fn proposed() -> Value {
         json!({"token":"verified","items":[
-            {"index":1,"format":"cointracking_csv","label":"Original wallet","new_wallet":false,"crypto":false,"imported":3,"updated":1,"skipped":4},
-            {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":true,"crypto":false,"imported":5,"updated":0,"skipped":0}
+            {"index":1,"format":"cointracking_csv","label":"Original wallet","new_wallet":false,"save_sync_path":false,"crypto":false,"imported":3,"updated":1,"skipped":4},
+            {"index":3,"format":"bitstamp_csv","label":"Bitstamp","new_wallet":true,"save_sync_path":false,"crypto":false,"imported":5,"updated":0,"skipped":0}
         ],"review":[2]})
     }
 
@@ -1090,7 +1090,7 @@ mod tests {
         deliver(&mut a, KIND, json!({"files":files,"truncated":false}));
         batch::request(&mut a);
         let items = (1..=120).map(|i| json!({
-            "index":i,"format":"cointracking_csv","new_wallet":true,"label":format!("History {i}"),
+            "index":i,"format":"cointracking_csv","new_wallet":true,"save_sync_path":false,"label":format!("History {i}"),
             "crypto":false,"imported":1,"updated":0,"skipped":0
         })).collect::<Vec<_>>();
         deliver(
