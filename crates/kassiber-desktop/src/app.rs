@@ -1425,6 +1425,7 @@ impl App {
                     | "wallets.detail.txs"
                     | "wallets.detail.txs_more"
             )
+            && !kind.starts_with("ui.wallets.inbox_")
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"

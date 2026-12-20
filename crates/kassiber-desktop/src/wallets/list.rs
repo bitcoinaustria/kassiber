@@ -967,7 +967,7 @@ pub fn sync_line(app: &App, tk: &Tk) -> El {
     r
 }
 
-/// `WalletsDashboardHeader`: the sync line, then a right-aligned `Add wallet` (`size="sm" h-8 gap-2 min-w-[112px]`).
+/// Keep the sync line visible when the two wallet actions wrap.
 fn header(app: &App, tk: &Tk) -> El {
     let label = t("connections:dashboard.addWallet");
     row()
@@ -975,19 +975,38 @@ fn header(app: &App, tk: &Tk) -> El {
         .justify_between()
         .center_y()
         .gap(tk.r(1.0))
+        .flex_wrap()
         .child(sync_line(app, tk))
         .child(
-            crate::ui::button::button(
-                tk,
-                "wallets-add",
-                crate::ui::button::Variant::Default,
-                crate::ui::button::Size::Sm,
-                Some(&I::PLUS),
-                &label,
-                true,
-            )
-            .min_w(112.0)
-            .on_press(|a: &mut App| super::add::open(a, None)),
+            row()
+                .center_y()
+                .gap(tk.r(0.5))
+                .flex_wrap()
+                .child(
+                    crate::ui::button::button(
+                        tk,
+                        "wallets-smart-import",
+                        crate::ui::button::Variant::Outline,
+                        crate::ui::button::Size::Sm,
+                        Some(&I::FILE_UP),
+                        &t("connections:inbox.title"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.navigate("/imports")),
+                )
+                .child(
+                    crate::ui::button::button(
+                        tk,
+                        "wallets-add",
+                        crate::ui::button::Variant::Default,
+                        crate::ui::button::Size::Sm,
+                        Some(&I::PLUS),
+                        &label,
+                        true,
+                    )
+                    .min_w(112.0)
+                    .on_press(|a: &mut App| super::add::open(a, None)),
+                ),
         )
 }
 

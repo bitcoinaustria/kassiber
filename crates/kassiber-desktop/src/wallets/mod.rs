@@ -143,7 +143,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn on_leave(app: &mut App, from: &str) {
     if from == "/imports" {
         // `selectedId`, the dialog's source.
-        app.wallets.imports = imports::State::default();
+        imports::leave(app);
     } else if from == "/connections" {
         app.wallets.account_groups = account_groups::State::default();
         // `kindFilter`, `statusFilter`, open menus.
