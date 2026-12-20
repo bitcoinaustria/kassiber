@@ -630,9 +630,11 @@ Other sources keep their existing tabs and monthly balance panel.
 The chart uses the local booked balances from `ui.reports.balance_history`.
 During a refresh the open wallet keeps its own last chart and transaction
 rows visible until the new results arrive. Switching wallets clears both.
-If an update fails and a chart is still available, a warning says its
-values may be out of date. If an unresolved collateral return blocks a
-report at any resolution, a link to Review replaces the chart.
+If a refresh of the same range fails, the last chart and its controls stay
+visible with a warning that the values may be out of date. The warning
+clears when the selected range loads successfully. If an unresolved
+collateral return blocks a report at any resolution, a link to Review
+replaces the chart.
 Bitcoin wallets chart only BTC. Liquid and other sources also count Liquid
 Bitcoin (LBTC or L-BTC). Other assets contribute neither quantity nor fiat value.
 On-chain wallets offer 24 hours, 7 days, 30 days, 1 year, 3 years and All as

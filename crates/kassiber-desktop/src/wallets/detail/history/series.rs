@@ -387,7 +387,7 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
     let previous = (same_wallet
         && old.workspace == workspace
         && old.bitcoin == bitcoin
-        && !old.failed()
+        && old.failure != Some(Failure::Collateral)
         && !old.points(d.range).is_empty())
     .then(|| Previous {
         range: d.range,
@@ -396,6 +396,7 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
     });
     d.history = History {
         wallet: d.wallet.clone(),
+        failure: previous.as_ref().and(old.failure),
         previous,
         at: now_secs() as i64,
         workspace,
@@ -447,7 +448,13 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
         }
         return;
     }
-    let want = h.interval(range);
+    // A failed monthly refresh leaves only the previous chart. A retry
+    // still needs monthly coverage before it can request a shorter range.
+    let want = if h.months.is_none() {
+        Interval::Month
+    } else {
+        h.interval(range)
+    };
     let same_bucket = want.bucket(h.at) == want.bucket(now);
     h.at = now;
     if h.pending
@@ -457,7 +464,6 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
         return;
     }
     h.pending = None;
-    h.previous = None;
     if h.series(want).is_none_or(|s| s.end != want.bucket(now)) {
         // A failed request for a new window must not look like a current
         // result from an earlier day or hour.
@@ -467,6 +473,9 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
             Interval::Month => h.months = None,
         }
         request(a, want);
+    } else {
+        h.previous = None;
+        h.failure = None;
     }
 }
 
@@ -485,26 +494,31 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     let d = &mut a.wallets.detail;
     let h = &mut d.history;
     h.pending = None;
-    let previous = h.previous.take();
     if !current
         || r.kind != KIND
         || r.error.is_some()
         || r.data["filters"]["wallet"] != d.wallet
         || r.data["filters"]["interval"] != interval.name()
     {
-        h.failure = Some(
-            if current && r.error.is_some() && r.error_detail["code"] == "loan_return_unresolved" {
-                Failure::Collateral
-            } else {
-                Failure::Read
-            },
-        );
+        let hold =
+            current && r.error.is_some() && r.error_detail["code"] == "loan_return_unresolved";
+        if !current || hold {
+            h.previous = None;
+        }
+        h.failure = Some(if hold {
+            Failure::Collateral
+        } else {
+            Failure::Read
+        });
         return;
     }
     let Some(series) = Series::parse(&r.data, interval, h.at, h.bitcoin) else {
         h.failure = Some(Failure::Read);
         return;
     };
+    // Compute coverage from the new series only. Keep the last displayed
+    // chart through ordinary errors and any required refinement.
+    let previous = h.previous.take();
     if interval == Interval::Month {
         // The last year can be flat even though an older wallet has a rich history.
         if h.workspace
@@ -826,6 +840,56 @@ mod tests {
         assert!(a.wallets.detail.history.failed());
         emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
         assert!(!a.wallets.detail.history.failed());
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_chart_and_options_until_recovery_or_a_hold() {
+        let mut a = new_wallet();
+        let at = a.wallets.detail.history.at;
+        emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
+        emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
+        choose(&mut a, Range::D7);
+        let options = a.wallets.detail.history.options();
+        let stale = |a: &App| {
+            let h = &a.wallets.detail.history;
+            assert!(matches!(h.failure, Some(Failure::Read)));
+            assert_eq!(h.points(Range::D7)[0].qty, 0.25);
+            assert_eq!(h.options(), options);
+        };
+        let fail = |a: &mut App, code: &str| {
+            drop_answers(a);
+            let id = a.pending.keys().next().unwrap().clone();
+            crate::app::tests::answer_error(
+                a,
+                &id,
+                json!({"code":code,"message":"Failed","retryable":true}),
+            );
+            a.pump();
+        };
+        load(&mut a);
+        a.wallets.detail.history.at = at;
+        fail(&mut a, "failed");
+        stale(&a);
+        choose(&mut a, Range::D7);
+        assert_eq!(a.sent.last().unwrap().1["interval"], "month");
+        stale(&a);
+        emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
+        emit(&mut a, "day", json!([{"asset":"BTC","quantity":"bad"}]));
+        stale(&a);
+        load(&mut a);
+        a.wallets.detail.history.at = at;
+        stale(&a);
+        emit(&mut a, "month", json!([row("2026-12-01", 0.5)]));
+        stale(&a);
+        emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
+        assert!(!a.wallets.detail.history.failed());
+        assert_eq!(a.wallets.detail.history.points(Range::D7)[0].qty, 0.5);
+        load(&mut a);
+        fail(&mut a, "loan_return_unresolved");
+        let h = &a.wallets.detail.history;
+        assert!(matches!(h.failure, Some(Failure::Collateral)));
+        assert!(h.previous.is_none());
+        assert!(h.points(Range::D7).is_empty());
     }
 
     #[test]

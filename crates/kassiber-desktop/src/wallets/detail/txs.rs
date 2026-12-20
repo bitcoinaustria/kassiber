@@ -288,8 +288,10 @@ fn amount_text(units: Option<i128>, asset: &str) -> String {
     let magnitude = n.unsigned_abs();
     let scale = 100_000_000_000;
     let raw = format!("{}.{:011}", magnitude / scale, magnitude % scale);
+    // Austrian amounts use a dot where plain counts use a nonbreaking space.
     let amount =
-        crate::review::model::format_exact_decimal(raw.trim_end_matches('0').trim_end_matches('.'));
+        crate::review::model::format_exact_decimal(raw.trim_end_matches('0').trim_end_matches('.'))
+            .replace('\u{a0}', ".");
     format!("{sign}{amount} {asset}")
 }
 
@@ -973,15 +975,18 @@ mod tests {
     fn non_bitcoin_amounts_localize_only_the_quantity_and_keep_every_digit() {
         use crate::i18n::{Lang, lang, set_lang};
         let previous = lang();
-        for (locale, decimal) in [
-            (Lang::De, ','),
-            (Lang::DeDe, ','),
-            (Lang::DeCh, '.'),
-            (Lang::En, '.'),
+        for (locale, group, decimal) in [
+            (Lang::De, '.', ','),
+            (Lang::DeDe, '.', ','),
+            (Lang::DeCh, '’', '.'),
+            (Lang::En, ',', '.'),
         ] {
             set_lang(locale);
-            let tx = json!({"asset":"USDT", "amountSat":150000000});
-            assert_eq!(parse_row(&tx).amount, format!("+ 1{decimal}5 USDT"));
+            let tx = json!({"asset":"USDT", "amountSat":100050000000_i64});
+            assert_eq!(
+                parse_row(&tx).amount,
+                format!("+ 1{group}000{decimal}5 USDT")
+            );
             let tx = json!({"asset":"USDC.E", "amountSat":"-123456789.123"});
             assert_eq!(
                 parse_row(&tx).amount,
