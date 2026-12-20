@@ -168,7 +168,7 @@ pub(super) fn receipt(
         );
     }
     if composing {
-        totals = totals.children(super::safety::comparison(tk, form, r));
+        totals = totals.children(super::comparison::view(a, tk, form, r));
     }
     if form.step() <= 1 {
         totals = totals.children(super::safety::notice(tk, form, r));

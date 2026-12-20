@@ -77,6 +77,7 @@ pub(super) struct Quote {
     due: Option<Instant>,
     pending: Option<Ticket>,
     pub view: Option<(Value, Proposal)>,
+    pub(super) comparison: Option<comparison::State>,
     pub error: Option<String>,
     selection: Option<(Ticket, Value)>,
 }
@@ -260,7 +261,7 @@ pub(super) fn poll(a: &mut App, tx: &mut Tx) -> bool {
     false
 }
 
-fn pool<'a>(a: &'a App, f: &'a Form) -> Option<&'a Value> {
+pub(super) fn pool<'a>(a: &'a App, f: &'a Form) -> Option<&'a Value> {
     f.source.as_ref().or_else(|| a.wallets.detail.utxos.ready())
 }
 

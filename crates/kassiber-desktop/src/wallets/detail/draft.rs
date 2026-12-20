@@ -3,6 +3,7 @@ mod accelerate;
 mod batch;
 pub(crate) use accelerate::open as accelerate_transaction;
 mod coins;
+mod comparison;
 mod compose;
 mod diagram;
 pub(in crate::wallets) mod exchange;
@@ -1049,6 +1050,7 @@ pub(super) fn on_reply(a: &mut App, r: &Reply) {
         || queue::on_reply(a, r)
         || fees::on_reply(a, r)
         || fiat::on_reply(a, r)
+        || comparison::reply(a, r)
         || quote::on_reply(a, r)
     {
         return;

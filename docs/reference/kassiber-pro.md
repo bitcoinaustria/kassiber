@@ -540,10 +540,12 @@ Expand **Network fee** for fee options and mempool estimates. Open
 **Coin control and options** to inspect inputs and spending rules.
 For a single external payment at a fee rate, the preview flags the link
 created by spending several inputs together. If one selected input covers
-the payment and current fee, **Try this input alone** keeps the smallest
-qualifying input and switches to manual selection. The local builder must
-recalculate fees, change and policy checks. Review the new preview or
-change the inputs in coin control. This action never approves a payment.
+the payment and current fee, **Compare with one input** asks the local builder
+for a second quote using the smallest qualifying input. The preview compares
+fees and change for the same recipient and amount. The current selection and
+total stay in place until you choose **Use input** with the proposed number.
+**Keep selection** dismisses the comparison. Applying it switches to manual
+selection and rebuilds the preview. Neither action approves a payment.
 
 During signing, wide windows show keys, USB devices and PSBT exchange
 beside the transaction details. Narrow windows show signing options first.
