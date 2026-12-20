@@ -100,6 +100,11 @@ the sync.
 
 ## File exports
 
+[Smart Import](smart-import.md) passes screened CSV contents directly into
+the registered reader. The dedicated import can also supply a file path
+for formats such as Bitfinex archives. Both paths use the same event mapper.
+Voided payments require the dedicated reader's comparison with the wallet.
+
 An exchange's file exports are `FileFormat`s in its `Descriptor`: the import
 format, which assets the parser reads (an export may hold every asset where
 the API reads only BTC, as Binance's Transaction History does) and the

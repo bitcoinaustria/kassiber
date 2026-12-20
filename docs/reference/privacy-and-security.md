@@ -770,6 +770,22 @@ may reveal sensitive data even when the history is encrypted. The sale
 handoff omits party names and payment instructions, but dates,
 amounts and repeated keys may be linkable. Nothing is sent automatically.
 
+## Selected exports
+
+[Smart Import](smart-import.md) reads only files and folders explicitly
+chosen by the user in the native desktop or named on the CLI. Keep backups,
+signing material and unrelated private data out of the selection. Inspection
+is bounded and offline. It never runs OCR, calls a model, starts a sync or
+attaches the file. The result uses file numbers and omits paths, file names
+and raw rows. Treat the returned content digests as sensitive.
+
+Planning uses a temporary in-memory copy of the active book. The desktop
+keeps paths, wallet labels and the plan token in the import screen and
+discards the selection on navigation. No path-based inbox operation is
+available to chat or MCP. After confirmation, ordinary import storage rules
+apply, including source paths in new wallet configuration, file names and
+hashes in import runs, and original provider rows in the book.
+
 ## Local storage
 
 Fresh installs use `$XDG_DATA_HOME/kassiber` on Linux (falling back to
