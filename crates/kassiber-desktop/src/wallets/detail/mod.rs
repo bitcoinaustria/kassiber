@@ -1428,6 +1428,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-spending-exposure", |a| {
         open_wallet(a, SPENDING);
+        // The bundled demo uses an address list for Spending. Give only the
+        // synthetic scene's connection the descriptor tab its sample rows need.
+        if let Some(wallet) = a
+            .reads
+            .get_mut("ui.overview.snapshot")
+            .and_then(|r| r.data["connections"].as_array_mut())
+            .and_then(|rows| rows.iter_mut().find(|c| c["id"] == a.wallets.detail.wallet))
+        {
+            wallet["kind"] = json!("descriptor");
+        }
         addresses::exposure::scene(a);
     }),
     ("wallets-detail-spending-address-export", |a| {
