@@ -1063,7 +1063,7 @@
     "sourceAria": "Pricing source",
     "manualOverride": "Manual price override",
     "manualOverrideHint": "Saves a reviewed price source and exact manual rate/value to the transaction row. Reprocess journals after saving.",
-    "manualBasis": "Enter a rate or a total. Network fees are separate from sale proceeds.",
+    "manualBasis": "Enter a rate or a total. Exclude network fees from sale proceeds. Enter only the rate if the debit is entirely fees or the included fee is unknown.",
     "automatic": "Automatic",
     "currency": "Currency",
     "pricePerBtc": "Price / BTC",

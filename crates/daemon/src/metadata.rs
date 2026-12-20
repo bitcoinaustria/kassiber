@@ -259,14 +259,18 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     }
     let command = match kind {
         "ui.transactions.metadata.update" => {
-            let pricing_fields = [
+            let source = get(args, "pricing_source_kind");
+            let valuation = [
                 "fiat_currency",
                 "fiat_rate",
                 "fiat_value",
-                "pricing_source_kind",
                 "pricing_quality",
-                "pricing_external_ref",
-            ];
+            ]
+            .iter()
+            .any(|key| get(args, key).is_some());
+            let evidence = get(args, "pricing_external_ref")
+                .filter(|_| !valuation && source.is_none_or(|kind| kind == &s("manual_override")));
+            let reprice = valuation || (source.is_some() && evidence.is_none());
             let value = |key| get(args, key).cloned().unwrap_or(Value::Null);
             Command::Update(Box::new(GroupedUpdate {
                 transaction: required(args, "transaction", "transaction id")?,
@@ -275,18 +279,16 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 note: get(args, "note").cloned(),
                 tags: get(args, "tags").cloned(),
                 excluded: get(args, "excluded").cloned(),
-                pricing: pricing_fields
-                    .iter()
-                    .any(|key| get(args, key).is_some())
-                    .then(|| PricingUpdate {
-                        fiat_currency: value("fiat_currency"),
-                        fiat_rate: value("fiat_rate"),
-                        fiat_value: value("fiat_value"),
-                        source_kind: value("pricing_source_kind"),
-                        quality: value("pricing_quality"),
-                        external_ref: value("pricing_external_ref"),
-                        method: Value::Null,
-                    }),
+                pricing_evidence: evidence.cloned(),
+                pricing: reprice.then(|| PricingUpdate {
+                    fiat_currency: value("fiat_currency"),
+                    fiat_rate: value("fiat_rate"),
+                    fiat_value: value("fiat_value"),
+                    source_kind: value("pricing_source_kind"),
+                    quality: value("pricing_quality"),
+                    external_ref: value("pricing_external_ref"),
+                    method: Value::Null,
+                }),
                 review_status: get(args, "review_status").cloned(),
                 taxable: get(args, "taxable").cloned(),
                 at_regime: get(args, "at_regime").cloned(),

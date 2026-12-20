@@ -1083,7 +1083,7 @@
     "sourceAria": "Bewertungsquelle",
     "manualOverride": "Manuelle Bewertung",
     "manualOverrideHint": "Überschreibt den automatischen Marktkurs für diese Transaktion. Verarbeite die Journale nach dem Speichern erneut.",
-    "manualBasis": "Kurs oder Gesamtwert eingeben. Die Netzwerkgebühr zählt beim Verkauf separat.",
+    "manualBasis": "Gib den Kurs oder den Gesamtwert ein. Beim Verkauf zählt der Erlös ohne Netzwerkgebühr. Gib nur den Kurs ein, wenn die Abbuchung eine reine Gebühr ist oder die enthaltene Gebühr unbekannt ist.",
     "automatic": "Automatisch",
     "currency": "Währung",
     "pricePerBtc": "Preis / BTC",

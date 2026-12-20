@@ -100,7 +100,11 @@ A price operation requires exactly one of `fiat_rate` or `fiat_value`, as an exa
 decimal string in the book's fiat currency (the cases' `fiat_currency`), plus an
 audit reason. Convert a receipt in another currency first and say so in the reason.
 For a sale, `fiat_value` is the proceeds for the principal, excluding the
-network fee even if the wallet debit includes it. Use a rate for a fee-only debit.
+network fee even if the wallet debit includes it. Use a rate for a fee-only
+debit or an included fee of unknown size. To change only the evidence for
+an existing manual price, use `ui.transactions.metadata.update` with
+`pricing_source_kind` set to `manual_override` and `pricing_external_ref`.
+Omit rate, total, currency and quality so the stored price stays exact.
 A `price_currency_mismatch` case is a row priced in another currency than the
 book's (its detail names both); only a price override in the book's currency
 releases it, and Kassiber never converts the stored price. `exclude` requires `transaction_id` and a

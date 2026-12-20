@@ -599,18 +599,27 @@ pub fn save_args(id: &str, d: &Draft, base: &Draft, source_tags: &[String], scop
     if d.kind != base.kind {
         args["kind"] = json!(d.kind);
     }
+    // The baseline holds display numbers. A rate can be rounded, and a
+    // fee's displayed value can be calculated even when no total is stored.
     let pricing_changed = d.pricing_source_kind != base.pricing_source_kind
         || d.pricing_quality != base.pricing_quality
         || d.manual_currency != base.manual_currency
         || d.manual_price != base.manual_price
-        || d.manual_value != base.manual_value
-        || d.manual_source != base.manual_source;
+        || d.manual_value != base.manual_value;
     if pricing_changed {
-        args["pricing_source_kind"] = json!(d.pricing_source_kind);
         args["pricing_quality"] = json!(d.pricing_quality);
         args["fiat_currency"] = json!(d.manual_currency.trim().to_uppercase());
         args["fiat_rate"] = decimal_text(&d.manual_price).map_or(Value::Null, |v| json!(v));
         args["fiat_value"] = decimal_text(&d.manual_value).map_or(Value::Null, |v| json!(v));
+    }
+    if pricing_changed || d.manual_source != base.manual_source {
+        // Older daemons reject a manual source without a price. Sending
+        // the reference alone to one of them would clear the valuation.
+        args["pricing_source_kind"] = if pricing_changed {
+            json!(d.pricing_source_kind)
+        } else {
+            json!("manual_override")
+        };
         args["pricing_external_ref"] = if d.manual_source.trim().is_empty() {
             Value::Null
         } else {
@@ -672,10 +681,26 @@ mod tests {
         assert_eq!(a["pricing_external_ref"], Value::Null);
     }
 
-    /// An older tab that only changed a tag sends only the tags: its stale note and exclusion
-    /// do not overwrite what was saved elsewhere since.
-    /// An outgoing row's value is signed; the editor and a source-only change send the
-    /// magnitude the backend stores (it refuses a negative value).
+    #[test]
+    fn editing_evidence_never_submits_display_prices() {
+        for (kind, rate, eur) in [("Sell", 216666.66666666666, -650.0), ("Fee", 65000.0, 6.5)] {
+            let base = baseline(&json!({
+                "type":kind, "rate":rate, "eur":eur, "pricingSourceKind":"manual_override",
+                "pricingQuality":"exact", "pricingExternalRef":"old"
+            }));
+            let mut draft = base.clone();
+            for (reference, expected) in [(" receipt ", json!("receipt")), ("", Value::Null)] {
+                draft.manual_source = reference.into();
+                let args = save_args("t1", &draft, &base, &[], Value::Null);
+                assert_eq!(
+                    args,
+                    json!({"transaction":"t1","expected_scope":null,"pricing_source_kind":"manual_override","pricing_external_ref":expected})
+                );
+            }
+        }
+    }
+
+    /// Converting an outgoing row to manual pricing uses the magnitude.
     #[test]
     fn an_outgoing_row_prices_by_magnitude() {
         let mut r = row();

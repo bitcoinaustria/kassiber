@@ -615,6 +615,8 @@ and the transaction editor. Existing prices and imported valuations
 stay as recorded. Check older manual totals against the payment before
 correcting them. Enter only a unit rate if the debit is entirely fees or
 the wallet included a fee without reporting its amount.
+Changing or clearing only the evidence reference on a manual price leaves
+the exact rate and proceeds untouched, including an absent total.
 
 Each row explains itself: `category`, `blocks_reports`, the `root` for rows
 that only follow from another transaction, `evidence` and the next `actions`
