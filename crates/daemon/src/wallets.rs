@@ -62,6 +62,10 @@ pub(super) fn handle(
                 "Select one public wallet export for this Bitcoin network",
             )
         };
+        let fields = 1 + usize::from(get(args, "script_type").is_some());
+        if !matches!(args, Value::Dict(pairs) if pairs.len() == fields) {
+            return Err(invalid().into());
+        }
         let binding = daemon
             .book_mut()?
             .service("ui.networks.binding", &dict::<&str>([]))?;
@@ -77,7 +81,9 @@ pub(super) fn handle(
         let input = crate::imports::optional_string(args, "wallet_material")?;
         let script = crate::imports::optional_string(args, "script_type")?;
         let accounts = match (file, input) {
-            (Some(path), None) if script.is_none() => {
+            (Some(path), None)
+                if fields == 1 && get(args, "source_file") == Some(&s(path.as_str())) =>
+            {
                 public_reader::read_file(std::path::Path::new(&path), network)
             }
             (None, Some(text)) => public_reader::read(text.as_bytes(), network),

@@ -137,6 +137,9 @@ pub fn review_public(
     let mut reviews = vec![];
     for account in accounts {
         let bare = account.starts_with("xpub") || account.starts_with("tpub");
+        if !bare && script_type.is_some() {
+            return Err(invalid());
+        }
         if bare && script_type.is_none() {
             return Ok(dict([("bare_key", s(account))]));
         }

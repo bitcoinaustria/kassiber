@@ -503,6 +503,8 @@ fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
         serde_json::json!({"source_file":file}),
         serde_json::json!({"source_file":file,"expected_scope":{"profile_id":"other","workspace_id":"w"}}),
         serde_json::json!({"source_file":file,"expected_scope":scope,"wallet_material":policy}),
+        serde_json::json!({"source_file":file,"expected_scope":scope,"network":"signet"}),
+        serde_json::json!({"source_file":format!("{} ",file.display()),"expected_scope":scope}),
     ] {
         assert_eq!(kind_of(&desk.ask(KIND, &bad.to_string())), "error");
     }
