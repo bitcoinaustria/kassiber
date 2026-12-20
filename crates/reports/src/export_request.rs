@@ -1112,7 +1112,8 @@ mod tests {
             assert!(tables.contains(&"e1kv_kennzahlen"));
             assert!(!doc.sections.iter().any(|s| s.id == "summary"));
             let prepared =
-                austrian_pdf::prepare(conn, &workspace, &profile, &args, &Fixed).unwrap();
+                artifact_csv::prepare(conn, "reports.export-austrian-e1kv-pdf", &args, &Fixed)
+                    .unwrap();
             assert_eq!(
                 artifact_csv::list(value(&prepared.metadata, "sections"))
                     .contains(&s("bestandsuebersicht")),
@@ -1130,6 +1131,33 @@ mod tests {
             .unwrap();
             assert_eq!(int(&layout, "pages"), int(&prepared.metadata, "pages"));
         }
+
+        let mut args = base;
+        replace(&mut args, "include_snapshot", Value::Bool(true));
+        replace(&mut args, "privacy_mode", Value::Bool(true));
+        let (_, private) =
+            austrian_pdf::pdf_document(conn, &workspace, &profile, &args, &Fixed).unwrap();
+        let appendix = private.sections.last().unwrap();
+        assert_eq!(appendix.id, "holdings");
+        let content = format!("{:?}", appendix.blocks);
+        assert!(!content.contains("Cold") && !content.contains("Hot"));
+
+        // Adding the appendix never authorizes a stale filing or preview.
+        conn.execute_batch("UPDATE profiles SET journal_input_version=8 WHERE id='p'")
+            .unwrap();
+        let refusal =
+            artifact_csv::prepare(conn, "reports.export-austrian-e1kv-pdf", &args, &Fixed)
+                .unwrap_err();
+        assert_eq!(refusal.code, "app_error");
+        let request = dict([
+            ("report", s("austrian_e1kv")),
+            ("page", Value::Int(1.into())),
+            ("options", args),
+        ]);
+        assert_eq!(
+            preview_layout(conn, &request, &Fixed).unwrap_err().code,
+            refusal.code
+        );
     }
 
     #[test]
