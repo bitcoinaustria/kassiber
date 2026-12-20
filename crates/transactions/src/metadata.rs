@@ -470,15 +470,20 @@ pub fn execute(conn: &Connection, scope: &Scope<'_>, command: &Command) -> Resul
             field,
             source,
             reason,
-        } => history::revert(
-            conn,
-            scope,
-            transaction,
-            event,
-            field.as_deref(),
-            source,
-            reason.as_deref(),
-        ),
+        } => atomic(conn, || {
+            // Hold the writer across the history lookup, payment reservation
+            // check and forward edit. A second writer cannot change the trade
+            // between validation and reversal.
+            history::revert(
+                conn,
+                scope,
+                transaction,
+                event,
+                field.as_deref(),
+                source,
+                reason.as_deref(),
+            )
+        }),
         _ => edit(conn, scope, command),
     }
 }

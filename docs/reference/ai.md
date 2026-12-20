@@ -2149,10 +2149,22 @@ one failed, so the model fixes the named rule instead of retrying variants
 A review or custody plan/apply failure the domain did not code reaches the
 model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
-`ui_review_plan` is the what-if path and the batch path. It applies up to 50
-typed operations to an in-memory copy of the book and never persists, so it
-needs no consent; `ui_review_apply` applies the unchanged artifact atomically on
-one consent. The artifact's `before`/`after` carry per-year realized gain/loss,
+`ui_review_plan` previews up to 50 ordinary operations on an in-memory copy.
+With full agent access a dedicated batch can instead hold up to 250
+[exact transfers](custody-resolution.md#review-operations). A single
+`{"type":"pair_exact","limit":100}` in `operations` lets the book choose the
+eligible pairs locally. Reduce the limit if the expanded artifact exceeds
+the 65,536-character AI argument budget.
+
+For these exact batches, grouped P2P payments and single coarse-price acceptance operations,
+built-in chat returns counts, the tax delta and
+an artifact digest to the model. Chat retains the complete preview for the
+current turn and resolves the digest before validation, consent and audit.
+The next plan or apply retires that reference. External callers including
+MCP must pass the complete unchanged artifact.
+
+Planning needs no consent. One approval of `ui_review_apply` applies the
+unchanged artifact atomically. The artifact's `before`/`after` carry per-year realized gain/loss,
 income and, for Austrian EUR books, Kennzahlen and the core's indicative tax
 (withheld while report blockers remain), and `delta` lists the years that
 change. The model answers "what does this change do to my taxes?" from that,
@@ -2373,6 +2385,12 @@ and two consent-gated writes. `ui_source_funds_bank_lines_p2p` compares a
 known payment or estimates the historical market value of a possible trade
 using local quotes. Without payment evidence, the amount paid and premium
 remain unknown. The estimate grants no ownership or tax basis.
+With full access, compare up to 250 payments and use the
+[P2P selector](daemon.md#desktop-invoke-contract) in a dedicated review plan.
+The normal 65,536-character input cap applies to the selector.
+Expanded multi-payment artifacts have a 1,000,000-character replay limit.
+Only consent to the exact plan records a payment or an advisory estimate.
+Read `history: true` for active decisions and premium coverage.
 `ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;
 every bank-statement result the assistant sees is projected first: IBANs
@@ -2560,6 +2578,15 @@ can include unrelated transactions. Inspect its members, split exceptions
 and check the transaction context before asking about common evidence.
 In chat, use `ui_review_request_input` for selected cases only. The existing
 plan, approval and receipt workflow governs any later accounting changes.
+
+With full agent access, the assistant can [plan one finding with
+exceptions](custody-resolution.md#review-operations) across every page. For
+example, ask it to preview exact transfers for one wallet in a date range
+and leave the disputed transaction untouched. The matcher checks for
+alternatives across the book before narrowing to the group. A separate
+price plan is available when you have accepted the approximate prices for
+that group. Check the count and effects before approving once. A missing
+or stale group needs a fresh investigation.
 
 At the turn budget, the visible review checkpoint includes the filters,
 the last page's finding IDs and the continuation cursor. Keep going can

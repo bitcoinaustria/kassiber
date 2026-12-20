@@ -665,6 +665,14 @@ fees and benchmark coverage. A candidate is a question for the owner.
 Confirm the economics separately before considering a provenance link.
 Never pass a candidate to bank-line acceptance as an exact suggestion.
 
+Compare up to 250 known payments with `payments` and `days`. For confirmed
+economics, plan one `p2p_batch` with the same fields, `expected_fingerprint`
+from the response and optional `except_transaction_ids`. Only unique
+matches qualify. Alternatively copy a returned `p2p_trade` operation.
+Set the platform only if known. Show the exact proposal for one approval.
+A null payment saves only a market estimate. Use `history: true` for
+annual premium coverage and `retract_operation` for a saved estimate.
+
 Target-anchored proof-of-source workflow: pick the outgoing target
 transaction (e.g. a planned exchange sale), link upstream funding evidence,
 review gates, then export a PDF rendered only from a saved immutable case

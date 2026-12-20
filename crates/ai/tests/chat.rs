@@ -174,6 +174,21 @@ impl Book for FakeBook<'_> {
         self.log.push("audit".into(), audit.clone());
         Ok(audit.clone())
     }
+    fn review(
+        &mut self,
+        kind: &str,
+        arguments: &Value,
+        full_access: bool,
+    ) -> Result<Value, ToolError> {
+        assert!(full_access);
+        self.log.push(kind.into(), arguments.clone());
+        match kind {
+            "ui.review.plan" => Ok(exact_transfer_plan()),
+            "ui.review.apply" => Ok(load(r#"{"id":"receipt-1","status":"verified"}"#)),
+            _ => panic!("unexpected review call {kind}"),
+        }
+    }
+
     fn review_consent_preview(
         &mut self,
         arguments: &Value,
@@ -417,6 +432,75 @@ fn an_allowed_write_runs_through_the_mutating_executor() {
         })
         .collect();
     assert_eq!(announced, [s("required"), s("required")]);
+}
+
+fn exact_transfer_plan() -> Value {
+    let effects = load(
+        r#"{"entries_count":0,"quarantine_count":0,"quarantines":[],"wallet_holdings":[],"report_ready":true,"journal_digest":"test","tax":{}}"#,
+    );
+    let operations = (0..120)
+        .map(|i| {
+            dict([
+                ("type", s("pair")),
+                ("exact_match", Value::Bool(true)),
+                ("out_transaction_id", s(&format!("local-send-{i}"))),
+                ("in_transaction_id", s(&format!("local-receive-{i}"))),
+                ("policy", s("carrying-value")),
+                ("pair_kind", s("chain-swap")),
+                ("reason", s("Exact match")),
+            ])
+        })
+        .collect();
+    dict([
+        ("schema_version", 1.into()),
+        ("workspace_id", s("w1")),
+        ("profile_id", s("p1")),
+        ("base_input_version", 1.into()),
+        ("operations", Value::List(operations)),
+        ("before", effects.clone()),
+        ("after", effects),
+        ("delta", load("{}")),
+        ("digest", s(&"a".repeat(64))),
+    ])
+}
+
+#[test]
+fn one_chat_consent_binds_the_full_local_batch_without_repeating_the_legs() {
+    let provider = ScriptedProvider::new().unwrap();
+    let reference = dict([
+        ("artifact", dict([("digest", s(&"a".repeat(64)))])),
+        ("idempotency_key", s("batch")),
+    ]);
+    provider.queue("POST","responses",vec![
+        responses(&[function_call_with("plan","ui_review_plan",r#"{"operations":[{"type":"pair_exact","limit":120}],"expected_input_version":1}"#)],None),
+        responses(&[function_call_with("apply","ui_review_apply",&dumps(&reference))],None),
+        answer("ok"),
+    ]);
+    let registry = ActiveChats::default();
+    let mut host = Host::new();
+    host.on_record = Some(answer_consent(&registry, "apply", "allow_once"));
+    Worker::new(turn(&provider, &registry, TOOLS)).run(&mut host);
+    for id in ["plan", "apply"] {
+        let result = host.result(id);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+    }
+    let entries = host.reads.log.entries();
+    assert_eq!(
+        host.reads.log.operations(),
+        ["ui.review.plan", "review_preview", "ui.review.apply"]
+    );
+    assert_eq!(get(&entries[1].1, "artifact"), Some(&exact_transfer_plan()));
+    assert_eq!(entries[1].1, entries[2].1);
+    assert_eq!(
+        host.records
+            .iter()
+            .filter(|r| get(r, "kind") == Some(&s("ai.chat.tool_consent_required")))
+            .count(),
+        1
+    );
+    let bodies = provider.bodies("responses");
+    let followup = String::from_utf8_lossy(&bodies[1]);
+    assert!(followup.contains("exact_transfers") && !followup.contains("local-send-"));
 }
 
 #[test]

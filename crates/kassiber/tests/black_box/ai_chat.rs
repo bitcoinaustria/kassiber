@@ -257,6 +257,126 @@ fn undo_calls(body: &[u8], call_ids: &[&str]) -> Reply {
     responses(calls, None)
 }
 
+/// The write transcript predates payment comparisons and bulk
+/// reviews. Compare the full live schemas on the wire, then undo just those
+/// extensions for the historical request and byte-count assertions.
+fn review_schema_changes() -> Vec<(String, String)> {
+    use kassiber_ai::catalog::get_tool;
+    use kassiber_envelope::s;
+    use kassiber_pyjson::{Key, Value as Py};
+
+    fn field<'a>(v: &'a mut Py, key: &str) -> &'a mut Py {
+        let Py::Dict(fields) = v else {
+            panic!("missing {key}")
+        };
+        &mut fields
+            .iter_mut()
+            .find(|(k, _)| *k == Key::from(key))
+            .unwrap()
+            .1
+    }
+    fn remove(v: &mut Py, keys: &[&str]) {
+        let Py::Dict(fields) = v else {
+            panic!("expected properties")
+        };
+        for key in keys {
+            let i = fields
+                .iter()
+                .position(|(k, _)| *k == Key::from(*key))
+                .unwrap();
+            fields.remove(i);
+        }
+    }
+    fn batch(ops: &mut Py) {
+        let limit = field(ops, "maxItems");
+        assert_eq!(*limit, Py::from(250));
+        *limit = Py::from(50);
+    }
+    let dump = |v: &Py| kassiber_pyjson::dumps(v, &Default::default()).unwrap();
+    let mut changes = Vec::new();
+    for (name, expected) in [
+        (
+            "ui.review.plan",
+            "d88da65031113957b5ca26c3888eb389bf2a6d6436b718b59742effed484a25f",
+        ),
+        (
+            "ui.review.apply",
+            "34142c937caefa22cd2bb7136240202c35c2d85f2b45704c644a37652f4e3c61",
+        ),
+    ] {
+        let tool = get_tool(name).unwrap();
+        let live = tool.to_responses_tool();
+        assert_eq!(
+            kassiber_transfers::review_operations::digest(&live).unwrap(),
+            expected,
+            "{name}"
+        );
+        let mut old = live.clone();
+        // The chat-only digest shortcut does not change the executor schema.
+        if name == "ui.review.apply" {
+            *field(&mut old, "parameters") = tool.parameters.clone();
+        }
+        let props = field(field(&mut old, "parameters"), "properties");
+        match name {
+            "ui.review.plan" => {
+                let ops = field(props, "operations");
+                batch(ops);
+                let items = field(field(ops, "items"), "properties");
+                remove(
+                    items,
+                    &[
+                        "limit",
+                        "payments",
+                        "days",
+                        "platform",
+                        "receipt_id",
+                        "trade",
+                        "investigation",
+                        "except_transaction_ids",
+                        "exact_match",
+                    ],
+                );
+                let Py::List(kinds) = field(field(items, "type"), "enum") else {
+                    panic!("expected operation types")
+                };
+                for kind in ["pair_exact", "p2p_batch", "p2p_trade", "p2p_retract"] {
+                    kinds.remove(kinds.iter().position(|v| v == &s(kind)).unwrap());
+                }
+                let Py::Str(ids) = field(field(items, "transaction_ids"), "description") else {
+                    panic!("expected ID guidance")
+                };
+                *ids = ids.as_str().unwrap().replace("Without transaction_ids or investigation the plan names every such case in the book.", "Omit to accept every such case; the plan names them.").into();
+                let Py::Str(fp) = field(field(items, "expected_fingerprint"), "description") else {
+                    panic!("expected fingerprint guidance")
+                };
+                *fp = fp
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix(
+                        "For p2p_batch copy expected_fingerprint from the compared payments. ",
+                    )
+                    .unwrap()
+                    .into();
+                let (before, bulk) = tool
+                    .description
+                    .split_once("For a large book use operations ")
+                    .unwrap();
+                let (_, after) = bulk
+                    .split_once("Use smaller batches if the tool size limit requires it. ")
+                    .unwrap();
+                *field(&mut old, "description") = s(format!("{before}{after}"));
+            }
+            "ui.review.apply" => batch(field(
+                field(field(props, "artifact"), "properties"),
+                "operations",
+            )),
+            _ => unreachable!(),
+        }
+        changes.push((dump(&live), dump(&old)));
+    }
+    changes
+}
+
 #[test]
 fn test_writes_ask_apply_and_undo_through_the_executor() {
     let sandbox = book();
@@ -362,9 +482,7 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             turn("process", Some("full_access"), vec![]),
         ],
     );
-    // Keep the frozen write/consent transcript byte-exact. Verify the two
-    // later read schema additions on every real request, then project just
-    // those bytes and their receipt costs out of the historical comparison.
+    // Verify every schema change on every request before comparing with the transcript.
     use kassiber_ai::catalog::get_tool;
     use kassiber_envelope::get;
     let p2p = get_tool("ui.source_funds.bank_lines.p2p")
@@ -376,12 +494,25 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
         "investigation",
     )
     .unwrap();
+    use kassiber_transfers::review_operations::digest;
+    assert_eq!(
+        digest(&p2p).unwrap(),
+        "e0815bdc3b2d812ca2bccd3e905e30f1cc046768e4a63c5003811b4e03ba43d6"
+    );
+    assert_eq!(
+        digest(query).unwrap(),
+        "8483ac81e21ee82f20a681898a870b994d61b58f39e1ebad695d0dbd7a11e0b1"
+    );
     let dump = |v| kassiber_pyjson::dumps(v, &Default::default()).unwrap();
     let additions = [
         format!(", {}", dump(&p2p)),
         format!(", \"investigation\": {}", dump(query)),
     ];
-    let extra: usize = additions.iter().map(String::len).sum();
+    let changes = review_schema_changes();
+    let mut extra: usize = additions.iter().map(String::len).sum();
+    for (live, old) in &changes {
+        extra = extra + live.len() - old.len();
+    }
     let mut sent = String::new();
     let requests = provider.requests();
     assert_eq!(requests.len(), 7);
@@ -391,17 +522,29 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             assert_eq!(body.matches(added).count(), 1);
             body = body.replacen(added, "", 1);
         }
+        for (live, old) in &changes {
+            assert_eq!(body.matches(live).count(), 1);
+            body = body.replacen(live, old, 1);
+        }
+        assert_eq!(request.body.len() - body.len(), extra);
         let _ = writeln!(
             sent,
             "{} {} {:?}\n{}",
             request.method, request.path, request.authorization, body
         );
     }
+    let mut start = 0;
     for (rid, rounds) in [("r3", 3), ("r4", 2), ("r5", 2)] {
         let receipt = &records[rid].last().unwrap()["data"]["provenance"]["privacy_receipt"];
         assert_eq!(receipt["egress_records"], rounds);
         assert_eq!(receipt["advertised_tool_count"], 202);
         let bytes = receipt["egress_bytes_out"].as_u64().unwrap() as usize;
+        let sent_bytes: usize = requests[start..start + rounds]
+            .iter()
+            .map(|r| r.body.len())
+            .sum();
+        assert_eq!(bytes, sent_bytes, "{rid}");
+        start += rounds;
         let prior = bytes - rounds * extra;
         t.mask(move |text| {
             text.replace(

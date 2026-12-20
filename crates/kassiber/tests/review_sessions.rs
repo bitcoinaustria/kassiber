@@ -451,3 +451,237 @@ fn review_legacy_repair_apply_stores_the_same_rows_on_every_run() {
 }
 
 // --- the review CLI leaves (ReviewCliParity) ---
+
+#[test]
+fn one_approval_covers_hundreds_of_exact_transfer_legs() {
+    let desk = review_desk(
+        "bulk-exact",
+        &(review_seed() + include_str!("investigation/exact.sql")),
+    );
+    let suggestions = desk.ask("ui.transfers.suggest", "{}");
+    let rows = list(&suggestions, &["data", "candidates"]);
+    assert_eq!(rows.len(), 120, "{:?}", rows.first());
+    let operations = (1..=120).map(|i| format!(r#"{{"type":"pair","out_transaction_id":"send-{i}","in_transaction_id":"receive-{i}","reason":"Matched provider ID","policy":"carrying-value","pair_kind":"chain-swap","exact_match":true}}"#)).collect::<Vec<_>>();
+    let version = input_version(&desk);
+    let mut invalid = operations.clone();
+    invalid[1] = invalid[1].replace("receive-2", "receive-122");
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    invalid[1] = invalid[0].clone();
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    invalid[1] = pair("");
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&invalid, version))),
+        "ui.review.plan"
+    );
+    let artifact = planned(&desk, &[r#"{"type":"pair_exact","limit":120}"#.into()]);
+    assert_eq!(list(&artifact, &["operations"]).len(), 120);
+    assert!(list(&artifact, &["operations"])
+        .iter()
+        .all(|op| get(op, "exact_match") == Some(&Value::Bool(true))));
+    assert_eq!(input_version(&desk), version);
+    let args = format!(
+        r#"{{"artifact":{},"idempotency_key":"bulk-120"}}"#,
+        dumps(&artifact)
+    );
+    kassiber_ai::review::check_planned_artifact(&artifact).unwrap();
+    kassiber_ai::validate::validate_arguments(
+        kassiber_ai::get_tool("ui.review.apply").unwrap(),
+        &kassiber_pytext::loads(&args).unwrap(),
+    )
+    .unwrap();
+    let receipt = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        kind_of(&receipt),
+        "ui.review.apply",
+        "{:?}",
+        get(&receipt, "error")
+    );
+    assert_eq!(
+        path(&receipt, &["data", "status"]).and_then(text),
+        Some("verified")
+    );
+    assert_eq!(list(&receipt, &["data", "operations"]).len(), 120);
+    // The test starts with sends and has no earlier acquisitions. Linking
+    // the legs must leave those missing lots and dependent receipts on hold.
+    let holds = desk.ask(
+        "ui.journals.quarantine",
+        r#"{"scope":"attention","limit":20}"#,
+    );
+    assert_eq!(
+        path(&holds, &["data", "summary", "count"]),
+        Some(&240.into())
+    );
+    assert_eq!(list(&holds, &["data", "items"]).len(), 20);
+    let cases = desk.ask("ui.review.cases", r#"{"limit":100}"#);
+    assert_eq!(list(&cases, &["data", "cases"]).len(), 100);
+    let again = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        path(&receipt, &["data", "id"]),
+        path(&again, &["data", "id"])
+    );
+}
+
+#[test]
+fn investigation_selects_only_the_live_price_group_across_pages_minus_exceptions() {
+    let desk = review_desk(
+        "finding-prices",
+        &(review_seed()
+            + COARSE
+            + r#"
+        WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<120)
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,fiat_rate,fiat_rate_exact,pricing_quality,pricing_source_kind,pricing_granularity,created_at)
+        SELECT 'row-'||i,'ws','profile','sink-wallet','row-'||i,'row-'||i,'2024-02-01T10:00:00Z','inbound','BTC',5000000+i,0,40000,'40000','coarse_fallback','fmv_provider','daily','2024-02-01'
+        FROM seq;"#),
+    );
+    let before = desk.tables();
+    let version = input_version(&desk);
+    let summary=desk.ask("ui.review.cases",r#"{"investigation":{"asset":"BTC","direction":"inbound","reason":"pricing_review_required"}}"#);
+    let groups = list(&summary, &["data", "findings"]);
+    assert_eq!(groups.len(), 2, "{summary:?}");
+    assert_eq!(get(&groups[0], "case_count"), Some(&121.into()));
+    let id = get(&groups[0], "finding_id").and_then(text).unwrap();
+    let query = format!(
+        r#"{{"asset":"BTC","direction":"inbound","reason":"pricing_review_required","finding_id":"{id}"}}"#
+    );
+    let scoped = accept(&format!(
+        r#","investigation":{query},"except_transaction_ids":["row-2"]"#
+    ));
+    let artifact = planned(&desk, std::slice::from_ref(&scoped));
+    let ops = list(&artifact, &["operations"]);
+    assert_eq!(ops.len(), 1);
+    let ids = list(&ops[0], &["transaction_ids"]);
+    assert_eq!(ids.len(), 120);
+    assert!(ids
+        .iter()
+        .all(|id| !matches!(text(id), Some("gift" | "row-2"))));
+    assert!(get(&ops[0], "investigation").is_none());
+    assert!(get(&ops[0], "except_transaction_ids").is_none());
+    let file = desk.base_path().join("group-plan.json");
+    let request = plan(std::slice::from_ref(&scoped), version);
+    std::fs::write(&file, &request).unwrap();
+    let cli = desk
+        .command(&[
+            "review",
+            "plan",
+            "--operations-file",
+            file.to_str().unwrap(),
+            "--expected-input-version",
+            &version.to_string(),
+        ])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{cli:?}");
+    let cli = kassiber_pytext::loads(std::str::from_utf8(&cli.stdout).unwrap()).unwrap();
+    assert_eq!(list(&cli, &["data", "operations"]), ops);
+    for full in [false, true] {
+        let call = serde_json::json!({
+            "name":"ui_review_plan", "arguments":serde_json::from_str::<serde_json::Value>(&request).unwrap(),
+            "call_id":"read", "state":{
+                "scope_workspace_id":"ws","scope_profile_id":"profile","provider_kind":"remote",
+                "provider_full_access":full,"read_maintenance":"disabled","auto_sync_attempted":true
+            }
+        });
+        let record = desk.ask("test.ai_tool", &call.to_string());
+        let reply = kassiber_pytext::loads(
+            path(&record, &["data", "output"])
+                .and_then(text)
+                .expect("tool output"),
+        )
+        .unwrap();
+        if full {
+            assert_eq!(list(&reply, &["envelope", "data", "operations"]), ops);
+        } else {
+            assert_eq!(
+                get(&reply, "reason").and_then(text),
+                Some("agent_access_restricted"),
+                "{reply:?}"
+            );
+        }
+    }
+    assert_eq!(before, desk.tables());
+    for bad in [
+        scoped.replace("row-2", "gift"),
+        scoped.replace("row-2", r#"row-2","row-2"#),
+        scoped.replace(&query, "{}"),
+        scoped.replace("inbound", "outbound"),
+        scoped.replace("except_transaction_ids", "transaction_ids"),
+        scoped.replace("except_transaction_ids", "mistyped"),
+        accept(r#","except_transaction_ids":["gift"]"#),
+    ] {
+        assert_ne!(
+            kind_of(&desk.ask("ui.review.plan", &plan(&[bad], version))),
+            "ui.review.plan"
+        );
+    }
+    assert_eq!(before, desk.tables());
+    let args = format!(
+        r#"{{"artifact":{},"idempotency_key":"finding-prices-120"}}"#,
+        dumps(&artifact)
+    );
+    let receipt = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        path(&receipt, &["data", "status"]).and_then(text),
+        Some("verified"),
+        "{:?}",
+        get(&receipt, "error")
+    );
+    let retry = desk.ask("ui.review.apply", &args);
+    assert_eq!(
+        path(&receipt, &["data", "id"]),
+        path(&retry, &["data", "id"])
+    );
+    let stale = desk.ask("ui.review.plan", &plan(&[scoped], input_version(&desk)));
+    assert_eq!(
+        path(&stale, &["error", "code"]).and_then(text),
+        Some("review_cursor_stale"),
+        "{stale:?}"
+    );
+    let remaining = desk.ask(
+        "ui.review.cases",
+        r#"{"investigation":{"reason":"pricing_review_required"}}"#,
+    );
+    assert_eq!(
+        path(&remaining, &["data", "coverage", "matching_roots"]),
+        Some(&2.into())
+    );
+}
+
+#[test]
+fn investigation_narrows_exact_matching_before_the_limit() {
+    let desk = review_desk(
+        "finding-pairs",
+        &(review_seed() + include_str!("investigation/exact.sql")
+            + "UPDATE transactions SET occurred_at='2025-03-09T09:00:00Z' WHERE id IN ('send-2','receive-2');"),
+    );
+    let groups = desk.ask(
+        "ui.review.cases",
+        r#"{"investigation":{"direction":"outbound","from_date":"2025-03-10"}}"#,
+    );
+    let finding = &list(&groups, &["data", "findings"])[0];
+    let id = get(finding, "finding_id").and_then(text).unwrap();
+    let scoped = format!(
+        r#"{{"type":"pair_exact","limit":118,"investigation":{{"direction":"outbound","from_date":"2025-03-10","finding_id":"{id}"}},"except_transaction_ids":["send-1"]}}"#
+    );
+    let artifact = planned(&desk, std::slice::from_ref(&scoped));
+    let ops = list(&artifact, &["operations"]);
+    assert_eq!(ops.len(), 118);
+    assert!(ops.iter().all(|op| !matches!(
+        get(op, "out_transaction_id").and_then(text),
+        Some("send-1" | "send-2")
+    )));
+    assert!(ops
+        .iter()
+        .all(|op| get(op, "type").and_then(text) == Some("pair")
+            && get(op, "exact_match") == Some(&Value::Bool(true))));
+    let foreign = scoped.replace("send-1", "receive-1");
+    assert_ne!(
+        kind_of(&desk.ask("ui.review.plan", &plan(&[foreign], input_version(&desk)))),
+        "ui.review.plan"
+    );
+}

@@ -1141,9 +1141,12 @@ struct Held {
 
 /// `quarantine_review.waiting_roots`.
 fn waiting_roots(
+    conn: &Connection,
+    profile_id: &str,
     rows: &[(String, Held)],
     details: &HashMap<String, Py>,
-) -> HashMap<String, String> {
+    freshness: impl FnOnce() -> Result<Py, AppError>,
+) -> Result<HashMap<String, String>, AppError> {
     let by_id: HashMap<&str, &Held> = rows.iter().map(|(id, held)| (id.as_str(), held)).collect();
     let is_root = |id: &str| {
         by_id
@@ -1162,12 +1165,17 @@ fn waiting_roots(
         }
     }
     let mut roots_at: Vec<((Py, Py), Vec<String>)> = Vec::new();
-    for (id, held) in rows {
-        if is_root(id) {
-            let key = (held.occurred_at.clone(), held.asset.clone());
-            match roots_at.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, ids)) => ids.push(id.clone()),
-                None => roots_at.push((key, vec![id.clone()])),
+    if rows
+        .iter()
+        .any(|(_, held)| held.reason == "basis_provenance_incomplete")
+    {
+        for (id, held) in rows {
+            if is_root(id) {
+                let key = (held.occurred_at.clone(), held.asset.clone());
+                match roots_at.iter_mut().find(|(k, _)| *k == key) {
+                    Some((_, ids)) => ids.push(id.clone()),
+                    None => roots_at.push((key, vec![id.clone()])),
+                }
             }
         }
     }
@@ -1275,7 +1283,16 @@ fn waiting_roots(
             waiting.insert(id.clone(), root);
         }
     }
-    waiting
+    let prices = kassiber_transfers::review_cases::price_dependencies(
+        conn,
+        profile_id,
+        rows.iter()
+            .map(|(id, held)| (id.as_str(), held.reason.clone(), &details[id])),
+        waiting.values(),
+        || Ok(get(&freshness()?, "status") == Some(&s("current"))),
+    )?;
+    waiting.extend(prices);
+    Ok(waiting)
 }
 
 fn normalized_kind(row: &Row) -> String {
@@ -1519,15 +1536,17 @@ fn review_scoped(
             occurred_at: py(row.get("occurred_at")),
             asset: py(row.get("asset")),
         };
-        match held.iter_mut().find(|(existing, _)| *existing == id) {
-            Some(slot) => slot.1 = entry,
-            None => held.push((id.clone(), entry)),
-        }
+        // journal_quarantines.transaction_id is the primary key.
+        held.push((id.clone(), entry));
         details.insert(id.clone(), parse_detail(row.get("detail_json")));
         by_id.insert(id, row);
     }
-    let roots = waiting_roots(&held, &details);
+    let freshness = journal_freshness(conn, &profile_id)?;
+    let roots = waiting_roots(conn, &profile_id, &held, &details, || Ok(freshness.clone()))?;
     let mut items = Vec::new();
+    // Both legs of every held pair share this read's component validation.
+    // Leave unrelated books and single-row reads without pairs untouched.
+    let mut components = None;
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
         if only.is_some_and(|only| {
@@ -1539,7 +1558,11 @@ fn review_scoped(
         }
         let reason_name = py_str(&py(row.get("reason")));
         let detail = details[&transaction_id].clone();
-        let info = reason_info(&reason_name, &detail);
+        let info = if reason_name == "insufficient_lots" && roots.contains_key(&transaction_id) {
+            info(DOWNSTREAM, &["resolve_root"])
+        } else {
+            reason_info(&reason_name, &detail)
+        };
         let root = match roots.get(&transaction_id) {
             Some(root_id) => {
                 let root_row = by_id[root_id];
@@ -1606,12 +1629,17 @@ fn review_scoped(
         );
         let mut actions = actions;
         if let Some(pair) = pairs.get(&transaction_id) {
-            let scope = kassiber_transfers::Scope {
-                workspace_id: &workspace,
-                profile_id: &profile_id,
+            let active = match &components {
+                Some(active) => active,
+                None => components.insert(kassiber_transfers::authored_active_components(
+                    conn,
+                    &kassiber_transfers::Scope {
+                        workspace_id: &workspace,
+                        profile_id: &profile_id,
+                    },
+                )?),
             };
-            let guidance =
-                kassiber_transfers::pair_guidance::pair_review_guidance(conn, &scope, pair)?;
+            let guidance = kassiber_transfers::pair_guidance::guidance(active, pair);
             if let Some(repair) = kassiber_transfers::pair_guidance::repair(&guidance).cloned() {
                 if let Py::Dict(entries) = &guidance {
                     for (key, value) in entries {
@@ -1707,21 +1735,19 @@ fn review_scoped(
     let mut group_keys = Vec::with_capacity(items.len());
     let mut groups: Vec<Group> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
-    for position in 0..items.len() {
-        let item = &items[position];
-        let anchor = get(&item.root, "transaction_id").map(py_str);
-        let key = if item.downstream && anchor.is_some() {
-            match items
-                .iter()
-                .find(|other| Some(&other.transaction_id) == anchor.as_ref())
-            {
-                Some(anchor_item) => group_key(anchor_item),
-                None => format!("downstream:{}", item.reason),
-            }
-        } else if item.downstream {
-            format!("downstream:{}", item.reason)
+    // Roots sort first. Reuse their group key even for a long tail of sales.
+    let mut root_keys = HashMap::new();
+    for item in &items {
+        let key = if item.downstream {
+            roots
+                .get(&item.transaction_id)
+                .and_then(|id| root_keys.get(id))
+                .cloned()
+                .unwrap_or_else(|| format!("downstream:{}", item.reason))
         } else {
-            group_key(item)
+            let key = group_key(item);
+            root_keys.insert(&item.transaction_id, key.clone());
+            key
         };
         group_keys.push(key.clone());
         let slot = *index.entry(key.clone()).or_insert_with(|| {
@@ -1872,10 +1898,7 @@ fn review_scoped(
     let page = listed[start..end].to_vec();
     let held_ids: BTreeSet<String> = held.iter().map(|(id, _)| id.clone()).collect();
     let summary = vec![
-        (
-            Key::from("freshness"),
-            journal_freshness(conn, &profile_id)?,
-        ),
+        (Key::from("freshness"), freshness),
         (
             Key::from("blocking_count"),
             Py::Int(items.iter().filter(|i| i.blocks).count().into()),

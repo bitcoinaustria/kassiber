@@ -1017,6 +1017,20 @@ Review count (`review`: `quarantine_attention` plus transfer candidates)
 counts what needs the user. An ownership-graph candidate is proposed for a
 held transaction that already counts as a root, so it counts once, there.
 
+One missing acquisition price can explain many later sales. Review asks
+for that price once when a single unpriced receipt covers **all** held
+sales in the same wallet and asset, including fees. This uses exact
+wallet movements in msat. The receipt must be a buy, deposit or receive.
+Each later disposal needs an explicit `sell` classification and only an
+`insufficient_lots` hold. Unclassified movements and withdrawals stay
+open for review. Competing receipts, other holds in the
+same wallet and asset, custody links, ambiguous timing or even a one-msat
+shortfall keep the sales in attention. Live cases and AI investigations
+use a fresh build. Stored pages, groups and badges apply the rule only
+to current journals. The sales remain visible under `waiting` with their
+original reasons. Entering a price and processing again determines what
+actually clears. Grouping alone changes no booking or report gate.
+
 A `reviewed_residual_suspense` hold most often comes from a pair whose legs
 are not one movement: a pair review splits whatever the source sent beyond
 the destination and fee into a suspense leg. When the held transaction is one
@@ -1055,11 +1069,11 @@ value) stay `missing_chain_evidence` with `sync_wallet`. The category and
 actions are hints only: the hold, its reason and `blocks_reports` do not
 change.
 
-The desktop's Review screen lists these first, under **Can't be booked yet**.
-The section leads with how many rows need the
-user, how many only wait on a cause (listed on request, one line each with the
-cause it waits on), whether reports are blocked, and **Fix with assistant**,
-which hands the causes to the assistant. Below, one card per cause says what
+Review shows these holds below suggested transfers. It groups shared issues
+and counts affected transactions separately from those waiting on a cause.
+Show the waiting list to see which cause each transaction depends on.
+**Review with AI** asks the assistant to investigate related cases together.
+Below, one card per cause says what
 was seen and what to do and lists its own transactions. A suspense left by
 pairs lists each pair side by side, each with its own Unpair; several go in
 one step only as the owner ticks them, and different txids show as a hint
@@ -1184,7 +1198,7 @@ conversion amounts unless the user edits them.
 The agent investigates through typed tools; Kassiber computes and validates the
 accounting consequences. On Quarantine, unpairing the pairs the owner picked
 is previewed and applied as one reviewed proposal; Kassiber picks none by
-itself. **Fix with assistant** hands the causes to the same workflow
+itself. **Review with AI** hands the causes to the same workflow
 available to external agents through the CLI. Either way the UI displays the proposed changes and their computed effects,
 then asks for one approval of that exact proposal. Manual component editing
 remains available.
@@ -1238,7 +1252,54 @@ against the book as the previous ones left it, including expansion and validatio
 of coarse-price acceptance targets after an earlier repair; any failure rolls back all of
 them. Applying a pair, unpair, dismissal or undismissal through the CLI,
 desktop or AI also refreshes the shared transfer-candidate count used by Review.
-Supported operations:
+
+The normal limit is 50 operations. For a separate batch of up to 250 exact
+transfers, send `[{"type":"pair_exact","limit":120}]` as the plan's operations
+with the current input version. The planner selects up to that many eligible
+pairs ordered by outbound ID, inbound ID and kind. It returns explicit
+`pair` operations. The selector cannot appear in an apply artifact.
+
+For [P2P reconstruction](bank-statements.md#confirm-estimate-or-undo),
+use a dedicated plan with up to 250 eligible `p2p_trade` operations, one
+`p2p_batch` selector or a single `p2p_retract`. Payment confirmation prices
+the principal and sets the trade kind. Saving or retracting a market
+estimate leaves all journal inputs and readiness criteria unchanged.
+
+To narrow a batch to one investigation finding, copy the exact filters and
+the returned `finding_id` into `investigation` on a single `pair_exact` or
+`accept_coarse_prices` operation. Use the same input version. The planner
+resolves the whole group across pages on the private snapshot. For example,
+replace the placeholders below with the current finding and an exception
+from its members.
+
+```json
+[{
+  "type": "pair_exact",
+  "limit": 120,
+  "investigation": {"asset": "BTC", "direction": "outbound", "finding_id": "<finding_id>"},
+  "except_transaction_ids": ["<transaction_id>"]
+}]
+```
+
+Omit `except_transaction_ids` to keep every member eligible. Otherwise
+supply 1 to 250 distinct member IDs. A stale finding, a foreign exception
+or an empty selection fails. Exceptions leave rows untouched by this batch.
+For transfers, either leg must belong to the remaining group. The opposite
+leg can be in another wallet or outside the date range. The matcher checks
+the entire book for competitors before filtering and applying the limit.
+For prices, supply a reason in place of the limit and omit `transaction_ids`.
+Every remaining member must qualify for coarse-price acceptance. Only use
+this after reviewing and accepting the approximate prices. Both selectors
+expand to ordinary explicit operations before simulation and approval.
+
+To select a subset directly, supply `exact_match: true`, both IDs, an explicit
+`pair_kind`, `policy: "carrying-value"` and a reason on every pair. Each leg
+can appear only once. The matcher must still find each whole pair with exact
+confidence, no competitors and the same terms when the writer rechecks it.
+Partial amounts, residuals, ownership graph matches and taxable policies are
+ineligible. A changed pair invalidates the batch.
+
+#### Supported operations
 
 | Type | Fields | Core service |
 | --- | --- | --- |

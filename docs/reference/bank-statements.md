@@ -126,6 +126,8 @@ kassiber --machine source-funds bank-lines p2p --amount -1000 --currency EUR --b
 kassiber --machine source-funds bank-lines p2p --line LINE_ID
 kassiber --machine source-funds bank-lines p2p --file statement.csv --row 2
 kassiber --machine source-funds bank-lines p2p --estimate sell --currency EUR --booking-date 2025-03-08 --days 7
+kassiber --machine source-funds bank-lines p2p --payments '[{"line_id":"LINE_ID"},{"amount":"650","currency":"EUR","booking_date":"2025-03-04"}]'
+kassiber --machine source-funds bank-lines p2p --history
 ```
 
 The file form reads an auto-detected CSV or CAMT.053 once. Choose the
@@ -180,6 +182,37 @@ in the book before linking evidence separately. For a possible own transfer
 inspect [missing wallets and allocations](custody-components.md#missing-historical-wallets).
 The preview creates no exact suggestion ID, trade, basis, ownership,
 identity verification or review override.
+
+### Confirm, estimate or undo
+
+The comparison supplies an `operation` for eligible movements in the book's
+currency. Choose a platform if known. Preview the selected operations with
+`review plan` at the returned `input_version`. Inspect the exact transactions
+and effects before confirming the unchanged artifact with `review apply`.
+
+- A confirmed payment sets the buy or sell classification and the total
+  fiat value together, including when a cached rate was already available.
+  The total prices the principal. Check any separate fiat fees independently.
+  The payment is reserved against reuse. Revert the whole booking through
+  transaction history. To restore it, check the payment again in Review
+  because another trade may now use it.
+- With no amount, saving records the quoted estimate and its source in the
+  review receipt only. This supplies no journal price, trade classification,
+  tax basis or payment. Use the history row's `retract_operation` alone in
+  a review plan to withdraw it. A later confirmed payment supersedes it.
+- The batch read accepts 1–250 `payments` and a shared `days` window.
+  Only one compatible movement, no competing payment, a local quote and
+  a premium or discount within 20% qualify for automatic selection. Repeated
+  movements and repeated signed amounts on the same day in the same currency
+  require individual review. Existing manual prices and possible rivals
+  in an overfull search window also stay out of automatic selection.
+  This filter is a triage choice, never proof.
+  Other plausible cases remain available in single-payment search.
+- `--history` groups active decisions by booking year, platform, side and
+  currency. The arithmetic mean uses individual premiums before display
+  rounding. `priced_count` reports coverage within confirmed `count`.
+  Estimates count separately. Changed or missing observations and reverted
+  trades leave the totals. Prior receipts remain in the audit history.
 
 ## Privacy
 
