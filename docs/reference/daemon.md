@@ -1565,7 +1565,23 @@ and optionally drains due jobs. `ui.wallets.sync` now delegates to that same
 daemon-owned queue with `rates=false`; when a wallet is supplied it is
 source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
-source. `ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
+source.
+
+The desktop uses `ui.wallets.sync_checked` for **Sync Current Wallet** and
+for Refresh and Full rescan on non-exchange wallet pages. Exchange API wallets
+use `ui.connections.exchange.sync` instead. The desktop supplies the active
+book scope when known, but that path has no `expected_wallet_id` check.
+
+The daemon advertises `ui.wallets.sync_checked` in
+`daemon.ready`. It requires `expected_scope`, `wallet`, `expected_wallet_id`
+and an explicit `process_journals` boolean. The menu sends `false`. Refresh
+and Full rescan on the page send `true` for the usual local journal step.
+The plan must select that single ID. A reassigned name or a name matching
+another wallet's ID returns `stale_context` before queueing work or contacting a backend.
+The worker revalidates the selection before execution. The desktop never
+falls back to a label-only request if a different daemon starts.
+
+`ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
 mutate the job/source state. `ui.freshness.cancel` also accepts
 `target_request_id` to cancel an active or queued freshness request (including
 prefetch and direct-sync stages before a queue `job_id` exists), and when both
@@ -1575,7 +1591,8 @@ Their entire response, including `result`, uses the shared freshness UI
 projection. Private source checkpoints stay in SQLite and are omitted from
 cancel, pause, and resume results as well as status snapshots.
 
-Every user-triggered `ui.wallets.sync` (unless `process_journals: false`),
+Every user-triggered `ui.wallets.sync` or `ui.wallets.sync_checked`
+(unless `process_journals: false`),
 `ui.wallets.import_file`, `ui.wallets.document_import.import`,
 `ui.wallets.import_samourai` and confirmed BTCPay Bark conversion finishes
 with the local journal step. This runs exact
@@ -1665,7 +1682,9 @@ Liquid graphs already present on the row are never replaced. A private source
 checkpoint advances the scan even past failed rows so the next sync can cover
 leftovers. Job results contain counts only. Completion emits the existing
 `ui.freshness.background` event, whose desktop query invalidation includes
-`ui.transactions.graph`. Ordinary graph reads remain local; the desktop's
+`ui.transactions.graph`. A graph-only completion or graph worker failure
+refreshes the display without requesting journal maintenance. A separate
+book refresh can still request maintenance. Ordinary graph reads remain local; the desktop's
 automatic wallet-backend lookup and the explicit lookup button are the only
 graph reads that reach a backend.
 
@@ -1707,7 +1726,8 @@ process memory.
 
 First sync progress phases are `discovery`, `backend_fetch`, `decode_enrich`,
 `import`, `rate_coverage`, `journal_refresh`, `done`, and `error`. The streaming
-`ui.wallets.sync.progress` and `ui.freshness.run.progress` records include the
+`ui.wallets.sync.progress`, `ui.wallets.sync_checked.progress` and
+`ui.freshness.run.progress` records include the
 phase plus source identifiers. When several wallets sync at once, each wallet's
 prefetch records (`discovery`, `backend_fetch`, `decode_enrich` without a
 `job_id`) keep their own order, but their interleaving between wallets is not

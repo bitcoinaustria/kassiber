@@ -45,12 +45,7 @@ fn visible(a: &App) -> bool {
         && !a.prefs.hide_sensitive()
         && !a.shell.settings_open
         && !a.ov.add_open
-        && !a.switching()
-        && a.shell.switching_profile.is_none()
-        // Book switches outside the shell can leave this route mounted until the reply.
-        && !a.pending.values().any(|(_, kind, _)| {
-            matches!(kind.as_str(), "ui.profiles.switch" | "ui.projects.select" | "ui.projects.create")
-        })
+        && !super::switching_book(a)
         && d.generation == a.book_generation
         && crate::wallets::route_id(a).as_deref() == Some(&d.wallet)
 }

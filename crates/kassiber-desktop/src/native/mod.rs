@@ -96,7 +96,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
     rune::set_labels(|label| {
         menu::rune_label(label, decode_lang(LABELS_LANG.load(Ordering::Relaxed)))
     });
-    // Built enabled, as Tauri builds them; the first poll applies the app's state.
+    // Wallet commands stay disabled until the first poll checks the open book.
     let initial = menu::MenuState {
         ai_features: true,
         developer_tools: true,
@@ -104,6 +104,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         locked: false,
         in_settings: false,
         lang: Lang::En,
+        wallet: Default::default(),
     };
     let mut app = app.on_open_url(on_open_url);
     for item in menu::items(&initial) {

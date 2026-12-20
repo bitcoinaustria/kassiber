@@ -627,8 +627,11 @@
       "missingResult": "{{label}}: no refresh result was returned. Check the connection status.",
       "backendRequiredTitle": "Offline — wallet sync is off",
       "backendRequiredBody": "Add a backend to sync this wallet. Kassiber will not add one automatically.",
+      "checkedSyncRequired": "To verify the wallet ID before syncing, restart Kassiber with the daemon included with this version.",
+      "reconnectInterrupted": "Sync could not start. Check the selected wallet and its backend, then try again.",
       "addBackend": "Add backend",
       "rescanCoverageFailed": "Could not check whether Bitcoin Core can rescan this wallet.",
+      "rescanDialogOpen": "Full rescan did not start because a dialog or Settings was open. Close it and start the rescan again.",
       "rescanBirthdayRequired": "Enter the wallet's real first-use date before rescanning with this pruned node.",
       "rescanPrunedBlocked": "This wallet starts on {{birthday}}, but the node only keeps blocks from about {{retained}}. Normal refresh still works; a full rescan needs an unpruned node or another backend.",
       "retainedDateUnknown": "an unknown date"

@@ -7,9 +7,14 @@ use kassiber_wallets::freshness::{
 
 use crate::output::RequestId;
 
+// A distinct kind also makes an older daemon refuse a checked sync, even
+// if the desktop saw a newer daemon's handshake before a restart.
+pub(crate) const CHECKED_SYNC: &str = "ui.wallets.sync_checked";
+
 pub(crate) const RUN_KINDS: &[&str] = &[
     "ui.journals.process",
     "ui.wallets.sync",
+    CHECKED_SYNC,
     "ui.freshness.run",
     "ui.workspace.freshness.run",
 ];
@@ -126,7 +131,7 @@ pub(crate) fn parse(kind: &str, args: &Value, id: &RequestId) -> Result<Invocati
             },
         });
     }
-    let wallets = kind == "ui.wallets.sync";
+    let wallets = matches!(kind, "ui.wallets.sync" | CHECKED_SYNC);
     let workspace = kind == "ui.workspace.freshness.run";
     if !wallets {
         let allowed: &[&str] = if workspace {
@@ -233,7 +238,20 @@ pub(crate) fn parse(kind: &str, args: &Value, id: &RequestId) -> Result<Invocati
     } else {
         boolean(args, "force_full", kind, wallets)?.unwrap_or(false)
     };
-    if wallets {
+    if kind == CHECKED_SYNC {
+        if wallet.is_none() || get(args, "expected_wallet_id").is_none() {
+            return Err(AppError::new(
+                "validation",
+                "Checked sync requires a wallet and its expected ID",
+            ));
+        }
+        if boolean(args, "process_journals", kind, true)?.is_none() {
+            return Err(AppError::new(
+                "validation",
+                "Checked sync requires an explicit journal choice",
+            ));
+        }
+    } else if wallets {
         boolean(args, "process_journals", kind, true)?;
     }
     if !valid_id(id) {
@@ -334,7 +352,7 @@ pub(crate) fn supported(
     };
     match daemon.book_mut()?.freshness_plan(&invocation.request) {
         Ok(plan) => {
-            if kind == "ui.wallets.sync" && !plan.supports_wallets_sync() {
+            if invocation.request.wallets_sync && !plan.supports_wallets_sync() {
                 return Ok(false);
             }
             Ok(true)
@@ -421,7 +439,7 @@ pub(crate) fn handle(
         ));
     }
     let invocation = parse(kind, args, id)?;
-    if kind == "ui.wallets.sync" {
+    if invocation.request.wallets_sync {
         let context = daemon.book_mut()?.context()?;
         if context.workspace_id.is_empty() || context.profile_id.is_empty() {
             return Ok((
@@ -433,16 +451,22 @@ pub(crate) fn handle(
             ));
         }
     }
+    // Forward only the wallet identity check, never test-only worker controls.
+    let wallet_guard;
+    let execution_args = match (kind, get(args, "expected_wallet_id")) {
+        ("ui.journals.process", _) => args,
+        ("ui.wallets.sync" | CHECKED_SYNC, Some(expected)) => {
+            wallet_guard = dict([("expected_wallet_id", expected.clone())]);
+            &wallet_guard
+        }
+        _ => &empty,
+    };
     daemon.start_freshness(
         kind,
         id,
         &invocation.request,
         invocation.options,
-        if kind == "ui.journals.process" {
-            args
-        } else {
-            &empty
-        },
+        execution_args,
     )?;
     Ok((None, false))
 }

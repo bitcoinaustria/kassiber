@@ -51,6 +51,10 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
     fn same_book(&self, a: &App) -> bool {
         a.route.path() == "/connections"
             && !a.locked
@@ -388,6 +392,50 @@ mod tests {
         Privacy, Route,
         tests::{answer, inject_ticket, quiet_app},
     };
+
+    #[test]
+    fn wallet_commands_leave_an_open_group_editor_alone() {
+        use crate::native::menu::{ENTRIES, MenuState, fire};
+
+        for saving in [false, true] {
+            let mut a = quiet_app();
+            a.route = Route("/connections".into());
+            a.onboarding.identity = Some(Default::default());
+            a.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(json!({"activeProfileId":"p","activeWorkspaceId":"w"}), None),
+            );
+            a.locked = false;
+            a.prefs.privacy = Privacy::Normal;
+            a.sent.clear();
+            let normal = MenuState::of(&a);
+            a.wallets.account_groups.editor = Some(Default::default());
+            a.wallets.account_groups.editor.as_mut().unwrap().saving = saving;
+            let editing = MenuState::of(&a);
+            let mut tx = rune::Tx::default();
+            for id in [
+                "kassiber:workflow:connections-imports",
+                "kassiber:workflow:sync-all",
+            ] {
+                let entry = ENTRIES.iter().find(|e| e.id == id).unwrap();
+                assert!(normal.enabled(entry.gate), "{id}");
+                assert!(!editing.enabled(entry.gate), "{id}");
+                fire(&mut a, &mut tx, id);
+            }
+            for key in ['i', 'r', 'k'] {
+                let mut event = rune::KeyEvent {
+                    key: rune::Key::Command(key),
+                    mods: Default::default(),
+                };
+                event.mods.shift = key == 'i';
+                assert!(crate::on_key(&mut a, &event, &mut tx));
+            }
+            assert!(a.sent.is_empty());
+            assert!(!a.ov.add_open);
+            assert!(a.shell.popup.is_none());
+            assert!(a.wallets.account_groups.editing());
+        }
+    }
 
     #[test]
     fn exact_group_balances_follow_the_wallet_decimal_separator() {

@@ -21,6 +21,7 @@ mod dialogs;
 mod hero;
 mod history;
 mod info;
+pub(crate) mod menu;
 mod notices;
 mod overview;
 mod txs;
@@ -44,6 +45,20 @@ pub const CHANGE_ACK: &str = "CHANGE LOCAL DATA";
 pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
+pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
+
+/// Switches from the books pages can leave the previous wallet mounted
+/// until the daemon replies, without setting the shell's switch marker.
+fn switching_book(a: &App) -> bool {
+    a.switching()
+        || a.shell.switching_profile.is_some()
+        || a.pending.values().any(|(_, kind, _)| {
+            matches!(
+                kind.as_str(),
+                "ui.profiles.switch" | "ui.projects.select" | "ui.projects.create"
+            )
+        })
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -310,14 +325,17 @@ pub struct State {
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
-    /// `ui.wallets.sync` in flight (a user's Refresh / Full rescan).
+    /// A user request survives same-book refetches. Leaving the wallet or
+    /// resetting the book drops its ticket before any sync can be sent.
+    reconnect: Option<Box<actions::Reconnect>>,
+    /// `ui.wallets.sync_checked` in flight (menu sync, Refresh or Full rescan).
     pub syncing: bool,
     /// The wallet that sync is for: after navigating to another, its answer only notifies.
     pub sync_wallet: Option<String>,
     /// The pre-rescan Bitcoin Core coverage probe in flight.
     pub core_testing: bool,
-    /// The wallet that probe is for: its reply continues a rescan only for that wallet.
-    pub core_test_wallet: Option<String>,
+    /// Only the wallet and backend checked by the probe can use its result.
+    core_test_wallet: Option<Box<actions::SyncTarget>>,
     pub sync_error: Option<String>,
     /// An untrusted or changed backend certificate behind the last sync error: offers the
     /// explicit trust dialog for the wallet's backend.
@@ -401,6 +419,7 @@ pub fn backend_required(app: &App, c: &Conn) -> bool {
 /// `isWalletSyncRunning`: this page's sync, a book refresh touching it, or an exchange sync.
 pub fn sync_running(app: &App) -> bool {
     app.wallets.detail.syncing
+        || app.wallets.detail.reconnect.is_some()
         || app.busy.syncing
         || crate::wallets::add::exchange::sync_pending(app)
 }
@@ -488,7 +507,6 @@ impl State {
             syncing: k.syncing,
             sync_wallet: k.sync_wallet,
             core_testing: k.core_testing,
-            core_test_wallet: k.core_test_wallet,
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
@@ -529,8 +547,8 @@ fn send_reads(app: &mut App, id: &str) {
 
 /// Drop all reads and cursors together before assigning another wallet id.
 fn reset_target(app: &mut App, id: &str) {
-    // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
-    // wallet it was for, and nothing new starts before it.
+    // Keep an active sync bound to its wallet. A probe stays busy until its
+    // reply, but leaving its wallet cancels the rescan that would follow.
     let old = std::mem::take(&mut app.wallets.detail);
     app.wallets.detail = State {
         wallet: id.into(),
@@ -540,7 +558,6 @@ fn reset_target(app: &mut App, id: &str) {
         syncing: old.syncing,
         sync_wallet: old.sync_wallet,
         core_testing: old.core_testing,
-        core_test_wallet: old.core_test_wallet,
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,
@@ -575,6 +592,11 @@ fn follow_generation(app: &mut App) -> bool {
     true
 }
 
+pub(super) fn export_open(app: &App) -> bool {
+    let d = &app.wallets.detail;
+    d.output.is_some() || d.addresses.export.is_some()
+}
+
 pub(super) fn select_tab(app: &mut App, tab: Tab) {
     addresses::clear(app);
     app.wallets.detail.hist_hover = None;
@@ -591,15 +613,19 @@ pub(super) fn select_tab(app: &mut App, tab: Tab) {
 
 /// Re-reads after a mutation (the web invalidates every daemon query), keeping the UI state.
 pub fn reload(app: &mut App) {
-    let id = app.wallets.detail.wallet.clone();
-    if id.is_empty() {
+    if app.wallets.detail.wallet.is_empty() {
         return;
     }
-    if app.route.path() != "/connections" {
+    reread_page(app);
+    app.refresh_reads();
+}
+
+fn reread_page(app: &mut App) {
+    let id = app.wallets.detail.wallet.clone();
+    if !id.is_empty() && app.route.path() != "/connections" {
         addresses::clear(app);
         send_reads(app, &id);
     }
-    app.refresh_reads();
 }
 
 /// Use the same forms over the overview. Never hydrate the wallet page's

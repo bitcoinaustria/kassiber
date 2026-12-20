@@ -67,6 +67,18 @@ fn supported() -> BTreeSet<String> {
 }
 
 #[test]
+fn checked_wallet_sync_uses_the_desktop_stream_and_keeps_agent_consent() {
+    let kind = "ui.wallets.sync_checked";
+    assert!(desktop_allowlist().contains(kind));
+    assert!(supported().contains(kind));
+    assert!(desktop_list("STREAMING_DAEMON_KINDS").contains(kind));
+    assert!(kassiber_ai::get_tool(kind).is_none());
+    assert!(kassiber_ai::get_tool("ui.wallets.sync")
+        .unwrap()
+        .requires_consent());
+}
+
+#[test]
 fn public_descriptors_are_only_for_the_local_desktop() {
     let kind = "ui.wallets.output_descriptor";
     assert!(desktop_allowlist().contains(kind));
