@@ -281,6 +281,15 @@ impl History {
         series.map_or(&[], |s| &s.points)
     }
 
+    fn snapshot(&self, range: Range) -> Option<Previous> {
+        let points = self.points(range);
+        (!points.is_empty() && self.failure != Some(Failure::Collateral)).then(|| Previous {
+            range,
+            points: points.to_vec(),
+            options: self.options(),
+        })
+    }
+
     pub(super) fn options(&self) -> Vec<Range> {
         if let Some(old) = &self.previous {
             return old.options.clone();
@@ -384,16 +393,11 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
     let d = &mut a.wallets.detail;
     let old = &d.history;
     let same_wallet = old.wallet == d.wallet;
-    let previous = (same_wallet
-        && old.workspace == workspace
-        && old.bitcoin == bitcoin
-        && old.failure != Some(Failure::Collateral)
-        && !old.points(d.range).is_empty())
-    .then(|| Previous {
-        range: d.range,
-        points: old.points(d.range).to_vec(),
-        options: old.options(),
-    });
+    let previous = if same_wallet && old.workspace == workspace && old.bitcoin == bitcoin {
+        old.snapshot(d.range)
+    } else {
+        None
+    };
     d.history = History {
         wallet: d.wallet.clone(),
         failure: previous.as_ref().and(old.failure),
@@ -456,6 +460,13 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
         h.interval(range)
     };
     let same_bucket = want.bucket(h.at) == want.bucket(now);
+    let cached_end = h.series(want).map(|s| s.end);
+    let current = cached_end == Some(want.bucket(now));
+    if cached_end.is_some() && !current {
+        // Keep the chart and its controls at the original cutoff for display
+        // only. A retry without a cached series must keep this snapshot.
+        h.previous = h.snapshot(range);
+    }
     h.at = now;
     if h.pending
         .as_ref()
@@ -464,9 +475,7 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
         return;
     }
     h.pending = None;
-    if h.series(want).is_none_or(|s| s.end != want.bucket(now)) {
-        // A failed request for a new window must not look like a current
-        // result from an earlier day or hour.
+    if !current {
         match want {
             Interval::Hour => h.hours = None,
             Interval::Day => h.days = None,
@@ -817,6 +826,54 @@ mod tests {
         a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"][0]["id"] = json!("b");
         load(&mut a);
         assert!(a.wallets.detail.history.previous.is_none());
+    }
+
+    #[test]
+    fn expired_ranges_keep_their_own_chart_through_failure_and_retry() {
+        for (range, interval, stamp, step) in [
+            (Range::H24, "hour", "2026-12-13T14:00:00Z", 3600),
+            (Range::D7, "day", "2026-12-13", 86_400),
+            (Range::D30, "day", "2026-12-13", 86_400),
+        ] {
+            let mut a = new_wallet();
+            emit(&mut a, "month", json!([row("2020-03-01", 1.)]));
+            choose(&mut a, range);
+            emit(&mut a, interval, json!([row(stamp, 0.25)]));
+            let options = a.wallets.detail.history.options();
+            let next = a.wallets.detail.history.at + step;
+            let retained = |a: &App| {
+                let h = &a.wallets.detail.history;
+                assert_eq!(
+                    h.points(range).first().map(|p| p.qty),
+                    Some(0.25),
+                    "{range:?}"
+                );
+                assert_eq!(h.options(), options);
+            };
+            choose_at(&mut a, range, next);
+            retained(&a);
+            drop_answers(&mut a);
+            let id = a.pending.keys().next().unwrap().clone();
+            crate::app::tests::answer_error(
+                &mut a,
+                &id,
+                json!({"code":"failed","message":"Failed","retryable":true}),
+            );
+            a.pump();
+            retained(&a);
+            assert!(matches!(
+                a.wallets.detail.history.failure,
+                Some(Failure::Read)
+            ));
+            choose_at(&mut a, range, next);
+            retained(&a);
+            assert!(a.wallets.detail.history.failed());
+            assert_eq!(a.sent.last().unwrap().1["interval"], interval);
+            emit(&mut a, interval, json!([row(stamp, 0.5)]));
+            let h = &a.wallets.detail.history;
+            assert_eq!(h.points(range)[0].qty, 0.5);
+            assert!(!h.failed() && h.previous.is_none());
+        }
     }
 
     #[test]
