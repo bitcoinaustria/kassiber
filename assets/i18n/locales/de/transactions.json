@@ -634,7 +634,8 @@
       "title": "Beleg konnte nicht wiederverwendet werden"
     },
     "editRevertFailed": {
-      "title": "Bearbeitung konnte nicht rückgängig gemacht werden"
+      "title": "Bearbeitung konnte nicht rückgängig gemacht werden",
+      "exclusionChanged": "Der Ausschluss wurde geändert. Prüfe den Bearbeitungsverlauf der Transaktion."
     },
     "commercialReviewFailed": {
       "title": "Kommerzielle Herkunft konnte nicht aktualisiert werden"

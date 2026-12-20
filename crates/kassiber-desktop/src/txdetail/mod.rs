@@ -398,6 +398,8 @@ pub struct DetailUi {
     /// With each, the draft that was submitted: only that becomes the saved baseline, so edits
     /// made while it saves stay dirty.
     pub saving_ids: std::collections::VecDeque<(u64, String, Draft, bool)>,
+    /// Transaction and edit named by the current exclusion notification.
+    exclusion_undo: Option<(String, String)>,
     /// The panel each request in flight was sent for, per reply tag (replies with one tag arrive
     /// in the order they were sent, a stale-context re-read keeping its place), so a reply after a
     /// tab switch lands on its own panel, active or parked, or is dropped with it. Saves keep
@@ -451,6 +453,7 @@ impl Default for DetailUi {
             width: DEFAULT_WIDTH,
             maximized: false,
             saving_ids: Default::default(),
+            exclusion_undo: None,
             targets: HashMap::new(),
             loans: None,
             loans_generation: 0,
@@ -970,6 +973,7 @@ pub(super) fn is_active(app: &App, to: &Target) -> bool {
 // ---- Replies ----------------------------------------------------------------------------------
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    exclusion::invalidate(app, r);
     if !tag.starts_with("txd.") {
         return;
     }

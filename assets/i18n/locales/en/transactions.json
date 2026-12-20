@@ -634,7 +634,8 @@
       "title": "Could not reuse evidence"
     },
     "editRevertFailed": {
-      "title": "Could not revert edit"
+      "title": "Could not revert edit",
+      "exclusionChanged": "Report inclusion has changed. Check the transaction’s edit history."
     },
     "commercialReviewFailed": {
       "title": "Could not update commercial provenance"

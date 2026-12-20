@@ -629,8 +629,10 @@ excluded amount with a strikethrough. Type an optional reason in the save bar
 or pick one from the list. The table's exclusion confirmation also accepts a
 reason. Kassiber records it in the edit history. Choose **Excluded** to see
 the reason or include the transaction again. **Undo** in the notification
-reverses only the exclusion from that save. Other edits stay in place. An
-active custody review can block exclusion.
+reverses only the exclusion from that save. Other edits stay in place. A later
+change to report inclusion invalidates that Undo, even if another client
+excludes the transaction again. You can still choose an older edit explicitly
+in the history. An active custody review can block exclusion.
 
 The panel requests the local, read-only flow from `ui.transactions.graph`
 before attachments and history. Expand the graph to use the available page

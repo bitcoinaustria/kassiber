@@ -241,6 +241,37 @@ pub(super) fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
     ));
 }
 
+/// A local inclusion or history restore can come from another view. Other
+/// clients' edits are checked by the daemon while it holds the writer lock.
+pub(super) fn invalidate(app: &mut App, r: &crate::app::Reply) {
+    let Some((id, _)) = &app.detail.exclusion_undo else {
+        return;
+    };
+    if r.error.is_some() {
+        return;
+    }
+    let record = match r.kind.as_str() {
+        "ui.transactions.metadata.update" if r.data["excluded"] == false => &r.data,
+        "ui.transactions.history.revert"
+            if r.data["updated"] == true
+                && r.data["reverted_fields"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|f| f == "excluded")) =>
+        {
+            &r.data["transaction"]
+        }
+        _ => return,
+    };
+    if record["transaction_id"].as_str() == Some(id.as_str()) {
+        dismiss(app);
+    }
+}
+
+fn dismiss(app: &mut App) {
+    app.detail.exclusion_undo = None;
+    app.toasts.retain(|toast| toast.key != Some("tx-exclude"));
+}
+
 /// Bind Undo to this book, event and field, even when the save included other edits.
 pub fn notify(app: &mut App, data: &Value) {
     use crate::toastopen::ToastAction;
@@ -254,7 +285,10 @@ pub fn notify(app: &mut App, data: &Value) {
         return;
     }
     let scope = app.expected_scope();
+    let target = (id.to_owned(), event.to_owned());
+    app.detail.exclusion_undo = Some(target.clone());
     let args = json!({"transaction":id,"event":event,"field":"excluded","expected_scope":scope,
+        "require_current_exclusion":true,
         "reason":t("transactions:sheet.banner.include")});
     let action = ToastAction {
         id: "undo-exclusion",
@@ -262,7 +296,10 @@ pub fn notify(app: &mut App, data: &Value) {
         name: t("transactions:sheet.banner.include"),
         look: Default::default(),
         run: std::rc::Rc::new(move |a| {
-            a.toasts.retain(|toast| toast.key != Some("tx-exclude"));
+            if a.detail.exclusion_undo.as_ref() != Some(&target) {
+                return;
+            }
+            dismiss(a);
             if !a.locked && a.expected_scope() == scope {
                 a.send(
                     "ui.transactions.history.revert",
@@ -332,8 +369,88 @@ mod tests {
         assert_eq!(kind, "ui.transactions.history.revert");
         assert_eq!(args["transaction"], "original");
         assert_eq!(args["field"], "excluded");
+        assert_eq!(args["require_current_exclusion"], true);
         assert_eq!(args["event"], "event");
         assert_eq!(args["expected_scope"], a.expected_scope());
         assert!(a.toasts.is_empty());
+    }
+
+    #[test]
+    fn a_replaced_undo_cannot_dismiss_or_revert_the_new_exclusion() {
+        let mut a = crate::app::tests::quiet_app();
+        let excluded =
+            |event: &str| json!({"transaction_id":"row","excluded":true,"history_event_id":event});
+        notify(&mut a, &excluded("first"));
+        let old = a.toasts.last().unwrap().actions[0].run.clone();
+        for id in ["other", "row"] {
+            let reply = crate::app::Reply {
+                kind: "ui.transactions.metadata.update".into(),
+                data: json!({"transaction_id":id,"excluded":false}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            };
+            super::super::on_reply(&mut a, "txd.save", &reply);
+            assert_eq!(a.toasts.is_empty(), id == "row");
+        }
+        notify(&mut a, &excluded("third"));
+        old(&mut a);
+        assert!(a.sent.is_empty());
+        let current = a.toasts.last().unwrap().actions[0].run.clone();
+        current(&mut a);
+        assert_eq!(a.sent.last().unwrap().1["event"], "third");
+    }
+
+    #[test]
+    fn undo_does_not_follow_the_user_into_another_book() {
+        let mut a = crate::app::tests::quiet_app();
+        let profile = |id: &str| crate::app::Reply {
+            kind: "ui.profiles.snapshot".into(),
+            data: json!({"activeWorkspaceId":"workspace","activeProfileId":id}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        };
+        a.reads
+            .insert("ui.profiles.snapshot".into(), profile("one"));
+        notify(
+            &mut a,
+            &json!({"transaction_id":"row","excluded":true,"history_event_id":"edit"}),
+        );
+        let undo = a.toasts.last().unwrap().actions[0].run.clone();
+        a.reads
+            .insert("ui.profiles.snapshot".into(), profile("two"));
+        undo(&mut a);
+        assert!(a.sent.is_empty());
+        assert!(a.toasts.is_empty());
+    }
+
+    #[test]
+    fn an_undo_conflict_leaves_a_later_notification_actionable() {
+        let mut a = crate::app::tests::quiet_app();
+        notify(
+            &mut a,
+            &json!({"transaction_id":"row","excluded":true,"history_event_id":"latest"}),
+        );
+        let reply = crate::app::Reply {
+            kind: "ui.transactions.history.revert".into(),
+            data: Value::Null,
+            error: Some("conflict".into()),
+            error_detail: json!({"code":"conflict"}),
+            elapsed: Default::default(),
+        };
+        crate::transactions::on_reply(&mut a, "txs.undo_exclude", &reply);
+        super::super::on_reply(&mut a, "txs.undo_exclude", &reply);
+        assert_eq!(
+            a.toasts.last().unwrap().body,
+            Some(t(
+                "transactions:notification.editRevertFailed.exclusionChanged"
+            ))
+        );
+        let undo = a.toasts[0].actions[0].run.clone();
+        undo(&mut a);
+        let (kind, args) = a.sent.last().unwrap();
+        assert_eq!(kind, "ui.transactions.history.revert");
+        assert_eq!(args["event"], "latest");
     }
 }

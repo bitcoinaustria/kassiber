@@ -562,6 +562,14 @@ rules. The page and cursor remain unchanged. The AI tool uses normal paging.
 processing run so report-readiness prompts can explain why reports are stale.
 `ui.transactions.history.revert` applies a selected field or event snapshot as a
 new forward metadata edit; it never updates or deletes prior history rows.
+For the desktop exclusion notification, pass `require_current_exclusion=true`,
+`field="excluded"`, the saved transaction and event IDs, and `expected_scope`.
+The service takes the writer lock before checking that the transaction is
+still excluded and that the event is the last edit to that field in append
+order. A superseded exclusion returns `conflict` without a write. Edits to
+other fields do not invalidate the action. Older daemons reject the extra
+argument. Never retry a failed notification action as an unguarded revert.
+Explicit history restores, including CLI and assistant restores, omit this flag.
 
 `ai.providers.set_api_key` accepts
 `{"name":"provider","api_key":"..."}` or `{"name":"provider","api_key":null}`.

@@ -766,11 +766,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "txs.undo_exclude" => {
             if let Some(e) = &r.error {
+                let message = if r.error_detail["code"] == "conflict" {
+                    t("transactions:notification.editRevertFailed.exclusionChanged")
+                } else {
+                    e.clone()
+                };
                 app.toast(
                     ToastTone::Error,
                     &t("transactions:notification.editRevertFailed.title"),
-                    Some(e.clone()),
-                    Some("tx-exclude"),
+                    Some(message),
+                    Some("tx-undo-exclude-error"),
                 );
             } else {
                 reload_if_open(app, &r.data["transaction"]);
