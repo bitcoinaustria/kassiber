@@ -119,8 +119,10 @@ fn hardware(app: &App, cx: &Cx<App>, tk: &Tk, query: &str) -> El {
     let models: Vec<_> = devices()
         .filter(|d| all || matches_device(d, query))
         .collect();
-    let columns = if all && app.shell.window_w >= tk.r(45.) {
+    let columns = if all && (app.shell.window_w <= 0. || app.shell.window_w >= tk.r(45.)) {
         3
+    } else if all && app.shell.window_w >= tk.r(34.) {
+        2
     } else {
         1
     };

@@ -833,13 +833,19 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         960.0
     };
     let width = max_w.min(win_w - tk.r(2.0));
-    let height = (if hardware && win_w >= tk.r(45.) {
+    let height = (if importing && !public::available(app) {
+        tk.r(15.)
+    } else if hardware && win_w >= tk.r(45.) {
         tk.r(29.)
+    } else if hardware && win_w >= tk.r(34.) {
+        tk.r(36.)
     } else if importing && !st(app).import.advanced {
         if reviewing || !st(app).import.accounts.is_empty() {
-            tk.r(37.)
+            tk.r(41.)
+        } else if st(app).form.wallet_material.text.is_empty() && st(app).setup_error.is_none() {
+            tk.r(27.)
         } else {
-            tk.r(32.)
+            tk.r(35.)
         }
     } else {
         740.0f32
