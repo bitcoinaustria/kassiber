@@ -129,15 +129,15 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
 }
 
 struct Branch<'a> {
-    key: String,
+    store: &'a groups::Group,
     name: String,
-    search_name: String,
+    hint: String,
     wallets: Vec<&'a Conn>,
 }
 
 fn branches<'a>(
     rows: &'a [Conn],
-    stores: &[groups::Group],
+    stores: &'a [groups::Group],
     multi: bool,
 ) -> (Vec<Branch<'a>>, Vec<&'a Conn>) {
     if stores.is_empty() {
@@ -175,13 +175,13 @@ fn branches<'a>(
             name.push_str(&format!(" · {}", g.backend));
         }
         out.push(Branch {
-            key: g.key.clone(),
+            store: g,
             name: if names.get(&short).is_some_and(|n| *n > 1) {
                 name.clone()
             } else {
                 short
             },
-            search_name: name,
+            hint: name,
             wallets,
         });
     }
@@ -196,7 +196,7 @@ fn parent<'a>(groups: &'a [Branch], id: &str, state: &State) -> Option<&'a str> 
     let mut matches = groups
         .iter()
         .filter(|g| g.wallets.iter().any(|c| c.id == id))
-        .map(|g| g.key.as_str());
+        .map(|g| g.store.key.as_str());
     let first = matches.next()?;
     Some(
         matches
@@ -205,12 +205,11 @@ fn parent<'a>(groups: &'a [Branch], id: &str, state: &State) -> Option<&'a str> 
     )
 }
 
-pub(super) fn matches(c: &Conn, group: &str, q: &str) -> bool {
+pub(super) fn matches(c: &Conn, store_fields: &[String], q: &str) -> bool {
     if q.is_empty() {
         return true;
     }
     let fields = [
-        group,
         &c.label,
         &c.type_label(),
         c.network.as_deref().unwrap_or_default(),
@@ -222,7 +221,7 @@ pub(super) fn matches(c: &Conn, group: &str, q: &str) -> bool {
     ]
     .map(str::to_lowercase);
     q.split_whitespace()
-        .all(|word| fields.iter().any(|v| v.contains(word)))
+        .all(|word| fields.iter().chain(store_fields).any(|v| v.contains(word)))
 }
 
 fn line(tk: &Tk, key: String, name: &str, active: bool) -> El {
@@ -328,14 +327,14 @@ fn leaf(
 }
 
 fn heading(tk: &Tk, g: &Branch, expanded: bool, active: bool) -> El {
-    let key = g.key.clone();
+    let key = g.store.key.clone();
     let glyph = if expanded {
         &I::CHEVRON_DOWN
     } else {
         &I::CHEVRON_RIGHT
     };
     let count = tc("connections:table.wallets", g.wallets.len(), &[]);
-    let hint = format!("{} · {count}", g.search_name);
+    let hint = format!("{} · {count}", g.hint);
     let toggle = move |a: &mut App| {
         let state = &mut a.wallets.tree;
         if !state.search.text.trim().is_empty() {
@@ -352,14 +351,14 @@ fn heading(tk: &Tk, g: &Branch, expanded: bool, active: bool) -> El {
             state.collapsed.remove(&key);
         }
     };
-    let item = line(tk, format!("wt-group-{}", g.key), &g.name, active)
+    let item = line(tk, format!("wt-group-{}", g.store.key), &g.name, active)
         .label(hint.clone())
         .help(hint)
         .child(ic(glyph, tk.r(0.95), tk.sidebar_muted_fg))
         .child(label(tk, &g.name, active).font(tk.tsm(600.)))
         .child(
             text(g.wallets.len().to_string())
-                .key(format!("wt-count-{}", g.key))
+                .key(format!("wt-count-{}", g.store.key))
                 .font(tk.txs(500.).features("'tnum' 1"))
                 .color(tk.sidebar_muted_fg),
         );
@@ -514,11 +513,17 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
     let mut count = 0;
     let mut shops = false;
     for g in &branches {
-        let selected = current == Some(&g.key);
+        let key = &g.store.key;
+        let selected = current == Some(key);
+        let fields = if q.is_empty() {
+            Default::default()
+        } else {
+            g.store.search_fields(a)
+        };
         let children: Vec<_> = g
             .wallets
             .iter()
-            .filter(|c| matches(c, &g.search_name, &q))
+            .filter(|c| matches(c, &fields, &q))
             .collect();
         if children.is_empty() {
             continue;
@@ -528,9 +533,9 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
             continue;
         }
         let expanded = if q.is_empty() {
-            state.expanded.contains(&g.key) || (selected && !state.collapsed.contains(&g.key))
+            state.expanded.contains(key) || (selected && !state.collapsed.contains(key))
         } else {
-            !state.search_collapsed.contains(&g.key)
+            !state.search_collapsed.contains(key)
         };
         if !shops {
             wallets = wallets.child(section(t("connections:sidebar.shops")));
@@ -539,7 +544,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
         wallets = wallets.child(heading(tk, g, expanded, selected && !expanded));
         if expanded {
             let mut items = col()
-                .key(format!("wt-items-{}", g.key))
+                .key(format!("wt-items-{key}"))
                 .w_full()
                 .pl(tk.r(1.16))
                 .gap(tk.r(0.08));
@@ -550,9 +555,9 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
                     items = items.child(leaf(
                         tk,
                         logo(a, cx, tk, c),
-                        format!("wt-child-{}:{}-{}", g.key.len(), g.key, c.id),
+                        format!("wt-child-{}:{key}-{}", key.len(), c.id),
                         c,
-                        (Some(&g.key), active),
+                        (Some(key), active),
                         &mut first,
                     ));
                 }
@@ -561,7 +566,7 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
         }
     }
     let mut singles_title = shops;
-    for c in singles.into_iter().filter(|c| matches(c, "", &q)) {
+    for c in singles.into_iter().filter(|c| matches(c, &[], &q)) {
         count += 1;
         if count <= limit || c.id == id {
             if singles_title {
@@ -928,7 +933,8 @@ mod tests {
             .iter()
             .find(|e| e.key.as_deref() == Some("wt-single-single"))
             .unwrap();
-        let found = matches(&wallet, "", "spenden adressliste") && matches(&wallet, "", "address");
+        let found =
+            matches(&wallet, &[], "spenden adressliste") && matches(&wallet, &[], "address");
         set_lang(previous);
         assert_eq!(row.label.as_deref(), Some("Spenden · Adressliste"));
         assert_eq!(row.help, row.label);
@@ -980,6 +986,37 @@ mod tests {
         open(&mut a, "w", None, None);
         assert_eq!(a.route.path(), "/connections/w");
         assert_eq!(a.wallets.detail.tab, detail::Tab::Transactions);
+    }
+
+    #[test]
+    fn store_metadata_filters_only_its_own_wallets_without_changing_the_heading() {
+        let mut rt = navigation((1440., 960.));
+        rt.update(|a, _| {
+            let store = &mut a.wallets.list.groups_mut().as_mut().unwrap()["groups"][1];
+            store["store_id"] = json!("merchant-42");
+            store["backend"] = json!("west");
+            a.reads.insert(
+                "ui.backends.settings.list".into(),
+                crate::scene_reply(json!({"backends":[
+                    {"kind":"btcpay","name":"west","url":"https://shop.example.test/private-path"}
+                ]}), None),
+            );
+        });
+        for query in ["merchant-42 descriptor", "shop.example.test treasury"] {
+            rt.update(|a, _| a.wallets.tree.search = rune::TextEdit::new(query));
+            rt.frame(1. / 60.);
+            assert!(rt.find("wt-child-1:B-w").is_some(), "{query}");
+            assert!(rt.find("wt-child-1:B-ledger").is_none());
+            assert!(rt.find("wt-group-A").is_none());
+            let elements = rt.elements();
+            let heading = elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some("wt-group-B"))
+                .unwrap();
+            let label = heading.label.as_deref().unwrap();
+            assert!(!label.contains("merchant-42") && !label.contains("shop.example.test"));
+            assert_eq!(heading.help, heading.label);
+        }
     }
 
     #[test]

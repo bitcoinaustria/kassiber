@@ -656,9 +656,11 @@ bar's Back button still follows navigation history. In the folded sidebar,
 select the wallet icon to open the switcher.
 
 With four or more wallets the expanded sidebar includes a local filter.
-Combine a name, store, type or network and press Enter to open the first
-visible match. Switching between wallets or between nodes keeps the selected
-tab. After a switch or refresh, the wallet page ignores late results from
+Combine a wallet name, type or network with a store name, store ID or server
+host and press Enter to open the first visible match. The filter checks each
+store and wallet together, even when several stores share a wallet.
+Switching between wallets or between nodes keeps the selected tab.
+After a switch or refresh, the wallet page ignores late results from
 the previous wallet or refresh. The shortcut beside the filter opens app
 search. The full table also supports multi-word wallet search and Enter
 respects its filters and sort order. These actions read local data only.
