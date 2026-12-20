@@ -1306,8 +1306,9 @@ The [Assistant](ai.md#agent-access) and [external agents](mcp.md) can
 separately request up to 20 addresses per call with full agent access.
 Each result links those addresses, their observed activity and balances to
 the same wallet. Chat asks you to confirm each range before sharing it with
-the provider, including a remote provider. MCP relies on the host's approval
-under the selected grant. A host may automate calls and combine ranges.
+the provider, including a remote provider. MCP requires a server pinned to
+one book and relies on the host's approval under the selected grant.
+A host may automate calls and combine ranges within that book.
 Restricted providers and restricted MCP sessions cannot use this tool.
 Local loopback providers always have full access, so decline the prompt
 to keep the range private. Hiding the desktop tab does not change agent

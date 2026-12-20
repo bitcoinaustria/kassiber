@@ -1850,6 +1850,40 @@ fn wallet_addresses_require_full_access_and_stay_in_the_pinned_book() {
     access("restricted");
     assert_eq!(mcp("p", &args)["error"]["code"], "agent_access_restricted");
     access("full");
+    // The active book already contains this wallet. A terminal server
+    // following the active context must still refuse the disclosure.
+    let messages = [
+        json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{"capabilities":{},"protocolVersion":"2025-06-18"}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":"ordinary","method":"tools/call","params":{"name":"status","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":"range","method":"tools/call","params":{"name":"wallets_addresses","arguments":args}}),
+    ];
+    let lines = crate::mcp::serve(&sandbox, &messages, &[]);
+    let result = |id: &str| {
+        lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|reply| reply["id"] == id)
+            .unwrap()["result"]["structuredContent"]
+            .clone()
+    };
+    assert_eq!(result("ordinary")["book"]["profile"], "Book");
+    assert_eq!(result("range")["error"]["code"], "book_pin_required");
+    let empty_pin = sandbox
+        .machine(&[
+            "mcp",
+            "call",
+            "--workspace",
+            "",
+            "--profile",
+            "",
+            "--tool",
+            "wallets_addresses",
+            "--arguments",
+            &args.to_string(),
+        ])
+        .json();
+    assert_eq!(empty_pin["error"]["code"], "book_pin_required");
     assert_eq!(mcp("q", &args)["error"]["code"], "addresses_unavailable");
     for (field, value) in [
         ("export", json!(true)),

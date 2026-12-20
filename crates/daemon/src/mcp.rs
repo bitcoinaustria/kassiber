@@ -252,10 +252,18 @@ fn run(
     if let Some(refusal) = refusal_for(tool, request.grant, request.agent_access) {
         return Err(refusal);
     }
-    if !tool.read_only() && !(request.workspace.is_some() && request.profile.is_some()) {
-        // Unpinned, each call follows whichever book is active when it runs,
-        // so a task could read one book and change another.
-        return Err(AppError::new("book_pin_required", "changing a book needs a server pinned to it")
+    // Missing or empty selectors can fall back to the currently active book.
+    // A per-call SQLite pin would then follow a book switch between calls.
+    let has_pin = request.workspace.is_some_and(|id| !id.trim().is_empty())
+        && request.profile.is_some_and(|id| !id.trim().is_empty());
+    let addresses = tool.entry.name == "ui.wallets.addresses";
+    if !has_pin && (addresses || !tool.read_only()) {
+        let message = if addresses {
+            "sharing wallet addresses needs a server pinned to the book"
+        } else {
+            "changing a book needs a server pinned to it"
+        };
+        return Err(AppError::new("book_pin_required", message)
             .with_hint("Ask the user to start the server with `kassiber mcp serve --workspace ... --profile ...` (the desktop's command pins it)."));
     }
     let workspace = request.workspace.map(s);

@@ -74,8 +74,9 @@ executors, and result redaction, within the access the user grants.
   and the custody-gap, coverage, lineage, and chain-analysis source and
   acquisition tools; `restricted` hides those tools and projects
   chain-analysis results. The agent's model counts as off-device either way.
-  With full access, even the read grant includes `wallets_addresses`. The host
-  approves each call under its own policy. Supply the exact `wallet` ID in
+  With full access, even the read grant includes `wallets_addresses`. This
+  tool requires a server pinned to one book. The host approves each call
+  under its own policy. Supply the exact `wallet` ID in
   the pinned book, `branch` (0 receive or 1 change), starting `index` and
   `count` (1–20). The local Bitcoin checkpoint links the returned addresses
   to that wallet, observed output counts, unspent coin counts and integer
@@ -282,11 +283,11 @@ neither is ever created.
   half pin would resolve against whatever is active). A pinned call uses that book
   through a context-local override of the active-context settings. It never
   writes the database-wide active context the desktop and CLI share, and
-  writing a pinned key fails closed. Without a pin, each call reads the book
-  that is active at call time, so a task could read one book and change
-  another: writes therefore need a pinned server and otherwise return
-  `book_pin_required` (on a brokered book the lease's default scope counts as
-  the pin). Every result names the book it used.
+  writing a pinned key fails closed. Without a pin, ordinary reads follow
+  the book active at call time. Writes and `wallets_addresses` return
+  `book_pin_required` before resolving the active book. On a brokered book
+  the lease's default scope counts as the pin. Every result names the book
+  it used.
 - **Plaintext and `unattended` books** open like an ordinary non-interactive
   CLI command (remembered unlock only in unattended mode) and close after the
   call. They never prompt.

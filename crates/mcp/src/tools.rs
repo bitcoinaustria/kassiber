@@ -436,6 +436,7 @@ fn definition(tool: &McpTool) -> Value {
     const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older Rust builds without group support from opening any book in this project database. Read fresh options afterwards.";
     let title = title(&tool.name);
     let description = match tool.entry.name.as_str() {
+        "ui.wallets.addresses" => s(format!("Requires a server pinned to one book. {}", tool.entry.description)),
         "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),
         "ui.wallets.groups.save" => s(format!("With consent, create or replace a Bitcoin account group in the pinned book. Read wallets_groups_options for this selection first. Review the complete membership before saving. Omitted accounts leave the group. {GROUP_SETUP}")),
         _ => s(tool.entry.description.as_str()),
