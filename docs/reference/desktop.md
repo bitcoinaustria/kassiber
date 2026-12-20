@@ -379,8 +379,9 @@ settings section or a wallet's name.
 
 Settings fills the window. **Back to app** returns to the previous page
 with its route, query and history intact. The section list and content
-scroll independently. Sections and nested forms share the same title
-position and content width. In Book settings, explanations sit beside
+scroll independently. Nested forms show a breadcrumb such as **Bitcoin ›
+Add backend**. Select the parent section to return to it. If you have
+unsaved edits, you can discard them or keep editing. In Book settings, explanations sit beside
 the controls. The compact editor in Books stacks the fields.
 
 In Settings, Cmd/Ctrl+F and Cmd/Ctrl+K focus the local search. Up and Down
