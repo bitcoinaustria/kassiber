@@ -260,17 +260,22 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
     let command = match kind {
         "ui.transactions.metadata.update" => {
             let source = get(args, "pricing_source_kind");
-            let valuation = [
-                "fiat_currency",
-                "fiat_rate",
-                "fiat_value",
-                "pricing_quality",
-            ]
-            .iter()
-            .any(|key| get(args, key).is_some());
-            let evidence = get(args, "pricing_external_ref")
-                .filter(|_| !valuation && source.is_none_or(|kind| kind == &s("manual_override")));
-            let reprice = valuation || (source.is_some() && evidence.is_none());
+            let currency = get(args, "fiat_currency");
+            let reference = get(args, "pricing_external_ref");
+            let valuation = ["fiat_rate", "fiat_value", "pricing_quality"]
+                .iter()
+                .any(|key| get(args, key).is_some());
+            // An omitted price is different from explicitly clearing it.
+            let correction = !valuation
+                && (currency.is_some() || reference.is_some())
+                && source.is_none_or(|kind| kind == &s("manual_override"));
+            if correction && currency.is_some() && source.is_none() {
+                return Err(AppError::new(
+                    "validation",
+                    "A currency correction requires pricing_source_kind manual_override.",
+                ));
+            }
+            let reprice = !correction && (valuation || source.is_some());
             let value = |key| get(args, key).cloned().unwrap_or(Value::Null);
             Command::Update(Box::new(GroupedUpdate {
                 transaction: required(args, "transaction", "transaction id")?,
@@ -279,7 +284,8 @@ pub fn execute(book: &mut dyn Book, kind: &str, args: Option<&Value>) -> Result<
                 note: get(args, "note").cloned(),
                 tags: get(args, "tags").cloned(),
                 excluded: get(args, "excluded").cloned(),
-                pricing_evidence: evidence.cloned(),
+                pricing_evidence: reference.filter(|_| correction).cloned(),
+                manual_currency: currency.filter(|_| correction).cloned(),
                 pricing: reprice.then(|| PricingUpdate {
                     fiat_currency: value("fiat_currency"),
                     fiat_rate: value("fiat_rate"),

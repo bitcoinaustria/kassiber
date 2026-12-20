@@ -68,6 +68,109 @@ fn grouped() -> kassiber_transactions::metadata::GroupedUpdate {
 }
 
 #[test]
+fn grouped_save_checks_the_source_and_audits_the_row_after_waiting_for_a_writer() {
+    use kassiber_store::rusqlite::Connection;
+    use kassiber_transactions::metadata::GroupedUpdate;
+
+    // Commit the competing write exactly when the grouped save requests
+    // SQLite's writer. An earlier read would still see the manual price.
+    thread_local! {
+        static WRITER: std::cell::Cell<Option<Connection>> = const { std::cell::Cell::new(None) };
+    }
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    conn.execute_batch(
+        "UPDATE transactions SET pricing_source_kind='manual_override', fiat_rate_exact='42',
+         pricing_external_ref='old' WHERE id='tx'",
+    )
+    .unwrap();
+    conn.busy_handler(Some(|_| {
+        WRITER
+            .take()
+            .is_some_and(|db| db.execute_batch("COMMIT").is_ok())
+    }))
+    .unwrap();
+    let hold = |sql: &str| {
+        let writer = Connection::open(conn.path().unwrap()).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        writer.execute_batch(sql).unwrap();
+        WRITER.set(Some(writer));
+    };
+    hold(
+        "UPDATE transactions SET pricing_source_kind='generic_import', fiat_rate_exact='95',
+          pricing_external_ref='import' WHERE id='tx'",
+    );
+    let edit = Command::Update(Box::new(GroupedUpdate {
+        pricing_evidence: Some(s("receipt")),
+        note: Some(s("must not stick")),
+        ..grouped()
+    }));
+    assert_eq!(
+        execute(conn, &scope(), &edit).unwrap_err().code,
+        "validation"
+    );
+    assert!(conn.is_autocommit());
+    assert_eq!(count(&book, "transaction_edit_events"), 0);
+    let preserved: bool = conn
+        .query_row(
+            "SELECT pricing_external_ref='import' AND fiat_rate_exact='95' AND note IS NULL
+         FROM transactions WHERE id='tx'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(preserved);
+
+    hold("UPDATE transactions SET note='theirs' WHERE id='tx'");
+    let edit = Command::Update(Box::new(GroupedUpdate {
+        note: Some(s("mine")),
+        ..grouped()
+    }));
+    let result = execute(conn, &scope(), &edit).unwrap();
+    assert_eq!(get(&result, "note"), Some(&s("mine")));
+    let before: String = conn
+        .query_row(
+            "SELECT before_value FROM transaction_edit_fields WHERE field='note'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(before, r#""theirs""#);
+}
+
+#[test]
+fn grouped_save_leaves_the_callers_write_lock_and_rollback_intact() {
+    use kassiber_transactions::metadata::GroupedUpdate;
+    let (_tmp, book) = book();
+    let conn = book.connection();
+    let caller = kassiber_store::WriteLock::begin(conn, "review").unwrap();
+    let edit = Command::Update(Box::new(GroupedUpdate {
+        note: Some(s("simulated")),
+        ..grouped()
+    }));
+    execute(&caller, &scope(), &edit).unwrap();
+    assert_eq!(count(&book, "transaction_edit_events"), 1);
+    let rejected = Command::Update(Box::new(GroupedUpdate {
+        kind: Some(s("sell")),
+        ..grouped()
+    }));
+    assert!(execute(&caller, &scope(), &rejected).is_err());
+    assert!(!conn.is_autocommit());
+    assert_eq!(count(&book, "transaction_edit_events"), 1);
+    caller.rollback().unwrap();
+    assert_eq!(count(&book, "transaction_edit_events"), 0);
+    assert_eq!(count(&book, "transaction_edit_fields"), 0);
+    let restored: bool = conn
+        .query_row(
+            "SELECT note IS NULL FROM transactions WHERE id='tx'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(restored);
+}
+
+#[test]
 fn grouped_raw_quantities_return_python_integers_without_rewriting_observations() {
     use kassiber_store::rusqlite::types::Value as Sql;
     let (_tmp, book) = book();

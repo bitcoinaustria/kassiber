@@ -615,8 +615,11 @@ and the transaction editor. Existing prices and imported valuations
 stay as recorded. Check older manual totals against the payment before
 correcting them. Enter only a unit rate if the debit is entirely fees or
 the wallet included a fee without reporting its amount.
-Changing or clearing only the evidence reference on a manual price leaves
-the exact rate and proceeds untouched, including an absent total.
+Correcting the currency or evidence reference on a manual price leaves
+the exact rate and proceeds untouched, including an absent total. Change
+only the currency if the original code was wrong. This does not convert
+the amounts. A price in another currency than the book's still blocks
+journal processing for that row.
 
 Each row explains itself: `category`, `blocks_reports`, the `root` for rows
 that only follow from another transaction, `evidence` and the next `actions`

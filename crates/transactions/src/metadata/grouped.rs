@@ -3,6 +3,7 @@ use super::*;
 use kassiber_envelope::py_str;
 use kassiber_pydecimal::{Context, Decimal, DecimalError, Rounding};
 use kassiber_pytext::{is_alpha, upper};
+use kassiber_store::WriteLock;
 
 /// Presence and JSON null have different meanings for nullable authored fields.
 /// Values are validated here, before any write; transports never interpret them.
@@ -13,8 +14,9 @@ pub struct GroupedUpdate {
     pub tags: Option<Value>,
     pub excluded: Option<Value>,
     pub pricing: Option<PricingUpdate>,
-    /// Standalone edit of the evidence for an existing manual price.
+    /// Corrections to an existing manual price that leave both numbers alone.
     pub pricing_evidence: Option<Value>,
+    pub manual_currency: Option<Value>,
     pub review_status: Option<Value>,
     pub taxable: Option<Value>,
     pub at_regime: Option<Value>,
@@ -290,6 +292,19 @@ fn pricing_basis(tx: &Value, source: &Value) -> Result<PricingBasis> {
     })
 }
 
+fn currency_code(raw: &Value) -> Result<String> {
+    let currency =
+        string(raw).ok_or_else(|| AppError::new("validation", "fiat_currency must be a string"))?;
+    let currency = upper(strip(currency));
+    if currency.chars().count() != 3 || !currency.chars().all(|c| is_alpha(c as u32)) {
+        return Err(AppError::new(
+            "validation",
+            "fiat_currency must be a 3-letter currency code",
+        ));
+    }
+    Ok(currency)
+}
+
 fn pricing(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -316,15 +331,7 @@ fn pricing(
     } else {
         &input.fiat_currency
     };
-    let currency = string(currency)
-        .ok_or_else(|| AppError::new("validation", "fiat_currency must be a string"))?;
-    let currency = upper(strip(currency));
-    if currency.chars().count() != 3 || !currency.chars().all(|c| is_alpha(c as u32)) {
-        return Err(AppError::new(
-            "validation",
-            "fiat_currency must be a 3-letter currency code",
-        ));
-    }
+    let currency = currency_code(currency)?;
     let keys = [
         "fiat_rate",
         "fiat_value",
@@ -499,10 +506,24 @@ fn pricing(
 }
 
 pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate) -> Result<Value> {
+    let lock = WriteLock::begin(conn, "grouped_metadata").map_err(error)?;
+    let result = update_locked(&lock, scope, input)?;
+    lock.commit().map_err(error)?;
+    Ok(result)
+}
+
+// Validate, audit and return the same revision, even if another writer
+// replaced the price while this save was waiting.
+fn update_locked(conn: &WriteLock<'_>, scope: &Scope<'_>, input: &GroupedUpdate) -> Result<Value> {
     let tx = transaction(conn, scope.profile_id, &input.transaction)?;
     let accepted = input
         .accept_coarse_price
-        .then(|| accepted_coarse_price(&tx, input.pricing.is_some()))
+        .then(|| {
+            accepted_coarse_price(
+                &tx,
+                input.pricing.is_some() || input.manual_currency.is_some(),
+            )
+        })
         .transpose()?;
     let mut updates = BTreeMap::<String, Value>::new();
     if let Some(note) = &input.note {
@@ -591,21 +612,30 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
         // Bound to this exact value: a changed price is reviewed again.
         updates.insert("pricing_review_accepted_price".into(), s(accepted));
     }
-    if let Some(input) = &input.pricing {
-        updates.extend(pricing(conn, scope, &tx, input)?);
-    }
-    if let Some(reference) = &input.pricing_evidence {
+    if input.manual_currency.is_some() || input.pricing_evidence.is_some() {
         if input.pricing.is_some() || text(&tx, "pricing_source_kind") != "manual_override" {
             return Err(AppError::new(
                 "validation",
-                "A separate evidence edit requires an existing manual price.",
+                "A currency or evidence correction requires an existing manual price.",
             ));
         }
-        let reference = optional(reference, "pricing_external_ref", 500)?;
-        updates.insert(
-            "pricing_external_ref".into(),
-            reference.map_or(Value::Null, s),
-        );
+        if let Some(raw) = &input.manual_currency {
+            let currency = currency_code(raw)?;
+            updates.insert(
+                "pricing_pair".into(),
+                s(format!("{}-{currency}", text(&tx, "asset"))),
+            );
+            updates.insert("fiat_currency".into(), s(currency));
+        }
+        if let Some(reference) = &input.pricing_evidence {
+            let reference = optional(reference, "pricing_external_ref", 500)?;
+            updates.insert(
+                "pricing_external_ref".into(),
+                reference.map_or(Value::Null, s),
+            );
+        }
+    } else if let Some(input) = &input.pricing {
+        updates.extend(pricing(conn, scope, &tx, input)?);
     }
     let source = history::source(&input.source)?;
     let reason = input
@@ -653,60 +683,58 @@ pub(super) fn update(conn: &Connection, scope: &Scope<'_>, input: &GroupedUpdate
         .iter()
         .any(|(field, _, _)| *field != "pricing_fetched_at");
     let event = if changed {
-        s(atomic(conn, || {
-            if changes.iter().any(|(field, _, _)| *field == "tags") {
-                let ids = labels
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|label| ensure_tag(conn, scope, label))
-                    .collect::<Result<Vec<_>>>()?;
+        if changes.iter().any(|(field, _, _)| *field == "tags") {
+            let ids = labels
+                .unwrap_or_default()
+                .iter()
+                .map(|label| ensure_tag(conn, scope, label))
+                .collect::<Result<Vec<_>>>()?;
+            conn.execute(
+                "DELETE FROM transaction_tags WHERE transaction_id=?",
+                [text(&tx, "id")],
+            )
+            .map_err(error)?;
+            for id in ids {
                 conn.execute(
-                    "DELETE FROM transaction_tags WHERE transaction_id=?",
-                    [text(&tx, "id")],
+                    "INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id) VALUES(?,?)",
+                    [text(&tx, "id"), &id],
                 )
                 .map_err(error)?;
-                for id in ids {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id) VALUES(?,?)",
-                        [text(&tx, "id"), &id],
+            }
+        }
+        // One statement, as in Python, so row triggers (the chain-index
+        // clock among them) fire once per save rather than per column.
+        if !updates.is_empty() {
+            let assignments = updates
+                .keys()
+                .map(|column| format!("{column}=?"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut values = updates
+                .values()
+                .map(cursor::bind)
+                .collect::<Result<Vec<_>>>()?;
+            values.push(kassiber_store::rusqlite::types::Value::Text(
+                text(&tx, "id").into(),
+            ));
+            conn.execute(
+                &format!("UPDATE transactions SET {assignments} WHERE id=?"),
+                kassiber_store::rusqlite::params_from_iter(values),
+            )
+            .map_err(error)?;
+        }
+        let reason = reason
+            .as_ref()
+            .map(|reason| {
+                reason.as_str().ok_or_else(|| {
+                    AppError::new(
+                        "internal_error",
+                        kassiber_pytext::utf8_error(reason).unwrap(),
                     )
-                    .map_err(error)?;
-                }
-            }
-            // One statement, as in Python, so row triggers (the chain-index
-            // clock among them) fire once per save rather than per column.
-            if !updates.is_empty() {
-                let assignments = updates
-                    .keys()
-                    .map(|column| format!("{column}=?"))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let mut values = updates
-                    .values()
-                    .map(cursor::bind)
-                    .collect::<Result<Vec<_>>>()?;
-                values.push(kassiber_store::rusqlite::types::Value::Text(
-                    text(&tx, "id").into(),
-                ));
-                conn.execute(
-                    &format!("UPDATE transactions SET {assignments} WHERE id=?"),
-                    kassiber_store::rusqlite::params_from_iter(values),
-                )
-                .map_err(error)?;
-            }
-            let reason = reason
-                .as_ref()
-                .map(|reason| {
-                    reason.as_str().ok_or_else(|| {
-                        AppError::new(
-                            "internal_error",
-                            kassiber_pytext::utf8_error(reason).unwrap(),
-                        )
-                    })
                 })
-                .transpose()?;
-            append_fields(conn, scope, &tx, &changes, &source, reason)
-        })?)
+            })
+            .transpose()?;
+        s(append_fields(conn, scope, &tx, &changes, &source, reason)?)
     } else {
         Value::Null
     };
