@@ -57,7 +57,7 @@
     "count_other": "{{count}} Adressen · bis zu 1.000 pro Datei",
     "coins_one": "{{count}} UTXO",
     "coins_other": "{{count}} UTXOs",
-    "unavailable": "Für diese Ansicht brauchst du eine Bitcoin-Wallet mit passenden Empfangs- und Wechselgeldzweigen und einer aktuellen BDK-Synchronisierung über Electrum.",
+    "unavailable": "Für diese Ansicht brauchst du eine Bitcoin-Wallet mit passenden Empfangs- und Wechselgeldzweigen und einem aktuellen BDK-Sync über Electrum.",
     "loading": "Adressen werden lokal gelesen…",
     "exists": "Die Datei existiert bereits. Wähle einen neuen Namen.",
     "syncFailed": "Die CSV wurde gespeichert. Das Verzeichnis konnte nicht synchronisiert werden.",
