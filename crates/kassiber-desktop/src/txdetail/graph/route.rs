@@ -21,10 +21,10 @@ use rune::{Color, El, col, row, text};
 use rune_kit::Placement;
 use serde_json::Value;
 
-use super::Ctx;
 use super::data::{Leg, LegKey, SwapRoute};
 use super::model::{self, RouteKind};
 use super::route_strings as S;
+use super::{Ctx, bridge};
 use crate::app::App;
 use crate::custody::model::{Rail, lineage_evidence_key, move_type, rail_for_leg};
 use crate::format;
@@ -559,57 +559,18 @@ fn swap_bridge(c: &Ctx, route: &SwapRoute, stacked: bool, pulse: Option<(LegKey,
     let color = |leg: &Leg| match rail(leg) {
         Rail::Onchain => tk.chart_btc,
         Rail::Liquid => rune::color::hex(if tk.dark { "#32ded6" } else { "#008783" }).unwrap(),
-        Rail::Lightning => rune::color::hex(if tk.dark { "#bf95ff" } else { "#7944bf" }).unwrap(),
+        Rail::Lightning => bridge::lightning(tk),
     };
     let colors = [color(&route.out_leg), color(&route.in_leg)];
-    let progress = pulse.map_or(0., |(_, frame)| {
-        f32::from(frame) / f32::from(super::SWAP_FRAMES - 1)
-    });
-    let energy = (std::f32::consts::PI * progress).sin().max(0.);
     let reverse = matches!(pulse, Some((LegKey::Out, _)));
-    let head = progress * 1.4 - 0.2;
-    let pitch = tk.r(if stacked { 0.1875 } else { 0.25 });
-    let (length, breadth) = (17. * pitch, 7. * pitch);
-    let mut shape = rune::Shape::new();
-    for x in 0..17 {
-        let u = x as f32 / 16.;
-        let travel = if reverse { 1. - u } else { u };
-        let light = (-((travel - head) / 0.17).powi(2)).exp() * energy;
-        for y in 0i32..7 {
-            let row = (y - 3).abs();
-            let seed = ((x * 13 + y * 7 + x * y * 3) % 17) as f32 / 17.;
-            let base = match row {
-                0 => 0.72,
-                1 if seed < 0.65 => 0.34,
-                _ => 0.,
-            };
-            let flare = light * (1. - row as f32 * 0.17) * (1. + seed);
-            let alpha = (base + flare).min(1.);
-            if alpha < 0.09 {
-                continue;
-            }
-            let color = colors[usize::from(u + (seed - 0.5) * 0.3 > 0.5)];
-            let ink = color.mix(if tk.dark { Color::WHITE } else { tk.fg }, 0.76 * light);
-            let (a, b) = ((x as f32 + 0.5) * pitch, (y as f32 + 0.5) * pitch);
-            let (a, b) = if stacked { (b, a) } else { (a, b) };
-            let r = pitch * (0.34 + 0.1 * light);
-            shape = shape.fill(
-                vec![
-                    [a - r, b - r],
-                    [a + r, b - r],
-                    [a + r, b + r],
-                    [a - r, b + r],
-                ],
-                ink.alpha(alpha),
-            );
-        }
-    }
-    let (w, h) = if stacked {
-        (breadth, length)
-    } else {
-        (length, breadth)
-    };
-    rune::canvas(shape).key("graph-swap-bridge").size(w, h)
+    bridge::pixels(
+        c,
+        colors,
+        bridge::Strip::Swap { stacked, reverse },
+        0.,
+        pulse.map(|(_, frame)| frame),
+    )
+    .key("graph-swap-bridge")
 }
 
 /// Keep the two sides aligned even when their names have very different lengths.

@@ -1,18 +1,16 @@
-//! Local receipts for records without a chain graph. The centre mark identifies the
-//! operation. It represents neither UTXOs nor a Lightning route.
-use rune::{Color, El, Shape, ShapeGradient, col, row, text};
+//! Local receipts for records without a chain graph. The pixels between the values
+//! represent neither UTXOs nor a Lightning route.
+use rune::{El, col, row, text};
 use serde_json::Value;
 
-use super::Ctx;
 use super::data::{Payload, TxInfo};
+use super::{Ctx, bridge};
 use crate::custody::{
     link_model::msat_from_sats,
     model::{msat_asset, msat_sats},
 };
 use crate::format;
 use crate::i18n::t;
-use crate::icons as I;
-use crate::ui::ic;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -202,67 +200,18 @@ impl Receipt<'_> {
     }
 }
 
-/// A pair of continuous, tapered highlights around the operation's mark.
-fn bridge(c: &Ctx, kind: Kind, width: f32) -> El {
+fn connector(c: &Ctx, kind: Kind, width: f32, record: &Value) -> El {
     let tk = c.tk;
-    let violet = rune::color::hex(if tk.dark { "#bf95ff" } else { "#7944bf" }).unwrap();
-    let (left, right) = match kind {
-        Kind::Buy => (tk.sky.solid, tk.chart_btc),
-        Kind::Sell => (tk.chart_btc, tk.sky.solid),
-        Kind::Lightning => (violet, violet),
+    let (colors, strip) = match kind {
+        Kind::Buy => ([tk.sky.solid, tk.chart_btc], bridge::Strip::Trade),
+        Kind::Sell => ([tk.chart_btc, tk.sky.solid], bridge::Strip::Trade),
+        Kind::Lightning => ([bridge::lightning(tk); 2], bridge::Strip::Lightning),
     };
-    let span = ((width - tk.r(21.)) * 0.5).clamp(tk.r(1.25), tk.r(13.));
-    let wing = |color: Color, reverse: bool| {
-        let h = tk.r(2.5);
-        let x = |u: f32| span * if reverse { 1. - u } else { u };
-        let mut shape = Shape::new();
-        for edge in [-1., 1.] {
-            let at = |i: i32, outside: bool| {
-                let u = i as f32 / 32.;
-                let taper = (1. - u).powi(2);
-                let band = if outside {
-                    0.07 + 0.38 * taper
-                } else {
-                    0.025 + 0.11 * taper
-                };
-                [x(u), h * (0.5 + edge * band)]
-            };
-            let path: Vec<_> = (0..=32)
-                .map(|i| at(i, true))
-                .chain((0..=32).rev().map(|i| at(i, false)))
-                .collect();
-            shape = shape.fill_gradient(
-                path,
-                ShapeGradient::linear(
-                    [x(0.), 0.],
-                    [x(1.), 0.],
-                    [
-                        (0., color.alpha(0.)),
-                        (0.55, color.alpha(0.28)),
-                        (1., color.alpha(0.85)),
-                    ],
-                ),
-            );
-        }
-        rune::canvas(shape).size(span, h)
-    };
-    let mark = if kind == Kind::Lightning {
-        crate::logos::fitted_at(
-            c.app,
-            2.,
-            crate::logos::RailLogo::Lightning.logo(tk.dark),
-            tk.r(1.75),
-            tk.r(2.),
-        )
-    } else {
-        ic(&I::ARROW_LEFT_RIGHT, tk.r(1.25), tk.fg)
-    };
-    row()
-        .center_y()
-        .gap(tk.r(0.375))
-        .child(wing(left, false))
-        .child(mark)
-        .child(wing(right, true))
+    let frame = record["id"]
+        .as_str()
+        .and_then(|id| bridge::frame(c.app, id, bridge::Kind::Receipt));
+    bridge::pixels(c, colors, strip, width - tk.r(18.), frame)
+        .key(format!("graph-receipt-bridge{}", c.sfx))
         .a11y_hidden()
 }
 
@@ -292,7 +241,7 @@ pub fn flow(c: &Ctx, record: &Value, receipt: Receipt, width: f32) -> El {
                 .gap(tk.r(0.5))
                 .py(tk.r(0.5))
                 .child(side(a, false))
-                .child(bridge(c, receipt.kind, width))
+                .child(connector(c, receipt.kind, width, record))
                 .child(side(b, true)),
         );
     if let Some(fee) = fee {

@@ -604,9 +604,12 @@ Both effects settle in under half a second and respect reduced motion.
 
 Expand the graph to use the page width. Escape or the upper-right restore
 button returns to the previous panel size. The review checklist sits in the
-header's timeline bar. The panel uses `ui.transactions.graph` to draw a local,
-read-only flow view. Valued
-Bitcoin vin/vout become proportional input/output strands with a distinct fee
+header's timeline bar. The panel requests the local, read-only flow view
+(`ui.transactions.graph`) before attachments and history. The first graph
+after opening a book can take longer while Kassiber derives wallet addresses.
+Subsequent graphs can reuse these local derivations until the book closes or locks.
+
+Valued Bitcoin vin/vout become proportional input/output strands with a distinct fee
 leg, reference-only or confidential records can show amountless public
 references, and unsupported imports get an explicit empty state instead of a
 guessed graph. Liquid legs this book's wallets unblinded during sync keep their
@@ -691,8 +694,10 @@ asset and the trade value side by side. Only an exact exchange execution
 with a recorded total supplies the fiat side. A manual price or market quote
 leaves the trade value marked as unreported. Lightning entries show the wallet and
 amount in payment order, including fractional sats and any recorded fee.
-The bolt identifies Lightning without suggesting a routing path. A Lightning
-payment hash never opens a block explorer from this card. A standalone fee
+The two sides share the swap selector's pixel strip. It lights up once on
+opening and stays still with reduced motion. The bolt identifies Lightning
+without suggesting a routing path. A Lightning payment hash never opens a
+block explorer from this card. A standalone fee
 appears once. Other amounts are shown as recorded, with no adjustment for
 fees that may already be included. Privacy mode masks both sides and hides the fee.
 

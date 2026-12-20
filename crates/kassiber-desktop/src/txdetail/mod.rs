@@ -771,6 +771,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
             rebind_changed(app, &d);
         }
     }
+    graph::ensure_local(app, &id);
     if !same_row || !keep_draft {
         let to = Target {
             panel,
@@ -779,9 +780,7 @@ fn load_record(app: &mut App, panel: u64, record: Value, keep_draft: bool) {
         };
         side_reads(app, &to);
     }
-    // Every load (a reload after a book refresh too): the graph re-reads its local projection
-    // when the book changed since; otherwise the cached graph is reused.
-    graph::ensure(app, &id);
+    graph::ensure_lookups(app, &id);
 }
 
 /// Rebinds only the text fields whose draft value differs from what they show, so a field being
