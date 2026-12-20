@@ -544,6 +544,7 @@ pub fn close_surface(app: &mut App, s: Surface) {
 pub fn hide_panel(app: &mut App) {
     app.prefs.right_panel_open = false;
     app.detail.maximized = false;
+    app.detail.tab_menu = None;
     app.assistant.menu = None;
     app.detail.add_open = false;
 }

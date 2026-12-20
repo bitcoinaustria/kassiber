@@ -128,12 +128,30 @@ fn resize_handle(tk: &Tk) -> El {
 /// One panel tab chip (`PanelTab`): `h-6 max-w-44 rounded-md pr-2 pl-1 text-xs`, filled while
 /// in front. Its icon turns into the close mark while the pointer is over the chip; a page's
 /// preview reads in italics and a double click keeps it open.
-fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview: bool) -> El {
+pub(crate) fn panel_tab(
+    app: &App,
+    tk: &Tk,
+    i: usize,
+    details_front: bool,
+    layer: &mut Vec<El>,
+) -> El {
+    let prefix = if details_front {
+        "txd-tab"
+    } else {
+        "asst-dtab"
+    };
+    let anchor = format!("{prefix}-label-{i}");
+    let label = slot_label(app, i);
+    let active = details_front && i == app.detail.active_tab;
+    let preview = !app.detail.tabs.get(i).is_some_and(|s| s.pinned);
+    if app.detail.tab_menu == Some(i) {
+        tab_menu(tk, layer, &anchor, i, preview);
+    }
     let hover = app.detail.tab_hover == Some(i);
     let close_label = tr("assistant:panel.closeTab", &[("label", &label)]);
     let glyph: &'static rune::Icon = if hover { &I::X } else { &I::RECEIPT };
     let close = row()
-        .key(format!("txd-tab-close-{i}"))
+        .key(format!("{prefix}-close-{i}"))
         .size(tk.r(1.0), tk.r(1.0))
         .center()
         .radius(tk.r(0.25))
@@ -157,7 +175,7 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         None
     };
     let mut name = row()
-        .key(format!("txd-tab-label-{i}"))
+        .key(anchor)
         .h_full()
         .shrink()
         .center_y()
@@ -166,24 +184,28 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         .checked(active)
         .label(label.clone())
         .focusable(active)
-        .on_press(move |a: &mut App| super::activate(a, i))
+        .on_press(move |a: &mut App| {
+            if !details_front {
+                crate::assistant::set_front(a, crate::assistant::Front::Detail);
+            }
+            super::activate(a, i);
+        })
         .on_double_press(move |a: &mut App, _: &mut Tx| {
             if preview {
                 super::activate(a, i);
                 super::pin(a);
             }
         })
-        .child(
-            text(label)
-                .font(style)
-                .color(if active { tk.fg } else { tk.muted_fg })
-                .truncate(),
-        );
+        .child(revealed(label, Cut::End).font(style).color(if active {
+            tk.fg
+        } else {
+            tk.muted_fg
+        }));
     if let Some(h) = title {
         name = name.help(h);
     }
     row()
-        .key(format!("txd-tab-{i}"))
+        .key(format!("{prefix}-{i}"))
         .h(tk.r(1.5))
         .max_w(tk.r(11.0))
         // Several tabs share a narrow bar: each gives way, its label cut.
@@ -210,15 +232,49 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
                 a.detail.tab_hover = None;
             }
         })
+        .on_secondary_press(move |a: &mut App, _, tx: &mut Tx| {
+            crate::ui::popup::note_open(tx.by_keys());
+            a.detail.tab_menu = Some(i);
+        })
         // A middle click closes the tab as its × does (`onAuxClick`), focus untouched.
         .on_middle_press(move |a: &mut App, _: &mut Tx| super::close_tab(a, i))
         .child(close)
         .child(name)
 }
 
-/// The side panel's tab bar (`RightPanelBody`): `h-10 border-b border-border/60 px-2 gap-1`, the
-/// detail tabs, `+` (Open in side panel), then Keep open (previews) and Maximize/Restore.
-fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El {
+fn tab_menu(tk: &Tk, layer: &mut Vec<El>, anchor: &str, i: usize, preview: bool) {
+    use crate::ui::kit_menu::{self, Entry, Item};
+    let mut entries = Vec::new();
+    if preview {
+        entries.push(Entry::Item(
+            Item::new(t("assistant:panel.pin"))
+                .icon(&I::PIN)
+                .on_select(move |a| {
+                    a.detail.tab_menu = None;
+                    super::pin_tab(a, i);
+                }),
+        ));
+    }
+    entries.push(Entry::Item(
+        Item::new(t("assistant:panel.closeCurrentTab"))
+            .icon(&I::X)
+            .on_select(move |a| super::close_tab(a, i)),
+    ));
+    kit_menu::mount(
+        tk,
+        layer,
+        "txd-tab-context",
+        anchor,
+        rune_kit::Placement::BottomStart,
+        6.,
+        tk.r(10.),
+        entries,
+        std::rc::Rc::new(|a| a.detail.tab_menu = None),
+    );
+}
+
+/// Docked detail tabs and the add button on the left, maximize/restore on the right.
+fn tab_bar(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) -> El {
     let max = app.detail.maximized;
     let mut tabs = row()
         .gap(tk.r(0.25))
@@ -227,14 +283,8 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
         .role("tablist")
         .label(t("assistant:panel.tabs"))
         .children(crate::assistant::panel::detail_bar_tab(app, tk));
-    let active = app.detail.active_tab;
-    let n = app.detail.tabs.len().max(1);
-    for i in 0..n {
-        let slot = app.detail.tabs.get(i);
-        let is_active = i == active;
-        let label = slot_label(app, i);
-        let preview = !slot.is_some_and(|s| s.pinned);
-        tabs = tabs.child(panel_tab(app, tk, i, label, is_active, preview));
+    for i in 0..app.detail.tabs.len().max(1) {
+        tabs = tabs.child(panel_tab(app, tk, i, true, layer));
     }
     let add = super::widgets::icon_button(
         tk,
@@ -252,74 +302,40 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
         add_menu(app, tk, layer);
     }
     let mut left = row().grow(1.0).min_w(0.0).gap(tk.r(0.25)).center_y();
-    if !super::graph::focus_shown(app) {
+    let focus = super::graph::focus_shown(app);
+    if !focus {
         left = left.children(super::header::back_button(tk, o));
     }
     let left = left.child(tabs).child(add);
-    let mut right = row().gap(tk.r(0.125)).center_y();
-    let preview = !app.detail.tabs.get(active).is_some_and(|s| s.pinned);
-    if preview && o.id().is_some() {
-        right = right.child(
-            super::widgets::icon_button(
-                tk,
-                "txd-pin",
-                super::widgets::Variant::Ghost,
-                tk.r(1.75),
-                &I::PIN,
-                tk.r(0.875),
-                t("assistant:panel.pin"),
-            )
-            .help(t("assistant:panel.pinHint"))
-            .on_press(super::pin),
-        );
-    }
-    if sheet {
-        right = right.child(
-            super::widgets::icon_button(
-                tk,
-                "txd-hide",
-                super::widgets::Variant::Ghost,
-                tk.r(1.75),
-                &I::X,
-                tk.r(0.875),
-                t("assistant:panel.hide"),
-            )
-            .on_press(super::close),
-        );
+    let label = if focus {
+        super::graph::restore_label()
+    } else if max {
+        t("assistant:panel.restore")
     } else {
-        let focus = super::graph::focus_shown(app);
-        let label = if focus {
-            super::graph::restore_label()
-        } else if max {
-            t("assistant:panel.restore")
+        t("assistant:panel.maximize")
+    };
+    let right = super::widgets::icon_button(
+        tk,
+        "txd-maximize",
+        super::widgets::Variant::Ghost,
+        tk.r(1.75),
+        if focus || max {
+            &I::MINIMIZE_2
         } else {
-            t("assistant:panel.maximize")
-        };
-        right = right.child(
-            super::widgets::icon_button(
-                tk,
-                "txd-maximize",
-                super::widgets::Variant::Ghost,
-                tk.r(1.75),
-                if focus || max {
-                    &I::MINIMIZE_2
-                } else {
-                    &I::MAXIMIZE_2
-                },
-                tk.r(0.875),
-                label,
-            )
-            .checked(max)
-            .on_press(|a: &mut App, tx: &mut Tx| {
-                if super::graph::focus_shown(a) {
-                    super::graph::collapse(a, tx);
-                } else {
-                    tx.instant();
-                    a.detail.maximized = !a.detail.maximized;
-                }
-            }),
-        );
-    }
+            &I::MAXIMIZE_2
+        },
+        tk.r(0.875),
+        label,
+    )
+    .checked(max)
+    .on_press(|a: &mut App, tx: &mut Tx| {
+        if super::graph::focus_shown(a) {
+            super::graph::collapse(a, tx);
+        } else {
+            tx.instant();
+            a.detail.maximized = !a.detail.maximized;
+        }
+    });
     row()
         .key("txd-tabbar")
         .w_full()
@@ -970,7 +986,7 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         .min_h(0.0)
         .fill(tk.background);
     if !sheet {
-        panel = panel.child(tab_bar(app, tk, o, false, layer));
+        panel = panel.child(tab_bar(app, tk, o, layer));
     }
     match &o.record {
         None => panel = panel.child(status_body(tk, o)),
@@ -1089,6 +1105,60 @@ mod tests {
             mods,
         });
         rt.frame(1. / 60.);
+    }
+
+    #[test]
+    fn tab_context_menu_keeps_a_background_preview_without_switching_tabs() {
+        use crate::txdetail::{TabSlot, activate, open, pin};
+        let mut rt = editor_window();
+        rt.update(|a, tx| {
+            tx.instant();
+            a.detail.tabs.push(TabSlot {
+                parked: None,
+                pinned: false,
+            });
+            pin(a);
+            open(a, "preview", "details");
+            activate(a, 0);
+        });
+        rt.frame(1. / 60.);
+        let (x, y) = rt.find("txd-tab-label-1").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-tab-context-menu").is_some());
+        rt.click("txd-tab-context-item0");
+        assert_eq!(rt.state.detail.active_tab, 0);
+        assert!(rt.state.detail.tab_menu.is_none());
+        open(&mut rt.state, "next", "details");
+        assert_eq!(rt.state.detail.tabs.len(), 3);
+        assert_eq!(
+            rt.state.detail.tabs[1].parked.as_ref().unwrap().query,
+            "preview"
+        );
+    }
+
+    #[test]
+    fn focused_preview_can_be_pinned_from_the_keyboard_without_saving_edits() {
+        let mut rt = editor_window();
+        rt.state.detail.tabs.push(crate::txdetail::TabSlot {
+            parked: None,
+            pinned: false,
+        });
+        rt.update(|_, tx| tx.focus("txd-tab-label-0", true));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent {
+            key: Key::Function(10),
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("txd-tab-context-menu").is_some());
+        enter(&mut rt, rune::Mods::NONE);
+        assert!(rt.state.detail.tabs[0].pinned);
+        assert!(rt.state.sent.is_empty());
     }
 
     #[test]

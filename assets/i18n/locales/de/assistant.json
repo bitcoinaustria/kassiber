@@ -891,9 +891,9 @@
     "surfaceChanges": "Änderungen",
     "surfaceLogs": "Logs",
     "developerOnly": "Aktiviere die Entwicklerwerkzeuge, um das hier zu öffnen.",
-    "pin": "Geöffnet lassen",
-    "pinHint": "Diese Transaktion in einem eigenen Tab geöffnet lassen",
-    "previewHint": "Vorschau, wird von der nächsten geöffneten Transaktion ersetzt; Doppelklick behält sie",
+    "pin": "Tab anheften",
+    "closeCurrentTab": "Tab schließen",
+    "previewHint": "Vorschau · Zum Anheften doppelklicken oder das Kontextmenü öffnen.",
     "retry": "Erneut versuchen",
     "review": {
       "loading": "Prüfliste wird geladen",

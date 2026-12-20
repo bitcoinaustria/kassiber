@@ -100,9 +100,10 @@ the Activity page's history read) and Logs (a live tail of the redacted
 in-memory log). Changes and Logs open only while developer tools are on,
 like their pages, and close when they are turned off. A surface reads
 nothing until it is opened. A transaction a page opens is that page's
-preview tab (in italics), replaced by the next one the page opens; pinning it
-(the pin button or a double click) keeps it open in a tab of its own, as is
-every transaction opened from a surface, so several stay open side by side.
+preview tab (in italics), replaced by the next one the page opens. Double-click
+the tab or right-click it and choose **Pin tab** to keep it open. Shift+F10
+opens the same menu on a focused tab. Pinning a background tab keeps the
+current tab in front. Transactions opened from a surface are already pinned.
 Closing a detail returns to the tab it was opened from. A tab's icon turns
 into its close mark on hover; a middle click or Delete closes it too, and
 only that tab. `+` in the tab bar adds a surface, and a panel whose last tab
