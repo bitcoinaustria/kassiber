@@ -9,7 +9,7 @@
 //! - **Unlock** (the sunrise): once the books open, the sun breaks over the limb behind the
 //!   wordmark for [`RISE`] seconds, then the page fades in ([`FADE`]). Finishing setup plays it
 //!   too. Under Reduce Motion it is a crossfade ([`CROSSFADE`]).
-//! - **Setup**: the limb lower, behind the card's glass, rising a little with each step.
+//! - **Setup**: the limb below the centred form, rising a little with each step.
 //! - **Start**: the limb as the website's hero.
 //!
 //! Entry catches the rim once. The lock and Welcome occasionally have a meteor in the margins.
@@ -245,15 +245,7 @@ fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
     let (x0, x1, bottom) = match app.dawn.step_column {
         Some(r) => (r[0], r[0] + r[2], r[1] + r[3]),
         // Before the first layout: the column where `onboarding::view::setup` puts it.
-        None => {
-            let rail = if crate::onboarding::view::rail_shown(app) {
-                crate::onboarding::view::RAIL_W
-            } else {
-                0.0
-            };
-            let c = rail + (w - rail) / 2.0;
-            (c - tk.r(20.0), c + tk.r(20.0), h * 0.6)
-        }
+        None => (w / 2. - tk.r(20.), w / 2. + tk.r(20.), h * 0.6),
     };
     Light {
         stars: true,
@@ -264,6 +256,7 @@ fn setup_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
             ry: tk.r(6.0),
             column: true,
         }),
+        gain: 0.45,
         ..Light::night(setup_lift(app, app.clock), ink(tk))
     }
 }
@@ -299,16 +292,6 @@ pub fn welcome_light(app: &App, tk: &Tk, w: f32, h: f32) -> Option<Light> {
         hole: Some(hole),
         ..Light::night(START_LIFT, ink(tk))
     })
-}
-
-/// The frost of `glass` without its edge and shadow: for panes flush with the panel (setup's
-/// rail and foot), which carry their own hairline.
-pub fn veil(tk: &Tk, e: El) -> El {
-    if tk.dark {
-        e.frost(rune::color::hex("#101010").expect("hex").alpha(0.74), 20.0)
-    } else {
-        e.frost(Color::WHITE.alpha(0.74), 20.0)
-    }
 }
 
 /// Glass over the light: `base` tinted at `tint` (dark; light mode is white at least 0.72) over

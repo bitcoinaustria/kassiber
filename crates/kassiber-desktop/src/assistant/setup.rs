@@ -178,6 +178,12 @@ pub fn view(app: &App, tk: &Tk, host: Host, layer: &mut Vec<El>) -> El {
                 ),
         );
     }
+    if host == Host::Onboarding
+        && let Some(route) = f.route
+        && (route == "local" || !offline(app))
+    {
+        return c.child(way(app, tk, host, f, route));
+    }
     for (id, _) in ROUTES {
         c = c.child(way(app, tk, host, f, id));
     }
@@ -802,10 +808,14 @@ fn privacy(tk: &Tk, host: Host, f: &AiForm) -> El {
         .gap(tk.r(0.25))
         .child(text(title).font(tk.tsm(500.0)).color(amber_soft(tk)).wrap())
         .child(
-            text(t("settings:aiProvider.remoteWarning"))
-                .font(tk.txs(400.0))
-                .color(amber_soft(tk))
-                .wrap(),
+            text(t(if host == Host::Onboarding {
+                "onboarding:aiStep.remoteWarning"
+            } else {
+                "settings:aiProvider.remoteWarning"
+            }))
+            .font(tk.txs(400.0))
+            .color(amber_soft(tk))
+            .wrap(),
         );
     if host.live() {
         let cli = af::is_cli_url(f) || f.kind == "cli_proxy";
@@ -885,16 +895,17 @@ fn privacy(tk: &Tk, host: Host, f: &AiForm) -> El {
     } else {
         c = c.child(muted(tk, t("settings:aiProvider.privacy.acknowledged")).px(tk.r(0.25)));
     }
-    if host.live() {
-        c = c.child(check_row(
-            format!("{k}-restrict"),
-            f.restrict,
-            t("settings:aiProvider.restrictAccessLabel"),
-            Some(t("settings:aiProvider.restrictAccessHint")),
-            |f| f.restrict = !f.restrict,
-        ));
-    }
-    c
+    c.child(check_row(
+        format!("{k}-restrict"),
+        f.restrict,
+        t("settings:aiProvider.restrictAccessLabel"),
+        Some(t(if host.live() {
+            "settings:aiProvider.restrictAccessHint"
+        } else {
+            "onboarding:aiStep.restrictHint"
+        })),
+        |f| f.restrict = !f.restrict,
+    ))
 }
 
 /// Advanced: whatever of the address, name and key the way keeps out of sight, the posture,
@@ -1677,6 +1688,9 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
                     .cursor(rune::Cursor::Pointer)
                     .on_press(move |a: &mut App| {
                         let f = af::form_mut(a, Slot::Onboarding);
+                        if f.agent != Some(name) {
+                            f.remote_ack = false;
+                        }
                         f.agent = Some(name);
                         f.preset = None;
                         f.kind = "remote".into();
@@ -2066,7 +2080,11 @@ mod tests {
         for (name, setup) in cases {
             let (sent, tree) = sent_by(*setup);
             // Not vacuous: the setup is on screen.
-            let shown = crate::i18n::t("assistant:setup.way.local.title");
+            let shown = crate::i18n::t(match *name {
+                "onboarding subscription" => "assistant:setup.way.app.title",
+                "onboarding api" => "assistant:setup.way.api.title",
+                _ => "assistant:setup.way.local.title",
+            });
             assert!(tree.contains(&shown), "{name}: the setup is drawn");
             let bad: Vec<_> = sent
                 .iter()

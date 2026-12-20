@@ -158,7 +158,7 @@ absolute HTTP or HTTPS URLs with a host and no embedded credentials
 the configured explorer and are HTTP(S) only. Headless runs open no files or
 links.
 
-On Welcome, **Get started** opens setup for new books. **Try the demo** offers
+On Welcome, **Create new books** opens setup for new books. **Try the demo** offers
 private and business examples. If a demo fails to open, a message stays
 under the button until you retry or choose another action. A saved assistant
 panel or composer waits until a book opens before reading its providers.
@@ -213,8 +213,7 @@ frame. Where Rune draws the buttons it follows the desktop's button layout.
 On the start screen, during setup and while locked, the sky fills the
 window behind the window controls. The top 40 pt remain a transparent
 drag area. The optional alpha chip leaves room for any window buttons
-on the right using the inset reported by Rune. The setup sidebar
-extends to the top edge on wide windows.
+on the right using the inset reported by Rune.
 
 The lock screen shows one glass card a little above centre with a small
 wordmark, the book's name as the heading and whether it is encrypted. Under
@@ -288,15 +287,18 @@ effects stop in hidden windows and show a static mark with reduced motion.
 The app icon keeps the K and Bitcoin-orange wedge on a pixel grid. Standalone
 light- and dark-background wordmarks live in `docs/assets/` for reuse.
 
-Setup has no card: the step sits open on the panel in one centred column, with
-Back and Continue in a frosted band along the panel's foot. In windows 1024 pt
-and wider a rail runs down the panel's left like the app's sidebar: the
-wordmark and the steps down a line, each completed one with what was chosen on
-one line under its name. Narrower windows put a
-small wordmark over the column, one thin segment per step, and "Step 3 of 5 ·
-AI" under it. The progress and the actions stay visible while the form scrolls. Completed steps can be revisited from
-either. A change from Review returns there as soon
-as the required answers are complete. The controls lock while creating books.
+Setup uses one centred column for books and tax, Bitcoin and nodes, AI
+and privacy, security, and review. **Offline** leaves out the AI step.
+Expand the currency and method summary to edit the tax defaults.
+Progress beside the wordmark and the actions stay visible while the form
+scrolls. Select a completed step to revisit it. Editing an answer from
+Review returns to Review as soon as the required answers are complete.
+A new folder defaults to encryption. Keep the passphrase safe because
+Kassiber cannot recover it. The unencrypted option is for testing only.
+
+For a new folder, the first Overview offers source search, wallets,
+exchanges and file imports. **Explore first** shows the regular Overview.
+Pending node setup or missing Core credentials take priority.
 
 Sync recommends an existing node and waits for an explicit choice. Users can
 find local Core or choose Electrum / Fulcrum, Bitcoin Core RPC, Esplora or
@@ -353,14 +355,16 @@ folders. Offline skips that step and preserves the existing switch.
 For a new folder, **Set up later** leaves the desktop preference unchanged
 and **No AI** hides the assistant. The shared
 [assistant setup](ai.md#setting-up-the-assistant-in-the-desktop) makes no
-provider requests during onboarding. A selected provider becomes the default
+provider requests during onboarding. An external provider requires an
+acknowledgement. You can restrict its tools and results here. Review shows
+the selected access level. A selected provider becomes the default
 on completion and makes the assistant visible. Its key goes to the daemon's keychain store.
 
 Security defaults to encryption. Moving existing CLI credentials from
 `backends.env` is opt-in and shown only when the file defines credential
 fields. It leaves a plaintext recovery copy as described in
-[privacy and security](privacy-and-security.md). Review lists every choice in
-step order as one open list, each with a plain note on who it reaches. Update
+[privacy and security](privacy-and-security.md). Review shows the book and tax settings, then summarises access to
+wallet queries, chat data, update requests and local storage. Update
 checks and credential migration can be changed directly in Review before
 creating books. The public server card shows hosts and protocols after
 the user selects an operator.
@@ -465,9 +469,9 @@ The native desktop shell carries a release notifier modeled on Sparrow Wallet:
 it tells you about a signed release, and you download, check and install it
 yourself. Kassiber never downloads or installs an update on its own.
 
-- **Consent.** Setup shows **Check for updates** switched on; nothing is
-  saved or contacted until setup finishes with it still on, and the Review
-  step lists it. **Settings → Privacy** turns it on or off. The app reads the
+- **Consent.** Setup shows **Check for updates** switched on by default.
+  Offline disables it. Review shows the effective choice, which is saved
+  when the user confirms setup. **Settings → Privacy** turns it on or off. The app reads the
   owner-only `<state-root>/config/update-checks.json` the CLI uses, fails
   closed when it is absent, malformed or disabled, and re-reads it before
   using a result, so a revocation from the CLI takes effect at once.

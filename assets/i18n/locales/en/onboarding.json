@@ -359,7 +359,7 @@
   },
   "frame": {
     "setup": "Setup",
-    "setupConnects": "Nothing goes online during setup unless you test or start a node.",
+    "setupConnects": "No connection until you test it or start the node.",
     "return": "Return to review",
     "later": "Set up later",
     "name": "Give your books a name.",
@@ -367,7 +367,7 @@
     "choose": "Choose a connection or work offline.",
     "endpoint": "Enter a valid server address.",
     "start": "Start Core or choose another connection.",
-    "optional": "You can set up the assistant later. No AI hides it.",
+    "optional": "You can choose a provider later.",
     "provider": "Complete the provider details and review access.",
     "recovery": "Confirm you saved your passphrase.",
     "serverName": "Enter a display name for this server.",
@@ -394,7 +394,7 @@
   },
   "steps": {
     "essentials": "Your books",
-    "sync": "Sync",
+    "sync": "Bitcoin & nodes",
     "ai": "AI",
     "security": "Security",
     "review": "Review"
@@ -402,7 +402,7 @@
   "start": {
     "language": "Language",
     "createNew": {
-      "title": "Get started"
+      "title": "Create new books"
     },
     "openExisting": {
       "titleOpening": "Opening books…",
@@ -446,7 +446,7 @@
     "wallets_other": "{{count}} wallets"
   },
   "node": {
-    "title": "Run a new node on this computer",
+    "title": "Set up a new node on this device",
     "description": "Installs Bitcoin Core here. The first sync can take days; you can keep working.",
     "core": "Bitcoin Core  ·  Mainnet",
     "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
@@ -575,7 +575,7 @@
   "connections": {
     "default": {
       "title": "Public servers",
-      "tradeoff": "Quickest start. The server operator can see which addresses you check.",
+      "tradeoff": "The operator sees which addresses you query when syncing.",
       "liquidLabel": "Also add Liquid servers",
       "liquidDescription": "Only needed for Liquid (L-BTC) wallets.",
       "serverLabel": "Server",
@@ -584,12 +584,12 @@
     },
     "custom": {
       "title": "Use my own node or server",
-      "description": "Bitcoin Core or your own Electrum server. Only that server sees your addresses.",
+      "description": "Bitcoin Core, Electrum or Esplora. Only this server sees your queries.",
       "tradeoff": "Only that server sees your addresses."
     },
     "skip": {
       "title": "Offline",
-      "description": "Turns on offline mode for all books and the CLI. Hides the assistant and turns off update checks. Imports and reports still work.",
+      "description": "Applies to all books and the CLI. Turns off the assistant and update checks. Imports and reports still work.",
       "descriptionExisting": "Turns on offline mode for all books and the CLI and turns off update checks. Keeps your servers and assistant settings."
     },
     "protocolLabel": "Server protocol",
@@ -645,9 +645,9 @@
     "title": "Set up your books",
     "booksName": "Name",
     "booksNamePlaceholder": "My Books",
-    "booksNameDescription": "Holds your first book, “{{profile}}”. You can add more books later.",
+    "booksNameDescription": "Your first book is called “{{profile}}”. You can add more later.",
     "taxHeading": "Taxes",
-    "taxJurisdiction": "Country",
+    "taxJurisdiction": "Tax country",
     "jurisdictionAustria": "Austria",
     "jurisdictionGeneric": "Other / generic",
     "fiatCurrency": "Currency",
@@ -686,7 +686,7 @@
       "weak": "Easy to guess. Several unrelated words make a stronger passphrase.",
       "fair": "Could be stronger. Add a few characters or another word."
     },
-    "recoveryAck": "I have stored this passphrase somewhere safe, such as a password manager.",
+    "recoveryAck": "I have saved my passphrase somewhere safe.",
     "recoveryAckDescription": "Kassiber cannot reset it. Without it, these books cannot be opened.",
     "touchId": "Unlock with Touch ID",
     "touchIdDescription": "Your Mac keeps the passphrase and unlocks the books with Touch ID.",
@@ -702,17 +702,21 @@
     }
   },
   "sync": {
-    "title": "How Kassiber checks your wallets",
+    "title": "Bitcoin & nodes",
     "updateChecksHeading": "App updates",
     "updateChecks": "Check for updates",
-    "updateChecksDescription": "Asks GitHub at launch and once a day. GitHub sees your IP address.",
-    "existingFolder": "This folder already has books. Their servers stay as they are; a server you add here is added for all of them."
+    "updateChecksDescription": "At launch and once a day. GitHub sees your IP address.",
+    "existingFolder": "This folder already has books. Their servers stay as they are; a server you add here is added for all of them.",
+    "when": "Address queries start when you sync."
   },
   "aiStep": {
-    "title": "Set up the assistant"
+    "title": "AI & privacy",
+    "privacy": "Local requests stay on this device. External providers can also receive amounts, addresses and notes during a chat.",
+    "restrictHint": "Limits tools and redacts results. Otherwise the provider may also receive amounts, addresses and attachment contents.",
+    "remoteWarning": "Even a local app can send messages and book data to external services. Keep credentials, wallet exports and private descriptors out of chat."
   },
   "review": {
-    "title": "Review setup",
+    "title": "Your settings",
     "change": "Change",
     "changeArea": "Change {{area}}",
     "creatingBooks": "Creating books…",
@@ -720,10 +724,10 @@
     "area": {
       "books": "Books",
       "tax": "Taxes",
-      "sync": "Sync",
+      "sync": "Bitcoin",
       "ai": "AI",
       "updates": "Updates",
-      "storage": "Security",
+      "storage": "Storage",
       "secrets": "Passwords",
       "others": "Everything else"
     },
@@ -750,9 +754,11 @@
       "valueEnabled": "On",
       "valueDisabled": "Off",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Gets the book details you approve.",
-      "valueLater": "Later",
-      "valueKept": "Current setup, unchanged"
+      "noteRemote": "The provider can receive amounts, addresses and notes from full tool results during a chat.",
+      "valueLater": "No provider selected yet",
+      "valueKept": "Current setup, unchanged",
+      "noteLocal": "Your requests go to the model on this device.",
+      "noteRestricted": "Restricted access. The provider receives your messages and redacted tool results."
     },
     "updates": {
       "valueEnabled": "On",
@@ -760,7 +766,7 @@
       "noteEnabled": "GitHub sees your IP address, Kassiber version and the time."
     },
     "storage": {
-      "valueEncrypted": "Encrypted",
+      "valueEncrypted": "Encrypted on this device",
       "valuePlaintext": "Not encrypted",
       "noteEncrypted": "Touch ID {{touchId}}",
       "touchIdEnabled": "on",
@@ -775,7 +781,8 @@
     },
     "others": {
       "value": "Live prices, exchange imports, BTCPay, Lightning"
-    }
+    },
+    "privacy": "Who can see which data?"
   },
   "network": {
     "label": "{{reach}} · {{when}}",
@@ -793,5 +800,15 @@
     "offUntilSetUp": "Off until you set it up",
     "loadingServers": "Loading the server list…",
     "customPending": "The server you enter"
+  },
+  "local": {
+    "test": "Use without encryption for testing only",
+    "title": "Where are your transactions?",
+    "search": "Search for a wallet, exchange or provider",
+    "wallet": "Add a wallet",
+    "exchange": "Connect an exchange",
+    "files": "Import a file",
+    "explore": "Explore first",
+    "tax": "Currency and accounting method"
   }
 }

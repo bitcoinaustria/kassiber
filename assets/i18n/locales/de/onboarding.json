@@ -359,7 +359,7 @@
   },
   "frame": {
     "setup": "Setup",
-    "setupConnects": "Während der Einrichtung geht nichts online, außer du testest oder startest einen Node.",
+    "setupConnects": "Eine Verbindung entsteht erst, wenn du sie testest oder den Node startest.",
     "return": "Zurück zur Übersicht",
     "later": "Später einrichten",
     "name": "Gib deinen Büchern einen Namen.",
@@ -367,7 +367,7 @@
     "choose": "Wähle eine Verbindung oder arbeite offline.",
     "endpoint": "Gib eine gültige Serveradresse ein.",
     "start": "Starte Core oder wähle eine andere Verbindung.",
-    "optional": "Den Assistenten kannst du später einrichten. „Ohne AI“ blendet ihn aus.",
+    "optional": "Du kannst später einen Anbieter wählen.",
     "provider": "Vervollständige die Angaben und prüfe den Zugriff.",
     "recovery": "Bestätige, dass du die Passphrase gesichert hast.",
     "serverName": "Gib einen Anzeigenamen für diesen Server ein.",
@@ -394,7 +394,7 @@
   },
   "steps": {
     "essentials": "Deine Bücher",
-    "sync": "Sync",
+    "sync": "Bitcoin & Nodes",
     "ai": "AI",
     "security": "Sicherheit",
     "review": "Prüfen"
@@ -402,7 +402,7 @@
   "start": {
     "language": "Sprache",
     "createNew": {
-      "title": "Loslegen"
+      "title": "Neue Bücher anlegen"
     },
     "openExisting": {
       "titleOpening": "Bücher werden geöffnet…",
@@ -446,7 +446,7 @@
     "wallets_other": "{{count}} Wallets"
   },
   "node": {
-    "title": "Einen neuen Node auf diesem Computer betreiben",
+    "title": "Neuen Node auf diesem Gerät einrichten",
     "description": "Installiert Bitcoin Core hier. Die erste Synchronisierung kann Tage dauern; du kannst weiterarbeiten.",
     "core": "Bitcoin Core  ·  Mainnet",
     "coreVersion": "Bitcoin Core {{version}}  ·  Mainnet",
@@ -575,7 +575,7 @@
   "connections": {
     "default": {
       "title": "Öffentliche Server",
-      "tradeoff": "Schnellster Start. Der Betreiber sieht, welche Adressen du abfragst.",
+      "tradeoff": "Der Betreiber sieht beim Sync, welche Adressen du abfragst.",
       "liquidLabel": "Auch Liquid-Server hinzufügen",
       "liquidDescription": "Nur für Liquid-Wallets (L-BTC) nötig.",
       "serverLabel": "Server",
@@ -584,12 +584,12 @@
     },
     "custom": {
       "title": "Eigenen Node oder eigenen Server nutzen",
-      "description": "Bitcoin Core oder dein eigener Electrum-Server. Nur dieser Server sieht deine Adressen.",
+      "description": "Bitcoin Core, Electrum oder Esplora. Nur dieser Server sieht deine Abfragen.",
       "tradeoff": "Nur dieser Server sieht deine Adressen."
     },
     "skip": {
       "title": "Offline",
-      "description": "Aktiviert den Offline-Modus für alle Bücher und die CLI. Blendet den Assistenten aus und schaltet die Update-Prüfung ab. Importe und Berichte funktionieren weiterhin.",
+      "description": "Gilt für alle Bücher und die CLI. Assistent und Updates sind aus. Importe und Berichte bleiben verfügbar.",
       "descriptionExisting": "Aktiviert den Offline-Modus für alle Bücher und die CLI und schaltet die Update-Prüfung ab. Server und Assistenteinstellungen bleiben erhalten."
     },
     "protocolLabel": "Serverprotokoll",
@@ -645,9 +645,9 @@
     "title": "Richte deine Bücher ein",
     "booksName": "Name",
     "booksNamePlaceholder": "Meine Bücher",
-    "booksNameDescription": "Enthält dein erstes Buch, „{{profile}}“. Weitere Bücher kannst du später anlegen.",
+    "booksNameDescription": "Dein erstes Buch heißt „{{profile}}“. Weitere kannst du später anlegen.",
     "taxHeading": "Steuern",
-    "taxJurisdiction": "Land",
+    "taxJurisdiction": "Steuerland",
     "jurisdictionAustria": "Österreich",
     "jurisdictionGeneric": "Andere / generisch",
     "fiatCurrency": "Währung",
@@ -686,7 +686,7 @@
       "weak": "Leicht zu erraten. Mehrere zufällige Wörter ergeben eine stärkere Passphrase.",
       "fair": "Geht noch stärker. Füge ein paar Zeichen oder ein weiteres Wort hinzu."
     },
-    "recoveryAck": "Ich habe diese Passphrase sicher aufbewahrt, zum Beispiel in einem Passwort-Manager.",
+    "recoveryAck": "Ich habe die Passphrase sicher aufbewahrt.",
     "recoveryAckDescription": "Kassiber kann sie nicht zurücksetzen. Ohne sie lassen sich diese Bücher nicht öffnen.",
     "touchId": "Mit Touch ID entsperren",
     "touchIdDescription": "Dein Mac bewahrt die Passphrase auf und entsperrt die Bücher mit Touch ID.",
@@ -702,17 +702,21 @@
     }
   },
   "sync": {
-    "title": "Wie Kassiber deine Wallets prüft",
+    "title": "Bitcoin & Nodes",
     "updateChecksHeading": "App-Updates",
     "updateChecks": "Nach Updates suchen",
-    "updateChecksDescription": "Fragt beim Start und einmal täglich bei GitHub nach. GitHub sieht deine IP-Adresse.",
-    "existingFolder": "Dieser Ordner enthält bereits Bücher. Ihre Server bleiben, wie sie sind; ein Server, den du hier hinzufügst, gilt für alle."
+    "updateChecksDescription": "Beim Start und einmal täglich. GitHub sieht deine IP-Adresse.",
+    "existingFolder": "Dieser Ordner enthält bereits Bücher. Ihre Server bleiben, wie sie sind; ein Server, den du hier hinzufügst, gilt für alle.",
+    "when": "Erst beim Sync werden Adressen abgefragt."
   },
   "aiStep": {
-    "title": "Assistenten einrichten"
+    "title": "AI & Privatsphäre",
+    "privacy": "Lokal bleiben deine Anfragen auf diesem Gerät. Externe Anbieter können beim Chatten auch Beträge, Adressen und Notizen erhalten.",
+    "restrictHint": "Begrenzt Tools und schwärzt Ergebnisse. Sonst kann der Anbieter auch Beträge, Adressen und Inhalte von Anhängen erhalten.",
+    "remoteWarning": "Auch über eine lokale App können Nachrichten und Buchdaten an externe Dienste gehen. Gib keine Zugangsdaten, Wallet-Exporte oder privaten Deskriptoren ein."
   },
   "review": {
-    "title": "Setup prüfen",
+    "title": "Deine Einstellungen",
     "change": "Ändern",
     "changeArea": "{{area}} ändern",
     "creatingBooks": "Bücher werden erstellt…",
@@ -720,10 +724,10 @@
     "area": {
       "books": "Bücher",
       "tax": "Steuern",
-      "sync": "Sync",
+      "sync": "Bitcoin",
       "ai": "AI",
       "updates": "Updates",
-      "storage": "Sicherheit",
+      "storage": "Speicherung",
       "secrets": "Passwörter",
       "others": "Alles andere"
     },
@@ -750,9 +754,11 @@
       "valueEnabled": "Ein",
       "valueDisabled": "Aus",
       "value": "{{kind}}: {{name}}",
-      "noteRemote": "Erhält die Buchdaten, die du freigibst.",
-      "valueLater": "Später",
-      "valueKept": "Bisherige Einrichtung, unverändert"
+      "noteRemote": "Beim Chatten kann der Anbieter Beträge, Adressen und Notizen aus vollständigen Tool-Ergebnissen erhalten.",
+      "valueLater": "Noch kein Anbieter gewählt",
+      "valueKept": "Bisherige Einrichtung, unverändert",
+      "noteLocal": "Deine Anfragen gehen an das Modell auf diesem Gerät.",
+      "noteRestricted": "Eingeschränkter Zugriff. Der Anbieter erhält deine Nachrichten und geschwärzte Tool-Ergebnisse."
     },
     "updates": {
       "valueEnabled": "An",
@@ -760,7 +766,7 @@
       "noteEnabled": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit."
     },
     "storage": {
-      "valueEncrypted": "Verschlüsselt",
+      "valueEncrypted": "Lokal verschlüsselt",
       "valuePlaintext": "Nicht verschlüsselt",
       "noteEncrypted": "Touch ID {{touchId}}",
       "touchIdEnabled": "an",
@@ -775,7 +781,8 @@
     },
     "others": {
       "value": "Live-Kurse, Börsen-Importe, BTCPay, Lightning"
-    }
+    },
+    "privacy": "Wer sieht welche Daten?"
   },
   "network": {
     "label": "{{reach}} · {{when}}",
@@ -793,5 +800,15 @@
     "offUntilSetUp": "Aus, bis du es einrichtest",
     "loadingServers": "Serverliste wird geladen…",
     "customPending": "Der Server, den du einträgst"
+  },
+  "local": {
+    "test": "Nur zum Testen ohne Verschlüsselung",
+    "title": "Wo liegen deine Transaktionen?",
+    "search": "Wallet, Börse oder Anbieter suchen",
+    "wallet": "Wallet hinzufügen",
+    "exchange": "Börse verbinden",
+    "files": "Datei importieren",
+    "explore": "Erst einmal umsehen",
+    "tax": "Währung und Bewertungsmethode"
   }
 }

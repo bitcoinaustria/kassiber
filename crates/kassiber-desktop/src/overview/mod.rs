@@ -41,6 +41,8 @@ use crate::ui::surface;
 
 #[derive(Default)]
 pub struct OverviewUi {
+    /// First source prompt for a freshly created local book.
+    pub first_source: bool,
     /// The Add connection dialog.
     pub add_open: bool,
     pub add_search: TextEdit,
@@ -264,6 +266,58 @@ fn overview_reflows_on_the_first_frame_of_a_detail_panel_change() {
     }
 }
 
+#[test]
+fn fresh_book_source_actions_are_visible_and_dismissible() {
+    for (size, lang) in [(900., 640.), (1280., 800.)]
+        .into_iter()
+        .flat_map(|size| crate::i18n::Lang::ALL.map(|lang| (size, lang)))
+    {
+        let spec = rune::AppSpec::new(
+            "first-source",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.prefs.lang = lang;
+            a.onboarding.identity = Some(Default::default());
+            a.route = crate::app::Route("/overview".into());
+            a.overview = Load::Ready(Default::default());
+            a.ov.first_source = true;
+        });
+        for (key, category) in [
+            ("first-search", "wallets"),
+            ("first-wallets", "wallets"),
+            ("first-exchanges", "exchanges"),
+            ("first-files", "files"),
+        ] {
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            let [x, y, w, h] = rt
+                .presented(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .0;
+            assert!(x >= 0. && y >= 0. && w > 0. && h > 0. && x + w <= size.0 && y + h <= size.1);
+            let findings = crate::checks::a11y_findings(&rt, &rt.elements());
+            assert!(findings.is_empty(), "{findings:?}");
+            let missing = crate::i18n::missing();
+            assert!(missing.is_empty(), "{missing:?}");
+            rt.click(key);
+            assert!(rt.state.ov.add_open);
+            assert_eq!(rt.state.ov.add_category, Some(category));
+            rt.update(|a, _| crate::wallets::add::close(a));
+        }
+        rt.frame(1. / 60.);
+        rt.click("first-later");
+        rt.frame(1. / 60.);
+        assert!(!rt.state.ov.first_source);
+        assert!(rt.find("first-search").is_none());
+        assert!(rt.find("add-connection").is_some());
+    }
+}
+
 /// Opens the Add connection dialog (WelcomeSection button, chart empty state).
 pub fn open_add_connection(app: &mut App) {
     app.ov.add_open = true;
@@ -299,6 +353,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .label(crate::i18n::t("common:state.loading"))
             .child(grid::view(app, cx, tk, None, width, layer)),
         Load::Failed(msg) => page.child(notice(tk, msg)),
+        Load::Ready(s)
+            if app.ov.first_source
+                && s.needs_first_source()
+                && !app.ov.edit.on
+                && app.demo.active.is_none()
+                && !crate::onboarding::node::has_next_action(app) =>
+        {
+            let height = cx
+                .layout_size("app-main")
+                .map_or(0., |[_, h]| h - 2. * gutter);
+            page.child(welcome::choose_source(tk, width, height))
+        }
         Load::Ready(s) => {
             let mut page = page.children(welcome::view(app, tk, s, width));
             if let Some(node) = crate::onboarding::node::overview(app, tk) {

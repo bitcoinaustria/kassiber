@@ -253,6 +253,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         welcome(a);
         a.onboarding.lang_open = true;
     }),
+    ("onboarding-tax-details", |a| {
+        setup_at(a, 0);
+        a.onboarding.tax_expanded = true;
+    }),
+    ("onboarding-security-ready", |a| {
+        review(a);
+        a.onboarding.step = super::SECURITY_STEP;
+    }),
     ("onboarding-essentials", |a| setup_at(a, 0)),
     ("onboarding-essentials-light", |a| {
         light(a);
@@ -509,6 +517,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         review(a);
         a.onboarding.can_migrate_credentials = true;
     }),
+    ("onboarding-review-restricted", |a| {
+        review(a);
+        let ai = &mut a.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.remote_ack = true;
+        ai.restrict = true;
+    }),
     ("onboarding-review", review),
     ("onboarding-review-light", |a| {
         light(a);
@@ -526,6 +542,10 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-review-plain-de", |a| {
         de(a);
         review_plain(a);
+    }),
+    ("onboarding-review-offline-encrypted", |a| {
+        review(a);
+        a.onboarding.form.backend_mode = Some(BackendMode::Skip);
     }),
     ("onboarding-review-offline", |a| {
         review(a);
@@ -817,43 +837,71 @@ fn welcome_offers_both_demos_without_starting_setup() {
 
 #[cfg(all(test, feature = "tooling"))]
 #[test]
-fn welcome_create_requires_a_public_operator_and_offers_assistant_choices() {
+fn setup_requires_a_public_operator_and_offers_assistant_choices() {
     let mut rt = setup_runtime((1280., 1000.));
     rt.state.onboarding.flow = super::Flow::Start;
-    click(&mut rt, "onb-create");
-    click(&mut rt, "onb-continue");
+    rt.click("onb-create");
+    // The quiet runtime has no daemon. While the local reads are outstanding
+    // Continue must stay disabled.
+    rt.click("onb-continue");
+    assert_eq!(rt.state.onboarding.step, 0);
+    rt.update(|a, _| {
+        a.onboarding.folder_read = None;
+        a.onboarding.defaults_ticket = None;
+        super::set_folder(
+            &mut a.onboarding,
+            super::Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+        );
+    });
+    rt.click("onb-continue");
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.backend_mode.is_none());
     assert!(rt.find("onb-sync-skip").is_some());
-    click(&mut rt, "onb-sync-default");
-    click(&mut rt, "onb-continue");
+    rt.click("onb-sync-default");
+    rt.click("onb-continue");
     assert_eq!(rt.state.onboarding.step, 1);
     assert!(rt.state.onboarding.form.public_server.is_none());
     assert!(rt.find("onb-public-server").is_some());
-    click(&mut rt, "onb-public-server");
-    click(&mut rt, "onb-public-server-opt-bitcoin-austria");
+    rt.click("onb-public-server");
+    rt.click("onb-public-server-opt-bitcoin-austria");
     assert_eq!(
         rt.state.onboarding.form.public_server,
         Some(super::model::AUSTRIA_PAIR)
     );
-    click(&mut rt, "onb-continue");
+    rt.click("onb-continue");
     assert_eq!(rt.state.onboarding.step, 2);
     for way in ["onb-ai-way-app", "onb-ai-way-api", "onb-ai-way-local"] {
         assert!(rt.find(way).is_some(), "missing {way}");
     }
-    click(&mut rt, "onb-ai-way-off");
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-agent-claude");
+    rt.click("onb-ai-restrict");
+    assert!(rt.state.onboarding.form.ai.restrict);
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-ack");
+    assert!(rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-agent-codex");
+    assert!(!rt.state.onboarding.form.ai_complete());
+    rt.click("onb-ai-way-app");
+    rt.click("onb-ai-way-off");
     assert!(rt.state.onboarding.form.ai_off);
-    click(&mut rt, "onb-back");
+    rt.click("onb-back");
     rt.update(|a, _| {
-        a.onboarding.form.folder = super::Folder::Known {
-            books: true,
-            encrypted: false,
-        };
+        super::set_folder(
+            &mut a.onboarding,
+            super::Folder::Known {
+                books: true,
+                encrypted: false,
+            },
+        );
         a.onboarding.form.public_server = None;
         a.prefs.ai_features = true;
     });
-    click(&mut rt, "onb-continue");
-    click(&mut rt, "onb-ai-features");
+    rt.click("onb-continue");
+    rt.click("onb-ai-features");
     assert_eq!(rt.state.onboarding.form.existing_ai_features, Some(false));
     assert!(rt.state.prefs.ai_features);
     assert!(rt.state.sent.iter().all(|(k, _)| !k.starts_with("ai.")
@@ -893,6 +941,72 @@ fn existing_node_can_change_protocol_and_return_to_offline_setup() {
     click(&mut rt, "onb-sync-skip");
     click(&mut rt, "onb-continue");
     assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+}
+
+#[cfg(all(test, feature = "tooling"))]
+#[test]
+fn offline_navigation_skips_ai_and_returns_to_the_same_book() {
+    let check_frame = |rt: &rune::Runtime<App>| {
+        let findings = crate::checks::a11y_findings(rt, &rt.elements());
+        assert!(findings.is_empty(), "{findings:?}");
+        let missing = crate::i18n::missing();
+        assert!(missing.is_empty(), "{missing:?}");
+    };
+    for size in [(640., 540.), (1280., 800.)] {
+        for lang in Lang::ALL {
+            let mut rt = setup_runtime(size);
+            rt.update(|a, _| {
+                a.prefs.lang = lang;
+                a.onboarding.form.folder = super::Folder::Known {
+                    books: false,
+                    encrypted: false,
+                };
+            });
+            click(&mut rt, "onb-tax-details");
+            assert!(rt.state.onboarding.tax_expanded);
+            check_frame(&rt);
+            click(&mut rt, "onb-continue");
+            assert_eq!(rt.state.onboarding.step, 1);
+            assert!(rt.state.onboarding.form.checks_enabled());
+            rt.update(|a, _| a.onboarding.form.backend_mode = Some(BackendMode::Skip));
+            click(&mut rt, "onb-continue");
+            assert!(!rt.state.onboarding.form.checks_enabled());
+            assert!(rt.find("onb-step-2").is_none());
+            assert_eq!(rt.state.onboarding.step, super::SECURITY_STEP);
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            for key in [
+                "onb-back",
+                "onb-continue",
+                "database-passphrase",
+                "database-passphrase-confirm",
+                "recovery-ack",
+            ] {
+                let [x, y, w, h] = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("missing {key}"))
+                    .0;
+                assert!(
+                    x >= 0. && y >= 0. && x + w <= size.0 && y + h <= size.1,
+                    "{key} clipped at {size:?}"
+                );
+            }
+            check_frame(&rt);
+            click(&mut rt, "onb-back");
+            assert_eq!(rt.state.onboarding.step, 1);
+            click(&mut rt, "onb-step-0");
+            assert_eq!(rt.state.onboarding.step, 0);
+            click(&mut rt, "onb-tax-details");
+            check_frame(&rt);
+            click(&mut rt, "onb-continue");
+            assert_eq!(rt.state.onboarding.step, 1);
+            assert_eq!(
+                rt.state.onboarding.form.backend_mode,
+                Some(BackendMode::Skip)
+            );
+        }
+    }
 }
 
 #[cfg(all(test, feature = "tooling"))]
