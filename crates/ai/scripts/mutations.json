@@ -45,12 +45,12 @@
   {
     "id": "A-validate-size-limit",
     "file": "crates/ai/src/validate.rs",
-    "find": "    if argument_chars(arguments)? > MAX_ARGUMENT_CHARS {",
-    "replace": "    if argument_chars(arguments)? > MAX_ARGUMENT_CHARS + 1 {",
+    "find": "    if argument_chars(arguments)? > limit {",
+    "replace": "    if argument_chars(arguments)? > limit + 1 {",
     "expect_failing": [
       "catalog_validation_matches_python"
     ],
-    "rule": "Arguments over 65,536 characters of escaped compact JSON are refused."
+    "rule": "Arguments exceeding the applicable limit on escaped compact JSON by even one character are refused."
   },
   {
     "id": "A-pattern-trailing-newline",
@@ -327,8 +327,8 @@
   {
     "id": "B-review-artifact-size",
     "file": "crates/ai/src/review.rs",
-    "find": "    if size > 65_536 {",
-    "replace": "    if size > 65_537 {",
+    "find": "    if size > artifact_limit(payload) {",
+    "replace": "    if size > artifact_limit(payload) + 1 {",
     "expect_failing": [
       "planned_review_artifact_checks_match_python"
     ],
