@@ -1377,9 +1377,14 @@ impl App {
         let reply = Rc::new(reply);
         // Keep extension payloads, wallet material and private page drawings in their owning screen only.
         if reply.error.is_none()
-            && tag != "app.revision"
-            // Search replies belong only to the open palette.
-            && tag != "shell.resolve"
+            && !matches!(
+                tag,
+                "app.revision"
+                    | "shell.resolve"
+                    | "wallets.detail.history"
+                    | "wallets.detail.txs"
+                    | "wallets.detail.txs_more"
+            )
             && kind != "ui.reports.preview_layout"
             && kind != "ui.wallets.output_descriptor"
             && kind != "wallets.reveal_descriptor"

@@ -364,22 +364,33 @@
     },
     "recentTransactions": {
       "title": "Letzte Transaktionen",
+      "first": "Hier erscheint die erste Transaktion, sobald sie in der Wallet erfasst ist.",
+      "unavailable": "Die Transaktionen konnten nicht geladen werden.",
+      "more": "Alle anzeigen",
       "empty": "Für diese Wallet wurden noch keine Transaktionen importiert.",
       "refreshNow": "Jetzt aktualisieren",
       "importFile": "Datei importieren"
     },
     "balanceHistory": {
       "title": "Guthabenverlauf",
+      "empty": "Kein Guthabenverlauf für diesen Zeitraum.",
+      "failed": "Der Guthabenverlauf konnte nicht geladen werden.",
+      "stale": "Der Guthabenverlauf konnte nicht aktualisiert werden. Die angezeigten Werte sind möglicherweise veraltet.",
       "asOf": "Stand {{month}}",
       "since": "seit {{month}}",
       "rangeLabel": "Zeitraum des Guthabenverlaufs",
       "range": {
+        "24h": "24 Std.",
+        "7d": "7 T",
+        "30d": "30 T",
         "1y": "1J",
         "3y": "3J",
         "all": "Alle"
       }
     },
     "tabs": {
+      "label": "Wallet-Ansichten",
+      "overview": "Übersicht",
       "transactions": "Transaktionen",
       "coins": "Coins",
       "details": "Details"
