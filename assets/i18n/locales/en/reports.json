@@ -490,6 +490,7 @@
     "tax": {
       "title": "Tax report",
       "everyYear": "Every year in the book",
+      "snapshotDetail": "Append current holdings for the whole book, including activity after the tax year.",
       "noKennzahlen": "No crypto Kennzahlen before {{year}} · the bookkeeping handoff lists every row",
       "e1kv": "E 1kv {{year}} with every row"
     },

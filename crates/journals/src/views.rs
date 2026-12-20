@@ -1195,10 +1195,9 @@ pub fn execute(conn: &Connection, kind: &str, args: Option<&Py>) -> Result<Py, A
     }
 }
 
-/// `quarantine_resolution.update_quarantine_metadata` price arithmetic:
-/// derive the missing side at the default decimal context, then require a
-/// positive finite rate and a nonnegative finite value.
-pub fn override_prices(
+/// Validate just the authored values. Grouped metadata derives the other
+/// side after separating any fee included in the observed debit.
+pub(crate) fn override_prices(
     rate: Option<&Py>,
     total: Option<&Py>,
     amount_msat: i64,
@@ -1210,10 +1209,6 @@ pub fn override_prices(
     kassiber_envelope::AppError,
 > {
     use kassiber_envelope::{py_str, AppError};
-    let context = Context::RP2;
-    let arithmetic = |error: kassiber_pydecimal::DecimalError| {
-        AppError::new("internal_error", error.to_string())
-    };
     enum Parsed {
         Finite(Decimal),
         NonFinite,
@@ -1240,12 +1235,7 @@ pub fn override_prices(
     };
     let rate_error = || AppError::new("validation", "Fiat rate must be positive and finite");
     let value_error = || AppError::new("validation", "Fiat value must be nonnegative and finite");
-    let amount = Decimal::from(amount_msat)
-        .div(&Decimal::from(100_000_000_000_i64), &context)
-        .map_err(arithmetic)?
-        .abs(&context)
-        .map_err(arithmetic)?;
-    let positive = amount.is_positive();
+    let positive = amount_msat != 0;
     match (rate, total) {
         // The CLI may give both: each is kept as given, nothing is derived.
         (Some(rate), Some(total)) => {
@@ -1265,28 +1255,20 @@ pub fn override_prices(
                 if !rate.is_positive() {
                     return Err(rate_error());
                 }
-                let total = positive
-                    .then(|| rate.mul(&amount, &context))
-                    .transpose()
-                    .map_err(arithmetic)?;
-                Ok((Some(rate), total))
+                Ok((Some(rate), None))
             }
         },
         (None, Some(total)) => match parse(total)? {
             Parsed::NonFinite if positive => Err(rate_error()),
             Parsed::NonFinite => Err(value_error()),
             Parsed::Finite(total) => {
-                let rate = positive
-                    .then(|| total.div(&amount, &context))
-                    .transpose()
-                    .map_err(arithmetic)?;
-                if rate.as_ref().is_some_and(|r| !r.is_positive()) {
+                if positive && !total.is_positive() {
                     return Err(rate_error());
                 }
                 if total.is_negative() {
                     return Err(value_error());
                 }
-                Ok((rate, Some(total)))
+                Ok((None, Some(total)))
             }
         },
         (None, None) => Ok((None, None)),

@@ -350,6 +350,14 @@ fn execute_admitted(
     } else {
         command
     };
+    if (command.starts_with("ui.reports.export_austrian_e1kv_")
+        || command.starts_with("reports.export-austrian-e1kv-"))
+        && ["wallet", "wallets"]
+            .iter()
+            .any(|key| !matches!(value(raw, key), Value::Null))
+    {
+        return Err(validation("Austrian tax exports cover the entire book. Remove wallet filters or choose a portfolio summary."));
+    }
     let draft = draft_mode(raw);
     let desktop = command.starts_with("ui.");
     if !desktop && command != "transactions.export" {
@@ -894,7 +902,10 @@ pub(super) fn preview_layout(
     }
     let (kind, allowed): (&str, &[&str]) = match text(request, "report").as_str() {
         "full" => ("ui.reports.export_pdf", &[]),
-        "austrian_e1kv" => ("ui.reports.export_austrian_e1kv_pdf", &["year"]),
+        "austrian_e1kv" => (
+            "ui.reports.export_austrian_e1kv_pdf",
+            &["year", "include_snapshot"],
+        ),
         "summary" => (
             "ui.reports.export_summary_pdf",
             &["year", "start", "end", "wallets", "include_snapshot"],
@@ -1027,6 +1038,128 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn filing_pdf_keeps_year_activity_and_requires_opt_in_for_today() {
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p'")
+            .unwrap();
+        // A later acquisition increases today's inventory but must never
+        // appear in the older year's transaction table.
+        conn.execute_batch("
+            UPDATE transactions SET excluded=0, occurred_at='2026-01-01T10:00:00Z' WHERE id='excluded';
+            UPDATE profiles SET last_processed_tx_count=5 WHERE id='p';
+            INSERT INTO journal_wallet_holdings(id,workspace_id,profile_id,wallet_id,wallet_label,account_code,asset,quantity,cost_basis,created_at)
+            VALUES('later','ws','p','cold','Cold','treasury','BTC',999999,0.9,'2026-01-01T10:00:00Z');
+        ").unwrap();
+        let base = dict([("year", Value::Int(2025.into()))]);
+        let (workspace, profile) = kassiber_setup::references::scope(conn, &base).unwrap();
+        for (field, filter) in [
+            ("wallet", s("cold")),
+            ("wallets", Value::List(vec![s("cold")])),
+        ] {
+            let mut args = base.clone();
+            replace(&mut args, field, filter);
+            replace(&mut args, "include_snapshot", Value::Bool(true));
+            for kind in [
+                "ui.reports.export_austrian_e1kv_pdf",
+                "reports.export-austrian",
+                "ui.reports.export_austrian_e1kv_xlsx",
+                "ui.reports.export_austrian_e1kv_csv",
+            ] {
+                assert_eq!(
+                    execute(conn, kind, &args, root.path(), &Fixed)
+                        .unwrap_err()
+                        .code,
+                    "validation"
+                );
+            }
+        }
+        for include in [false, true] {
+            let mut args = base.clone();
+            if include {
+                replace(&mut args, "include_snapshot", Value::Bool(true));
+            }
+            let (model, doc) =
+                austrian_pdf::pdf_document(conn, &workspace, &profile, &args, &Fixed).unwrap();
+            assert_eq!(
+                matches!(value(&model, "portfolio"), Value::List(_)),
+                include
+            );
+            assert!(artifact_csv::list(value(&model, "transactions"))
+                .iter()
+                .all(|row| text(row, "transaction_id") != "excluded"));
+            assert_eq!(
+                artifact_csv::list(value(&model, "portfolio"))
+                    .iter()
+                    .any(|row| int(row, "quantity_msat") == 999999),
+                include
+            );
+            let tables = doc
+                .sections
+                .iter()
+                .flat_map(|section| &section.blocks)
+                .filter_map(|b| match b {
+                    report_design::Block::Table(t) => Some(t.id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(tables.contains(&"holdings_by_wallet"), include);
+            assert!(tables.contains(&"movements"));
+            assert!(tables.contains(&"e1kv_kennzahlen"));
+            assert!(!doc.sections.iter().any(|s| s.id == "summary"));
+            let prepared =
+                artifact_csv::prepare(conn, "reports.export-austrian-e1kv-pdf", &args, &Fixed)
+                    .unwrap();
+            assert_eq!(
+                artifact_csv::list(value(&prepared.metadata, "sections"))
+                    .contains(&s("bestandsuebersicht")),
+                include
+            );
+            let layout = preview_layout(
+                conn,
+                &dict([
+                    ("report", s("austrian_e1kv")),
+                    ("page", Value::Int(1.into())),
+                    ("options", args),
+                ]),
+                &Fixed,
+            )
+            .unwrap();
+            assert_eq!(int(&layout, "pages"), int(&prepared.metadata, "pages"));
+        }
+
+        let mut args = base;
+        replace(&mut args, "include_snapshot", Value::Bool(true));
+        replace(&mut args, "privacy_mode", Value::Bool(true));
+        let (_, private) =
+            austrian_pdf::pdf_document(conn, &workspace, &profile, &args, &Fixed).unwrap();
+        let appendix = private.sections.last().unwrap();
+        assert_eq!(appendix.id, "holdings");
+        let content = format!("{:?}", appendix.blocks);
+        assert!(!content.contains("Cold") && !content.contains("Hot"));
+
+        // Adding the appendix never authorizes a stale filing or preview.
+        conn.execute_batch("UPDATE profiles SET journal_input_version=8 WHERE id='p'")
+            .unwrap();
+        let refusal =
+            artifact_csv::prepare(conn, "reports.export-austrian-e1kv-pdf", &args, &Fixed)
+                .unwrap_err();
+        assert_eq!(refusal.code, "app_error");
+        let request = dict([
+            ("report", s("austrian_e1kv")),
+            ("page", Value::Int(1.into())),
+            ("options", args),
+        ]);
+        assert_eq!(
+            preview_layout(conn, &request, &Fixed).unwrap_err().code,
+            refusal.code
+        );
+    }
+
     #[test]
     fn portfolio_preview_and_direct_pdf_stay_scoped_even_with_names_hidden() {
         let root = tempfile::tempdir().unwrap();

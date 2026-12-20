@@ -376,12 +376,22 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
     let allowed: &[&str] = match kind {
         "ui.reports.export_pdf" | "ui.reports.export_csv" => &["wallet", "draft", "privacy_mode"],
         // The book's tax year, resolved by the core like the Reports page's.
-        "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
+        "ui.reports.export_summary_pdf" => &[
+            "wallet",
+            "wallets",
+            "year",
+            "include_snapshot",
+            "draft",
+            "privacy_mode",
+        ],
         "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
-        "ui.reports.export_austrian_e1kv_pdf"
-        | "ui.reports.export_austrian_e1kv_xlsx"
-        | "ui.reports.export_austrian_e1kv_csv" => &["year", "draft", "privacy_mode"],
+        "ui.reports.export_austrian_e1kv_pdf" => {
+            &["year", "include_snapshot", "draft", "privacy_mode"]
+        }
+        "ui.reports.export_austrian_e1kv_xlsx" | "ui.reports.export_austrian_e1kv_csv" => {
+            &["year", "draft", "privacy_mode"]
+        }
         "ui.reports.export_exit_tax_pdf" | "ui.reports.export_exit_tax_xlsx" => {
             &["departure_date", "destination", "draft", "privacy_mode"]
         }
@@ -399,6 +409,12 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    if get(arguments, "include_snapshot").is_some() && !allowed.contains(&"include_snapshot") {
+        return Err(AppError::new(
+            "validation",
+            "Current holdings are optional only for summary and Austrian tax PDFs.",
+        ));
+    }
     // Filtering the generic tool arguments must never widen the selected scope.
     let wallet = get(arguments, "wallet");
     let wallets = get(arguments, "wallets");

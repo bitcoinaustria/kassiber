@@ -1320,53 +1320,43 @@ const TXID_MAX_REM: f32 = 9.0;
 
 /// `QuarantineExportBlockNotice`.
 fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
-    let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
-    let mut c = col()
-        .w_full()
-        .padding(tk.r(1.0))
-        .gap(tk.r(0.75))
-        .radius(tk.r(0.5))
-        .border(1.0, hexc("#f59e0b").alpha(0.4))
-        .border_layout()
-        .fill(hexc("#f59e0b").alpha(0.1))
-        .role("alert")
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.625))
-                .items_start()
-                .child(ic(&I::SHIELD_ALERT, tk.r(1.0), amber).mt(tk.r(0.125)))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(tc(
-                                "transactions:dashboard.export.blocked.title",
-                                q.count,
-                                &[],
-                            ))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg)
+    let mut c = col().w_full().gap(tk.r(0.75)).role("alert").child(
+        row()
+            .w_full()
+            .gap(tk.r(0.625))
+            .items_start()
+            .child(ic(&I::SHIELD_ALERT, tk.r(1.0), tk.warn.text).mt(tk.r(0.125)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(tc(
+                            "transactions:dashboard.export.blocked.title",
+                            q.count,
+                            &[],
+                        ))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(
+                        text(t("transactions:dashboard.export.blocked.body"))
+                            .font(tk.txs(400.0).lh(tk.r(1.25)))
+                            .color(tk.muted_fg)
                             .wrap()
-                            .w_full(),
-                        )
-                        .child(
-                            text(t("transactions:dashboard.export.blocked.body"))
-                                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .w_full()
-                                .mt(tk.r(0.125)),
-                        ),
-                )
-                .child(crate::shell::transient::dismiss(
-                    tk,
-                    "rep-quarantine-dismiss",
-                    tk.muted_fg,
-                    |a: &mut App| a.reports.report.status = None,
-                )),
-        );
+                            .w_full()
+                            .mt(tk.r(0.125)),
+                    ),
+            )
+            .child(crate::shell::transient::dismiss(
+                tk,
+                "rep-quarantine-dismiss",
+                tk.muted_fg,
+                |a: &mut App| a.reports.report.status = None,
+            )),
+    );
     let mut list = col().w_full().gap(tk.r(0.25));
     for tx in q.rows.iter().take(5) {
         let id = tx["transaction_id"]
@@ -1419,7 +1409,7 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hid
             .color(tk.muted_fg),
         );
     }
-    let mut actions = col().w_full().gap(tk.r(0.5)).child(
+    let mut actions = row().w_full().flex_wrap().gap(tk.r(0.5)).child(
         row().child(
             w::button(
                 tk,
@@ -1816,7 +1806,20 @@ fn mount_export(
             } else {
                 tr("reports:files.tax.e1kv", &[("year", &y)])
             };
-            ("reports:files.tax.title", detail, refused, None)
+            let appendix = (at && !refused && fmt == Fmt::Pdf).then(|| {
+                switch_row(
+                    tk,
+                    "rep-filing-snapshot",
+                    t("reports:files.summary.coverToggle"),
+                    t("reports:files.tax.snapshotDetail"),
+                    ui.filing_snapshot_year == Some(year),
+                    move |app| {
+                        let chosen = &mut app.reports.report.filing_snapshot_year;
+                        *chosen = (*chosen != Some(year)).then_some(year);
+                    },
+                )
+            });
+            ("reports:files.tax.title", detail, refused, appendix)
         }
         Fmt::WealthPdf | Fmt::WealthXlsx | Fmt::WealthCsv => (
             "reports:files.wealth.title",
@@ -2086,6 +2089,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             reports = match &s.quarantine {
                 Some(q) => reports.child(
                     col()
+                        .key("rep-export-quarantine")
                         .w_full()
                         .padding(tk.r(0.75))
                         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)

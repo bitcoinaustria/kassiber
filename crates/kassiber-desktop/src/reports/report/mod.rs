@@ -214,6 +214,8 @@ pub struct Ui {
     /// Selected format while the export dialog is open.
     pub dialog: Option<Fmt>,
     pub no_cover: bool,
+    /// A separate, per-year choice for the book-wide Austrian filing.
+    filing_snapshot_year: Option<i32>,
     /// Opt in per visit to sharing book and wallet labels and transaction IDs.
     pub include_identifiers: bool,
     pub hidden_by_preview: bool,
@@ -304,6 +306,7 @@ impl Ui {
         self.wallet_filter = rune::TextEdit::new("");
         self.wallet_draft.clear();
         self.no_cover = false;
+        self.filing_snapshot_year = None;
         self.include_identifiers = false;
         self.hidden_by_preview = false;
         self.audit = Audit::default();
@@ -912,7 +915,10 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             "ui.reports.export_austrian_e1kv_xlsx",
             json!({"year": year}),
         ),
-        Fmt::Pdf if austrian => ("ui.reports.export_austrian_e1kv_pdf", json!({"year": year})),
+        Fmt::Pdf if austrian => (
+            "ui.reports.export_austrian_e1kv_pdf",
+            json!({"year": year,"include_snapshot":ui.filing_snapshot_year==Some(year)}),
+        ),
         Fmt::Csv => ("ui.reports.export_csv", json!({})),
         Fmt::Xlsx => ("ui.reports.export_xlsx", json!({})),
         Fmt::Pdf => ("ui.reports.export_pdf", json!({})),
@@ -1460,9 +1466,16 @@ fn scene_austrian(a: &mut App) {
 
 /// A quarantine-blocked export, as the daemon reports one (the demo book has none).
 fn scene_blocked(a: &mut App) {
-    open(a, "/reports");
+    scene_patch(a, |d| {
+        d["status"]["needsJournals"] = json!(false);
+        d["status"]["quarantines"] = json!(2);
+    });
     let year = effective_year(a).unwrap_or(2025);
-    a.reports.report.status = Some(Status {
+    a.reports.report.status = Some(blocked_status(year));
+}
+
+fn blocked_status(year: i32) -> Status {
+    Status {
         pdf: None,
         year,
         tone: StatusTone::Error,
@@ -1479,7 +1492,7 @@ fn scene_blocked(a: &mut App) {
                 json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
             ],
         }),
-    });
+    }
 }
 
 pub const SCENES: &[super::Scene] = &[
@@ -1653,6 +1666,58 @@ pub const SCENES: &[super::Scene] = &[
 #[cfg(test)]
 mod transient_tests {
     use super::*;
+
+    #[test]
+    fn report_marks_the_period_once_and_restores_the_notice_when_the_export_is_dismissed() {
+        let size = (1440., 960.);
+        let spec = rune::AppSpec::new("reports", size, crate::app::tests::quiet_app, crate::view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(Default::default());
+            a.locked = false;
+            a.route = crate::app::Route("/reports".into());
+            let ui = &mut a.reports.report;
+            ui.journal_entry_started = true;
+            ui.reports.insert(
+                0,
+                Load::Ready(json!({"year":2025, "status":{"quarantines":2}})),
+            );
+            ui.status = Some(blocked_status(2025));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("rep-provisional").is_some());
+        assert!(rt.find("rep-readiness").is_none());
+        assert!(rt.find("rep-review-quarantine").is_some());
+        assert!(rt.find("rep-export-draft-quarantine").is_some());
+        for (year, count, stale) in [(2024, 2, false), (2025, 3, false), (2025, 2, true)] {
+            rt.update(|a, _| {
+                let ui = &mut a.reports.report;
+                ui.status = Some(blocked_status(year));
+                ui.reports.insert(
+                    0,
+                    Load::Ready(
+                        json!({"year":2025, "status":{"quarantines":count, "needsJournals":stale}}),
+                    ),
+                );
+            });
+            rt.frame(1. / 60.);
+            assert!(rt.find("rep-readiness").is_some());
+        }
+        rt.update(|a, _| {
+            a.reports.report.reports.insert(
+                0,
+                Load::Ready(json!({"year":2025, "status":{"quarantines":2}})),
+            );
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-readiness").is_none());
+        rt.click("rep-quarantine-dismiss");
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-readiness").is_some());
+        assert!(rt.find("rep-provisional").is_some());
+    }
 
     #[test]
     fn report_details_are_collapsed_on_a_new_visit() {
@@ -2047,7 +2112,27 @@ mod transient_tests {
         ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
-        assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));
+        assert_eq!(
+            args,
+            json!({"year": 2025, "privacy_mode": true,"include_snapshot":false})
+        );
+        ui.filing_snapshot_year = Some(2025);
+        assert_eq!(
+            request(&ui, Fmt::Pdf, 2025, true, true).1["include_snapshot"],
+            true
+        );
+        assert_eq!(
+            request(&ui, Fmt::Pdf, 2024, true, false).1["include_snapshot"],
+            false
+        );
+        for (fmt, at) in [(Fmt::Csv, true), (Fmt::Xlsx, true), (Fmt::Pdf, false)] {
+            assert!(
+                request(&ui, fmt, 2025, at, false)
+                    .1
+                    .get("include_snapshot")
+                    .is_none()
+            );
+        }
         let (kind, args) = request(&ui, Fmt::YearHandoff, 2025, true, false);
         assert_eq!(kind, "ui.reports.export_year_handoff");
         assert_eq!(args, json!({"year": 2025, "privacy_mode": true}));

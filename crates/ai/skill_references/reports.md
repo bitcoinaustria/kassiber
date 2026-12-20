@@ -279,6 +279,11 @@ refused.
 
 ## Austrian E 1kv
 
+Austrian exports cover the entire book and reject wallet filters. For a PDF,
+request the dated current holdings appendix only if the user asks for it.
+Use `include_snapshot: true` in the export tool or `--include-snapshot` with
+either PDF command. These balances may include later years.
+
 Use this only for Austrian books (`tax_country=at`, `fiat_currency=EUR`)
 after `journals process`:
 

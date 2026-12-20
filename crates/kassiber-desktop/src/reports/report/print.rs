@@ -109,7 +109,7 @@ enum Export {
 pub(crate) enum Contents {
     #[default]
     Other,
-    Summary {
+    Balances {
         snapshot: bool,
     },
     Wealth {
@@ -121,7 +121,7 @@ pub(crate) enum Contents {
 impl Contents {
     pub(super) fn sent(args: &Value) -> Self {
         if let Some(snapshot) = args["include_snapshot"].as_bool() {
-            Self::Summary { snapshot }
+            Self::Balances { snapshot }
         } else if let (Some(valuation), Some(wallets)) = (
             args["include_valuation"].as_bool(),
             args["include_wallets"].as_bool(),
@@ -135,7 +135,7 @@ impl Contents {
     fn details(self, privacy: &str) -> Option<String> {
         match self {
             Contents::Other => None,
-            Contents::Summary { snapshot } => Some(t(if snapshot {
+            Contents::Balances { snapshot } => Some(t(if snapshot {
                 "reports:print.withSnapshot"
             } else {
                 "reports:print.noSnapshot"
@@ -1619,7 +1619,7 @@ fn options(tk: &Tk, p: &Preview, layer: &mut Vec<El>) -> El {
         let mut entries = Vec::new();
         match Contents::sent(&p.options) {
             Contents::Other => {}
-            Contents::Summary { snapshot } => {
+            Contents::Balances { snapshot } => {
                 entries.push(Entry::Item(item(
                     "include_snapshot",
                     "reports:print.today",
@@ -2598,6 +2598,17 @@ mod tests {
                 rt.state.reports.report.dialog
             );
             assert!(rt.state.reports.report.active.is_none());
+            if report == "austrian_e1kv" {
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["include_snapshot"],
+                    false
+                );
+                click(&mut rt, "rep-filing-snapshot");
+                assert_eq!(
+                    embedded(&rt.state).unwrap().options["include_snapshot"],
+                    true
+                );
+            }
             if report == "summary" {
                 rt.update(|app, _| {
                     app.reports.report.update_wallets(
@@ -2706,12 +2717,14 @@ mod tests {
         assert!(app.reports.print.is_none());
         app.reports.report.dialog = Some(Fmt::Pdf);
         assert!(sync_dialog(&mut app));
-        assert!(
-            embedded(&app)
-                .unwrap()
-                .options
-                .get("include_snapshot")
-                .is_none()
+        assert_eq!(embedded(&app).unwrap().options["include_snapshot"], false);
+        app.reports.report.filing_snapshot_year = Some(2026);
+        assert!(sync_dialog(&mut app));
+        let preview = embedded(&app).unwrap();
+        assert_eq!(preview.options["include_snapshot"], true);
+        assert_eq!(
+            preview.options,
+            super::super::form_request(&app, Fmt::Pdf, 2026, false).1
         );
         app.reports.report.dialog = Some(Fmt::Csv);
         assert!(sync_dialog(&mut app));
@@ -3292,10 +3305,10 @@ mod tests {
             prior[1].as_ref().unwrap().path,
             kept.canonicalize().unwrap()
         );
-        assert_eq!(saved.contents, Contents::Summary { snapshot: true });
+        assert_eq!(saved.contents, Contents::Balances { snapshot: true });
         assert_eq!(
             saved.history.versions[0].contents,
-            Contents::Summary { snapshot: false }
+            Contents::Balances { snapshot: false }
         );
         assert_eq!(
             saved.history.versions[0].book.path,
@@ -3368,7 +3381,7 @@ mod tests {
         assert!(!just_saved(&app, "reports:files.summary.title"));
         let r = receipt(&mut app).unwrap();
         assert_eq!(r.title, "reports:files.summary.title");
-        assert_eq!(r.contents, Contents::Summary { snapshot: false });
+        assert_eq!(r.contents, Contents::Balances { snapshot: false });
         assert_eq!(r.confirmation(), t("sourceFunds:case.savedInBook"));
         let source = r.selected().clone();
         assert!(source.managed);
@@ -3436,7 +3449,7 @@ mod tests {
         back(&mut app);
         assert_eq!(app.reports.return_to_export, Some("print-receipt"));
         let r = current_receipt(&app).unwrap();
-        assert_eq!(r.contents, Contents::Summary { snapshot: false });
+        assert_eq!(r.contents, Contents::Balances { snapshot: false });
         assert_eq!(r.copies.len(), 2);
         assert_eq!(r.selected().path, book);
         open(&mut app, Fmt::SummaryPdf, false);

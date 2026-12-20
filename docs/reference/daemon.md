@@ -58,6 +58,11 @@ callers can re-render the same narrative outside the PDF. The export is
 portfolio-shaped and deliberately omits tax tables; Austrian tax PDFs remain
 the authoritative tax handoff.
 
+`ui.reports.export_austrian_e1kv_pdf` covers the entire book for the filing
+year. It rejects wallet filters. Its optional `include_snapshot` flag defaults
+to false and adds a dated appendix of today's holdings. The year's movements
+are always separate. PDF preview accepts the same options.
+
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It
 accepts an integer `year`, plus optional `draft` (explicit watermarked draft

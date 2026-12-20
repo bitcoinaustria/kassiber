@@ -57,6 +57,10 @@ fn transaction_confirmations_use_the_existing_local_operator_export() {
         field(field(fields, "wallets"), "minItems"),
         &Value::Int(1.into())
     );
+    assert_eq!(
+        field(field(fields, "include_snapshot"), "type"),
+        &s("boolean")
+    );
     for (key, option) in [
         ("report", "transaction_confirmation"),
         ("language", "de-CH"),
@@ -506,6 +510,7 @@ fn listings_and_definitions_follow_the_grant() {
                                 ![
                                     "wallets",
                                     "as_of",
+                                    "include_snapshot",
                                     "include_regime",
                                     "include_valuation",
                                     "include_wallets",

@@ -844,9 +844,9 @@ Earlier gaps stay marked and the basis line stops at the gap.
 Review labels these payments as awaiting confirmation.
 A wallet sync after confirmation can clear the hold. Report checks still apply.
 
-For other incomplete histories the fiat portfolio card turns amber
-and shows an Incomplete or Outdated badge instead of the "vs cost basis"
-percentage. It names the BTC without cost basis and links to Review, or to
+For other incomplete histories the fiat portfolio card shows one amber
+explanation in place of the percentage. It names the BTC without cost
+basis when available and links to Review, or to
 Journals when stale. The holdings header and chart summary drop their unrealized
 percentage. Chart points from the first gap on show cost basis, average cost, and
 unrealized as "—" with an explanation, the average-cost line stops there, and
@@ -859,11 +859,11 @@ the page that resolves it.
 Without a market rate, fiat values show "—"
 instead of €0 or -100 %. Custody gaps and missing prices also show in the
 readiness pill. Book-set rows get a per-book badge, and
-the fiat total says how many books are incomplete. Reports marks cost basis,
-gain/loss, and indicative tax as Provisional while journals are stale or
-quarantines, custody gaps, or missing prices exist, and names the cause with a
-link to the page that resolves it. Reports copy stays English under the
-deferred reporting-language policy in [i18n.md](i18n.md).
+the fiat total says how many books are incomplete. Reports marks the
+period **Provisional** once for all figures while journals are stale or
+quarantines, custody gaps, or missing prices exist. The notice links to
+the page that resolves the cause. A blocked export with the same quarantine
+count for that year keeps the affected rows and actions together in Exports.
 
 **Where did this come from?** in a transaction's menu or detail opens
 **Source of funds** directly on **Trace & resolve** for the full selected
@@ -1235,6 +1235,11 @@ selection and updates the preview. If a refresh removes all selected wallets,
 choose at least one again before previewing or saving. The summary also lets
 you choose whether to include current balances.
 
+The Austrian E 1kv PDF always covers the whole book. **Show current balances**
+is off by default. Turn it on to append a dated inventory that can include
+activity after the tax year. The choice applies to the selected filing year
+during this visit and is independent of the portfolio summary.
+
 The wealth statement defaults to December 31 of the selected year or
 today's UTC date, whichever comes
 first. An explicit calendar selection takes precedence.
@@ -1323,7 +1328,7 @@ bring the saved file and its actions into view, including when you leave a new
 version unsaved. If you saved nothing, they restore the previous scroll position.
 The form shows the same selection and disclosure status for the last PDF,
 including any copies made from the form itself. The saved file's details
-record whether the summary includes current balances or how the wealth
+record whether the summary or Austrian PDF includes current balances or how the wealth
 statement shows values and holdings. For these reports the row above the
 receipt labels the settings for the next export.
 Use **Collapse file details** to hide file actions while keeping the report
@@ -1340,7 +1345,7 @@ cannot turn them back on or change the tables. Hiding names and IDs
 is always available while editing. Editing an option requests a fresh preview.
 The history icon opens the list of earlier PDFs saved during this preview,
 most recent first. Each entry shows the book filename and whether the file
-contains names and IDs. For summaries it also shows whether current balances
+contains names and IDs. For summaries and Austrian filings it also shows whether current balances
 are included. For wealth statements it shows the valuation and breakdown
 chosen for that version. Each entry also lists its copies by number and path.
 You can open the book file or a copy in the system viewer or show it in its

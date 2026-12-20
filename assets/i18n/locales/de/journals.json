@@ -557,6 +557,7 @@
       "missing_wallet_history": "Wallet-Historie fehlt",
       "missing_chain_evidence": "Blockchain-Nachweis unvollständig",
       "missing_price": "Preis fehlt",
+      "unpaired_transfer": "Gegenbuchung fehlt",
       "missing_acquisition_history": "Anschaffungs-Historie fehlt",
       "needs_decision": "Braucht deine Entscheidung",
       "unsupported": "Noch nicht unterstützt",
