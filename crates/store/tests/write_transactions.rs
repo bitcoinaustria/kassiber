@@ -228,6 +228,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/transfers/src/economics.rs",
+        "list",
+        "read-only: compares transfers, trade history and cached prices in one snapshot, rolled back",
+    ),
+    (
         "crates/transfers/src/review_cases.rs",
         "inspect_core",
         "read-only snapshot",
