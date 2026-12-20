@@ -197,7 +197,12 @@ pub fn trail(a: &mut App) {
     let Some(steps) = raw["steps"].as_array() else {
         return;
     };
-    let hint = crate::provenance::trail::handoff(p, raw, steps.len());
+    let hint = crate::provenance::trail::handoff(
+        p,
+        raw,
+        steps.len(),
+        crate::provenance::trail::Lens::Public,
+    );
     super::open_finding(a, &hint);
     crate::provenance::chain::prime(a);
 }

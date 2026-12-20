@@ -96,6 +96,8 @@
   "setTarget": "Als Pfadziel verwenden",
   "inspect": "Prüfen",
   "graph": {
+    "creates": "Output erzeugt",
+    "spends": "Output ausgegeben",
     "label": "Interaktiver Transaktions- und Output-Graph",
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",

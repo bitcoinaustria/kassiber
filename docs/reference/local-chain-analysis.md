@@ -133,12 +133,21 @@ selected node.
 
 **Path** opens from a Privacy Mirror example when the book, public query,
 snapshot and observed spend links still match. Select a step to inspect its
-output or the final transaction. Choose **Select range** and pick two steps
+output or the final transaction. Each row beneath the diagram names the
+two transactions linked by an arrow and identifies the spent output. Select
+a row to inspect that output. Choose **Select range** and pick two steps
 in the diagram to highlight the intervening spends or their meeting point.
 The arrows retain the spend direction even if you reverse the selection.
-**Full path** clears the range. Expand **Branches** to inspect up to three
-other outputs per step. A narrow panel lists them below the diagram.
+Only the selected connections remain in the list. **Full path** or selecting
+a step outside the range clears it. **More connections** shows up to six
+other inputs at each intermediate step and at the endpoint, and up to three
+other outputs per preceding step. The list identifies omissions when data
+or display limits prevent showing every connection.
 Switch to Flow or Graph to follow the selected item within the same result.
+Flow uses that item as its new starting point. With privacy enabled, the
+inspector, path rows, Flow, Graph and Table use the same local node numbers.
+These numbers only apply to the current result. The inspector hides amounts,
+addresses and identifiers and removes the copy action.
 Expand **Results** for the full query or select the coverage status to open
 its details. **Tools → Edit query** reveals the search bar and filters.
 
@@ -156,11 +165,18 @@ conflicting observations are excluded. The number of matches can differ from
 an earlier bounded report.
 The AI projection omits this local navigation field.
 
-**Graph** shows the full map and **Table** lists the result. For large
-results the map focuses on the selected node or unique starting point and
-includes its direct neighbors when they fit at a readable scale. In a
-focused close-up, the map hides unrelated lines whose endpoints are both
-off screen. Zoom out to see the surrounding connections.
+**Table** lists all nodes in the current result. It opens at the node you
+were inspecting in Path, Flow or Graph. The desktop builds rows near the
+visible area as you scroll. Long identifiers shorten in the middle to
+keep the output index visible. Hover over a shortened identifier or select
+it to read the full reference. In a narrow panel the node type and network
+sit below the identifier. With privacy enabled, the table uses local numbers
+and hides the amount column.
+
+**Graph** shows the full map. For large results the map focuses on the selected
+node or unique starting point and includes its direct neighbors when they fit
+at a readable scale. In a focused close-up, the map hides unrelated lines whose
+endpoints are both off screen. Zoom out to see the surrounding connections.
 Drag or scroll with two fingers to pan. Pinch or use
 the mouse wheel to zoom around the pointer. The minimap moves the viewport at
 the current zoom. With the graph focused, press **0** to fit everything or

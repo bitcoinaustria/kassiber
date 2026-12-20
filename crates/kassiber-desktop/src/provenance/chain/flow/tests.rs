@@ -95,6 +95,83 @@ fn page_follow_back_inspect_and_switch_views_without_a_read() {
 }
 
 #[test]
+fn opening_the_table_reveals_the_current_node_without_selecting_it() {
+    let mut rt = runtime(1200.);
+    let nodes: Vec<_> = (0..300)
+        .map(|i| json!({"id":format!("private-{i}"), "kind":"output"}))
+        .collect();
+    rt.update(|a, _| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        install_result(
+            st(a),
+            json!({"query":{"mode":"trace","subject":"private-200"},"nodes":nodes}),
+        );
+        st(a).flow.follow_id("private-160");
+    });
+    frames(&mut rt);
+    for via_graph in [false, true] {
+        if via_graph {
+            rt.click("ca-view-graph");
+            frames(&mut rt);
+        }
+        rt.click("ca-view-table");
+        frames(&mut rt);
+        assert!(rt.find("ca-row-#161").is_some());
+        assert!(rt.find("ca-inspector").is_none());
+        assert!(!rt.accessibility_json().to_string().contains("private-"));
+        rt.update(|_, tx| tx.scroll_to_instant("ca-table", 0., 0.));
+        frames(&mut rt);
+        assert!(rt.find("ca-row-#1").is_some());
+        rt.click("ca-view-flow");
+        frames(&mut rt);
+    }
+    rt.update(|app, _| super::super::select(app, Sel::node("private-240")));
+    frames(&mut rt);
+    rt.click("ca-view-table");
+    frames(&mut rt);
+    assert!(rt.find("ca-row-#241").is_some());
+    assert!(rt.find("ca-inspector").is_some());
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
+fn entering_flow_from_a_path_restarts_on_the_exact_output() {
+    let mut a = setup();
+    let flow = &mut a.provenance.chain.flow;
+    flow.follow_id("private-1");
+    flow.start_at("private-3");
+    assert_eq!(flow.current.node, 4);
+    assert_eq!(flow.start, 4);
+    assert!(!flow.example && flow.history.is_empty());
+}
+
+#[test]
+fn inspecting_an_output_or_edge_keeps_labels_and_keys_private_across_views() {
+    let mut rt = runtime(1300.);
+    rt.update(|a, _| {
+        a.prefs.privacy = crate::app::Privacy::HideAll;
+        super::super::kit::set_val(a, "q.subject", "private-0");
+        super::super::select(a, Sel::node("private-0"));
+    });
+    frames(&mut rt);
+    for k in [
+        "ca-view-graph",
+        "ca-view-table",
+        "ca-view-flow",
+        "ca-link-1-0",
+    ] {
+        assert!(rt.find(k).is_some(), "{k}");
+        rt.click(k);
+        frames(&mut rt);
+        let tree = rt.accessibility_json().to_string();
+        assert!(!tree.contains("private-") && !tree.contains("0.125"), "{k}");
+        assert!(rt.find("ca-insp-copy").is_none());
+    }
+    assert!(rt.state.provenance.chain.sel.as_ref().unwrap().edge);
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
 fn results_are_bounded_and_private_cards_do_not_render_raw_labels() {
     let mut rt = runtime(1300.);
     rt.update(|a, _| a.prefs.privacy = crate::app::Privacy::HideAmounts);

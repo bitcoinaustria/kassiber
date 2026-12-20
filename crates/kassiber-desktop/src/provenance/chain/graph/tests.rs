@@ -150,6 +150,41 @@ fn opening_details_keeps_the_selected_node_visible_at_both_widths() {
 }
 
 #[test]
+fn narrow_details_are_revealed_then_return_to_the_same_place() {
+    let size = (620., 650.);
+    let spec = rune::AppSpec::new("stacked", size, setup, |a: &App, cx| {
+        col()
+            .key("app-main")
+            .w_full()
+            .h_full()
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(super::super::page::view(a, cx, &a.tk(), &mut vec![]))
+    });
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.shell.window_w = size.0;
+    frames(&mut rt);
+    rt.update(|_, tx| tx.scroll_into_view_in("app-main", "ca-graph-body"));
+    frames(&mut rt);
+    let before = rt.scroll_offset_f64("app-main").unwrap().1;
+    assert!(before > 0.);
+    rt.click("ca-node-c");
+    frames(&mut rt);
+    let [_, y, _, h] = rect(&rt, "ca-insp-close");
+    assert!(y >= 0. && y + h <= size.1, "close button at {y}");
+    assert!(rt.scroll_offset_f64("app-main").unwrap().1 > before);
+    rt.click("ca-insp-close");
+    frames(&mut rt);
+    assert!(rt.find("ca-inspector").is_none());
+    close(
+        rt.scroll_offset_f64("app-main").unwrap().1 as f32,
+        before as f32,
+    );
+    assert!(rt.state.sent.is_empty());
+}
+
+#[test]
 fn spends_follow_all_inputs_and_cycles_remain_inspectable() {
     let layout = model::layout(
         &["a", "b", "c", "d", "e", "f"],
@@ -168,7 +203,7 @@ fn zoomed_selection_stays_visible_when_details_open_and_masks_its_amount() {
         zoom(a, 1.15, None);
     });
     frames(&mut rt);
-    rt.click("ca-node-c");
+    rt.click("ca-node-#3");
     frames(&mut rt);
     let r = rt.state.provenance.chain.result.as_ref().unwrap();
     let c = camera(&rt.state).unwrap();
@@ -178,7 +213,7 @@ fn zoomed_selection_stays_visible_when_details_open_and_masks_its_amount() {
         c,
         viewport(&rt.state)
     ));
-    rt.click("ca-link-bc");
+    rt.click("ca-link-#1");
     frames(&mut rt);
     assert_eq!(rt.state.provenance.chain.sel, Some(Sel::node("b")));
     for e in rt.elements() {

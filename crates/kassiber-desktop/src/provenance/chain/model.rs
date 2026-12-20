@@ -595,6 +595,10 @@ pub struct AResult {
     pub layout: Layout,
 }
 
+pub fn node_number(index: usize) -> String {
+    format!("#{}", index + 1)
+}
+
 impl AResult {
     pub fn parse(raw: Value) -> AResult {
         let nodes: Vec<Node> = raw
@@ -639,6 +643,14 @@ impl AResult {
     }
     pub fn edge(&self, id: &str) -> Option<&Edge> {
         self.edges.iter().find(|e| e.id == id)
+    }
+    /// Ephemeral references use the same order as the table. They identify a
+    /// node within this result without printing an address, txid or label.
+    pub fn private_ref(&self, id: &str) -> String {
+        self.nodes
+            .iter()
+            .position(|n| n.id == id)
+            .map_or_else(|| crate::theme::MASK.to_owned(), node_number)
     }
     /// `analysisSubjectNodeId`: the node the executed subject names exactly, if exactly one.
     pub fn subject_node_id(&self) -> Option<String> {

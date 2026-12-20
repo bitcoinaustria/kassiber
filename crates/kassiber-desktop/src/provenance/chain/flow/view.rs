@@ -1,7 +1,7 @@
 use super::super::{
     graph, inspector,
-    kit::ca,
-    model::{AResult, Node, Sel, short_id},
+    kit::{ca, node_kind},
+    model::{AResult, Sel, node_number, short_id},
     results::t_or,
     select, st,
 };
@@ -10,7 +10,7 @@ use crate::{
     app::App,
     i18n::t,
     icons as I,
-    theme::{MASK, Tk},
+    theme::Tk,
     ui::{
         button::{Size, Variant, button, icon_button},
         ic,
@@ -139,14 +139,6 @@ fn heading(tk: &Tk, f: &Flow) -> El {
     bar
 }
 
-fn kind(n: &Node) -> String {
-    match n.kind.as_str() {
-        "transaction" => t("chainAnalysis:flow.transaction"),
-        "output" => t("chainAnalysis:flow.output"),
-        _ => t("chainAnalysis:flow.record"),
-    }
-}
-
 // Arrows occupy dedicated gutters. Both endpoints are derived from the same
 // fixed-height rows as the cards, even when the two pages differ in length.
 const CARD: f32 = 5.25;
@@ -208,9 +200,9 @@ impl Diagram<'_> {
         let tk = self.tk;
         let n = &self.result.nodes[index];
         let focus = link.is_none();
-        let kind = kind(n);
+        let kind = node_kind(&n.kind);
         let id = if self.hide {
-            MASK.to_owned()
+            node_number(index)
         } else {
             short_id(n.identity(), 20)
         };

@@ -610,6 +610,25 @@ mod interaction {
     }
 
     #[test]
+    fn summary_advice_requires_an_observed_personal_finding_in_the_visible_filter() {
+        let mut rt = report();
+        assert!(rt.find("pm-advice").is_some());
+        rt.click("pm-filter-1");
+        rt.frame(0.);
+        assert!(rt.find("pm-advice").is_none());
+        rt.update(|a, _| {
+            let state = st(a);
+            state.authority = None;
+            let findings = state.payload.as_mut().unwrap()["findings"]
+                .as_array_mut()
+                .unwrap();
+            findings.drain(..6);
+        });
+        rt.frame(0.);
+        assert!(rt.find("pm-advice").is_none());
+    }
+
+    #[test]
     fn refresh_retains_positions_only_for_unchanged_findings() {
         let mut rt = report();
         let a = &mut rt.state;
@@ -667,8 +686,10 @@ mod interaction {
     #[test]
     fn mirror_reflows_with_chat_and_keeps_the_open_group() {
         let mut rt = report();
+        rt.update(|a, _| a.shell.extras_open = true);
         rt.click("pm-group-0-summary");
         rt.set_viewport((1120., 1080.), 1.);
+        let mut settings = None;
         for chat in [false, true, false] {
             rt.update(|a, _| {
                 if chat {
@@ -681,6 +702,13 @@ mod interaction {
                 rt.frame(1. / 60.);
             }
             let els = rt.elements();
+            // Collapsing Extras must not give its old identity to Settings.
+            let path = &els
+                .iter()
+                .find(|e| e.key.as_deref() == Some("sh-settings"))
+                .unwrap()
+                .path;
+            assert_eq!(settings.get_or_insert_with(|| path.clone()), path);
             let rect = |k: &str| {
                 els.iter()
                     .find(|e| e.key.as_deref() == Some(k))

@@ -696,7 +696,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .child(canvas(shape).absolute(0.0, 0.0).size(w, h).inert());
 
     // Edges in view, as buttons at their midpoints (the web's focusable edge paths).
-    for e in &r.edges {
+    for (index, e) in r.edges.iter().enumerate() {
         let (Some(a), Some(b)) = (
             r.layout.positions.get(&e.source),
             r.layout.positions.get(&e.target),
@@ -717,8 +717,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             .map(super::inspector::translated_status)
             .unwrap_or_default();
         let label = [
-            if e.label.is_empty() {
-                e.kind.clone()
+            if hide || e.label.is_empty() {
+                super::kit::edge_kind(&e.kind)
             } else {
                 e.label.clone()
             },
@@ -729,12 +729,16 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         .collect::<Vec<_>>()
         .join(" · ");
         container = container.child(graph_button(
-            el().key(format!("ca-edge-{}", e.id))
-                .absolute(mx - 5.0, my - 5.0)
-                .size(10.0, 10.0)
-                .radius(5.0)
-                .label(label.clone())
-                .help(format!("{label} · {}", e.evidence_level)),
+            el().key(if hide {
+                format!("ca-edge-#{index}")
+            } else {
+                format!("ca-edge-{}", e.id)
+            })
+            .absolute(mx - 5.0, my - 5.0)
+            .size(10.0, 10.0)
+            .radius(5.0)
+            .label(label.clone())
+            .help(format!("{label} · {}", e.evidence_level)),
             Sel {
                 edge: true,
                 id: e.id.clone(),
@@ -744,7 +748,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
     }
     // Keep off-screen nodes out of the keyboard focus order.
     let mut visible = 0usize;
-    for n in &r.nodes {
+    for (index, n) in r.nodes.iter().enumerate() {
         let Some(p) = r.layout.positions.get(&n.id).copied() else {
             continue;
         };
@@ -760,7 +764,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
             c,
             s.sel.as_ref(),
             highlighted.contains(n.id.as_str()) || neighbors.contains(n.id.as_str()),
-            hide,
+            hide.then_some(index),
         );
         container = container.child(graph_button(card, Sel::node(n.id.clone()), shown));
     }
@@ -804,16 +808,17 @@ fn node_el(
     c: Camera,
     sel: Option<&Sel>,
     highlighted: bool,
-    hide: bool,
+    private_index: Option<usize>,
 ) -> El {
     let s = c.scale;
     let [x, y] = to_screen([p.x, p.y], c);
     let capsule = n.kind == "output";
     let selected = sel.is_some_and(|x| !x.edge && x.id == n.id);
     let status = n.status.as_deref().unwrap_or("");
+    let hide = private_index.is_some();
     let shown_amount = n.display_amount(hide);
-    let label = if hide {
-        crate::theme::MASK.to_owned()
+    let label = if let Some(index) = private_index {
+        model::node_number(index)
     } else {
         model::node_caption(n, 22)
     };
@@ -837,7 +842,7 @@ fn node_el(
         (tk.card, tk.fg.alpha(0.18), 1.0)
     };
     let mut e = el()
-        .key(format!("ca-node-{}", n.id))
+        .key(format!("ca-node-{}", if hide { &label } else { &n.id }))
         .absolute(x - 99.0 * s - sw * s / 2.0, y - 29.0 * s - sw * s / 2.0)
         .size((198.0 + sw) * s, (58.0 + sw) * s)
         .radius((if capsule { 26.0 } else { 8.0 }) * s + sw * s / 2.0)

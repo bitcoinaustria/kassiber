@@ -20,7 +20,8 @@ catalog. Settings → Privacy retains the separate configuration-posture report.
   findings never upgrade an unassessed book. The header shows how many findings
   the report returned when it hit the display limit. Each bar counts returned
   personal findings of one evidence type. Select a row to filter by that type
-  and select it again to clear the filter. Small diagrams illustrate script
+  and select it again to clear the filter. When an observed personal finding
+  in that selection has advice, the summary shows it immediately. Small diagrams illustrate script
   reuse and common inputs. They explain a rule without assigning ownership.
   Surrounding activity and executed checks
   start collapsed. Coverage status, gaps and analysis limits stay visible.
@@ -58,14 +59,22 @@ Each arrow follows an output to a transaction that spent it. A path shows up
 to three hops and may include a second input from a different transaction.
 The last transaction spends a wallet output or creates one for the wallet.
 In the latter case the inputs may all belong to other people. The number of
-locally linked inputs can exceed the two highlighted branches. The diagram
-omits other transactions and does not track individual sats.
+locally linked inputs can exceed the two highlighted branches. Each station
+shows the transaction's observed input and output counts when available.
+If the counts are missing or conflict with visible connections, the diagram
+marks them unknown. A crop of the graph cannot supply those totals. Wide
+layouts draw up to six short strokes on either side for context. Narrow
+layouts keep the counts and put the second branch in its own lane.
 
 Select **Public**, **Exchange** or **Recipient** to change the explanation.
 The latter two scenarios assume knowledge of the first withdrawal or the
 final payment respectively. They do not assert that an exchange or customer
-was identified. Selecting a step shows the specific output. **Explore path**
-opens [Chain Analysis](local-chain-analysis.md#investigating-a-movement).
+was identified. Selecting a step shows the specific output. Changing
+perspective keeps the selection. **Explore path** carries both into
+[Chain Analysis](local-chain-analysis.md#investigating-a-movement). Each
+amount belongs to a single output. Two successive amounts may differ because
+other inputs joined the transaction or because it has other outputs. The
+diagram cannot track individual sats or establish a payment between branches.
 The CLI and assistant projections omit the desktop examples.
 
 ## Evidence and relevance

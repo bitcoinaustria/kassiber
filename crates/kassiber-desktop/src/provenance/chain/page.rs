@@ -8,7 +8,7 @@ use rune_kit::Placement;
 use serde_json::Value;
 
 use super::kit::{self, ca, field, input, opt, select};
-use super::model::{self, Sel, Workspace};
+use super::model::{self, Workspace};
 use super::{graph, inspector, panels, results, st};
 use crate::app::App;
 use crate::i18n::t;
@@ -16,7 +16,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets as w;
 use crate::ui::button::{self, Size, Variant};
-use crate::ui::{ic, sensitive};
+use crate::ui::ic;
 
 /// A grid of `cols` equal columns; items carry their column span.
 fn grid(cols: usize, gap: f32, items: Vec<(El, usize)>) -> El {
@@ -131,8 +131,11 @@ fn view_toggle(tk: &Tk, s: &super::State) -> El {
         items.push(if active {
             item
         } else {
-            item.on_press(move |a: &mut App| {
+            item.on_press(move |a: &mut App, tx: &mut rune::Tx| {
                 let s = st(a);
+                if name == "table" {
+                    super::table::reveal_origin(s, tx);
+                }
                 if s.trail.active
                     && let Some(p) = &s.trail.path
                 {
@@ -146,11 +149,15 @@ fn view_toggle(tk: &Tk, s: &super::State) -> El {
                         return;
                     }
                     if name == "flow" {
-                        s.flow.follow_id(&id);
+                        s.flow.start_at(&id);
                     }
                 }
                 if name == "graph" && s.flow.active {
                     s.graph.anchor = s.result.as_deref().and_then(|r| s.flow.focus(r));
+                }
+                if name == "trail" {
+                    // A selection elsewhere in the graph need not be on this path.
+                    s.sel = None;
                 }
                 s.trail.active = name == "trail";
                 s.table = name == "table";
@@ -394,8 +401,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let flow = !trail && !s.table && s.flow.active && s.flow.available();
     let stacked =
         inspecting && width < inspector::WIDTH + tk.r(if flow || trail { 44. } else { 29. });
+    let plot_width = if inspecting && !stacked {
+        width - inspector::WIDTH
+    } else {
+        width
+    };
     let main = if s.table {
-        table(app, tk, &r)
+        super::table::view(app, tk, &r, plot_width).key("ca-table-view")
     } else if r.nodes.is_empty() {
         col()
             .w_full()
@@ -421,31 +433,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .max_w(tk.r(28.0)),
             )
     } else if trail {
-        super::super::trail::workbench(
-            app,
-            tk,
-            &r,
-            width
-                - if inspecting && !stacked {
-                    inspector::WIDTH
-                } else {
-                    0.
-                },
-        )
+        super::super::trail::workbench(app, tk, plot_width)
     } else if flow {
-        super::flow::view(
-            app,
-            tk,
-            &r,
-            width
-                - if inspecting && !stacked {
-                    inspector::WIDTH
-                } else {
-                    0.
-                },
-        )
+        super::flow::view(app, tk, &r, plot_width).key("ca-flow-view")
     } else {
-        graph::view(app, cx, tk)
+        graph::view(app, cx, tk).key("ca-map-view")
     };
     let mut legend = row()
         .w_full()
@@ -1205,90 +1197,4 @@ fn filters(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 },
             )),
     )
-}
-
-/// The Table view: kind, identity, amount and network per node.
-fn table(app: &App, tk: &Tk, r: &model::AResult) -> El {
-    let hide = app.prefs.hide_sensitive();
-    let sel = app.provenance.chain.sel.as_ref();
-    use crate::ui::table as tb;
-    let cell = |e: El, grow: f32| e.w(0.0).grow(grow).min_w(0.0);
-    // The table kit's compact header (the cells are `text-xs`).
-    let head = |s: String| {
-        row()
-            .h(tk.r(tb::HEAD_H_COMPACT))
-            .px(tk.r(tb::PX))
-            .center_y()
-            .child(tb::th_text_compact(tk, s))
-    };
-    let pad = tk.r(tb::PX);
-    let mut rows = col().w_full();
-    for n in &r.nodes {
-        let selected = sel.is_some_and(|x| !x.edge && x.id == n.id);
-        let id = n.id.clone();
-        let ident = n.identity().to_owned();
-        rows = rows.child(
-            tb::tr(tk, false)
-                .items_start()
-                .fill(if selected {
-                    tk.muted.alpha(0.6)
-                } else {
-                    Color::TRANSPARENT
-                })
-                .child(cell(
-                    text(n.kind.clone())
-                        .font(tk.txs(400.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .padding(pad),
-                    0.45,
-                ))
-                .child(cell(
-                    col().padding(pad).child(
-                        kit::underlined(&ident, tk.txs(400.0).mono(), tk.fg)
-                            .wrap_anywhere()
-                            .key(format!("ca-row-{}", n.id))
-                            .role("button")
-                            .label(ident.clone())
-                            .focusable(true)
-                            .on_press(move |a: &mut App| super::select(a, Sel::node(id.clone()))),
-                    ),
-                    6.6,
-                ))
-                .child(cell(
-                    col().padding(pad).items_end().child(sensitive(
-                        n.display_amount(hide),
-                        tk.txs(400.0).features("'tnum' 1"),
-                        tk.fg,
-                        hide,
-                    )),
-                    1.6,
-                ))
-                .child(cell(
-                    tb::cell_text(format!("{} / {}", n.chain, n.network), tk.txs(400.0), tk.fg)
-                        .padding(pad),
-                    1.3,
-                )),
-        );
-    }
-    col()
-        .w_full()
-        .max_h(520.0)
-        .child(
-            tb::head(tk)
-                .child(cell(head(t("chainAnalysis:kind")), 0.45))
-                .child(cell(head(t("chainAnalysis:id")), 6.6))
-                .child(cell(head(t("chainAnalysis:amount")).justify_end(), 1.6))
-                .child(cell(head(t("chainAnalysis:network")), 1.3)),
-        )
-        .child(
-            col()
-                .w_full()
-                .max_h(520.0 - 40.0)
-                .child(rows)
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .key("ca-table"),
-        )
 }

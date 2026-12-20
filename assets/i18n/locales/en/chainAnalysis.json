@@ -96,6 +96,8 @@
   "setTarget": "Use as path target",
   "inspect": "Inspect",
   "graph": {
+    "creates": "Output created",
+    "spends": "Output spent",
     "label": "Interactive transaction and output graph",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",

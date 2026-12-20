@@ -16,6 +16,7 @@ pub mod panels;
 pub mod psbt;
 pub mod results;
 pub mod scenes;
+mod table;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -48,6 +49,10 @@ pub struct State {
     pub sel: Option<Sel>,
     pub highlighted: Vec<String>,
     pub table: bool,
+    /// Origin row when entering the table without opening the inspector.
+    table_anchor: Option<usize>,
+    /// Main scroll offset before revealing details below a narrow plot.
+    inspector_return: Option<f32>,
     flow: flow::Flow,
     pub(super) trail: super::trail::State,
     result_page: usize,
@@ -366,6 +371,7 @@ pub fn select(app: &mut App, sel: Sel) {
         s.flow.follow_id(&sel.id);
     }
     s.sel = Some(sel);
+    s.table_anchor = None;
     s.copied = None;
 }
 
@@ -482,7 +488,12 @@ fn install_result(s: &mut State, raw: Value) {
     let r = AResult::parse(raw);
     s.trail = super::trail::restore(&r, s.mirror_hint.as_ref());
     s.flow = flow::Flow::new(&r, s.mirror_hint.take().as_ref());
+    if let Some(path) = &s.trail.path {
+        s.flow.start_at(&path.selected_id(&s.trail));
+    }
     s.result_page = 0;
+    s.table_anchor = None;
+    s.inspector_return = None;
     s.result = Some(Rc::new(r));
 }
 

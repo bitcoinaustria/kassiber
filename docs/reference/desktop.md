@@ -1388,7 +1388,10 @@ again at export and requires separate confirmation for extra disclosures.
 [Privacy Mirror](privacy-mirror.md) shows what a public observer could infer from
 the book’s local history. It reads `ui.reports.privacy_mirror` and groups findings
 about your activity by rule, relevance and evidence. The evidence chart filters
-those groups. Surrounding activity stays separate. Open the local history card
+those groups. Surrounding activity stays separate. Where a path is available,
+the example explains what a public observer could see and what additional
+knowledge an exchange or recipient might have. Select a step and **Explore
+path** to inspect the spent outputs in Chain Analysis. Open the local history card
 to see which checks ran, what limited them and which assumptions they used.
 The cards stack when the side panel leaves little room. Individual findings,
 draft spend checks and attribution sources open in Chain Analysis. Its

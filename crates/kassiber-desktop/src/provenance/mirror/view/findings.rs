@@ -152,15 +152,48 @@ pub(super) fn summary(app: &App, tk: &Tk, rows: &[Value], head: &str) -> El {
         }
         chart = chart.child(item);
     }
-    card.clip_rounded(tk.r(0.75))
-        .child(frame::caption(tk, &I::FINGERPRINT, &title))
-        .child(
-            text(tc("privacyMirror:repeatedFindings", count, &[]))
-                .font(frame::figure(tk, 1.625))
-                .color(tk.fg)
-                .wrap(),
-        )
-        .child(chart)
+    let total = tc("privacyMirror:repeatedFindings", count, &[]);
+    // Keep an observed, personal recommendation visible beside the scope.
+    // Context and hypothetical links must never be promoted to a personal fact.
+    let tip = rows
+        .iter()
+        .filter(|f| {
+            personal(f)
+                && authority(f) == "observed"
+                && filter.is_none_or(|selected| selected == authority(f))
+        })
+        .find_map(|f| {
+            let code = f["code"].as_str()?;
+            let key = format!("privacyMirror:tip.{code}");
+            crate::i18n::has(&key)
+                .then(|| (t(&format!("privacyMirror:findingTitle.{code}")), t(&key)))
+        });
+    if let Some((finding, advice)) = tip {
+        card = card
+            .child(frame::caption(
+                tk,
+                &I::FINGERPRINT,
+                &format!("{title} · {total}"),
+            ))
+            .child(
+                text(finding)
+                    .font(tk.tbase(600.))
+                    .color(tk.fg)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(paragraph(tk, advice).key("pm-advice"));
+    } else {
+        card = card
+            .child(frame::caption(tk, &I::FINGERPRINT, &title))
+            .child(
+                text(total)
+                    .font(frame::figure(tk, 1.625))
+                    .color(tk.fg)
+                    .wrap(),
+            );
+    }
+    card.clip_rounded(tk.r(0.75)).child(chart)
 }
 
 pub(super) fn list(

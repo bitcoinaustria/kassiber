@@ -192,6 +192,20 @@ impl Flow {
         !self.links.is_empty()
     }
 
+    /// An entry from the validated trail is a new starting point. The
+    /// overview's automatic example was never visited by the user.
+    pub fn start_at(&mut self, id: &str) {
+        if let Some(&node) = self.index.get(id) {
+            self.start = node;
+            self.current = Position {
+                node,
+                ..Default::default()
+            };
+            self.example = false;
+            self.history.clear();
+        }
+    }
+
     pub fn follow_id(&mut self, id: &str) {
         if let Some(&node) = self.index.get(id) {
             self.follow(node);
