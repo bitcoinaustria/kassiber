@@ -81,7 +81,10 @@ The plan still binds the exact selected bytes. It preserves repeated rows.
 Separate validated exports can overlap. Kassiber compares movements at the
 same time, in the same asset and direction. It checks kind, quantity, fee
 and fee treatment, currency, execution value, and known venues and original
-references. Repeated movements at the same time require review. The
+references. For example, a Bitvavo transaction ID can also appear in
+Blockpit. Kassiber compares the original ID within that venue and keeps
+swap legs and fees distinct. BTC and LBTC amounts and fees must fit
+exactly in millisatoshis. Repeated movements at the same time require review. The
 `overlaps` summaries count possible matches and conflicts for each file pair
 and list the reasons for differences.
 

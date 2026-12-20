@@ -288,6 +288,57 @@ fn folder_conflicts_stay_out_of_bulk_selection_and_stale_or_invalid_requests_do_
 }
 
 #[test]
+fn bitvavo_and_blockpit_compare_the_original_reference_within_the_venue() {
+    let desk = fresh_book();
+    let native = include_str!("fixtures/smart_providers/bitvavo.csv");
+    let export = format!(
+        "{}\n2024-01-02T09:00:00Z,Bitvavo,Trade,EUR,401,BTC,0.01,,,,sample-btc\n",
+        BLOCKPIT.lines().next().unwrap()
+    );
+    let path = folder(&desk, &[native, &export]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1]), "{plan}");
+    assert_eq!(plan["review"], json!([2]));
+
+    let shifted = export.replace("09:00", "09:01");
+    fs::write(path.join("2"), &shifted).unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+
+    for different in [
+        shifted.replace("Bitvavo", "Kraken"),
+        shifted.replace("sample-btc", "other:sample-btc"),
+    ] {
+        fs::write(path.join("2"), different).unwrap();
+        let (plan, args) = folder_plan(&desk, &path);
+        assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+    }
+}
+
+#[test]
+fn bitfinex_trade_and_movement_numbers_are_independent() {
+    let desk = fresh_book();
+    let native = include_str!("fixtures/smart_providers/bitfinex.csv");
+    let export = format!(
+        "{}\n2024-01-02T09:00:00Z,Bitfinex,Trade,EUR,2000,BTC,0.05,,,,301\n",
+        BLOCKPIT.lines().next().unwrap()
+    );
+    let path = folder(&desk, &[native, &export]);
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(args["selected"], json!([1, 2]), "{plan}");
+
+    fs::write(
+        path.join("2"),
+        export.replace("Trade,EUR,2000", "Deposit,,"),
+    )
+    .unwrap();
+    let (plan, args) = folder_plan(&desk, &path);
+    assert_eq!(plan["review"], json!([1, 2]), "{plan}");
+    assert_eq!(args["selected"], json!([]));
+}
+
+#[test]
 fn folder_leaves_reused_provider_references_with_different_times_for_review() {
     let desk = fresh_book();
     let path = folder(

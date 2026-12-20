@@ -5,7 +5,57 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-type Reference = (String, String, String, String);
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Reference {
+    source: String,
+    id: String,
+    asset: String,
+    direction: String,
+    role: &'static str,
+}
+
+// Reports from Bitfinex can use the same number for unrelated records.
+fn bitfinex_prefix(kind: &str) -> Option<&'static str> {
+    match kind {
+        "buy" | "sell" => Some("bitfinex:trade:"),
+        "deposit" | "withdrawal" => Some("bitfinex:movement:"),
+        "lending_interest" => Some("bitfinex:ledger:"),
+        _ => None,
+    }
+}
+
+// Only undo decorations added by the matching native reader. Original IDs
+// can themselves contain colons, prefixes and text like ":fee".
+fn native_reference(format: &str, kind: &str, direction: &str, external: String) -> String {
+    let prefix = match (format, kind) {
+        ("bitvavo_csv", _) => Some("bitvavo:"),
+        ("bitstamp_csv", _) => Some("bitstamp:"),
+        ("bitcoinde_csv", "buy" | "sell") => Some("bitcoinde:"),
+        ("bitfinex_csv", _) => bitfinex_prefix(kind),
+        // Keep synthetic IDs such as Binance history and Bitcoin.de movements intact.
+        _ => None,
+    };
+    let suffix = match (kind, direction) {
+        ("swap", "inbound") => ":in",
+        ("swap", "outbound") => ":out",
+        ("fee", "outbound") => ":fee",
+        _ => "",
+    };
+    let Some(id) = prefix
+        .and_then(|p| external.strip_prefix(p))
+        .and_then(|s| s.strip_suffix(suffix))
+    else {
+        return external;
+    };
+    if format == "bitstamp_csv" {
+        // Bitstamp pads its decimal transaction numbers to 20 digits.
+        return id
+            .parse::<u128>()
+            .map(|n| n.to_string())
+            .unwrap_or(external);
+    }
+    id.to_owned()
+}
 
 struct Terms {
     source: String,
@@ -97,12 +147,13 @@ impl Index {
             if record.deferred.is_some() || !record.binding_errors.is_empty() {
                 return None;
             }
-            // The older BTC import path can round to msat. A rounded
+            // The BTC and LBTC import path can round to msat. A rounded
             // quantity must never decide that two exports are equivalent.
             let fields = record.fields;
-            if string(&fields, "asset") == "BTC" {
+            let asset = string(&fields, "asset");
+            if super::assets::class(&asset) == super::assets::Class::Bitcoin {
                 for (field, quantity) in [("amount", &record.amount), ("fee", &record.fee)] {
-                    if super::assets::exact_units("BTC", field, quantity).ok()?
+                    if super::assets::exact_units(&asset, field, quantity).ok()?
                         != integer_or_zero(fields.get(field))
                     {
                         return None;
@@ -111,7 +162,7 @@ impl Index {
             }
             let slot = (
                 string(&fields, "occurred_at"),
-                string(&fields, "asset"),
+                asset,
                 string(&fields, "direction"),
             );
             let fiat = string(&fields, "fiat_value_exact");
@@ -133,26 +184,19 @@ impl Index {
                 "binance_history_csv" => "binance".into(),
                 _ => format.trim_end_matches("_csv").into(),
             };
+            let kind = string(&fields, "kind");
             let reference = match format {
                 "cointracking_csv" | "blockpit_csv" => row.data["pricing_external_ref"]
                     .as_str()
                     .unwrap_or_default()
                     .trim()
                     .to_owned(),
-                "bitstamp_csv" => {
-                    let external = string(&fields, "external_id");
-                    external
-                        .strip_prefix("bitstamp:")
-                        .and_then(|id| id.parse::<u64>().ok())
-                        .map(|id| id.to_string())
-                        .unwrap_or_default()
-                }
-                _ => string(&fields, "external_id"),
+                _ => native_reference(format, &kind, &slot.2, string(&fields, "external_id")),
             };
             let terms = Terms {
                 source,
                 reference,
-                kind: string(&fields, "kind"),
+                kind,
                 amount: integer_or_zero(fields.get("amount")),
                 fee: integer_or_zero(fields.get("fee")),
                 inclusive: integer_or_zero(fields.get("amount_includes_fee")) != 0,
@@ -177,12 +221,18 @@ impl Index {
         self.sizes.insert(file, observations.len());
         for (slot, terms) in observations {
             if !terms.source.is_empty() && !terms.reference.is_empty() {
-                let key = (
-                    terms.source.clone(),
-                    terms.reference.clone(),
-                    slot.1.clone(),
-                    slot.2.clone(),
-                );
+                let key = Reference {
+                    source: terms.source.clone(),
+                    id: terms.reference.clone(),
+                    asset: slot.1.clone(),
+                    direction: slot.2.clone(),
+                    role: match (terms.source.as_str(), terms.kind.as_str()) {
+                        ("bitfinex", kind) => bitfinex_prefix(kind).unwrap_or_default(),
+                        ("bitstamp" | "bitvavo", "fee") => "fee",
+                        ("bitstamp" | "bitvavo", "swap") => "swap",
+                        _ => "",
+                    },
+                };
                 self.references
                     .entry(key)
                     .or_default()
@@ -386,4 +436,36 @@ impl Index {
             }
         }
     }
+}
+
+#[test]
+fn reference_normalization_only_removes_mapper_decorations() {
+    for (format, kind, id) in [
+        (
+            "binance_history_csv",
+            "buy",
+            "binance:csv:time:Spot:EUR-BTC",
+        ),
+        ("bitcoinde_csv", "deposit", "bitcoinde:time:0:100"),
+        (
+            "ledgerlive_csv",
+            "deposit",
+            "ledgerlive:time:inbound:BTC:1:0",
+        ),
+    ] {
+        assert_eq!(native_reference(format, kind, "inbound", id.into()), id);
+    }
+    assert_eq!(
+        native_reference("bitvavo_csv", "buy", "inbound", "bitvavo:id:in".into()),
+        "id:in"
+    );
+    assert_eq!(
+        native_reference(
+            "bitstamp_csv",
+            "fee",
+            "outbound",
+            "bitstamp:00000000000000000042:fee".into()
+        ),
+        "42"
+    );
 }

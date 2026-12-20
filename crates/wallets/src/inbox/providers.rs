@@ -10,6 +10,86 @@ const FINEX: &str = include_str!("../../../kassiber/tests/fixtures/smart_provide
 const LEDGER: &str = include_str!("../../../kassiber/tests/fixtures/smart_providers/ledger.csv");
 
 #[test]
+fn original_references_match_across_readers_without_trimming_provider_data() {
+    let dir = Folder::new();
+    let swap = format!(
+        "{}\nEurope/Amsterdam,2024-01-02,10:00:00.250,buy,ETH,0.2,BTC,0.05,BTC,-0.01,BNB,0.001,Completed,bitvavo:sample:out\n",
+        VAVO.lines().next().unwrap()
+    );
+    for (native, row, count) in [
+        (
+            swap.as_str(),
+            "2024-01-02T09:00:00Z,Bitvavo,Trade,BTC,0.01,ETH,0.2,BNB,0.001,,bitvavo:sample:out",
+            3,
+        ),
+        (
+            BITCOINDE,
+            "2024-01-02T09:00:00Z,Bitcoin.de,Trade,EUR,398,BTC,0.0099,,,,TRADE1",
+            1,
+        ),
+        (
+            FINEX,
+            "2024-01-01T00:00:00Z,Bitfinex,Deposit,,,BTC,0.05,,,,301",
+            1,
+        ),
+    ] {
+        let history = format!("{}\n{row}\n", BP.lines().next().unwrap());
+        let first = dir.put("first", native);
+        let result = preview(&[first.clone(), dir.put("second", &history)]);
+        assert_eq!(
+            result["files"][0]["overlaps"],
+            json!([{"index":2,"matches":count,"conflicts":0}]),
+            "{result}"
+        );
+        let changed = history
+            .replace("bitvavo:sample:out", "sample")
+            .replace("TRADE1", "TRADE2")
+            .replace(",,,,301", ",,,,302");
+        let conflict = preview(&[first, dir.put("second", changed)]);
+        assert_eq!(
+            conflict["files"][0]["overlaps"],
+            json!([{"index":2,"matches":0,"conflicts":count,"reasons":["reference"]}]),
+            "{conflict}"
+        );
+    }
+}
+
+#[test]
+fn ledger_overlap_requires_exact_bitcoin_amounts_and_fees() {
+    let dir = Folder::new();
+    let header = LEDGER.lines().next().unwrap();
+    for asset in ["BTC", "LBTC"] {
+        let export = |amount: &str, fee: &str| {
+            format!("{header}\n2024-01-03T02:00:00Z,{asset},OUT,{amount},{fee},sample-out\n")
+        };
+        let single = dir.put("first", export("0.01", "0.0001"));
+        for (amount, fee, exact) in [
+            ("0.01", "0.0001", true),
+            ("0.010000000001", "0.0001", false),
+            ("0.01", "0.000100000001", false),
+        ] {
+            let extra = format!("2024-01-04T02:00:00Z,{asset},IN,0.02,0,sample-in\n");
+            let more = dir.put("second", export(amount, fee) + &extra);
+            let result = preview(&[single.clone(), more]);
+            let rows = &result["files"];
+            assert_eq!(rows[0]["status"], "ready", "{result}");
+            if exact {
+                assert_eq!(rows[0]["suggested_source"], 2, "{result}");
+                assert_eq!(rows[1]["suggested_source"], 2, "{result}");
+            } else {
+                assert_eq!(rows[1]["status"], "needs_input", "{result}");
+                assert_eq!(rows[1]["reason"], "review_rows");
+                assert!(rows[1].get("digest").is_none());
+                for row in rows.as_array().unwrap() {
+                    assert!(row.get("suggested_source").is_none());
+                    assert!(row.get("suggested_sources").is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn provider_snapshots_match_native_rows_and_never_reopen_the_path() {
     let dir = Folder::new();
     for (format, input, mixed, count) in [
