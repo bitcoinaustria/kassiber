@@ -468,19 +468,14 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
             .color(tk.muted_fg)
             .a11y_hidden()
     };
-    let mut sub = row()
-        .mt(tk.r(0.25))
-        .gap(tk.r(0.5))
-        .center_y()
-        .min_w(0.0)
-        .child(
-            text(kind_label(&c.kind))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .truncate(),
-        );
+    let mut sub = row().gap(tk.r(0.5)).center_y().min_w(0.0).child(
+        text(kind_label(&c.kind))
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .truncate(),
+    );
     if let Some(n) = node {
-        if !n.alias.is_empty() {
+        if !n.alias.is_empty() && n.alias != c.label {
             sub = sub.child(dot()).child(
                 text(n.alias.clone())
                     .font(tk.txs(400.0))
@@ -502,40 +497,30 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
     {
         sub = sub.child(dot()).child(p);
     }
-    let title_font = if sm {
-        TextStyle::new(tk.r(1.5), 600.0).lh(tk.r(2.0))
-    } else {
-        tk.txl(600.0)
-    }
-    .tracking(-0.025 * tk.r(1.5));
     let mut left = row()
         .min_w(0.0)
         .grow(1.0)
         .gap(tk.r(0.75))
         .center_y()
         .children((!crate::wallets::tree::allowed(app)).then_some(back));
-    let in_sidebar = node.is_some() && crate::wallets::tree::expanded(app, cx);
-    if sm && !in_sidebar {
+    // The title bar already names the node and the tab strip identifies its view.
+    if crate::wallets::named_in_title(app, c) {
+        return left.child(sub);
+    }
+    if sm {
         left = left.child(node_badge(app, cx, tk, c));
     }
+    let title_font = if sm {
+        TextStyle::new(tk.r(1.5), 600.0).lh(tk.r(2.0))
+    } else {
+        tk.txl(600.0)
+    }
+    .tracking(-0.025 * tk.r(1.5));
     left.child(
         col()
             .min_w(0.0)
-            .child(crate::wallets::tree::title(
-                tk,
-                if in_sidebar {
-                    tab_label(app.wallets.node.tab)
-                } else if node.is_some()
-                    && app.wallets.node.tab != Tab::Overview
-                    && crate::wallets::tree::allowed(app)
-                {
-                    format!("{} · {}", c.label, tab_label(app.wallets.node.tab))
-                } else {
-                    c.label.clone()
-                },
-                title_font,
-            ))
-            .child(sub),
+            .child(crate::wallets::tree::title(tk, c.label.clone(), title_font))
+            .child(sub.mt(tk.r(0.25))),
     )
 }
 

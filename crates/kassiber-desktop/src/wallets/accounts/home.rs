@@ -651,7 +651,7 @@ pub(in crate::wallets) fn view(a: &App, cx: &mut rune::Cx<App>, tk: &Tk) -> El {
                 .gap(tk.r(0.1))
                 .child(crate::wallets::tree::title(
                     tk,
-                    if crate::wallets::tree::expanded(a, cx) {
+                    if crate::wallets::tree::allowed(a) {
                         t("connections:accounts.all")
                     } else {
                         g.label.clone()

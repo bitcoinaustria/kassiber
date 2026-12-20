@@ -419,7 +419,7 @@ pub const DEV_LOCKED: &[&str] = &["/activity", "/custody-gaps", "/exit-tax"];
 /// Routes whose rows disappear without developer tools.
 pub const DEV_HIDDEN: &[&str] = &["/egress", "/logs", "/settings/lightning"];
 
-/// A page's own selector doubles as its heading. Callers supply the popup semantics.
+/// A selector for a section below the page title. Callers supply the popup semantics.
 pub(crate) fn context_title(
     tk: &Tk,
     key: &'static str,
@@ -453,7 +453,7 @@ pub(crate) fn context_title(
                 .font(font)
                 .color(tk.fg)
                 .role("heading")
-                .level(1)
+                .level(2)
                 .shrink(),
         )
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
@@ -1379,4 +1379,56 @@ pub fn skip_link_poll(app: &mut App, tx: &mut rune::Tx) -> bool {
     let changed = focused != app.shell.skip_focused;
     app.shell.skip_focused = focused;
     changed
+}
+
+#[cfg(test)]
+pub(crate) fn open_page_menu(
+    key: &str,
+    label: &str,
+    setup: impl FnOnce(&mut App),
+) -> rune::Runtime<App> {
+    let size = (960., 780.);
+    let spec = rune::AppSpec::new(
+        "page-menus",
+        size,
+        crate::app::tests::quiet_app,
+        crate::view,
+    );
+    let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+    rt.state.onboarding.identity = Some(Default::default());
+    setup(&mut rt.state);
+    crate::assistant::hide_panel(&mut rt.state);
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let (_, top) = rt.find("sh-page-title").unwrap();
+    let (_, menu) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+    assert!(menu > top);
+    assert!(
+        rt.elements().iter().any(|e| {
+            e.text.as_deref() == Some(label) && (e.rect[1]..=e.rect[1] + e.rect[3]).contains(&menu)
+        }),
+        "expected {label} on {key}"
+    );
+    rt.click(key);
+    rt.frame(1. / 60.);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+    rt
+}
+
+#[test]
+fn history_opens_from_its_own_button_below_the_assistant_title() {
+    let rt = open_page_menu(
+        "asst-menu-history",
+        &t("assistant:history.trigger"),
+        |app| {
+            app.prefs.ai_features = true;
+            app.route = crate::app::Route("/assistant".into());
+        },
+    );
+    assert!(matches!(
+        rt.state.assistant.menu,
+        Some(crate::assistant::Menu::History)
+    ));
 }

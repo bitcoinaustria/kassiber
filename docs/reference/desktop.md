@@ -421,9 +421,10 @@ the page inset grows from 16 to 20 to 24 points as the frame beside the
 navigation gets wider and taller. Opening, resizing or closing the right
 panel keeps the page inset and title position fixed.
 Gaps stay at 12 points between cards and 16 between
-sections. Table rows and controls keep their size. Page titles with a chevron open
-choices for that page. Select **Reports** to change the tax year or
-**Assistant** to open saved chats. In **Transactions**, choose **Year**
+sections. Table rows and controls keep their size. The title bar names the
+current page. In **Reports**, select the displayed period to change the tax
+year. In **Assistant**, open **History** to return to a saved chat.
+In **Transactions**, choose **Year**
 beside the date ranges to see a single calendar year. Both table views
 show active filters next to **Filters**. Remove one with its × or use
 **Clear all** when several are active.

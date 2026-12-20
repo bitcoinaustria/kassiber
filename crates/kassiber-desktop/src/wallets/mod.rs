@@ -105,6 +105,11 @@ pub fn owns(path: &str) -> bool {
     path == "/connections" || path.starts_with("/connections/") || path == "/imports"
 }
 
+/// The title bar identifies the connection even when its sidebar is folded.
+fn named_in_title(app: &App, c: &conn::Conn) -> bool {
+    tree::allowed(app) && !c.is_backend() && !focused(app)
+}
+
 /// This title belongs to the in-app toolbar. Keep the native window title generic.
 pub(crate) fn navigation_title(app: &App) -> Option<String> {
     if accounts::route(app).is_some() {
@@ -118,7 +123,7 @@ pub(crate) fn navigation_title(app: &App) -> Option<String> {
     let id = route_id(app)?;
     let rows = conn::cached_all(app);
     let c = rows.iter().find(|c| c.id == id)?;
-    if tree::allowed(app) && !c.is_backend() && !focused(app) {
+    if named_in_title(app, c) {
         return Some(c.label.clone());
     }
     if c.is_node() {

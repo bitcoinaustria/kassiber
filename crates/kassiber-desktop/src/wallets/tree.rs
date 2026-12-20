@@ -44,7 +44,7 @@ pub(super) fn title(tk: &Tk, name: String, font: rune::TextStyle) -> El {
         .font(font)
         .color(tk.fg)
         .role("heading")
-        .level(1)
+        .level(2)
         .shrink()
 }
 
@@ -427,7 +427,7 @@ fn heading(tk: &Tk, g: &Branch, index: usize, expanded: bool, active: bool) -> E
     item.role("button").expanded(expanded).on_press(toggle)
 }
 
-pub(super) fn expanded(a: &App, cx: &Cx<App>) -> bool {
+fn expanded(a: &App, cx: &Cx<App>) -> bool {
     allowed(a) && !crate::shell::nav_folded(a, cx)
 }
 
@@ -930,6 +930,49 @@ mod tests {
             }
             press(&mut rt, "wd-more");
             assert!(rt.find("wd-menu-archive").is_some());
+        }
+    }
+
+    #[test]
+    fn folded_sidebar_keeps_the_connection_name_only_in_the_title_bar() {
+        let mut rt = navigation((960., 780.));
+        let check = |rt: &rune::Runtime<App>, name: &str| {
+            let elements = rt.elements();
+            let mut names = elements.iter().filter(|e| {
+                !e.exiting
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|s| s == name || s.starts_with(&format!("{name} · ")))
+            });
+            assert_eq!(
+                names.next().and_then(|e| e.key.as_deref()),
+                Some("sh-page-title")
+            );
+            assert!(names.next().is_none(), "duplicate heading for {name}");
+        };
+        rt.update(|a, _| a.navigate("/connections/node"));
+        rt.settle_all();
+        rt.frame(1. / 60.);
+        press(&mut rt, "node-tab-channels");
+        check(&rt, "Lightning");
+
+        #[cfg(feature = "pro")]
+        {
+            rt.update(|a, _| {
+                a.reads.insert(
+                    "ui.profiles.snapshot".into(),
+                    crate::scene_reply(
+                        json!({"activeProfileId":"p","activeWorkspaceId":"b"}),
+                        None,
+                    ),
+                );
+                accounts::scene_tree(a);
+                let id = a.wallets.accounts.groups[0].group.clone();
+                accounts::open(a, &id);
+            });
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            check(&rt, "BitBox");
         }
     }
 
