@@ -142,12 +142,15 @@ fn general_float(n: f64) -> String {
 
 // Keep the event's offered actions in sync with the write boundary.
 fn revert_scope(fields: &[Value]) -> Option<&'static str> {
+    // A booking always changes the classification and the pricing method
+    // together. A price-only edit has no payment receipt to release.
+    if !fields.iter().any(|row| text(row, "field") == "kind") {
+        return None;
+    }
     let method = fields
         .iter()
         .find(|row| text(row, "field") == "pricing_method")?;
-    if load(&value(method, "before_value")) == s("p2p_payment")
-        && fields.iter().any(|row| text(row, "field") == "kind")
-    {
+    if load(&value(method, "before_value")) == s("p2p_payment") {
         return Some("recompare");
     }
     (load(&value(method, "after_value")) == s("p2p_payment")).then_some("whole")
