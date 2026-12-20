@@ -161,3 +161,138 @@ fn first_source(app: &App, tk: &Tk, narrow: bool) -> El {
     }
     .on_press(super::open_add_connection)
 }
+
+/// A fresh local book has no widgets to populate yet. Keep all source-specific
+/// setup, search and filtering in the same picker that populated books use.
+pub fn choose_source(tk: &Tk, width: f32, height: f32) -> El {
+    use crate::ui::button::{Size, Variant, button};
+    use crate::wallets::add;
+    let search = t("onboarding:local.search");
+    let field = row()
+        .key("first-search")
+        .role("button")
+        .label(search.clone())
+        .focusable(true)
+        .w_full()
+        .min_h(tk.r(3.))
+        .px(tk.r(1.))
+        .center_y()
+        .gap(tk.r(0.75))
+        .radius(tk.r(0.75))
+        .fill(tk.card)
+        .border(1., tk.input)
+        .hover(tk.row_hover)
+        .child(ic(&I::SEARCH, tk.r(1.125), tk.muted_fg))
+        .child(
+            text(search)
+                .font(tk.tsm(400.))
+                .color(tk.muted_fg)
+                .grow(1.)
+                .min_w(0.)
+                .wrap(),
+        )
+        .on_press(open_wallets);
+    let mut list = rune::col().w_full().gap(tk.r(0.125));
+    for (id, icon, label, action) in [
+        (
+            "wallets",
+            &I::WALLET,
+            "onboarding:local.wallet",
+            open_wallets as fn(&mut App),
+        ),
+        (
+            "exchanges",
+            &I::DATABASE,
+            "onboarding:local.exchange",
+            open_exchanges,
+        ),
+        (
+            "files",
+            &I::FILE_UP,
+            "onboarding:local.files",
+            add::open_files,
+        ),
+    ] {
+        let title = t(label);
+        list = list.child(
+            row()
+                .key(format!("first-{id}"))
+                .w_full()
+                .px(tk.r(1.))
+                .min_h(tk.r(3.))
+                .gap(tk.r(0.875))
+                .center_y()
+                .radius(tk.r(0.625))
+                .hover(tk.row_hover)
+                .role("button")
+                .focusable(true)
+                .label(title.clone())
+                .on_press(action)
+                .child(ic(icon, tk.r(1.125), tk.muted_fg))
+                .child(
+                    text(title)
+                        .font(tk.tsm(500.))
+                        .color(tk.fg)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                )
+                .child(ic(&I::CHEVRON_RIGHT, tk.r(1.), tk.muted_fg)),
+        );
+    }
+    let body = rune::col()
+        .key("first-source")
+        .w_full()
+        .max_w(tk.r(30.))
+        .gap(tk.r(1.25))
+        .child(
+            text(t("onboarding:local.title"))
+                .font(
+                    rune::TextStyle::new(tk.r(if width < 440. { 1.375 } else { 1.75 }), 600.)
+                        .lh(tk.r(2.2))
+                        .tracking(-0.6),
+                )
+                .color(tk.fg)
+                .role("heading")
+                .level(2)
+                .wrap(),
+        )
+        .child(field)
+        .child(list)
+        .child(
+            row()
+                .w_full()
+                .justify_center()
+                .pt(tk.r(0.75))
+                .border_sides([1., 0., 0., 0.], tk.border)
+                .child(
+                    button(
+                        tk,
+                        "first-later",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &t("onboarding:local.explore"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.ov.first_source = false),
+                ),
+        );
+    // app-main already scrolls. A second scroll view has no intrinsic height here.
+    rune::col()
+        .w_full()
+        .min_h(height.max(0.))
+        .center()
+        .child(body)
+}
+
+fn open_wallets(app: &mut App) {
+    crate::wallets::add::open(app, None);
+}
+
+fn open_exchanges(app: &mut App) {
+    crate::wallets::add::open(app, None);
+    app.ov.add_category = Some("exchanges");
+    app.ov.add_selected =
+        crate::wallets::add::source_for_category("exchanges", false).map(|s| s.id);
+}

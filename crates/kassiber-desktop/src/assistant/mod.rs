@@ -425,10 +425,10 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     page::view(app, cx, tk, layer)
 }
 
-/// The panel exists at all (`AssistantLayout` mounts only with AI features on); otherwise
-/// `txdetail` keeps drawing its details on its own, as before.
+/// Welcome has no shell. A saved panel or composer must not read providers there:
+/// a locked launch book's challenge would invalidate the pending demo session.
 pub fn hosts_panel(app: &App) -> bool {
-    app.prefs.ai_features && !app.locked
+    app.prefs.ai_features && !app.locked && !crate::onboarding::shows(app)
 }
 
 fn on_assistant_page(app: &App) -> bool {

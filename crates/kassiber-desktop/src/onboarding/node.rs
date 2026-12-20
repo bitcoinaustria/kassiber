@@ -1194,7 +1194,12 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
                 );
             }
         }
-        card = card.child(f::open_section(tk, &t("onboarding:node.modeHeading"), disk));
+        // Status messages can appear above these sections as Tor changes.
+        // Stable keys keep the controls mounted and at their own hit targets.
+        card = card.child(
+            f::open_section(tk, &t("onboarding:node.modeHeading"), disk)
+                .key("node-storage-section"),
+        );
         // Privacy: Tor on by default; the source of Tor is a quiet link under it.
         let i = f::ink(tk);
         let mut desc = col().w_full().gap(tk.r(0.375)).child(
@@ -1255,11 +1260,10 @@ pub fn panel(app: &App, tk: &Tk, settings: bool, has_backend: bool) -> El {
         .px(0.)
         .py(0.)
         .key("node-route");
-        card = card.child(f::open_section(
-            tk,
-            &t("onboarding:node.privacyHeading"),
-            route,
-        ));
+        card = card.child(
+            f::open_section(tk, &t("onboarding:node.privacyHeading"), route)
+                .key("node-privacy-section"),
+        );
     }
     if running && !matches!(stage, "checking_tor" | "stopping") {
         card = card.child(

@@ -846,6 +846,11 @@ impl Form {
             || !self.certificate.text.trim().is_empty()
     }
 
+    /// Offline suspends checks without changing the choice when going back.
+    pub fn checks_enabled(&self) -> bool {
+        self.update_checks && self.backend_mode != Some(BackendMode::Skip)
+    }
+
     pub fn connections_complete(&self) -> bool {
         match self.backend_mode {
             None => false,

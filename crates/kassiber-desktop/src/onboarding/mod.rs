@@ -150,6 +150,7 @@ pub struct Ui {
     pub start_with_files: bool,
     pub step: usize,
     pub form: Form,
+    pub tax_expanded: bool,
     pub submitting: bool,
     pub finish_error: Option<String>,
     finishing: Option<Finished>,
@@ -365,6 +366,7 @@ pub fn enter_welcome(app: &mut App) {
 }
 
 pub fn enter_welcome_with(app: &mut App, probe: bool) {
+    app.demo.error = None;
     let keep_identity = app.onboarding.identity.take();
     let ui = std::mem::take(&mut *app.onboarding);
     *app.onboarding = Ui {
@@ -480,8 +482,17 @@ fn leave_to_welcome(app: &mut App) {
 
 // ---- Start choices ------------------------------------------------------------------------------
 
-/// "Create new books".
+impl Ui {
+    fn checking_folder(&self) -> bool {
+        self.step == 0
+            && self.form.backend_mode.is_none()
+            && (self.folder_read.is_some() || self.defaults_ticket.is_some())
+    }
+}
+
+/// Start setup for new books.
 pub fn begin_setup(app: &mut App) {
+    app.demo.error = None;
     let ui = &mut app.onboarding;
     ui.start_with_files = false;
     cancel_folder_request(ui);
@@ -649,7 +660,7 @@ pub fn submit(app: &mut App) {
     }
     ui.finish_error = None;
     ui.select = None;
-    if !ui.form.step_complete(ui.step) {
+    if ui.checking_folder() || !ui.form.step_complete(ui.step) {
         return;
     }
     // A locked folder is unlocked here, so its books set names are known before Review.
@@ -707,7 +718,7 @@ fn finish(app: &mut App) -> Result<(), String> {
     } else {
         model::parse_long_term_days(&f.long_term_days.text).unwrap_or(365)
     };
-    let updates = !offline && f.update_checks;
+    let updates = f.checks_enabled();
     // `setAppUpdateChecksEnabled` first, before any book state; it fails closed. Only a tooling
     // run without a named consent file skips saving an "off", which is what "off" asks for.
     if updates || crate::settings::effects::update_preference_writable() {
@@ -788,6 +799,9 @@ fn after_unlock(app: &mut App, r: &Reply, then: AfterNames) {
     // The passphrase opened the folder; the form keeps no copy of it.
     ui.form.passphrase = TextEdit::new("");
     ui.after_names = Some(then);
+    if ui.defaults.is_none() && ui.defaults_ticket.is_none() {
+        request_defaults(app);
+    }
     app.onboarding.folder_request =
         Some(app.send_ticket("ui.profiles.snapshot", Value::Null, TAG_NAMES));
 }
@@ -888,6 +902,9 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
+    if c.kind != "local" && app.onboarding.form.ai.restrict {
+        args["agent_access"] = json!("restricted");
+    }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
     }
@@ -978,6 +995,7 @@ fn finish_done(app: &mut App) {
         ai_setup_mode: Some(fin.ai_mode.id().into()),
         imported: None,
     };
+    let first_source = !f.books_before.unwrap_or_else(|| f.folder.has_books());
     // Existing providers are shared across books. Only an explicit switch change
     // affects their visibility. "Set up later" preserves the desktop preference.
     if f.keeps_assistant() {
@@ -1002,7 +1020,9 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
-    if std::mem::take(&mut app.onboarding.start_with_files) {
+    let files = std::mem::take(&mut app.onboarding.start_with_files);
+    app.ov.first_source = first_source && !files;
+    if files {
         app.navigate("/imports");
         app.back.clear();
     }
@@ -1021,6 +1041,7 @@ pub fn begin_import(app: &mut App, tx: &mut Tx) {
     if ui.importing || ui.submitting {
         return;
     }
+    app.demo.error = None;
     ui.finish_error = None;
     ui.import_error = None;
     ui.import_snapshot = None;
@@ -1797,6 +1818,8 @@ pub fn poll(app: &mut App) -> bool {
         app.lock = Default::default();
         app.daemon_auth_required = false;
         let msg = t("onboarding:shell.passphraseRequired");
+        // A lock retires both setup reads. Retry missing presets only after unlock.
+        app.onboarding.defaults_ticket = None;
         // The folder's `status` answered with its passphrase challenge: its books are encrypted.
         if app.onboarding.folder_read.take().is_some() {
             app.onboarding.form.folder = Folder::Locked;
@@ -2151,6 +2174,21 @@ mod folder_tests {
     }
 
     #[test]
+    fn update_checks_follow_offline_without_forgetting_an_opt_out() {
+        let mut f = Form::default();
+        assert!(f.checks_enabled());
+        for enabled in [true, false] {
+            f.update_checks = enabled;
+            f.backend_mode = Some(BackendMode::Skip);
+            assert!(!f.checks_enabled());
+            for mode in [BackendMode::Default, BackendMode::Custom] {
+                f.backend_mode = Some(mode);
+                assert_eq!(f.checks_enabled(), enabled);
+            }
+        }
+    }
+
+    #[test]
     fn offline_requires_confirmation_before_creating_books_and_preserves_existing_providers() {
         for books in [false, true] {
             let mut app = at_review(
@@ -2184,6 +2222,7 @@ mod folder_tests {
             created(&mut app);
             assert!(app.onboarding.identity.is_some());
             assert_eq!(app.prefs.ai_features, books);
+            assert_eq!(app.ov.first_source, !books);
             assert_eq!(sent(&app, "ai.providers.create"), 0);
         }
     }
@@ -2215,6 +2254,34 @@ mod folder_tests {
             assert_eq!(sent(&app, "ai.providers.create"), 0);
             assert_eq!(sent(&app, "ui.agent_access.configure"), 0);
         }
+    }
+
+    #[test]
+    fn restricted_provider_requires_acknowledgement_and_is_saved_only_after_review() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        let ai = &mut app.onboarding.form.ai;
+        ai.route = Some("app");
+        ai.agent = Some("claude");
+        ai.restrict = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ui.onboarding.complete"), 0);
+        app.onboarding.form.ai.remote_ack = true;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 0);
+        created(&mut app);
+        assert!(
+            app.sent
+                .iter()
+                .any(|(kind, args)| kind == "ai.providers.create"
+                    && args["agent_access"] == "restricted"
+                    && args["acknowledged"] == true)
+        );
     }
 
     #[test]
@@ -2615,6 +2682,7 @@ mod folder_tests {
             None,
         );
         assert_eq!(app.route.path(), "/imports");
+        assert!(!app.ov.first_source);
         assert!(!app.onboarding.start_with_files);
         assert!(app.back.is_empty());
         assert_eq!(sent(&app, "ui.wallets.inbox_preview"), 0);
@@ -2921,16 +2989,32 @@ mod folder_tests {
         begin_setup(&mut app);
         // The folder's `status` answered with its challenge: the app locked, and Welcome
         // takes the lock back.
-        app.locked = true;
+        app.lock_session(false);
         poll(&mut app);
         assert!(!app.locked);
         assert_eq!(app.onboarding.form.folder, Folder::Locked);
+        app.onboarding.form.workspace = rune::TextEdit::new("Second");
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, 1);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 0);
         app.onboarding.form.passphrase = rune::TextEdit::new("");
         assert!(!app.onboarding.form.security_complete());
         app.onboarding.form.passphrase = rune::TextEdit::new("folder passphrase");
         assert!(app.onboarding.form.security_complete());
         // Finishing unlocks the folder, then creates the books in it.
         let folder = app.onboarding.form.passphrase.clone();
+        app.onboarding.form.backend_mode = Some(BackendMode::Skip);
+        submit(&mut app);
+        assert_eq!(app.onboarding.step, SECURITY_STEP);
+        submit(&mut app);
+        let status =
+            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
+        deliver(&mut app, TAG_STEP_UNLOCK, status.clone(), None);
+        assert_eq!(sent(&app, "ui.backends.public_defaults"), 1);
+        deliver(&mut app, TAG_NAMES, json!({"workspaces": []}), None);
+        assert_eq!(app.onboarding.step, STEPS.len() - 1);
+
+        // A folder locked again at Review requires a fresh unlock.
         let mut app2 = at_review(Folder::Locked, DbMode::Plaintext);
         app2.onboarding.form.passphrase = folder;
         submit(&mut app2);
@@ -2946,8 +3030,6 @@ mod folder_tests {
         );
         app2.pending.clear();
         submit(&mut app2);
-        let status =
-            json!({"unlocked": true, "status": {"workspaces": 1, "database_encrypted": true}});
         deliver(&mut app2, TAG_FOLDER_UNLOCK, status, None);
         // The folder's names first: the books are created only under a free name.
         assert_eq!(sent(&app2, "ui.onboarding.complete"), 0);
