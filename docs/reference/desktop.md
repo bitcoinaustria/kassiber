@@ -1377,13 +1377,19 @@ The preview indicates whether the
 PDF includes transaction IDs before saving. Kassiber checks the reviewed selection
 again at export and requires separate confirmation for extra disclosures.
 
-Privacy Mirror is the dedicated desktop page for local privacy linkage. It
-reads `ui.reports.privacy_mirror` and shows exposure summary, adversary cards,
-wallet/transaction/UTXO rows, timeline, coverage, unknowns, evidence
-drilldowns, and a PSBT/what-if panel. The page
-is local-only, read-only, advisory-only, shows degraded states instead of
-standing reassurance badges, and uses the normal desktop daemon allowlist; it
-does not sync, sign, broadcast, select coins, or mutate accounting data.
+[Privacy Mirror](privacy-mirror.md) shows what a public observer could infer from
+the book’s local history. It reads `ui.reports.privacy_mirror` and groups findings
+about your activity by rule, relevance and evidence. The evidence chart filters
+those groups. Surrounding activity stays separate. Where a path is available,
+the example explains what a public observer could see and what additional
+knowledge an exchange or recipient might have. Select a step and **Explore
+path** to inspect the spent outputs in Chain Analysis. Open the local history card
+to see which checks ran, what limited them and which assumptions they used.
+The cards stack when the side panel leaves little room. Individual findings,
+draft spend checks and attribution sources open in Chain Analysis. Its
+[Flow view](local-chain-analysis.md#investigating-a-movement) shows direct
+connections and lets you step through matching outputs. Reading the
+report does not sync, sign, broadcast, select coins or mutate accounting data.
 
 Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
 shows the book's own Bitcoin addresses flagged for address reuse and for public
@@ -1492,8 +1498,8 @@ AI features switch into that preference, writing only when it changed, so
 Settings -> Desktop -> Developer tools carries the early-stage-features switch,
 which is off by default and gates the surfaces that are not finished yet. With
 it off, Network Monitor, Logs, and Settings -> Lightning disappear from the
-side nav, the Settings rail, and app search, while Activity, Custody Gaps, Exit
-Calculator, and Privacy Mirror stay in the nav as greyed-out, inert rows. The
+side nav, the Settings rail, and app search, while Activity, Custody Gaps, and Exit
+Calculator stay in the nav as greyed-out, inert rows. The
 nav treatment is a signpost, not the barrier: every one of those routes carries
 a guard that redirects to Overview (Settings -> Lightning stays shut, and falls
 back to the default category if the switch turns off while it is open), the

@@ -708,7 +708,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
                 .on_press(|s: &mut App| s.shell.donate_confirm = true),
             ))
             .collect();
-        actions = actions.child(sub_list(tk, rows));
+        actions = actions.child(sub_list(tk, rows).key("sh-support-list"));
     }
     actions = actions.child(group_header(
         tk,
@@ -746,7 +746,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
                 }
             }
         }
-        actions = actions.child(sub_list(tk, rows));
+        actions = actions.child(sub_list(tk, rows).key("sh-extras-list"));
     }
     let settings_active = app.shell.settings_open;
     // The web's Settings row has no shortcut hint (⌘, lives in the native menu only).
@@ -763,6 +763,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
     actions = actions.child(
         // `mt-1 -mx-2 border-t border-sidebar-border/60 px-2 pt-1`: the rule spans the footer.
         col()
+            .key("sh-settings-row")
             .w(width)
             // Folded, the rail's centring already spans the rule across it.
             .ml(if folded { 0.0 } else { -pad })
