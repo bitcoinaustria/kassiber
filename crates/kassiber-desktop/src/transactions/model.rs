@@ -975,23 +975,16 @@ pub struct ChartSel {
 
 impl ChartSel {
     pub fn label(&self) -> String {
-        let seg = self
+        // Match row_filter: a selected segment already determines the flow.
+        let flow = self
             .segment
             .map(Segment::label)
-            .unwrap_or_else(|| t("transactions:selectionLabel.allFlows"));
-        let mode = t(if self.external {
-            "transactions:chartMode.external"
-        } else {
-            "transactions:chartMode.all"
-        });
-        crate::i18n::tr(
-            "transactions:selectionLabel.flowChart",
-            &[
-                ("bucket", &self.bucket_label),
-                ("segment", &seg),
-                ("mode", &mode),
-            ],
-        )
+            .or_else(|| self.external.then(|| t("transactions:chartMode.external")));
+        match (self.bucket_key.is_some(), flow) {
+            (true, Some(flow)) => format!("{} · {flow}", self.bucket_label),
+            (false, Some(flow)) => flow,
+            (_, None) => self.bucket_label.clone(),
+        }
     }
 }
 
@@ -1078,10 +1071,12 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// `activeFilterCount` (the Filters button badge): txids don't count.
+    /// One count per removable chip, including selections opened from a link.
     pub fn active_count(&self) -> usize {
         [
             self.chart.is_some(),
+            !self.txids.is_empty(),
+            self.range.is_some(),
             self.quick.is_some(),
             self.breakdown.is_some(),
             self.status.is_some(),
@@ -1092,9 +1087,6 @@ impl Filters {
         .iter()
         .filter(|b| **b)
         .count()
-    }
-    pub fn any_chip(&self) -> bool {
-        self.active_count() > 0 || !self.txids.is_empty() || self.range.is_some()
     }
     /// "Clear all": chart, quick, breakdown, txids and the table filters (sort included).
     pub fn clear_all(&mut self) {
@@ -1423,6 +1415,27 @@ mod tests {
     }
 
     #[test]
+    fn chart_chip_only_names_applied_restrictions() {
+        let mut selection = ChartSel {
+            bucket_key: Some("2024-Q2".into()),
+            bucket_label: "Q2 24".into(),
+            segment: None,
+            external: false,
+        };
+        assert_eq!(selection.label(), selection.bucket_label);
+        selection.external = true;
+        assert!(
+            selection
+                .label()
+                .contains(&t("transactions:chartMode.external"))
+        );
+        selection.segment = Some(Segment::Incoming);
+        assert!(selection.label().contains(&Segment::Incoming.label()));
+        selection.bucket_key = None;
+        assert_eq!(selection.label(), Segment::Incoming.label());
+    }
+
+    #[test]
     fn grouped_ids_match_all_identifiers_and_intersect_with_the_chart_window() {
         let filters = Filters {
             txids: vec!["a".into(), "B".into(), "c".into()],
@@ -1434,6 +1447,7 @@ mod tests {
             }),
             ..Default::default()
         };
+        assert_eq!(filters.active_count(), 2);
         let candidates = Candidates::default();
         let matches = row_filter(&filters, &candidates);
         for field in ["id", "externalId", "explorerId"] {

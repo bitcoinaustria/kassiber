@@ -75,30 +75,33 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         segments.push(chip);
     }
-    let mut pill = row().gap(tk.r(0.85)).center_y();
     let years = ui.years();
-    let title = crate::shell::page_title(app.route.path());
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
         let name = match resolved {
-            Period::Year(y) => format!("{title} · {y}"),
-            _ => title.to_owned(),
+            Period::Year(y) => y.to_string(),
+            _ => t("common:period.year"),
         };
-        let trigger = crate::shell::context_title(
-            tk,
-            "txs-year-trigger",
-            &name,
-            tk.tlg(600.),
-            ui.popup == Some(Popup::Year),
-        )
-        .help(t("common:period.yearMenuAria"))
-        .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
-        .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
-            a.txs.popup = if a.txs.popup == Some(Popup::Year) {
-                None
-            } else {
-                Some(Popup::Year)
-            }
-        });
+        let open = ui.popup == Some(Popup::Year);
+        let selected = matches!(resolved, Period::Year(_));
+        let trigger = crate::ui::segment(tk, "txs-year-trigger", name.clone(), selected)
+            .gap(tk.r(0.25))
+            .child(
+                crate::ui::ic(
+                    &I::CHEVRON_DOWN,
+                    tk.r(0.75),
+                    if selected || open { tk.fg } else { tk.muted_fg },
+                )
+                .a11y_hidden(),
+            )
+            .help(t("common:period.yearMenuAria"))
+            .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
+            .menu_trigger(open, |a: &mut App| {
+                a.txs.popup = if a.txs.popup == Some(Popup::Year) {
+                    None
+                } else {
+                    Some(Popup::Year)
+                }
+            });
         let this_year = today().y;
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
@@ -137,21 +140,11 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 entries,
             );
         }
-        pill = pill.child(trigger);
-    } else {
-        pill = pill.child(
-            text(title)
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1),
-        );
+        segments.push(trigger);
     }
-    pill = pill.child(
-        crate::ui::segmented(tk, segments)
-            .key("txs-ranges")
-            .focus_group(),
-    );
+    let pill = crate::ui::segmented(tk, segments)
+        .key("txs-ranges")
+        .focus_group();
     let right = if ui.expanded {
         super::table::actions(app, tk, layer)
     } else {

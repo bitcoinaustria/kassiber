@@ -959,28 +959,19 @@ fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) 
     crate::ui::filter_chip(tk, key, &label, aria).on_press(clear)
 }
 
-/// The active-filter chips ("Filters:" … "Clear all"), or None.
+/// Keep the filter controls in reach even with long wallet names or a narrow panel.
 fn chips(app: &App, tk: &Tk) -> Option<El> {
     let f = &app.txs.filters;
-    if !f.any_chip() {
+    if f.active_count() == 0 {
         return None;
     }
-    let mut r = row()
-        .gap(tk.r(0.5))
-        .center_y()
-        .flex_wrap()
-        .min_w(0.0)
-        .child(
-            text(t("transactions:table.filters"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg),
-        );
+    let mut r = row().gap(tk.r(0.375)).center_y();
     if let Some(c) = &f.chart {
         let label = c.label();
         r = r.child(chip(
             tk,
             "txs-chip-chart".into(),
-            tr("transactions:table.chip.chartPrefix", &[("label", &label)]),
+            label.clone(),
             tr("transactions:table.chip.clearChart", &[("label", &label)]),
             |a| {
                 a.txs.filters.chart = None;
@@ -1096,22 +1087,31 @@ fn chips(app: &App, tk: &Tk) -> Option<El> {
             },
         ));
     }
-    r = r.child(
-        crate::ui::button::button(
-            tk,
-            "txs-clear-all",
-            crate::ui::button::Variant::Link,
-            crate::ui::button::Size::Xs,
-            None,
-            &t("transactions:table.clearAll"),
-            true,
-        )
-        .on_press(|a: &mut App| {
-            a.txs.filters.clear_all();
-            changed(a);
-        }),
-    );
-    Some(r)
+    Some(
+        row()
+            .key("txs-chips")
+            .min_w(0.)
+            .shrink()
+            .scroll_x()
+            .scroll_edge_fade(tk.r(1.))
+            .child(r),
+    )
+}
+
+fn clear_filters(tk: &Tk) -> El {
+    crate::ui::button::button(
+        tk,
+        "txs-clear-all",
+        crate::ui::button::Variant::Link,
+        crate::ui::button::Size::Xs,
+        None,
+        &t("transactions:table.clearAll"),
+        true,
+    )
+    .on_press(|a: &mut App| {
+        a.txs.filters.clear_all();
+        changed(a);
+    })
 }
 
 fn check(key: &str, label: String, checked: bool, on: impl Fn(&mut App) + 'static) -> Entry {
@@ -1365,12 +1365,19 @@ fn expand_button(app: &App, tk: &Tk) -> El {
     })
 }
 
-/// The table's actions as the expanded period nav shows them: chips, Filters, Restore.
+/// Shared by the card and the expanded period toolbar.
 pub fn actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let mut r = row().gap(tk.r(0.5)).center_y().justify_end().min_w(0.0);
+    let mut r = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .justify_end()
+        .min_w(0.0)
+        .shrink();
     if let Some(c) = chips(app, tk) {
-        // Expanded: `mr-3 justify-end sm:mr-4`.
-        r = r.child(c.justify_end().mr(tk.r(1.0)));
+        r = r.child(c);
+    }
+    if app.txs.filters.active_count() > 1 {
+        r = r.child(clear_filters(tk));
     }
     r.child(filters_menu(app, tk, layer))
         .child(expand_button(app, tk))
@@ -1625,22 +1632,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     .h(card_h)
     .busy(ui.refreshing);
     if !ui.expanded {
-        // `flex gap-2`: the `text-base font-medium` title and the chips; then the actions.
-        let mut left = row()
-            .gap(tk.r(0.5))
-            .center_y()
-            .min_w(0.0)
-            .grow(1.0)
-            .flex_wrap()
-            .child(
-                text(t("transactions:table.title"))
-                    .font(tk.tbase(500.0))
-                    .color(tk.fg),
-            );
-        if let Some(c) = chips(app, tk) {
-            left = left.child(c);
-        }
-        // `sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:py-3.5`.
         let toolbar = row()
             .key("txs-toolbar")
             .w_full()
@@ -1652,14 +1643,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 a.txs.expanded = true;
                 tx.scroll_to_instant("app-main", 0.0, 0.0);
             })
-            .child(left)
+            .justify_between()
             .child(
-                row()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(filters_menu(app, tk, layer))
-                    .child(expand_button(app, tk)),
-            );
+                text(t("transactions:table.title"))
+                    .font(tk.tbase(500.))
+                    .color(tk.fg)
+                    .single_line(),
+            )
+            .child(actions(app, tk, layer));
         card = card.child(toolbar);
     }
 
