@@ -762,11 +762,12 @@ impl App {
 
     /// Local reads the shell and the Overview make on mount. None of them touches the network.
     pub fn load_shell_reads(&mut self) {
+        // Get the public project label before a book read can trigger a lock.
+        self.send("ui.projects.list", Value::Null, "app.projects");
         self.overview = Load::Loading;
         self.send("ui.overview.snapshot", Value::Null, "app.overview");
         self.send("ui.review.badges", Value::Null, "app.badges");
         self.send("ui.profiles.snapshot", Value::Null, "app.profiles");
-        self.send("ui.projects.list", Value::Null, "app.projects");
         self.send("ui.freshness.status", Value::Null, "app.freshness");
         self.send("ui.network.offline", Value::Null, "app.offline");
         self.send("ui.backends.settings.list", Value::Null, "app.backends");
@@ -1374,7 +1375,7 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep extension payloads and private page drawings in their owning screen only.
+        // Keep extension payloads, wallet material and private page drawings in their owning screen only.
         if reply.error.is_none()
             && !matches!(
                 tag,
@@ -1385,6 +1386,8 @@ impl App {
                     | "wallets.detail.txs_more"
             )
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.output_descriptor"
+            && kind != "wallets.reveal_descriptor"
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {
@@ -1465,6 +1468,11 @@ impl App {
         self.session += 1;
         self.locked = true;
         self.lock = Default::default();
+        if let Some(id) = self.onboarding.identity.as_mut() {
+            let alias = id.project_alias.take();
+            *id = id.launch_book().resume();
+            id.project_alias = alias;
+        }
         self.reset_book_state_with(false);
         self.toasts.clear();
         // What happened while unlocked is screen state too: the lock shows none of it after.
@@ -1895,6 +1903,10 @@ impl App {
     /// now refuses (a developer page with developer tools off, the assistant with AI off) lands
     /// where the guard sends it, as the web router's `beforeLoad` redirect does.
     pub fn go_back(&mut self) {
+        if crate::settings::showing(self) {
+            crate::settings::back(self);
+            return;
+        }
         if let Some(r) = self.back.pop() {
             let r = self.guarded(r);
             if r == self.route {
@@ -1908,6 +1920,9 @@ impl App {
     }
 
     pub fn go_forward(&mut self) {
+        if crate::settings::showing(self) {
+            return;
+        }
         if let Some(r) = self.forward.pop() {
             let r = self.guarded(r);
             if r == self.route {
@@ -2287,8 +2302,8 @@ impl App {
 
     /// `status` and the shell's reads: a book just became the open one.
     pub fn load_book(&mut self) {
-        self.send("status", Value::Null, "app.status");
         self.load_shell_reads();
+        self.send("status", Value::Null, "app.status");
     }
 }
 

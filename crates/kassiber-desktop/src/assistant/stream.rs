@@ -25,7 +25,9 @@ pub fn make_id(prefix: &str) -> String {
 pub const NOTICE_PHASES: [&str; 2] = ["fast_mode_unavailable", "reasoning_effort_unavailable"];
 
 /// `AI_TOOL_ONCE_ONLY_CONSENT`.
-const ONCE_ONLY: [&str; 6] = [
+const ONCE_ONLY: [&str; 8] = [
+    "ui.wallets.groups.save",
+    "ui.wallets.groups.dissolve",
     "ui.journals.quarantine.resolve",
     "ui.transfers.components.apply",
     "ui.review.apply",
@@ -35,6 +37,13 @@ const ONCE_ONLY: [&str; 6] = [
 ];
 
 const APPROVALS: [&str; 5] = ["required", "auto", "full_access", "session", "not_needed"];
+
+pub fn book_set_read(name: &str) -> bool {
+    matches!(
+        name,
+        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
+    )
+}
 
 /// `aiChatNotices`: the recognised notices in `v`, once each, in the canonical order.
 pub fn notices(v: &Value) -> Vec<String> {
@@ -322,6 +331,7 @@ pub fn consent_request(d: &Value) -> Option<Consent> {
         reversible: d["reversible"].as_bool() == Some(true),
         egresses: d["egresses"].as_bool() == Some(true),
         can_allow_session: d["can_allow_session"].as_bool() != Some(false)
+            && !book_set_read(name)
             && !ONCE_ONLY.contains(&name),
     })
 }
@@ -614,7 +624,47 @@ mod tests {
     }
 
     #[test]
+    fn account_group_approvals_describe_the_selected_change_in_both_languages() {
+        use crate::i18n::{Lang, lang, set_lang, t};
+        let previous = lang();
+        let mut card = consent_request(&json!({
+            "call_id": "group", "name": "ui.wallets.groups.save", "arguments_preview": {}
+        }))
+        .unwrap();
+        for locale in [Lang::De, Lang::En] {
+            set_lang(locale);
+            card.name = "ui.wallets.groups.save".into();
+            card.arguments_preview = json!({});
+            let warning = card.display_summary();
+            assert!(warning.contains("Rust") && warning.contains("Python"));
+            card.arguments_preview = json!({"group":"g"});
+            assert_eq!(
+                card.display_summary(),
+                t("connections:accountGroups.replaceSummary")
+            );
+            card.name = "ui.wallets.groups.dissolve".into();
+            assert_eq!(
+                card.display_summary(),
+                t("connections:accountGroups.dissolveSummary")
+            );
+        }
+        set_lang(previous);
+    }
+
+    #[test]
     fn consent_requests_respect_once_only_tools() {
+        for name in [
+            "ui.profiles.snapshot",
+            "ui.workspace.overview.snapshot",
+            "ui.wallets.groups.save",
+            "ui.wallets.groups.dissolve",
+        ] {
+            let card = consent_request(
+                &json!({"call_id": "books", "name": name, "can_allow_session": true}),
+            )
+            .unwrap();
+            assert!(!card.can_allow_session);
+        }
         let r = consent_request(&json!({"call_id": "c", "name": "ui.review.apply"})).unwrap();
         assert!(!r.can_allow_session);
         assert!(!r.reversible && !r.egresses);

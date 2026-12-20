@@ -186,7 +186,11 @@ fn supports_silent_payments(backend: &Value) -> Result<bool> {
 }
 
 /// `_wallet_utxo_support(wallet, config, backend_summary, backend)`.
-fn support(config: &Value, summary: &BackendSummary, backend: Option<&Value>) -> Result<Value> {
+pub(crate) fn support(
+    config: &Value,
+    summary: &BackendSummary,
+    backend: Option<&Value>,
+) -> Result<Value> {
     if string_or_empty(field(config, "source_format")) == "wasabi_bundle" {
         return Ok(status(true, "supported", "wasabi_import", ""));
     }
@@ -399,7 +403,7 @@ fn backend_value(backend: Option<&Value>, key: &str) -> Value {
 
 /// `_wallet_utxo_source_filter(config, backend_summary, backend)`, as the
 /// four column filters in Python's order.
-fn source_filter(
+pub(crate) fn source_filter(
     config: &Value,
     summary: &BackendSummary,
     backend: Option<&Value>,
@@ -462,7 +466,7 @@ fn source_filter(
 }
 
 /// `_source_filter_sql(prefix=prefix, **filter)`.
-fn filter_sql(filter: &[(&str, Vec<String>); 4], prefix: &str) -> (String, Vec<Sql>) {
+pub(crate) fn filter_sql(filter: &[(&str, Vec<String>); 4], prefix: &str) -> (String, Vec<Sql>) {
     let mut clauses = vec![];
     let mut params = vec![];
     for (column, values) in filter {

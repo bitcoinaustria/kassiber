@@ -315,6 +315,45 @@ pub(crate) fn only(value: &Value, keys: &[&str]) -> Value {
     }
 }
 
+fn blocker_summary(item: &Value) -> Value {
+    only(item, &["id", "severity", "title", "detail", "daemon_kind"])
+}
+
+/// Automatic context and the worklist keep the collateral warning and its
+/// action. Only a direct ui.report.blockers call gets the drill-down fields.
+pub fn readiness_summary(mut snapshot: Value, limit: usize) -> Value {
+    if let Some(Value::List(items)) = get(&snapshot, "blockers") {
+        let rows = items
+            .iter()
+            .take(limit)
+            .map(|item| {
+                if get(item, "id") == Some(&s("loan_return_unresolved")) {
+                    blocker_summary(item)
+                } else {
+                    item.clone()
+                }
+            })
+            .collect();
+        set(&mut snapshot, "blockers", Value::List(rows));
+    }
+    snapshot
+}
+
+/// An unrelated read only needs the outcome of its failed refresh. Keep the
+/// full readiness snapshot, including collateral links, for ui.report.blockers.
+pub(crate) fn refresh_failure_for_ai(snapshot: &Value) -> Value {
+    let mut result = only(snapshot, &["ready"]);
+    if let Some(Value::List(items)) = get(snapshot, "blockers") {
+        let failures = items
+            .iter()
+            .filter(|item| get(item, "id") == Some(&s("sync_failed")))
+            .map(blocker_summary)
+            .collect();
+        set(&mut result, "blockers", Value::List(failures));
+    }
+    result
+}
+
 /// `snapshot_to_dict_for_ai(snapshot)` plus the capabilities and the
 /// connection block without its id (`_lightning_node_snapshot_payload_for_ai`),
 /// from the operator's full projection. Fields are kept by name, so the
@@ -737,29 +776,37 @@ fn wallet_identify_for_ai(arguments: &Value, book: &mut dyn Book) -> Result<Valu
     Ok(payload)
 }
 
-/// `_profiles_snapshot_for_ai`'s checks before the snapshot is read.
-fn profiles_scope(state: &Value) -> Result<PyStr, ToolError> {
+/// Both book-set reads need the complete scope checked by `assert_scope`.
+fn profiles_scope(state: &Value) -> Result<(&PyStr, &PyStr), ToolError> {
     if get(state, "cross_book_read_allowed") != Some(&Value::Bool(true)) {
         return Err(AppError::new(
             "validation",
-            "A profile list requires an explicit all-books request",
+            "Reading other books requires consent for this answer",
         )
         .into());
     }
-    match get(state, "scope_workspace_id") {
-        Some(Value::Str(workspace)) if workspace.code_points().next().is_some() => {
-            Ok(workspace.clone())
+    match (
+        get(state, "scope_workspace_id"),
+        get(state, "scope_profile_id"),
+    ) {
+        (Some(Value::Str(workspace)), Some(Value::Str(profile)))
+            if !workspace.is("") && !profile.is("") =>
+        {
+            Ok((workspace, profile))
         }
         _ => Err(AppError::new(
             "stale_context",
-            "The AI profile list is missing its original workspace scope",
+            "The AI book-set read is missing its original book scope",
         )
         .into()),
     }
 }
 
 /// `_profiles_snapshot_for_ai`: only the workspace frozen for the turn.
-fn profiles_for_ai(snapshot: &Value, workspace: &PyStr) -> Result<Value, ToolError> {
+fn profiles_for_ai(
+    snapshot: &Value,
+    (workspace, profile): (&PyStr, &PyStr),
+) -> Result<Value, ToolError> {
     let workspaces: Vec<Value> = match get(snapshot, "workspaces") {
         Some(Value::List(items)) => items
             .iter()
@@ -769,22 +816,20 @@ fn profiles_for_ai(snapshot: &Value, workspace: &PyStr) -> Result<Value, ToolErr
             .collect(),
         _ => Vec::new(),
     };
-    if workspaces.len() != 1 {
+    if workspaces.len() != 1
+        || get(snapshot, "activeWorkspaceId") != Some(&Value::Str(workspace.clone()))
+        || get(snapshot, "activeProfileId") != Some(&Value::Str(profile.clone()))
+    {
         return Err(AppError::new(
             "stale_context",
-            "The chat's original workspace is no longer available",
+            "The chat's original book is no longer active",
         )
         .into());
     }
     Ok(dict([
         ("workspaces", Value::List(workspaces)),
         ("activeWorkspaceId", Value::Str(workspace.clone())),
-        (
-            "activeProfileId",
-            get(snapshot, "activeProfileId")
-                .cloned()
-                .unwrap_or(Value::Null),
-        ),
+        ("activeProfileId", Value::Str(profile.clone())),
     ]))
 }
 
@@ -1058,14 +1103,26 @@ pub fn read_for_ai(
     let name = entry.name.as_str();
     let empty = Value::Dict(Vec::new());
     if ARGUMENTLESS.contains(&name) {
-        let workspace = if name == "ui.profiles.snapshot" {
+        let scope = if name == "ui.profiles.snapshot" {
             Some(profiles_scope(state)?)
         } else {
             None
         };
         let payload = book.read(kind, &empty, "gui")?;
         return match name {
-            "ui.profiles.snapshot" => profiles_for_ai(&payload, &workspace.expect("checked above")),
+            // The daemon status includes database-wide counts. The assistant
+            // gets active-book counts from workspace.health instead.
+            "status" if get(state, crate::failures::STATE_CHAT_TURN).is_some() => Ok(only(
+                &payload,
+                &[
+                    "version",
+                    "schema_version",
+                    "database_encrypted",
+                    "current_workspace",
+                    "current_profile",
+                ],
+            )),
+            "ui.profiles.snapshot" => profiles_for_ai(&payload, scope.expect("checked above")),
             _ => Ok(payload),
         };
     }
@@ -1163,24 +1220,12 @@ pub fn read_for_ai(
             Err(error) => Err(journal_verify_error(error)),
         },
         "ui.workspace.overview.snapshot" => {
-            if get(state, "cross_book_read_allowed") == Some(&Value::Bool(false)) {
-                return Err(AppError::new(
-                    "validation",
-                    "A book-set overview requires an explicit all-books request",
-                )
-                .into());
-            }
+            let (frozen, _) = profiles_scope(state)?;
             let requested = match get(arguments, "workspace_id") {
                 Some(Value::Str(text)) => Some(kassiber_pytext::strip_py(text)),
                 _ => None,
             };
-            let outside = match (&requested, get(state, "scope_workspace_id")) {
-                (None, _) => true,
-                (Some(requested), _) if requested.code_points().next().is_none() => true,
-                (Some(requested), Some(Value::Str(frozen))) => requested != frozen,
-                _ => false,
-            };
-            if outside {
+            if requested.as_ref() != Some(frozen) {
                 return Err(AppError::new(
                     "validation",
                     "The AI book-set overview is limited to the chat's original workspace",
@@ -1302,6 +1347,7 @@ pub fn read_for_ai(
             Ok(node_snapshot_for_ai(&book.read(kind, arguments, "gui")?))
         }
         "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.wallets.groups.list" | "ui.wallets.groups.options" => book.read(kind, arguments, "gui"),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
@@ -2168,6 +2214,37 @@ mod tests {
 
     fn dumped(value: &Value) -> String {
         dumps(value, &Options::new()).unwrap()
+    }
+
+    #[test]
+    fn worklist_keeps_the_collateral_warning_without_its_drill_down() {
+        let warning = dict([
+            ("id", s("loan_return_unresolved")),
+            ("severity", s("blocking")),
+            ("title", s("Review collateral returns")),
+            ("detail", s("Check unlinked returns")),
+            ("daemon_kind", s("ui.loans.list")),
+        ]);
+        let mut full = warning.clone();
+        set(&mut full, "group_count", 3.into());
+        set(&mut full, "transaction_id", s("collateral-row"));
+        let other = dict([
+            ("id", s("sync_failed")),
+            ("counts", dict([("sources", 2.into())])),
+        ]);
+        let snapshot = dict([
+            ("ready", Value::Bool(false)),
+            (
+                "blockers",
+                Value::List(vec![full, other.clone(), dict([("id", s("third"))])]),
+            ),
+        ]);
+        let result = readiness_summary(snapshot, 2);
+        assert_eq!(get(&result, "ready"), Some(&Value::Bool(false)));
+        assert_eq!(
+            get(&result, "blockers"),
+            Some(&Value::List(vec![warning, other]))
+        );
     }
 
     #[test]

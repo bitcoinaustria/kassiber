@@ -41,6 +41,8 @@ pub enum Gate {
     Always,
     /// `workspace_gated`: a book is open and not locked.
     Workspace,
+    /// Settings replaces the shell that shows maintenance progress and recovery.
+    Maintenance,
     /// The View menu's Assistant: AI features on, and the workspace gate.
     Assistant,
     /// Help › Logs: developer tools on, and the workspace gate.
@@ -116,7 +118,7 @@ const SETTINGS: Place = Place::Menu("Settings");
 const WINDOW: Place = Place::Menu("Window");
 const HELP: Place = Place::Menu("Help");
 
-use Gate::{Always, Assistant, Logs, Workspace};
+use Gate::{Always, Assistant, Logs, Maintenance, Workspace};
 
 /// The macOS layout, in menu order (`build_app_menu`). Rune makes the menus Rune already has
 /// (the app menu, Edit, Window's Minimize and Close) and places these into them.
@@ -144,7 +146,7 @@ pub static ENTRIES: &[Entry] = &[
         Place::App,
         Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
-        Always,
+        Workspace,
     ),
     // File
     item(
@@ -279,14 +281,14 @@ pub static ENTRIES: &[Entry] = &[
         FLOWS,
         Text::Key("chrome:nativeMenu.syncAllWallets"),
         Some("cmd+r"),
-        Workspace,
+        Maintenance,
     ),
     item(
         "kassiber:workflow:process-journals",
         FLOWS,
         Text::Key("chrome:nativeMenu.processJournals"),
         Some("cmd+shift+j"),
-        Workspace,
+        Maintenance,
     ),
     sep(FLOWS),
     item(
@@ -316,7 +318,7 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.group.general"),
         None,
-        Always,
+        Workspace,
     ),
     sep(SETTINGS),
     item(
@@ -324,42 +326,42 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.section.privacy.label"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:display",
         SETTINGS,
         Text::Key("chrome:header.display"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:security",
         SETTINGS,
         Text::Key("onboarding:steps.security"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:backends",
         SETTINGS,
         Text::Key("chrome:nativeMenu.syncBackends"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:ai",
         SETTINGS,
         Text::Key("nav:book.assistant"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:data",
         SETTINGS,
         Text::Key("chrome:nativeMenu.localData"),
         None,
-        Always,
+        Workspace,
     ),
     // Window: Rune's Minimize (⌘M), then Zoom · — · Bring Main Window to Front. Rune's Close
     // stays below them (Rune can't drop a standard item); File › Close Window takes its ⌘W.
@@ -422,7 +424,7 @@ pub static ENTRIES: &[Entry] = &[
         FILE,
         Text::Key("chrome:nativeMenu.settings"),
         Some("cmd+,"),
-        Always,
+        Workspace,
     ),
     sep(FILE),
     item(
@@ -563,14 +565,14 @@ pub static ENTRIES: &[Entry] = &[
         FLOWS,
         Text::Key("chrome:nativeMenu.syncAllWallets"),
         Some("cmd+r"),
-        Workspace,
+        Maintenance,
     ),
     item(
         "kassiber:workflow:process-journals",
         FLOWS,
         Text::Key("chrome:nativeMenu.processJournals"),
         Some("cmd+shift+j"),
-        Workspace,
+        Maintenance,
     ),
     sep(FLOWS),
     item(
@@ -599,7 +601,7 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.group.general"),
         None,
-        Always,
+        Workspace,
     ),
     sep(SETTINGS),
     item(
@@ -607,42 +609,42 @@ pub static ENTRIES: &[Entry] = &[
         SETTINGS,
         Text::Key("settings:nav.section.privacy.label"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:display",
         SETTINGS,
         Text::Key("chrome:header.display"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:security",
         SETTINGS,
         Text::Key("onboarding:steps.security"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:backends",
         SETTINGS,
         Text::Key("chrome:nativeMenu.syncBackends"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:ai",
         SETTINGS,
         Text::Key("nav:book.assistant"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         "kassiber:settings:data",
         SETTINGS,
         Text::Key("chrome:nativeMenu.localData"),
         None,
-        Always,
+        Workspace,
     ),
     item(
         MINIMIZE,
@@ -731,6 +733,7 @@ pub struct MenuState {
     pub developer_tools: bool,
     pub has_workspace: bool,
     pub locked: bool,
+    pub in_settings: bool,
     pub lang: Lang,
 }
 
@@ -739,8 +742,9 @@ impl MenuState {
         MenuState {
             ai_features: app.prefs.ai_features,
             developer_tools: app.prefs.developer_tools,
-            has_workspace: has_workspace(app),
+            has_workspace: app.onboarding.identity.is_some() && has_workspace(app),
             locked: app.locked,
+            in_settings: crate::settings::showing(app),
             lang: app.prefs.lang,
         }
     }
@@ -752,6 +756,7 @@ impl MenuState {
         match gate {
             Gate::Always => true,
             Gate::Workspace => workflows,
+            Gate::Maintenance => workflows && !self.in_settings,
             Gate::Assistant => self.ai_features && workflows,
             Gate::Logs => self.developer_tools && workflows,
         }
@@ -894,6 +899,15 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     else {
         return false;
     };
+    // Navigation uses the discard guard. Keep other workflows off the suspended
+    // page, and leave window shortcuts to Rune as before.
+    if crate::settings::showing(app) {
+        match intent_for_id(e.id) {
+            Some(Intent::Navigate(_) | Intent::OpenSettings(_) | Intent::Action("add-wallet")) => {}
+            Some(_) => return true,
+            None => return false,
+        }
+    }
     if state.enabled(e.gate) {
         fire(app, tx, e.id);
     }
@@ -935,12 +949,39 @@ mod tests {
     }
 
     #[test]
+    fn settings_disables_maintenance_even_for_an_already_queued_menu_event() {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        let normal = MenuState::of(&app);
+        crate::settings::open(&mut app);
+        let settings = MenuState::of(&app);
+        assert!(settings.enabled(Gate::Workspace));
+        app.sent.clear();
+        for id in [
+            "kassiber:workflow:sync-all",
+            "kassiber:workflow:process-journals",
+        ] {
+            let entry = ENTRIES.iter().find(|e| e.id == id).unwrap();
+            assert!(normal.enabled(entry.gate));
+            assert!(!settings.enabled(entry.gate));
+            fire(&mut app, &mut Tx::default(), id);
+        }
+        assert!(app.sent.is_empty());
+        assert!(!app.busy.syncing && !app.busy.processing);
+    }
+
+    #[test]
     fn menu_state_matches_set_menu_state() {
         let s = |ai, dev, ws, locked| MenuState {
             ai_features: ai,
             developer_tools: dev,
             has_workspace: ws,
             locked,
+            in_settings: false,
             lang: Lang::En,
         };
         assert!(s(false, false, false, false).enabled(Gate::Always));

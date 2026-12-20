@@ -634,6 +634,7 @@ pub(super) fn view(
             layer,
             "scenario-method",
             &field_name("gains_algorithm"),
+            None,
             &method_label(&c.method),
             false,
             methods
@@ -662,6 +663,7 @@ pub(super) fn view(
                 layer,
                 "scenario-order",
                 &field_name("disposal_order"),
+                None,
                 &order_label(&c.order),
                 false,
                 std::iter::once("")
@@ -684,6 +686,7 @@ pub(super) fn view(
                 layer,
                 "scenario-fee",
                 &label("fee"),
+                None,
                 &fee(&c.fee),
                 false,
                 ["", "basis", "disposal", "disposal_before_sale"]

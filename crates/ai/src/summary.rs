@@ -134,6 +134,7 @@ fn component_effect(name: &str, arguments: &Value, action: &PyStr) -> Result<PyS
 pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr, AppError> {
     let name = tool.name.as_str();
     Ok(match name {
+        name if crate::consent::book_set_read(name) => PyStr::from("Share the book list and summaries for this workspace with the provider for this answer only?"),
         "ui.source_funds.evidence.inspect" => Text::default()
             .push("Compare the managed document locally and share matches and conflicts with the assistant. Attachment ")
             .py(&stripped(arguments,"attachment_id").unwrap_or_default())
@@ -182,6 +183,9 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
                 "{verb} {} reviewed accounting change(s)",
                 list_len(operations)
             ))
+        }
+        "ui.wallets.groups.save" if get(arguments, "group").is_some() => {
+            text("Replace the group name and membership. Omitted accounts leave the group.")
         }
         "ui.wallets.sync" => with_target(
             "Refresh source ",

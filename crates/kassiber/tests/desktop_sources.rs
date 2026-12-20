@@ -429,3 +429,51 @@ fn a_store_switch_keeps_the_ledger_history_and_the_guards_hold() {
     );
     data(&again);
 }
+
+#[test]
+fn public_output_requires_the_active_book_and_returns_only_a_checked_policy() {
+    const KIND: &str = "ui.wallets.output_descriptor";
+    const ARGS: &str =
+        r#"{"wallet":"exchange","expected_scope":{"workspace_id":"w","profile_id":"p"}}"#;
+    let desk = Desk::new("desktop_sources_unrecorded");
+    let policy = "wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)";
+    let set = |kind: &str, config: serde_json::Value| {
+        desk.connection()
+            .execute(
+                "UPDATE wallets SET kind=?, config_json=? WHERE id='exchange'",
+                [kind, &config.to_string()],
+            )
+            .unwrap();
+    };
+    let config = serde_json::json!({"descriptor":policy,"other":"PRIVATE_MARKER"});
+    set("address", config.clone());
+    assert_eq!(kind_of(&desk.ask(KIND, ARGS)), "error");
+    set("descriptor", config);
+    let response = desk.ask(KIND, ARGS);
+    let result = data(&response);
+    assert!(matches!(result, Value::Dict(fields) if fields.len() == 2));
+    assert_eq!(get(result, "wallet").and_then(text), Some("exchange"));
+    assert!(get(result, "descriptor")
+        .and_then(text)
+        .unwrap()
+        .starts_with(&format!("{policy}#")));
+    assert!(!format!("{response:?}").contains("PRIVATE_MARKER"));
+    for args in [
+        r#"{"wallet":"exchange"}"#.into(),
+        ARGS.replace("\"p\"", "\"other\""),
+        ARGS.replace("\"exchange\"", "\"Exchange\""),
+        ARGS.replace("\"wallet\":", "\"raw\":true,\"wallet\":"),
+    ] {
+        assert_eq!(kind_of(&desk.ask(KIND, &args)), "error");
+    }
+    for bad in [
+        serde_json::json!({"descriptor":"PRIVATE_MARKER"}),
+        serde_json::json!({"descriptor":policy,"blinding_key":"PRIVATE_MARKER"}),
+        serde_json::json!({"descriptor":policy,"sp_descriptor":"PRIVATE_MARKER"}),
+    ] {
+        set("descriptor", bad);
+        let refused = desk.ask(KIND, ARGS);
+        assert_eq!(kind_of(&refused), "error");
+        assert!(!format!("{refused:?}").contains("PRIVATE_MARKER"));
+    }
+}

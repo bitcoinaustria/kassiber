@@ -1842,6 +1842,14 @@ impl Book for RealBook {
                 &SetupSources,
             );
         }
+        if kassiber_wallets::account_groups::KINDS.contains(&operation) {
+            return kassiber_wallets::account_groups::execute(
+                self.conn()?,
+                operation,
+                args,
+                &self.backends,
+            );
+        }
         if connections::COMMANDS.contains(&operation) {
             return self.connection_service(operation, args);
         }
@@ -1969,6 +1977,9 @@ impl Book for RealBook {
         }
         if operation == "ui.wallets.identify" {
             return self.identify_wallets(args);
+        }
+        if operation == "ui.wallets.output_descriptor" {
+            return kassiber_wallets::descriptors::output_descriptor(self.conn()?, args);
         }
         if kassiber_chain::probes::KINDS.contains(&operation) {
             use kassiber_net::{Gate, Ledger};

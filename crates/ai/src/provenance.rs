@@ -11,7 +11,8 @@ pub const PROVIDER_STATUS_NOTICES: [&str; 2] =
     ["fast_mode_unavailable", "reasoning_effort_unavailable"];
 
 /// Tools whose results disclose other books of the workspace.
-const CROSS_BOOK_TOOLS: [&str; 2] = ["ui.profiles.snapshot", "ui.workspace.overview.snapshot"];
+pub(crate) const CROSS_BOOK_TOOLS: [&str; 2] =
+    ["ui.profiles.snapshot", "ui.workspace.overview.snapshot"];
 
 /// `state.setdefault(key, [])`, then the list when it is one.
 fn list_entry<'a>(state: &'a mut Value, key: &str) -> Option<&'a mut Vec<Value>> {

@@ -187,7 +187,7 @@ mod tests {
                 .any(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
         let check_swap = |rt: &rune::Runtime<App>| {
-            let amount = "− 0.12345678901 ETH";
+            let amount = "− 0,12345678901 ETH";
             let els = rt.elements();
             let text = els
                 .iter()

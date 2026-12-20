@@ -13,6 +13,7 @@
 //! Exports run only from a press and write into the book's `exports/reports` folder. PDF exports
 //! offer a separate copy action. Other formats prompt for a copy immediately.
 
+pub(crate) mod blockers;
 mod country;
 pub(crate) use country::disclosure;
 pub mod extra;
@@ -36,6 +37,7 @@ use crate::theme::Tk;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
     Year,
+    ExportYear,
     AuditScope,
     AuditCase,
     /// The wealth statement's cutoff-date calendar popover.
@@ -197,6 +199,8 @@ pub struct Ui {
     pub queue: VecDeque<Option<i32>>,
     pub wallets: Option<Vec<WalletChoice>>,
     pub wallets_requested: bool,
+    wallet_filter: rune::TextEdit,
+    wallet_draft: Vec<String>,
     /// A successful read stays cached across visits. A failure only blocks its own visit.
     wallet_request: Option<(u64, crate::app::Ticket)>,
     wallet_error: bool,
@@ -262,6 +266,8 @@ impl Ui {
                 selected.retain(|id| choices.iter().any(|w| &w.id == id));
             }
         }
+        self.wallet_draft
+            .retain(|id| choices.iter().any(|w| &w.id == id));
         self.wallets = Some(choices);
     }
 
@@ -295,6 +301,8 @@ impl Ui {
         self.status = None;
         self.funds_pdf = None;
         self.dialog_press = None;
+        self.wallet_filter = rune::TextEdit::new("");
+        self.wallet_draft.clear();
         self.no_cover = false;
         self.include_identifiers = false;
         self.hidden_by_preview = false;

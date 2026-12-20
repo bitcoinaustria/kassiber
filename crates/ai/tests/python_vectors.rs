@@ -86,6 +86,10 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.sources.attest_coverage",
     "ui.reports.wealth_preview",
     "ui.wallets.checkpoints.add",
+    "ui.wallets.groups.list",
+    "ui.wallets.groups.options",
+    "ui.wallets.groups.save",
+    "ui.wallets.groups.dissolve",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.remove",
     "ui.diagnostics.recent_failures",
@@ -231,6 +235,10 @@ fn summaries_match_python() {
     for case in section("summaries") {
         let tool = get_tool(text(field(case, "tool"))).unwrap();
         match summarize_tool_call(tool, field(case, "arguments")) {
+            Ok(summary) if kassiber_ai::consent::book_set_read(&tool.name) => {
+                let question = summary.as_str().unwrap();
+                assert!(question.contains("workspace") && question.contains("this answer"));
+            }
             Ok(summary) => assert_eq!(&Value::Str(summary), field(case, "summary"), "{case:?}"),
             // A call the consent card cannot describe is refused.
             Err(error) => assert_eq!(
@@ -251,7 +259,14 @@ fn planner_matches_python() {
                 .into_iter()
                 .map(|read| Value::List(vec![s(read.name), read.arguments]))
                 .collect();
-        assert_eq!(&Value::List(planned), field(case, "planned"), "{case:?}");
+        // The frozen planner predates explicit per-answer consent.
+        let mut expected = field(case, "planned").clone();
+        if let Value::List(reads) = &mut expected {
+            reads.retain(|read| {
+                !matches!(read, Value::List(parts) if parts.first() == Some(&s("ui.profiles.snapshot")))
+            });
+        }
+        assert_eq!(Value::List(planned), expected, "{case:?}");
     }
 }
 

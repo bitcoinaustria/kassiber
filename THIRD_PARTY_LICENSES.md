@@ -113,7 +113,7 @@ third-party package or runtime requirement is added.
 | `lwk_common` | `=0.20.0` (exact, default features off) | LWK's network parameters and store traits; no SQLite or network feature | MIT OR BSD-2-Clause |
 | `lwk_registry` | `0.20.0` (transitive, `client` feature off) | Required by `lwk_wollet` 0.20 for asset-registry types; its `reqwest` client is compiled out, and `crates/net/tests/dependencies.rs` fails if the feature appears | MIT OR BSD-2-Clause |
 | `bitcoin_hashes` / `bitcoin-internals` | `1.2.0` / `0.6.0` (transitive) | The hash and internals crates `elements` 0.27 builds on, alongside the 0.14 line `bitcoin` 0.32 uses | CC0-1.0 |
-| `aes-gcm-siv`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, hashing, QR, parsing and runtime-macro dependencies; Kassiber calls none of them directly, and `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / MIT (`bmp-monochrome`, `tokio-macros`) |
+| `aes-gcm-siv`, `fxhash`, `qr_code`, `bmp-monochrome`, `regex-lite`, `tokio-macros` | locked transitive | LWK's own store encryption, hashing, QR, parsing and runtime-macro dependencies. The backend calls none of them directly, and `tokio` has no `net` feature in this tree | MIT OR Apache-2.0 / MIT (`bmp-monochrome`, `tokio-macros`) |
 | `bip39` | `=2.2.2`, no default features (already locked through LWK) | The BIP39 English word list, so the workbook reader can recognise a recovery word list in an attached file and mask it; Kassiber is watch-only and never derives or keeps a seed | CC0-1.0 |
 | `bitcoin_hashes` | `0.14` (already locked) | Python-compatible UUIDv5 review identities using the existing SHA-1 primitive | CC0-1.0 |
 | `bitcoin` | `0.32` | Native watch-only BIP32 derivation, key validation, scripts and addresses, including synthetic regtest addresses in managed node tests. Custody also reads the payout address a platform row names into its output script. Cryptography and Bitcoin encodings have no standard-library equivalent | CC0-1.0 |
@@ -174,7 +174,7 @@ The desktop app is a native Rust UI built with [Rune](https://github.com/anomaly
 `Cargo.lock`, which keeps Rune and its graphics stack out of the backend's dependency tree.
 The app talks to the bundled `kassiber` binary over the daemon's JSONL protocol.
 The desktop reuses the locked `tempfile` crate (MIT OR Apache-2.0) to stage
-receipt PDFs privately and publish them without replacing existing files.
+receipt PDFs and public descriptor files privately and publish them without replacing existing files.
 The standard library lacks a portable no-replace rename. File-drop tests
 also use its temporary directory guard.
 Rune uses an explicit feature list for native graphics, text, accessibility, file dialogs
@@ -194,14 +194,15 @@ Apache-2.0 license for the Highlights code included by Rune.
 | `base64` | `0.22` | The shared extension SDK encodes package and form bytes for the daemon | MIT OR Apache-2.0 |
 | `keyring-core`, `apple-native-keyring-store`, `windows-native-keyring-store`, `zbus-secret-service-keyring-store` / `zeroize` | `1.0` / `1.8` | The same native credential stores and versions as the backend and the earlier Tauri desktop, so items they wrote keep working; passphrase buffers are cleared | MIT OR Apache-2.0 |
 | `miniz_oxide` | `0.8.9` (already locked) | Raw DEFLATE for BBQR wallet-material scans; the standard library has no inflater | MIT OR Zlib OR Apache-2.0 |
+| `qr_code` | `=2.0.0` | Offline descriptor QR encoding. The existing camera scanner only decodes QR codes. | MIT OR Apache-2.0 |
 | `objc2` / `objc2-foundation` / `block2` / `dispatch2` / `core-foundation` / `security-framework` | macOS only | Touch ID, Keychain access control and the QR scanner's camera queue | MIT / Zlib OR Apache-2.0 OR MIT / MIT OR Apache-2.0 |
 
 Across macOS arm64, Linux x86-64 and arm64, and Windows x86-64, the shipped
-desktop uses 189 third-party packages including build dependencies.
+desktop uses 190 third-party packages including build dependencies.
 
 | License expression | Packages |
 | --- | ---: |
-| MIT OR Apache-2.0 | 75 |
+| MIT OR Apache-2.0 | 76 |
 | MIT | 73 |
 | Apache-2.0 OR MIT | 25 |
 | Zlib OR Apache-2.0 OR MIT | 4 |
@@ -221,7 +222,7 @@ under MIT OR Apache-2.0 OR LGPL-2.1-or-later) is listed but never built; should
 it ever be, it is used under MIT OR Apache-2.0.
 
 <details>
-<summary>Third-party packages for the shipped targets (189, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
+<summary>Third-party packages for the shipped targets (190, from <code>cargo tree --no-default-features --edges normal,build</code> and <code>cargo metadata</code> per target)</summary>
 
 | Package | Version | License | Source |
 | --- | --- | --- | --- |
@@ -316,6 +317,7 @@ it ever be, it is used under MIT OR Apache-2.0.
 | `proc-macro-crate` | 3.5.0 | MIT OR Apache-2.0 | crates.io |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | crates.io |
 | `procwatch` | 0.1.0 | MIT | git (Rune) |
+| `qr_code` | 2.0.0 | MIT OR Apache-2.0 | crates.io |
 | `quote` | 1.0.47 | MIT OR Apache-2.0 | crates.io |
 | `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | crates.io |
 | `regex` | 1.13.1 | MIT OR Apache-2.0 | crates.io |

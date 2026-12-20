@@ -102,6 +102,7 @@ pub fn install(app: rune::App<App>) -> rune::App<App> {
         developer_tools: true,
         has_workspace: true,
         locked: false,
+        in_settings: false,
         lang: Lang::En,
     };
     let mut app = app.on_open_url(on_open_url);
@@ -194,9 +195,168 @@ fn flush_pending(app: &mut App) -> bool {
     }
     app.native.pending_since = None;
     for i in std::mem::take(&mut app.native.pending) {
-        intent::dispatch(app, &i);
+        // A public journal link leaves Settings through its draft guard. The
+        // deferred action rechecks the workspace gate in the main window.
+        if i == Intent::Action("process-journals")
+            && crate::settings::showing(app)
+            && menu::MenuState::of(app).enabled(menu::Gate::Workspace)
+        {
+            crate::settings::subpage::leave(app, crate::settings::subpage::After::Native(i));
+        } else {
+            intent::dispatch(app, &i);
+        }
     }
     true
+}
+
+#[test]
+fn journal_link_waits_for_book_submission_and_runs_once() {
+    let mut app = crate::app::tests::quiet_app();
+    app.onboarding.identity = Some(Default::default());
+    app.reads.insert(
+        "ui.profiles.snapshot".into(),
+        crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+    );
+    crate::settings::open_section(&mut app, "book");
+    app.reports.books.form.page = true;
+    app.reports.books.submitting = true;
+    receive(&mut app, "kassiber://workflow/process-journals");
+    assert!(flush_pending(&mut app));
+    let mut tx = Tx::default();
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(crate::settings::showing(&app));
+    assert!(!app.busy.processing);
+    app.reports.books.submitting = false;
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(!crate::settings::showing(&app));
+    assert!(app.busy.processing);
+    app.busy.processing = false;
+    crate::settings::subpage::poll(&mut app, &mut tx);
+    assert!(!app.busy.processing);
+}
+
+#[test]
+fn navigation_waits_for_the_same_book_and_journal_availability() {
+    for case in ["reports", "sync", "processing", "other book"] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "book");
+        app.reports.books.form.page = true;
+        app.reports.books.submitting = true;
+        receive(
+            &mut app,
+            if case == "reports" {
+                "kassiber://reports"
+            } else {
+                "kassiber://workflow/process-journals"
+            },
+        );
+        assert!(flush_pending(&mut app));
+        assert!(crate::settings::showing(&app));
+        app.reports.books.submitting = false;
+        let mut tx = Tx::default();
+        if case == "reports" {
+            crate::settings::subpage::poll(&mut app, &mut tx);
+            assert!(!crate::settings::showing(&app));
+            assert_eq!(app.route.path(), "/reports");
+            continue;
+        }
+        app.busy.syncing = case != "processing";
+        app.busy.processing = case == "processing";
+        crate::settings::subpage::poll(&mut app, &mut tx);
+        assert!(crate::settings::showing(&app));
+        app.busy.syncing = false;
+        app.busy.processing = false;
+        if case == "other book" {
+            app.reads.insert(
+                "ui.profiles.snapshot".into(),
+                crate::scene_reply(serde_json::json!({"activeProfileId":"q"}), None),
+            );
+        }
+        crate::settings::subpage::poll(&mut app, &mut tx);
+        assert_eq!(app.busy.processing, case != "other book");
+        assert_eq!(crate::settings::showing(&app), case == "other book");
+    }
+}
+
+#[test]
+fn busy_journal_link_cannot_close_settings_or_discard_a_draft() {
+    for (dirty, busy_before_link) in [(false, true), (true, true), (true, false)] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "bitcoin#addBackend");
+        if dirty {
+            app.settings.backend.name.text = "Edited".into();
+        }
+        app.busy.syncing = busy_before_link;
+        receive(&mut app, "kassiber://workflow/process-journals");
+        assert!(flush_pending(&mut app));
+        if !busy_before_link {
+            assert!(app.settings.discard.is_some());
+            app.busy.processing = true;
+            crate::settings::subpage::discard_confirmed(&mut app);
+        }
+        assert!(crate::settings::showing(&app));
+        assert!(app.settings.discard.is_none());
+        assert!(app.settings.backend.open);
+        if dirty {
+            assert_eq!(app.settings.backend.name.text, "Edited");
+        }
+        assert!(
+            !app.sent
+                .iter()
+                .any(|(kind, _)| kind == "ui.journals.process")
+        );
+        app.busy.syncing = false;
+        app.busy.processing = false;
+        crate::settings::subpage::poll(&mut app, &mut Tx::default());
+        assert_eq!(app.settings.discard.is_some(), !busy_before_link);
+        if !busy_before_link {
+            assert_eq!(app.settings.backend.name.text, "Edited");
+            crate::settings::subpage::discard_confirmed(&mut app);
+            assert!(app.busy.processing);
+        }
+    }
+}
+
+#[test]
+fn journal_link_respects_settings_drafts_and_runs_in_the_main_window() {
+    for choice in ["clean", "cancel", "discard"] {
+        let mut app = crate::app::tests::quiet_app();
+        app.onboarding.identity = Some(Default::default());
+        app.reads.insert(
+            "ui.profiles.snapshot".into(),
+            crate::scene_reply(serde_json::json!({"activeProfileId":"p"}), None),
+        );
+        crate::settings::open_section(&mut app, "bitcoin#addBackend");
+        if choice != "clean" {
+            app.settings.backend.name.text = "Edited".into();
+        }
+        receive(&mut app, "kassiber://workflow/process-journals");
+        assert!(flush_pending(&mut app));
+        if choice != "clean" {
+            assert!(crate::settings::showing(&app));
+            assert!(!app.busy.processing);
+            if choice == "cancel" {
+                crate::settings::back(&mut app);
+                assert_eq!(app.settings.backend.name.text, "Edited");
+            } else {
+                crate::settings::subpage::discard_confirmed(&mut app);
+            }
+        }
+        assert!(!flush_pending(&mut app));
+        assert_eq!(crate::settings::showing(&app), choice == "cancel");
+        assert_eq!(app.busy.processing, choice != "cancel");
+        assert!(!app.busy.syncing);
+    }
 }
 
 /// Every frame: the menu's state, waiting links, update checks.

@@ -376,7 +376,7 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
     let allowed: &[&str] = match kind {
         "ui.reports.export_pdf" | "ui.reports.export_csv" => &["wallet", "draft", "privacy_mode"],
         // The book's tax year, resolved by the core like the Reports page's.
-        "ui.reports.export_summary_pdf" => &["wallet", "year", "draft", "privacy_mode"],
+        "ui.reports.export_summary_pdf" => &["wallet", "wallets", "year", "draft", "privacy_mode"],
         "ui.reports.export_xlsx" => &["wallet", "verify", "draft", "privacy_mode"],
         "ui.reports.export_capital_gains_csv" => &["year", "privacy_mode"],
         "ui.reports.export_austrian_e1kv_pdf"
@@ -399,6 +399,30 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
         ],
         _ => &["transaction", "transactions", "source_funds_case"],
     };
+    // Filtering the generic tool arguments must never widen the selected scope.
+    let wallet = get(arguments, "wallet");
+    let wallets = get(arguments, "wallets");
+    if (wallet.is_some() && !allowed.contains(&"wallet"))
+        || (wallets.is_some() && !allowed.contains(&"wallets"))
+    {
+        return Err(AppError::new(
+            "validation",
+            "This export does not support the requested wallet filter. Choose a portfolio summary or wealth statement to select wallets.",
+        ));
+    }
+    let named =
+        |v: &Value| matches!(v, Value::Str(name) if !kassiber_pytext::strip_py(name).is(""));
+    if (wallet.is_some() && wallets.is_some())
+        || wallet.is_some_and(|v| !named(v))
+        || wallets.is_some_and(
+            |v| !matches!(v, Value::List(items) if !items.is_empty() && items.iter().all(named)),
+        )
+    {
+        return Err(AppError::new(
+            "validation",
+            "Select one wallet or a non-empty list of wallets.",
+        ));
+    }
     let mut forwarded: Vec<(Key, Value)> = match arguments {
         Value::Dict(pairs) => pairs
             .iter()
@@ -407,30 +431,13 @@ pub fn report_export_target(arguments: &Value) -> Result<(&'static str, Value), 
             .collect(),
         _ => Vec::new(),
     };
-    if matches!(
-        kind,
-        "ui.reports.export_summary_pdf"
-            | "ui.reports.export_wealth_pdf"
-            | "ui.reports.export_wealth_xlsx"
-            | "ui.reports.export_wealth_csv"
-    ) {
+    if allowed.contains(&"wallets") {
         if let Some(index) = forwarded
             .iter()
             .position(|(key, _)| *key == Key::from("wallet"))
         {
             let (_, wallet) = forwarded.remove(index);
-            if matches!(wallet, Value::Str(_))
-                && !forwarded
-                    .iter()
-                    .any(|(key, _)| *key == Key::from("wallets"))
-            {
-                forwarded.push((
-                    Key::from("wallets"),
-                    Value::List(vec![get(arguments, "wallet")
-                        .cloned()
-                        .unwrap_or(Value::Null)]),
-                ));
-            }
+            forwarded.push((Key::from("wallets"), Value::List(vec![wallet])));
         }
     }
     let forwarded = Value::Dict(forwarded);
@@ -747,6 +754,12 @@ fn mutate(
                     entry, kind, &call_id, arguments, workspace, profile, audit, "executed", None,
                 );
                 let payload = book.custody_assisted_write(kind, arguments, &record)?;
+                Ok(envelope(kind, payload))
+            })
+        }
+        "ui.wallets.groups.save" | "ui.wallets.groups.dissolve" => {
+            scoped(runtime, host, &mut |book, _| {
+                let payload = book.mutate(kind, arguments, "ai_tool")?;
                 Ok(envelope(kind, payload))
             })
         }

@@ -1,6 +1,6 @@
 //! Setting-level search targets (settingsSearch.ts) and the results the ⌘K palette lists for
 //! Settings (`settingsResults` in search/appSearch.ts): one per section and one per setting, so
-//! "clipboard" lands on its row. A result opens `/settings/<slug>#<anchor>`; the modal then
+//! "clipboard" lands on its row. A result opens `/settings/<slug>#<anchor>`; the page then
 //! scrolls the row into view and washes it for a moment (`poll`).
 
 use crate::app::App;
@@ -195,7 +195,7 @@ fn english(key: &str) -> String {
 pub fn results(app: &App) -> Vec<Result> {
     let prefix = t("search:settings.groupPrefix");
     let mut out = vec![];
-    let visible = |i: usize| app.prefs.developer_tools || !super::dev_only(i);
+    let visible = |i: usize| super::visible(app, i);
     for (i, s) in super::SECTIONS
         .iter()
         .enumerate()

@@ -13,11 +13,7 @@ use rune::{El, Tx, col, row, text};
 use serde_json::json;
 use std::rc::Rc;
 
-// Use the same publication and recovery rules as managed exports.
-#[path = "../../../store/src/new_export.rs"]
-#[rustfmt::skip]
-mod new_export;
-use new_export::{SaveError, write_new};
+use crate::new_export::{SaveError, write_new};
 
 pub(super) const TAG: &str = "txd.confirmation";
 const KIND: &str = "ui.reports.preview_layout";
@@ -374,7 +370,7 @@ mod tests {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("confirmation.pdf");
-        let failed = new_export::publish_new(
+        let failed = crate::new_export::publish_new(
             &path,
             |file| {
                 file.write_all(b"%PDF-")?;

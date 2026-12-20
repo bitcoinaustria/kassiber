@@ -139,7 +139,8 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
-    assert_eq!(tools().len(), 204);
+    // Plus four Bitcoin account group tools.
+    assert_eq!(tools().len(), 208);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -150,7 +151,8 @@ fn embedded_catalog_has_every_definition() {
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
-    assert_eq!(reads, 130);
+    // Plus group listing and membership options.
+    assert_eq!(reads, 132);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
@@ -214,7 +216,11 @@ fn embedded_catalog_has_every_definition() {
             tool.requires_consent()
                 == (tool.kind_class == KindClass::Mutating
                     || tool.egresses
-                    || tool.name == "ui.source_funds.evidence.inspect")
+                    || tool.name == "ui.source_funds.evidence.inspect"
+                    || matches!(
+                        tool.name.as_str(),
+                        "ui.profiles.snapshot" | "ui.workspace.overview.snapshot"
+                    ))
         );
         let definition = tool.to_responses_tool();
         assert_eq!(get(&definition, "strict"), Some(&Value::Bool(false)));

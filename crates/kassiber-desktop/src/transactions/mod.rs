@@ -1023,6 +1023,197 @@ mod switch_tests {
     }
 
     #[test]
+    fn changing_row_layout_drops_old_measurements_for_offscreen_transactions() {
+        let extent = |from: f32, to: f32, visit_middle: bool| {
+            let size = (from, 900.);
+            let spec = rune::AppSpec::new(
+                "transactions",
+                size,
+                crate::app::tests::quiet_app,
+                crate::view,
+            );
+            let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+            rt.update(|a, _| {
+                a.onboarding.identity = Some(Default::default());
+                crate::assistant::hide_panel(a);
+                a.route = Route("/transactions".into());
+                a.txs.dash = Some(Default::default());
+                a.txs.expanded = true;
+                let rows = (0..200)
+                    .map(|i| {
+                        json!({
+                            "id": format!("row-{i}"), "date": "2026-01-02",
+                            "account": "Long-term cold storage for family savings",
+                            "amountSat": 123456789, "conf": 0
+                        })
+                    })
+                    .collect();
+                page(a, false, Value::Array(rows));
+            });
+            let settle = |rt: &mut rune::Runtime<App>| {
+                for _ in 0..5 {
+                    rt.frame(1. / 60.);
+                }
+            };
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_some(), from == 1450.);
+            if visit_middle {
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 8500.));
+                settle(&mut rt);
+                assert!(rt.state.txs.visible_end.unwrap() > 50);
+                rt.update(|_, tx| tx.scroll_to_instant("txs-scroll", 0., 0.));
+                settle(&mut rt);
+            }
+            rt.set_viewport((to, 900.), 1.);
+            settle(&mut rt);
+            assert_eq!(rt.find("txs-head-status").is_some(), to == 1450.);
+            let height = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("txs-rows"))
+                .unwrap()
+                .rect[3];
+            assert!(height > 10000., "{height}");
+            height
+        };
+        // The narrow pair stays stacked with the same status/amount layout,
+        // but the wallet and date need a second line at the smaller width.
+        for (from, to) in [(560., 465.), (465., 560.), (1450., 560.), (560., 1450.)] {
+            assert_eq!(
+                extent(from, to, false),
+                extent(from, to, true),
+                "{from} to {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn transaction_columns_follow_chat_expansion_and_text_scale() {
+        let size = (1600., 1050.);
+        let spec = rune::AppSpec::new(
+            "transactions",
+            size,
+            crate::app::tests::quiet_app,
+            crate::view,
+        );
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(crate::onboarding::model::Identity {
+                name: "Test".into(),
+                ..Default::default()
+            });
+            a.prefs.ai_features = true;
+            crate::assistant::hide_panel(a);
+            a.route = Route("/transactions".into());
+            a.txs.dash = Some(Default::default());
+            page(
+                a,
+                false,
+                json!([{"id":"a","date":"2026-01-02","account":"Cold storage",
+                "amountSat":123456789, "conf":0}]),
+            );
+        });
+        let mut original = None;
+        for open in [false, true, false] {
+            if crate::assistant::panel_shown(&rt.state) != open {
+                rt.click("sh-side-panel");
+            }
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            assert_eq!(crate::assistant::panel_shown(&rt.state), open);
+            assert_eq!(rt.find("txs-head-network").is_none(), open);
+            assert!(rt.find("txs-head-status").is_some());
+            let width = rt
+                .elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some("txs-rows"))
+                .unwrap()
+                .rect[2];
+            if open {
+                assert!(width < original.unwrap());
+            } else {
+                assert_eq!(*original.get_or_insert(width), width);
+            }
+        }
+        for (popup, width) in [(Popup::NetworkHeader, 1030.), (Popup::StatusHeader, 620.)] {
+            rt.update(|a, _| a.txs.popup = Some(popup));
+            rt.frame(1. / 60.);
+            assert!(rt.state.txs.popup.is_some());
+            rt.set_viewport((width, size.1), 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+            assert!(rt.state.txs.popup.is_none());
+            rt.set_viewport(size, 1.);
+            for _ in 0..5 {
+                rt.frame(1. / 60.);
+            }
+        }
+        // Switching to a larger font at the same width must also drop optional columns.
+        rt.update(|a, _| {
+            a.prefs.lang = crate::i18n::Lang::De;
+            a.prefs.scale = 1.2;
+        });
+        for _ in 0..5 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("txs-head-network").is_none());
+
+        // Expand reclaims the dock and the card insets. Restore brings the dock back.
+        rt.set_viewport((1040., 1050.), 1.);
+        rt.update(|a, _| crate::assistant::open_panel(a));
+        for expanded in [false, true, false] {
+            if rt.state.txs.expanded != expanded {
+                // At the larger scale the dashboard can fill the window above the table.
+                rt.update(|_, tx| tx.scroll_into_view("txs-expand"));
+                rt.frame(1. / 60.);
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                rt.click("txs-expand");
+            }
+            rt.frame(1. / 60.);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.txs.expanded, expanded);
+            let els = rt.elements();
+            let rect = |k: &str| {
+                els.iter()
+                    .find(|e| e.key.as_deref() == Some(k))
+                    .unwrap_or_else(|| panic!("missing {k}"))
+                    .rect
+            };
+            let [x, _, w, _] = rect("txs-scroll");
+            let [left, _, width, _] = rect("txs-rows");
+            if expanded {
+                assert!(rt.find("asst-dock").is_none());
+                assert_eq!(rect("transactions-table")[2], w);
+            } else {
+                assert!(x + w <= rect("asst-dock")[0] + 1.);
+            }
+            assert_eq!((width - w).abs() < 1., expanded);
+            for k in [
+                "txs-amt-a",
+                "txs-rowmenu-a",
+                "txs-status-a",
+                "txs-sort-amount",
+                "txs-sort-date",
+            ] {
+                let [cx, _, cw, ch] = rect(k);
+                assert!(
+                    cw > 0. && ch > 0. && cx >= left - 1. && cx + cw <= left + width + 1.,
+                    "{k} outside row in expanded={expanded}"
+                );
+            }
+            if !expanded {
+                assert!(rect("txs-amt-a")[1] > rect("txs-rowmenu-a")[1]);
+            }
+            assert!(rt.find("txs-filters").is_some());
+            assert_eq!(rt.find("txs-head-status").is_some(), expanded);
+        }
+    }
+
+    #[test]
     fn wallet_options_follow_appends_and_replacement_pages() {
         let mut app = crate::app::tests::quiet_app();
         let mut page = |more, rows: Value| {

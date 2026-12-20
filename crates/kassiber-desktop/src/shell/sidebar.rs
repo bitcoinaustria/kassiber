@@ -759,10 +759,7 @@ fn main_links(app: &App, tk: &Tk, folded: bool, width: f32) -> (El, El) {
         folded,
         false,
     )
-    .on_press(|s: &mut App| {
-        s.shell.settings_open = true;
-        s.shell.popup = None;
-    });
+    .on_press(crate::settings::open);
     actions = actions.child(
         // `mt-1 -mx-2 border-t border-sidebar-border/60 px-2 pt-1`: the rule spans the footer.
         col()

@@ -28,6 +28,9 @@ mod logos;
 mod model;
 mod native;
 mod nav;
+#[path = "../../store/src/new_export.rs"]
+#[rustfmt::skip]
+mod new_export;
 mod onboarding;
 mod osleaks;
 mod overflow;
@@ -216,6 +219,7 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
             .on_window_focus(|a: &mut App, f: bool, _| settings::effects::window_focus(a, f));
     }
     let page = match app.route.path() {
+        _ if settings::showing(app) => settings::page(app, &tk, &mut layer),
         "/overview" | "/" => overview::view(app, cx, &tk, &mut layer),
         "/transactions" => transactions::view(app, cx, &tk, &mut layer),
         // Dev harnesses, in tooling builds only: the graph section full-page
@@ -346,6 +350,10 @@ fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn on_key_app(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // A suspended page must not consume input or run shortcuts behind Settings.
+    if settings::showing(app) {
+        return settings::on_key(app, ev, tx) || native::on_key(app, ev, tx);
+    }
     // Innermost first: an open chart dialog or detail sheet takes Escape before the shell.
     onboarding::on_key(app, ev, tx)
         || settings::on_key(app, ev, tx)

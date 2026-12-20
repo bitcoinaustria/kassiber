@@ -20,6 +20,7 @@
 //!   (Rust only).
 //! - `asset_choice`: the asset question before a new provider wallet's import (Rust only).
 
+mod account_groups;
 pub mod add;
 pub mod asset_choice;
 pub mod assets;
@@ -50,6 +51,7 @@ use crate::theme::Tk;
 pub struct Ui {
     tree: tree::State,
     pub list: list::State,
+    account_groups: account_groups::State,
     pub imports: imports::State,
     pub detail: detail::State,
     pub node: node::State,
@@ -116,6 +118,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return changed;
     }
+    changed |= account_groups::poll(app);
     changed |= list::poll(app, tx);
     changed |= imports::poll(app, tx);
     changed |= detail::poll(app, tx);
@@ -131,6 +134,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         // `selectedId`, the dialog's source.
         app.wallets.imports = imports::State::default();
     } else if from == "/connections" {
+        app.wallets.account_groups = account_groups::State::default();
         // `kindFilter`, `statusFilter`, open menus.
         let l = &mut app.wallets.list;
         l.kind = None;
@@ -173,6 +177,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if !tag.starts_with("wallets.") {
         return;
     }
+    account_groups::on_reply(app, tag, r);
     list::on_reply(app, tag, r);
     bulk::on_reply(app, tag, r);
     store_link::on_reply(app, tag, r);
@@ -204,7 +209,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return false;
     }
-    detail::on_key(app, ev, tx)
+    (matches!(ev.key, rune::Key::Escape) && account_groups::escape(app))
+        || detail::on_key(app, ev, tx)
         || node::on_key(app, ev, tx)
         || list::on_key(app, ev, tx)
         || imports::on_key(app, ev, tx)

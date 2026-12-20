@@ -43,6 +43,9 @@ pub(crate) fn elements_secp(
     &ELEMENTS_SECP_ALL
 }
 
+mod output;
+pub use output::output_descriptor;
+
 mod view;
 use view::ViewKey;
 

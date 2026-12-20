@@ -389,9 +389,8 @@ renderer-only, so only the user's own Sync now contacts an exchange.
 
 ### Permission modes
 
-Who approves a write is the chat's `permission_mode`, decided by the daemon
-for every consented tool call (mutating tools and tools that leave the
-machine):
+The daemon applies the chat's `permission_mode` to writes, network requests
+and sensitive reads.
 
 - `approval` asks before each call, as before: allow once, allow for this
   chat, or deny. Once-only tools (`AI_TOOL_ONCE_ONLY_CONSENT`) never take a
@@ -404,8 +403,11 @@ machine):
   chain-analysis acquisition), deletes without a restore, rollbacks, exports,
   policy changes and batch writes always ask.
 - `full_access` approves ordinary calls automatically, including network tools.
-  Workbook wallet ownership and private link storage always require individual
-  confirmation, even after switching modes or passing `--yes` to terminal chat.
+  Saving or dissolving an account group, confirming workbook wallet ownership,
+  storing a private link and inspecting a managed document always require
+  individual confirmation. Reading other books requires one decision per answer,
+  even after switching modes or passing
+  `--yes` to terminal chat.
 
 `ai.chat` takes `permission_mode`; `ai.chat.permission_mode`
 (`{target_request_id, permission_mode}`) changes a running chat's mode and
@@ -973,9 +975,11 @@ selected model changes to one that does not offer it;
 Model discovery follows each provider's protocol. Where discovery supplies
 aliases, forward those aliases rather than maintaining versioned model IDs in
 this document. The provider's configured default applies when no model is sent.
-Provider session cursors are kept only in daemon memory and
-are reused only while the visible Kassiber transcript remains unchanged;
-editing or branching starts a clean native provider session.
+The daemon keeps provider session cursors in memory. Only one turn can resume
+a cursor, and only for the same visible transcript. Editing, branching or
+starting a concurrent turn opens a fresh native session. After approving
+other books, the next answer starts from the visible conversation. Hidden
+tool results from the broader read cannot be resumed through a cursor.
 
 ## In-app surface
 
@@ -1271,9 +1275,12 @@ Output modes cover scripting:
   the encrypted database.
 
 For automation, `kassiber chat --yes "..."` approves mutating tool requests for
-that chat session without prompting. Custody review, workbook wallet ownership
-and saving a private workbook link each require a fresh interactive answer to
-the daemon-validated preview.
+that chat session without prompting. Custody review, saving or dissolving an
+account group, workbook wallet ownership and saving a private workbook link
+each require a fresh interactive answer to the daemon-validated preview.
+Sharing the book list and summaries always needs an interactive decision for
+that answer, even with `--yes`. Declining lets the assistant continue with
+the current book. Cancelling stops the turn.
 Neither `--allow-tool`, `/allow`, nor prior session consent bypasses that
 requirement, and non-interactive chat denies these tools. Use the explicit
 `review plan/apply` CLI for externally reviewed artifacts. Prefer the narrower
@@ -1567,6 +1574,13 @@ external services and import new transactions. Automatic refresh results are
 redacted before they enter AI/UI tool metadata; exact backend URLs are not sent
 to the provider. If any source refresh row fails, the maintenance/report-blocker
 path returns a blocking `sync_failed` item instead of saying reports are ready.
+For other tools, the `auto_report_blockers` attachment includes only the readiness
+flag and the sync failure's ID, severity, title, explanation and suggested action.
+It omits source lists, collateral links and other readiness details.
+A later `ui_report_blockers` call in the same turn reads the current stored
+blockers. It skips an already attempted refresh and can omit a failure recorded
+only in the earlier response. A later `ready: true` therefore does not rule
+out that earlier `sync_failed` or establish that the sources are current.
 
 `ui_journals_verify` is a read tool over the [reproducibility check](replay-bundle.md):
 it recomputes the journals in a private in-memory copy and returns statuses,
@@ -1634,6 +1648,12 @@ this chat) or `not_needed` (no consent applies). `ai.chat.tool_consent_required`
 also carries `reversible`, `egresses` and `can_allow_session`, so the card can
 say "can't be undone" or "contacts the network" and hide the chat-wide allow
 for once-only tools.
+
+For the book list and book-set overview the desktop names the provider and
+offers **Include all books** or **Current book only**. When sensitive details
+are visible, the card lists the books in this set from the desktop's local
+snapshot. The choice lasts for the current answer. A timeout keeps the
+assistant in the current book.
 
 The desktop shows a waiting call as a row in the chat's work log, in place of
 its card, rather than a dialog: the daemon's summary, the redacted arguments or
@@ -1719,7 +1739,8 @@ Each desktop chat sends its permission mode as `permission_mode` with every
 `ai.chat`. **Approval** asks before every change. **Auto** lets the daemon
 approve changes that can be undone and stay on this device, and asks before
 network access and anything permanent. **Full access** includes syncs and other network
-actions. It still asks about wallet ownership and private workbook links. New chats start in the mode set at Settings →
+actions. It still asks before saving or dissolving an account group and when confirming
+wallet ownership or private workbook links. New chats start in the mode set at Settings →
 Assistant → **New chats start in** (Auto unless changed). A saved chat reopens in the mode it
 last used, which the UI preferences keep by session id. Switching the mode in
 the model picker's footer while an answer streams sends `ai.chat.permission_mode` for that
@@ -1943,9 +1964,12 @@ matter across tool additions:
   for handoffs. Dataset import requires a validated source/recipe/hash-bound
   preview, full agent access and once-only consent. See
   [chain analysis](local-chain-analysis.md) and [Privacy Mirror](privacy-mirror.md).
-- Cross-book context requires an explicit book-set request within the chat's
-  original workspace. Keep each book's tax/lot scope and mixed fiat values
-  separate. Ordinary health remains active-book scoped.
+- Chat starts in the active book. The first request for `ui.profiles.snapshot`
+  or `ui.workspace.overview.snapshot` pauses before reading. Approval covers
+  both reads for this answer in the original workspace. Declining keeps the
+  answer in the active book. Prompt text never grants access. The assistant's
+  `status` omits database-wide counts. Use `ui.workspace.health` for the
+  active book. Keep each book's tax, lot and fiat figures separate.
 - Report tools return processed journal facts. Rates remain local unless live
   access is enabled; a rate rebuild can complete while journal processing fails,
   and must report those outcomes separately. [Tax and journals](tax.md) owns
@@ -2034,8 +2058,8 @@ restricted to packaged files under `crates/ai/skill_references/`:
 `secrets-and-backup`, `swap-matching`, `troubleshooting`, `verification`, and
 `wallets-backends`.
 
-Tools marked mutating or egressing require consent. Their catalog metadata,
-not a copied list of names, determines the execution path. Reviewed same-asset
+Writes, network requests, managed document inspection and cross-book reads
+require consent. Catalog metadata determines the execution path. Reviewed same-asset
 pairing can express one-to-many or many-to-one ownership hops; cross-asset and
 layer-transition links remain one-to-one on that pairing surface.
 
@@ -2369,7 +2393,10 @@ turn's book and the confirmed payment before writing the file locally.
 The model receives artifact metadata only. The desktop preview stays private.
 
 The export tool's `year` reaches the capital-gains,
-E 1kv and summary exports; for the summary it selects the book's own tax year. Stale journals may also be
+E 1kv and summary exports. For the summary it selects the book's own tax year.
+Summary and wealth reports accept either `wallet` or a non-empty `wallets` list.
+Full reports accept a single `wallet`. Other reports, including E 1kv, reject
+wallet filters so the export cannot silently broaden its scope. Stale journals may also be
 refreshed automatically before read/report tools as local maintenance. Wallet
 sync before report reads is disabled by default; it runs automatically only
 after `ui_maintenance_configure` enables that active-profile setting, or when
@@ -2384,6 +2411,13 @@ Loan review writes (`ui_loans_mark`, `ui_loans_link`, `ui_loans_unmark`) are
 also consent-gated and invalidate journals. Link returns to the corresponding
 pledges before final reporting. Desktop collateral suggestions never create
 marks automatically or add graph addresses to the AI loan tools.
+For `loan_return_unresolved`, a direct call to `ui_report_blockers` includes
+the number of unresolved groups and the first affected transaction's internal
+ID so the assistant can look up the entry. Automatic context reads of the
+same tool keep the warning and suggested action and omit both fields. The
+readiness section of `ui_review_worklist` applies the same restriction whether
+requested explicitly or included by default. Changing a loan still requires
+separate consent.
 
 Suggestion seeding (`ui_btcpay_provenance_suggest`, `ui_source_funds_suggest`)
 is consent-gated too: both upsert unreviewed link rows and commit, so neither
@@ -2474,6 +2508,29 @@ learned from health/report-blocker tools. Denied calls never count as executed
 or as cross-book disclosure. The GUI uses that object and the exact tool payloads to render source
 chips beside the assistant answer, making the result traceable to
 program-derived facts.
+
+### Bitcoin account groups
+
+`ui_wallets_groups_list` reads [display groups](desktop.md#bitcoin-account-groups)
+and their last observed balances. Never add a group balance to its members'
+balances. Treat a null balance as unknown and flag stale observations.
+`ui_wallets_list` includes the optional group ID and label on each member.
+
+Read `ui_wallets_groups_options` with the group ID to edit, or without one
+to create a group. If `activates_group_schema` is true, explain before
+approval that the first save permanently upgrades the entire project
+database. Older Rust builds without group support will no longer open any
+of its books, even after ungrouping. The legacy Python app ignores groups.
+Review the full membership with the user, including unavailable accounts
+that would leave the group. Desktop and terminal chat
+ask for confirmation every time you create, replace or dissolve a group,
+even in Full access. The terminal waits for the consent card so the user
+sees the consequences before deciding. The `ui_wallets_groups_save` and
+`ui_wallets_groups_dissolve` tools require the same selection, revision
+and input version. These local tools use the
+turn's book scope. MCP grants the reads at `read` and edits at `operator`
+once the project supports groups. External agents cannot enable the
+optional table. See [MCP grants](mcp.md).
 
 ### Balance checkpoints
 

@@ -175,6 +175,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.history ui.activity.history ui.activity.stale
     ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
+    ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review
     ui.backends.list ui.backends.options ui.backends.public_defaults
@@ -197,7 +198,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.custody.review.plan ui.transfers.rules.list ui.saved_views.list
     ui.networks.binding ui.networks.inventory ui.networks.plan ui.networks.partition_plan
     ui.profiles.snapshot ui.profiles.settings ui.rates.summary ui.rates.coverage
-    ui.audit.changes_since_last_answer
+    ui.audit.changes_since_last_answer ui.report.blockers.snapshot
     ui.audit.evidence.summary ui.review.worklist ui.maintenance.settings
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
@@ -228,6 +229,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.report.blockers
     ui.rates.latest ui.attachments.add ui.attachments.copy
     ui.attachments.rename ui.attachments.remove ui.wallets.identify_onchain
+    ui.wallets.groups.save ui.wallets.groups.dissolve
     ui.wallets.checkpoints.add ui.wallets.checkpoints.remove
     ui.wallets.checkpoints.import ui.wallets.checkpoints.export ui.wallets.checkpoints.check
     ui.wallets.identify_onchain.cancel
@@ -299,7 +301,7 @@ const DAEMON_ADMIN_KINDS: &str = "
     ui.chat.sessions.delete ui.chat.sessions.clear ui.chat.history.configure
     ui.agent_access.configure ui.agent_access.unlock ui.agent_access.lock
     ui.agent_access.pairing
-    wallets.reveal_descriptor backends.reveal_token daemon.shutdown
+    ui.wallets.output_descriptor wallets.reveal_descriptor backends.reveal_token daemon.shutdown
 ";
 
 fn registry(groups: [(Capability, &'static str); 4]) -> HashMap<&'static str, Capability> {

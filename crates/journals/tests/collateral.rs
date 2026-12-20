@@ -84,7 +84,12 @@ fn confirmed_choices_link_topups_and_releases_atomically() {
         "reports.balance-history",
         &kassiber_envelope::dict::<&str>([]),
     );
-    assert_eq!(report.unwrap_err().code, "loan_return_unresolved");
+    let error = report.unwrap_err();
+    assert_eq!(error.code, "loan_return_unresolved");
+    assert_eq!(
+        to_json(error.details.as_ref().unwrap())["transaction_id"],
+        "back"
+    );
     book_choice(&db, "rest", 0);
     assert!(!needs_review(&db, "p").unwrap());
     assert_eq!(review(&db, "post")["remaining_msat"], "0");
@@ -106,6 +111,49 @@ fn confirmed_choices_link_topups_and_releases_atomically() {
         "SELECT transaction_id, reason, 0 FROM journal_quarantines"
     )
     .is_empty());
+}
+
+#[test]
+fn separate_unlinked_returns_share_one_blocker_with_the_first_target() {
+    let db = fixture();
+    db.execute_batch(
+        "INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,role,created_at)
+         SELECT id,'w','p',id,'collateral_release',occurred_at FROM transactions
+         WHERE id IN ('back','rest')",
+    )
+    .unwrap();
+    let (context, profile) = kassiber_workspace::readiness::scope(&db, None).unwrap();
+    let health = kassiber_workspace::readiness::health(&db, &context, profile.as_ref()).unwrap();
+    let snapshot = kassiber_journals::report_blockers::snapshot(
+        &db,
+        health,
+        kassiber_envelope::dict::<&str>([]),
+    )
+    .unwrap();
+    let data = to_json(&snapshot);
+    assert_eq!(data["ready"], false);
+    let mut items = data["blockers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == "loan_return_unresolved");
+    let item = items.next().unwrap();
+    assert_eq!(item["group_count"], 2);
+    assert_eq!(item["transaction_id"], "back");
+    assert!(items.next().is_none());
+}
+
+#[test]
+fn an_excluded_pledge_opens_the_invalid_entry_even_after_a_return() {
+    let db = fixture();
+    book_choice(&db, "post", 0);
+    book_choice(&db, "back", 0);
+    db.execute("UPDATE transactions SET excluded=1 WHERE id='post'", [])
+        .unwrap();
+    let group = kassiber_transactions::loans::first_unresolved(&db, "p")
+        .unwrap()
+        .unwrap();
+    assert_eq!(group.review_transaction(), Some("post"));
 }
 
 #[test]

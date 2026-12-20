@@ -143,6 +143,23 @@ pub struct Consent {
     pub can_allow_session: bool,
 }
 
+impl Consent {
+    /// Keep the card, notice and screen reader announcement in the same language.
+    pub fn display_summary(&self) -> String {
+        use crate::i18n::t;
+        match self.name.as_str() {
+            "ui.wallets.groups.save" if self.arguments_preview.get("group").is_none() => format!(
+                "{}. {}",
+                t("connections:accountGroups.organize"),
+                t("connections:accountGroups.compatibility")
+            ),
+            "ui.wallets.groups.save" => t("connections:accountGroups.replaceSummary"),
+            "ui.wallets.groups.dissolve" => t("connections:accountGroups.dissolveSummary"),
+            _ => self.summary.clone(),
+        }
+    }
+}
+
 /// A file of this chat as the composer shows it.
 #[derive(Clone, Debug)]
 pub struct ChatFile {

@@ -1,5 +1,19 @@
 {
   "format_version": 1,
+  "bitcoin_accounts": [
+    [
+      "index",
+      "idx_bitcoin_accounts_group",
+      "bitcoin_account_memberships",
+      "CREATE INDEX idx_bitcoin_accounts_group ON bitcoin_account_memberships(profile_id, group_id)"
+    ],
+    [
+      "table",
+      "bitcoin_account_memberships",
+      "bitcoin_account_memberships",
+      "CREATE TABLE bitcoin_account_memberships (wallet_id TEXT PRIMARY KEY NOT NULL REFERENCES wallets(id) ON DELETE CASCADE, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, group_id TEXT NOT NULL, label TEXT NOT NULL, binding TEXT NOT NULL, revision TEXT NOT NULL)"
+    ]
+  ],
   "bank_statements": [
     [
       "index",

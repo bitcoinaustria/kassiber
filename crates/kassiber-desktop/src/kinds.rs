@@ -114,6 +114,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.profiles.switch",
     "ui.profiles.reset_data",
     "ui.report.blockers",
+    "ui.report.blockers.snapshot",
     "ui.reports.capital_gains",
     "ui.reports.explain_capital_gain",
     "ui.reports.summary",
@@ -223,6 +224,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.review.apply",
     "ui.review.request_input",
     "ui.wallets.utxos",
+    "ui.wallets.groups.list",
+    "ui.wallets.groups.options",
+    "ui.wallets.groups.save",
+    "ui.wallets.groups.dissolve",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.remove",
@@ -251,6 +256,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.output_descriptor",
     "ui.wallets.detect_script_types",
     "ui.wallets.identify",
     "ui.wallets.identify_onchain",
@@ -469,6 +475,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.workspace.health"
             | "ui.workspace.overview.snapshot"
             | "ui.wallets.utxos"
+            | "ui.wallets.groups.options"
     ) || kind.ends_with(".list")
         || kind.ends_with(".snapshot")
         || kind.ends_with(".summary")
