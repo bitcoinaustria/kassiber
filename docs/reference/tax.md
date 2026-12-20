@@ -605,6 +605,17 @@ A price override, from the CLI or a review plan's `price_override`, is in
 the book's currency and is stored as exact with that currency, whatever
 currency an unpriced row was imported with.
 
+For a sale, enter either the fiat proceeds or the rate per unit sold.
+Kassiber separates any network fee included in the wallet debit before
+deriving the other value. For example, a debit of 0.0101 BTC including a
+0.0001 BTC fee means 0.0100 BTC sold. Entering EUR 650 in proceeds or
+EUR 65,000 per BTC gives the same proceeds. The fee still consumes
+inventory. This applies to new manual price edits, including Review
+and the transaction editor. Existing prices and imported valuations
+stay as recorded. Check older manual totals against the payment before
+correcting them. Enter only a unit rate if the debit is entirely fees or
+the wallet included a fee without reporting its amount.
+
 Each row explains itself: `category`, `blocks_reports`, the `root` for rows
 that only follow from another transaction, `evidence` and the next `actions`
 (see [why a transaction is quarantined](custody-resolution.md#why-a-transaction-is-quarantined)).
