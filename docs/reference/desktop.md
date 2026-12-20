@@ -458,19 +458,26 @@ Linux use Ctrl in place of ⌘ for these shortcuts.
 
 The menu uses generic labels and local state. **Sync Current Wallet**
 refreshes the open live wallet without processing book journals or pairing
-transfers. Refresh and Full rescan on the wallet page keep their usual
-local journal step. These actions require a daemon that checks the wallet
-ID. If the daemon stops, use **Refresh** on the wallet page to reconnect.
+transfers. On non-exchange wallet pages, Refresh and Full rescan keep their
+usual local journal step. These single-wallet actions require a daemon
+that checks the wallet ID. Book-wide refreshes and exchange API syncs
+use separate commands without this single-wallet ID check.
+
+If the daemon stops, use **Refresh** on the wallet page to reconnect.
 Kassiber rechecks the book, wallet and offline setting before continuing.
-Before resuming a full rescan, it also checks the wallet's backend and
-birthday against the restarted daemon. If they changed, review the wallet
-and start the rescan again. Leaving the wallet or submitting an edit during
-the Bitcoin Core check cancels the pending rescan.
 If you selected an older daemon, restart with the bundled daemon.
-If the wallet name now refers to
-another wallet or matches multiple wallets, refresh the list and check the
-wallet names before trying again. File imports and exchange
-API wallets keep their own controls. **Sync All Wallets** requests a book
+If the wallet name now refers to another wallet or matches multiple
+wallets, refresh the list and check the wallet names before trying again.
+
+Before resuming a full rescan, Kassiber also checks the wallet's backend
+and birthday against the restarted daemon. If they changed, review the
+wallet and start the rescan again. Bitcoin Core's coverage check and the
+rescan are separate steps. Leaving the wallet or submitting an edit during
+the check cancels the pending rescan. If a wallet dialog or Settings is
+open when the check finishes, close it and start the rescan again.
+
+File imports and exchange API wallets keep their own controls.
+**Sync All Wallets** requests a book
 refresh. The existing Cmd/Ctrl+R shortcut also includes configured exchange
 APIs, as described in [Refresh all and reports](#refresh-all-and-reports).
 Opening the menu, navigating and opening import forms never start a sync.

@@ -23,6 +23,26 @@ pub(crate) struct Availability {
     sync: bool,
 }
 
+/// A Core probe can finish while a wallet dialog is open. Share the
+/// dialog checks without treating a routine page refetch as a cancellation.
+pub(super) fn wallet_dialog_open(a: &App) -> bool {
+    let d = &a.wallets.detail;
+    a.ov.add_open
+        || a.wallets.account_groups.editing()
+        || wallets::bulk::reviewing(a)
+        || a.wallets.sources.clear.is_some()
+        || a.wallets.sources.attest.is_some()
+        || a.wallets.checks.card.add.is_some()
+        || a.wallets.node.open_channel.is_some()
+        || d.edit.is_some()
+        || d.delete.is_some()
+        || d.rollback.is_some()
+        || d.archive.is_some()
+        || d.cert.open
+        || d.reveal.is_some()
+        || super::export_open(a)
+}
+
 impl Availability {
     pub(crate) fn of(a: &App) -> Self {
         let d = &a.wallets.detail;
@@ -34,24 +54,10 @@ impl Availability {
             || super::switching_book(a)
             || a.onboarding.identity.is_none()
             || a.onboarding.import_root_error.is_some()
-            || a.ov.add_open
+            || wallet_dialog_open(a)
             || (setup_pending && a.route.path() == "/connections")
             || wallets::add::submitting(a)
-            || a.wallets.account_groups.editing()
-            || wallets::bulk::reviewing(a)
-            || a.wallets.sources.clear.is_some()
-            || a.wallets.sources.attest.is_some()
-            || a.wallets.checks.card.add.is_some()
-            || a.wallets.node.open_channel.is_some()
             || !d.list_reads.is_empty()
-            || d.edit.is_some()
-            || d.delete.is_some()
-            || d.rollback.is_some()
-            || d.archive.is_some()
-            || d.cert.open
-            || d.reveal.is_some()
-            || d.output.is_some()
-            || d.addresses.export.is_some()
         {
             return state;
         }

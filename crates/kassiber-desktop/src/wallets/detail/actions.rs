@@ -1061,6 +1061,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 {
                     Some(t("connections:detail.sync.rescanBirthdayRequired"))
                 }
+                None if app.shell.settings_open || super::menu::wallet_dialog_open(app) => {
+                    Some(t("connections:detail.sync.rescanDialogOpen"))
+                }
                 None => None,
             };
             match blocked {
@@ -1341,6 +1344,55 @@ pub fn take_pending_copy(app: &App, tx: &mut rune::Tx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_probe_rechecks_dialogs_without_cancelling_on_a_book_refresh() {
+        use crate::app::tests::{answer, drop_answers};
+        for case in [
+            "edit", "remove", "reveal", "export", "rollback", "archive", "settings", "refetch",
+        ] {
+            let mut app = super::super::menu::test_wallet();
+            app.wallets.detail.wallets = super::super::Read::Ready(vec![json!({
+                "id":"w", "label":"Test", "backend":{"kind":"bitcoinrpc","name":"local"}
+            })]);
+            sync(&mut app, true);
+            assert!(app.wallets.detail.core_testing);
+            let id = app.pending.keys().next().unwrap().clone();
+            match case {
+                "edit" => open_edit(&mut app),
+                "remove" => open_delete(&mut app),
+                "reveal" => open_reveal(&mut app),
+                "export" => app.wallets.detail.addresses.export = Some(Box::default()),
+                "rollback" => open_rollback(&mut app, json!({"id":"batch"})),
+                "archive" => super::super::archive::open(&mut app),
+                "settings" => app.shell.settings_open = true,
+                "refetch" => {
+                    app.book_generation += 1;
+                    app.wallets.invalidate_page_reads();
+                }
+                _ => unreachable!(),
+            }
+            drop_answers(&mut app);
+            app.daemon_error = None;
+            answer(
+                &mut app,
+                &id,
+                "ui.backends.bitcoinrpc.test",
+                json!({"reachable":true,"pruned":false}),
+            );
+            app.pump();
+            assert!(!app.wallets.detail.core_testing);
+            let rescan = app.sent.iter().any(|(kind, args)| {
+                kind == "ui.wallets.sync_checked" && args["force_full"] == true
+            });
+            assert_eq!(rescan, case == "refetch", "{case}");
+            assert_eq!(
+                app.wallets.detail.sync_error.is_some(),
+                case != "refetch",
+                "{case}"
+            );
+        }
+    }
 
     /// A Full rescan's Bitcoin Core probe that answers after navigating to another wallet starts
     /// nothing there, even when it reports full coverage.
