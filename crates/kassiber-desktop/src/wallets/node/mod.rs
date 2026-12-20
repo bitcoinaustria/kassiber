@@ -109,6 +109,17 @@ fn current(app: &App) -> Option<Conn> {
     super::conn::find(app, &id).filter(Conn::is_node)
 }
 
+pub(super) fn switch(app: &mut App, id: &str, tab: Tab) {
+    let asked = std::mem::take(&mut app.wallets.node.asked);
+    app.wallets.node = State {
+        conn_id: Some(id.to_owned()),
+        tab,
+        fetching: asked.iter().any(|pending| pending == id),
+        asked,
+        ..State::default()
+    };
+}
+
 /// Keeps the state bound to the shown connection; expires the "Copied" label; reads the
 /// balance checks (local, docs/reference/balance-checkpoints.md) a node's warning leads to.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
@@ -120,11 +131,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         changed |= crate::wallets::checks::poll(app, &c);
     }
     if app.wallets.node.conn_id.as_deref() != Some(id.as_str()) {
-        app.wallets.node = State {
-            conn_id: Some(id),
-            asked: std::mem::take(&mut app.wallets.node.asked),
-            ..State::default()
-        };
+        switch(app, &id, Tab::default());
         changed = true;
     }
     if let Some((_, until)) = app.wallets.node.copied {
@@ -232,11 +239,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
 /// Headless: nothing to load (the snapshot waits for a press); bind the state.
 pub fn prime(app: &mut App, c: &Conn) {
     if app.wallets.node.conn_id.as_deref() != Some(c.id.as_str()) {
-        app.wallets.node = State {
-            conn_id: Some(c.id.clone()),
-            asked: std::mem::take(&mut app.wallets.node.asked),
-            ..State::default()
-        };
+        switch(app, &c.id, Tab::default());
     }
 }
 
@@ -317,3 +320,39 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_populated(a, Tab::Overview);
     }),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{answer, drop_answers, quiet_app};
+
+    #[test]
+    fn returning_to_a_refreshing_node_keeps_its_request_until_the_reply() {
+        let mut a = quiet_app();
+        a.locked = false;
+        switch(&mut a, "first", Tab::Overview);
+        sync(&mut a, "first");
+        let id = a.pending.keys().next().unwrap().clone();
+        drop_answers(&mut a);
+
+        switch(&mut a, "other", Tab::Channels);
+        assert!(!a.wallets.node.fetching);
+        switch(&mut a, "first", Tab::Channels);
+        assert!(a.wallets.node.fetching);
+        sync(&mut a, "first");
+        assert_eq!(a.pending.len(), 1);
+
+        let snapshot = json!({"alias": "first"});
+        answer(
+            &mut a,
+            &id,
+            "ui.connections.node.snapshot",
+            snapshot.clone(),
+        );
+        a.pump();
+        assert!(!a.wallets.node.fetching);
+        assert_eq!(a.wallets.node.live, Some(snapshot));
+        sync(&mut a, "first");
+        assert!(a.wallets.node.fetching);
+    }
+}

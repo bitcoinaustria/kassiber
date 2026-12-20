@@ -37,6 +37,14 @@
     "title": "Wallets",
     "addWallet": "Wallet hinzufügen"
   },
+  "sidebar": {
+    "shops": "Shops",
+    "singles": "Einzelne Wallets",
+    "switchWallet": "Wallet wechseln",
+    "hideList": "Wallet-Menü schließen",
+    "all": "Alle Wallets",
+    "more": "Mehr anzeigen"
+  },
   "metrics": {
     "totalBalance": "Gesamtguthaben",
     "walletBalance": "Wallet-Guthaben",
@@ -113,6 +121,16 @@
     "clearAll": "Alle entfernen"
   },
   "table": {
+    "sourceType": {
+      "csv": "Allgemeine CSV-Datei",
+      "json": "Allgemeine JSON-Datei",
+      "binanceSupplemental": "Ergänzende Binance-CSV",
+      "binanceHistory": "Binance-Transaktionsverlauf als CSV",
+      "wasabi": "Wasabi-Export",
+      "samourai": "Samourai (Watch-only)",
+      "cashu": "Cashu-Wallet",
+      "custom": "Eigene Quelle"
+    },
     "balanceOverlap": "Gemeinsamer Outpoint · Wallet-Anteile überschneiden sich",
     "columns": {
       "connection": "Verbindung",

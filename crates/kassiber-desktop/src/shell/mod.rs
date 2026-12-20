@@ -52,6 +52,7 @@ pub(crate) fn animation_delay(
 /// Which shell popup is open (only one at a time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
+    Wallets,
     Search,
     Books,
     UserMenu,
@@ -440,10 +441,11 @@ pub fn go(app: &mut App, href: &str) {
 /// Whether the nav shows as the icon rail: the saved preference, or a window narrower than
 /// 1100 pt (plus a docked side panel) unless the toggle opened it for now.
 pub fn nav_folded(app: &App, cx: &Cx<App>) -> bool {
-    if app.prefs.nav_collapsed {
-        return true;
-    }
-    narrow(app, cx) && !app.shell.nav_peek
+    folded_for(app, narrow(app, cx))
+}
+
+pub(crate) fn folded_for(app: &App, narrow: bool) -> bool {
+    app.prefs.nav_collapsed || (narrow && !app.shell.nav_peek)
 }
 
 pub fn narrow(app: &App, cx: &Cx<App>) -> bool {
@@ -1173,7 +1175,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     layer.extend(crate::art::sunrise_overlay(app, tk));
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
-        body = body.child(sidebar::view(app, tk, folded, layer));
+        body = body.child(sidebar::view(app, cx, tk, folded, layer));
     } else {
         body = body.pl(tk.r(0.375));
     }

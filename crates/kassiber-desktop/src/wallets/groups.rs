@@ -148,6 +148,16 @@ pub fn backend_count(v: &Value) -> usize {
 }
 
 impl Group {
+    /// Search each membership separately. Keep full IDs and server hosts out
+    /// of the sidebar's visible and accessible store names.
+    pub(super) fn search_fields(&self, app: &App) -> [String; 3] {
+        [
+            self.name().to_lowercase(),
+            self.store_id.to_lowercase(),
+            server_label(app, &self.backend).to_lowercase(),
+        ]
+    }
+
     /// The store's name, or its shortened id when setup never recorded one.
     pub fn name(&self) -> String {
         match &self.label {

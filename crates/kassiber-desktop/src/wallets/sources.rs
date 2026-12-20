@@ -29,6 +29,7 @@ pub struct State {
     /// The wallet the read belongs to.
     pub wallet: String,
     pub read: Read<Value>,
+    pub(super) read_ticket: Option<Ticket>,
     /// The book refresh cycle the read follows (`App::book_generation`).
     pub generation: u64,
     /// Check file contents: in flight, and its answer (`same` | `different` | `unknown`).
@@ -271,11 +272,12 @@ pub fn read(app: &mut App, wallet: &str) {
         };
     }
     app.wallets.sources.generation = app.book_generation;
-    app.send(
+    let ticket = app.send_ticket(
         "ui.sources.coverage",
         json!({"wallet": wallet}),
         "wallets.sources.read",
     );
+    app.wallets.sources.read_ticket = Some(ticket);
 }
 
 /// Every frame on a wallet's page: read when the card has none for it, and after each book
@@ -440,8 +442,18 @@ fn submit_clear(a: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.sources.read" => {
+            if !app
+                .wallets
+                .sources
+                .read_ticket
+                .as_ref()
+                .is_some_and(|t| t.answers(app))
+            {
+                return;
+            }
             let shown = coverage::report_shown(app, &r.data);
             let st = &mut app.wallets.sources;
+            st.read_ticket = None;
             st.read = match &r.error {
                 Some(e) => Read::Failed(e.clone()),
                 None => Read::Ready(shown),

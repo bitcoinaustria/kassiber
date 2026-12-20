@@ -649,6 +649,24 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
+Open a wallet or Lightning node to replace the main sidebar links with
+the current book's wallets. The book switcher stays in place. Choose
+**All wallets** to return to the full table and main navigation. The title
+bar's Back button still follows navigation history. In the folded sidebar,
+select the wallet icon to open the switcher.
+
+With four or more wallets the expanded sidebar includes a local filter.
+Combine a wallet name, type or network with a store name, store ID or server
+host and press Enter to open the first visible match. The filter checks each
+store and wallet together, even when several stores share a wallet.
+If a store refresh fails, the sidebar keeps the last known grouping for
+this book. Switching between wallets or between nodes keeps the selected tab.
+After a switch or refresh, the wallet page ignores late results from
+the previous wallet or refresh. The shortcut beside the filter opens app
+search. The full table also supports multi-word wallet search and Enter
+respects its filters and sort order. These actions read local data only.
+Both privacy modes hide the switcher and clear its search.
+
 In Wallets & sources, on-chain wallets open on **Overview**. The balance
 panel shows the wallet's balance, UTXOs, transaction count and date span,
 last sync and backend. Below it, up to four recent transactions open in the
@@ -1861,9 +1879,11 @@ The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-
 reads local BTCPay links when the list mounts and after each book refresh.
 Where a wallet has links, its row names the stores and shows any payment
 methods kept as records only. Hover for all linked stores, backend names
-and IDs. An invoice-only store without a wallet keeps its own section so
-its records remain accessible. In the Stores view, a store with records
-whose wallets are all hidden indicates that its wallet links still exist.
+and IDs. In the table search, combine a store name or ID with a payment
+method kept as records only. This works with or without linked wallets.
+An invoice-only store without a wallet keeps its own section. In the Stores
+view, a store with records whose wallets are all hidden indicates that its
+wallet links still exist.
 
 - **Stores** appears only in books with BTCPay stores.
   It shows a foldable section per store followed by **Other wallets**.
