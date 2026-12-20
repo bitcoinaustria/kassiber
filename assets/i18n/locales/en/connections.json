@@ -1,5 +1,18 @@
 {
   "accountGroups": {
+    "utxos_one": "{{count}} UTXO",
+    "utxos_other": "{{count}} UTXOs",
+    "repeated": "{{name}} · {{n}} records",
+    "matches": "Open all records for this transaction in this account",
+    "filtered": "{{n}} of {{total}} accounts",
+    "filteredBalance": "Filtered",
+    "total": "Total balance",
+    "ambiguous": "The records do not establish an unambiguous net amount.",
+    "noActivity": "No transactions have been recorded for these accounts yet.",
+    "hidden": "Transactions are hidden in privacy mode.",
+    "next": "Next page",
+    "previous": "Previous page",
+    "activityChanged": "Reload the group to see current activity.",
     "loadError": "Could not load the account groups.",
     "count_one": "{{count}} account",
     "count_other": "{{count}} accounts",

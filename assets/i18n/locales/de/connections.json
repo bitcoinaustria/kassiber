@@ -1,5 +1,18 @@
 {
   "accountGroups": {
+    "utxos_one": "{{count}} UTXO",
+    "utxos_other": "{{count}} UTXOs",
+    "repeated": "{{name}} · {{n}} Einträge",
+    "matches": "Alle Einträge zu dieser Transaktion im Konto öffnen",
+    "filtered": "{{n}} von {{total}} Konten",
+    "filteredBalance": "Gefiltert",
+    "total": "Gesamtguthaben",
+    "ambiguous": "Der Nettobetrag lässt sich aus den Buchungen nicht sicher bestimmen.",
+    "noActivity": "Auf diesen Konten sind noch keine Transaktionen gespeichert.",
+    "hidden": "Transaktionen sind im Privatsphäremodus ausgeblendet.",
+    "next": "Nächste Seite",
+    "previous": "Vorherige Seite",
+    "activityChanged": "Lade die Gruppe neu, um die aktuellen Transaktionen zu sehen.",
     "loadError": "Die Kontenzuordnung konnte nicht geladen werden.",
     "count_one": "{{count}} Konto",
     "count_other": "{{count}} Konten",

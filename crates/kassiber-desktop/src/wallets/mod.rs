@@ -100,6 +100,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let path = app.route.path();
     let page = if path == "/imports" {
         imports::view(app, cx, tk, layer)
+    } else if account_groups::route(app).is_some() {
+        account_groups::view(app, cx, tk, layer)
     } else if let Some(id) = route_id(app) {
         match conn::snapshot(app) {
             None => detail::skeleton(tk),
@@ -145,7 +147,7 @@ pub fn on_leave(app: &mut App, from: &str) {
         // `selectedId`, the dialog's source.
         app.wallets.imports = imports::State::default();
     } else if from == "/connections" {
-        app.wallets.account_groups = account_groups::State::default();
+        account_groups::leave(app);
         // `kindFilter`, `statusFilter`, open menus.
         let l = &mut app.wallets.list;
         l.kind = None;
@@ -158,7 +160,8 @@ pub fn on_leave(app: &mut App, from: &str) {
         app.wallets.detail.wallet.clear();
         l.popup = None;
     } else if from.starts_with("/connections/") {
-        if route_id(app).is_none() {
+        account_groups::leave(app);
+        if route_id(app).is_none() && account_groups::route(app).is_none() {
             app.wallets.tree = Default::default();
         }
         app.wallets.detail.leave();
@@ -236,6 +239,12 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn prime(app: &mut App) {
     common::settle(app);
     let path = app.route.path().to_owned();
+    if account_groups::poll(app) {
+        common::settle(app);
+        if account_groups::poll(app) {
+            common::settle(app);
+        }
+    }
     if path == "/imports" {
         imports::prime(app);
     } else if let Some(id) = route_id(app) {

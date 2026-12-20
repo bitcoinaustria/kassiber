@@ -49,7 +49,7 @@ pub(crate) const WALLET_ONLY_SYNC: &str = "wallets.detail.sync_only";
 
 /// Switches from the books pages can leave the previous wallet mounted
 /// until the daemon replies, without setting the shell's switch marker.
-fn switching_book(a: &App) -> bool {
+pub(super) fn switching_book(a: &App) -> bool {
     a.switching()
         || a.shell.switching_profile.is_some()
         || a.pending.values().any(|(_, kind, _)| {

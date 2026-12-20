@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Editor {
-    group: Option<String>,
+    pub(super) group: Option<String>,
     pub loading: Option<Ticket>,
     pub saving: bool,
     pub confirm: bool,
@@ -143,7 +143,7 @@ fn reload(a: &mut App) {
 
 fn save(a: &mut App) {
     let state = &a.wallets.account_groups;
-    if !state.current(a) {
+    if !state.current(a) || !state.editor_on_route(a) {
         return;
     }
     let Some((kind, args)) = state.editor.as_ref().and_then(Editor::request) else {
@@ -186,6 +186,9 @@ pub(super) fn reply(a: &mut App, tag: &str, r: &Reply) {
         return;
     }
     a.wallets.account_groups = State::default();
+    if r.data["dissolved"] == true && route(a).is_some() {
+        a.navigate("/connections");
+    }
     a.refresh_reads();
     a.toast(
         ToastTone::Success,
@@ -443,7 +446,7 @@ mod tests {
 
     fn editing() -> App {
         let mut a = quiet_app();
-        a.route = Route("/connections".into());
+        a.route = Route("/connections?accounts=g".into());
         a.prefs.privacy = Privacy::Normal;
         a.reads.insert(
             "ui.profiles.snapshot".into(),

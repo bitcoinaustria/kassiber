@@ -129,6 +129,10 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn invalidate_accounts(&mut self) {
+        self.cache.get_mut().entry = None;
+    }
+
     fn active_sort(&self, tax_col: bool) -> Option<(SortKey, bool)> {
         self.sort
             .filter(|(key, _)| tax_col || *key != SortKey::TaxFree)
@@ -405,12 +409,25 @@ fn total_btc(app: &App, conns: &[Conn]) -> f64 {
 fn open_first_result(app: &mut App, tx: &mut Tx) {
     if app.locked
         || app.route.path() != "/connections"
+        || super::account_groups::route(app).is_some()
         || app.wallets.list.query.text.trim().is_empty()
     {
         return;
     }
     let list = prepare_list(app);
+    let query = app.wallets.list.query.text.trim().to_lowercase();
     for row in &list.display_rows {
+        if let DisplayRow::Accounts { id, collapsed, .. } = row
+            && (*collapsed
+                || super::account_groups::groups(app).iter().any(|g| {
+                    g.group == *id
+                        && super::tree::matches_terms(&[g.label.to_lowercase()], &[], &query)
+                }))
+        {
+            super::account_groups::open(app, id);
+            tx.scroll_to_instant("app-main", 0., 0.);
+            return;
+        }
         if let DisplayRow::Wallet { conn_idx, .. } = row {
             app.navigate(&format!("/connections/{}", list.conns[*conn_idx].id));
             tx.scroll_to_instant("app-main", 0., 0.);
@@ -419,7 +436,7 @@ fn open_first_result(app: &mut App, tx: &mut Tx) {
     }
 }
 
-fn in_archive(c: &Conn) -> bool {
+pub(super) fn in_archive(c: &Conn) -> bool {
     c.deprecated
         && c.balance == 0.0
         && !matches!(c.status.as_str(), "error" | "syncing")
@@ -440,6 +457,7 @@ const VIRTUAL_THRESHOLD: usize = 48;
 
 #[derive(Clone, PartialEq, Eq)]
 struct ListKey {
+    accounts: Option<u64>,
     overview_rev: u64,
     backends_rev: u64,
     frozen: bool,
@@ -460,6 +478,7 @@ impl ListKey {
     fn from_app(app: &App) -> Self {
         let st = &app.wallets.list;
         Self {
+            accounts: super::account_groups::cache_key(app),
             overview_rev: app.reads.revision("ui.overview.snapshot"),
             backends_rev: app.reads.revision("ui.backends.settings.list"),
             frozen: coverage::frozen(app),
@@ -479,7 +498,8 @@ impl ListKey {
 
     fn matches(&self, app: &App) -> bool {
         let st = &app.wallets.list;
-        self.overview_rev == app.reads.revision("ui.overview.snapshot")
+        self.accounts == super::account_groups::cache_key(app)
+            && self.overview_rev == app.reads.revision("ui.overview.snapshot")
             && self.backends_rev == app.reads.revision("ui.backends.settings.list")
             && self.frozen == coverage::frozen(app)
             && self.kind == st.kind
@@ -498,6 +518,11 @@ impl ListKey {
 
 #[derive(Clone)]
 enum DisplayRow {
+    Accounts {
+        id: String,
+        shown: usize,
+        collapsed: bool,
+    },
     GroupHeader {
         group_idx: usize,
         members_empty: bool,
@@ -524,6 +549,7 @@ enum DisplayRow {
 impl DisplayRow {
     fn key(&self, conns: &[Conn], groups: &[groups::Group]) -> String {
         match self {
+            DisplayRow::Accounts { id, .. } => format!("wallets-account-{id}"),
             DisplayRow::GroupHeader { group_idx, .. } => {
                 format!("wallets-vgroup-{}", groups[*group_idx].key)
             }
@@ -557,6 +583,7 @@ struct PreparedList {
     needs_count: usize,
     has_archive: bool,
     shown_indices: Vec<usize>,
+    wallet_count: usize,
     all_groups: Vec<groups::Group>,
     tax_col: bool,
     tax_ids: HashSet<String>,
@@ -646,6 +673,11 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
     let all_groups = st.groups.as_ref().map(groups::parse).unwrap_or_default();
     let query = st.query.text.trim().to_lowercase();
     let searching = !query.is_empty();
+    let accounts = super::account_groups::groups(app);
+    let parents: HashMap<_, _> = accounts
+        .iter()
+        .flat_map(|g| g.accounts.iter().map(move |c| (c.wallet.as_str(), g)))
+        .collect();
     let filtering = st.kind.is_some()
         || st.status.is_some()
         || st.archived_only
@@ -715,7 +747,11 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         shown_indices.retain(|&idx| {
             let c = &conns[idx];
             links.contains_key(c.id.as_str())
-                || (st.server.is_empty() && super::tree::matches(c, &[], &query))
+                || (st.server.is_empty()
+                    && match parents.get(c.id.as_str()) {
+                        Some(g) => super::tree::matches(c, &[g.label.to_lowercase()], &query),
+                        None => super::tree::matches(c, &[], &query),
+                    })
         });
     }
 
@@ -808,13 +844,6 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
             display_rows.push(DisplayRow::RecordsLine { group_idx: gi });
         }
     }
-    let rest: Vec<usize> = active_indices
-        .into_iter()
-        .filter(|&ci| !grouped.contains(conns[ci].id.as_str()))
-        .collect();
-    if any_group && !rest.is_empty() {
-        display_rows.push(DisplayRow::OthersHeader);
-    }
     let mut wallet = |conn_idx: usize, last| DisplayRow::Wallet {
         conn_idx,
         member: None,
@@ -826,6 +855,45 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
             .collect(),
         last,
     };
+    // Only the table count folds accounts into their parent. Each real
+    // wallet still participates once in totals, filters and bulk actions.
+    let mut wallet_count = shown_indices.len();
+    let mut by_parent: HashMap<&str, Vec<usize>> = HashMap::new();
+    if st.server.is_empty() && !accounts.is_empty() {
+        for &idx in &active_indices {
+            let id = conns[idx].id.as_str();
+            if let Some(parent) = parents.get(id)
+                && !grouped.contains(id)
+            {
+                by_parent.entry(&parent.group).or_default().push(idx);
+            }
+        }
+        for g in accounts {
+            let Some(members) = by_parent.get(g.group.as_str()) else {
+                continue;
+            };
+            wallet_count -= members.len() - 1;
+            let collapsed = st.collapsed.contains(&format!("account:{}", g.group));
+            display_rows.push(DisplayRow::Accounts {
+                id: g.group.clone(),
+                shown: members.len(),
+                collapsed,
+            });
+            for &idx in members {
+                grouped.insert(conns[idx].id.as_str());
+                if !collapsed {
+                    display_rows.push(wallet(idx, false));
+                }
+            }
+        }
+    }
+    let rest: Vec<usize> = active_indices
+        .into_iter()
+        .filter(|&ci| !grouped.contains(conns[ci].id.as_str()))
+        .collect();
+    if any_group && !rest.is_empty() {
+        display_rows.push(DisplayRow::OthersHeader);
+    }
     let n = rest.len();
     display_rows.extend(
         rest.into_iter()
@@ -852,6 +920,7 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         needs_count,
         has_archive,
         shown_indices,
+        wallet_count,
         all_groups,
         tax_col,
         tax_ids,
@@ -1453,7 +1522,7 @@ fn close_popup(a: &mut App) {
 
 /// `WalletsFilters`: the heading, its count, the Filters menu and the active chips.
 fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &PreparedList) -> El {
-    let count = prepared.shown_indices.len();
+    let count = prepared.wallet_count;
     let groups = &prepared.all_groups;
     let needs_count = prepared.needs_count;
     let has_archive = prepared.has_archive;
@@ -2168,6 +2237,11 @@ fn build_display_row(
     let conns = &prepared.conns;
     let store_groups = &prepared.all_groups;
     match row_spec {
+        DisplayRow::Accounts {
+            id,
+            shown,
+            collapsed,
+        } => super::account_groups::header(app, tk, id, *shown, *collapsed),
         DisplayRow::GroupHeader {
             group_idx,
             members_empty,
@@ -2988,7 +3062,7 @@ pub fn skeleton(tk: &Tk) -> El {
 /// A chosen period (`?period=`) reads its own coverage (a local read; today's rides with the
 /// overview), again after each book refresh cycle.
 pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
-    let listing = app.route.path() == "/connections";
+    let listing = app.route.path() == "/connections" && super::account_groups::route(app).is_none();
     if app.locked || (!listing && !super::tree::visible(app)) {
         return false;
     }
@@ -3080,7 +3154,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 
 /// Escape closes the Filters menu (the submenu first, as Radix does).
 pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if app.route.path() != "/connections" {
+    if app.route.path() != "/connections" || super::account_groups::route(app).is_some() {
         return false;
     }
     if matches!(ev.key, Key::Escape) {
@@ -3575,6 +3649,30 @@ mod tests {
             id: label.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn local_search_includes_the_group_but_keeps_real_wallets_for_totals() {
+        let mut a = crate::app::tests::quiet_app();
+        super::super::account_groups::grouped_book(&mut a);
+        let all = prepare_list(&a);
+        assert_eq!(all.wallet_count, 2);
+        assert_eq!(all.shown_indices.len(), 3);
+        a.wallets.list.collapsed.insert("account:g".into());
+        let folded = prepare_list(&a);
+        assert_eq!(folded.display_rows.len(), 2);
+        assert_eq!(all.shown_indices, folded.shown_indices);
+        a.wallets.list.collapsed.clear();
+        a.wallets.list.query = rune::TextEdit::new("family savings");
+        let filtered = prepare_list(&a);
+        assert_eq!(filtered.shown_indices.len(), 1);
+        assert_eq!(filtered.conns[filtered.shown_indices[0]].id, "b");
+        assert!(matches!(
+            filtered.display_rows.first(),
+            Some(DisplayRow::Accounts { shown: 1, .. })
+        ));
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        assert!(prepare_list(&a).display_rows.is_empty());
     }
 
     #[test]

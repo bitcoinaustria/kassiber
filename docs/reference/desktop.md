@@ -1728,8 +1728,24 @@ Use `--cli ...` for any other symlink or executable name.
 ## Bitcoin account groups
 
 In **Wallets → Bitcoin account groups → Group accounts**, name a wallet and
-select two to 256 existing accounts. Expand a group to open an account or
-choose **Manage** to rename the group, change its members or ungroup it.
+select two to 256 existing accounts. Select the group name to see the balance,
+the share held by each account and their combined Bitcoin activity. Choose
+**Manage** there to rename the group, change its members or ungroup it.
+The arrow in the wallet list folds or expands the accounts. Local search
+matches group names together with account terms. A filtered group shows
+how many accounts match and omits the combined balance. Only individual
+wallets contribute to book totals and have sync actions.
+
+Select an account to see its wallet. Switch accounts in the sidebar to
+keep the current tab when available. The wallet's back arrow returns to
+the group, and the group's back arrow returns to all wallets.
+
+Activity shows up to 25 transactions per page. Matching Bitcoin transaction
+IDs share a row. Expand it to inspect each account's observation. Repeated
+observations in one account open all matches. Ambiguous movements have no
+net amount. Grouping changes neither ownership nor tax treatment. Reload
+after a membership or book change to start again with current activity.
+
 Each account can belong to one group in its book. The editor offers active
 Bitcoin descriptor and xpub accounts with matching receive and change
 branches on the book's bound network. It excludes file imports, BTCPay
