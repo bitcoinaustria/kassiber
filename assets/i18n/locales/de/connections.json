@@ -1,5 +1,6 @@
 {
   "inbox": {
+    "title": "Smart Import",
     "batch": {
       "plan": "Importplan",
       "finished": "Import abgeschlossen",
