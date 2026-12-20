@@ -4,8 +4,8 @@
 //! The layout is the web's exactly (1500 × span virtual canvas, 1 scene unit = 100 px,
 //! mempool's band of 100 px). The scene is orthographic and nearly planar (ribbons are
 //! 0.07 deep, coins at most 0.5), so it is drawn by rotating every vertex with the same
-//! pitch/yaw pivot and projecting orthographically: ribbons with a static glass
-//! gradient and silver edges;
+//! pitch/yaw pivot and projecting orthographically: smoked glass ribbons with static
+//! silver edges;
 //! coins as shaded boxes (visible faces only, painter-sorted); the collar as a tube loop split
 //! into a back half (behind the ribbons) and a front half. What it cannot do: transmission,
 //! refraction, clearcoat reflections of the room environment and tone mapping.
@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use rune::color::hex;
-use rune::{Color, LineCap, Shape, ShapeGradient};
+use rune::{Color, LineCap, Shape};
 
 use super::data::Payload;
 use super::geometry::{self, Line, Opts};
@@ -443,33 +443,12 @@ fn h(s: &str) -> Color {
     hex(s).expect("colour")
 }
 
-/// One continuous fill per ribbon. Project the span onto a tilted light axis
-/// so the reflection stays between the ring and the coin even on a steep bend.
-fn glass_gradient(ring: [f32; 2], coin: [f32; 2], dark: bool, frosted: bool) -> ShapeGradient {
-    let (base, reflection, end) = match (dark, frosted) {
-        (true, false) => ("#37383a", "#747679", "#242527"),
-        (false, false) => ("#56575a", "#85868a", "#353638"),
-        (true, true) => ("#a2a3a6", "#bcbdbf", "#818285"),
-        (false, true) => ("#bfc1c5", "#e0e1e3", "#9d9fa3"),
-    };
-    let (base, reflection, end) = (h(base), h(reflection), h(end));
-    let tilt = 0.48;
-    let dx = (coin[0] - ring[0] + tilt * (coin[1] - ring[1])) / (1.0 + tilt * tilt);
-    let blur = if frosted { 0.12 } else { 0.012 };
-    ShapeGradient::linear(
-        ring,
-        [ring[0] + dx, ring[1] + tilt * dx],
-        [
-            (0.0, base),
-            (0.23 - blur, base),
-            (0.23 + blur, reflection),
-            (0.32 + blur, reflection.mix(end, 0.15)),
-            (0.60, end),
-            (0.68, end.mix(base, 0.75)),
-            (0.76, end),
-            (1.0, end),
-        ],
-    )
+/// A soft light along the inside of a curved edge. The inset is half the stroke width.
+fn inner_edge(edge: &[[f32; 2]], opposite: &[[f32; 2]], inset: f32) -> Vec<[f32; 2]> {
+    edge.iter()
+        .zip(opposite)
+        .map(|(a, b)| [a[0] + (b[0] - a[0]) * inset, a[1] + (b[1] - a[1]) * inset])
+        .collect()
 }
 
 fn shade(c: Color, light: f64) -> Color {
@@ -772,11 +751,7 @@ impl Draw<'_> {
         let front_n = [0.0, 0.0, 1.0];
         let facing = cam.normal_z(front_n) >= 0.0;
         let face_z = if facing { d } else { -d };
-        let rim = if self.dark {
-            h("#e5e6e8")
-        } else {
-            h("#414245")
-        };
+        let rim = h("#dce4ef");
         let depths: Vec<f64> = sc
             .ribbons
             .iter()
@@ -813,8 +788,7 @@ impl Draw<'_> {
                 };
                 shape = shape.fill(face, gold.alpha(if r.estimated { 0.55 } else { 0.88 }));
             } else if px < 3.0 || r.thickness < EDGED || r.points.len() <= 2 {
-                // Rune slices gradients into triangles. Also gate on scene
-                // thickness to keep a large fan cheap even when maximized.
+                // Skip edge strokes on hairlines and large fans even when maximized.
                 let ink = if r.estimated {
                     h("#acadb0")
                 } else if self.dark {
@@ -824,15 +798,46 @@ impl Draw<'_> {
                 };
                 shape = shape.fill(face, ink);
             } else {
-                let project = |[x, y]: [f64; 2]| cam.project([x, y, face_z]).0;
-                let ring = project(r.points[r.points.len() - 1]);
-                let coin = project(r.points[0]);
-                shape =
-                    shape.fill_gradient(face, glass_gradient(ring, coin, self.dark, r.estimated));
-                let width = (0.024 * ppu).clamp(0.65, 1.6) as f32;
+                // A flat face avoids the visible steps of CPU gradient tessellation.
+                let ink = match (self.dark, r.estimated) {
+                    (true, false) => "#25282c",
+                    (false, false) => "#535558",
+                    (true, true) => "#9b9da1",
+                    (false, true) => "#b9bbbe",
+                };
+                shape = shape.fill(face, h(ink));
+                // Both paths start at the coin. The upper edge swaps sides at the collar.
+                let (top, bottom) = if lf[0][1] <= rf[0][1] {
+                    (lf, rf)
+                } else {
+                    (rf, lf)
+                };
+                let width = (px * 0.055).clamp(0.65, 2.2);
+                let strength = if self.dark { 1.0 } else { 0.55 };
+                if px >= 10. {
+                    for (edge, opposite, inset, opacity) in [
+                        (&top, &bottom, 0.11, 0.045),
+                        (&top, &bottom, 0.05, 0.115),
+                        (&bottom, &top, 0.05, 0.065),
+                    ] {
+                        shape = shape.stroke_with(
+                            inner_edge(edge, opposite, inset),
+                            false,
+                            px * inset * 2.,
+                            LineCap::Butt,
+                            rim.alpha(opacity * strength),
+                        );
+                    }
+                }
                 shape = shape
-                    .stroke_with(lf, false, width, LineCap::Butt, rim.alpha(0.82))
-                    .stroke_with(rf, false, width, LineCap::Butt, rim.alpha(0.60));
+                    .stroke_with(top, false, width, LineCap::Butt, rim.alpha(0.70 * strength))
+                    .stroke_with(
+                        bottom,
+                        false,
+                        width,
+                        LineCap::Butt,
+                        rim.alpha(0.32 * strength),
+                    );
             }
             if self.highlight == Some(r.part.as_str()) {
                 let sleeve = if r.fee {

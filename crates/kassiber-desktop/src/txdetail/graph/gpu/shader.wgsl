@@ -221,7 +221,8 @@ fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     // common collar on both sides, never tracing one input into an output.
     let x = o.uv.x;
     let y = o.uv.y;
-    let dark = f.optics.x;
+    // Input and output meshes wind in opposite directions. Light the screen-facing top edge of both.
+    let orientation = select(1.0, -1.0, dpdy(y) > 0.0);
     let phase = f.optics.y;
     let dist = x - (phase * 1.55 - 0.26);
     let sweep = exp(-dist * dist * 58.0);
@@ -229,15 +230,16 @@ fn fs_glass(o: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         c += vec3<f32>(0.27) * (0.42 + sweep);
     } else if (o.mat < 2u) {
         let frost = o.mat == 1u;
-        let edge = smoothstep(0.75, 0.99, abs(y));
-        let pane = x + 0.07*y;
-        let blur = select(0.012, 0.12, frost);
-        let reflection = smoothstep(0.23-blur, 0.23+blur, pane) * (1.0-smoothstep(0.24, 0.59, pane));
-        let glint = exp(-pow(abs(pane - 0.68) / (0.031 + blur), 2.0));
-        let glass = c * select(mix(0.56, 0.23, dark), mix(0.64, 0.48, dark), frost);
-        let silver = vec3<f32>(0.96, 0.98, 1.0);
-        c = glass + silver * (0.032*(1.0-x) + 0.14*reflection + 0.045*glint);
-        c += silver * (0.24*sweep + edge * mix(0.05, 0.53, dark) * (0.6 + reflection));
+        let u = abs(y);
+        let silver = vec3<f32>(0.88, 0.93, 1.0);
+        let sky = 0.5 + 0.5 * y * orientation;
+        let rim = smoothstep(0.87, 0.998, u);
+        let inner = pow(u, 5.0) * (0.037 + 0.064 * sky);
+        // The light theme transmits a brighter background through the glass.
+        let dark = f.optics.x;
+        let face = c * select(mix(0.56, 0.148, dark), mix(0.64, 0.425, dark), frost);
+        let depth = 0.018 + 0.026 * sky * sky + 0.013 * (1.0-x);
+        c = face + silver * (depth + inner + rim * (0.145 + 0.26 * sky) * mix(0.24, 1.0, dark) + (0.02 + 0.10*rim)*sweep);
     }
     return vec4<f32>(neutral(c), 1.0);
 }

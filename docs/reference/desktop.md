@@ -600,7 +600,7 @@ which transaction is being edited.
 
 The pixel link between the two wallets uses their network colours. When
 you switch sides, a highlight travels towards the selected wallet. On the GPU
-a reflection spreads from the centre of the new graph across both sides.
+a brief highlight follows the ribbon edges out from the centre of the new graph.
 Both effects settle in under half a second and respect reduced motion.
 
 Expand the graph to use the page width. Escape or the upper-right restore
@@ -631,8 +631,8 @@ same shape instead of growing into a tall column of hairlines; the list below
 keeps every leg. It is seen from one fixed angle and does not turn. The
 smoked glass ribbons meet in a slim glass ring. A transaction spends all its inputs
 together. Their order does not say which input paid which output. Orange blocks
-mark your wallets. The CPU fallback uses a static reflection in place of the GPU
-lighting effects. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
+mark your wallets. The upper edges of the ribbons catch more light than the lower
+edges. The CPU fallback keeps this lighting static. Frosted ribbons carry no known amount, and hidden values give every leg an equal share
 of the same shape. The info button shows the legend for the current drawing.
 Inputs and outputs are listed below the graph, side by side when space permits. An input whose coin a row in this book
 created, and an output this book later spent, open that row in place: the book's
