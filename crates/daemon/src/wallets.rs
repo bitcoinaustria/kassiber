@@ -12,6 +12,7 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.utxos",
     "ui.wallets.create",
     "ui.wallets.preview_descriptor",
+    "ui.wallets.read_public_export",
     "ui.wallets.output_descriptor",
     "ui.wallets.update",
     "ui.wallets.delete",
@@ -47,6 +48,43 @@ pub(super) fn handle(
             .as_ref()
             .expect("opened")
             .wallet_utxos(args, daemon.runtime_config.default_backend.as_deref())?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            false,
+        ));
+    }
+    if kind == "ui.wallets.read_public_export" {
+        use kassiber_wallets::public_reader;
+        let args = args.unwrap_or(&Value::Null);
+        let invalid = || {
+            AppError::new(
+                "validation",
+                "Select one public wallet export for this Bitcoin network",
+            )
+        };
+        let binding = daemon
+            .book_mut()?
+            .service("ui.networks.binding", &dict::<&str>([]))?;
+        let network = if get(&binding, "state") == Some(&s("unbound")) {
+            "main"
+        } else {
+            match get(&binding, "environment") {
+                Some(Value::Str(v)) => v.as_str().ok_or_else(invalid)?,
+                _ => return Err(invalid().into()),
+            }
+        };
+        let file = crate::imports::optional_string(args, "source_file")?;
+        let input = crate::imports::optional_string(args, "wallet_material")?;
+        let script = crate::imports::optional_string(args, "script_type")?;
+        let accounts = match (file, input) {
+            (Some(path), None) if script.is_none() => {
+                public_reader::read_file(std::path::Path::new(&path), network)
+            }
+            (None, Some(text)) => public_reader::read(text.as_bytes(), network),
+            _ => None,
+        }
+        .ok_or_else(invalid)?;
+        let payload = kassiber_wallets::review_public(accounts, network, script.as_deref())?;
         return Ok((
             Some(with_request_id(success(kind, payload), request_id)),
             false,
@@ -370,11 +408,17 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     }
     if let Some(material) = material {
         let single = crate::imports::optional_string(args, "script_type")?;
-        let mut options = json!({"script_type":single});
+        let mut options = json!({"script_type":single,"chain":c["chain"],"network":c["network"],
+          "change_descriptor":c["change_descriptor"]});
         if let Some(types) = types {
             options["script_types"] = types.clone();
         }
         let m = material::normalize(&material, &options).map_err(descriptors::Error::into_app)?;
+        if m["descriptor_source"] == "bsms"
+            && c.get("descriptor").is_some_and(|r| r != &m["descriptor"])
+        {
+            return Err(AppError::new("validation", "BSMS descriptor override"));
+        }
         if !update {
             if let Some(network) = m.get("network") {
                 if let Some(explicit) = config::optional_text(c.get("network")) {

@@ -477,3 +477,41 @@ fn public_output_requires_the_active_book_and_returns_only_a_checked_policy() {
         assert!(!format!("{refused:?}").contains("PRIVATE_MARKER"));
     }
 }
+
+#[test]
+fn public_wallet_review_requires_scope_and_projects_only_the_checked_account() {
+    const KIND: &str = "ui.wallets.read_public_export";
+    let desk = Desk::new("desktop_sources_unrecorded");
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let file = desk.base.path().join("export.json");
+    let policy = "wpkh(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798)";
+    let write = |v: serde_json::Value| std::fs::write(&file, v.to_string()).unwrap();
+    write(serde_json::json!({"descriptor":policy,"label":"PRIVATE_MARKER"}));
+    let scope = serde_json::json!({"workspace_id":"w","profile_id":"p"});
+    let args = serde_json::json!({"source_file":file,"expected_scope":scope});
+    let result = desk.ask(KIND, &args.to_string());
+    let Some(Value::List(accounts)) = get(data(&result), "accounts") else {
+        panic!("missing public accounts")
+    };
+    assert_eq!(accounts.len(), 1);
+    let account = &accounts[0];
+    assert_eq!(get(account, "script").and_then(text), Some("P2WPKH"));
+    let checked = get(account, "wallet_material").and_then(text).unwrap();
+    assert!(checked.starts_with(&format!("{policy}#")));
+    assert!(!format!("{result:?}").contains("PRIVATE_MARKER"));
+    for bad in [
+        serde_json::json!({"source_file":file}),
+        serde_json::json!({"source_file":file,"expected_scope":{"profile_id":"other","workspace_id":"w"}}),
+        serde_json::json!({"source_file":file,"expected_scope":scope,"wallet_material":policy}),
+    ] {
+        assert_eq!(kind_of(&desk.ask(KIND, &bad.to_string())), "error");
+    }
+    write(serde_json::json!({"descriptor":policy,"seed":"PRIVATE_MARKER"}));
+    let refused = desk.ask(KIND, &args.to_string());
+    assert_eq!(kind_of(&refused), "error");
+    assert!(!format!("{refused:?}").contains("PRIVATE_MARKER"));
+    let create = serde_json::json!({"kind":"descriptor","label":"Reviewed","chain":"bitcoin","network":get(data(&result),"network").and_then(text),"wallet_material":checked,"expected_scope":scope});
+    let saved = desk.ask("ui.wallets.create", &create.to_string());
+    data(&saved);
+    assert!(!format!("{saved:?}").contains(policy));
+}
