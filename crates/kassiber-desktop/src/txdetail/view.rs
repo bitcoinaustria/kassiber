@@ -1001,6 +1001,8 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
             .unwrap_or(app.shell.window_w),
     );
     let width = (!sheet).then(|| dock_width(app, cx));
+    // The body mounts listboxes while it builds. Insert the sheet below them.
+    let panel_layer = layer.len();
     let mut panel = col()
         .key("txd-panel")
         .role("complementary")
@@ -1034,12 +1036,14 @@ pub fn dock(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
         }
     }
     let Some(w) = width else {
-        layer.push(
+        layer.insert(
+            panel_layer,
             crate::shell::sheet_backdrop(tk, "txd-sheet-scrim")
                 .on_press(super::close)
                 .role("none"),
         );
-        layer.push(
+        layer.insert(
+            panel_layer + 1,
             row()
                 .key("txd-sheet-layer")
                 .pin(
@@ -1279,7 +1283,7 @@ mod tests {
         let mut spec =
             rune::AppSpec::new("detail", size, crate::app::tests::quiet_app, |app, cx| {
                 let mut layer = vec![];
-                let panel = dock(app, cx, &app.tk(), &mut layer).unwrap();
+                let panel = dock(app, cx, &app.tk(), &mut layer);
                 // During expansion the page contents can still have their pre-resize width.
                 let main = col().key("app-main").w_full().min_w(if app.graph.expanded {
                     850.
@@ -1291,7 +1295,7 @@ mod tests {
                     .w_full()
                     .h_full()
                     .child(col().grow(1.).w(0.).min_w(0.).child(main))
-                    .child(panel);
+                    .children(panel);
                 rune_kit::root(page, layer)
             });
         spec.on_key = Some(crate::txdetail::on_key);
@@ -1485,6 +1489,47 @@ mod tests {
                 assert!(rt.find("txd-rate-change").is_none());
             }
         }
+    }
+
+    #[test]
+    fn narrow_sheet_keeps_price_and_exclusion_choices_interactive() {
+        let mut rt = detail_window_at((800., 840.));
+        rt.click("txd-tab-pricing");
+        rt.frame(1. / 60.);
+        rt.click("txd-price-source");
+        rt.frame(1. / 60.);
+        // Rune can lift an anchored list for a direct click even when the
+        // sheet follows it. Its dismiss target must also be above the sheet.
+        let elements = rt.elements();
+        let position = |key: &str| {
+            elements
+                .iter()
+                .position(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        assert!(position("txd-sheet-layer") < position("txd-price-source-scrim"));
+        assert!(position("txd-price-source-scrim") < position("txd-price-source-menu"));
+        rt.click("txd-price-source-opt-manual_override");
+        rt.frame(1. / 60.);
+        let o = rt.state.detail.open.as_ref().unwrap();
+        assert_eq!(
+            o.draft.pricing_source_kind.as_deref(),
+            Some("manual_override")
+        );
+        assert!(o.select.is_none());
+        assert!(rt.find("txd-manual-price").is_some());
+        rt.update(|a, _| super::super::exclusion::toggle(a.detail.open.as_mut().unwrap()));
+        rt.frame(1. / 60.);
+        rt.click("txd-reasons");
+        rt.frame(1. / 60.);
+        rt.click("txd-reasons-opt-duplicate");
+        rt.frame(1. / 60.);
+        let o = rt.state.detail.open.as_ref().unwrap();
+        assert_eq!(
+            o.exclude_reason.text,
+            t("transactions:sheet.banner.reasons.duplicate")
+        );
+        assert!(o.select.is_none());
     }
 
     #[test]
