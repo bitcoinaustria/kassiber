@@ -844,9 +844,9 @@ Earlier gaps stay marked and the basis line stops at the gap.
 Review labels these payments as awaiting confirmation.
 A wallet sync after confirmation can clear the hold. Report checks still apply.
 
-For other incomplete histories the fiat portfolio card turns amber
-and shows an Incomplete or Outdated badge instead of the "vs cost basis"
-percentage. It names the BTC without cost basis and links to Review, or to
+For other incomplete histories the fiat portfolio card shows one amber
+explanation in place of the percentage. It names the BTC without cost
+basis when available and links to Review, or to
 Journals when stale. The holdings header and chart summary drop their unrealized
 percentage. Chart points from the first gap on show cost basis, average cost, and
 unrealized as "—" with an explanation, the average-cost line stops there, and
@@ -859,11 +859,11 @@ the page that resolves it.
 Without a market rate, fiat values show "—"
 instead of €0 or -100 %. Custody gaps and missing prices also show in the
 readiness pill. Book-set rows get a per-book badge, and
-the fiat total says how many books are incomplete. Reports marks cost basis,
-gain/loss, and indicative tax as Provisional while journals are stale or
-quarantines, custody gaps, or missing prices exist, and names the cause with a
-link to the page that resolves it. Reports copy stays English under the
-deferred reporting-language policy in [i18n.md](i18n.md).
+the fiat total says how many books are incomplete. Reports marks the
+period **Provisional** once for all figures while journals are stale or
+quarantines, custody gaps, or missing prices exist. The notice links to
+the page that resolves the cause. A blocked export with the same quarantine
+count for that year keeps the affected rows and actions together in Exports.
 
 **Where did this come from?** in a transaction's menu or detail opens
 **Source of funds** directly on **Trace & resolve** for the full selected
