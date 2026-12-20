@@ -1117,11 +1117,6 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
     let mut input = rune_kit::TextInput::new(&app.settings.query)
         .label(t("settings:nav.findLabel"))
         .placeholder(t("settings:nav.find"))
-        .plain()
-        .height(tk.r(2.))
-        .leading_icon(&I::SEARCH)
-        .leading_icon_size(tk.r(1.))
-        .text_style(tk.tsm(500.))
         .on_edit(|a: &mut App| &mut a.settings.query)
         .on_change(|a: &mut App, tx: &mut Tx| {
             a.settings.query_selection = 0;
@@ -1141,13 +1136,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
                 .a11y_hidden(),
         );
     }
-    let input = input
-        .build(&tk.kit())
-        .key("set-search")
-        .w_full()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .focus_within_ring(1.5, -1.5, tk.sidebar_fg);
+    let input = crate::ui::search_input(tk, input).key("set-search");
     col()
         .key("set-rail")
         .w(width)
