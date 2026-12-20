@@ -823,9 +823,16 @@ mod tests {
             };
             let reader = (text(case, "target") == "fifo").then(|| {
                 let fifo = target.clone();
-                std::thread::spawn(move || {
+                let reader = std::thread::spawn(move || {
                     String::from_utf8_lossy(&std::fs::read(fifo).unwrap()).into_owned()
-                })
+                });
+                // Pair with the reader before export. Dropping this writer after the
+                // call signals EOF even if export returned before opening the pipe.
+                let writer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&target)
+                    .unwrap();
+                (reader, writer)
             });
             let result = match export(
                 conn,
@@ -846,18 +853,10 @@ mod tests {
                     ]),
                 )]),
             };
-            if let Some(reader) = &reader {
-                // An export that never opened the pipe must not leave the
-                // reader blocked: a non-blocking writer releases it.
-                use std::os::unix::fs::OpenOptionsExt;
-                if !reader.is_finished() {
-                    let _ = std::fs::OpenOptions::new()
-                        .write(true)
-                        .custom_flags(0o4000)
-                        .open(&target);
-                }
-            }
-            let received = reader.map(|r| r.join().unwrap());
+            let received = reader.map(|(reader, writer)| {
+                drop(writer);
+                reader.join().unwrap()
+            });
             if artifacts.join("locked").exists() {
                 std::fs::set_permissions(
                     artifacts.join("locked"),
