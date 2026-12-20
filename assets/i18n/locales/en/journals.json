@@ -557,6 +557,7 @@
       "missing_wallet_history": "Wallet history missing",
       "missing_chain_evidence": "Chain evidence incomplete",
       "missing_price": "Price missing",
+      "unpaired_transfer": "Unpaired transfer",
       "missing_acquisition_history": "Acquisition history missing",
       "needs_decision": "Needs your decision",
       "unsupported": "Not supported yet",
@@ -606,8 +607,8 @@
       "pending_other": "{{count}} transactions awaiting confirmation",
       "needsYou_one": "{{count}} transaction needs you",
       "needsYou_other": "{{count}} transactions need you",
-      "waiting_one": "{{count}} more only waits on it and clears by itself.",
-      "waiting_other": "{{count}} more only wait on these and clear by themselves.",
+      "waiting_one": "{{count}} more transaction depends on this review.",
+      "waiting_other": "{{count}} more transactions depend on this review.",
       "reportsBlocked": "Tax and portfolio reports stay blocked until this is fixed.",
       "showWaiting": "Show them"
     },

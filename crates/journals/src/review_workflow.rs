@@ -1,5 +1,6 @@
 //! Native review composition behind `review` and `ui.review.*`: current cases,
 //! input requests, RAM-only plans, atomic application and stored receipts.
+mod selection;
 pub use crate::review_apply::{apply, Apply};
 use crate::{pipeline, review_effects, review_simulation, JournalState, Refusal};
 use kassiber_envelope::{dict, get, s, set, AppError};
@@ -104,7 +105,7 @@ pub struct PlanJob {
     after: Connection,
     workspace_id: String,
     profile_id: String,
-    operations: Value,
+    operations: selection::Batch,
     expected_input_version: Value,
     as_of: String,
 }
@@ -117,7 +118,7 @@ pub fn prepare_plan(
     expected_input_version: &Value,
     as_of: &str,
 ) -> Result<PlanJob, Error> {
-    let normalized = review_operations::normalize(operations)?;
+    let normalized = selection::Batch::parse(operations)?;
     let ephemeral_key = |conn: &Connection| -> Result<String, Refusal> {
         conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))
             .map_err(Refusal::from)
@@ -185,7 +186,7 @@ impl PlanJob {
             after: changed,
             workspace_id,
             profile_id,
-            mut operations,
+            operations,
             expected_input_version,
             as_of,
         } = self;
@@ -202,6 +203,8 @@ impl PlanJob {
         };
         let as_of = as_of.as_str();
         let scope = &scope;
+        check()?;
+        let mut operations = operations.expand(&changed, scope, as_of, sources)?;
         // The effects before see the operations as they were given; an
         // acceptance is filled in with its cases only on the changed copy.
         let given = operations.clone();
@@ -348,25 +351,29 @@ pub fn cases(
     as_of: &str,
 ) -> Result<Value, Error> {
     review_cases::inspect_with_error(conn, scope, args, |live, profile| {
-        let quarantines =
-            pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines)?;
-        quarantines
-            .into_iter()
-            .map(|row| {
-                let value = |value: &serde_json::Value| {
-                    kassiber_custody::codec::from_json(value)
-                        .map_err(|message| AppError::new("internal_error", message))
-                };
-                Ok(dict([
-                    ("transaction_id", value(&row.transaction_id)?),
-                    ("workspace_id", value(&row.workspace_id)?),
-                    ("profile_id", value(&row.profile_id)?),
-                    ("reason", s(row.reason)),
-                    ("detail_json", s(row.detail_json)),
-                ]))
-            })
-            .collect()
+        live_quarantines(live, profile, as_of)
     })
+}
+
+fn live_quarantines(live: &Connection, profile: &Value, as_of: &str) -> Result<Vec<Value>, Error> {
+    let quarantines =
+        pipeline::load_review_state(live, profile.clone(), as_of, |state| state.quarantines)?;
+    quarantines
+        .into_iter()
+        .map(|row| {
+            let value = |value: &serde_json::Value| {
+                kassiber_custody::codec::from_json(value)
+                    .map_err(|message| AppError::new("internal_error", message))
+            };
+            Ok(dict([
+                ("transaction_id", value(&row.transaction_id)?),
+                ("workspace_id", value(&row.workspace_id)?),
+                ("profile_id", value(&row.profile_id)?),
+                ("reason", s(row.reason)),
+                ("detail_json", s(row.detail_json)),
+            ]))
+        })
+        .collect()
 }
 
 fn invalid_input(message: &str) -> Error {

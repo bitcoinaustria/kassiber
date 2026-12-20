@@ -391,11 +391,38 @@ pub fn argument_chars(arguments: &Value) -> Result<usize, ToolError> {
 
 /// `_validate_ai_tool_arguments(entry, arguments)`.
 pub fn validate_arguments(entry: &ToolEntry, arguments: &Value) -> Result<(), ToolError> {
-    if argument_chars(arguments)? > MAX_ARGUMENT_CHARS {
+    let limit = if entry.name == "ui.review.apply" {
+        get(arguments, "artifact").map_or(MAX_ARGUMENT_CHARS, crate::review::artifact_limit)
+    } else {
+        MAX_ARGUMENT_CHARS
+    };
+    if argument_chars(arguments)? > limit {
         return Err(AppError::new("validation", "AI tool arguments are too large").into());
     }
     if !matches!(entry.parameters, Value::Dict(_)) {
         return Err(AppError::new("validation", "AI tool schema is invalid").into());
+    }
+    // The catalog's array limit covers the largest supported batch. Ordinary
+    // repairs keep their smaller limit, including in an apply artifact.
+    if matches!(entry.name.as_str(), "ui.review.plan" | "ui.review.apply") {
+        if let Some(Value::List(ops)) = crate::review::operations(arguments) {
+            if ops.len() > 50
+                && !ops
+                    .iter()
+                    .all(|op| matches!(get(op,"type"),Some(Value::Str(t)) if t.is("p2p_trade")))
+                && !ops.iter().all(|op| {
+                    matches!(get(op, "type"), Some(Value::Str(t)) if t.is("pair"))
+                        && get(op, "exact_match") == Some(&Value::Bool(true))
+                })
+            {
+                let path = if entry.name == "ui.review.plan" {
+                    "ui.review.plan.operations"
+                } else {
+                    "ui.review.apply.artifact.operations"
+                };
+                return Err(path_error(&PyStr::from(path), " has too many items").into());
+            }
+        }
     }
     validate_value(
         arguments,

@@ -17,6 +17,7 @@ pub const KINDS: &[&str] = &[
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
     "ui.reports.key_exposure",
+    "ui.reports.private_origins",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
     "ui.reports.wealth_preview",
@@ -67,6 +68,17 @@ pub const KINDS: &[&str] = &[
     "ui.reports.cross_check",
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
+    if kind == "ui.reports.private_origins" {
+        let args = cross_check_args(raw)?;
+        if !matches!(&args,Value::Dict(fields) if fields.is_empty() || (fields.len()==1 && matches!(get(&args,"review"),Some(Value::Dict(_)))))
+        {
+            return Err(AppError::new(
+                "validation",
+                "Expected only an optional private review object",
+            ));
+        }
+        return book.reports(kind, &args);
+    }
     if kind == "ui.privacy_hygiene.snapshot" {
         return book.reports(kind, raw.unwrap_or(&Value::Null));
     }
@@ -764,7 +776,7 @@ mod tests {
 
     #[test]
     fn cross_check_daemon_preserves_uploaded_bytes_and_registration() {
-        let args = kassiber_pytext::loads(r#"{"tool":"cointracking","filename":"history.csv","source_bytes_base64":"YQ==","wallets":["cold"],"year":2024,"tool_sources":["Exchange"],"include_tool_wallets":true}"#).unwrap();
+        let args = kassiber_pytext::loads(r#"{"tool":"cointracking","filename":"history.csv","source_bytes_base64":"YQ==","wallets":["cold"],"year":2024,"tool_sources":["Exchange"],"include_tool_wallets":true,"include_other_assets":true}"#).unwrap();
         for kind in ["ui.reports.cross_check", "ui.reports.export_cross_check"] {
             assert!(KINDS.contains(&kind));
             assert_eq!(cross_check_args(Some(&args)).unwrap(), args);
@@ -935,6 +947,7 @@ mod tests {
                 "ui.reports.lightning_profitability",
                 "ui.reports.cross_check",
                 "ui.reports.key_exposure",
+                "ui.reports.private_origins",
                 "ui.reports.wealth_preview",
                 "ui.reports.preview_layout",
                 "ui.reports.export_wealth_pdf",

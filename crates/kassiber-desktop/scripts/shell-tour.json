@@ -16,7 +16,7 @@
   {"t": 3.6, "type": "tap", "key": "sh-more"},
   {"t": 3.7, "type": "tap", "key": "sh-theme"},
   {"t": 3.8, "type": "tap", "key": "sh-currency"},
-  {"t": 4.0, "type": "tap", "key": "sh-extras"},
-  {"t": 4.3, "type": "tap", "key": "sh-extra/privacy-mirror"},
+  {"t": 4.0, "type": "tap", "key": "sh-analysis"},
+  {"t": 4.3, "type": "tap", "key": "sh-act/privacy-mirror"},
   {"t": 4.6, "type": "mark", "name": "end"}
 ]}

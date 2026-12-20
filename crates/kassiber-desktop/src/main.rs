@@ -913,7 +913,7 @@ static SCENES: &[crate::app::Scene] = &[
     ("dev-tools", |a| {
         a.prefs.developer_tools = true;
         a.shell.support_open = true;
-        a.shell.extras_open = true;
+        a.shell.analysis_open = true;
     }),
     // Support's "Donate sats" confirmation, before the browser opens the page.
     ("donate-confirm", |a| {

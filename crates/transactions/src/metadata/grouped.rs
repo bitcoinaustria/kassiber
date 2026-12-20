@@ -234,6 +234,60 @@ fn accepted_coarse_price(tx: &Value, pricing: bool) -> Result<String> {
         .ok_or_else(|| AppError::new("validation", "the coarse price has no value to accept"))
 }
 
+enum PricingBasis {
+    Observed,
+    Principal(i64),
+    UnitRateOnly,
+}
+
+/// Manual sale proceeds price the principal. Imported valuations retain
+/// their source's quantity convention.
+fn pricing_basis(tx: &Value, source: &Value) -> Result<PricingBasis> {
+    if source != &s("manual_override") || text(tx, "direction") != "outbound" {
+        return Ok(PricingBasis::Observed);
+    }
+    let invalid = || {
+        AppError::new(
+            "validation",
+            "Cannot separate the sale amount and network fee",
+        )
+    };
+    let int = |key| match get(tx, key) {
+        Some(Value::Int(n)) => i64::try_from(n.clone()).map_err(|_| invalid()),
+        _ => Err(invalid()),
+    };
+    let amount = int("amount")?;
+    let fee = int("fee")?;
+    if amount < 0 || fee < 0 {
+        return Err(invalid());
+    }
+    match int("amount_includes_fee")? {
+        0 if amount == 0 && fee > 0 => return Ok(PricingBasis::UnitRateOnly),
+        0 => return Ok(PricingBasis::Observed),
+        // A folded fee that the source didn't disclose is stored as zero.
+        1 if amount > 0 && fee == 0 => return Ok(PricingBasis::UnitRateOnly),
+        1 if amount > 0 => (),
+        _ => return Err(invalid()),
+    }
+    let row = dict(
+        ["direction", "amount", "fee", "amount_includes_fee"]
+            .map(|field| (field, value(tx, field))),
+    );
+    let boundary = kassiber_custody::components::review::boundary_amounts(
+        &kassiber_custody::codec::to_json(&row),
+    )
+    .map_err(|_| invalid())?;
+    let principal = boundary["principal_msat"]
+        .as_i64()
+        .filter(|n| *n >= 0)
+        .ok_or_else(invalid)?;
+    Ok(if principal == 0 {
+        PricingBasis::UnitRateOnly
+    } else {
+        PricingBasis::Principal(principal)
+    })
+}
+
 fn pricing(
     conn: &Connection,
     scope: &Scope<'_>,
@@ -301,11 +355,33 @@ fn pricing(
     }
     let mut rate = decimal(&input.fiat_rate, "fiat_rate")?;
     let mut total = decimal(&input.fiat_value, "fiat_value")?;
-    let amount = msat(&value(tx, "amount"))?
+    let basis = pricing_basis(tx, &source)?;
+    let quantity = match basis {
+        PricingBasis::Observed => value(tx, "amount"),
+        PricingBasis::Principal(n) => Value::from(n),
+        PricingBasis::UnitRateOnly if total.is_some() => {
+            return Err(AppError::new(
+                "validation",
+                "Enter a unit rate. The sale quantity cannot be determined separately from the fee.",
+            ));
+        }
+        PricingBasis::UnitRateOnly => Value::from(0),
+    };
+    let amount = msat(&quantity)?
         .div(&Decimal::from(100_000_000_000i64), &CONTEXT)
         .map_err(arithmetic)?
         .abs(&CONTEXT)
         .map_err(arithmetic)?;
+    if let (PricingBasis::Principal(_), Some(unit), Some(value)) = (basis, &rate, &total) {
+        if unit.mul(&amount, &CONTEXT).map_err(arithmetic)? != *value
+            && value.div(&amount, &CONTEXT).map_err(arithmetic)? != *unit
+        {
+            return Err(AppError::new(
+                "validation",
+                "The rate and proceeds disagree after separating the network fee. Enter only one.",
+            ));
+        }
+    }
     if amount.is_positive() {
         if rate.is_none() {
             rate = total

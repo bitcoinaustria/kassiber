@@ -298,7 +298,7 @@ pub(crate) fn focused(app: &App) -> bool {
 /// for keyboard, mouse and trackpad navigation.
 pub(crate) fn task_back(app: &mut App) -> bool {
     if !focused(app) && !add::showing(app) {
-        return false;
+        return imports::back_from_plan(app);
     }
     if app.shell.popup.is_some() || app.shell.settings_open {
         app.shell.close_popups();
@@ -350,7 +350,7 @@ pub fn on_leave(app: &mut App, from: &str) {
     }
     if from == "/imports" {
         // `selectedId`, the dialog's source.
-        app.wallets.imports = imports::State::default();
+        imports::leave(app);
     } else if from == "/connections" {
         pro::close(app);
         // `kindFilter`, `statusFilter`, open menus.

@@ -666,6 +666,59 @@ fn results_are_redacted_before_they_leave_the_executor() {
 }
 
 #[test]
+fn economics_is_a_scoped_local_read_with_bounded_events() {
+    for query in [
+        "Wie hoch war mein Aufpreis zum Marktpreis?",
+        "What premium did I pay?",
+    ] {
+        let messages = [dict([("role", s("user")), ("content", s(query))])];
+        let offered = build_responses_tools(Some(&messages), None, Some("core")).unwrap();
+        assert!(offered.iter().any(|tool| tool.name == "ui.transfers.list"));
+    }
+    let mut fake = book();
+    let mut state = empty();
+    let name = "ui_transfers_list";
+    let args = dict([
+        ("economics", Value::Bool(true)),
+        ("limit", 25.into()),
+        ("offset", 50.into()),
+        ("annual_index", 0.into()),
+    ]);
+    fake.payload = Some(dict([
+        (
+            "events",
+            Value::List(vec![dict([("effective_rate", s("49567.12345678"))])]),
+        ),
+        ("input_version", 17.into()),
+    ]));
+    fake.maintained = Some(dict([("processed", Value::Bool(true))]));
+    let result = run(&mut fake, &mut state, name, args.clone(), false);
+    assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+    assert_eq!(fake.reads, ["ui.transfers.list:ai_tool"]);
+    assert_eq!(fake.read_args.as_slice(), std::slice::from_ref(&args));
+    assert!(fake.writes.is_empty());
+    assert!(get(&result, "auto_journal_process").is_none());
+    assert!(model_output(&result).contains("49567.12345678"));
+    for (field, value) in [
+        ("economics", s("true")),
+        ("limit", 251.into()),
+        ("limit", 0.into()),
+        ("offset", Value::Int((-1).into())),
+        ("annual_index", Value::Int((-1).into())),
+        ("group_routes", Value::Bool(true)),
+        ("profile", s("other")),
+        ("priced", Value::Bool(true)),
+        ("include_unlinked", Value::Bool(true)),
+    ] {
+        let mut invalid = args.clone();
+        kassiber_envelope::set(&mut invalid, field, value);
+        let result = run(&mut fake, &mut state, name, invalid, false);
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(false)), "{result:?}");
+    }
+    assert_eq!(fake.visits, 1);
+}
+
+#[test]
 fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
     // The Transactions dashboard refuses a bounded period without both
     // `since` and `until`; `all` reads unbounded.
@@ -1934,5 +1987,48 @@ fn shared_transaction_review_uses_the_full_access_batch_gate() {
             let effects = get(get(artifact, when).unwrap(), "properties").unwrap();
             assert!(get(effects, "shared_transactions").is_some());
         }
+    }
+}
+
+#[test]
+fn exact_transfer_selection_is_planning_only_and_requires_full_agent_access() {
+    let args = kassiber_pytext::loads(
+        r#"{"expected_input_version":3,"operations":[{"type":"pair_exact","limit":120}]}"#,
+    )
+    .unwrap();
+    let plan = get_tool("ui.review.plan").unwrap();
+    kassiber_ai::validate::validate_arguments(plan, &args).unwrap();
+    let ops = get(&args, "operations");
+    assert!(kassiber_ai::review::validate_operations(ops, true, None).is_ok());
+    assert!(kassiber_ai::review::validate_operations(ops, false, None).is_err());
+    let partial =
+        kassiber_pytext::loads(r#"{"artifact":{"digest":"x"},"idempotency_key":"test"}"#).unwrap();
+    assert!(kassiber_ai::validate::validate_arguments(
+        get_tool("ui.review.apply").unwrap(),
+        &partial
+    )
+    .is_err());
+    assert!(once_only("ui.review.apply"));
+}
+
+#[test]
+fn scoped_investigation_batches_stay_full_access_and_require_a_finding() {
+    let tool = get_tool("ui.review.plan").unwrap();
+    for op in [
+        r#""type":"pair_exact","limit":120"#,
+        r#""type":"accept_coarse_prices","reason":"Approved daily averages""#,
+    ] {
+        let args = |query: &str| {
+            kassiber_pytext::loads(&format!(r#"{{"expected_input_version":3,"operations":[{{{op},"investigation":{query},"except_transaction_ids":["hold"]}}]}}"#)).unwrap()
+        };
+        let scoped = args(&format!(
+            r#"{{"finding_id":"{}","asset":"BTC"}}"#,
+            "a".repeat(64)
+        ));
+        kassiber_ai::validate::validate_arguments(tool, &scoped).unwrap();
+        let ops = get(&scoped, "operations");
+        assert!(kassiber_ai::review::validate_operations(ops, true, None).is_ok());
+        assert!(kassiber_ai::review::validate_operations(ops, false, None).is_err());
+        assert!(kassiber_ai::validate::validate_arguments(tool, &args("{}")).is_err());
     }
 }

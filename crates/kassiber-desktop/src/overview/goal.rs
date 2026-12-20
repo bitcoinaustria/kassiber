@@ -275,7 +275,7 @@ fn pct(p: f64) -> String {
 
 /// A percentage as the UI language writes it (`Intl.NumberFormat(…, {style: "percent"})`):
 /// en `2.5%`, de-AT `2,5 %` (decimal comma, a no-break space before the sign).
-pub(super) fn percent(v: f64, decimals: usize) -> String {
+pub(crate) fn percent(v: f64, decimals: usize) -> String {
     let n = format!("{v:.decimals$}");
     match crate::i18n::lang() {
         crate::i18n::Lang::De | crate::i18n::Lang::DeDe => {

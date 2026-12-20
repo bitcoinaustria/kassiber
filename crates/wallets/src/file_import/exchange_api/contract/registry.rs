@@ -98,7 +98,7 @@ pub(in crate::file_import) struct FileFormat {
     /// the API returns).
     pub reads: Reads,
     /// Reads the export into events.
-    pub load: fn(&str, &mut Mapper) -> Result<(), AppError>,
+    pub load: fn(ExportSource<'_>, &mut Mapper) -> Result<(), AppError>,
 }
 
 /// The exchange whose file export `format` is, and that export.

@@ -191,6 +191,8 @@ No leaf answers `not_implemented`.
   `with verify_session(...)`. Non-JSON formats print `flatten_result_row` rows.
 - `wallets analyze-file` bootstraps the layout but opens no book, under kind
   `wallets.file_analysis`.
+- `wallets inbox-preview --path PATH` accepts repeated local selections.
+  The [Smart Import](smart-import.md) reader needs no book or network.
 - `maintenance purge-legacy-ledger` reports `legacy_ledger.purge_plan` under
   `maintenance.purge-legacy-ledger.plan` without `--confirm`, and with it drops
   every `gl_*` table and trigger (triggers first, children before parents) in

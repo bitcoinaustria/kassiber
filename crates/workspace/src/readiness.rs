@@ -698,7 +698,17 @@ pub fn badges(conn: &Connection, profile: Option<&Value>) -> Result<Value> {
             details.insert(id.clone(), detail(&val(&row, "detail_json")));
             by_id.insert(id, row);
         }
-        attention = by_id.len() - waiting_roots(&by_id, &details)?.len();
+        let waiting = waiting_roots(&by_id, &details)?;
+        let prices = kassiber_transfers::review_cases::price_dependencies(
+            conn,
+            &text(profile, "id"),
+            by_id
+                .iter()
+                .map(|(id, row)| (id.as_str(), text(row, "reason"), &details[id])),
+            waiting.values(),
+            || Ok(text(&freshness, "status") == "current"),
+        )?;
+        attention = by_id.len() - waiting.len() - prices.len();
         if let Some(raw) = get(profile, "swap_candidate_count") {
             swaps = match raw {
                 Value::Null => Value::Null,

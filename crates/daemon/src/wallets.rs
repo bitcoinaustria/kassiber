@@ -193,6 +193,27 @@ fn archive_only<L>(label: Option<&L>, config: &Json, clear: &[String]) -> bool {
             .is_some_and(|c| c.len() == 1 && c.contains_key("deprecated"))
 }
 pub(crate) fn source_file(args: &Value) -> Result<Option<String>, AppError> {
+    // Preserve the selected spelling. Resolving a replacement link here would
+    // defeat the inbox's no-follow check, even for an identical copy.
+    if crate::imports::optional_string(args, "preview_token")?
+        .as_deref()
+        .is_some_and(kassiber_wallets::inbox::is_inbox_token)
+    {
+        let file = crate::imports::optional_string(args, "source_file")?;
+        if let Some(path) = file.as_deref().map(std::path::Path::new) {
+            if !path.is_absolute()
+                || !kassiber_paths::core_storage::local_path(path)
+                || !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+                || kassiber_paths::canonicalize(path).as_deref().ok() != Some(path)
+            {
+                return Err(AppError::new(
+                    kassiber_wallets::file_import::PREVIEW_STALE,
+                    "Select the export again.",
+                ));
+            }
+        }
+        return Ok(file);
+    }
     local_file(args, "source_file")
 }
 /// The second export some formats read beside `source_file` (Bisq's Funds >

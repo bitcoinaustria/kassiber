@@ -50,6 +50,14 @@ pub enum Step {
     Setup,
 }
 
+/// A checked Smart Import selection. Its path stays behind a numbered, read-only field.
+#[derive(Clone)]
+pub struct InboxFile {
+    pub index: usize,
+    pub crypto_history: bool,
+    pub token: String,
+}
+
 /// `SetupFormState`.
 #[derive(Clone)]
 pub struct Form {
@@ -87,6 +95,7 @@ pub struct Form {
     pub gap_limit: TextEdit,
     pub target_wallet: String,
     pub source_file: TextEdit,
+    pub inbox_file: Option<InboxFile>,
     /// Bisq's Funds > Transactions export, read beside the trade history.
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
@@ -202,6 +211,7 @@ impl Form {
             gap_limit: te("40"),
             target_wallet: String::new(),
             source_file: te(""),
+            inbox_file: None,
             companion_file: te(""),
             source_timezone: te(&local_time_zone()),
             amount_includes_fee: None,
@@ -557,6 +567,12 @@ pub fn open(app: &mut App, initial_source: Option<&str>) {
     open_dialog(app, initial_source, None);
 }
 
+pub(super) fn open_sparrow_export(app: &mut App) {
+    open(app, Some("sparrow"));
+    continue_to_setup(app);
+    stm(app).form.sync_after = false;
+}
+
 pub(crate) fn open_for_core(app: &mut App, name: &'static str) {
     open_dialog(app, None, Some(name));
 }
@@ -690,6 +706,12 @@ pub fn close(app: &mut App) {
     s.preview_req = None;
     s.preview_pending = false;
     s.preview_gen += 1;
+    if s.form.inbox_file.take().is_some() {
+        s.form.source_file = TextEdit::new("");
+        s.asset_ask = None;
+        s.asset_ask_pending = None;
+        s.refused = None;
+    }
     s.select = None;
     s.date_picker = None;
     s.required_hint = None;
@@ -716,7 +738,7 @@ pub fn select_source_for_setup(app: &mut App, id: &str) {
 
 /// A chosen file, QR result or account is a completed input. Only request a
 /// local review. Multi-account exports and bare keys still need a selection.
-fn accept_export(app: &mut App, material: String) {
+pub(super) fn accept_export(app: &mut App, material: String) {
     if on_material_scanned(app, material)
         && selected(app).id == "descriptor"
         && !has_account_list(&st(app).form.wallet_material.text)
@@ -912,7 +934,14 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         return;
     }
     let top = crate::shell::dialog_top_centered(tk, win_h, "add-connection-dialog");
-    let max_w: f32 = if win_w >= 1024.0 { 1040.0 } else { 960.0 };
+    let inbox = st(app).step == Step::Setup && st(app).form.inbox_file.is_some();
+    let max_w: f32 = if inbox {
+        tk.r(38.)
+    } else if win_w >= 1024.0 {
+        1040.0
+    } else {
+        960.0
+    };
     let width = max_w.min(win_w - tk.r(2.0));
     let picking = st(app).step == Step::Source;
     let devices = hardware::active(app);
@@ -922,10 +951,16 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         width
     };
-    let height = (if picking {
+    let height = (if inbox {
+        tk.r(if history_import(app) { 34. } else { 26. })
+    } else if picking {
         tk.r(39.)
     } else if compact_import && !st(app).advanced {
-        tk.r(35.)
+        if width >= tk.r(45.) && st(app).form.wallet_material.text.is_empty() {
+            tk.r(26.)
+        } else {
+            tk.r(35.)
+        }
     } else {
         740.0
     })
@@ -967,22 +1002,24 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.fg)
                 .role("heading"),
         )
-        .children(setup_step.then(|| {
-            text(t(if btcpay_setup && btcpay::converting(app) {
-                "connections:add.btcpay.reviewBark"
-            } else if btcpay_setup && btcpay::reviewing(app) {
-                "connections:add.btcpay.reviewDescription"
-            } else if !importing {
-                "connections:add.setupDescription"
-            } else if reviewing_wallet(app) {
-                "connections:pro.reviewHelp"
-            } else {
-                "connections:pro.importHelp"
-            }))
-            .wrap()
-            .font(tk.tsm(400.0))
-            .color(tk.muted_fg)
-        }));
+        .children(
+            (setup_step && (!importing || reviewing_wallet(app))).then(|| {
+                text(t(if inbox {
+                    "connections:inbox.confirmSource"
+                } else if btcpay_setup && btcpay::converting(app) {
+                    "connections:add.btcpay.reviewBark"
+                } else if btcpay_setup && btcpay::reviewing(app) {
+                    "connections:add.btcpay.reviewDescription"
+                } else if importing {
+                    "connections:pro.reviewHelp"
+                } else {
+                    "connections:add.setupDescription"
+                }))
+                .wrap()
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+            }),
+        );
     // Open select lists mount above the dialog (after it), or its modal would cover them.
     let mut popups = Vec::new();
     let body_inner = if setup_step {
@@ -1011,7 +1048,7 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .border_layout();
-    if setup_step || devices {
+    if (setup_step && !inbox) || devices {
         let b = button(
             tk,
             "add-back",

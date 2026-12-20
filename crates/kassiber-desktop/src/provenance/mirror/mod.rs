@@ -9,6 +9,7 @@
 //! `retryDaemonQuery` does before it shows an error, and never lets an answer for another book
 //! or an older mount replace what the page shows.
 
+mod origins;
 pub mod scenes;
 mod view;
 
@@ -27,6 +28,8 @@ pub const ROUTE: &str = "/privacy-mirror";
 
 #[derive(Default)]
 pub struct State {
+    /// Sensitive watch-only comparison, never part of the public Mirror payload.
+    origins: Option<origins::Session>,
     pub(super) trail: super::trail::State,
     /// The book scope the page is mounted for (`None` while away from the route).
     pub mounted_for: Option<String>,
@@ -77,6 +80,7 @@ fn scope_key(app: &App) -> String {
 /// Starts a fresh read of the report (a mount, a refresh press, a refresh cycle). An older read
 /// still in flight is superseded (`cancelRefetch`): its answer is dropped when it comes.
 fn load(app: &mut App) {
+    st(app).origins = None;
     if app.locked {
         return;
     }
@@ -260,6 +264,7 @@ fn ask(app: &mut App, investigation: Option<&Value>) {
 /// Mounts on arrival (`refetchOnMount: "always"`), on a book change, and refetches on every
 /// book refresh cycle; fires a pending retry.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
+    origins::discard_if_stale(app);
     if app.route.path() != "/chain-analysis" {
         st(app).pending_finding = None;
     }
@@ -346,6 +351,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
+        origins::TAG => origins::on_reply(app, r),
         "provenance.mirror.report" => {
             let clock = app.clock;
             let s = st(app);
@@ -686,7 +692,10 @@ mod interaction {
     #[test]
     fn mirror_reflows_with_chat_and_keeps_the_open_group() {
         let mut rt = report();
-        rt.update(|a, _| a.shell.extras_open = true);
+        rt.update(|a, _| {
+            crate::shell::sidebar::reveal_route(a);
+            a.shell.support_open = true;
+        });
         rt.click("pm-group-0-summary");
         rt.set_viewport((1120., 1080.), 1.);
         let mut settings = None;
@@ -702,7 +711,9 @@ mod interaction {
                 rt.frame(1. / 60.);
             }
             let els = rt.elements();
-            // Collapsing Extras must not give its old identity to Settings.
+            assert!(rt.find("sh-act/privacy-mirror").is_some());
+            assert!(rt.find("sh-act/chain-analysis").is_some());
+            // Collapsing Support must not give its old identity to Settings.
             let path = &els
                 .iter()
                 .find(|e| e.key.as_deref() == Some("sh-settings"))

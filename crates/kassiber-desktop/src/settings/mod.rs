@@ -34,7 +34,9 @@ mod sync_preview;
 
 use std::collections::HashMap;
 
-use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+#[cfg(feature = "pro")]
+use rune::el;
+use rune::{El, Icon, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply, ToastTone};
@@ -803,8 +805,11 @@ pub fn prime(app: &mut App) {
 
 // ---- Full-window settings ----
 
+const DRAG_HEIGHT: f32 = 40.;
+
 struct Layout {
     rail: f32,
+    content_x: f32,
     inset: f32,
     width: f32,
 }
@@ -823,50 +828,23 @@ fn layout(app: &App, tk: &Tk) -> Layout {
         .clamp(tk.r(1.25), tk.r(4.))
         .min((w - rail - tk.r(40.)) * 0.5)
         .max(tk.r(1.));
+    let width = (w - rail - 2. * inset).clamp(0., tk.r(54.));
     Layout {
         rail,
         inset,
-        width: (w - rail - 2. * inset).clamp(0., tk.r(54.)),
+        width,
+        content_x: (w + rail - width) * 0.5,
     }
 }
 
-/// Root sections and forms share a title baseline, even when a back link
-/// occupies the space above a nested form.
-fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back: Option<El>) -> El {
-    let top = tk.r(if crate::shell::window_h(app) >= 900. {
-        3.75
-    } else {
-        2.75
-    });
-    let key = if back.is_some() {
-        "set-form-heading"
-    } else {
-        "set-heading"
-    };
-    let mut head = col()
-        .w_full()
-        .mb(tk.r(2.))
-        .child(row().w_full().h(top).center_y().children(back))
-        .child(
-            text(title)
-                .key(key)
-                .w_full()
-                .font(tk.px(tk.r(1.5), 500.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap(),
-        );
-    if let Some(d) = description {
-        head = head.child(
-            text(d)
-                .font(tk.tsm(400.))
-                .color(tk.muted_fg)
-                .wrap_anywhere()
-                .mt(tk.r(0.375)),
-        );
-    }
-    head
+fn intro(tk: &Tk, description: Option<String>) -> El {
+    col().w_full().pt(tk.r(0.25)).children(description.map(|d| {
+        text(d)
+            .font(tk.tsm(400.))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+            .mb(tk.r(1.25))
+    }))
 }
 
 pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -903,7 +881,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .min_w(0.)
                 .max_w(metrics.width)
-                .child(self::heading(app, tk, heading, Some(description), None))
+                .child(intro(tk, Some(description)))
                 .child(body),
         );
     let mut scroll = col()
@@ -923,13 +901,30 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("main")
         .label(t("settings:page.title"));
     // Keep the parent scroll position while editing a nested form.
-    if let Some(k) = subpage::active(app) {
+    let (key, title, parent) = if let Some(k) = subpage::active(app) {
         scroll = scroll.inert().a11y_hidden();
-        area = area.child(scroll).child(subpage::view(app, tk, k, layer));
+        let (title, form) = subpage::view(app, tk, k, layer);
+        area = area.child(scroll).child(form);
+        ("set-form-heading", title, Some(subpage::crumb(tk, heading)))
     } else {
         area = area.child(scroll);
-    }
+        ("set-heading", heading, None)
+    };
     dialogs::mount(app, tk, layer);
+    // Align the pinned title with Back to app below the window controls.
+    let header = row()
+        .key("set-heading-row")
+        .w_full()
+        .h(tk.r(2.))
+        .center_y()
+        .px(metrics.content_x - metrics.rail)
+        .gap(tk.r(0.5))
+        .children(parent)
+        .child(
+            crate::shell::titlebar::page_heading(tk, key, title)
+                .w(0.)
+                .grow(1.),
+        );
     row()
         .key("set-page")
         .w_full()
@@ -941,18 +936,20 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .grow(1.)
                 .min_w(0.)
                 .h_full()
-                .pt(40.)
+                .pt(DRAG_HEIGHT)
                 .fill(tk.background)
                 .radius(tk.r(0.875))
                 .clip_rounded(tk.r(0.875))
                 .border(1., tk.border.alpha(tk.border.a * 0.6))
+                .child(header)
                 .child(area),
         )
         .child(
-            el().key("titlebar")
+            row()
+                .key("titlebar")
                 .absolute(0., 0.)
                 .w_full()
-                .h(40.)
+                .h(DRAG_HEIGHT)
                 .window_drag(),
         )
 }
@@ -1150,7 +1147,7 @@ fn rail(app: &App, tk: &Tk, active: usize, width: f32) -> El {
         .key("set-rail")
         .w(width)
         .h_full()
-        .pt(40.)
+        .pt(DRAG_HEIGHT)
         .px(tk.r(0.625))
         .role("navigation")
         .label(t("settings:nav.ariaLabel"))
@@ -2103,8 +2100,8 @@ mod tests {
     }
 
     #[test]
-    fn section_and_form_titles_keep_the_same_position_and_width() {
-        for size in [(980., 700.), (1440., 960.)] {
+    fn section_and_form_breadcrumbs_share_the_content_edge_and_baseline() {
+        for size in [(980., 700.), (1440., 960.), (2000., 1255.)] {
             let mut rt = settings_runtime(size);
             rt.state.prefs.developer_tools = true;
             rt.state.prefs.experimental_sync = true;
@@ -2112,17 +2109,14 @@ mod tests {
                 for _ in 0..3 {
                     rt.frame(1. / 60.);
                 }
-                let [x, y, w, _] = rt
-                    .elements()
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some(key))
-                    .unwrap()
-                    .rect;
-                [x, y, w]
+                rt.presented(key).unwrap().0
             };
             rt.state.navigate("/settings/appearance");
             let reference = heading(&mut rt, "set-heading");
-            assert!(reference[2] > size.0 * 0.5);
+            let [_, back_y, _, back_h] = rt.presented("set-close").unwrap().0;
+            assert!(back_y >= DRAG_HEIGHT);
+            assert!((reference[1] + reference[3] / 2. - back_y - back_h / 2.).abs() <= 1.);
+            assert!(rt.find("set-page-back").is_none());
             for (i, section) in SECTIONS.iter().enumerate() {
                 if visible(&rt.state, i) {
                     rt.update(|a, _| assert!(open_index(a, i)));
@@ -2138,7 +2132,15 @@ mod tests {
                 assert!(open_index(a, BITCOIN));
                 backend::open_add(a, Some("electrum"));
             });
-            assert_eq!(heading(&mut rt, "set-form-heading"), reference);
+            let form = heading(&mut rt, "set-form-heading");
+            let parent = rt.presented("set-page-back").unwrap().0;
+            assert_eq!(parent[0], reference[0]);
+            assert!(form[0] > parent[0] + parent[2]);
+            assert_eq!(form[1], reference[1]);
+            assert!((form[0] + form[2] - reference[0] - reference[2]).abs() <= 1.);
+            assert_eq!(rt.presented("set-page-footer").unwrap().0[0], parent[0]);
+            rt.click("set-page-back");
+            assert_eq!(heading(&mut rt, "set-heading"), reference);
         }
     }
 

@@ -132,25 +132,25 @@ fn constants_match_python() {
 
 #[test]
 fn embedded_catalog_has_every_definition() {
-    // Python's 176, ui.journals.verify, the three bank-line tools, the two
+    // Python's 176, ui.journals.verify, the four bank-line tools, the two
     // source coverage tools, ui.reports.wealth_preview, the three balance
     // checkpoint tools, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.checkpoints.check, ui.wallets.spend_cost, ui.profiles.settings
     // and ui.source_funds.evidence.inspect.
-    assert_eq!(tools().len(), 204);
+    assert_eq!(tools().len(), 205);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
         .count();
-    // Python's 110, ui.journals.verify, the bank-line suggestions,
+    // Python's 110, ui.journals.verify, the bank-line suggestions and P2P preview,
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures,
     // ui.journals.quarantine_explain, ui.wallets.balance_trace,
     // ui.sources.groups, ui.reports.key_exposure, ui.backends.query,
     // ui.wallets.spend_cost, ui.profiles.settings and ui.source_funds.evidence.inspect.
-    assert_eq!(reads, 130);
+    assert_eq!(reads, 131);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)

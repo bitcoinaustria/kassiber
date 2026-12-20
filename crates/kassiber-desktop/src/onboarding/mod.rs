@@ -146,6 +146,8 @@ pub struct Ui {
     /// `firstSyncDone`, by book identity key (persisted).
     pub first_sync_done: BTreeMap<String, bool>,
     pub flow: Flow,
+    /// Welcome's import choice only selects the landing page. No files are read during setup.
+    pub start_with_files: bool,
     pub step: usize,
     pub form: Form,
     pub submitting: bool,
@@ -481,6 +483,7 @@ fn leave_to_welcome(app: &mut App) {
 /// "Create new books".
 pub fn begin_setup(app: &mut App) {
     let ui = &mut app.onboarding;
+    ui.start_with_files = false;
     cancel_folder_request(ui);
     ui.finish_error = None;
     ui.import_error = None;
@@ -936,7 +939,7 @@ fn finish_failed(app: &mut App, msg: String) {
     app.onboarding.finish_error = Some(msg);
 }
 
-/// The last step of `finish`: the identity, and Overview.
+/// The last step of `finish`: the identity and the landing page chosen at Welcome.
 fn finish_done(app: &mut App) {
     let Some(fin) = app.onboarding.finishing.take() else {
         return;
@@ -999,6 +1002,10 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
+    if std::mem::take(&mut app.onboarding.start_with_files) {
+        app.navigate("/imports");
+        app.back.clear();
+    }
     // Setup ends as an unlock does: the sun breaks over the limb into the app, the wordmark
     // centred (no lock screen placed it).
     app.dawn.mark = None;
@@ -2587,6 +2594,30 @@ mod folder_tests {
         deliver(&mut app, TAG_COMPLETE, data, None);
         assert_eq!(sent(&app, "ai.providers.create"), 0);
         assert!(app.onboarding.identity.is_none() && app.onboarding.created.is_none());
+    }
+
+    #[test]
+    fn start_with_files_opens_imports_only_after_setup_without_inspecting_anything() {
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        app.onboarding.start_with_files = true;
+        submit(&mut app);
+        assert_ne!(app.route.path(), "/imports");
+        deliver(
+            &mut app,
+            TAG_COMPLETE,
+            json!({"workspace":{"name":"Books"},"profile":{"name":"Private"}}),
+            None,
+        );
+        assert_eq!(app.route.path(), "/imports");
+        assert!(!app.onboarding.start_with_files);
+        assert!(app.back.is_empty());
+        assert_eq!(sent(&app, "ui.wallets.inbox_preview"), 0);
     }
 
     #[test]

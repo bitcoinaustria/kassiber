@@ -438,6 +438,11 @@ The first three grants are cumulative. Unknown commands and daemon kinds fail
 closed. Admin work always consumes a fresh, challenge-bound authorization for
 one operation and does not upgrade the lease.
 
+`transfers list --economics` and `ui.transfers.list` with `economics: true`
+use the existing `read` grant. They compare local prices and reconstruct
+possible sequences from existing movements. Fetching new prices
+requires `operator` and recording a reviewed pair requires `accounting_decisions`.
+
 `mcp call` is `read` as a command, but one command line can run any external
 agent tool, so admission classifies it by the tool's own capability (the
 registry entry of the daemon kind it executes, as `call_capability` in

@@ -175,10 +175,6 @@ pub fn prime(app: &mut App) {
 
 fn go(a: &mut App, path: &str) {
     a.prefs.developer_tools = true;
-    // The web opens the sidebar group of the active route; the shell doesn't, so open it here.
-    if path == "/egress" {
-        a.shell.extras_open = true;
-    }
     a.navigate(path);
     prime(a);
 }

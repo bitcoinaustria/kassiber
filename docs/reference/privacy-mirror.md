@@ -9,7 +9,11 @@ catalog. Settings → Privacy retains the separate configuration-posture report.
 
 ## Surfaces and boundaries
 
-- Desktop: Privacy Mirror (Extras, no developer gate) shows a local Bitcoin
+For private owner assertions and a watch-only comparison of selected Bitcoin
+inputs, use [Private origins](private-origins.md). It reuses the public
+observer without feeding answers back into Mirror.
+
+- Open **Analysis → Privacy Mirror** to see a local Bitcoin
   example when a path is available, then a summary of your activity and coverage.
   The **Tools** menu (•••) opens the full investigation, draft spend checks,
   attribution datasets and the assistant when enabled.

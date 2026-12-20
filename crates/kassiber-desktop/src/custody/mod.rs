@@ -1,11 +1,12 @@
-//! Transfers (`/transfers`; `/swaps` and `/custody-gaps` redirect here): every move between
-//! the owner's wallets, what needs a decision, what they unlinked, and the developer-gated
-//! custody tools (`routes/transfers/**`, `routes/transfers-custody/**`, `routes/CustodyGaps.tsx`).
+//! Matches (`/transfers`): purchases, sales, transfers and swaps in one list.
+//! Payment comparison and review reuse the exact operations in `review::payments`.
+//! Existing tools handle moves between the owner's wallets and missing custody.
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies) through the
 //! functions below. The parts:
 //!
 //! - `route`: the URL state (`routeSearch.ts`) and the router's redirects.
+//! - `economics`: read-only comparisons of matched movements and prices.
 //! - `model` / `link_model`: the pure model (`linkedMovesModel.ts`, `satsFormat.ts`, `linkModel.ts`).
 //! - `kit`: shared building blocks (buttons, card header, stat tile, rails, menus, dialogs).
 //! - `page`: `TransfersPage` / `TransfersOverview` — header, tabs, stats, the lists, notes.
@@ -21,6 +22,7 @@
 //! network: all reads are local daemon reads.
 
 pub mod components;
+pub mod economics;
 pub mod gaps;
 pub mod kit;
 pub mod link;
@@ -42,6 +44,7 @@ use crate::theme::Tk;
 /// This area's UI state (`app.custody`).
 #[derive(Default)]
 pub struct Ui {
+    pub economics: economics::State,
     pub page: page::State,
     pub sugg: suggestions::State,
     pub link: link::State,
@@ -63,7 +66,34 @@ pub struct Ui {
 
 /// Whether this area renders `path` (the route without its query).
 pub fn owns(path: &str) -> bool {
-    path == "/transfers"
+    path == route::HOME
+}
+
+pub fn open_payment(app: &mut App) {
+    app.navigate(route::PAYMENT);
+}
+
+pub fn open_estimate(app: &mut App, tx_id: &str, retract: bool, input_version: u64) {
+    crate::review::payments::open_estimate(app, tx_id, retract, input_version);
+}
+
+pub fn open_tools(app: &mut App) {
+    open_transfer_tab(app, Some(page::StatusTab::Linked));
+}
+
+pub fn open_suggestions(app: &mut App) {
+    open_transfer_tab(app, Some(page::StatusTab::Needs));
+}
+
+fn open_transfers(app: &mut App) {
+    open_transfer_tab(app, None);
+}
+
+fn open_transfer_tab(app: &mut App, tab: Option<page::StatusTab>) {
+    app.navigate(route::TOOLS);
+    if app.route.0 == route::TOOLS {
+        app.custody.page.tab = tab;
+    }
 }
 
 /// The router's redirects for `/transfers`, `/swaps` and `/custody-gaps` (called by
@@ -82,6 +112,9 @@ pub fn current_view(app: &App) -> route::View {
 /// bulk dismiss) close, as the web unmounts them; one whose request is in flight stays until
 /// it answers.
 pub fn on_leave(app: &mut App) {
+    app.custody.seen.clear();
+    app.custody.economics = Default::default();
+    crate::review::payments::close(app);
     page::leave(app);
     if !app.custody.link.preview.applying {
         link::close(app);
@@ -113,7 +146,11 @@ pub fn select(app: &mut App, s: route::Search) {
 
 /// The page for a route this area owns. Overlays (menus, dialogs, sheets) go into `layer`.
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
-    page::view(app, cx, tk, layer)
+    match app.route.0.as_str() {
+        route::HOME => economics::view(app, cx, tk),
+        route::PAYMENT | route::STATEMENT => crate::review::payments::view(app, cx, tk),
+        _ => page::view(app, cx, tk, layer),
+    }
 }
 
 /// Every frame: start the reads the current route needs (local reads only), advance timers.
@@ -147,7 +184,9 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         let first_visit = app.custody.seen.is_empty();
         app.custody.seen = app.route.0.clone();
         app.custody.generation = app.book_generation;
-        page::mount(app, first_visit);
+        if route::task(&app.route.0) == route::TOOLS {
+            page::mount(app, first_visit);
+        }
         changed = true;
     }
     // Any book refresh re-reads the open page: an assistant's unlink, a sync or a rate rebuild
@@ -173,8 +212,13 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             tx.wake_at(at);
         }
     }
-    changed |= page::poll(app, tx);
-    changed |= suggestions::poll(app, tx);
+    if app.route.0 == route::HOME {
+        changed |= economics::poll(app);
+    }
+    if route::task(&app.route.0) == route::TOOLS {
+        changed |= page::poll(app, tx);
+        changed |= suggestions::poll(app, tx);
+    }
     changed |= link::poll(app, tx);
     changed |= unlink::poll(app, tx);
     changed |= rules::poll(app, tx);
@@ -205,6 +249,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     match tag.split('.').nth(1).unwrap_or("") {
+        "economics" => economics::on_reply(app, tag, r),
         "page" => page::on_reply(app, tag, r),
         "sugg" => suggestions::on_reply(app, tag, r),
         "link" => link::on_reply(app, tag, r),
@@ -220,6 +265,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !owns(app.route.path()) {
         return false;
+    }
+    if crate::review::payments::active(app) {
+        return ev.key == Key::Escape && crate::review::payments::escape(app);
     }
     if ev.key == Key::Escape {
         // The innermost overlay first: menus, then sheets and dialogs, then panels.
@@ -240,7 +288,16 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 pub fn prime(app: &mut App) {
     app.custody.scope = app.expected_scope().to_string();
     app.custody.seen = app.route.0.clone();
-    page::mount(app, true);
+    app.custody.generation = app.book_generation;
+    match app.route.0.as_str() {
+        route::HOME => {
+            economics::poll(app);
+        }
+        route::PAYMENT | route::STATEMENT => {
+            crate::review::payments::poll(app);
+        }
+        _ => page::mount(app, true),
+    }
     settle(app);
 }
 
@@ -300,6 +357,10 @@ pub fn processing(app: &App) -> bool {
 pub fn invalidate(app: &mut App) {
     if !owns(app.route.path()) {
         app.custody.seen.clear();
+        return;
+    }
+    if route::task(&app.route.0) != route::TOOLS {
+        app.custody.economics = Default::default();
         return;
     }
     page::reload(app);

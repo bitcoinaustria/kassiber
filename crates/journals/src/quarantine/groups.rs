@@ -155,7 +155,9 @@ pub fn membership(conn: &Connection, profile_id: &str) -> Result<Membership, App
             )
         })
         .collect();
-    let waiting = waiting_roots(&held, &details);
+    let waiting = waiting_roots(conn, profile_id, &held, &details, || {
+        super::journal_freshness(conn, profile_id)
+    })?;
     let mut members = Vec::with_capacity(order.len());
     for id in &order {
         let row = by_id[id];

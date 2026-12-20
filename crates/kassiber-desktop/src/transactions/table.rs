@@ -18,7 +18,8 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::reveal::Reveal;
+use crate::ui::{ic, sensitive};
 
 // Column widths in points at 100 % UI scale; [`sc`] scales them with the app's text.
 const W_AMOUNT: f32 = 150.0;
@@ -300,89 +301,38 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         }
         l
     };
-    // `flex flex-wrap gap-x-1.5 gap-y-1 text-xs`: wallet · date (· txid) wrap only between
-    // items; a wallet name wider than the cell takes its own line, cut in the middle.
-    let wallet = if r.wallet.is_empty() {
-        r.payment_method.clone()
-    } else {
-        r.wallet.clone()
-    };
+    // Keep the ID and its separator attached to the date. A narrow row can wrap
+    // before the date, but never reserves an empty line just for the reveal.
     let date = format::tx_date(&r.date, r.confirmed);
     let line2_style = xs.lh(tk.r(1.0) + tk.r(0.125));
-    // A route row's last line stays one line: the date, then the short txid cut if it must be.
-    let route_meta = route.as_ref().map(|_| {
-        let mut l = row()
-            .w_full()
+    let has_date = !date.is_empty();
+    let mut when = row().min_w(0.0).shrink().center_y().gap(tk.r(0.375));
+    if has_date {
+        when = when.child(
+            sensitive(date, line2_style.features("'tnum' 1"), tk.muted_fg, hide).single_line(),
+        );
+    }
+    if !hide && !row_title.is_empty() && !r.txn_id.is_empty() {
+        let id = text(short_txid(&r.txn_id))
+            .font(line2_style.mono())
+            .color(tk.muted_fg)
+            .single_line()
+            .truncate_middle()
             .min_w(0.0)
-            .gap(tk.r(0.375))
-            .center_y()
-            .mt(tk.r(0.25) - tk.r(0.0625))
-            .child(
-                text(date.clone())
-                    .font(line2_style.features("'tnum' 1"))
-                    .color(tk.muted_fg)
-                    .single_line(),
-            );
-        if !row_title.is_empty() {
-            let id = short_txid(&r.txn_id);
-            l = l
-                .child(text("·").font(line2_style).color(tk.muted_fg).a11y_hidden())
-                .child(if hide {
-                    sensitive(id, line2_style.mono(), tk.muted_fg, true).single_line()
-                } else {
-                    // Cut in the middle: an end cut of the already short id ("f93754…")
-                    // drops the tail it was shortened to keep.
-                    text(id.clone())
-                        .font(line2_style.mono())
-                        .color(tk.muted_fg)
-                        .single_line()
-                        .truncate_middle()
-                        .min_w(0.0)
-                        .shrink()
-                        .help_when_truncated(id)
-                });
-        }
-        l
-    });
-    // The date (· txid) as one text that wraps only between its items: no-break spaces inside
-    // them, an en space (0.5 em = `gap-x-1.5`) between them.
-    let nb = |s: &str| s.replace(' ', "\u{a0}").replace('-', "\u{2060}-\u{2060}");
-    let mut when = nb(&date);
-    let mut spans = Vec::new();
-    if !row_title.is_empty() {
-        when.push_str("\u{a0}·\u{2002}");
-        let at = when.len();
-        when.push_str(&short_txid(&r.txn_id));
-        spans.push(rune::Span::new(at, when.len()).mono());
-    }
-    let when = if hide {
-        sensitive(when, line2_style, tk.muted_fg, true)
-    } else {
-        rune::rich(when, spans).font(line2_style).color(tk.muted_fg)
-    }
-    .wrap()
-    .shrink();
-    let line2 = row()
-        .w_full()
-        .min_w(0.0)
-        .flex_wrap()
-        // `gap-x-1.5`; the line height already carries `gap-y-1`'s extra space.
-        .gaps(0.0, tk.r(0.375))
-        .items_start()
-        .mt(tk.r(0.25) - tk.r(0.0625))
-        .child(
+            .shrink()
+            .help_when_truncated(r.txn_id.clone());
+        when = when.child(if has_date {
             row()
+                .on_reveal()
                 .min_w(0.0)
                 .shrink()
-                .gap(tk.r(0.1875))
-                .child(
-                    sensitive(wallet, line2_style, tk.muted_fg, hide)
-                        .single_line()
-                        .truncate_middle(),
-                )
-                .child(text("·").font(line2_style).color(tk.muted_fg).a11y_hidden()),
-        )
-        .child(when);
+                .gap(tk.r(0.375))
+                .child(text("·").font(line2_style).color(tk.muted_fg).a11y_hidden())
+                .child(id)
+        } else {
+            id
+        });
+    }
     let mut text_col = col().grow(1.0).min_w(0.0).child(line1);
     if let Some(rt) = &route {
         let style = tk.txs(400.0).lh(tk.r(1.0) + tk.r(0.125));
@@ -399,6 +349,30 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             )
             .mt(tk.r(0.25) - tk.r(0.0625)),
         );
+    } else {
+        let wallet = if r.wallet.is_empty() {
+            &r.payment_method
+        } else {
+            &r.wallet
+        };
+        when = row()
+            .w_full()
+            .min_w(0.0)
+            .flex_wrap()
+            .gaps(0.0, tk.r(0.625))
+            .child(
+                crate::ui::oneline::revealed_sensitive(
+                    wallet.clone(),
+                    crate::ui::Cut::Middle,
+                    line2_style,
+                    tk.muted_fg,
+                    hide,
+                )
+                .min_w(0.)
+                .shrink()
+                .group_color(tk.fg),
+            )
+            .child(when);
     }
     let cell1 = row()
         .w_full()
@@ -406,7 +380,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         .items_start()
         .min_w(0.0)
         .child(tile)
-        .child(text_col.child(route_meta.unwrap_or(line2)));
+        .child(text_col.child(when.mt(tk.r(0.1875))));
     // Cell 2: the amount (`text-sm font-semibold tabular-nums`, a currency toggle) over the
     // other currency (`mt-1 text-xs`).
     let signed = matches!(flow, Flow::Incoming | Flow::Outgoing);
@@ -490,10 +464,11 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 .opacity(if r.excluded { 0.75 } else { 1. })
                 .mt(tk.r(0.25)),
         )
-        .children(
-            fee_line
-                .map(|f| sensitive(f, xs.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125))),
-        );
+        .children(fee_line.map(|f| {
+            sensitive(f, xs.features("'tnum' 1"), tk.muted_fg, hide)
+                .group_color(tk.sky.text)
+                .mt(tk.r(0.125))
+        }));
     // Cell 6: status chip, then taxable/excluded.
     let sg = match r.status {
         Status::Completed => &I::CIRCLE_CHECK,
@@ -548,6 +523,11 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         };
     });
 
+    let trigger = if menu_open {
+        trigger
+    } else {
+        trigger.reveal_hint()
+    };
     let actions = cell(tk, Some(W_ACTIONS), col().items_start().child(trigger));
     let mut cells = row().w_full().center_y();
     if c.stacked {
@@ -572,6 +552,8 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         cells = cells
             .child(cell(tk, None, cell1))
             .child(cell(tk, Some(W_AMOUNT), cell2));
+        // Optional columns appear between stable siblings when expansion adds width.
+        // Give each its own identity so the status and actions keep theirs.
         // Cell 3: accounting: up to two outline tag badges (+N), then the tax label.
         if c.accounting {
             let mut tags = row().gap(tk.r(0.25)).flex_wrap().min_w(0.0);
@@ -589,17 +571,20 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             if !extra.is_empty() {
                 ac = ac.child(tags);
             }
-            cells = cells.child(cell(
-                tk,
-                Some(W_ACCOUNTING),
-                ac.child(
-                    text(acc)
-                        .font(xs)
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .mt(tk.r(0.25)),
-                ),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_ACCOUNTING),
+                    ac.child(
+                        text(acc)
+                            .font(xs)
+                            .color(tk.muted_fg)
+                            .truncate()
+                            .mt(tk.r(0.25)),
+                    ),
+                )
+                .key(format!("txs-cell-accounting-{}", r.id)),
+            );
         }
         // Cell 4: pricing: the source chip and the coarse badge (`gap-1.5`), the per-BTC line, the
         // muted provider summary.
@@ -637,20 +622,23 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
             };
             let mut pc = col().w_full().min_w(0.0).items_start().child(top).child(
                 sensitive(rate_line, xs, tk.muted_fg, hide)
+                    .group_color(tk.fg)
                     .truncate()
                     .mt(tk.r(0.25)),
             );
             let detail = r.pricing_detail();
-            if !detail.is_empty() {
+            if !hide && !detail.is_empty() {
                 pc = pc.child(
                     text(detail.clone())
+                        .on_reveal()
                         .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg.alpha(0.8))
+                        .color(tk.muted_fg)
                         .truncate()
                         .help(detail),
                 );
             }
-            cells = cells.child(cell(tk, Some(W_PRICING), pc));
+            cells = cells
+                .child(cell(tk, Some(W_PRICING), pc).key(format!("txs-cell-pricing-{}", r.id)));
         }
         // Cell 5: network: `rounded-md border px-2 py-0.5 text-xs font-normal text-muted-foreground`.
         if c.network {
@@ -665,25 +653,29 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
                 Some(rail) => tb::lead(tk, tb::rail_logo(app, tk, rail, &label)),
                 None => tb::lead_glyph(tk, &I::LANDMARK, tk.muted_fg),
             };
-            cells = cells.child(cell(
-                tk,
-                Some(W_NETWORK),
-                row()
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(tk.r(tb::LEAD_GAP))
-                    .center_y()
-                    .child(lead)
-                    .child(tb::cell_text(label, xs, tk.muted_fg)),
-            ));
+            cells = cells.child(
+                cell(
+                    tk,
+                    Some(W_NETWORK),
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(tk.r(tb::LEAD_GAP))
+                        .center_y()
+                        .child(lead)
+                        .child(tb::cell_text(label, xs, tk.muted_fg)),
+                )
+                .key(format!("txs-cell-network-{}", r.id)),
+            );
         }
         cells = cells.child(cell(tk, Some(W_STATUS), status)).child(actions);
     }
     let open_id = r.id.clone();
     let highlighted = ui.highlighted.contains(&r.id);
-    // `<tr onClick>`: a plain row (no accessible control), hover `bg-muted/35`.
+    // The row opens details. Focus on the amount or menu also reveals the row's metadata.
     // `border-b`: the collapsed table border adds 0.9 pt under each row (measured 69.3 pt pitch).
     row()
+        .reveal_group()
         .w_full()
         .pb(0.9)
         .fill(if highlighted {
@@ -691,7 +683,7 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         } else {
             Color::TRANSPARENT
         })
-        .hover(tk.muted.alpha(0.35))
+        .hover(tk.row_hover)
         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
         .role("row")
         .cursor(rune::Cursor::Pointer)
@@ -960,7 +952,7 @@ fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) 
 }
 
 /// The active-filter chips ("Filters:" … "Clear all"), or None.
-fn chips(app: &App, tk: &Tk) -> Option<El> {
+pub(super) fn chips(app: &App, tk: &Tk) -> Option<El> {
     let f = &app.txs.filters;
     if !f.any_chip() {
         return None;
@@ -1246,8 +1238,24 @@ fn fee_entries(f: &Filters) -> Vec<Entry> {
     ]
 }
 
-fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+pub(super) fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.txs.filters;
+    let timeline = app.txs.timeline.open && !app.txs.expanded;
+    let period = if timeline {
+        match app.txs.resolved() {
+            Period::Year(y) => Some(y.to_string()),
+            Period::Range(Range::All) | Period::Auto => None,
+            Period::Range(r) => Some(r.label()),
+        }
+    } else {
+        None
+    };
+    let mut label = t("transactions:table.filter.menuTrigger");
+    let mut aria = t("transactions:table.filter.menuAria");
+    if let Some(range) = &period {
+        label.push_str(&format!(" · {range}"));
+        aria.push_str(&format!(" · {range}"));
+    }
     let n = f.active_count();
     let open = matches!(app.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_)));
     // A secondary button with an icon; while filtered, the number of filters follows its label.
@@ -1257,10 +1265,10 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         crate::ui::button::Variant::Outline,
         crate::ui::button::Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
-        &t("transactions:table.filter.menuTrigger"),
+        &label,
         true,
     )
-    .label(t("transactions:table.filter.menuAria"))
+    .label(aria)
     .menu_trigger(open, |a: &mut App| {
         a.txs.popup = if matches!(a.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_))) {
             None
@@ -1278,7 +1286,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some(Popup::FiltersSub(s)) => Some(s),
             _ => None,
         };
-        let entries = vec![
+        let mut entries = vec![
             Entry::Sub {
                 name: "status",
                 label: t("transactions:table.filter.statusTrigger"),
@@ -1325,6 +1333,20 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 entries: fee_entries(f),
             },
         ];
+        if timeline {
+            entries.insert(
+                0,
+                Entry::Sub {
+                    name: "period",
+                    label: t("transactions:timeline.periods"),
+                    dot: period.is_some(),
+                    disabled: false,
+                    width: tk.r(13.),
+                    max_h: Some(tk.r(18.)),
+                    entries: super::workbench::period_entries(&app.txs),
+                },
+            );
+        }
         // `w-[220px]` content less its padding and border.
         super::menu::mount(
             tk,
@@ -1344,13 +1366,10 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// Expand / Restore: a 2 rem ghost icon button in both modes (its text is `sr-only`).
 fn expand_button(app: &App, tk: &Tk) -> El {
     let ex = app.txs.expanded;
-    crate::ui::button::icon_button(
+    crate::ui::table::expand_icon(
         tk,
         "txs-expand",
-        crate::ui::button::Variant::Ghost,
-        tk.r(2.0),
-        if ex { &I::MINIMIZE_2 } else { &I::MAXIMIZE_2 },
-        tk.r(1.0),
+        ex,
         if ex {
             t("transactions:table.expand.collapseAria")
         } else {
@@ -1359,6 +1378,9 @@ fn expand_button(app: &App, tk: &Tk) -> El {
     )
     .on_press(|a: &mut App, tx: &mut Tx| {
         a.txs.expanded = !a.txs.expanded;
+        if !a.txs.expanded {
+            super::timeline::restore_filter(a);
+        }
         a.txs.popup = None;
         tx.scroll_to_instant("app-main", 0.0, 0.0);
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
@@ -1563,19 +1585,22 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, c: Cols) -> El {
                 .child(sort_button(app, tk, SortKey::Amount)),
         ));
     if c.accounting {
-        r = r.child(th(
-            Some(W_ACCOUNTING),
-            plain("transactions:table.column.accounting"),
-        ));
+        r = r.child(
+            th(
+                Some(W_ACCOUNTING),
+                plain("transactions:table.column.accounting"),
+            )
+            .key("txs-th-accounting"),
+        );
     }
     if c.pricing {
-        r = r.child(th(
-            Some(W_PRICING),
-            plain("transactions:table.column.pricing"),
-        ));
+        r = r.child(
+            th(Some(W_PRICING), plain("transactions:table.column.pricing")).key("txs-th-pricing"),
+        );
     }
     if c.network {
-        r = r.child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)));
+        r = r
+            .child(th(Some(W_NETWORK), header_filter(app, tk, layer, false)).key("txs-th-network"));
     }
     if c.stacked {
         r
@@ -1615,15 +1640,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         (win_h * 0.8).floor()
     };
     let inset = if ui.expanded { 0.0 } else { tk.card_pad() };
-    let mut card = if ui.expanded {
-        col()
-    } else {
-        surface(tk).padding(1.0).clip_rounded(tk.r(0.75))
-    }
-    .key("transactions-table")
-    .w_full()
-    .h(card_h)
-    .busy(ui.refreshing);
+    let mut card = crate::ui::table::frame(tk, ui.expanded)
+        .padding(if ui.expanded { 0. } else { 1. })
+        .key("transactions-table")
+        .w_full()
+        .h(card_h)
+        .busy(ui.refreshing);
     if !ui.expanded {
         // `flex gap-2`: the `text-base font-medium` title and the chips; then the actions.
         let mut left = row()
@@ -1883,6 +1905,70 @@ pub fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 }
 
 #[test]
+fn transaction_reveal_keeps_identity_and_position_without_opening_details() {
+    let size = (1350., 250.);
+    let mut rt = rune::App::new(rune::AppSpec::new(
+        "transaction-reveal",
+        size,
+        || {
+            let mut app = crate::app::tests::quiet_app();
+            app.prefs.privacy = crate::app::Privacy::Normal;
+            app.txs.rows = vec![
+                Row::parse(&json!({"id":"named","externalId":"invoice-4711",
+                    "counter":"Merchant","pricingProvider":"kraken-csv","rate":45678,
+                    "date":"2025-03-16 13:06","pricingQuality":"coarse_fallback"})),
+                Row::parse(&json!({"id":"fallback","externalId":"only-name"})),
+            ];
+            app.txs.filtered = vec![0, 1];
+            app
+        },
+        |app: &App, _| {
+            let tk = Tk::new(true, 1.);
+            let c = cols(1350., 1.);
+            col()
+                .w_full()
+                .child(row_el(app, &tk, 0, c))
+                .child(row_el(app, &tk, 1, c))
+        },
+    ))
+    .headless_runtime(size, rune::Env::new(true, 1.));
+    rt.frame(1. / 60.);
+    let position = rt.find("txs-rowmenu-named").unwrap();
+    for step in 0..4 {
+        match step {
+            1 => rt.pointer_move(position.0, position.1),
+            2 => rt.pointer_move(1300., 240.),
+            3 => rt.update(|_, tx| tx.focus("txs-amt-named", true)),
+            _ => {}
+        }
+        for _ in 0..12 {
+            rt.frame(1. / 60.);
+        }
+        let els = rt.elements();
+        let opacity = |s: &str| {
+            els.iter()
+                .find(|e| e.text.as_deref() == Some(s))
+                .unwrap_or_else(|| panic!("missing {s}"))
+                .opacity
+        };
+        let active = matches!(step, 1 | 3);
+        for detail in ["invoice-4711", "Kraken CSV"] {
+            assert_eq!(opacity(detail) > 0.99, active, "{detail} at step {step}");
+        }
+        for fixed in [
+            "Merchant",
+            "only-name",
+            "2025-03-16 13:06",
+            &t("transactions:table.coarse.badge"),
+        ] {
+            assert!(opacity(fixed) > 0.99);
+        }
+        assert_eq!(rt.find("txs-rowmenu-named"), Some(position));
+        assert!(rt.state.txs.popup.is_none() && rt.state.pending.is_empty());
+    }
+}
+
+#[test]
 fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
     use crate::app::Privacy;
     let size = (1800.0, 1200.0);
@@ -1908,7 +1994,7 @@ fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
     rt.state.txs.rows = vec![
         Row::parse(
             &json!({"id":"income","externalId":"private-external-id","amountSat":12000,
-                "eur":432.15,"counter":"Sensitive merchant"}),
+                "eur":432.15,"counter":"Sensitive merchant","pricingProvider":"kraken-csv"}),
         ),
         Row::parse(&json!({
             "id":"swap","type":"Swap","amountSat":2400000,"eur":682.17,
@@ -1961,11 +2047,11 @@ fn hidden_transaction_amounts_never_reach_text_or_accessible_controls() {
                             .any(|e| e.text.as_deref().is_some_and(|s| s.contains(value)))
                     );
                 }
-                assert!(
-                    crate::ui::oneline::probe::hovers(&els)
-                        .iter()
-                        .all(|h| !h.contains("Sensitive merchant"))
-                );
+                assert!(crate::ui::oneline::probe::hovers(&els).iter().all(|h| {
+                    !h.contains("Sensitive ")
+                        && !h.contains("private-external-id")
+                        && !h.contains("Kraken CSV")
+                }));
             }
         }
     }

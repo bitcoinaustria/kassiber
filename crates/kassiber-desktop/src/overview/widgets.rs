@@ -29,6 +29,42 @@ pub fn tax_title(app: &App) -> String {
     )
 }
 
+/// Keep the reason beside the repair action when the overview already
+/// explains this gap. A preview or a different active warning needs its own context.
+fn basis_explained(app: &App, s: &Snapshot) -> bool {
+    let c = &s.fiat.completeness;
+    let r = crate::model::readiness(s, usize::from(app.shell.sync_failed));
+    if r.reprocess {
+        return c.state == "stale" || c.has("journals_stale");
+    }
+    if r.icon != crate::model::ReadinessIcon::ShieldAlert {
+        return false;
+    }
+    if s.status
+        .as_ref()
+        .is_some_and(|status| status.quarantines > 0.)
+    {
+        return c.has("quarantines") || c.quarantine_count > 0.;
+    }
+    c.has("custody_unresolved") || c.has("missing_prices")
+}
+
+#[test]
+fn tax_note_yields_only_to_a_visible_basis_explanation() {
+    let mut app = crate::app::tests::quiet_app();
+    let mut snapshot = Snapshot::parse(&serde_json::json!({
+        "connections":[{"id":"wallet"}],
+        "fiat":{"completeness":{"state":"incomplete","reasons":["missing_prices"]}}
+    }))
+    .unwrap();
+    assert!(basis_explained(&app, &snapshot));
+    app.shell.sync_failed = true;
+    assert!(!basis_explained(&app, &snapshot));
+    app.shell.sync_failed = false;
+    snapshot.fiat.completeness.reasons.clear();
+    assert!(!basis_explained(&app, &snapshot));
+}
+
 /// `TaxYearWidget`: realized gains so far this year as the figure (Small), beside the unrealized
 /// gains with the cost basis and the Austrian tax-free split underneath (Medium). Every figure
 /// is the daemon's; with an incomplete basis it shows no gains and says why.
@@ -158,7 +194,9 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
         );
     }
     if !basis_known {
-        foot.push(note(tk, t("overview:widgets.tax.basisIncomplete")));
+        if slot.pv || !basis_explained(app, s) {
+            foot.push(note(tk, t("overview:widgets.tax.basisIncomplete")));
+        }
     } else if comp.booked_basis_only {
         foot.push(
             text(t("overview:widgets.tax.bookedOnly"))
@@ -193,7 +231,7 @@ pub fn tax_year(app: &App, tk: &Tk, s: &Snapshot, x: &hm::Extras, slot: &Slot) -
 
 /// The content height Tax year needs at `size`: the figures, then the cost basis line or the
 /// unrealized figure, and a two-line note where one shows.
-pub fn tax_natural(tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32 {
+pub fn tax_natural(app: &App, tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32 {
     let x = &s.extras;
     let comp = &s.fiat.completeness;
     let figures = frame::label(tk).size * 1.5 + tk.r(0.125) + tk.r(1.75) * 1.15;
@@ -207,7 +245,11 @@ pub fn tax_natural(tk: &Tk, s: &Snapshot, size: super::grid::model::Size) -> f32
         0.0
     };
     let current = x.tax_free.as_ref().map(|tf| tf.status() == "current");
-    let note = !comp.cost_basis_complete || (wide && current == Some(false));
+    let note = if comp.show_basis() {
+        comp.booked_basis_only || (wide && current == Some(false))
+    } else {
+        !basis_explained(app, s)
+    };
     if note {
         foot += tk.r(0.375) + 2.0 * tk.t2xs(400.0).size * 1.5;
     }

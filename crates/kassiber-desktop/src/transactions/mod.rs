@@ -11,6 +11,7 @@ pub mod model;
 mod style;
 pub(crate) use style::{amount_color, flow_tile};
 mod table;
+mod timeline;
 mod workbench;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -62,6 +63,7 @@ pub struct Dash {
 }
 
 pub struct TxUi {
+    timeline: timeline::Timeline,
     pub period: Period,
     pub filters: Filters,
     pub rows: Vec<Row>,
@@ -73,6 +75,7 @@ pub struct TxUi {
     pub list: ListState,
     pub refreshing: bool,
     pub loading_more: bool,
+    more_failed: bool,
     /// The args (JSON) of the rows on screen; a change starts a fresh load.
     pub list_key: String,
     /// In-flight list requests in send order: (args key, is a next-page load). None: asked
@@ -120,6 +123,7 @@ pub struct TxUi {
 impl Default for TxUi {
     fn default() -> Self {
         TxUi {
+            timeline: Default::default(),
             period: Period::Auto,
             filters: Filters::default(),
             rows: vec![],
@@ -130,6 +134,7 @@ impl Default for TxUi {
             list: ListState::Idle,
             refreshing: false,
             loading_more: false,
+            more_failed: false,
             list_key: String::new(),
             queue: VecDeque::new(),
             dash: None,
@@ -172,9 +177,20 @@ fn next_version() -> u64 {
 }
 
 impl TxUi {
-    /// The period actually shown: `auto` resolves through the daemon's `history.autoPeriod`.
+    fn empty_period(&self) -> bool {
+        self.list == ListState::Ready
+            && !self.refreshing
+            && !self.has_more
+            && self.rows.is_empty()
+            && !self.filters.any_chip()
+            && self.dash.as_ref().is_some_and(|d| d.buckets.is_empty())
+            && !self.dash_failed
+    }
+
+    /// Auto shows all history on the timeline and the dashboard's suggested period in the table.
     pub fn resolved(&self) -> Period {
         match self.period {
+            Period::Auto if self.timeline.open => Period::Range(Range::All),
             Period::Auto => self
                 .dash
                 .as_ref()
@@ -205,6 +221,9 @@ impl TxUi {
         let matches = row_filter(&self.filters, &self.candidates);
         self.filtered
             .extend((start..self.rows.len()).filter(|&i| matches(&self.rows[i])));
+        if start == 0 || self.filtered.len() != sorted {
+            self.timeline.invalidate();
+        }
         if sort_indices(
             &self.rows,
             &mut self.filtered,
@@ -224,11 +243,12 @@ impl TxUi {
 
     /// Detaches large transaction storage for off-thread retirement on reload / book switch.
     pub(crate) fn take_heavy(&mut self) -> (usize, impl Send + use<>) {
+        let timeline = std::mem::take(&mut self.timeline);
         let count = self.rows.len();
         let rows = std::mem::take(&mut self.rows);
         let row_ids = std::mem::take(&mut self.row_ids);
         let filtered = std::mem::take(&mut self.filtered);
-        (count, (rows, row_ids, filtered))
+        (count, (rows, row_ids, filtered, timeline))
     }
 
     /// Filter options of the Wallet submenu: the distinct legs of loaded rows' wallets.
@@ -521,6 +541,7 @@ fn dash_args(ui: &TxUi) -> Value {
 /// keeps its dialog until it answers.
 pub fn on_leave(app: &mut App) {
     let ui = &mut app.txs;
+    ui.timeline = Default::default();
     ui.popup = None;
     ui.confirm_exclude = None;
     ui.expanded = false;
@@ -550,7 +571,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         tx.scroll_to_instant("txs-scroll", 0.0, 0.0);
     }
     let changed = step(app);
-    export::poll(app, tx) || changed
+    let prefetched = timeline::poll(app);
+    export::poll(app, tx) || changed || prefetched
 }
 
 /// Headless runs render on a virtual clock: load the screen's reads before frame 0 (scenes).
@@ -655,8 +677,10 @@ fn step(app: &mut App) -> bool {
         );
     }
     // `auto` waits for the daemon's resolution before the first list load.
-    let waiting_auto =
-        app.txs.period == Period::Auto && app.txs.dash.is_none() && !app.txs.dash_failed;
+    let waiting_auto = app.txs.period == Period::Auto
+        && !app.txs.timeline.open
+        && app.txs.dash.is_none()
+        && !app.txs.dash_failed;
     if !waiting_auto {
         let fiat = fiat_mode(app);
         let ui = &app.txs;
@@ -684,7 +708,12 @@ fn step(app: &mut App) -> bool {
 /// Loads the next page (infinite scroll).
 pub fn load_more(app: &mut App) {
     let ui = &app.txs;
-    if !ui.has_more || ui.loading_more || ui.refreshing || app.busy.syncing {
+    if !ui.has_more
+        || ui.loading_more
+        || ui.refreshing
+        || app.busy.syncing
+        || timeline::showing_single_row(ui)
+    {
         return;
     }
     let Some(cursor) = ui.next_cursor.clone() else {
@@ -692,6 +721,10 @@ pub fn load_more(app: &mut App) {
     };
     let mut args: Value = serde_json::from_str(&ui.list_key).unwrap_or(json!({}));
     args["cursor"] = json!(cursor);
+    // Cursor identity depends on filters and sort, not the batch size.
+    if ui.timeline.open && !ui.expanded {
+        args["limit"] = json!(500);
+    }
     let key = ui.list_key.clone();
     app.txs.loading_more = true;
     app.txs.queue.push_back((Some(key), true));
@@ -709,6 +742,7 @@ pub fn refresh_all(app: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "txs.list" => on_list(app, r),
+        "txs.timeline" => timeline::reply(app, r),
         "txs.dash" => on_dash(app, r),
         "txs.loans" if r.error.is_none() => {
             app.txs.loans = r.data["marks"]
@@ -852,9 +886,15 @@ fn on_list(app: &mut App, r: &Reply) {
         app.txs.refreshing = false;
     }
     if let Some(e) = &r.error {
-        if app.txs.rows.is_empty() {
+        app.txs.more_failed = more;
+        if !more || app.txs.rows.is_empty() {
+            // A failed replacement leaves the old rows in memory. They cannot
+            // describe the newly selected period or supply its next cursor.
             app.txs.list = ListState::Failed(e.clone());
-        } else {
+            app.txs.has_more = false;
+            app.txs.next_cursor = None;
+        }
+        if !app.txs.rows.is_empty() {
             app.toast(
                 ToastTone::Error,
                 &t("transactions:route.unavailable.title"),
@@ -874,6 +914,11 @@ fn on_list(app: &mut App, r: &Reply) {
     let previous_len = ui.filtered.len();
     let was_empty_loader = previous_len == 0 && ui.has_more;
     if more {
+        let selected = if ui.timeline.open && !ui.expanded {
+            ui.timeline.selected_event()
+        } else {
+            None
+        };
         let start = ui.rows.len();
         ui.rows.extend(
             new_rows
@@ -891,6 +936,9 @@ fn on_list(app: &mut App, r: &Reply) {
             ui.append_from(start, fiat);
         } else {
             ui.refilter(fiat);
+        }
+        if let Some(row) = selected {
+            timeline::Timeline::restore_event(ui, row);
         }
         if was_empty_loader && !ui.filtered.is_empty() {
             ui.order_version = next_version();
@@ -918,9 +966,11 @@ fn on_list(app: &mut App, r: &Reply) {
     let previous_cursor = ui.next_cursor.take();
     ui.next_cursor = d["nextCursor"].as_str().map(str::to_owned);
     ui.has_more = d["hasMore"].as_bool().unwrap_or(false) && ui.next_cursor.is_some();
+    ui.more_failed = more && ui.has_more && ui.next_cursor == previous_cursor;
     ui.list = ListState::Ready;
     // Rune need not report the same range twice. The empty loader also occupies one row.
     if ui.has_more
+        && (!ui.timeline.open || ui.expanded)
         && (previous_len == ui.filtered.len() || was_empty_loader && ui.filtered.len() == 1)
         && ui.visible_end.is_some_and(|end| end + 8 >= previous_len)
         && (!more || ui.next_cursor != previous_cursor)
@@ -948,9 +998,38 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     }
     if app.txs.expanded {
         app.txs.expanded = false;
+        timeline::restore_filter(app);
         return true;
     }
     false
+}
+
+pub(crate) fn title_actions(app: &App, tk: &Tk) -> Option<El> {
+    if app.route.path() != "/transactions"
+        || app.locked
+        || app.switching()
+        || app.txs.expanded
+        || crate::txdetail::view::page_hidden(app)
+    {
+        return None;
+    }
+    let export = crate::ui::icon_button(
+        tk,
+        "txs-export",
+        &crate::icons::DOWNLOAD,
+        &t("transactions:dashboard.export.label"),
+    );
+    Some(
+        row()
+            .center_y()
+            .pl(tk.r(0.35))
+            .child(timeline::toggle(app, tk))
+            .child(if app.txs.export.busy {
+                export.disabled(true).focusable(false).opacity(0.4)
+            } else {
+                export.on_press(export::open)
+            }),
+    )
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -962,7 +1041,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .pb(tk.page_pad())
         .gap(tk.section_gap())
         .fill(tk.background);
-    if let ListState::Failed(msg) = &ui.list
+    // The titlebar can open export while the list is loading or unavailable.
+    if ui.export.open {
+        export::dialog(app, tk, layer);
+    }
+    let timeline = ui.timeline.open && !ui.expanded;
+    if !timeline
+        && let ListState::Failed(msg) = &ui.list
         && ui.rows.is_empty()
     {
         return page.pt(tk.page_pad()).child(
@@ -993,7 +1078,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let first_load = ui.rows.is_empty()
         && ui.dash.is_none()
         && matches!(ui.list, ListState::Idle | ListState::Loading);
-    let mut page = page.child(workbench::period_nav(app, tk, layer));
+    let mut page = if timeline {
+        page.pt(tk.page_pad())
+    } else {
+        page.child(workbench::period_nav(app, tk, layer))
+    };
     if first_load {
         let bar = |w: f32, h: f32| row().w(w).h(h).radius(tk.r(0.375)).fill(tk.muted);
         return page.child(
@@ -1006,15 +1095,36 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .children((0..8).map(|_| bar(0.0, tk.r(2.5)).w_full())),
         );
     }
-    if !ui.expanded {
-        page = page.child(workbench::view(app, cx, tk, layer));
+    if timeline {
+        page = page.child(timeline::view(app, tk, layer));
+    } else if !ui.expanded && ui.empty_period() {
+        page = page.child(
+            col()
+                .key("txs-empty-period")
+                .w_full()
+                .center()
+                .min_h(crate::ui::feedback::free_height(
+                    app,
+                    tk,
+                    tk.r(2.) + tk.section_gap(),
+                ))
+                .role("status")
+                .child(
+                    text(t("transactions:period.emptyRange"))
+                        .color(tk.muted_fg)
+                        .font(tk.tsm(400.))
+                        .wrap()
+                        .align(rune::Align::Center),
+                ),
+        );
+    } else {
+        if !ui.expanded {
+            page = page.child(workbench::view(app, cx, tk, layer));
+        }
+        page = page.child(table::view(app, cx, tk, layer));
     }
-    page = page.child(table::view(app, cx, tk, layer));
     if ui.confirm_exclude.is_some() {
         table::confirm_dialog(app, tk, layer);
-    }
-    if ui.export.open {
-        export::dialog(app, tk, layer);
     }
     page
 }

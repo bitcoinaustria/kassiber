@@ -521,20 +521,9 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, c: &Conn, node: Option<&Node>, sm: b
     left.child(
         col()
             .min_w(0.0)
-            .child(crate::wallets::tree::title(
-                tk,
-                if in_sidebar {
-                    tab_label(app.wallets.node.tab)
-                } else if node.is_some()
-                    && app.wallets.node.tab != Tab::Overview
-                    && crate::wallets::tree::allowed(app)
-                {
-                    format!("{} · {}", c.label, tab_label(app.wallets.node.tab))
-                } else {
-                    c.label.clone()
-                },
-                title_font,
-            ))
+            .children(
+                (!in_sidebar).then(|| crate::wallets::tree::title(tk, c.label.clone(), title_font)),
+            )
             .child(sub),
     )
 }

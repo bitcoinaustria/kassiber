@@ -969,6 +969,7 @@ mod tests {
             press(&mut rt, "wd-tab-details");
             assert_eq!(rt.state.wallets.detail.tab, detail::Tab::Details);
             press(&mut rt, "sh-toggle-nav");
+            check_title(&rt);
             assert_eq!(rect(&rt, "sh-sidebar")[2] > 200., compact);
             assert_eq!(rt.find("wt-query-field").is_some(), compact);
             assert_eq!(rt.find("sh-search-row").is_some(), !compact);
@@ -1180,6 +1181,41 @@ mod tests {
         rt.state.sent.clear();
         rt.frame(1. / 60.);
         rt
+    }
+
+    #[test]
+    fn title_bar_tracks_the_route_without_disclosing_detail_ids_while_navigating() {
+        let mut rt = bar_runtime();
+        for (route, key) in [
+            ("/", "nav:book.overview"),
+            ("/transactions?year=2024", "nav:book.transactions"),
+            (crate::custody::route::HOME, "nav:book.swaps"),
+            (crate::custody::route::PAYMENT, "review:payments.title"),
+            (crate::custody::route::STATEMENT, "review:payments.title"),
+            (crate::custody::route::TOOLS, "review:transfersPage.title"),
+            (
+                "/transfers?section=advanced",
+                "review:transfersPage.advanced.title",
+            ),
+            (
+                "/connections/private-id",
+                "chrome:routeMeta.walletDetail.title",
+            ),
+            ("/books/private-id", "chrome:routeMeta.booksOverview.title"),
+        ] {
+            rt.update(|a, _| {
+                a.prefs.developer_tools = true;
+                a.route = Route(route.into());
+            });
+            rt.frame(1. / 60.);
+            let tree = rt.accessibility_json().to_string();
+            assert!(rt.find("sh-page-title").is_some());
+            assert!(tree.contains(&t(key)), "{route}");
+            assert!(!tree.contains("private-id"));
+        }
+        rt.update(|a, _| a.locked = true);
+        rt.frame(1. / 60.);
+        assert!(rt.find("sh-page-title").is_none());
     }
 
     #[test]

@@ -186,11 +186,16 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.documents.rollback_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.source_funds.evidence.inspect",
     "ui.diagnostics.replay_bundle.export",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.connections.exchange.preview",
     "ui.connections.coinos.key_guide",
     "ui.connections.coinos.test",
@@ -210,6 +215,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.import",
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
+    "ui.reports.private_origins",
     "ui.backends.query",
     "ui.backup.checkpoints",
     "ui.backup.checkpoint_remove",
@@ -351,6 +357,10 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.push("ui.wallets.import_samourai");
     kinds.push("ui.wallets.ledger_preview");
     kinds.push("ui.wallets.import_preview");
+    kinds.push("ui.wallets.inbox_preview");
+    kinds.push("ui.wallets.inbox_select");
+    kinds.push("ui.wallets.inbox_plan");
+    kinds.push("ui.wallets.inbox_apply");
     kinds.push("ui.wallets.analyze_file");
     kinds.extend(imports::KINDS);
     kinds.extend(
@@ -1071,7 +1081,10 @@ impl Daemon {
             );
         }
         let mut args = get(request, "args").cloned();
-        if (kind_text == WALLET_INSPECTION
+        if (matches!(
+            kind_text.as_str(),
+            "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply"
+        ) || kind_text == WALLET_INSPECTION
             || kind_text == WALLET_WATCH
             || kind_text == WALLET_CONFIGURATION
             || kind_text == BOOK_EXCHANGE

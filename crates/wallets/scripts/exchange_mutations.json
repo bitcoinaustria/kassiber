@@ -2673,8 +2673,8 @@
   {
     "id": "bitvavo-csv-reports-tally",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "    Ok(Some((rows, mapped.tally, mapped.voided)))",
-    "replace": "    Ok(Some((rows, assets::Tally::default(), mapped.voided)))",
+    "find": "    Ok((rows, mapped.tally, mapped.voided))",
+    "replace": "    Ok((rows, assets::Tally::default(), mapped.voided))",
     "expect_failing": [
       "bitvavo_bitcoin_scope_counts_other_assets_and_names_the_scope_command"
     ],
@@ -3110,8 +3110,8 @@
   {
     "id": "file-preview-token-binds-bytes",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "    if file_preview_token(profile, format, file)? == token {",
-    "replace": "    if true || file_preview_token(profile, format, file)? == token {",
+    "find": "    } else if file_preview_token(profile, format, file)? == token {",
+    "replace": "    } else if true || file_preview_token(profile, format, file)? == token {",
     "rule": "A create or import after the asset question refuses a file that changed.",
     "expect_failing": [
       "the_preview_names_other_crypto_assets_and_whether_bitcoin_only_can_import"

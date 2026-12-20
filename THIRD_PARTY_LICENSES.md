@@ -15,6 +15,8 @@ for XLSX exports, [Typst](https://github.com/typst/typst) for PDF exports,
 SQLCipher through `rusqlite` for at-rest encryption, and the `keyring-core`
 store crates for opt-in native credential storage. Python, uv and the
 packages they pulled in were removed under plan 22.
+Local missing-wallet analysis shares the workspace's book-network checks
+and custody parser without adding an external graph library.
 The descriptor connection screen decodes webcam QR codes locally with the
 operating system's detector (macOS) for descriptor and BBQR import.
 The desktop app includes Rust keyring crates for AI-provider-key native
@@ -160,7 +162,7 @@ third-party package or runtime requirement is added.
 | `ssh-key` / `signature` | `=0.6.7` / `=2.2.0`, default features off, `std` and `ed25519` only | In-process `verify-download` signature check replacing the `ssh-keygen -Y verify` subprocess: the SSHSIG signed-data encoding and Ed25519 verification. Kassiber keeps OpenSSH's own armour and field parsing, which the crate's stricter PEM decoder does not reproduce. No key generation, encryption, RSA, ECDSA or I/O | Apache-2.0 OR MIT |
 | `plist` | `=1.10.3`, default features off, already locked through Typst's syntect | `kassiber-release`'s macOS steps: reads the entitlements and provisioning-profile property lists Apple's tools print | MIT |
 | `ed25519-dalek` / `ed25519` / `ssh-encoding` / `ssh-cipher` / `pem-rfc7468` / `base64ct` | locked transitive (`2.2.0` / `2.2.3` / `0.2.0` / `0.2.0` / `0.7.0` / `1.8.3`) | ssh-key's Ed25519 verifier (canonical-scalar checking, as OpenSSH 10.6 verifies) and its wire, cipher-name and PEM support; the lockfile also lists ssh-key's optional RSA/ECDSA crates, which are not compiled | BSD-3-Clause / Apache-2.0 OR MIT |
-| `zeroize` | `1` | Erases application-owned passphrase, fd input and key-literal buffers on drop, including error paths | MIT OR Apache-2.0 |
+| `zeroize` | `1` | Erases application-owned passphrase, fd input, wallet inspection and key-literal buffers on drop, including error paths. Smart Import reuses the existing kassiber-ipc worker sandbox. | MIT OR Apache-2.0 |
 | `nix` / `libc` | `0.30` / `0.2` | OS-account-home/uid lookup, no-follow file flags, exclusive atomic storage publication unavailable in the standard library, consuming raw passphrase fds without assuming a valid Rust descriptor, test-only journal-loader process CPU timing, and the provider broker's SIGTERM to a tracked agent, errno names and executable lookup | MIT / MIT OR Apache-2.0 |
 | `windows-sys` | `0.61` | Windows AppContainer launch, job limits, native ownership SID checks, stable AppData, Python-compatible file identity and the per-user Startup Apps entry. Kassiber paths reuses the locked `tempfile` crate and these bindings for write-through publication of extension histories and exports. Rust's standard library lacks write-through rename, AppContainer, SID and registry APIs. | MIT OR Apache-2.0 |
 | `rpassword` | `7` | Restoring no-echo controlling-terminal passphrase prompt; the standard library has no portable terminal echo control | Apache-2.0 OR MIT |
@@ -794,6 +796,12 @@ SOFTWARE.
   uses the MIT terms reproduced above with the following copyright notice.
 
   Copyright (c) 2026 The Bark Contributors
+
+- The locally drawn USD₮ mark in `assets/logos/integrations/usdt.svg`
+  identifies Tether's USDT in holdings and transaction flows.
+- The [Peach favicon](https://peachbitcoin.com/img/favicon/favicon.svg) in
+  `assets/logos/integrations/peach.svg` and the locally drawn lightning symbol
+  in `assets/logos/integrations/boltz.svg` identify Peach and Boltz in Matches.
 
 ## Practical notes
 

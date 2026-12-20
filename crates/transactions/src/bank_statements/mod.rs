@@ -9,6 +9,7 @@ mod csv;
 
 pub mod matching;
 pub mod money;
+pub mod p2p;
 pub mod store;
 
 use kassiber_envelope::{dict, s, AppError};
@@ -106,6 +107,15 @@ pub(crate) fn invalid(message: impl Into<String>) -> AppError {
 
 /// Parse one statement file. Fails closed on anything ambiguous.
 pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
+    parse_inner(bytes, options, true)
+}
+
+// A transient payment comparison never deduplicates accounts or saves a statement.
+fn parse_inner(
+    bytes: &[u8],
+    options: &ParseOptions,
+    require_account: bool,
+) -> Result<ParsedStatement> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(invalid(format!(
             "Statement file is larger than {} MiB",
@@ -141,7 +151,7 @@ pub fn parse(bytes: &[u8], options: &ParseOptions) -> Result<ParsedStatement> {
     for line in &mut parsed.lines {
         match (&line.account, &stated) {
             (None, Some(stated)) => line.account = Some(stated.clone()),
-            (None, None) => {
+            (None, None) if require_account => {
                 return Err(invalid(format!(
                     "Line {}: the statement does not name the account it belongs to",
                     line.position
@@ -422,6 +432,7 @@ pub enum Command {
         confirm: bool,
     },
     Lines(store::LineFilter),
+    P2p(p2p::Request),
     Suggest {
         transaction: Option<String>,
     },
@@ -481,6 +492,7 @@ pub fn execute(
         Command::Rollback { import, confirm } => {
             store::rollback(conn, scope, attachments_root, import, *confirm)
         }
+        Command::P2p(request) => p2p::preview(conn, scope, request),
         Command::Lines(filter) => Ok(dict([("lines", store::list_lines(conn, scope, filter)?)])),
         Command::Suggest { transaction } => {
             matching::suggest_for_book(conn, scope, transaction.as_deref())
@@ -516,7 +528,13 @@ fn ai_counterparty(v: &Value) -> Value {
 /// counterparty only when it names a curated exchange, and no remittance
 /// text, bank references or file-derived plan.
 pub fn ai_projection(value: &Value) -> Value {
-    const DROPPED: &[&str] = &["remittance", "bank_reference", "end_to_end_id", "preview"];
+    const DROPPED: &[&str] = &[
+        "remittance",
+        "bank_reference",
+        "end_to_end_id",
+        "preview",
+        "payment_rows",
+    ];
     match value {
         Value::List(items) => Value::List(items.iter().map(ai_projection).collect()),
         Value::Dict(pairs) => Value::Dict(
@@ -604,6 +622,10 @@ pub const KINDS: &[(&str, &str)] = &[
         "source-funds.bank-lines.suggest",
     ),
     (
+        "ui.source_funds.bank_lines.p2p",
+        "source-funds.bank-lines.p2p",
+    ),
+    (
         "ui.source_funds.bank_lines.accept",
         "source-funds.bank-lines.accept",
     ),
@@ -688,6 +710,7 @@ impl Command {
             "ui.source_funds.bank_lines.suggest" => Command::Suggest {
                 transaction: text("transaction"),
             },
+            "ui.source_funds.bank_lines.p2p" => Command::P2p(p2p::Request::from_args(args)?),
             "ui.source_funds.bank_lines.accept" => Command::Accept {
                 lines: ids("line_ids")?,
                 transactions: ids("transaction_ids")?,

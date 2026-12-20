@@ -4051,6 +4051,7 @@ dependencies = [
  "kassiber-pydecimal",
  "kassiber-pyjson",
  "kassiber-pytext",
+ "kassiber-setup",
  "kassiber-store",
  "kassiber-tax-countries",
  "kassiber-transactions",
@@ -4075,6 +4076,7 @@ dependencies = [
  "kassiber-credentials",
  "kassiber-custody",
  "kassiber-envelope",
+ "kassiber-ipc",
  "kassiber-net",
  "kassiber-paths",
  "kassiber-pydecimal",
@@ -4095,6 +4097,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "zeroize",
 ]
 
 [[package]]

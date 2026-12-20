@@ -594,7 +594,7 @@
     }
   },
   "review": {
-    "seedPrompt": "Behebe die {{count}} Quarantäne-Ursachen in diesem Buch; Zeilen, die nur auf eine Ursache warten, lösen sich mit ihr. Geh alle Fälle seitenweise durch, sammle verfügbare Belege und fasse jede Korrektur, die die Belege stützen, in einem vom Server geprüften Plan mit Begründungen zusammen, damit ich einmal bestätige. Ändere nichts ohne Freigabe. Liste danach kurz auf, was noch Belege oder eine Entscheidung von mir braucht.",
+    "seedPrompt": "Prüfe dieses Buch in Gruppen. Beginne mit den zu prüfenden Transaktionen ({{count}}) und offenen Übertragungsvorschlägen. Gruppiere zusammenhängende Fälle, prüfe die Belege und erstelle je Gruppe einen geprüften Plan. Prüfe exakte Übertragungen gemeinsam. Bitte mich einmal pro Gruppe um Freigabe und frage nur nach fehlenden Fakten. Lass Konflikte offen. Prüfe danach den Beleg, aktualisiere die Liste und fasse die offenen Punkte zusammen.",
     "rawJson": "Technische Details",
     "computed": "Von Kassiber berechnet",
     "proposedInterpretation": "Vorgeschlagene Einordnung",
@@ -638,6 +638,12 @@
       "dismiss_pair": "Verknüpfungsvorschlag verwerfen",
       "custody_gap": "Verwahrungslücke prüfen",
       "kind_override": "Anschaffung einordnen",
+      "p2p_trade": "P2P-Handel zum Zahlungsbetrag buchen",
+      "p2p_retract": "P2P-Schätzung zurückziehen",
+      "p2pEstimate": "Marktwert als Schätzung merken, ohne Buchung",
+      "p2pBuy": "Kauf",
+      "p2pSell": "Verkauf",
+      "p2pFee": "Netzwerkgebühr",
       "kindCleared": "importierte Einordnung",
       "expiresDays_one": "für {{count}} Tag",
       "expiresDays_other": "für {{count}} Tage",

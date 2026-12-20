@@ -438,6 +438,27 @@ fn update_review_checkpoint(checkpoint: &mut Value, name: &str, result: &Value) 
     };
     match name {
         "ui.review.cases" => {
+            // A grouped page needs its typed filters as well as the cursor.
+            // Never checkpoint explanations, evidence or a proposed action.
+            crate::pyval::pop(checkpoint, "investigation");
+            crate::pyval::pop(checkpoint, "finding_ids");
+            if let Some(query @ Value::Dict(_)) = get(data, "investigation") {
+                set(checkpoint, "investigation", query.clone());
+                if let Some(Value::List(findings)) = get(data, "findings") {
+                    let ids = findings
+                        .iter()
+                        .take(100)
+                        .filter_map(|row| {
+                            let Value::Str(id) = get(row, "finding_id")? else {
+                                return None;
+                            };
+                            kassiber_store::valid_hex(id.as_str()?, 64)
+                                .then(|| Value::Str(id.clone()))
+                        })
+                        .collect();
+                    set(checkpoint, "finding_ids", Value::List(ids));
+                }
+            }
             for key in ["workspace_id", "profile_id", "input_version", "next_cursor"] {
                 if let Some(value) = get(data, key) {
                     set(checkpoint, key, value.clone());
@@ -485,6 +506,8 @@ fn update_review_checkpoint(checkpoint: &mut Value, name: &str, result: &Value) 
                 crate::pyval::pop(checkpoint, "unapplied_plan_digest");
             }
             if name == "ui.review.apply" {
+                crate::pyval::pop(checkpoint, "investigation");
+                crate::pyval::pop(checkpoint, "finding_ids");
                 crate::pyval::pop(checkpoint, "next_cursor");
                 crate::pyval::pop(checkpoint, "last_page_transaction_ids");
                 set(
@@ -1003,6 +1026,7 @@ impl Worker {
         let mut response_context = RequestContext::from_messages(&messages);
         let mut finish_reason: Option<String> = None;
         let mut checkpoint = Value::Dict(Vec::new());
+        let mut batch_plan = None;
         let mut calls = super::resume::CallLog::default();
         let mut exhausted = true;
         let consent_timeout = self.turn.consent_timeout.unwrap_or(CONSENT_TIMEOUT);
@@ -1054,7 +1078,7 @@ impl Worker {
                 if !matches!(raw, Value::Dict(_)) {
                     continue;
                 }
-                let call = parse_tool_call(raw, index);
+                let mut call = parse_tool_call(raw, index);
                 let duplicate = seen.contains(&call.call_id);
                 seen.push(call.call_id.clone());
                 let entry = get_tool_py(&call.name);
@@ -1063,6 +1087,13 @@ impl Worker {
                 let display_name: PyStr = entry
                     .map(|entry| PyStr::from(entry.name.as_str()))
                     .unwrap_or_else(|| call.name.clone());
+                if advertised && !duplicate && call.argument_error.is_none() {
+                    if display_name.is("ui.review.plan") {
+                        batch_plan = None;
+                    } else if display_name.is("ui.review.apply") {
+                        resolve_batch_plan(&mut call, batch_plan.take().as_ref());
+                    }
+                }
                 // The acquisition and dataset cards show what the book
                 // recomputes; a plan-bound apply shows the daemon's own plan,
                 // not the model's figures.
@@ -1330,12 +1361,17 @@ impl Worker {
                 if !host.emit(tool_result_record(&call.call_id, &result)) {
                     return Err(Stop::Closed);
                 }
+                let compact = if advertised && !duplicate && display_name.is("ui.review.plan") {
+                    compact_batch_plan(&safe, &mut batch_plan)
+                } else {
+                    None
+                };
                 response_context.input_items.push(dict([
                     ("type", s("function_call_output")),
                     ("call_id", Value::Str(call.call_id.clone())),
                     // A visual's rows are for the screen; the model reads
                     // its digest.
-                    ("output", s(model_copy(&result))),
+                    ("output", s(model_copy(compact.as_ref().unwrap_or(&result)))),
                 ]));
                 if chat.is_cancelled() {
                     finish_reason = Some("cancelled".into());
@@ -1656,9 +1692,225 @@ impl Worker {
     }
 }
 
+/// Exact transfers, P2P trades and accepted prices can be thousands of tokens. Keep one immutable,
+/// redacted daemon result on this turn's stack. The owner sees the complete
+/// plan. The provider receives counts, effects and a single-use reference.
+fn compact_batch_plan(result: &Value, slot: &mut Option<Value>) -> Option<Value> {
+    if get(result, "ok") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let envelope = get(result, "envelope")?;
+    if get(envelope, "kind") != Some(&s("ui.review.plan")) {
+        return None;
+    }
+    let artifact = get(envelope, "data")?;
+    let Value::List(ops) = get(artifact, "operations")? else {
+        return None;
+    };
+    let (metric, count) = if !ops.is_empty()
+        && ops.iter().all(|op| {
+            get(op, "type") == Some(&s("pair"))
+                && get(op, "exact_match") == Some(&Value::Bool(true))
+        }) {
+        ("exact_transfers", ops.len())
+    } else if crate::review::payment_batch(ops) {
+        ("p2p_trades", ops.len())
+    } else if let [op] = ops.as_slice() {
+        let Some(Value::List(ids)) = get(op, "transaction_ids") else {
+            return None;
+        };
+        if get(op, "type") != Some(&s("accept_coarse_prices")) || ids.is_empty() {
+            return None;
+        }
+        ("coarse_price_transactions", ids.len())
+    } else {
+        return None;
+    };
+    let digest = get(artifact, "digest")?;
+    let effects = |key| {
+        let v = get(artifact, key)?;
+        Some(dict([
+            ("entries_count", get(v, "entries_count")?.clone()),
+            ("quarantine_count", get(v, "quarantine_count")?.clone()),
+            ("report_ready", get(v, "report_ready")?.clone()),
+        ]))
+    };
+    let data = dict([
+        (metric,count.into()),
+        ("artifact",dict([("digest",digest.clone())])),
+        ("before",effects("before")?), ("after",effects("after")?),
+        ("delta",get(artifact,"delta")?.clone()),
+        ("next",s("Explain the batch and request one ui_review_apply with this artifact and a fresh idempotency_key. The approval shows the full plan. Replan on change.")),
+    ]);
+    *slot = Some(artifact.clone());
+    Some(dict([
+        ("ok", Value::Bool(true)),
+        (
+            "envelope",
+            dict([("kind", s("ui.review.plan")), ("data", data)]),
+        ),
+    ]))
+}
+
+/// Expand before validation, consent, audit and execution. Never combine
+/// model-supplied operations or effects with the cached proposal.
+fn resolve_batch_plan(call: &mut ParsedCall, plan: Option<&Value>) {
+    let Some(reference @ Value::Dict(fields)) = get(&call.arguments, "artifact") else {
+        return;
+    };
+    if fields.len() != 1 || get(reference, "digest").is_none() {
+        return;
+    }
+    if let Some(full) = plan.filter(|p| get(p, "digest") == get(reference, "digest")) {
+        set(&mut call.arguments, "artifact", full.clone());
+    } else {
+        call.argument_error = Some("invalid_tool_arguments");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_transfer_reference_expands_only_the_current_exact_plan() {
+        let digest = s("a".repeat(64));
+        let effects = dict([
+            ("entries_count", 240.into()),
+            ("quarantine_count", 0.into()),
+            ("report_ready", Value::Bool(true)),
+        ]);
+        let op = dict([
+            ("type", s("pair")),
+            ("exact_match", Value::Bool(true)),
+            ("out_transaction_id", s("local-leg")),
+        ]);
+        let mut plan = dict([
+            ("digest", digest.clone()),
+            ("operations", Value::List(vec![op; 120])),
+            ("before", effects.clone()),
+            ("after", effects),
+            ("delta", dict::<&str>([])),
+        ]);
+        let result = |p| {
+            dict([
+                ("ok", Value::Bool(true)),
+                ("envelope", success("ui.review.plan", p)),
+            ])
+        };
+        let mut slot = None;
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
+        let output = model_copy(&copy);
+        assert!(output.contains("120") && !output.contains("local-leg"));
+        let call = |d| {
+            ParsedCall::new(
+                "x",
+                "ui_review_apply",
+                dict([
+                    ("artifact", dict([("digest", d)])),
+                    ("idempotency_key", s("k")),
+                ]),
+            )
+        };
+        let mut bad = call(s("other"));
+        resolve_batch_plan(&mut bad, slot.as_ref());
+        assert!(bad.argument_error.is_some());
+        let mut ok = call(digest.clone());
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
+        assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
+        let mut expired = call(digest);
+        resolve_batch_plan(&mut expired, slot.as_ref());
+        assert!(expired.argument_error.is_some());
+        let trade = dict([
+            ("type", s("p2p_trade")),
+            ("trade", dict([("amount", s("-940.00"))])),
+        ]);
+        set(&mut plan, "operations", Value::List(vec![trade; 250]));
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
+        let output = model_copy(&copy);
+        assert!(
+            output.contains("p2p_trades") && output.contains("250") && !output.contains("940.00")
+        );
+        let mut ok = call(s("a".repeat(64)));
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
+        assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
+        set(
+            &mut plan,
+            "operations",
+            Value::List(vec![dict([
+                ("type", s("accept_coarse_prices")),
+                ("reason", s("Owner approved these prices")),
+                (
+                    "transaction_ids",
+                    Value::List((0..400).map(|i| s(format!("local-price-{i}"))).collect()),
+                ),
+            ])]),
+        );
+        let copy = compact_batch_plan(&result(plan.clone()), &mut slot).unwrap();
+        let output = model_copy(&copy);
+        assert!(
+            output.contains("coarse_price_transactions")
+                && output.contains("400")
+                && !output.contains("local-price-")
+        );
+        let mut ok = call(s("a".repeat(64)));
+        resolve_batch_plan(&mut ok, slot.take().as_ref());
+        assert_eq!(get(&ok.arguments, "artifact"), Some(&plan));
+        set(
+            &mut plan,
+            "operations",
+            Value::List(vec![dict([("type", s("exclude"))])]),
+        );
+        assert!(compact_batch_plan(&result(plan), &mut slot).is_none());
+    }
+
+    #[test]
+    fn review_checkpoint_keeps_only_investigation_references_until_apply() {
+        let mut checkpoint = dict::<&str>([]);
+        let query = dict([("asset", s("BTC"))]);
+        let id = s("a".repeat(64));
+        let result = |data| {
+            dict([
+                ("ok", Value::Bool(true)),
+                ("envelope", dict([("data", data)])),
+            ])
+        };
+        update_review_checkpoint(
+            &mut checkpoint,
+            "ui.review.cases",
+            &result(dict([
+                ("investigation", query.clone()),
+                ("next_cursor", s("continued")),
+                (
+                    "findings",
+                    Value::List(vec![dict([
+                        ("finding_id", id.clone()),
+                        ("description", s("PRIVATE")),
+                    ])]),
+                ),
+            ])),
+        );
+        assert_eq!(get(&checkpoint, "investigation"), Some(&query));
+        assert_eq!(
+            get(&checkpoint, "finding_ids"),
+            Some(&Value::List(vec![id]))
+        );
+        assert!(!dumps(&checkpoint, &Options::new())
+            .unwrap()
+            .contains("PRIVATE"));
+        update_review_checkpoint(
+            &mut checkpoint,
+            "ui.review.apply",
+            &result(dict([("id", s("receipt"))])),
+        );
+        for key in ["investigation", "finding_ids", "next_cursor"] {
+            assert!(get(&checkpoint, key).is_none());
+        }
+        assert_eq!(
+            get(&checkpoint, "receipt_ids"),
+            Some(&Value::List(vec![s("receipt")]))
+        );
+    }
 
     #[test]
     fn cut_off_answers_drop_their_calls() {

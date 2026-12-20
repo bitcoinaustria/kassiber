@@ -239,6 +239,87 @@ fn grouped_save_merges_only_present_fields_and_appends_one_ordered_event() {
 }
 
 #[test]
+fn fee_inclusive_manual_prices_do_not_reprice_imports_or_rewrite_observations() {
+    use kassiber_transactions::metadata::{GroupedUpdate, PricingUpdate};
+    let (_tmp, book) = book();
+    let c = book.connection();
+    c.execute_batch(
+        "UPDATE transactions SET amount=1010000000,fee=10000000,
+        amount_includes_fee=1,kind='withdrawal' WHERE id='other'",
+    )
+    .unwrap();
+    let edit = |source, method, rate, total| {
+        execute(
+            c,
+            &scope(),
+            &Command::Update(Box::new(GroupedUpdate {
+                transaction: "other".into(),
+                pricing: Some(PricingUpdate {
+                    source_kind: s(source),
+                    method: s(method),
+                    fiat_rate: rate,
+                    fiat_value: total,
+                    ..Default::default()
+                }),
+                ..grouped()
+            })),
+        )
+    };
+    let importer = edit("generic_import", "import", s("65000"), Value::Null).unwrap();
+    assert_eq!(get(&importer, "fiat_value_exact"), Some(&s("656.5000")));
+    let reviewed = edit("manual_override", "p2p_payment", Value::Null, s("650.00")).unwrap();
+    assert_eq!(get(&reviewed, "fiat_rate_exact"), Some(&s("65000")));
+    assert_eq!(get(&reviewed, "fiat_value_exact"), Some(&s("650.00")));
+    let previous = count(&book, "transaction_edit_events");
+    let result = edit(
+        "manual_override",
+        "desktop_transaction_detail",
+        s("64356.44"),
+        s("650"),
+    );
+    assert_eq!(result.unwrap_err().code, "validation");
+    assert_eq!(count(&book, "transaction_edit_events"), previous);
+    let row: (i64, i64, bool, String, String) = c
+        .query_row(
+            "SELECT amount, fee, amount_includes_fee, fiat_rate_exact, pricing_method
+         FROM transactions WHERE id='other'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        (
+            1_010_000_000,
+            10_000_000,
+            true,
+            "65000".into(),
+            "p2p_payment".into()
+        )
+    );
+    for (amount, fee, included) in [
+        (10_000_000, 10_000_000, true),
+        (0, 10_000_000, false),
+        (1_010_000_000, 0, true),
+    ] {
+        c.execute(
+            "UPDATE transactions SET amount=?, fee=?, amount_includes_fee=? WHERE id='other'",
+            params![amount, fee, included],
+        )
+        .unwrap();
+        let manual =
+            |rate, value| edit("manual_override", "desktop_transaction_detail", rate, value);
+        assert_eq!(
+            manual(Value::Null, s("650")).unwrap_err().code,
+            "validation"
+        );
+        let rate_only = manual(s("65000"), Value::Null).unwrap();
+        assert_eq!(get(&rate_only, "fiat_rate_exact"), Some(&s("65000")));
+        assert_eq!(get(&rate_only, "fiat_value_exact"), Some(&Value::Null));
+    }
+}
+
+#[test]
 fn grouped_prices_derive_exact_amounts_and_clear_all_provenance_when_missing() {
     use kassiber_transactions::metadata::PricingUpdate;
     let (_tmp, book) = book();

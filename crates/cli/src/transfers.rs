@@ -4,6 +4,10 @@ use kassiber_pyjson::Value;
 use kassiber_runtime::store::Book;
 
 pub fn execute(book: &mut dyn Book, operation: &str, args: &Namespace) -> Result<Value, AppError> {
+    if operation == "transfers.list" {
+        let (operation, payload) = list_request(args)?;
+        return book.transfers(operation, &payload);
+    }
     if matches!(operation, "transfers.gaps.plan" | "transfers.gaps.apply") {
         book.resolve_scope(args.get("workspace"), args.get("profile"))?;
         let mut payload = dict(args.items().iter().map(|(k, v)| (k.as_str(), v.clone())));
@@ -46,6 +50,26 @@ pub fn execute(book: &mut dyn Book, operation: &str, args: &Namespace) -> Result
         kassiber_envelope::set(&mut payload, "enabled", Value::Bool(!args.flag("disabled")));
     }
     book.transfers(operation, &payload)
+}
+
+fn list_request(args: &Namespace) -> Result<(&'static str, Value), AppError> {
+    let operation = if args.flag("economics") {
+        "transfers.economics"
+    } else if args.supplied("limit") || args.supplied("offset") || args.supplied("annual_index") {
+        return Err(AppError::new(
+            "validation",
+            "--limit, --offset and --annual-index require --economics",
+        ));
+    } else {
+        "transfers.list"
+    };
+    let payload = dict(
+        ["workspace", "profile", "limit", "offset", "annual_index"]
+            .into_iter()
+            .filter_map(|key| args.get(key).map(|value| (key, value.clone())))
+            .filter(|(_, value)| !matches!(value, Value::Null)),
+    );
+    Ok((operation, payload))
 }
 
 /// `transfers components plan|apply`: the handler's argument shaping after scope.
@@ -195,4 +219,61 @@ fn read_text(path: &str) -> Result<String, AppError> {
         )
     })?;
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::argparse::{parse_args, Context};
+    use kassiber_envelope::s;
+
+    #[test]
+    fn economics_is_opt_in_and_forwards_only_scope_and_page() {
+        let request = |options: &[&str]| {
+            let argv = ["--machine", "transfers", "list"]
+                .into_iter()
+                .chain(options.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let args = parse_args(
+                &argv,
+                Context {
+                    width: 80,
+                    version: "test",
+                },
+            )
+            .unwrap();
+            list_request(&args)
+        };
+        assert_eq!(request(&[]).unwrap(), ("transfers.list", dict::<&str>([])));
+        assert_eq!(
+            request(&[
+                "--economics",
+                "--limit",
+                "5",
+                "--offset",
+                "20",
+                "--annual-index",
+                "0",
+                "--workspace",
+                "w",
+                "--profile",
+                "p"
+            ])
+            .unwrap(),
+            (
+                "transfers.economics",
+                dict([
+                    ("workspace", s("w")),
+                    ("profile", s("p")),
+                    ("limit", 5.into()),
+                    ("offset", 20.into()),
+                    ("annual_index", 0.into()),
+                ])
+            )
+        );
+        for flag in ["--limit", "--offset", "--annual-index"] {
+            assert_eq!(request(&[flag, "10"]).unwrap_err().code, "validation");
+        }
+    }
 }

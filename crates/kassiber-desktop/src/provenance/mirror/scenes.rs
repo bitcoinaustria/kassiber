@@ -82,6 +82,21 @@ pub fn basis(a: &mut App) {
     }
 }
 
+/// Synthetic findings with a coverage gap, even on an empty test book.
+pub fn partial(a: &mut App) {
+    open(a);
+    reshape(a, |p| {
+        p["summary"] = json!({"status":"findings","finding_count":1,"attention_count":1,
+            "owned_output_count":14,"analyzed_transaction_count":30,"local_transaction_count":32,"domain_count":1});
+        p["coverage"]["status"] = json!("partial");
+        p["coverage"]["missing_nodes"] = json!(2);
+        p["coverage"]["examined_transactions"] = json!(30);
+        p["coverage"]["available_transactions"] = json!(32);
+        p["findings"] = json!([{"id":"sample","code":"script_reuse","relevance":"owned_output",
+            "category":"linkage","authority":"observed","severity":"warning","affected_output_count":2}]);
+    });
+}
+
 /// The first read in flight (`ScreenSkeleton`).
 pub fn loading(a: &mut App) {
     open(a);
@@ -205,4 +220,16 @@ pub fn trail(a: &mut App) {
     );
     super::open_finding(a, &hint);
     crate::provenance::chain::prime(a);
+}
+
+/// Only synthetic, session-local owner answers appear in comparison scenes.
+pub fn origins(app: &mut App) {
+    app.settle(std::time::Duration::from_secs(10));
+    open(app);
+    super::origins::scene(app);
+}
+
+pub fn origins_de(app: &mut App) {
+    app.prefs.lang = Lang::De;
+    origins(app);
 }

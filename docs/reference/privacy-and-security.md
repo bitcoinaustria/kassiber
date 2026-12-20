@@ -184,6 +184,39 @@ Mitigations, in order of effect:
    you only care about a fixed set of addresses.
 5. Skip `rates sync` and use `rates set` for manual rate upserts.
 
+## Local import inspection
+
+[Smart Import](smart-import.md) inspects only selected files and bounded
+folder contents. Keep private keys, seeds and wallet backups elsewhere.
+The mixed-file preview reports numbered results, counts and fingerprints of
+validated exports, recognized statements and canonical public descriptors.
+Treat fingerprints as private because they identify identical files or
+public policies across runs. The local form can receive a reconstructed
+public policy after selection. File comments, wallet paths and the original
+bytes stay out of that handoff.
+
+The local scanner reads the selected bytes into memory. For supported mixed
+wallet JSON it pipes those bytes to a one-shot copy of Kassiber with OS
+restrictions applied before reading input. The reader skips private fields
+and never derives keys from a seed or requests a password. It has five
+seconds to return one public descriptor of at most 64 KiB. The parent
+revalidates its canonical form. A failed sandbox or reader blocks this
+handoff. The scanner and reader clear their input buffers on drop. This
+does not guarantee erasure of every copy in memory or change the source file.
+Sparrow database hints open an empty public export form.
+
+The initial preview does not read the book. Selecting a validated transaction file
+can compare its digest and eligible provider IDs to active rows in the current
+profile. Only the local form receives a suggested wallet ID and match reason.
+Opening a folder plan explicitly requests a simulation on a private
+in-memory copy of the local book. The desktop receives destination labels
+and counts. The plan and selection are transient. Confirmation repeats the
+checks and saves each selected export under the usual import rules.
+Inspection starts no model, document extraction, network service or sync.
+The native selection interfaces are unavailable to chat and MCP. A confirmed
+connection can store the source path and an actual import retains provider
+records under its normal rules.
+
 ## Local source-of-funds evidence
 
 [Inspecting one managed record](source-of-funds-review.md#records-and-holder-statements)
@@ -1005,6 +1038,32 @@ personal financial data:
 - The statement file is a managed attachment in the attachments directory,
   outside SQLCipher like every attachment; protect it as you would the
   statements. Its original file name is never stored or echoed.
+- The [P2P comparison](bank-statements.md#compare-a-missing-p2p-trade)
+  reads a signed manual payment, an existing bank line or a selected
+  local row without saving a payment or attachment. Smart Import checks
+  the statement again on selection and passes only position, booking date,
+  signed amount and currency to **Match payment** for up to 250 rows. **Find payments**
+  compares those rows locally. Its agent tool accepts
+  no file and returns only normalized payment facts, local movement
+  references, amounts, dates, comparison prices and review warnings.
+  A separate confirmed review keeps the selected facts, platform, quote
+  provenance and optional stored line ID in the book's review receipt.
+  A retraction or metadata correction leaves earlier receipts in book
+  history and backups. This route never attaches the file or saves unrelated
+  rows, account numbers, counterparties or remittance text.
+- **Transactions → Matches** reads the active book and local price cache.
+  The [economic comparison](daemon.md#transfer-pairs-and-exchange-economics)
+  is available to authorized assistant and MCP callers. It includes local
+  transaction references, dates, assets, amounts, recognized providers,
+  fees, price comparisons, possible sequences and current journal
+  figures. A sequence can include up to 12 events from the same book,
+  including events outside the selected annual group or page. Missing-wallet
+  leads include a local gap ID, endpoint IDs and dates, hop count, amounts
+  along the path and competing-candidate and coverage flags. Blockchain
+  hashes, scripts and intermediate graph identities stay local. The wallet,
+  network and escrow checks stay local. Raw import fields, wallet labels, bank lines, receipt operations
+  and wallet configuration stay out of this read. Opening the page starts
+  no provider request. Either privacy mode hides the comparison.
 - Counterparty IBANs are stored masked only; the own account is stored in
   full, like addresses. Outputs show bank free text with every IBAN in it
   masked; other account numbers inside free text are not recognized.
@@ -1587,6 +1646,14 @@ before using a remote provider.
 
 ## AI provider configuration
 
+The optional [review investigation](ai.md#investigate-current-review-cases)
+shares wallet IDs, reason codes, assets, directions, date ranges, counts,
+exact amounts and fees. Inspecting a group also shares its case and
+transaction IDs and individual dates and amounts. Both agent access modes
+use the same fields. The grouped read omits notes, imported text, wallet
+configuration, bank details, custody links and raw graphs. A saved chat
+can include the visible checkpoint with filters, IDs and cursor.
+
 The [tax scenario](tax-variants.md) read tool shares the active book's
 policy choices or aggregate totals with the assistant or MCP caller.
 A remote chat can therefore disclose amounts by tax year. The local
@@ -2024,7 +2091,11 @@ and prompt for registration. Manual address comparison stays in the dialog.
 Closing it discards the entered text. No address verification is logged.
 
 The address explorer shows local BDK observations in independently scrollable
-receive and change lists. Exporting a CSV links
+receive and change lists. The optional **Key exposure** column reads the
+book locally without contacting a backend. Desktop preferences store only
+the display switch (`walletKeyExposure`) for this feature. The report,
+addresses and current filter stay out of preferences. Both privacy modes
+hide the explorer and its evidence. Exporting a CSV links
 all addresses and balances in the selected range in an unencrypted file,
 including addresses outside the current view. Signing an export in Pro
 shares the file digest, branch, range and network with the selected signer.
@@ -2313,6 +2384,12 @@ confirmation leaves the file in place. Deleting a book cannot remove
 unmigrated device files or previous backups.
 
 ## Native reduced PSBT privacy reads
+
+The separate [private origins read](private-origins.md) accepts an explicit
+local review file on the CLI or a bounded object in the daemon. The file
+stays outside book encryption. The response includes sensitive outpoints,
+amounts and verification categories. Keep both private. Neither the file
+nor the analysis enters ordinary exports or agent tools.
 
 `reports psbt-privacy --psbt …` / `--psbt-file …` and
 `ui.reports.psbt_privacy` analyze the supplied proposal against a single local

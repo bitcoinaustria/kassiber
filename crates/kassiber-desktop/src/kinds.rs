@@ -142,6 +142,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.tax_summary",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
+    "ui.reports.private_origins",
     // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys).
     // The assistant reads only its redacted counts, through its own tool
     // (docs/reference/key-exposure.md#assistant-and-mcp).
@@ -267,6 +268,10 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.extensions.erase",
     "ui.extensions.recover",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.imports.list",
     "ui.imports.rollback",
     "ui.wallets.preview_descriptor",
@@ -376,6 +381,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.documents.import_statement",
     "ui.source_funds.bank_lines.list",
     "ui.source_funds.bank_lines.suggest",
+    "ui.source_funds.bank_lines.p2p",
     "ui.source_funds.bank_lines.accept",
     "ui.source_funds.bank_lines.reject",
     "ui.logs.snapshot",
@@ -489,6 +495,19 @@ pub fn is_streaming(kind: &str) -> bool {
     STREAMING_DAEMON_KINDS.contains(&kind)
 }
 
+/// Explicit local reads tied to one owner action. Never cache the returned
+/// data or repeat their arguments during a book refresh.
+pub fn is_private_read(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ui.wallets.inbox_preview"
+            | "ui.wallets.inbox_select"
+            | "ui.wallets.inbox_plan"
+            | "ui.reports.private_origins"
+            | "ui.source_funds.bank_lines.p2p"
+    )
+}
+
 /// Idempotent reads (supervisor.rs `timeout_is_safe_to_retry`, plus `status` and `.get`): the
 /// reads a book refresh cycle holds back until the whole screen can swap at once.
 pub fn is_read(kind: &str) -> bool {
@@ -557,6 +576,7 @@ const NOT_BOOK_BOUND: &[&str] = &[
 /// A write bound to the open book: it carries `expected_scope` (`crate::app::scope_args`).
 pub fn is_book_mutation(kind: &str) -> bool {
     !is_read(kind)
+        && !is_private_read(kind)
         && !ALLOWED_WHILE_LOCKED.contains(&kind)
         && !NOT_BOOK_BOUND.iter().any(|p| kind.starts_with(p))
         && !kind.ends_with(".cancel")

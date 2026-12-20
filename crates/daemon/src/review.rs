@@ -19,7 +19,7 @@ pub const KINDS: &[&str] = &[
 
 fn fields(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match kind {
-        "ui.review.cases" => (&["limit", "cursor"], &[]),
+        "ui.review.cases" => (&["limit", "cursor", "investigation"], &[]),
         "ui.review.request_input" => (
             &[
                 "action",

@@ -135,7 +135,7 @@ fn asset_scope_for(
     }
     stm(app).asset_ask = None;
     start(app, label);
-    let (kind, args) = match &source {
+    let (kind, mut args) = match &source {
         crate::wallets::asset_choice::Source::File { format, path } => (
             "ui.wallets.import_preview",
             json!({"source_file": path, "source_format": format, "label": label}),
@@ -145,6 +145,9 @@ fn asset_scope_for(
             Value::Object(super::exchange::model::credential_args(c)),
         ),
     };
+    if let Some(selection) = &st(app).form.inbox_file {
+        args["preview_token"] = json!(selection.token);
+    }
     if let Some(j) = stm(app).job.as_mut() {
         j.replay = None;
     }
@@ -489,6 +492,8 @@ pub fn submit_label(app: &App) -> String {
         || matches!(s.coverage, Coverage::Checking)
     {
         "add.submit.saving"
+    } else if f.inbox_file.is_some() && f.sync_after && !history_uses_existing(app) {
+        return t("connections:inbox.createImport");
     } else if k == SetupKind::Btcpay {
         if super::btcpay::converting(app) {
             return crate::i18n::t("connections:add.btcpay.confirmBark");
@@ -1479,9 +1484,8 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         } else {
             None
         };
-        // A path the user chose here is kept for importing it again (`withReplay`); a bundle
-        // is not.
-        let replay = bundle.is_none().then(|| Replay {
+        // Only ordinary picked paths can be replayed. A Smart Import needs a fresh review.
+        let replay = (bundle.is_none() && f.inbox_file.is_none()).then(|| Replay {
             wallet: id.as_str().unwrap_or_default().to_owned(),
             source_format: fmt.to_owned(),
             source_file: txt(&f.source_file),
@@ -1489,6 +1493,9 @@ fn submit_file_wallet(app: &mut App, label: &str) {
         match bundle {
             Some(b) => args["source_bundle"] = b,
             None => args["source_file"] = json!(txt(&f.source_file)),
+        }
+        if let Some(selection) = &f.inbox_file {
+            args["preview_token"] = json!(selection.token);
         }
         bisq_args(f, fmt, &mut args);
         if let Some(j) = stm(app).job.as_mut() {
@@ -1520,7 +1527,11 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     let rpc = m.source_format == Some("wasabi_bundle") && f.wasabi_mode == "rpc";
     // A provider file imported right away whose wallet may keep other crypto assets: ask first
     // (docs/reference/imports.md#choosing-the-assets-before-the-first-import).
-    let asks = f.sync_after && !rpc && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
+    // Revalidate a mixed inbox export even if the user defers importing the rows.
+    let mixed_inbox = f.inbox_file.as_ref().is_some_and(|s| s.crypto_history);
+    let asks = (f.sync_after || mixed_inbox)
+        && !rpc
+        && crate::wallets::asset_choice::FILE_FORMATS.contains(&fmt);
     let source = crate::wallets::asset_choice::Source::File {
         format: fmt.to_owned(),
         path: txt(&f.source_file),
@@ -1532,6 +1543,15 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     let (scope, token) = answered(app, &source);
     let token = token.filter(|_| asks);
     let f = &st(app).form;
+    // Keep the original file binding even if the user opts to import later.
+    let token = if let Some(selected) = &f.inbox_file {
+        if token.as_ref().is_some_and(|t| t != &selected.token) {
+            return fail(app, t("connections:inbox.error"));
+        }
+        Some(selected.token.clone())
+    } else {
+        token
+    };
     let mut args =
         json!({"label": label, "kind": m.wallet_kind.unwrap_or("custom"), "source_format": fmt});
     if let Some(scope) = scope {
@@ -1547,7 +1567,7 @@ fn submit_file_wallet(app: &mut App, label: &str) {
     let sync = f.sync_after && !rpc;
     // The sync imports the file the user chose here; its result keeps the path for importing
     // it again (`withReplay`).
-    let replay = sync.then(|| Replay {
+    let replay = (sync && f.inbox_file.is_none()).then(|| Replay {
         wallet: label.to_owned(),
         source_format: fmt.to_owned(),
         source_file: txt(&f.source_file),
@@ -1723,7 +1743,7 @@ fn finish_job(app: &mut App, job: Job) {
             !super::bisq::held_lines(r).is_empty() || crate::wallets::assets::actionable(r)
         });
         if !job.stay_open && !held {
-            app.ov.add_open = false;
+            super::close(app);
         }
     }
 }
@@ -1989,6 +2009,27 @@ fn on_job(app: &mut App, r: &Reply) {
         return;
     }
     if let Some(e) = &r.error {
+        // A Smart Import handoff must never replace a stale selection by re-previewing a
+        // different file. Neither picker diagnostics nor errors may reveal the path here.
+        if job.form.inbox_file.is_some()
+            && (job.dismissed
+                || job.stage == Stage::AssetPreview
+                || r.error_detail["code"] == "import_preview_stale"
+                || crate::wallets::reimport::Refusal::of(&r.error_detail).is_none())
+        {
+            if !job.dismissed {
+                stm(app).asset_ask_pending = None;
+            }
+            if r.error_detail["code"] == "wallet_kind_mismatch" {
+                return fail_job(app, job, wallet_kind_refusal(&r.error_detail));
+            }
+            let key = if job.stage == Stage::ImportFile {
+                "connections:inbox.importFailed"
+            } else {
+                "connections:inbox.setupFailed"
+            };
+            return fail_job(app, job, t(key));
+        }
         // A submit the user closed has no dialog to answer in: it fails with its toast.
         if job.dismissed {
             fail_job(app, job, e.clone());
@@ -2167,6 +2208,9 @@ fn on_job(app: &mut App, r: &Reply) {
         }
         Stage::WasabiImport | Stage::ImportFile => {
             if !job.dismissed {
+                if let Some(selected) = &job.form.inbox_file {
+                    crate::wallets::imports::completed(app, selected.index);
+                }
                 set_last_import(app, &mut job, d.clone());
             }
             app.wallets.imports_done += 1;
@@ -2418,8 +2462,24 @@ fn on_job(app: &mut App, r: &Reply) {
             if let Some(source) = s.asset_ask_pending.take() {
                 let ask = crate::wallets::asset_choice::Ask::of(source, d);
                 let (asks, explains) = (ask.choice.is_some(), ask.cannot_keep.is_some());
+                if let Some(selected) = &job.form.inbox_file
+                    && (ask.token.as_ref() != Some(&selected.token)
+                        || (selected.crypto_history && (!asks || explains)))
+                {
+                    return fail_job(app, job, t("connections:inbox.error"));
+                }
                 s.asset_ask = Some(ask);
-                if asks {
+                if asks
+                    && job
+                        .form
+                        .inbox_file
+                        .as_ref()
+                        .is_some_and(|s| s.crypto_history)
+                {
+                    // The bounded reader validated the full export. Keep both sides of
+                    // swaps and separate fees with the already confirmed file.
+                    submit(app);
+                } else if asks {
                     // The question takes the focus "Checking assets…" had.
                     s.focus_required = Some(crate::wallets::asset_choice::FIRST_ANSWER);
                 } else if !explains {
@@ -3588,6 +3648,116 @@ mod tests {
         f.source_file = rune::TextEdit::new(file);
         f.sync_after = true;
         app
+    }
+
+    #[test]
+    fn inbox_import_into_existing_wallet_keeps_the_token_and_refuses_a_stale_file() {
+        let mut app = cointracking("/synthetic.csv");
+        let mut list = reply(
+            json!({"wallets":[{"id":"existing","kind":"cointracking","label":"Original"}]}),
+            None,
+        );
+        list.kind = "ui.wallets.list".to_owned();
+        app.reads.insert(list.kind.clone(), list);
+        stm(&mut app).history = Some(super::super::History {
+            target: "existing".into(),
+            chosen: true,
+            initial: None,
+        });
+        stm(&mut app).form.inbox_file = Some(super::super::InboxFile {
+            index: 1,
+            crypto_history: false,
+            token: "original".into(),
+        });
+        submit(&mut app);
+        let (stage, kind, args) = sent(&app);
+        assert_eq!(
+            (stage, kind.as_str()),
+            (Stage::ImportFile, "ui.wallets.import_file")
+        );
+        assert_eq!(args["wallet"], "existing");
+        assert_eq!(args["preview_token"], "original");
+        on_job(
+            &mut app,
+            &reply(
+                Value::Null,
+                Some(json!({"code":"import_preview_stale","message":"/synthetic.csv"})),
+            ),
+        );
+        assert!(st(&app).job.is_none());
+        assert_eq!(
+            st(&app).setup_error,
+            Some(t("connections:inbox.importFailed"))
+        );
+    }
+
+    #[test]
+    fn inbox_token_binds_preview_create_and_import_and_cannot_be_replaced() {
+        let file = std::env::temp_dir().join(format!("kassiber-inbox-{}.csv", std::process::id()));
+        std::fs::write(&file, "Type\n").unwrap();
+        let path = file.to_str().unwrap();
+        for token in ["same", "changed"] {
+            let mut app = cointracking(path);
+            stm(&mut app).form.inbox_file = Some(super::super::InboxFile {
+                index: 1,
+                crypto_history: false,
+                token: "same".into(),
+            });
+            submit(&mut app);
+            assert_eq!(sent(&app).2["preview_token"], "same");
+            on_job(
+                &mut app,
+                &reply(json!({"choice":false,"preview_token":token}), None),
+            );
+            if token == "same" {
+                assert_eq!(sent(&app).0, Stage::Create);
+                assert_eq!(sent(&app).2["preview_token"], "same");
+                assert_eq!(
+                    st(&app)
+                        .job
+                        .as_ref()
+                        .unwrap()
+                        .import_after
+                        .as_ref()
+                        .unwrap()["preview_token"],
+                    "same"
+                );
+            } else {
+                assert!(st(&app).job.is_none());
+                assert!(st(&app).setup_error.is_some());
+            }
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_mixed_inbox_file_keeps_all_supported_crypto_after_one_confirmation() {
+        for sync_after in [true, false] {
+            let mut app = cointracking("/synthetic.csv");
+            let f = &mut stm(&mut app).form;
+            f.sync_after = sync_after;
+            f.inbox_file = Some(super::super::InboxFile {
+                index: 1,
+                crypto_history: true,
+                token: "mixed".into(),
+            });
+            submit(&mut app);
+            assert_eq!(sent(&app).0, Stage::AssetPreview);
+            on_job(
+                &mut app,
+                &reply(
+                    json!({"choice":true,"other_assets":{"ETH":3},"preview_token":"mixed"}),
+                    None,
+                ),
+            );
+            assert_eq!(sent(&app).0, Stage::Create);
+            assert_eq!(sent(&app).2["asset_scope"], "crypto");
+            assert_eq!(sent(&app).2["preview_token"], "mixed");
+            assert_eq!(
+                st(&app).job.as_ref().unwrap().import_after.is_some(),
+                sync_after
+            );
+        }
     }
 
     #[test]

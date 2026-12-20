@@ -1010,16 +1010,15 @@ fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, layer: &mut Vec<El>) -> El 
     if let Some(s) = split(app, tk, r, &f) {
         out = out.child(s);
     }
-    let mut main = col()
-        .min_w(0.0)
-        .gap(tk.card_gap())
-        .child(lots(app, cx, tk, r, &f));
-    if r["walletHoldings"]
+    let has_lots = r["lots"].as_array().is_some_and(|a| !a.is_empty());
+    let has_holdings = r["walletHoldings"]
         .as_array()
-        .is_some_and(|a| !a.is_empty())
-    {
-        main = main.child(holdings(app, cx, tk, r, &f));
-    }
+        .is_some_and(|a| !a.is_empty());
+    let main = col()
+        .min_w(0.)
+        .gap(tk.card_gap())
+        .children(has_lots.then(|| lots(app, cx, tk, r, &f)))
+        .children(has_holdings.then(|| holdings(app, cx, tk, r, &f)));
     let open = app.reports.ledger.exit.basis_open;
     let toggle =
         crate::reports::report::disclosure(tk, "et-basis", open, t("overview:exitTax.basis.title"))
@@ -1031,7 +1030,9 @@ fn body(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, layer: &mut Vec<El>) -> El 
     if open {
         side = side.child(basis(app, tk, r, &f)).child(assumptions(tk, r));
     }
-    out = if c::page_w(app, cx, tk) >= tk.r(64.0) {
+    out = if !has_lots && !has_holdings {
+        out.child(side.w_full())
+    } else if c::page_w(app, cx, tk) >= tk.r(64.0) {
         out.child(
             row()
                 .w_full()

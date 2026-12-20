@@ -545,6 +545,7 @@ fn body(app: &App, tk: &Tk) -> El {
         .px(tk.r(1.0))
         .pb(tk.r(1.0))
         .child(small(tk, t("sourceFunds:bank.description")))
+        .child(small(tk, t("sourceFunds:bank.retention")))
         .child(
             col()
                 .w_full()

@@ -430,6 +430,9 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     }
     page = page.children(crate::provenance::trail::mirror(app, tk, p, width));
     page = page.child(overview);
+    if let Some(panel) = super::origins::panel(app, tk, width >= tk.r(54.)) {
+        page = page.child(panel);
+    }
     if is_open(app, "coverage") {
         page = page.child(coverage::details(app, tk, p, compact));
     }

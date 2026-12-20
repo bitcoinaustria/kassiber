@@ -1465,9 +1465,16 @@ fn scene_austrian(a: &mut App) {
 
 /// A quarantine-blocked export, as the daemon reports one (the demo book has none).
 fn scene_blocked(a: &mut App) {
-    open(a, "/reports");
+    scene_patch(a, |d| {
+        d["status"]["needsJournals"] = json!(false);
+        d["status"]["quarantines"] = json!(2);
+    });
     let year = effective_year(a).unwrap_or(2025);
-    a.reports.report.status = Some(Status {
+    a.reports.report.status = Some(blocked_status(year));
+}
+
+fn blocked_status(year: i32) -> Status {
+    Status {
         pdf: None,
         year,
         tone: StatusTone::Error,
@@ -1484,7 +1491,7 @@ fn scene_blocked(a: &mut App) {
                 json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
             ],
         }),
-    });
+    }
 }
 
 pub const SCENES: &[super::Scene] = &[
@@ -1658,6 +1665,36 @@ pub const SCENES: &[super::Scene] = &[
 #[cfg(test)]
 mod transient_tests {
     use super::*;
+
+    #[test]
+    fn report_marks_the_period_once_and_restores_the_notice_when_the_export_is_dismissed() {
+        let size = (1440., 960.);
+        let spec = rune::AppSpec::new("reports", size, crate::app::tests::quiet_app, crate::view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 1.));
+        rt.update(|a, _| {
+            a.onboarding.identity = Some(Default::default());
+            a.locked = false;
+            a.route = crate::app::Route("/reports".into());
+            let ui = &mut a.reports.report;
+            ui.journal_entry_started = true;
+            ui.reports.insert(
+                0,
+                Load::Ready(json!({"year":2025, "status":{"quarantines":2}})),
+            );
+            ui.status = Some(blocked_status(2025));
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("rep-provisional").is_some());
+        assert!(rt.find("rep-readiness").is_none());
+        assert!(rt.find("rep-review-quarantine").is_some());
+        assert!(rt.find("rep-export-draft-quarantine").is_some());
+        rt.click("rep-quarantine-dismiss");
+        rt.frame(1. / 60.);
+        assert!(rt.find("rep-readiness").is_some());
+        assert!(rt.find("rep-provisional").is_some());
+    }
 
     #[test]
     fn report_details_are_collapsed_on_a_new_visit() {

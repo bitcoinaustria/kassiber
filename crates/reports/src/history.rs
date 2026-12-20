@@ -407,21 +407,30 @@ pub fn report_at(
             } else {
                 held.basis.clone()
             };
-            let zero_rate = Decimal::zero();
-            let rate = cached_rates
-                .get(&py_str(&asset))
-                .or_else(|| current_rates.get(&py_str(&asset)))
-                .unwrap_or(&zero_rate);
+            let code = py_str(&asset);
+            let rate = cached_rates.get(&code).or_else(|| current_rates.get(&code));
+            let market_value = if rate.is_none()
+                && !held.quantity.is_zero()
+                && !kassiber_store::assets::is_bitcoin(&code)
+            {
+                Value::Null
+            } else {
+                // Preserve the established Bitcoin projection, including the
+                // signed zero for a negative balance with no local quote.
+                float(
+                    &held
+                        .quantity
+                        .mul(rate.unwrap_or(&Decimal::zero()), &DECIMAL)
+                        .map_err(arithmetic)?,
+                )?
+            };
             results.push(dict([
                 ("period_start", s(stamp(bucket)?)),
                 ("period_end", s(stamp(bucket_end - 1_000_000)?)),
                 ("asset", asset),
                 ("quantity", float(&held.quantity)?),
                 ("cumulative_cost_basis", float(&basis)?),
-                (
-                    "market_value",
-                    float(&held.quantity.mul(rate, &DECIMAL).map_err(arithmetic)?)?,
-                ),
+                ("market_value", market_value),
             ]));
         }
         bucket = bucket_end;

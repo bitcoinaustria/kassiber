@@ -1852,6 +1852,12 @@ stays per leg. The desktop
 shows that value but never saves it: the edit form changes the authored
 `reviewStatus`, and a save sends `review_status` only when the user changed
 it.
+For historical questions the agent can use the optional
+[`timeline` read](daemon.md#desktop-invoke-contract) on `ui.transactions.list`.
+It can count activity and documented gaps over the filtered book, then inspect
+specific wallet periods. An idle period provides no evidence of missing
+history. A zero gap count cannot establish report readiness.
+
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
@@ -2083,7 +2089,29 @@ value and the sending transaction's network fee (covering the whole
 transaction rather than one edge) at that price; the assistant's lineage tool
 does not pass it and reads the rows without them.
 
-The assistant's skill references do not say this yet.
+For purchase, sale, P2P and swap costs use `ui_transfers_list` with
+`{"economics":true}`. The [local analysis](daemon.md#transfer-pairs-and-exchange-economics)
+returns event pages and annual summaries from the active book. The Assistant
+can request `limit`, `offset` and the zero-based `annual_index` of a group
+to inspect, but cannot change the book, enable `priced`
+or request unlinked pairs through this tool. Default context reads still
+request the ordinary pairs. This mode uses the existing local read grant and
+does no sync or journal processing.
+
+Compare execution and effective rates with the available market rate.
+Identify estimates explicitly. Missing prices stay unknown. A premium or
+discount alone cannot establish a fee, acquisition basis or realized gain.
+Use each event's `route_index` to read possible sequences from this page's
+`routes`. Follow step IDs in `next` for splits and merges. Preserve open
+ends and truncation. These steps can include events outside the current
+filter. Never count them again or infer ownership. Use the journal and tax
+tools for booked results.
+
+Treat `wallet_path` as a possible missing wallet. The read shows the known
+endpoints and the amounts along up to three locally observed Bitcoin spends.
+Report competing explanations and incomplete searches. Restart paging on
+a changed `input_version` or `wallet_search.graph_revision`. Never infer the
+number of wallets, ownership, a transfer or a fee from the path.
 
 Three properties of `ui_transfers_pair` are documented on the tool because the
 model would otherwise have to guess them, and each guess is a real error class:
@@ -2121,10 +2149,22 @@ one failed, so the model fixes the named rule instead of retrying variants
 A review or custody plan/apply failure the domain did not code reaches the
 model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
-`ui_review_plan` is the what-if path and the batch path. It applies up to 50
-typed operations to an in-memory copy of the book and never persists, so it
-needs no consent; `ui_review_apply` applies the unchanged artifact atomically on
-one consent. The artifact's `before`/`after` carry per-year realized gain/loss,
+`ui_review_plan` previews up to 50 ordinary operations on an in-memory copy.
+With full agent access a dedicated batch can instead hold up to 250
+[exact transfers](custody-resolution.md#review-operations). A single
+`{"type":"pair_exact","limit":100}` in `operations` lets the book choose the
+eligible pairs locally. Reduce the limit if the expanded artifact exceeds
+the 65,536-character AI argument budget.
+
+For these exact batches, grouped P2P payments and single coarse-price acceptance operations,
+built-in chat returns counts, the tax delta and
+an artifact digest to the model. Chat retains the complete preview for the
+current turn and resolves the digest before validation, consent and audit.
+The next plan or apply retires that reference. External callers including
+MCP must pass the complete unchanged artifact.
+
+Planning needs no consent. One approval of `ui_review_apply` applies the
+unchanged artifact atomically. The artifact's `before`/`after` carry per-year realized gain/loss,
 income and, for Austrian EUR books, Kennzahlen and the core's indicative tax
 (withheld while report blockers remain), and `delta` lists the years that
 change. The model answers "what does this change do to my taxes?" from that,
@@ -2357,8 +2397,18 @@ proposing individual references. Disclose the split and final fee only on
 request and review the exact amounts separately from the IDs. Keep the
 local investigation separate from the recipient PDF.
 
-Bank-statement evidence ([bank statements](bank-statements.md)) has one read
-and two consent-gated writes. `ui_source_funds_bank_lines_suggest` returns the
+Bank-statement evidence ([bank statements](bank-statements.md)) has two reads
+and two consent-gated writes. `ui_source_funds_bank_lines_p2p` compares a
+known payment or estimates the historical market value of a possible trade
+using local quotes. Without payment evidence, the amount paid and premium
+remain unknown. The estimate grants no ownership or tax basis.
+With full access, compare up to 250 payments and use the
+[P2P selector](daemon.md#desktop-invoke-contract) in a dedicated review plan.
+The normal 65,536-character input cap applies to the selector.
+Expanded multi-payment artifacts have a 1,000,000-character replay limit.
+Only consent to the exact plan records a payment or an advisory estimate.
+Read `history: true` for active decisions and premium coverage.
+`ui_source_funds_bank_lines_suggest` returns the
 exact match suggestions with their reasons and the unmatched purchases;
 every bank-statement result the assistant sees is projected first: IBANs
 stay masked, a counterparty name appears only when it names a curated
@@ -2499,6 +2549,39 @@ learned from health/report-blocker tools. Denied calls never count as executed
 or as cross-book disclosure. The GUI uses that object and the exact tool payloads to render source
 chips beside the assistant answer, making the result traceable to
 program-derived facts.
+
+### Investigate current review cases
+
+Ask the assistant to group unresolved review cases by wallet and explain
+what evidence is missing. `ui_review_cases` with `{"investigation":{}}`
+builds the current cases locally, even before the first journal run.
+This option works with restricted and full access, through the MCP
+`review_cases` read and [manually in the CLI](custody-resolution.md#investigate-current-review-cases).
+The [offline benchmark](investigation-benchmark.md) covers a book where
+stored groups are unavailable and two similar receipts have different origins.
+
+Each finding describes one wallet, asset, direction and reason. A finding
+can include unrelated transactions. Inspect its members, split exceptions
+and check the transaction context before asking about common evidence.
+In chat, use `ui_review_request_input` for selected cases only. The existing
+plan, approval and receipt workflow governs any later accounting changes.
+
+With full agent access, the assistant can [plan one finding with
+exceptions](custody-resolution.md#review-operations) across every page. For
+example, ask it to preview exact transfers for one wallet in a date range
+and leave the disputed transaction untouched. The matcher checks for
+alternatives across the book before narrowing to the group. A separate
+price plan is available when you have accepted the approximate prices for
+that group. Check the count and effects before approving once. A missing
+or stale group needs a fresh investigation.
+
+At the turn budget, the visible review checkpoint includes the filters,
+the last page's finding IDs and the continuation cursor. Keep going can
+use those references after a restart if the conversation was saved.
+Each read checks the active book and access again. On
+`review_cursor_stale`, drop the cursor and finding ID and start again.
+Applying a review clears that turn's investigation references. No new
+background job or separate investigation history is created.
 
 ### Balance checkpoints
 

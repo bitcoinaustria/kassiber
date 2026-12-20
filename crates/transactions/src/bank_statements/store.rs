@@ -242,7 +242,7 @@ fn import_payload(row: &Value) -> Value {
     )
 }
 
-fn sorted_json(value: &Value) -> Result<String> {
+pub(super) fn sorted_json(value: &Value) -> Result<String> {
     let options = kassiber_pyjson::Options {
         sort_keys: true,
         ..Default::default()
@@ -250,14 +250,8 @@ fn sorted_json(value: &Value) -> Result<String> {
     kassiber_pyjson::dumps(value, &options).map_err(|e| invalid(e.to_string()))
 }
 
-/// Import (or preview) one statement file.
-pub fn import_statement(
-    conn: &Connection,
-    scope: &Scope<'_>,
-    attachments_root: &Path,
-    request: &ImportRequest,
-) -> Result<Value> {
-    let path = crate::documents::expanded(&request.file)?;
+pub(super) fn read_statement(file: &str) -> Result<(std::path::PathBuf, Vec<u8>)> {
+    let path = crate::documents::expanded(file)?;
     // The path often carries the account number: never echoed.
     let missing = || {
         AppError::new("not_found", "The statement file was not found")
@@ -273,6 +267,17 @@ pub fn import_statement(
         )));
     }
     let bytes = fs::read(&path).map_err(|_| missing())?;
+    Ok((path, bytes))
+}
+
+/// Import (or preview) one statement file.
+pub fn import_statement(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    attachments_root: &Path,
+    request: &ImportRequest,
+) -> Result<Value> {
+    let (path, bytes) = read_statement(&request.file)?;
     let file_sha256 = hex(Sha256::digest(&bytes));
     let statement = parse(&bytes, &request.options)?;
     let mut accounts: Vec<&str> = statement
@@ -346,7 +351,7 @@ pub fn import_statement(
                 .iter()
                 .take(50)
                 .map(|(at, why)| dict([("position", int(*at)), ("reason", s(why.as_str()))]));
-            dict([
+            let mut result = dict([
                 ("dry_run", Value::Bool(request.dry_run)),
                 ("already_imported", Value::Bool(already)),
                 ("format", s(format)),
@@ -376,7 +381,11 @@ pub fn import_statement(
                 ),
                 ("import", import),
                 ("document", document),
-            ])
+            ]);
+            if request.dry_run {
+                kassiber_envelope::set(&mut result, "payment_rows", super::p2p::picker(lines));
+            }
+            result
         };
         if let Some(found) = existing.first() {
             let document = crate::documents::get_document(

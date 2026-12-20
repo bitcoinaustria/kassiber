@@ -4,8 +4,8 @@
 //! issues, method and every transaction.
 use super::*;
 use crate::report_design::{
-    balance_chart, btc, col, count, day, fact, fiat, float, from_float, list, method_name, msat,
-    txt, Block, Cell, Column, Document, Fact, Kind, Kpi, Lang, Section, Table,
+    asset_pair, balance_chart, btc, col, count, day, fact, fiat, float, from_float, list,
+    method_name, txt, Block, Cell, Column, Document, Fact, Kind, Kpi, Lang, Section, Table,
 };
 
 fn table(id: &'static str, title: &str, columns: Vec<Column>, rows: Vec<Vec<Cell>>) -> Table {
@@ -29,22 +29,43 @@ fn table_or(table: Table, empty: &str) -> Block {
         Block::Table(table)
     }
 }
-/// An integer msat amount and its exact BTC value.
+/// The amount in units of its own asset. Only Bitcoin has an msat column.
 fn msat_pair(row: &Value, key: &str) -> [Cell; 2] {
     match value(row, key) {
         Value::Int(n) => {
-            let btc = n
+            let amount = n
                 .to_string()
                 .parse::<Decimal>()
                 .ok()
                 .and_then(|d| d.div(&Decimal::from(100_000_000_000_i64), &DECIMAL).ok());
-            [
-                btc.map(Cell::Btc).unwrap_or(Cell::Empty),
-                Cell::Msat(n.clone()),
-            ]
+            if kassiber_store::assets::is_bitcoin(&text(row, "asset")) {
+                [
+                    amount.map(Cell::Btc).unwrap_or(Cell::Empty),
+                    Cell::Msat(n.clone()),
+                ]
+            } else {
+                // Preserve all eleven digits even in spreadsheets and PDF.
+                [
+                    amount
+                        .map(|d| Cell::Text(crate::report_design::plain(&d)))
+                        .unwrap_or(Cell::Empty),
+                    Cell::Empty,
+                ]
+            }
         }
         _ => [Cell::Empty, Cell::Empty],
     }
+}
+#[cfg(test)]
+#[test]
+fn non_bitcoin_units_retain_their_precision_without_an_msat_label() {
+    let row = kassiber_pytext::loads(r#"{"asset":"ETH","amount_msat":1}"#).unwrap();
+    let [amount, msat] = msat_pair(&row, "amount_msat");
+    assert_eq!(amount.csv(), "0.00000000001");
+    assert!(matches!(amount, Cell::Text(_)));
+    assert!(matches!(msat, Cell::Empty));
+    let row = kassiber_pytext::loads(r#"{"asset":"BTC","amount_msat":1}"#).unwrap();
+    assert_eq!(msat_pair(&row, "amount_msat")[1].csv(), "1");
 }
 /// `sum(float(...))` in row order, as Python totals the report's rows.
 fn float_sum(rows: &[&Value], key: &str) -> Cell {
@@ -311,12 +332,12 @@ pub fn full(model: &Value) -> Document {
         balances
             .iter()
             .map(|row| {
-                let quantity = btc(row, "quantity");
+                let [quantity, quantity_msat] = asset_pair(row, btc(row, "quantity"));
                 vec![
                     txt(row, "account"),
                     txt(row, "asset"),
-                    quantity.clone(),
-                    msat(&quantity),
+                    quantity,
+                    quantity_msat,
                     fiat(row, "cost_basis"),
                     fiat(row, "market_value"),
                     fiat(row, "unrealized_pnl"),
@@ -358,13 +379,13 @@ pub fn full(model: &Value) -> Document {
         list(model, "portfolio")
             .iter()
             .map(|row| {
-                let quantity = btc(row, "quantity");
+                let [quantity, quantity_msat] = asset_pair(row, btc(row, "quantity"));
                 vec![
                     txt(row, "wallet"),
                     txt(row, "account"),
                     txt(row, "asset"),
-                    quantity.clone(),
-                    msat(&quantity),
+                    quantity,
+                    quantity_msat,
                     fiat(row, "avg_cost"),
                     fiat(row, "cost_basis"),
                     fiat(row, "market_value"),
@@ -477,13 +498,13 @@ pub fn full(model: &Value) -> Document {
             disposals
                 .iter()
                 .map(|row| {
-                    let quantity = btc(row, "quantity");
+                    let [quantity, quantity_msat] = asset_pair(row, btc(row, "quantity"));
                     vec![
                         day(row, "occurred_at"),
                         txt(row, "wallet"),
                         txt(row, "asset"),
-                        quantity.clone(),
-                        msat(&quantity),
+                        quantity,
+                        quantity_msat,
                         fiat(row, "proceeds"),
                         fiat(row, "cost_basis"),
                         fiat(row, "gain_loss"),
@@ -526,13 +547,13 @@ pub fn full(model: &Value) -> Document {
             income
                 .iter()
                 .map(|row| {
-                    let quantity = btc(row, "quantity");
+                    let [quantity, quantity_msat] = asset_pair(row, btc(row, "quantity"));
                     vec![
                         day(row, "occurred_at"),
                         txt(row, "wallet"),
                         txt(row, "asset"),
-                        quantity.clone(),
-                        msat(&quantity),
+                        quantity,
+                        quantity_msat,
                         fiat(row, "proceeds"),
                     ]
                 })
@@ -645,7 +666,11 @@ pub fn full(model: &Value) -> Document {
     // quantity line only when the history is one asset's
     let history = list(model, "history");
     let mut blocks = Vec::new();
-    if !history.is_empty() {
+    if !history.is_empty()
+        && history
+            .iter()
+            .all(|r| !matches!(value(r, "market_value"), Value::Null))
+    {
         let mut months: Vec<String> = Vec::new();
         let mut market: Vec<f64> = Vec::new();
         let mut basis: Vec<f64> = Vec::new();
@@ -671,7 +696,11 @@ pub fn full(model: &Value) -> Document {
                 &months,
                 &market,
                 &basis,
-                (assets.len() == 1).then_some(quantity.as_slice()),
+                (assets.len() == 1
+                    && assets
+                        .iter()
+                        .all(|code| kassiber_store::assets::is_bitcoin(code)))
+                .then_some(quantity.as_slice()),
                 &currency,
             )));
         }
@@ -696,12 +725,12 @@ pub fn full(model: &Value) -> Document {
             history
                 .iter()
                 .map(|row| {
-                    let quantity = btc(row, "quantity");
+                    let [quantity, quantity_msat] = asset_pair(row, btc(row, "quantity"));
                     vec![
                         Cell::Date(text(row, "period_start").chars().take(7).collect()),
                         txt(row, "asset"),
-                        quantity.clone(),
-                        msat(&quantity),
+                        quantity,
+                        quantity_msat,
                         fiat(row, "cumulative_cost_basis"),
                         fiat(row, "market_value"),
                     ]

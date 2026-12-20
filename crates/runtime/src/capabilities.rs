@@ -42,7 +42,7 @@ const CLI_READ_PATHS: &str = "
     backends.list backends.kinds backends.get context.show context.current
     workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
     wallets.kinds wallets.get wallets.preview-document wallets.identify
-    wallets.analyze-file wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
+    wallets.analyze-file wallets.inbox-preview wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     wallets.merchant-evidence
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
@@ -58,13 +58,13 @@ const CLI_READ_PATHS: &str = "
     transfers.components.list transfers.components.show transfers.components.plan
     transfers.payouts.list transfers.suggest transfers.rules.list views.list
     btcpay.provenance.list btcpay.provenance.links btcpay.key-url documents.list
-    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest
+    documents.statement-imports source-funds.bank-lines.list source-funds.bank-lines.suggest source-funds.bank-lines.p2p
     source-funds.sources.list source-funds.links.list source-funds.cases.list
     source-funds.review-context source-funds.request-input
     source-funds.coverage source-funds.recipients.list reports.summary
     reports.tax-summary reports.balance-sheet reports.portfolio-summary
     reports.capital-gains reports.explain-capital-gain reports.journal-entries reports.privacy-hygiene
-    reports.privacy-mirror reports.key-exposure reports.psbt-privacy reports.austrian-e1kv
+    reports.privacy-mirror reports.key-exposure reports.private-origins reports.psbt-privacy reports.austrian-e1kv
     reports.austrian-tax-summary reports.exit-tax reports.wealth reports.filed-snapshots.list
     reports.balance-history reports.lightning-profitability
     reports.commercial-subledger reports.source-funds rates.pairs rates.latest
@@ -180,10 +180,10 @@ const DAEMON_READ_KINDS: &str = "
     ui.backends.list ui.backends.options ui.backends.public_defaults
     ui.backends.settings.list
     ui.reports.privacy_hygiene ui.reports.privacy_mirror ui.reports.key_exposure
-    ui.reports.psbt_privacy ui.reports.explain_capital_gain
+    ui.reports.psbt_privacy ui.reports.private_origins ui.reports.explain_capital_gain
     ui.source_funds.preview ui.source_funds.review_context ui.source_funds.request_input ui.source_funds.cases.list
     ui.source_funds.sources.list ui.source_funds.links.list
-    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest
+    ui.documents.statement_imports ui.source_funds.bank_lines.list ui.source_funds.bank_lines.suggest ui.source_funds.bank_lines.p2p
     ui.source_funds.evidence.list ui.source_funds.evidence.inspect ui.source_funds.coverage
     ui.source_funds.recipients.list ui.btcpay.provenance.list
     ui.btcpay.provenance.links ui.transactions.commercial_context
@@ -202,7 +202,8 @@ const DAEMON_READ_KINDS: &str = "
     ui.review.cases ui.review.request_input ui.review.plan ui.review.receipt
     ui.freshness.status
     ui.workspace.health ui.projects.list ui.next_actions ui.review.badges
-    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
+    ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.inbox_preview ui.wallets.inbox_select ui.wallets.inbox_plan
+    ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
     ui.connections.exchange.status ui.connections.coinos.key_guide
@@ -259,7 +260,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.network.offline.set ui.node.location ui.node.login ui.node.start ui.node.stop
     ui.freshness.run ui.freshness.cancel ui.freshness.pause
     ui.freshness.resume ui.workspace.freshness.run ui.workspace.create
-    ui.workspace.rename ui.wallets.create ui.wallets.import_file
+    ui.workspace.rename ui.wallets.create ui.wallets.import_file ui.wallets.inbox_apply
     internal.chain_analysis.stage internal.document_import.stage ui.wallets.document_import.preview
     ui.wallets.document_import.import ui.wallets.import_samourai
     ui.connections.btcpay.create ui.connections.btcpay.attach ui.connections.btcpay.detach ui.connections.bullbitcoin_wallet.create

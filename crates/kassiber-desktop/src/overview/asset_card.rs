@@ -10,10 +10,9 @@ use super::stats::mask;
 use crate::app::{App, Currency};
 use crate::format;
 use crate::i18n::{t, tr};
-use crate::icons as I;
 use crate::model::{Rail, Snapshot};
 use crate::theme::Tk;
-use crate::ui::{hairline, ic, sensitive};
+use crate::ui::{hairline, sensitive};
 
 fn title() -> String {
     t("overview:holdingsByAsset.title")
@@ -121,32 +120,25 @@ fn trim_amount(v: f64, precision: u8) -> String {
     }
 }
 
-/// The asset's mark: the layer logo for bitcoin, a banknote for fiat, a dashed coin otherwise.
+/// Bitcoin holdings use the layer logo. Other assets share the marks used in Matches.
 fn asset_icon(app: &App, cx: &Cx<App>, tk: &Tk, r: &AssetRow) -> El {
     match (r.layer, r.kind) {
         (Some(rail @ (Rail::Onchain | Rail::Lightning | Rail::Liquid)), _) => {
             super::holdings::rail_icon(app, cx, tk, rail)
         }
         (_, kind) => {
-            let glyph = if kind == UnitKind::Fiat {
-                &I::BANKNOTE
+            use crate::logos::{AssetMark, AssetMarks, role};
+            let mark = if kind == UnitKind::Fiat {
+                AssetMark::Fiat
             } else {
-                &I::CIRCLE_DASHED
+                AssetMark::crypto(&r.symbol, "")
             };
-            // The holdings' non-rail mark (`size-5 rounded-full bg-muted`, a `size-3` glyph) in
-            // the rail logo's slot, ringless like the rail logos.
-            row()
-                .size(tk.r(1.5), tk.r(1.5))
-                .center()
-                .help(r.symbol.clone())
-                .child(
-                    row()
-                        .size(tk.r(1.25), tk.r(1.25))
-                        .center()
-                        .radius(tk.r(0.625))
-                        .fill(tk.muted)
-                        .child(ic(glyph, tk.r(0.75), tk.muted_fg)),
-                )
+            AssetMarks {
+                app,
+                scale: cx.env().scale,
+            }
+            .icon(tk, mark, role::RAIL)
+            .help(r.symbol.clone())
         }
     }
 }

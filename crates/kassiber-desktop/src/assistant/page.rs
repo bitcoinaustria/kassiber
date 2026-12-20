@@ -135,18 +135,20 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let a = &app.assistant;
     let has_messages = !a.messages.is_empty();
     let history_open = a.menu == Some(Menu::History);
-    let title = crate::shell::page_title(app.route.path());
-    let history =
-        crate::shell::context_title(tk, "asst-menu-history", title, tk.tlg(600.), history_open)
-            .label(format!("{title} · {}", t("assistant:history.trigger")))
-            .help(t("assistant:history.trigger"))
-            .menu_trigger(history_open, |s: &mut App| {
-                if s.assistant.menu == Some(Menu::History) {
-                    s.assistant.menu = None;
-                } else {
-                    super::open_history(s);
-                }
-            });
+    let history = crate::ui::button::trigger(
+        tk,
+        "asst-menu-history",
+        None,
+        &t("assistant:history.trigger"),
+        true,
+    )
+    .menu_trigger(history_open, |s: &mut App| {
+        if s.assistant.menu == Some(Menu::History) {
+            s.assistant.menu = None;
+        } else {
+            super::open_history(s);
+        }
+    });
     if history_open {
         history_menu(app, tk, layer);
     }
@@ -204,9 +206,9 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let mut bar = row()
         .w_full()
-        .px(tk.r(1.5))
-        .pt(tk.r(1.0))
-        .pb(tk.r(0.75))
+        .px(tk.page_pad())
+        .pt(tk.page_pad())
+        .pb(tk.card_gap())
         .gap(tk.r(0.5))
         .center_y()
         .justify_end()

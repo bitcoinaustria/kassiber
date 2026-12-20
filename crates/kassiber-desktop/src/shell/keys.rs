@@ -33,6 +33,10 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             app.shell.popup = None;
             true
         }
+        Key::Escape if app.shell.table_expanded => {
+            crate::ui::table::toggle_expanded(app, tx);
+            true
+        }
         Key::Left if m.alt && !m.cmd => {
             app.go_back();
             true

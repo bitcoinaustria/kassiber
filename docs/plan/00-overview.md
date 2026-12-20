@@ -113,6 +113,7 @@ checklists and test counts are not current delivery evidence.
 | Custody lineage | Design/active | separate quantity from tax, reconcile complete policies automatically, and review durable missing-wallet bridges |
 | Local chain analysis | Audited / proposed expansion | share observed graph facts across transaction understanding and privacy; keep ownership hypotheses, observer knowledge and economic meaning separate |
 | Extensions | SDK v1 | [Offline Wasm SDK](../reference/extensions.md), native forms and portfolio previews, typed encrypted histories with recovery, erasure and compatible upgrades in CLI and desktop, host-rendered invoices, reviewable crypto drafts and scoped wallet reports. See [plan 19](19-extensions.md) for remaining proposals. |
+| Smart Import and history | Planned | [Plan 25](25-smart-import.md) coordinates local intake, migration, static multi-asset history, assisted investigation, private provenance and review. Start with the [parallel backlog](../../TODO.md#smart-import-and-history). |
 | Packaging | Release-gated | bundled CLI runtime; public releases follow [local signing and notarization](../reference/macos-release.md) |
 
 ## Stack
@@ -171,6 +172,28 @@ chose and [04-desktop-ui.md](04-desktop-ui.md) planned; see
 - `24-crypto-assets.md`: other crypto assets from exchange syncs and
   provider exports, opt-in per wallet (`asset_scope`), exact units, swap
   legs, and Austrian basis carry
+
+### Smart Import and history plans
+
+The following plans describe proposed work. The shared example and integration
+milestones live in plan 25. Existing behavior remains in the references.
+
+- [25. Smart Import and universal onboarding](25-smart-import.md) covers
+  safe intake, previews, plans, receipts and repeat imports.
+- [26. Tax platform migration](26-tax-platform-migration.md) covers
+  overlapping sources, comparison and prior filings.
+- [27. Historical multi-asset accounting](27-historical-assets.md) extends
+  plan 24 with file-only history and valuation coverage.
+- [28. AI investigation](28-ai-investigation.md) starts with evaluation
+  and adds bounded reads, findings and resumable review.
+- [29. Private provenance](29-private-provenance.md) separates origin
+  claims, identity exposure and observable linkage.
+- [30. Historical reconstruction](30-history-reconstruction.md) covers
+  P2P payments, forgotten wallets and movements across rails.
+- [31. Interactive history](31-history-timeline.md) connects overview,
+  wallet lanes and investigation.
+- [32. Privacy-aware coin control](32-privacy-coin-control.md) compares
+  selected inputs within the watch-only boundary.
 
 ## Highest-Risk Drift Points
 

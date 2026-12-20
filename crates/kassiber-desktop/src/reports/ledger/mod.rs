@@ -170,8 +170,6 @@ fn open(a: &mut App, route: &str) {
         a.prefs.developer_tools = true;
     }
     crate::shell::go(a, route);
-    // The web's sidebar opens Extras while one of its routes is current.
-    a.shell.extras_open = true;
     prime(a);
 }
 

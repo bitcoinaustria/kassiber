@@ -27,6 +27,10 @@ pub const KINDS: &[&str] = &[
     "ui.wallets.import_file",
     "ui.wallets.import_samourai",
     "ui.wallets.import_preview",
+    "ui.wallets.inbox_preview",
+    "ui.wallets.inbox_select",
+    "ui.wallets.inbox_plan",
+    "ui.wallets.inbox_apply",
     "ui.wallets.ledger_preview",
     "ui.transactions.ledger_template",
     "ui.wallets.analyze_file",
@@ -225,6 +229,16 @@ pub(super) fn handle(
     if kind == "wallets.reveal_descriptor" {
         return reveal_descriptor(daemon, args, request_id);
     }
+    if matches!(kind, "ui.wallets.inbox_plan" | "ui.wallets.inbox_apply") {
+        let apply = kind == "ui.wallets.inbox_apply";
+        let payload = daemon
+            .book_mut()?
+            .desktop_inbox_batch(&object(args)?, apply)?;
+        return Ok((
+            Some(with_request_id(success(kind, payload), request_id)),
+            apply,
+        ));
+    }
     if ["ui.wallets.import_file", "ui.wallets.import_samourai"].contains(&kind) {
         let args = object(args)?;
         let import = if kind == "ui.wallets.import_file" {
@@ -240,6 +254,7 @@ pub(super) fn handle(
         ));
     }
     let payload = match kind {
+        "ui.wallets.inbox_select" => daemon.book_mut()?.desktop_inbox_select(&object(args)?)?,
         "ui.wallets.analyze_file" => analyze_file(daemon, &object(args)?)?,
         ONCHAIN_CANCEL => cancel_onchain(daemon, &object(args)?)?,
         // Python hands the raw args to the snapshot, which checks them itself.
@@ -248,6 +263,9 @@ pub(super) fn handle(
             .service(kind, args.unwrap_or(&Value::Null))?,
         "ui.wallets.ledger_preview" => ledger_preview(&object(args)?)?,
         "ui.wallets.import_preview" => import_preview(daemon, &object(args)?)?,
+        "ui.wallets.inbox_preview" => {
+            kassiber_wallets::smart_import::preview(get(&object(args)?, "paths"))?
+        }
         "ui.transactions.ledger_template" => ledger_template(daemon, &object(args)?)?,
         _ => {
             let args = detection_args(&object(args)?)?;
@@ -282,6 +300,16 @@ fn import_preview(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> 
     };
     let label = optional_string(args, "label")?.unwrap_or_default();
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
+    if let Some(expected) = optional_string(args, "preview_token")? {
+        if file_import::inbox::is_inbox_token(&expected) {
+            let captured =
+                file_import::inbox::Reviewed::capture(&profile_id, format, &file, &expected)?;
+            let mut preview = captured.preview(&label)?;
+            kassiber_envelope::set(&mut preview, "preview_token", s(expected));
+            return Ok(preview);
+        }
+        file_import::check_file_preview(&profile_id, format, &file, &expected)?;
+    }
     let mut preview = file_import::preview_assets(&file, format, &label)?;
     // The create and import after the answer refuse another file.
     let token = file_import::file_preview_token(&profile_id, format, &file)?;
@@ -375,22 +403,31 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
     };
     let format = format.expect("validated source format");
     let (_, profile_id) = daemon.book_mut()?.resolve_scope(None, None)?;
-    // An import the asset question answered imports only the previewed file.
+    let request = file_import::Request {
+        profile_id,
+        wallet: wallet.unwrap_or_default(),
+        file,
+        format,
+        mode,
+        companion: crate::wallets::companion_file(args)?,
+        timezone: crate::imports::optional_string(args, "timezone")?,
+        changed_rows: changed_rows(args)?,
+        amount_includes_fee: amount_includes_fee(args)?,
+    };
     if let Some(token) = optional_string(args, "preview_token")? {
-        file_import::check_file_preview(&profile_id, format, &file, &token)?;
+        if file_import::inbox::is_inbox_token(&token) {
+            let reviewed = file_import::inbox::Reviewed::capture(
+                &request.profile_id,
+                format,
+                &request.file,
+                &token,
+            )?;
+            return Ok(DesktopImport::Reviewed { request, reviewed });
+        }
+        file_import::check_file_preview(&request.profile_id, format, &request.file, &token)?;
     }
     Ok(DesktopImport::File {
-        request: file_import::Request {
-            profile_id,
-            wallet: wallet.unwrap_or_default(),
-            file,
-            format,
-            mode,
-            companion: crate::wallets::companion_file(args)?,
-            timezone: crate::imports::optional_string(args, "timezone")?,
-            changed_rows: changed_rows(args)?,
-            amount_includes_fee: amount_includes_fee(args)?,
-        },
+        request,
         column_map,
     })
 }

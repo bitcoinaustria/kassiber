@@ -16,6 +16,7 @@ pub(crate) mod assets;
 mod attention;
 pub(crate) mod catalog;
 mod goal;
+pub(crate) use goal::percent;
 pub(crate) mod grid;
 mod holdings;
 mod holdings_layouts;

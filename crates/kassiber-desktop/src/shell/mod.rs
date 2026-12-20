@@ -59,7 +59,6 @@ pub enum Popup {
     Tools,
     RefreshMenu,
     RailSupport,
-    RailExtras,
     Notifications,
     Network,
     NetworkStatus,
@@ -92,6 +91,8 @@ pub struct Recent {
 pub const RECENT_PER_BOOK: usize = 20;
 
 pub struct ShellUi {
+    /// Temporary focus on the active page's main table. Never saved.
+    pub table_expanded: bool,
     pub popup: Option<Popup>,
     /// The sync card is in the foreground (not "Continue in background").
     pub sync_card_open: bool,
@@ -109,7 +110,7 @@ pub struct ShellUi {
     pub support_open: bool,
     /// Support's "Donate sats" asks before it hands the donation page to the browser.
     pub donate_confirm: bool,
-    pub extras_open: bool,
+    pub analysis_open: bool,
     /// The narrow-window rail opened by the toggle (never rewrites `prefs.nav_collapsed`).
     pub nav_peek: bool,
     pub search: TextEdit,
@@ -150,6 +151,7 @@ pub struct ShellUi {
 impl Default for ShellUi {
     fn default() -> Self {
         ShellUi {
+            table_expanded: false,
             popup: None,
             sync_card_open: false,
             sync_failed: false,
@@ -159,7 +161,7 @@ impl Default for ShellUi {
             skip_focused: false,
             support_open: false,
             donate_confirm: false,
-            extras_open: false,
+            analysis_open: false,
             nav_peek: false,
             search: TextEdit::new(""),
             search_cache: Default::default(),
@@ -305,11 +307,6 @@ pub const MAIN_NAV: &[NavItem] = &[
         href: "/connections",
     },
     NavItem {
-        label: "nav:book.swaps",
-        icon: &I::ARROW_LEFT_RIGHT,
-        href: "/transfers",
-    },
-    NavItem {
         label: "nav:book.review",
         icon: &I::INBOX,
         href: "/review",
@@ -318,11 +315,6 @@ pub const MAIN_NAV: &[NavItem] = &[
         label: "nav:book.reports",
         icon: &I::CHART_COLUMN,
         href: "/reports",
-    },
-    NavItem {
-        label: "nav:book.assistant",
-        icon: &I::MESSAGE_SQUARE_TEXT,
-        href: "/assistant",
     },
 ];
 
@@ -339,7 +331,8 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/logs", "nav:book.logs"),
     ("/transfers", "nav:book.swaps"),
     ("/journals", "nav:book.ledger"),
-    ("/reconcile", "nav:book.reconcile"),
+    ("/review/address", "review:checks.address"),
+    ("/review/exports", "review:checks.exports"),
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
     ("/privacy-mirror", "nav:book.privacyMirror"),
@@ -386,6 +379,23 @@ pub fn redirect(app: &mut App, to: &str) -> Option<String> {
     }
     match path {
         "/quarantine" => Some(format!("/review{query}")),
+        "/reconcile" => Some(
+            match query {
+                "?mode=tools" => "/review/exports",
+                "?mode=payments" => crate::custody::route::PAYMENT,
+                "?mode=payments&source=file" => crate::custody::route::STATEMENT,
+                _ => "/review/address",
+            }
+            .into(),
+        ),
+        "/review/payments" => Some(
+            if query == "?source=file" {
+                crate::custody::route::STATEMENT
+            } else {
+                crate::custody::route::PAYMENT
+            }
+            .into(),
+        ),
         "/tax-events" => Some("/journals".into()),
         "/transfers" | "/swaps" | "/custody-gaps" => crate::custody::redirect(app, path, query),
         "/profiles" => Some("/books".into()),
@@ -459,12 +469,27 @@ pub(crate) fn context_title(
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.), tk.muted_fg))
 }
 
-/// In-app heading and main accessibility label. Wallet titles respect the privacy setting.
+/// In-app headings and main accessibility labels respect wallet privacy settings.
 fn navigation_title(app: &App) -> String {
     match app.route.path() {
+        "/imports" => crate::wallets::imports::title(app),
         path if crate::wallets::owns(path) => {
             crate::wallets::navigation_title(app).unwrap_or_else(|| page_title(path).to_owned())
         }
+        "/transfers" => match app.route.0.as_str() {
+            crate::custody::route::HOME => t("nav:book.swaps"),
+            crate::custody::route::PAYMENT | crate::custody::route::STATEMENT => {
+                t("review:payments.title")
+            }
+            _ if matches!(
+                crate::custody::current_view(app),
+                crate::custody::route::View::Advanced { .. }
+            ) =>
+            {
+                t("review:transfersPage.advanced.title")
+            }
+            _ => t("review:transfersPage.title"),
+        },
         "/" => page_title("/overview").to_owned(),
         path => page_title(path).to_owned(),
     }

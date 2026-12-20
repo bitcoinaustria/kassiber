@@ -594,7 +594,7 @@
     }
   },
   "review": {
-    "seedPrompt": "Fix the {{count}} quarantine causes in this book; rows that only wait on a cause clear with it. Page through all cases, gather the available evidence, and put every correction the evidence supports into one server-verified plan with reasons, so I confirm once. Make no unapproved changes. Afterwards, briefly list what still needs evidence or a decision from me.",
+    "seedPrompt": "Review this book in batches. Start with the transactions needing attention ({{count}}) and the open transfer suggestions. Group related cases, follow the evidence and prepare one verified plan per compatible group. Preview exact transfers together. Ask me once per batch and only ask about facts you cannot establish. Leave conflicts open. After applying, check the receipt, refresh the queue and summarize what remains.",
     "rawJson": "Technical details",
     "computed": "Computed by Kassiber",
     "proposedInterpretation": "Proposed interpretation",
@@ -638,6 +638,12 @@
       "dismiss_pair": "Dismiss pair suggestion",
       "custody_gap": "Review custody gap",
       "kind_override": "Classify acquisition",
+      "p2p_trade": "Book P2P trade at the payment amount",
+      "p2p_retract": "Retract P2P estimate",
+      "p2pEstimate": "Save estimated market value without booking a trade",
+      "p2pBuy": "Purchase",
+      "p2pSell": "Sale",
+      "p2pFee": "Network fee",
       "kindCleared": "imported classification",
       "expiresDays_one": "for {{count}} day",
       "expiresDays_other": "for {{count}} days",

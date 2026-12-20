@@ -59,31 +59,52 @@ pub fn execute_as(
         return review_context(book, args);
     }
     if kind == "ui.transfers.list" {
-        // The owner's pairs; on request also the pairs they unlinked whose
-        // legs are free again, so the desktop can offer to link them again.
-        let include_unlinked = match get(args, "include_unlinked") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(include)) => *include,
-            Some(_) => {
+        let flag = |name| match get(args, name) {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Bool(value)) => Ok(*value),
+            Some(_) => Err(AppError::new(
+                "validation",
+                format!("{kind} {name} must be a boolean"),
+            )),
+        };
+        let include_unlinked = flag("include_unlinked")?;
+        let priced = flag("priced")?;
+        let group_routes = flag("group_routes")?;
+        if flag("economics")? {
+            if priced || include_unlinked {
                 return Err(AppError::new(
                     "validation",
-                    format!("{kind} include_unlinked must be a boolean"),
-                ))
+                    "economics cannot be combined with priced or include_unlinked",
+                ));
             }
-        };
+            let mut payload = dict(
+                ["workspace", "profile", "limit", "offset", "annual_index"]
+                    .into_iter()
+                    .filter_map(|key| get(args, key).map(|value| (key, value.clone()))),
+            );
+            if group_routes {
+                kassiber_envelope::set(&mut payload, "group_routes", Value::Bool(true));
+            }
+            return book
+                .transfers("transfers.economics", &payload)
+                .map(exact_integers);
+        }
+        if group_routes || get(args, "offset").is_some() || get(args, "annual_index").is_some() {
+            return Err(AppError::new(
+                "validation",
+                "offset, annual_index and group_routes require economics",
+            ));
+        }
+        // The desktop also uses limit for the list of previously unlinked pairs.
+        if !include_unlinked && get(args, "limit").is_some() {
+            return Err(AppError::new(
+                "validation",
+                "limit requires economics or include_unlinked",
+            ));
+        }
         // The Transfers screen asks for `priced`: each leg's price for the
         // currency toggle and what it has left to link. Without it the list
         // keeps the shape the assistant and recorded sessions read.
-        let priced = match get(args, "priced") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(priced)) => *priced,
-            Some(_) => {
-                return Err(AppError::new(
-                    "validation",
-                    format!("{kind} priced must be a boolean"),
-                ))
-            }
-        };
         let operation = if priced {
             "transfers.list-priced"
         } else {
@@ -1172,7 +1193,7 @@ fn gaps(book: &mut dyn Book, kind: &str, args: &Value, source: &str) -> Result<V
 }
 
 #[cfg(test)]
-mod gap_tests {
+mod dispatch_tests {
     use super::*;
     use kassiber_envelope::set;
     use kassiber_runtime::store::{BookContext, StatusFacts};
@@ -1204,6 +1225,63 @@ mod gap_tests {
         fn close(&mut self) -> Result<(), AppError> {
             unreachable!()
         }
+    }
+
+    #[test]
+    fn economics_is_a_separate_read_for_desktop_and_assistant() {
+        let kind = "ui.transfers.list";
+        let page = dict([
+            ("limit", 20.into()),
+            ("offset", 15.into()),
+            ("annual_index", 0.into()),
+        ]);
+        let mut args = page.clone();
+        set(&mut args, "economics", Value::Bool(true));
+        for source in ["gui", "ai_tool"] {
+            let out = execute_as(&mut Capture, kind, Some(&args), source).unwrap();
+            assert_eq!(get(&out, "operation"), Some(&s("transfers.economics")));
+            assert_eq!(get(&out, "args"), Some(&page));
+            assert!(get(&out, "pairs").is_none());
+        }
+        for (name, value) in [
+            ("priced", Value::Bool(true)),
+            ("group_routes", s("yes")),
+            ("include_unlinked", Value::Bool(true)),
+            ("economics", s("true")),
+        ] {
+            let mut invalid = args.clone();
+            set(&mut invalid, name, value);
+            let error = execute(&mut Capture, kind, Some(&invalid)).unwrap_err();
+            assert_eq!(error.code, "validation");
+        }
+        assert!(execute(&mut Capture, kind, Some(&page)).is_err());
+        let mut grouped = dict([("group_routes", Value::Bool(true))]);
+        assert!(execute(&mut Capture, kind, Some(&grouped)).is_err());
+        set(&mut grouped, "economics", Value::Bool(true));
+        let out = execute(&mut Capture, kind, Some(&grouped)).unwrap();
+        assert_eq!(
+            get(get(&out, "args").unwrap(), "group_routes"),
+            Some(&Value::Bool(true))
+        );
+        let plain = execute(&mut Capture, kind, None).unwrap();
+        assert_eq!(
+            get(get(&plain, "pairs").unwrap(), "operation"),
+            Some(&s("transfers.list"))
+        );
+        let desktop = dict([
+            ("priced", Value::Bool(true)),
+            ("include_unlinked", Value::Bool(true)),
+            ("limit", 10.into()),
+        ]);
+        let out = execute(&mut Capture, kind, Some(&desktop)).unwrap();
+        assert_eq!(
+            get(get(&out, "pairs").unwrap(), "operation"),
+            Some(&s("transfers.list-priced"))
+        );
+        assert_eq!(
+            get(get(&out, "unlinked").unwrap(), "operation"),
+            Some(&s("transfers.unlinked"))
+        );
     }
 
     #[test]

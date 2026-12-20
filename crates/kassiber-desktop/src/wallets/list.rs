@@ -20,7 +20,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::{self, TriggerExt};
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{ic, reveal::Reveal, sensitive, surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
@@ -940,7 +940,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let prepared = prepare_list(app);
     // The summary always describes today. Only the table and filters follow the period.
-    let summary = metrics(app, cx, tk, &prepared.base_conns, prepared.total);
+    let expanded = app.shell.table_expanded;
+    let summary = (!expanded).then(|| metrics(app, cx, tk, &prepared.base_conns, prepared.total));
     let filter_header = filters(
         app,
         tk,
@@ -953,15 +954,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     super::store_link::mount_menu(app, tk, layer);
     super::store_link::mount_dialog(app, cx, tk, layer);
     super::store_methods::mount(app, tk, layer);
-    page.child(header(app, tk))
-        .child(summary)
+    page.children((!expanded).then(|| header(app, tk)))
+        .children(summary)
         .children(period_failure(app, tk))
         .children(super::accounts::list_failure(app, tk))
         .child(
-            surface(tk)
+            crate::ui::table::frame(tk, expanded)
                 .key("wallets-table-surface")
                 .w_full()
-                .clip_rounded(tk.r(0.75))
                 .child(filter_header)
                 .child(table(app, cx, tk, &prepared, layer)),
         )
@@ -1024,6 +1024,7 @@ pub fn sync_line(app: &App, tk: &Tk) -> Option<El> {
     Some(r)
 }
 
+/// Wallets dashboard header with the file inbox and manual setup.
 fn header(app: &App, tk: &Tk) -> El {
     use crate::ui::button::{Size, Variant, button};
     row()
@@ -1032,30 +1033,35 @@ fn header(app: &App, tk: &Tk) -> El {
         .center_y()
         .flex_wrap()
         .gap(tk.r(0.75))
+        .child(sync_line(app, tk).unwrap_or_else(el))
         .child(
-            col()
-                .items_start()
-                .gap(tk.r(0.18))
+            row()
+                .gap(tk.r(0.5))
+                .flex_wrap()
                 .child(
-                    text(t("connections:workspace.all"))
-                        .font(tk.tlg(600.))
-                        .color(tk.fg)
-                        .role("heading")
-                        .level(1),
+                    button(
+                        tk,
+                        "wallets-smart-import",
+                        Variant::Outline,
+                        Size::Sm,
+                        Some(&I::FILE_INPUT),
+                        &t("connections:inbox.title"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| a.navigate("/imports")),
                 )
-                .children(sync_line(app, tk)),
-        )
-        .child(
-            button(
-                tk,
-                "wallets-add",
-                Variant::Default,
-                Size::Sm,
-                Some(&I::PLUS),
-                &t("common:actions.add"),
-                true,
-            )
-            .on_press(|a: &mut App| super::add::open(a, None)),
+                .child(
+                    button(
+                        tk,
+                        "wallets-add",
+                        Variant::Default,
+                        Size::Sm,
+                        Some(&I::PLUS),
+                        &t("common:actions.add"),
+                        true,
+                    )
+                    .on_press(|a: &mut App| super::add::open(a, None)),
+                ),
         )
 }
 
@@ -1099,12 +1105,15 @@ fn currency_toggle(
             tk.fg,
             hidden,
         ))
-        .child(sensitive(
-            bottom,
-            tk.txs(400.).features("'tnum' 1"),
-            tk.muted_fg,
-            hidden,
-        ))
+        .child(
+            sensitive(
+                bottom,
+                tk.txs(400.).features("'tnum' 1"),
+                tk.muted_fg,
+                hidden,
+            )
+            .group_color(tk.fg),
+        )
 }
 
 /// Balance and trend first, with current coverage and review links alongside.
@@ -1704,6 +1713,9 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
             .on_press(|a: &mut App| a.wallets.list.query = Default::default()),
         );
     }
+    if app.shell.table_expanded {
+        head = head.children(sync_line(app, tk));
+    }
     head = head.child(el().grow(1.0)).child(field);
     if needs_count > 0 || on {
         head = head.child(needs_button);
@@ -1754,7 +1766,10 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, width: f32, prepared: &Prepa
             head = head.child(groups::fold_stores(app, tk, groups));
         }
     }
-    head
+    if app.shell.table_expanded {
+        head = head.px(0.).pt(0.).pb(tk.r(0.5));
+    }
+    head.child(crate::ui::table::expand_button(app, tk, "wallets-expand"))
 }
 
 type Pick = Rc<dyn Fn(&mut App)>;
@@ -2494,7 +2509,13 @@ fn table(
         .filter(|w| *w > 0.)
         .unwrap_or_else(|| crate::shell::content_width(app, cx, tk));
     let sm = card_w >= tk.r(40.);
-    let pad_x = if sm { tk.card_pad() } else { tk.r(0.75) };
+    let pad_x = if app.shell.table_expanded {
+        0.
+    } else if sm {
+        tk.card_pad()
+    } else {
+        tk.r(0.75)
+    };
     let actions_w = tk.r(super::store_link::MORE_REM);
     let available = (card_w - 2.0 * pad_x - actions_w).max(0.);
     let mut w = columns(tk, available, tax_col, true, balance_width);
@@ -2690,6 +2711,9 @@ fn table(
     } else {
         crate::ui::table::hscroll("wallets-table-scroll", label, table_w, table)
     };
+    if app.shell.table_expanded {
+        return col().key("wallets-table-wrap").w_full().child(table);
+    }
     col()
         .key("wallets-table-wrap")
         .w_full()
@@ -2799,7 +2823,8 @@ fn wallet_row_at(
     // apart: the cut keeps both ends.
     let name = revealed(c.label.clone(), Cut::Middle)
         .font(tk.tsm(500.0))
-        .color(tk.fg);
+        .color(tk.fg)
+        .group_color(tk.sky.text);
     // A wallet whose latest reported balance differs from the book is marked beside its name.
     let name = if crate::wallets::checks::differs(app, &c.id) {
         row()
@@ -2900,7 +2925,7 @@ fn wallet_row_at(
         None => c.id.clone(),
     };
     let mut r = row()
-        .hover_group()
+        .reveal_group()
         .w_full()
         .items_stretch()
         .hover(tk.muted.alpha(0.35))
@@ -2980,7 +3005,11 @@ fn wallet_row_at(
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
             } else {
-                let track_w = comp_w - 2.0 * tk.r(0.5);
+                let inner = comp_w - 2.0 * tk.r(0.5);
+                // Reserve the same length of track for every wallet. Never turn
+                // an overlapping balance or an unavailable total into a share.
+                let show_share = !hidden && !overlap && total > 0. && inner >= tk.r(7.);
+                let track_w = if show_share { inner - tk.r(3.5) } else { inner };
                 let mut bar = row()
                     .w(track_w)
                     .h(tk.r(0.5))
@@ -2999,7 +3028,27 @@ fn wallet_row_at(
                             }),
                     );
                 }
-                bar
+                if show_share && !missing && (0.0..=100.0).contains(&pct) {
+                    let share = if pct > 0. && pct < 0.1 {
+                        format!("<{}%", decimal(0.1, 1))
+                    } else {
+                        format!("{}%", decimal(pct, if pct < 10. { 1 } else { 0 }))
+                    };
+                    row()
+                        .w(inner)
+                        .center_y()
+                        .justify_between()
+                        .child(bar)
+                        .child(
+                            text(share)
+                                .font(tk.txs(500.).features("'tnum' 1"))
+                                .color(tk.fg)
+                                .single_line()
+                                .on_reveal(),
+                        )
+                } else {
+                    bar
+                }
             };
             // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
             // backend's hover shows its whole sync source above what the cell means.
@@ -3254,7 +3303,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             None => {}
         }
-        if !app.wallets.list.query.text.is_empty() {
+        if !app.shell.table_expanded && !app.wallets.list.query.text.is_empty() {
             app.wallets.list.query = Default::default();
             return true;
         }
@@ -4137,6 +4186,77 @@ mod tests {
             a.route = crate::app::Route("/connections".into());
         });
         rt
+    }
+
+    #[test]
+    fn expanding_wallets_preserves_search_and_restores_after_escape_or_navigation() {
+        let mut rt = wallet_view(serde_json::json!([
+            {"id":"cold","kind":"custom","label":"Cold storage","balance":1.0}
+        ]));
+        rt.update(|a, _| {
+            crate::shell::on_leave(a);
+            a.wallets.list.query = rune::TextEdit::new("Cold");
+        });
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let start = rt.presented("wallets-table-wrap").unwrap().0[1];
+        for exit in ["button", "escape", "assistant", "navigate", "reset"] {
+            rt.click("wallets-expand");
+            for _ in 0..3 {
+                rt.frame(1. / 60.);
+            }
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            assert!(rt.state.shell.table_expanded);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .all(|e| e.key.as_deref() != Some("wallets-summary"))
+            );
+            assert!(rt.presented("wallets-table-wrap").unwrap().0[1] < start);
+            assert!(rt.find("wallets-more-cold").is_some());
+            assert_eq!(rt.state.wallets.list.query.text, "Cold");
+            match exit {
+                "button" => rt.click("wallets-expand"),
+                "escape" => rt.update(|a, tx| {
+                    let esc = rune::KeyEvent {
+                        key: Key::Escape,
+                        mods: Default::default(),
+                    };
+                    a.wallets.list.popup = Some(Popup::Filters);
+                    assert!(crate::on_key_app(a, &esc, tx));
+                    assert!(a.shell.table_expanded);
+                    assert!(crate::on_key_app(a, &esc, tx));
+                }),
+                "assistant" => rt.update(|a, _| {
+                    assert!(crate::assistant::column_claimed(a));
+                    crate::assistant::open_panel(a);
+                    assert!(!crate::assistant::column_claimed(a));
+                    crate::assistant::hide_panel(a);
+                }),
+                "navigate" => rt.update(|a, _| {
+                    a.navigate("/overview");
+                    assert!(!a.shell.table_expanded);
+                    a.go_back();
+                    a.wallets.list.query = rune::TextEdit::new("Cold");
+                }),
+                _ => rt.update(|a, _| a.reset_book_state()),
+            };
+            assert!(!rt.state.shell.table_expanded, "{exit}");
+            if exit != "reset" {
+                for _ in 0..3 {
+                    rt.frame(1. / 60.);
+                }
+                rt.settle_all();
+                rt.frame(1. / 60.);
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.key.as_deref() == Some("wallets-summary"))
+                );
+            }
+        }
     }
 
     #[test]

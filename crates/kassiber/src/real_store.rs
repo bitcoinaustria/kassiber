@@ -3671,6 +3671,27 @@ impl Book for RealBook {
     fn import_journal_step(&mut self, payload: Value, profile_id: &str) -> Result<Value, AppError> {
         self.finish_import(payload, profile_id)
     }
+    fn desktop_inbox_batch(&mut self, args: &Value, apply: bool) -> Result<Value, AppError> {
+        let (_, profile) = self.resolve_scope(None, None)?;
+        let conn = self.conn()?;
+        // Simulate with the real provider readers on a private copy. No
+        // live write lock is held while looking through a selected folder.
+        let copy = kassiber_journals::pipeline::memory_snapshot(conn, || {
+            Ok(conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))?)
+        })
+        .map_err(kassiber_journals::service::application_error)?;
+        let result = kassiber_wallets::inbox::batch::execute(conn, copy, &profile, args, apply)?;
+        if apply {
+            self.finish_import(result, &profile)
+        } else {
+            Ok(result)
+        }
+    }
+    fn desktop_inbox_select(&self, args: &Value) -> Result<Value, AppError> {
+        let (_, profile) = self.resolve_scope(None, None)?;
+        kassiber_wallets::smart_import::select(self.conn()?, &profile, args)
+    }
+
     fn desktop_import(
         &mut self,
         import: kassiber_wallets::file_import::DesktopImport,
@@ -3678,6 +3699,14 @@ impl Book for RealBook {
         use kassiber_wallets::file_import::DesktopImport;
         let profile_id = self.context()?.profile_id;
         let payload = match import {
+            DesktopImport::Reviewed { request, reviewed } => {
+                kassiber_wallets::file_import::execute_reviewed(
+                    self.conn()?,
+                    request,
+                    reviewed,
+                    import_identity().as_ref(),
+                )?
+            }
             DesktopImport::File {
                 request,
                 column_map,

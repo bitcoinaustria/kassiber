@@ -8,7 +8,7 @@ use crate::format::form_amount;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::{ic, sensitive, table::EDGE};
+use crate::ui::{ic, reveal::Reveal, sensitive, table::EDGE};
 use rune::{El, col, row, text};
 use serde_json::Value;
 
@@ -283,7 +283,7 @@ pub(super) fn summary(tk: &Tk, r: &Report, groups: &[Group], hidden: bool) -> El
         if r.region() == Region::At
             && let Some(source) = f.source
         {
-            item = item.child(super::view::transactions_link(
+            item = item.reveal_group().child(super::view::transactions_link(
                 tk,
                 format!("rep-row-{}-link", source.key),
                 source,
@@ -309,7 +309,7 @@ pub(crate) fn disclosure(tk: &Tk, key: &'static str, open: bool, label: String) 
         .border_sides([1., 0., 0., 0.], tk.border)
         .border_layout()
         .hover(tk.accent)
-        .hover_group()
+        .reveal_group()
         .child(
             ic(
                 if open {

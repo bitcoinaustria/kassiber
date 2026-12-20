@@ -367,6 +367,20 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
                 "deemed disposal",
             ],
         ),
+        "/review/address" => (
+            "Check an address",
+            &["reconcile", "abgleich", "txid", "ownership", "adresse"],
+        ),
+        "/review/exports" => (
+            "Compare a tax export",
+            &[
+                "reconcile",
+                "abgleich",
+                "cointracking",
+                "blockpit",
+                "steuerexport",
+            ],
+        ),
         "/review" => (
             "Review",
             &[
@@ -384,8 +398,25 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
             &["egress", "network", "privacy", "telemetry", "hosts"],
         ),
         "/transfers" => (
-            "Transfers",
+            "Matches",
             &[
+                "reconcile",
+                "abgleich",
+                "bank",
+                "statement",
+                "payment",
+                "kontoauszug",
+                "zahlung",
+                "revolut",
+                "p2p",
+                "pairings",
+                "kauf",
+                "verkauf",
+                "purchase",
+                "sale",
+                "premium",
+                "übertragungen",
+                "zuordnungen",
                 "swap",
                 "swaps",
                 "transfer",
@@ -1688,6 +1719,8 @@ fn option(tk: &Tk, it: &Item, i: usize, sel: usize) -> El {
 /// A page result's icon (`iconKey` in search/appSearch.ts through ShellSearch's icon map).
 fn page_icon(href: &str) -> &'static Icon {
     match href {
+        "/review/address" => &I::FINGERPRINT,
+        "/review/exports" => &I::ARROW_LEFT_RIGHT,
         "/overview" => &I::GAUGE,
         "/transactions" | "/transfers" | "/chain-analysis" | "/custody-gaps" => {
             &I::ARROW_LEFT_RIGHT
@@ -1782,6 +1815,36 @@ mod tests {
         a.shell.toggle(Popup::Search);
         assert!(a.shell.resolved.is_none());
     }
+    #[test]
+    fn review_checks_are_searchable_by_task_and_legacy_name() {
+        let mut a = quiet_app();
+        a.onboarding.identity = Some(Default::default());
+        for (q, route) in [
+            ("bank", "/transfers"),
+            ("p2p", "/transfers"),
+            ("zuordnungen", "/transfers"),
+            ("blockpit", "/review/exports"),
+            ("txid", "/review/address"),
+            ("reconcile", "/transfers"),
+        ] {
+            a.shell.search = rune::TextEdit::new(q);
+            assert!(has(&a, Group::Pages, route), "{q}");
+        }
+        for (old, new) in [
+            ("/reconcile", "/review/address"),
+            ("/reconcile?mode=tools", "/review/exports"),
+            ("/reconcile?mode=payments", crate::custody::route::PAYMENT),
+            ("/review/payments", crate::custody::route::PAYMENT),
+            (
+                "/review/payments?source=file",
+                crate::custody::route::STATEMENT,
+            ),
+        ] {
+            a.navigate(old);
+            assert_eq!(a.route.0, new);
+        }
+    }
+
     #[test]
     fn transaction_hits_open_in_place_and_never_repeat_or_cross_books() {
         let mut a = quiet_app();

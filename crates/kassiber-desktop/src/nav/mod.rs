@@ -38,7 +38,7 @@ fn go(app: &mut App, dir: Dir) {
 
 fn can_go(app: &App, dir: Dir) -> bool {
     match dir {
-        Dir::Back => !app.back.is_empty(),
+        Dir::Back => crate::wallets::imports::has_plan(app) || !app.back.is_empty(),
         Dir::Forward => !app.forward.is_empty(),
     }
 }

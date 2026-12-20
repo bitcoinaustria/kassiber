@@ -858,6 +858,11 @@ pub fn view(
                 .label(t("chrome:shell.forward"))
                 .on_press(|s: &mut App| s.go_forward()),
         );
+    let page_actions = crate::custody::economics::title_actions(app, tk)
+        .or_else(|| crate::transactions::title_actions(app, tk));
+    // Let the title use spare space up to the status buttons. Keep the
+    // equal halves when they centre the demo badge.
+    let fit_status = page_actions.is_some() && app.demo.active.is_none();
     let leading = row()
         .key("sh-leading")
         .w(0.)
@@ -871,24 +876,27 @@ pub fn view(
             "sh-page-title",
             super::navigation_title(app),
         ))
-        .children(crate::wallets::detail::archive_flag(app, tk, narrow));
+        .children(crate::wallets::detail::archive_flag(app, tk, narrow))
+        .children(page_actions);
 
-    let right = row()
-        .key("sh-right")
-        .w(0.)
-        .grow(1.)
-        .justify_end()
-        .gap(tk.r(0.125))
-        .pl(tk.r(0.5))
-        .pr(tk.r(0.5) + chrome.trailing)
-        .center_y()
-        .child(freshness(app, tk, narrow))
-        .children(notifications::button(app, tk, layer))
-        .children(network::indicator(app, tk))
-        .child(privacy_menu(app, tk, layer))
-        .child(lock_button(tk))
-        .child(tools(app, tk, layer))
-        .children(panel_button(app, tk));
+    let right = if fit_status {
+        row()
+    } else {
+        row().w(0.).grow(1.)
+    }
+    .key("sh-right")
+    .justify_end()
+    .gap(tk.r(0.125))
+    .pl(tk.r(0.5))
+    .pr(tk.r(0.5) + chrome.trailing)
+    .center_y()
+    .child(freshness(app, tk, narrow))
+    .children(notifications::button(app, tk, layer))
+    .children(network::indicator(app, tk))
+    .child(privacy_menu(app, tk, layer))
+    .child(lock_button(tk))
+    .child(tools(app, tk, layer))
+    .children(panel_button(app, tk));
 
     row()
         .key("titlebar")

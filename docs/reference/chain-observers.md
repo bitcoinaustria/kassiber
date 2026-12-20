@@ -666,6 +666,10 @@ or network access:
   via `material::normalize` and `interchange`. Core lists are paired using
   the full policy, including the receive and change branches.
 - BSMS descriptor records via `material::bsms_for`, with first-address verification.
+- [Smart Import](smart-import.md#wallets-with-a-password-or-passphrase)
+  checks plain descriptor exports and revalidates the isolated JSON reader's
+  public result through `material::normalize`, `interchange::output_descriptor`
+  and address preview before handing it to desktop setup.
 - In both desktop editions, `ui.wallets.configuration` previews public
   accounts and rechecks the reviewed branches before creating a descriptor
   wallet. The desktop reads USB accounts only on explicit request.

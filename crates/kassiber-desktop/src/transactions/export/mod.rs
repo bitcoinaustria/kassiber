@@ -617,6 +617,12 @@ fn blocked_error() -> Value {
 }
 
 pub const SCENES: &[crate::app::Scene] = &[
+    ("transactions-timeline", |a| {
+        super::timeline::scene(a, false)
+    }),
+    ("transactions-timeline-gap", |a| {
+        super::timeline::scene(a, true)
+    }),
     ("transactions-export-csv", |a| {
         scene(a, |a| a.txs.export.format = Format::Csv)
     }),

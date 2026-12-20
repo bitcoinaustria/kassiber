@@ -354,7 +354,7 @@
       "placeholder": "Adressen oder Transaktions-IDs einfügen…"
     },
     "swaps": {
-      "label": "Swaps und Übertragungen durchsuchen",
+      "label": "Zuordnungen durchsuchen",
       "placeholder": "Wallet, Asset-Paar, txid suchen…"
     },
     "custodyGaps": {

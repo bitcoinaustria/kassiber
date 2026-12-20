@@ -77,6 +77,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "journals.quarantine.resolve.exclude",
     "wallets.identify",
     "wallets.analyze-file",
+    "wallets.inbox-preview",
     "wallets.reveal-descriptor",
     "maintenance.purge-legacy-ledger",
     "diagnostics.collect",
@@ -158,6 +159,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "documents.rollback-statement",
     "source-funds.bank-lines.list",
     "source-funds.bank-lines.suggest",
+    "source-funds.bank-lines.p2p",
     "source-funds.bank-lines.accept",
     "source-funds.bank-lines.reject",
     "btcpay.key-url",
@@ -306,6 +308,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "reports.privacy-hygiene",
     "reports.privacy-mirror",
     "reports.key-exposure",
+    "reports.private-origins",
     "source-funds.sources.list",
     "reports.source-funds",
     "source-funds.links.list",
@@ -431,6 +434,7 @@ const NO_DATABASE_PATHS: &[&str] = &[
     "wallets.kinds",
     "wallets.ledger-template",
     "wallets.analyze-file",
+    "wallets.inbox-preview",
     "diagnostics.replay-bundle.verify",
 ];
 

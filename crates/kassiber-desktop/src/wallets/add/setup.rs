@@ -531,24 +531,37 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
     } else {
         set_source_file
     };
-    let control = row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(col().grow(1.0).min_w(0.0).child(field))
-        .child(browse(
-            tk,
-            "connection-source-browse",
-            t("connections:add.field.browse"),
-            title,
-            file_filters(src.id),
-            pick,
-        ));
+    let control = if let Some(selected) = &st(app).form.inbox_file {
+        text(tr(
+            "connections:inbox.selected",
+            &[("index", &selected.index.to_string())],
+        ))
+        .font(tk.tsm(500.))
+        .color(tk.fg)
+        .wrap()
+    } else {
+        row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .child(col().grow(1.0).min_w(0.0).child(field))
+            .child(browse(
+                tk,
+                "connection-source-browse",
+                t("connections:add.field.browse"),
+                title,
+                file_filters(src.id),
+                pick,
+            ))
+    };
     let mut out = vec![setup_field(
         tk,
         &label,
         control,
         err(app, "sourceFile"),
-        helper,
+        match &st(app).form.inbox_file {
+            Some(file) => file.crypto_history.then(|| t("connections:inbox.assets")),
+            None => helper,
+        },
     )];
     if m.source_format == Some("bisq_csv") {
         out.extend(bisq_fields(app, tk));
@@ -2547,6 +2560,12 @@ fn file_wallet_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
 /// (`review-history-target`).
 pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let name = t("assistant:evidence.importTarget");
+    let inbox = st(app).form.inbox_file.as_ref();
+    let matched = st(app)
+        .history
+        .as_ref()
+        .and_then(|h| h.initial.as_deref())
+        .filter(|id| !id.is_empty() && inbox.is_some());
     let mut opts = vec![(
         String::new(),
         t("connections:add.enrichment.errorChooseWallet"),
@@ -2559,6 +2578,11 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        // Only the rechecked mixed-history destination or a new wallet
+        // can take every asset. The core checks scope again on import.
+        if inbox.is_some_and(|f| f.crypto_history) && Some(id.as_str()) != matched {
+            continue;
+        }
         opts.push((id, label, true));
     }
     opts.push((
@@ -2599,10 +2623,16 @@ pub fn history_target_block(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(text(name).font(tk.tsm(500.0)).color(tk.fg))
         .child(sel)
         .child(
-            text(t("assistant:evidence.importTargetHint"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
+            text(t(
+                if matched == Some(current.as_str()) && !app.prefs.hide_sensitive() {
+                    "connections:inbox.matchedWallet"
+                } else {
+                    "assistant:evidence.importTargetHint"
+                },
+            ))
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap(),
         );
     if let Some(e) = err(app, "targetWallet") {
         block = block.child(
@@ -4473,6 +4503,9 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, width: f3
                     .child(form),
             ),
     );
+    if st(app).form.inbox_file.is_some() {
+        return right.w_full();
+    }
     if stacked {
         return right;
     }
@@ -4529,7 +4562,7 @@ fn _style(_: TextStyle) {}
 /// (catalog `fileSourceId`; never in a history import, which only takes files).
 fn source_mode_choice(app: &App, tk: &Tk) -> Option<El> {
     let src = selected(app);
-    if super::history_import(app) {
+    if super::history_import(app) || st(app).form.inbox_file.is_some() {
         return None;
     }
     let (api, file) = super::meta::paired_sources(src.id)?;

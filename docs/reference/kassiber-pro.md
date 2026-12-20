@@ -460,6 +460,9 @@ checking that the source has not changed.
 
 Open **Addresses** on a synced, supported Bitcoin descriptor wallet.
 Scroll **Receive** and **Change** independently, 50 rows at a time.
+Each header shows the loaded range, observed and funded counts and block height.
+Expand either list with the diagonal arrows and press Escape to see both again.
+Hover over a shortened address to see it in full.
 Type an unhardened index (0 through 2,147,483,647) into the shared search.
 Typing `42` or `#42` starts both lists there after a short pause.
 Clearing the search returns to index 0.
@@ -467,6 +470,14 @@ The table uses the last local BDK observation. It distinguishes spent
 outputs from addresses with no observed activity. The latter may have been
 used outside the scan range. Browsing does not reserve addresses, extend
 the gap limit or request a sync. Use **Receive** for a new deposit.
+
+In either edition, turn on [Key exposure](key-exposure.md) to inspect
+the outputs and any recorded public key. Select the key icon for evidence.
+Filter by exposure or choose **Reused** for addresses with multiple
+receipts, including those later spent. Filters cover the loaded range of
+each list. With a filter active, choose **Load 50 more** on either list
+to extend that range. The header counts still describe the entire loaded
+range. The filter and column leave CSV contents unchanged.
 
 In either mode, **Export CSV** offers 250 addresses starting at the search
 index, capped at the last unhardened index. Choose receive or change and set inclusive

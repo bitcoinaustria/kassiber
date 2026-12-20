@@ -148,6 +148,9 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Privacy Mirror (src/provenance/mirror/scenes.rs).
     ("provenance-mirror-default", mirror::scenes::open),
+    ("provenance-mirror-partial", mirror::scenes::partial),
+    ("provenance-mirror-origins", mirror::scenes::origins),
+    ("provenance-mirror-origins-de", mirror::scenes::origins_de),
     ("provenance-mirror-light", mirror::scenes::light),
     ("provenance-mirror-de", mirror::scenes::german),
     ("provenance-mirror-narrow", mirror::scenes::open),
@@ -204,6 +207,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         key_exposure::scenes::taproot_hidden,
     ),
     ("key-exposure-with-empty", key_exposure::scenes::with_empty),
+    ("key-exposure-portfolio", key_exposure::scenes::portfolio),
     ("key-exposure-many", key_exposure::scenes::many),
 ];
 

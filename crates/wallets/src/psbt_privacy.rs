@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod history;
 pub mod inventory;
+pub mod origins;
 
 type Result<T> = std::result::Result<T, AppError>;
 

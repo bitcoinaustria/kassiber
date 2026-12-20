@@ -70,6 +70,7 @@ pub struct Prefs {
     pub privacy: Privacy,
     pub hide_on_unlock: bool,
     pub nav_collapsed: bool,
+    pub wallet_key_exposure: bool,
     pub developer_tools: bool,
     pub experimental_pro: bool,
     pub experimental_sync: bool,
@@ -96,6 +97,7 @@ impl Default for Prefs {
             privacy: Privacy::Normal,
             hide_on_unlock: false,
             nav_collapsed: false,
+            wallet_key_exposure: false,
             developer_tools: false,
             experimental_pro: false,
             experimental_sync: false,
@@ -486,7 +488,9 @@ pub fn scope_args(kind: &str, args: Value, scope: &Value) -> Value {
     let Value::Object(mut map) = args else {
         return args;
     };
-    if map.contains_key("expected_scope") || !kinds::is_book_mutation(kind) {
+    if map.contains_key("expected_scope")
+        || !(kinds::is_book_mutation(kind) || kinds::is_private_read(kind))
+    {
         return Value::Object(map);
     }
     // Book management (`ui.profiles.*`) addresses its book by `profile_id`; other kinds act on the
@@ -1414,18 +1418,20 @@ impl App {
         }
         self.on_reply(tag, &reply, prepared);
         let reply = Rc::new(reply);
-        // Keep extension payloads and private page drawings in their owning screen only.
+        // Keep private results in the screen that requested them.
         if reply.error.is_none()
             && tag != "app.revision"
             && kind != "ui.reports.preview_layout"
+            && kind != "ui.wallets.inbox_apply"
+            && !kinds::is_private_read(&kind)
             && !kind.starts_with("ui.extensions.")
         {
             if kind == "ui.profiles.snapshot" {
                 // The open book, which Notifications file their entries under.
                 self.shell.book = book_key(self.daemon.data_root(), &reply.data);
             }
-            // Hardware setup and reviewed PSBTs belong only to the open
-            // dialog. Never retain their payloads in the shared read cache.
+            // Screen-local replies also include payment estimates, which
+            // use the same daemon kind as the ordinary transfer list.
             if !matches!(
                 kind.as_str(),
                 "ui.books.exchange"
@@ -1439,13 +1445,16 @@ impl App {
             ) && !tag.starts_with("wallets.pro.")
                 && !matches!(
                     tag,
-                    "shell.search_text"
+                    "custody.economics.list"
+                        | "txs.timeline"
+                        | "shell.search_text"
                         | "shell.resolve"
                         | "wallets.detail.draft"
                         | "wallets.detail.fees"
                         | "wallets.detail.mempool"
                         | "wallets.detail.history"
                         | "wallets.detail.addresses"
+                        | "wallets.detail.addresses.exposure"
                         | "wallets.detail.signers"
                         | "wallets.detail.policy"
                         | "wallets.detail.page"
@@ -1706,6 +1715,7 @@ impl App {
             (None, None, None)
         };
         *self.wallets = Default::default();
+        self.shell.table_expanded = false;
         self.review = Default::default();
         *self.custody = Default::default();
         // Registries outside the app state go with it: plans still running and revealed wallet

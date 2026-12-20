@@ -1,5 +1,4 @@
-//! The period nav (PeriodPicker + PeriodYearMenu + Export) and the workbench card: six metric
-//! tiles and the flow chart (TransactionWorkbench.tsx).
+//! The table's period picker, metrics and flow chart.
 
 use rune::{Color, Cx, El, col, el, oklch, row, text};
 use rune_kit::{Placement, popover};
@@ -11,7 +10,7 @@ use crate::app::{App, Currency};
 use crate::format;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
-use crate::overview::grid::stat::{Stat, row_of};
+use crate::overview::grid::stat::{Stat, strip};
 use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
 use crate::ui::{sensitive, surface};
@@ -31,10 +30,7 @@ fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -
     }
 }
 
-/// Page controls: period chips and year menu left, Export (or, expanded, the
-/// table's actions) right.
-pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let ui = &app.txs;
+fn ranges(ui: &super::TxUi) -> impl Iterator<Item = (Range, bool, bool)> {
     let resolved = ui.resolved();
     let latest = ui.dash.as_ref().and_then(|d| format::parse_ts(&d.latest));
     let hist = ui
@@ -49,9 +45,7 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ranges.push(r);
         ranges.sort_by_key(|x| Range::ALL.iter().position(|y| y == x));
     }
-    // The ranges in one segmented control, the year menu beside it.
-    let mut segments = Vec::new();
-    for r in ranges {
+    ranges.into_iter().map(move |r| {
         let active = resolved == Period::Range(r);
         let empty = !active
             && r != Range::All
@@ -60,6 +54,59 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .and_then(|w| format::parse_ts(&w.since))
                     .is_some_and(|s| s > l)
             });
+        (r, active, empty)
+    })
+}
+
+fn year_entries(ui: &super::TxUi) -> Vec<super::menu::Entry> {
+    let this_year = today().y;
+    let resolved = ui.resolved();
+    ui.years()
+        .iter()
+        .map(|y| {
+            let year = y.year;
+            let count = if year == this_year {
+                tc("common:period.yearCountSoFar", y.count, &[])
+            } else {
+                tc("common:period.yearCount", y.count, &[])
+            };
+            super::menu::Entry::Radio {
+                key: format!("txs-year-{year}"),
+                label: year.to_string(),
+                trailing: Some(count),
+                checked: resolved == Period::Year(year),
+                on: std::rc::Rc::new(move |a: &mut App| {
+                    a.txs.period = Period::Year(year);
+                    a.txs.popup = None;
+                    changed(a);
+                }),
+            }
+        })
+        .collect()
+}
+
+pub(super) fn period_entries(ui: &super::TxUi) -> Vec<super::menu::Entry> {
+    ranges(ui)
+        .filter(|(_, _, empty)| !empty)
+        .map(|(r, checked, _)| super::menu::Entry::Radio {
+            key: format!("txs-period-{}", r.key()),
+            label: r.label(),
+            trailing: None,
+            checked,
+            on: std::rc::Rc::new(move |a: &mut App| {
+                a.txs.period = Period::Range(r);
+                changed(a);
+            }),
+        })
+        .chain(year_entries(ui))
+        .collect()
+}
+
+pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    let ui = &app.txs;
+    let resolved = ui.resolved();
+    let mut segments = Vec::new();
+    for (r, active, empty) in ranges(ui) {
         let mut chip = period_chip(
             tk,
             format!("txs-period-{}", r.key()),
@@ -77,53 +124,24 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let mut pill = row().gap(tk.r(0.85)).center_y();
     let years = ui.years();
-    let title = crate::shell::page_title(app.route.path());
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
         let name = match resolved {
-            Period::Year(y) => format!("{title} · {y}"),
-            _ => title.to_owned(),
+            Period::Year(y) => y.to_string(),
+            _ => t("common:period.year"),
         };
-        let trigger = crate::shell::context_title(
-            tk,
-            "txs-year-trigger",
-            &name,
-            tk.tlg(600.),
-            ui.popup == Some(Popup::Year),
-        )
-        .help(t("common:period.yearMenuAria"))
-        .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
-        .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
-            a.txs.popup = if a.txs.popup == Some(Popup::Year) {
-                None
-            } else {
-                Some(Popup::Year)
-            }
-        });
-        let this_year = today().y;
+        let trigger = crate::ui::button::trigger(tk, "txs-year-trigger", None, &name, true)
+            .help(t("common:period.yearMenuAria"))
+            .label(format!("{} · {}", name, t("common:period.yearMenuAria")))
+            .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
+                a.txs.popup = if a.txs.popup == Some(Popup::Year) {
+                    None
+                } else {
+                    Some(Popup::Year)
+                }
+            });
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
-            let entries = years
-                .iter()
-                .map(|y| {
-                    let year = y.year;
-                    let count = if year == this_year {
-                        tc("common:period.yearCountSoFar", y.count, &[])
-                    } else {
-                        tc("common:period.yearCount", y.count, &[])
-                    };
-                    super::menu::Entry::Radio {
-                        key: format!("txs-year-{year}"),
-                        label: year.to_string(),
-                        trailing: Some(count),
-                        checked: resolved == Period::Year(year),
-                        on: std::rc::Rc::new(move |a: &mut App| {
-                            a.txs.period = Period::Year(year);
-                            a.txs.popup = None;
-                            changed(a);
-                        }),
-                    }
-                })
-                .collect();
+            let entries = year_entries(ui);
             super::menu::mount(
                 tk,
                 layer,
@@ -138,41 +156,12 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         }
         pill = pill.child(trigger);
-    } else {
-        pill = pill.child(
-            text(title)
-                .font(tk.tlg(600.))
-                .color(tk.fg)
-                .role("heading")
-                .level(1),
-        );
     }
     pill = pill.child(
         crate::ui::segmented(tk, segments)
             .key("txs-ranges")
             .focus_group(),
     );
-    let right = if ui.expanded {
-        super::table::actions(app, tk, layer)
-    } else {
-        let busy = ui.export.busy;
-        let b = crate::ui::button::button_busy(
-            tk,
-            "txs-export",
-            crate::ui::button::Variant::Outline,
-            crate::ui::button::Size::Sm,
-            busy,
-            Some(&I::DOWNLOAD),
-            &t("transactions:dashboard.export.label"),
-            !busy,
-        );
-        if busy {
-            b
-        } else {
-            b.on_press(super::export::open)
-        }
-    };
-
     row()
         .key("transactions-period-nav")
         .w_full()
@@ -183,7 +172,7 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .role("toolbar")
         .label(t("transactions:period.auto"))
         // A page narrowed by the detail panel scrolls the chips sideways rather than pushing
-        // Export (or the expanded table's actions) out of the page.
+        // the expanded table's actions out of the page.
         .child(
             row()
                 .key("txs-period-scroll")
@@ -193,7 +182,13 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .scroll_edge_fade(tk.r(1.5))
                 .child(pill),
         )
-        .child(right)
+        .children(if ui.expanded {
+            Some(super::table::actions(app, tk, layer))
+        } else if ui.empty_period() {
+            Some(super::table::filters_menu(app, tk, layer))
+        } else {
+            None
+        })
 }
 
 // ---- Money helpers ------------------------------------------------------------------------
@@ -398,7 +393,7 @@ fn tiles(app: &App, tk: &Tk, d: &super::Dash) -> Vec<Stat> {
     t_sw = if sw_alert {
         t_sw.glyph_ink(amber).link(
             t("transactions:workbench.aria.openPairingCandidates"),
-            |a: &mut App| a.navigate("/transfers"),
+            crate::custody::open_suggestions,
         )
     } else {
         t_sw.button(
@@ -524,9 +519,7 @@ fn fixed_domain_ticks(min: f64, max: f64, count: usize) -> Vec<f64> {
 
 /// Plot geometry of the Recharts BarChart: margins `{top 18, right 42, bottom 0, left 0}`,
 /// a 56 pt Y axis, the default 30 pt X axis.
-const PLOT_H: f32 = 280.0;
 const PLOT_TOP: f32 = 18.0;
-const PLOT_BOTTOM: f32 = PLOT_H - 30.0;
 const PLOT_LEFT: f32 = 56.0;
 const PLOT_RIGHT_MARGIN: f32 = 42.0;
 
@@ -714,15 +707,19 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         .map(|[w, _]| w)
         .unwrap_or(1135.0);
     let (x0, x1) = (PLOT_LEFT, (width - PLOT_RIGHT_MARGIN).max(PLOT_LEFT + 1.0));
+    // Leave room for transactions even on a laptop. Use the same height
+    // for the marks, axis labels and hit areas.
+    let plot_h = (app.shell.window_h * 0.22).clamp(155., 280.);
+    let plot_bottom = plot_h - 30.;
     let (min, max) = (-domain, domain);
-    let y_of = |v: f64| PLOT_BOTTOM - ((v - min) / (max - min)) as f32 * (PLOT_BOTTOM - PLOT_TOP);
+    let y_of = |v: f64| plot_bottom - ((v - min) / (max - min)) as f32 * (plot_bottom - PLOT_TOP);
     let ticks = fixed_domain_ticks(min, max, 5);
     let tick_font = tk.px(10.0, 400.0);
     let tick_lh = tick_font.line_px();
     let mut plot = el()
         .key("txs-flow-plot")
         .w_full()
-        .h(PLOT_H)
+        .h(plot_h)
         .role("application");
     // CartesianGrid: horizontal lines at the ticks, `stroke-border/50`.
     for v in &ticks {
@@ -761,7 +758,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     }
     let y_zero = y_of(0.0);
     let hovered = ui.hover_bar.as_ref().map(|(k, _)| k.as_str());
-    let mut plot_layer = el().absolute(0.0, 0.0).w_full().h(PLOT_H).a11y_hidden();
+    let mut plot_layer = el().absolute(0.0, 0.0).w_full().h(plot_h).a11y_hidden();
     for (j, b) in active.iter().enumerate() {
         let bx = x0 + band * j as f32;
         let key = b.key.clone();
@@ -770,7 +767,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         if hovered == Some(b.key.as_str()) {
             plot_layer = plot_layer.child(
                 el().absolute(bx, PLOT_TOP)
-                    .size(band, PLOT_BOTTOM - PLOT_TOP)
+                    .size(band, plot_bottom - PLOT_TOP)
                     .fill(tk.muted.alpha(0.1))
                     .border(1.0, tk.primary.alpha(0.55))
                     .inert(),
@@ -785,7 +782,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                 .focusable(false)
                 .a11y_hidden()
                 .absolute(bx, PLOT_TOP)
-                .size(band, PLOT_BOTTOM - PLOT_TOP)
+                .size(band, plot_bottom - PLOT_TOP)
                 .cursor(rune::Cursor::Pointer)
                 .on_hover_change(move |a: &mut App, on: bool, _tx: &mut rune::Tx| {
                     if on {
@@ -888,7 +885,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         let w = band.max(60.0);
         plot = plot.child(
             row()
-                .absolute(c - w / 2.0, PLOT_BOTTOM + 19.6 - tick_lh / 2.0)
+                .absolute(c - w / 2.0, plot_bottom + 19.6 - tick_lh / 2.0)
                 .w(w)
                 .justify_center()
                 .a11y_hidden()
@@ -907,8 +904,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
     col()
         .key("txs-flow-chart")
         .w_full()
-        .min_h(360.0)
-        .padding(tk.r(1.0))
+        .padding(tk.r(0.875))
         .child(
             row()
                 .w_full()
@@ -1214,7 +1210,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .w_full()
             .gap(tk.card_gap())
             .label(t("common:state.loading"))
-            .child(row_of(
+            .child(strip(
                 app,
                 cx,
                 tk,
@@ -1224,7 +1220,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             ))
             .child(card.child(bars));
     };
-    let tiles = row_of(
+    let tiles = strip(
         app,
         cx,
         tk,

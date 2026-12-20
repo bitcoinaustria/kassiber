@@ -1328,12 +1328,12 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .truncate(),
         )
         .child(export);
-    let mut card = widgets::surface(tk)
+    let mut card = col()
         .key("logs-card")
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .clip_rounded(tk.r(0.75));
+        .grow(1.)
+        .min_h(0.)
+        .border_sides([1., 0., 0., 0.], tk.border);
     if !s.redacted {
         let time = s
             .raw_until
@@ -1365,7 +1365,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .py(tk.r(0.25))
-        .fill(tk.muted.alpha(0.2))
         .role("log")
         .label(t("nav:book.logs"))
         .scroll(ScrollSpec {

@@ -24,10 +24,9 @@ use super::model;
 use super::unlink::common::{self, Applied, Fallback, Legs, Owner, PStatus, Preview};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
-use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self as btn, Size, Variant};
-use crate::ui::{ic, sensitive};
+use crate::ui::sensitive;
 
 /// Stored with the pair; the book keeps one language.
 pub const MANUAL_LINK_REASON: &str = "Linked by hand on Transfers";
@@ -887,21 +886,11 @@ fn content(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: bool
     } else {
         slot(LegSide::Receipt, &receipt, rl)
     };
-    out.push(if wide {
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .items_stretch()
-            .child(a.grow(1.0).w(0.0))
-            .child(
-                row()
-                    .center()
-                    .child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.muted_fg).a11y_hidden()),
-            )
-            .child(b.grow(1.0).w(0.0))
-    } else {
-        col().w_full().gap(tk.r(0.5)).child(a).child(b)
-    });
+    out.push(
+        crate::ui::pairing::Size::List
+            .slots(tk, a, b, wide)
+            .items_stretch(),
+    );
     // A side chosen from outside may already be linked or ignored: say so first.
     if s.picking.is_some() {
         let mut early = vec![];
@@ -1536,7 +1525,7 @@ pub const SCENES: &[crate::app::Scene] = &[
 
 /// Opens the page and "Link manually" with `s`, waiting for the reads (and the dry run).
 fn start(a: &mut App, s: LinkStart, plan: bool) {
-    a.navigate("/transfers");
+    crate::custody::open_tools(a);
     super::prime(a);
     open(a, s);
     super::settle(a);
@@ -1553,7 +1542,7 @@ fn start(a: &mut App, s: LinkStart, plan: bool) {
 
 /// The send of the newest outbound transaction in the book.
 fn first_tx(a: &mut App, _send: bool) -> Option<String> {
-    a.navigate("/transfers");
+    crate::custody::open_tools(a);
     super::prime(a);
     a.custody
         .page
@@ -1564,7 +1553,7 @@ fn first_tx(a: &mut App, _send: bool) -> Option<String> {
 
 /// A pair's two sides from the page's lists: `manual` a same-asset move, otherwise that kind.
 fn demo_pair(a: &mut App, kind: &str) -> (Option<String>, Option<String>) {
-    a.navigate("/transfers");
+    crate::custody::open_tools(a);
     super::prime(a);
     let m = a
         .custody

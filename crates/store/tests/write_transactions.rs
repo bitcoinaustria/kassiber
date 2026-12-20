@@ -23,6 +23,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only: the active book, observer snapshot and coin inventory for one unsigned draft",
     ),
     (
+        "crates/transactions/src/bank_statements/p2p.rs",
+        "preview",
+        "read-only: payment, decisions, movements and cached benchmarks share one snapshot",
+    ),
+    (
         "crates/journals/src/comparison.rs",
         "read_comparison",
         "read-only: compares finalized inputs in one snapshot, rolled back before returning",
@@ -224,7 +229,7 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/transfers/src/review_cases.rs",
-        "inspect_with_error",
+        "inspect_core",
         "read-only snapshot",
     ),
     (

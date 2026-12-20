@@ -557,6 +557,7 @@
       "missing_wallet_history": "Wallet-Historie fehlt",
       "missing_chain_evidence": "Blockchain-Nachweis unvollständig",
       "missing_price": "Preis fehlt",
+      "unpaired_transfer": "Gegenbuchung fehlt",
       "missing_acquisition_history": "Anschaffungs-Historie fehlt",
       "needs_decision": "Braucht deine Entscheidung",
       "unsupported": "Noch nicht unterstützt",
@@ -606,8 +607,8 @@
       "pending_other": "{{count}} Transaktionen warten auf Bestätigung",
       "needsYou_one": "{{count}} Transaktion braucht deine Prüfung",
       "needsYou_other": "{{count}} Transaktionen brauchen deine Prüfung",
-      "waiting_one": "{{count}} weitere wartet nur darauf und löst sich von selbst.",
-      "waiting_other": "{{count}} weitere warten nur darauf und lösen sich von selbst.",
+      "waiting_one": "{{count}} weitere Transaktion hängt von dieser Prüfung ab.",
+      "waiting_other": "{{count}} weitere Transaktionen hängen von dieser Prüfung ab.",
       "reportsBlocked": "Steuer- und Portfolioberichte bleiben blockiert, bis das geklärt ist.",
       "showWaiting": "Anzeigen"
     },

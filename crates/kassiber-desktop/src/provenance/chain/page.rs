@@ -481,7 +481,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     let mut plot = col().min_w(0.).child(main);
-    if !s.table && !trail {
+    if !s.table && !trail && !r.nodes.is_empty() {
         plot = plot.child(legend.key("ca-legend"));
     }
     let mut body = if stacked {
@@ -499,8 +499,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let frame = crate::ui::surface(tk)
         .key("ca-result")
-        .w_full()
         .clip_rounded(tk.r(0.75))
+        .w_full()
         .role("region")
         .label(t("chainAnalysis:workbench.graph"))
         .child(band)
