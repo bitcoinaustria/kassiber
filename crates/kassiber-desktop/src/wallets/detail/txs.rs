@@ -285,10 +285,12 @@ fn amount_text(units: Option<i128>, asset: &str) -> String {
         std::cmp::Ordering::Greater => "+ ",
         std::cmp::Ordering::Equal => "",
     };
-    format!(
-        "{sign}{}",
-        crate::custody::model::msat_asset(n, asset, false)
-    )
+    let magnitude = n.unsigned_abs();
+    let scale = 100_000_000_000;
+    let raw = format!("{}.{:011}", magnitude / scale, magnitude % scale);
+    let amount =
+        crate::review::model::format_exact_decimal(raw.trim_end_matches('0').trim_end_matches('.'));
+    format!("{sign}{amount} {asset}")
 }
 
 fn parse_row(tx: &Value) -> RowData {
@@ -965,6 +967,28 @@ mod tests {
         assert!(row_label(&row, false, "EUR").contains(&row.amount));
         let private = row_label(&row, true, "EUR");
         assert!(!private.contains("ETH") && !private.contains("1.23456789123"));
+    }
+
+    #[test]
+    fn non_bitcoin_amounts_localize_only_the_quantity_and_keep_every_digit() {
+        use crate::i18n::{Lang, lang, set_lang};
+        let previous = lang();
+        for (locale, decimal) in [
+            (Lang::De, ','),
+            (Lang::DeDe, ','),
+            (Lang::DeCh, '.'),
+            (Lang::En, '.'),
+        ] {
+            set_lang(locale);
+            let tx = json!({"asset":"USDT", "amountSat":150000000});
+            assert_eq!(parse_row(&tx).amount, format!("+ 1{decimal}5 USDT"));
+            let tx = json!({"asset":"USDC.E", "amountSat":"-123456789.123"});
+            assert_eq!(
+                parse_row(&tx).amount,
+                format!("− 1{decimal}23456789123 USDC.E")
+            );
+        }
+        set_lang(previous);
     }
 
     #[test]

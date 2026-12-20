@@ -211,9 +211,17 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
             .role("img")
             .label(summary.join(" · "))
     };
-    panel
-        .child(head.key("wd-history-heading"))
-        .child(body.mt(tk.r(0.45)))
+    let mut panel = panel.child(head.key("wd-history-heading"));
+    if !visible.is_empty() && d.history.failure == Some(series::Failure::Read) {
+        panel = panel.child(
+            super::ui::helper(tk, &t("connections:detail.balanceHistory.stale"))
+                .key("wd-history-stale")
+                .role("alert")
+                .color(tk.destructive)
+                .mt(tk.r(0.45)),
+        );
+    }
+    panel.child(body.mt(tk.r(0.45)))
 }
 /// The `h-52` area chart (`margin: top 8, right 12, bottom 4, left 4`; Y axis 64 wide; X axis
 /// 30 tall, ticks 10 px muted, `minTickGap 28`, `preserveEnd`).
@@ -557,6 +565,24 @@ mod tests {
     }
 
     #[test]
+    fn failed_refinement_warns_alongside_cached_plot_until_recovery() {
+        let mut rt = hovered_chart();
+        for failure in [Some(series::Failure::Read), None] {
+            rt.update(|a, _| a.wallets.detail.history.failure = failure);
+            rt.settle_all();
+            rt.frame(1. / 60.);
+            let elements = rt.elements();
+            let has = |key| {
+                elements
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(key))
+            };
+            assert!(has("wd-history-plot"));
+            assert_eq!(has("wd-history-stale"), failure.is_some());
+        }
+    }
+
+    #[test]
     fn collateral_hold_replaces_cached_plot_and_range_controls() {
         let mut rt = hovered_chart();
         rt.update(|a, _| a.wallets.detail.history.failure = Some(series::Failure::Collateral));
@@ -569,6 +595,7 @@ mod tests {
                 .any(|e| !e.exiting && e.key.as_deref() == Some(key))
         };
         assert!(has("wd-history-review"));
+        assert!(!has("wd-history-stale"));
         assert!(!has("wd-history-plot") && !has("wd-history-tip") && !has("wd-range-24h"));
     }
 

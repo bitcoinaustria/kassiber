@@ -253,6 +253,8 @@ pub struct State {
     /// Local reads for an edit opened over the list. Dropping these tickets
     /// on dismissal keeps an earlier response out of a later dialog.
     list_reads: Vec<crate::app::Ticket>,
+    /// A list dialog sets the wallet id without loading the detail page.
+    list_only: bool,
     /// Each edit, delete or reveal in flight, oldest first: kept across a wallet change and
     /// leaving the page, so its answer reaches the wallet and dialog it was sent from.
     pub asked: std::collections::VecDeque<Asked>,
@@ -448,6 +450,7 @@ impl State {
         let k = std::mem::take(self);
         *self = State {
             wallet: k.wallet,
+            list_only: k.list_only,
             generation: k.generation,
             txs: k.txs,
             tx_interrupted: k.tx_interrupted || k.tx_first.is_some(),
@@ -497,14 +500,13 @@ fn send_reads(app: &mut App, id: &str) {
     super::checks::read_card(app, id);
 }
 
-/// Starts every read the page makes on mount for `c` (all local).
-fn load(app: &mut App, c: &Conn) {
-    let id = c.id.clone();
+/// Drop all reads and cursors together before assigning another wallet id.
+fn reset_target(app: &mut App, id: &str) {
     // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
     // wallet it was for, and nothing new starts before it.
     let old = std::mem::take(&mut app.wallets.detail);
     app.wallets.detail = State {
-        wallet: id.clone(),
+        wallet: id.into(),
         generation: app.book_generation,
         tx_visible: txs::PAGE,
         utxo_visible: coins::PAGE,
@@ -517,13 +519,18 @@ fn load(app: &mut App, c: &Conn) {
         archives: old.archives,
         ..State::default()
     };
+}
+
+/// Starts every read the page makes on mount for `c` (all local).
+fn load(app: &mut App, c: &Conn) {
+    reset_target(app, &c.id);
     app.send("status", Value::Null, "wallets.detail.status");
     app.send(
         "ui.backends.options",
         Value::Null,
         "wallets.detail.backends",
     );
-    send_reads(app, &id);
+    send_reads(app, &c.id);
 }
 
 /// The book was refreshed since the shown reads: read the wallet again, keeping the page's
@@ -555,9 +562,13 @@ pub fn reload(app: &mut App) {
 /// Use the same forms over the overview. Never hydrate the wallet page's
 /// transaction, graph or history views just to change a setting.
 fn list_target(app: &mut App, id: &str) {
+    if app.wallets.detail.wallet != id {
+        reset_target(app, id);
+    } else {
+        app.wallets.detail.leave();
+    }
     let d = &mut app.wallets.detail;
-    d.leave();
-    d.wallet = id.into();
+    d.list_only = true;
     d.encrypted = app.encrypted;
     d.wallets = Read::Loading;
     d.backends.clear();
@@ -664,7 +675,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         return changed;
     };
     actions::take_pending_copy(app, tx);
-    if app.wallets.detail.wallet != c.id {
+    if app.wallets.detail.list_only || app.wallets.detail.wallet != c.id {
         load(app, &c);
         changed = true;
     } else {

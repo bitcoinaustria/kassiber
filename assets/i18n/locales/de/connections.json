@@ -342,6 +342,7 @@
       "title": "Guthabenverlauf",
       "empty": "Kein Guthabenverlauf für diesen Zeitraum.",
       "failed": "Der Guthabenverlauf konnte nicht geladen werden.",
+      "stale": "Der Guthabenverlauf konnte nicht aktualisiert werden. Die angezeigten Werte sind möglicherweise veraltet.",
       "asOf": "Stand {{month}}",
       "since": "seit {{month}}",
       "rangeLabel": "Zeitraum des Guthabenverlaufs",

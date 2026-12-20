@@ -342,6 +342,7 @@
       "title": "Balance history",
       "empty": "No balance history for this period.",
       "failed": "Couldn’t load the balance history.",
+      "stale": "Couldn’t update the balance history. The values shown may be out of date.",
       "asOf": "As of {{month}}",
       "since": "since {{month}}",
       "rangeLabel": "Balance history range",

@@ -194,6 +194,8 @@ struct Previous {
 
 #[derive(Default)]
 pub(in crate::wallets::detail) struct History {
+    // Owns every interval and any previous points retained during a refresh.
+    wallet: String,
     previous: Option<Previous>,
     months: Option<Series>,
     days: Option<Series>,
@@ -381,7 +383,9 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
             .is_some_and(|c| detail::wallet_chain(a, c) == "bitcoin");
     let d = &mut a.wallets.detail;
     let old = &d.history;
-    let previous = (old.workspace == workspace
+    let same_wallet = old.wallet == d.wallet;
+    let previous = (same_wallet
+        && old.workspace == workspace
         && old.bitcoin == bitcoin
         && !old.failed()
         && !old.points(d.range).is_empty())
@@ -391,11 +395,12 @@ pub(in crate::wallets::detail) fn load(a: &mut App) {
         options: old.options(),
     });
     d.history = History {
+        wallet: d.wallet.clone(),
         previous,
         at: now_secs() as i64,
         workspace,
         bitcoin,
-        initial: (d.history.at == 0 || d.history.interrupted) && d.range == Range::All,
+        initial: (!same_wallet || old.at == 0 || old.interrupted) && d.range == Range::All,
         ..Default::default()
     };
     d.hist_hover = None;
@@ -414,9 +419,7 @@ fn request(a: &mut App, interval: Interval) {
     let d = &a.wallets.detail;
     let args = d.history.args(&d.wallet, interval);
     let t = a.send_ticket(KIND, args, TAG);
-    let h = &mut a.wallets.detail.history;
-    h.pending = Some((interval, t));
-    h.failure = None;
+    a.wallets.detail.history.pending = Some((interval, t));
 }
 
 pub(super) fn choose(a: &mut App, range: Range) {
@@ -455,7 +458,6 @@ fn choose_at(a: &mut App, range: Range, now: i64) {
     }
     h.pending = None;
     h.previous = None;
-    h.failure = None;
     if h.series(want).is_none_or(|s| s.end != want.bucket(now)) {
         // A failed request for a new window must not look like a current
         // result from an earlier day or hour.
@@ -477,7 +479,9 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
         return;
     }
     let interval = *interval;
-    let current = d.generation == a.book_generation && route_id(a).as_deref() == Some(&d.wallet);
+    let current = d.history.wallet == d.wallet
+        && d.generation == a.book_generation
+        && route_id(a).as_deref() == Some(&d.wallet);
     let d = &mut a.wallets.detail;
     let h = &mut d.history;
     h.pending = None;
@@ -531,6 +535,10 @@ pub(in crate::wallets::detail) fn reply(a: &mut App, r: &Reply) {
     if h.series(want).is_none_or(|s| s.end != want.bucket(h.at)) {
         h.previous = previous;
         request(a, want);
+    } else {
+        // A retry can itself require a refinement. Keep the warning until
+        // the selected window has a successful result.
+        h.failure = None;
     }
 }
 
@@ -734,6 +742,90 @@ mod tests {
         let args = &a.sent.last().unwrap().1;
         assert_eq!(args["interval"], "day");
         assert_eq!(args["end"], "2026-12-14T14:11:40Z");
+    }
+
+    #[test]
+    fn list_actions_never_relabel_another_wallets_rows_or_history() {
+        for edit in [true, false] {
+            let mut a = new_wallet();
+            emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
+            if edit {
+                emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
+            }
+            a.wallets.detail.txs = detail::Read::Ready(vec![json!({"id":"private"})]);
+            a.wallets.detail.tx_cursor = Some("old".into());
+            a.wallets.detail.leave();
+            a.route = Route("/connections".into());
+            a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"][0]["id"] =
+                json!("b");
+            let sent = a.sent.len();
+            if edit {
+                detail::open_edit(&mut a, "b");
+            } else {
+                detail::open_remove(&mut a, "b");
+            }
+            assert!(
+                a.sent[sent..]
+                    .iter()
+                    .all(|(k, _)| k != KIND && k != "ui.transactions.list")
+            );
+            assert!(a.wallets.detail.history.points(Range::All).is_empty());
+            assert!(a.wallets.detail.txs.ready().is_none());
+            assert!(a.wallets.detail.tx_cursor.is_none());
+            // Even before the shell's list cleanup, the dialog target alone
+            // must not count as a mounted wallet page.
+            a.route = Route("/connections/b".into());
+            let mut tx = rune::Tx::default();
+            detail::poll(&mut a, &mut tx);
+            detail::poll(&mut a, &mut tx);
+            for kind in [KIND, "ui.transactions.list"] {
+                assert_eq!(
+                    a.sent[sent..]
+                        .iter()
+                        .filter(|(k, args)| k == kind && args["wallet"] == "b")
+                        .count(),
+                    1
+                );
+            }
+            assert!(a.wallets.detail.history.points(Range::All).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_refresh_cannot_retain_another_wallet_on_the_same_chain() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
+        emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
+        load(&mut a);
+        assert!(a.wallets.detail.history.previous.is_some());
+        a.wallets.detail.wallet = "b".into();
+        a.route = Route("/connections/b".into());
+        a.reads.get_mut("ui.overview.snapshot").unwrap().data["connections"][0]["id"] = json!("b");
+        load(&mut a);
+        assert!(a.wallets.detail.history.previous.is_none());
+    }
+
+    #[test]
+    fn a_failed_refinement_stays_visible_through_retry_until_success() {
+        let mut a = new_wallet();
+        emit(&mut a, "month", json!([row("2026-12-01", 0.25)]));
+        emit(&mut a, "day", json!([row("2026-12-01", 0.25)]));
+        let tomorrow = a.wallets.detail.history.at + 86_400;
+        choose_at(&mut a, Range::All, tomorrow);
+        drop_answers(&mut a);
+        let id = a.pending.keys().next().unwrap().clone();
+        crate::app::tests::answer_error(
+            &mut a,
+            &id,
+            json!({"code":"failed","message":"Failed","retryable":true}),
+        );
+        a.pump();
+        assert!(a.wallets.detail.history.failed());
+        assert!(!a.wallets.detail.history.points(Range::All).is_empty());
+        choose_at(&mut a, Range::All, tomorrow);
+        assert!(a.wallets.detail.history.failed());
+        emit(&mut a, "day", json!([row("2026-12-01", 0.5)]));
+        assert!(!a.wallets.detail.history.failed());
     }
 
     #[test]
