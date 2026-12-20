@@ -257,6 +257,132 @@ fn undo_calls(body: &[u8], call_ids: &[&str]) -> Reply {
     responses(calls, None)
 }
 
+/// The write transcript predates timeline reads, market comparisons and bulk
+/// reviews. Compare the full live schemas on the wire, then undo just those
+/// extensions for the historical request and byte-count assertions.
+fn review_schema_changes() -> Vec<(String, String)> {
+    use kassiber_ai::catalog::get_tool;
+    use kassiber_envelope::s;
+    use kassiber_pyjson::{Key, Value as Py};
+
+    fn field<'a>(v: &'a mut Py, key: &str) -> &'a mut Py {
+        let Py::Dict(fields) = v else {
+            panic!("missing {key}")
+        };
+        &mut fields
+            .iter_mut()
+            .find(|(k, _)| *k == Key::from(key))
+            .unwrap()
+            .1
+    }
+    fn remove(v: &mut Py, keys: &[&str]) {
+        let Py::Dict(fields) = v else {
+            panic!("expected properties")
+        };
+        for key in keys {
+            let i = fields
+                .iter()
+                .position(|(k, _)| *k == Key::from(*key))
+                .unwrap();
+            fields.remove(i);
+        }
+    }
+    fn batch(ops: &mut Py) {
+        let limit = field(ops, "maxItems");
+        assert_eq!(*limit, Py::from(250));
+        *limit = Py::from(50);
+    }
+    let dump = |v: &Py| kassiber_pyjson::dumps(v, &Default::default()).unwrap();
+    let mut changes = Vec::new();
+    for name in [
+        "ui.transactions.list",
+        "ui.transfers.list",
+        "ui.review.plan",
+        "ui.review.apply",
+    ] {
+        let tool = get_tool(name).unwrap();
+        let live = tool.to_responses_tool();
+        let mut old = live.clone();
+        // The chat-only digest shortcut does not change the executor schema.
+        if name == "ui.review.apply" {
+            *field(&mut old, "parameters") = tool.parameters.clone();
+        }
+        let props = field(field(&mut old, "parameters"), "properties");
+        match name {
+            "ui.transactions.list" => {
+                remove(props, &["timeline", "cursor"]);
+                *field(field(props, "limit"), "description") =
+                    s("Maximum number of transactions to return.");
+                *field(&mut old, "description") =
+                    s("Read a bounded list of recent transactions for the active profile.");
+            }
+            "ui.transfers.list" => {
+                remove(props, &["economics", "limit", "offset", "annual_index"]);
+                *field(&mut old, "description") = s(tool
+                    .description
+                    .split_once(" For purchases, sales,")
+                    .unwrap()
+                    .0);
+            }
+            "ui.review.plan" => {
+                let ops = field(props, "operations");
+                batch(ops);
+                let items = field(field(ops, "items"), "properties");
+                remove(
+                    items,
+                    &[
+                        "limit",
+                        "payments",
+                        "days",
+                        "platform",
+                        "receipt_id",
+                        "trade",
+                        "investigation",
+                        "except_transaction_ids",
+                        "exact_match",
+                    ],
+                );
+                let Py::List(kinds) = field(field(items, "type"), "enum") else {
+                    panic!("expected operation types")
+                };
+                for kind in ["pair_exact", "p2p_batch", "p2p_trade", "p2p_retract"] {
+                    kinds.remove(kinds.iter().position(|v| v == &s(kind)).unwrap());
+                }
+                let Py::Str(ids) = field(field(items, "transaction_ids"), "description") else {
+                    panic!("expected ID guidance")
+                };
+                *ids = ids.as_str().unwrap().replace("Without transaction_ids or investigation the plan names every such case in the book.", "Omit to accept every such case; the plan names them.").into();
+                let Py::Str(fp) = field(field(items, "expected_fingerprint"), "description") else {
+                    panic!("expected fingerprint guidance")
+                };
+                *fp = fp
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix(
+                        "For p2p_batch copy expected_fingerprint from the compared payments. ",
+                    )
+                    .unwrap()
+                    .into();
+                let (before, bulk) = tool
+                    .description
+                    .split_once("For a large book use operations ")
+                    .unwrap();
+                let (_, after) = bulk
+                    .split_once("Use smaller batches if the tool size limit requires it. ")
+                    .unwrap();
+                *field(&mut old, "description") = s(format!("{before}{after}"));
+            }
+            "ui.review.apply" => batch(field(
+                field(field(props, "artifact"), "properties"),
+                "operations",
+            )),
+            _ => unreachable!(),
+        }
+        changes.push((dump(&live), dump(&old)));
+    }
+    changes
+}
+
 #[test]
 fn test_writes_ask_apply_and_undo_through_the_executor() {
     let sandbox = book();
@@ -362,9 +488,7 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             turn("process", Some("full_access"), vec![]),
         ],
     );
-    // Keep the frozen write/consent transcript byte-exact. Verify the two
-    // later read schema additions on every real request, then project just
-    // those bytes and their receipt costs out of the historical comparison.
+    // Verify every schema change on every request before comparing with the transcript.
     use kassiber_ai::catalog::get_tool;
     use kassiber_envelope::get;
     let p2p = get_tool("ui.source_funds.bank_lines.p2p")
@@ -381,7 +505,11 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
         format!(", {}", dump(&p2p)),
         format!(", \"investigation\": {}", dump(query)),
     ];
-    let extra: usize = additions.iter().map(String::len).sum();
+    let changes = review_schema_changes();
+    let mut extra: usize = additions.iter().map(String::len).sum();
+    for (live, old) in &changes {
+        extra = extra + live.len() - old.len();
+    }
     let mut sent = String::new();
     let requests = provider.requests();
     assert_eq!(requests.len(), 7);
@@ -391,6 +519,11 @@ fn test_writes_ask_apply_and_undo_through_the_executor() {
             assert_eq!(body.matches(added).count(), 1);
             body = body.replacen(added, "", 1);
         }
+        for (live, old) in &changes {
+            assert_eq!(body.matches(live).count(), 1);
+            body = body.replacen(live, old, 1);
+        }
+        assert_eq!(request.body.len() - body.len(), extra);
         let _ = writeln!(
             sent,
             "{} {} {:?}\n{}",
