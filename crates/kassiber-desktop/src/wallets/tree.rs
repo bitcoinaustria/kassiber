@@ -220,6 +220,10 @@ pub(super) fn matches(c: &Conn, store_fields: &[String], q: &str) -> bool {
         c.asset_label(),
     ]
     .map(str::to_lowercase);
+    matches_terms(store_fields, &fields, q)
+}
+
+pub(super) fn matches_terms(store_fields: &[String], fields: &[String], q: &str) -> bool {
     q.split_whitespace()
         .all(|word| fields.iter().chain(store_fields).any(|v| v.contains(word)))
 }
@@ -471,11 +475,9 @@ fn wallet_list(a: &App, cx: &Cx<App>, tk: &Tk, popup: bool) -> El {
     let id = super::route_id(a).unwrap_or_default();
     let rows = conn::cached_all(a);
     let list = &a.wallets.list;
-    let data = list.groups().filter(|_| {
-        !list.groups_failed
-            && list.groups_ticket.is_none()
-            && list.groups_generation == Some(a.book_generation)
-    });
+    // Keep the last committed headings and focus keys during a same-book refresh.
+    // Book resets clear the groups. Only wallets in the current snapshot can open.
+    let data = list.groups().filter(|_| !list.groups_failed);
     let stores = data.map(groups::parse).unwrap_or_default();
     let (branches, singles) = branches(
         &rows,
@@ -905,6 +907,9 @@ mod tests {
         }
         let fresh = pending(a);
         assert_eq!(fresh.len(), 7);
+        rt.frame(1. / 60.);
+        assert!(rt.find("wd-history-plot").is_none());
+        assert!(rt.find("wd-tx-w").is_none() && rt.find("wd-tx-old").is_none());
         rt.update(|a, _| deliver(a, &fresh, "single"));
         let a = &rt.state;
         let d = &a.wallets.detail;
@@ -914,11 +919,14 @@ mod tests {
         assert_eq!(d.imports[0]["id"], "single");
         assert_eq!(a.wallets.sources.read.ready().unwrap()["wallet"], "single");
         rt.frame(1. / 60.);
-        assert!(
-            rt.elements()
-                .iter()
-                .any(|e| !e.exiting && e.key.as_deref() == Some("wd-history-plot"))
-        );
+        for key in ["wd-tx-single", "wd-history-plot", "wd-history-current"] {
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| !e.exiting && e.key.as_deref() == Some(key)),
+                "{key}"
+            );
+        }
     }
 
     #[test]
@@ -939,6 +947,42 @@ mod tests {
         assert_eq!(row.label.as_deref(), Some("Spenden · Adressliste"));
         assert_eq!(row.help, row.label);
         assert!(found);
+    }
+
+    #[test]
+    fn grouped_wallet_keeps_keyboard_focus_through_a_book_refresh() {
+        let mut rt = navigation((1440., 960.));
+        let groups = rt.state.wallets.list.groups().unwrap().clone();
+        let target = "wt-child-1:A-node";
+        rt.update(|_, tx| tx.focus(target, true));
+        rt.frame(0.);
+        let focused = |rt: &rune::Runtime<App>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.key)
+        };
+        assert_eq!(focused(&rt).as_deref(), Some(target));
+        rt.update(|a, tx| {
+            a.book_generation += 1;
+            super::super::list::poll(a, tx);
+            drop_answers(a);
+        });
+        rt.frame(1. / 60.);
+        let held = focused(&rt);
+        rt.update(|a, _| {
+            let (id, kind) = pending(a)
+                .into_iter()
+                .find(|(_, k)| k == "ui.sources.groups")
+                .unwrap();
+            answer(a, &id, &kind, groups);
+            a.pump();
+        });
+        rt.frame(1. / 60.);
+        assert_eq!(held.as_deref(), Some(target));
+        assert_eq!(focused(&rt).as_deref(), Some(target));
+        key(&mut rt, rune::Key::Enter);
+        assert_eq!(rt.state.route.path(), "/connections/node");
     }
 
     #[test]

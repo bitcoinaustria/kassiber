@@ -686,11 +686,22 @@ fn prepare_list(app: &App) -> Rc<PreparedList> {
         } else {
             Default::default()
         };
-        let hit = !searching
-            || fields.iter().any(|field| field.contains(&query))
-            || g.records_only
+        let hit = if !searching {
+            true
+        } else if g.wallets.is_empty() {
+            // An invoice-only store has no wallet row to match the remaining terms.
+            let methods: Vec<_> = g
+                .records_only
                 .iter()
-                .any(|m| groups::method_label(m).to_lowercase().contains(&query));
+                .map(|m| groups::method_label(m).to_lowercase())
+                .collect();
+            super::tree::matches_terms(&fields, &methods, &query)
+        } else {
+            fields.iter().any(|field| field.contains(&query))
+                || g.records_only
+                    .iter()
+                    .any(|m| groups::method_label(m).to_lowercase().contains(&query))
+        };
         let mut visible = hit;
         for (mi, m) in g.wallets.iter().enumerate() {
             if hit
@@ -3615,6 +3626,33 @@ mod tests {
         let list = prepare_list(&a);
         assert_eq!(list.shown_indices.len(), 1);
         assert_eq!(list.conns[list.shown_indices[0]].id, "old");
+    }
+
+    #[test]
+    fn records_only_search_combines_terms_within_one_store() {
+        let mut app = crate::app::tests::quiet_app();
+        set_rows(&mut app, serde_json::json!([]));
+        *app.wallets.list.groups_mut() = Some(serde_json::json!({"groups":[
+            {"key":"shop","store_id":"merchant-42","label":"Online","records_only":[
+                {"id":"BTC-LN","settlement":"lightning"}
+            ]},
+            {"key":"cafe","store_id":"cafe","records_only":[{"id":"Voucher"}]}
+        ]}));
+        for grouped in [false, true] {
+            app.wallets.list.group_by_store = grouped;
+            app.wallets.list.query = rune::TextEdit::new("merchant-42 LIGHTNING");
+            let list = prepare_list(&app);
+            assert!(list.empty_msg_key.is_none());
+            assert!(matches!(
+                list.display_rows.as_slice(),
+                [
+                    DisplayRow::GroupHeader { group_idx: 0, .. },
+                    DisplayRow::RecordsLine { group_idx: 0 },
+                ]
+            ));
+            app.wallets.list.query = rune::TextEdit::new("merchant-42 voucher");
+            assert!(prepare_list(&app).display_rows.is_empty());
+        }
     }
 
     #[test]

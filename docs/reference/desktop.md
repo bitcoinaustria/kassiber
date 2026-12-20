@@ -1878,8 +1878,9 @@ The default list shows each wallet once. [`ui.sources.groups`](daemon.md#btcpay-
 reads local BTCPay links when the list mounts and after each book refresh.
 Where a wallet has links, its row names the stores and shows any payment
 methods kept as records only. Hover for all linked stores, backend names
-and IDs. An invoice-only store without a wallet keeps its own section so
-its records remain accessible. In the Stores view, a store with records
+and IDs. An invoice-only store without a wallet keeps its own section.
+To find it, combine a store name or ID with a payment method in the search
+field. In the Stores view, a store with records
 whose wallets are all hidden indicates that its wallet links still exist.
 
 - **Stores** appears only in books with BTCPay stores.
