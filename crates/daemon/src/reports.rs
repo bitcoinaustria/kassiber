@@ -14,7 +14,6 @@ pub const KINDS: &[&str] = &[
     "ui.reports.portfolio_summary",
     "ui.reports.tax_summary",
     "ui.reports.balance_history",
-    "ui.reports.private_origins",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
     "ui.reports.key_exposure",
@@ -66,6 +65,7 @@ pub const KINDS: &[&str] = &[
     "ui.connections.node.snapshot",
     "ui.exports.preview",
     "ui.reports.cross_check",
+    "ui.reports.private_origins",
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
     if kind == "ui.reports.private_origins" {
@@ -950,13 +950,13 @@ mod tests {
                 "ui.reports.export_audit_package",
                 "ui.reports.lightning_profitability",
                 "ui.reports.cross_check",
-                "ui.reports.private_origins",
                 "ui.reports.key_exposure",
                 "ui.reports.wealth_preview",
                 "ui.reports.preview_layout",
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
                 "ui.reports.export_wealth_csv",
+                "ui.reports.private_origins",
             ]
         );
     }
