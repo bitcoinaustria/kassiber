@@ -1725,7 +1725,16 @@ fn bitcoin_account_groups_are_scoped_local_and_redacted_across_callers() {
         list["envelope"]["data"]["groups"][0]["group"], *group,
         "{list}"
     );
-    for result in [&options, &list] {
+    let activity = call(
+        "ui_wallets_groups_activity",
+        json!({
+            "group":group, "version":list["envelope"]["data"]["groups"][0]["version"], "page":0
+        }),
+        false,
+    );
+    assert_eq!(activity["ok"], true, "{activity}");
+    assert_eq!(activity["envelope"]["data"]["entries"], json!([]));
+    for result in [&options, &list, &activity] {
         for private in [
             "tpub",
             "wpkh(",

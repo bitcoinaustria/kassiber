@@ -442,6 +442,7 @@ fn definition(tool: &McpTool) -> Value {
     let title = title(&tool.name);
     let description = match tool.entry.name.as_str() {
         "ui.wallets.addresses" => s(format!("Requires a server pinned by workspace and profile IDs. Labels are rejected. {}", tool.entry.description)),
+        "ui.wallets.groups.activity" => s(tool.entry.description.replace("ui_wallets_groups_list", "wallets_groups_list")),
         "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),
         "ui.wallets.groups.save" => s(format!("With consent, create or replace a Bitcoin account group in the pinned book. Read wallets_groups_options for this selection first. Review the complete membership before saving. Omitted accounts leave the group. {GROUP_SETUP}")),
         _ => s(tool.entry.description.as_str()),

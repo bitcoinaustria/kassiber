@@ -175,7 +175,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.transactions.history ui.activity.history ui.activity.stale
     ui.attachments.list ui.attachments.open ui.wallets.list ui.wallets.utxos ui.sources.coverage
     ui.sources.groups
-    ui.wallets.groups.list ui.wallets.groups.options
+    ui.wallets.groups.activity ui.wallets.groups.list ui.wallets.groups.options
     ui.wallets.checkpoints.list
     ui.wallets.addresses
     ui.privacy_hygiene.snapshot ui.wallets.identify ui.loans.list ui.loans.review

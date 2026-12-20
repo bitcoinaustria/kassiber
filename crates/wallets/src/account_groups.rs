@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, AppError>;
 
+mod activity;
 mod balance;
 mod identity;
 #[cfg(test)]
@@ -448,6 +449,7 @@ fn group_id(args: &Value) -> Result<Option<&str>> {
 }
 
 pub const KINDS: &[&str] = &[
+    "ui.wallets.groups.activity",
     "ui.wallets.groups.list",
     "ui.wallets.groups.options",
     "ui.wallets.groups.save",
@@ -464,6 +466,7 @@ pub fn execute(conn: &Connection, kind: &str, args: &Py, backends: &Config) -> R
 fn dispatch(conn: &Connection, action: &str, args: &Value, backends: &Config) -> Result<Value> {
     let allowed: &[&str] = match action {
         "list" => &[],
+        "activity" => &["group", "page", "version"],
         "options" => &["group"],
         "save" => &[
             "group",
@@ -490,7 +493,9 @@ fn dispatch(conn: &Connection, action: &str, args: &Value, backends: &Config) ->
         return Ok(result);
     }
     kassiber_setup::networks::read_snapshot(conn, || {
-        if action == "list" {
+        if action == "activity" {
+            activity::page(conn, &Catalog::load(conn, false)?, &args)
+        } else if action == "list" {
             if !present(conn)? {
                 return Ok(json!({"groups":[]}));
             }

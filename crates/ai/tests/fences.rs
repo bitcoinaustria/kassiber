@@ -705,7 +705,8 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         // A desktop handoff card naming a source kind; the
                         // user enters the source in the wizard.
                         "ui.wallets.request_input",
-                        // Local account labels, membership and observed balances only.
+                        // Local account metadata, balances and observed activity only.
+                        "ui.wallets.groups.activity",
                         "ui.wallets.groups.list",
                         "ui.wallets.groups.options",
                         "ui.wallets.groups.save",

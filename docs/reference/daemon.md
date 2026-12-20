@@ -514,6 +514,8 @@ Wasabi-imported wallets also include privacy-accounting fields such as
 `anonymity_score`, `spent_by`, `excluded_from_coinjoin`, and `key_state`; the
 AI variant drops addresses, labels, branch/index values, and anonymity-history
 details.
+Pass an optional zero-based integer `inventory_page` to read the next 500
+outputs in stable chain order. An omitted page starts at zero.
 The row payload is capped and includes `summary.returned_count`,
 `summary.count`, `summary.truncated`, and `summary.row_limit`; asset totals and
 freshness counts are computed against the full active inventory, not just the
@@ -1161,7 +1163,13 @@ wallet action omits this condition and uses the same authentication.
 
 The local [Bitcoin account group](desktop.md#bitcoin-account-groups) kinds
 use the active book. `ui.wallets.groups.list` returns the groups, their members,
-observed integer `balance_msat` or null, and `overlap` and `stale` flags.
+observed integer `balance_msat` or null, `overlap` and `stale` flags, and a
+`version` for each group. Pass that version, the `group` ID and a zero-based
+`page` to `ui.wallets.groups.activity`. The desktop sends `expected_scope`.
+The read groups local BTC observations by native txid before paging, with
+25 entries per page. Each observation keeps its own wallet and row ID.
+Repeated observations within an account omit the row ID. Ambiguous movement
+returns a null `delta_msat`. Reload the list after membership or input changes.
 `ui.wallets.groups.options` accepts a `group` ID for edits. Omit it for creation.
 The response field `activates_group_schema` is true when saving would
 create the optional membership table for the entire project database.

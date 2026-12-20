@@ -2518,12 +2518,22 @@ or as cross-book disclosure. The GUI uses that object and the exact tool payload
 chips beside the assistant answer, making the result traceable to
 program-derived facts.
 
+### Wallet coins
+
+The read-only `ui_wallets_utxos` tool accepts an optional zero-based
+`inventory_page`. The same redaction applies to every page. Check the
+wallet, freshness and totals before combining pages.
+
 ### Bitcoin account groups
 
 `ui_wallets_groups_list` reads [display groups](desktop.md#bitcoin-account-groups)
 and their last observed balances. Never add a group balance to its members'
 balances. Treat a null balance as unknown and flag stale observations.
 `ui_wallets_list` includes the optional group ID and label on each member.
+Use `ui_wallets_groups_activity` with that group's ID, its `version` from
+`ui_wallets_groups_list`, and `page` starting at zero. Each page contains up to
+25 payments. Check each observation before describing movement. A shared
+txid establishes neither ownership nor tax treatment. A null delta is unknown.
 
 Read `ui_wallets_groups_options` with the group ID to edit, or without one
 to create a group. If `activates_group_schema` is true, explain before
