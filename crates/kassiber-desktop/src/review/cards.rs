@@ -1279,7 +1279,7 @@ fn transaction_list(
 fn private_price_row_exposes_an_edit_action_without_transaction_data() {
     use rune::{AppSpec, Env, rune_a11y::Action};
     use serde_json::json;
-    fn view(app: &App, _: &mut Cx<App>) -> El {
+    fn view(app: &App, _: &mut rune::Cx<App>) -> El {
         let group = Group::parse(&json!({"key": "missing_price"}));
         let item = Item::parse(&json!({
             "transaction_id": "private-id", "wallet": "private-wallet",

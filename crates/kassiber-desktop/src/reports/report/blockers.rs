@@ -85,8 +85,8 @@ pub(crate) fn notice(
 
 pub(crate) fn inbox(tk: &Tk, state: &CoreReadiness) -> Option<El> {
     let detail = match state {
-        CoreReadiness::Ready => return None,
-        CoreReadiness::Checking => "reports:readiness.checking.title",
+        // Review shows progress in its own header or centered loading state.
+        CoreReadiness::Ready | CoreReadiness::Checking => return None,
         CoreReadiness::Unavailable => "reports:readiness.coreUnknown.detail",
         CoreReadiness::Blocked(items) if items.is_empty() => "reports:readiness.coreBlocked.detail",
         CoreReadiness::Blocked(items) => {
