@@ -145,7 +145,7 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.export_csv",
     "ui.reports.export_xlsx",
     "ui.reports.export_capital_gains_csv",
-    "ui.reports.export_austrian_e1kv_pdf",
+    "ui.reports.export_austrian_e1kv_pdf_checked",
     "ui.reports.export_austrian_e1kv_xlsx",
     "ui.reports.export_austrian_e1kv_csv",
     "ui.reports.export_audit_package",

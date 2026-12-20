@@ -158,6 +158,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     STORED_BLOCKERS,
     "ui.reports.wealth_preview",
     "ui.reports.preview_layout",
+    reports::CHECKED_FILING,
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",

@@ -934,6 +934,10 @@ pub(super) fn preview_layout(
         if !(allowed.contains(&key) || matches!(key, "draft" | "privacy_mode"))
             || !match key {
                 "year" => matches!(v, Value::Int(_)),
+                "include_snapshot" if kind == "ui.reports.export_austrian_e1kv_pdf" => {
+                    // The filing renderer treats null and omission as no appendix.
+                    matches!(v, Value::Null | Value::Bool(_))
+                }
                 "as_of" | "start" | "end" | "departure_date" | "destination" => {
                     matches!(v, Value::Str(_))
                 }
@@ -1078,10 +1082,16 @@ mod tests {
                 );
             }
         }
-        for include in [false, true] {
+        for option in [
+            Some(Value::Null),
+            Some(Value::Bool(false)),
+            Some(Value::Bool(true)),
+            None,
+        ] {
             let mut args = base.clone();
-            if include {
-                replace(&mut args, "include_snapshot", Value::Bool(true));
+            let include = option == Some(Value::Bool(true));
+            if let Some(value) = option {
+                replace(&mut args, "include_snapshot", value);
             }
             let (model, doc) =
                 austrian_pdf::pdf_document(conn, &workspace, &profile, &args, &Fixed).unwrap();
@@ -1132,6 +1142,23 @@ mod tests {
             assert_eq!(int(&layout, "pages"), int(&prepared.metadata, "pages"));
         }
 
+        for (report, invalid) in [
+            ("austrian_e1kv", s("false")),
+            ("austrian_e1kv", Value::Int(0.into())),
+            ("summary", Value::Null),
+        ] {
+            let mut args = base.clone();
+            replace(&mut args, "include_snapshot", invalid);
+            let request = dict([
+                ("report", s(report)),
+                ("page", Value::Int(1.into())),
+                ("options", args),
+            ]);
+            assert_eq!(
+                preview_layout(conn, &request, &Fixed).unwrap_err().code,
+                "validation"
+            );
+        }
         let mut args = base;
         replace(&mut args, "include_snapshot", Value::Bool(true));
         replace(&mut args, "privacy_mode", Value::Bool(true));

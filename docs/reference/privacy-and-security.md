@@ -92,6 +92,9 @@ The separate **This visit** permission lasts until revoked or you leave
 Reports. Austrian filing PDFs cover the whole book. The preview and PDF
 omit current holdings by default. The optional dated appendix can disclose
 holdings acquired after the filing year, even when names and IDs are hidden.
+Desktop requires a daemon that enforces the appendix choice. If the returned
+PDF sections do not confirm that choice, the file may already be in the
+book's exports folder. Check its contents before sharing it.
 
 For a transaction receipt the service also returns the PDF it just generated
 in memory. **Save PDF…** writes it only to a new file chosen by the user.

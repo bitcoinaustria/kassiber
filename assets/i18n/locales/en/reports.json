@@ -45,6 +45,8 @@
     "withoutIds": "No transaction IDs",
     "withIds": "With transaction IDs",
     "noSnapshot": "No current balances",
+    "filingDaemon": "Use the matching Kassiber service to save this PDF with your choice of holdings.",
+    "filingUnverified": "The saved PDF may contain unexpected holdings. Check the file before sharing it.",
     "withSnapshot": "With current balances",
     "nextExport": "Next export · {{options}}",
     "preparing": "Preparing…",

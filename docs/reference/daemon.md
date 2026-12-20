@@ -61,7 +61,15 @@ the authoritative tax handoff.
 `ui.reports.export_austrian_e1kv_pdf` covers the entire book for the filing
 year. It rejects wallet filters. Its optional `include_snapshot` flag defaults
 to false and adds a dated appendix of today's holdings. The year's movements
-are always separate. PDF preview accepts the same options.
+are always separate. PDF preview accepts the same options. An omitted or
+null snapshot option means no appendix in both cases.
+
+The desktop writes through `ui.reports.export_austrian_e1kv_pdf_checked` only.
+It requires that kind in `daemon.ready` and sends an explicit boolean.
+The checked route uses the same book, readiness and export checks. Older
+daemons cannot silently ignore the selection. The desktop verifies the
+returned filing year, scope and `sections` (including whether
+`bestandsuebersicht` is present) before offering the saved PDF.
 
 `ui.reports.export_year_handoff` writes the bookkeeping year handoff workbook
 (`kassiber reports export-year-handoff`) into the managed exports directory. It

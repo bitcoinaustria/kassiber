@@ -2,6 +2,8 @@
 use kassiber_envelope::{dict, get, s, type_name, AppError};
 use kassiber_pyjson::Value;
 use kassiber_runtime::store::Book;
+// A pre-option daemon must reject this request before it writes a PDF.
+pub(crate) const CHECKED_FILING: &str = "ui.reports.export_austrian_e1kv_pdf_checked";
 pub const KINDS: &[&str] = &[
     "ui.transactions.export_csv",
     "ui.transactions.export_xlsx",
@@ -65,8 +67,19 @@ pub const KINDS: &[&str] = &[
     "ui.connections.node.snapshot",
     "ui.exports.preview",
     "ui.reports.cross_check",
+    CHECKED_FILING,
 ];
 pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
+    if kind == CHECKED_FILING {
+        let args = raw.unwrap_or(&Value::Null);
+        if !matches!(get(args, "include_snapshot"), Some(Value::Bool(_))) {
+            return Err(AppError::new(
+                "validation",
+                "Choose whether to include current holdings",
+            ));
+        }
+        return book.reports("ui.reports.export_austrian_e1kv_pdf", args);
+    }
     if kind == "ui.privacy_hygiene.snapshot" {
         return book.reports(kind, raw.unwrap_or(&Value::Null));
     }
@@ -881,6 +894,36 @@ mod tests {
     }
 
     #[test]
+    fn checked_filing_requires_a_choice_and_preserves_the_export_options() {
+        for args in [
+            None,
+            Some(dict([("include_snapshot", Value::Null)])),
+            Some(dict([("include_snapshot", s("false"))])),
+        ] {
+            assert_eq!(
+                execute(&mut SourceFundsCapture, CHECKED_FILING, args.as_ref())
+                    .unwrap_err()
+                    .code,
+                "validation"
+            );
+        }
+        for snapshot in [false, true] {
+            let args = dict([
+                ("year", Value::Int(2025.into())),
+                ("include_snapshot", Value::Bool(snapshot)),
+                ("privacy_mode", Value::Bool(true)),
+                ("draft", Value::Bool(true)),
+            ]);
+            let result = execute(&mut SourceFundsCapture, CHECKED_FILING, Some(&args)).unwrap();
+            assert_eq!(
+                get(&result, "command"),
+                Some(&s("ui.reports.export_austrian_e1kv_pdf"))
+            );
+            assert_eq!(get(&result, "args"), Some(&args));
+        }
+    }
+
+    #[test]
     fn platform_csv_daemon_kind_is_registered() {
         assert!(KINDS.contains(&"ui.transactions.export_platform_csv"));
         let kinds = crate::supported_kinds();
@@ -940,6 +983,7 @@ mod tests {
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
                 "ui.reports.export_wealth_csv",
+                CHECKED_FILING,
             ]
         );
     }

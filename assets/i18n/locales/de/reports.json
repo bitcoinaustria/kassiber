@@ -45,6 +45,8 @@
     "withoutIds": "Ohne Transaktions-IDs",
     "withIds": "Mit Transaktions-IDs",
     "noSnapshot": "Ohne heutige Guthaben",
+    "filingDaemon": "Verwende den passenden Kassiber-Dienst, um das PDF mit der gewählten Bestandsoption zu speichern.",
+    "filingUnverified": "Das gespeicherte PDF enthält möglicherweise unerwartete Bestandsdaten. Prüfe es vor der Weitergabe.",
     "withSnapshot": "Mit heutigen Guthaben",
     "nextExport": "Nächster Export · {{options}}",
     "preparing": "Wird vorbereitet…",

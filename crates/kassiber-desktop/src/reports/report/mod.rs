@@ -378,6 +378,9 @@ fn step(app: &mut App) -> bool {
         app.reports.report = Ui {
             active: ui.active,
             export_year: ui.export_year,
+            export_privacy: ui.export_privacy,
+            export_contents: ui.export_contents,
+            export_is_draft: ui.export_is_draft,
             pending_save: ui.pending_save,
             visit: ui.visit,
             export_visit: ui.export_visit,
@@ -711,7 +714,29 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .unwrap_or_default();
             fill_case(ui);
         }
-        "reports.report.export" => on_export(app, r),
+        "reports.report.export" => {
+            // Validate before the viewer or the Files panel can offer the saved PDF.
+            let rejected;
+            let ui = &app.reports.report;
+            let reply = if r.error.is_none()
+                && ui.active == Some(Fmt::Pdf)
+                && matches!(ui.export_contents, print::Contents::Balances { .. })
+                && filing_contents(r, ui.export_year) != Some(ui.export_contents)
+            {
+                rejected = Reply {
+                    kind: r.kind.clone(),
+                    data: Value::Null,
+                    error: Some(t("reports:print.filingUnverified")),
+                    error_detail: Value::Null,
+                    elapsed: r.elapsed,
+                };
+                &rejected
+            } else {
+                r
+            };
+            print::exported(app, tag, reply);
+            on_export(app, reply);
+        }
         "reports.report.explain" => {
             let asked = app.reports.report.asked.explain.pop_front();
             let generation = app.reports.report.explain_generation;
@@ -849,7 +874,41 @@ fn form_request(app: &App, fmt: Fmt, year: i32, draft: bool) -> (&'static str, V
     request(&app.reports.report, fmt, year, austrian, draft)
 }
 
+const CHECKED_FILING: &str = "ui.reports.export_austrian_e1kv_pdf_checked";
+
+fn filing_contents(reply: &Reply, year: i32) -> Option<print::Contents> {
+    let sections = reply.data["sections"].as_array()?;
+    if reply.kind != CHECKED_FILING
+        || reply.data["scope"] != "austrian_e1kv"
+        || reply.data["tax_year"] != year
+        || !sections.iter().all(Value::is_string)
+        || !sections.iter().any(|id| id == "steuerformulare")
+    {
+        return None;
+    }
+    Some(print::Contents::Balances {
+        snapshot: sections.iter().any(|id| id == "bestandsuebersicht"),
+    })
+}
+
 fn send_export(app: &mut App, fmt: Fmt, year: i32, draft: bool, kind: &'static str, args: Value) {
+    // All write paths, including direct Save after a failed layout and draft retries.
+    if kind == CHECKED_FILING
+        && (app.daemon_error.is_some()
+            || !app
+                .daemon_ready
+                .as_ref()
+                .and_then(|ready| ready["supported_kinds"].as_array())
+                .is_some_and(|kinds| kinds.iter().any(|k| k == CHECKED_FILING)))
+    {
+        app.toast(
+            ToastTone::Error,
+            &t("chrome:notifications.feedback.reportExportFailed"),
+            Some(t("reports:print.filingDaemon")),
+            Some("report-export-error"),
+        );
+        return;
+    }
     let ui = &mut app.reports.report;
     ui.status = None;
     ui.funds_pdf = None;
@@ -916,7 +975,7 @@ fn request(ui: &Ui, fmt: Fmt, year: i32, austrian: bool, draft: bool) -> (&'stat
             json!({"year": year}),
         ),
         Fmt::Pdf if austrian => (
-            "ui.reports.export_austrian_e1kv_pdf",
+            CHECKED_FILING,
             json!({"year": year,"include_snapshot":ui.filing_snapshot_year==Some(year)}),
         ),
         Fmt::Csv => ("ui.reports.export_csv", json!({})),
@@ -2111,7 +2170,7 @@ mod transient_tests {
         // Minimal-disclosure toggle forwards `privacy_mode: true` to report exports (not audit package).
         ui.include_identifiers = false;
         let (kind, args) = request(&ui, Fmt::Pdf, 2025, true, false);
-        assert_eq!(kind, "ui.reports.export_austrian_e1kv_pdf");
+        assert_eq!(kind, CHECKED_FILING);
         assert_eq!(
             args,
             json!({"year": 2025, "privacy_mode": true,"include_snapshot":false})
