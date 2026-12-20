@@ -2024,6 +2024,19 @@ command details are excluded from errors. It serves the same explicit profitabil
 requests through the shared book service. See the
 [CLN subprocess boundary](rust-port-egress.md#cln-profitability-subprocess-acquisition-r5-preparation).
 
+## Private Bitcoin origins
+
+[Private origins](private-origins.md) uses stored Bitcoin observations only.
+The desktop requests a separate inventory when you select **Show local
+outputs**. Closing the panel, leaving Mirror, refreshing the book, changing
+books, locking or enabling either privacy mode discards the session.
+The CLI alone accepts a local review file, up to 1 MiB. Keep that file and
+the result private. The result includes wallet IDs, outpoints, exact amounts
+and identity exposure categories. It omits wallet configuration, scripts,
+author and evidence references. Neither the review nor the comparison is
+saved to the book, sent to an assistant or exposed through MCP. The read
+performs no network or provider requests.
+
 ## Native reduced PSBT privacy reads
 
 `reports psbt-privacy --psbt …` / `--psbt-file …` and

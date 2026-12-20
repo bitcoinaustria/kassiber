@@ -136,6 +136,11 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Privacy Mirror (src/provenance/mirror/scenes.rs).
     ("provenance-mirror-default", mirror::scenes::open),
+    ("provenance-mirror-origins", mirror::scenes::origins),
+    ("provenance-mirror-origins-hidden", |a| {
+        mirror::scenes::origins(a);
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }),
     ("provenance-mirror-light", mirror::scenes::light),
     ("provenance-mirror-de", mirror::scenes::german),
     ("provenance-mirror-narrow", mirror::scenes::open),

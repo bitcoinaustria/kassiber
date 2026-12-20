@@ -94,6 +94,10 @@ and a first full index build about 4 s.
 
 ## Audience projection
 
+**Show local outputs** opens a separate [private comparison](private-origins.md).
+Only the explicit action reads the inventory for this panel. The selection,
+answers and results stay out of the public report and assistant handoffs.
+
 The desktop daemon receives local physical references for navigation. CLI
 exports and AI dispatch instead receive book/process-scoped `ca-ref:` handles
 through the existing Chain Analysis provider projection. They preserve rule

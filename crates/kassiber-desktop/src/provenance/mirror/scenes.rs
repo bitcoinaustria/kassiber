@@ -13,6 +13,13 @@ pub fn open(a: &mut App) {
     super::prime(a);
 }
 
+/// Exercise private answers with synthetic outputs on the disposable book.
+pub fn origins(app: &mut App) {
+    app.settle(std::time::Duration::from_secs(10));
+    open(app);
+    super::origins::scene(app);
+}
+
 /// The page with disclosures `keys` open.
 pub fn with_open(a: &mut App, keys: &[&str]) {
     open(a);

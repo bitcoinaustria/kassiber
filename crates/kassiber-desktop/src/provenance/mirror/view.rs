@@ -782,6 +782,12 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
                 ),
         );
     }
+    let wide = cx
+        .layout_size("pm-page")
+        .is_some_and(|[w, _]| w - 2. * tk.page_pad() >= tk.r(54.));
+    if let Some(panel) = super::origins::panel(app, tk, wide) {
+        page = page.child(panel);
+    }
     if let Some(e) = &s.action_error {
         page = page.child(
             text(e.clone())

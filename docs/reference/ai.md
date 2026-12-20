@@ -358,6 +358,10 @@ descriptors, xpubs, wallet configuration, secrets, local paths or URLs, or
 offers raw shell, filesystem or CLI dispatch, and consent still gates every
 write.
 
+The [private Bitcoin origins panel](private-origins.md) is local even with
+full access. Its selections and identity answers have no assistant or MCP
+tool. The public Privacy Mirror tool receives none of that session state.
+
 For a shared transaction, a full-access assistant uses `ui.review.cases`
 to ask about the difference between the user's inputs and outputs. A
 suggested mining fee needs owner confirmation. The assistant can plan
