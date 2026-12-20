@@ -818,6 +818,7 @@ fn heading(app: &App, tk: &Tk, title: String, description: Option<String>, back:
     let mut head = col().w_full().mb(tk.r(2.)).pt(top).child(
         row()
             .w_full()
+            .min_h(tk.r(2.))
             .center_y()
             .gap(tk.r(0.5))
             .children(back)
