@@ -1272,7 +1272,10 @@ mod tests {
     }
 
     fn detail_window() -> rune::Runtime<App> {
-        let size = (1750., 1100.);
+        detail_window_at((1750., 1100.))
+    }
+
+    fn detail_window_at(size: (f32, f32)) -> rune::Runtime<App> {
         let mut spec =
             rune::AppSpec::new("detail", size, crate::app::tests::quiet_app, |app, cx| {
                 let mut layer = vec![];
@@ -1432,6 +1435,48 @@ mod tests {
             .unwrap_or_else(|| panic!("missing {key}"))
             .rect;
         rect[0] + rect[2]
+    }
+
+    #[test]
+    fn stacked_legs_keep_their_own_height_before_the_next_list_and_totals() {
+        use crate::txdetail::graph::{self, Entry, Payload};
+        for (inputs, outputs) in [(34, 1), (1, 34)] {
+            let mut rt = detail_window_at((1160., 900.));
+            let nodes = |count: usize| {
+                (0..count)
+                    .map(|i| serde_json::json!({"id":i.to_string(),"valueState":"missing"}))
+                    .collect::<Vec<_>>()
+            };
+            let payload = Payload::parse(&serde_json::json!({
+                "supportLevel":"partial", "inputs":nodes(inputs), "outputs":nodes(outputs)
+            }))
+            .unwrap();
+            rt.update(move |app, tx| {
+                tx.instant();
+                app.prefs.scale = 1.;
+                app.detail.maximized = true;
+                graph::scene_local(app, "row", Entry::Ready(std::rc::Rc::new(payload)));
+            });
+            rt.frame(1. / 60.);
+            let elements = rt.elements();
+            let rect = |key: &str| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap()
+                    .target
+            };
+            for (viewport, next) in [
+                ("graph-legs-0-0", "graph-col-0-1"),
+                ("graph-legs-0-1", "graph-totals"),
+            ] {
+                let [_, y, _, height] = rect(viewport);
+                assert!(
+                    y + height <= rect(next)[1] + 1.,
+                    "{viewport} overlaps {next}"
+                );
+            }
+        }
     }
 
     #[test]
