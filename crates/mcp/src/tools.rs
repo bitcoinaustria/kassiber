@@ -433,7 +433,7 @@ fn title(name: &str) -> String {
 }
 
 fn definition(tool: &McpTool) -> Value {
-    const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older builds without group support from opening any book in this project database. Read fresh options afterwards.";
+    const GROUP_SETUP: &str = "If activates_group_schema is true, only the user can enable groups by saving the first one in Kassiber. Explain that this permanently prevents older Rust builds without group support from opening any book in this project database. Read fresh options afterwards.";
     let title = title(&tool.name);
     let description = match tool.entry.name.as_str() {
         "ui.wallets.groups.options" => s(format!("Read available accounts, current selection, revision and input_version. Omit group for creation. Review unavailable members with the user before removing them. {GROUP_SETUP}")),

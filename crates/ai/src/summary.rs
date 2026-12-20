@@ -185,7 +185,7 @@ pub fn summarize_tool_call(tool: &ToolEntry, arguments: &Value) -> Result<PyStr,
             ))
         }
         "ui.wallets.groups.save" if get(arguments, "group").is_some() => {
-            text("Update a Bitcoin account group")
+            text("Replace the group name and membership. Omitted accounts leave the group.")
         }
         "ui.wallets.sync" => with_target(
             "Refresh source ",

@@ -128,7 +128,7 @@
       },
       "full_access": {
         "label": "Vollzugriff",
-        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Kontogruppen speicherst du nur mit Bestätigung. Das gilt auch für Wallets und private Links aus Tabellen."
+        "description": "Gibt Änderungen und Netzwerkaktionen automatisch frei. Du bestätigst jedes Speichern und Auflösen von Kontogruppen sowie die Zuordnung von Wallets und private Links aus Tabellen."
       },
       "notApplied": {
         "title": "Berechtigungsmodus für diese Antwort nicht geändert",

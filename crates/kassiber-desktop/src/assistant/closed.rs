@@ -76,7 +76,7 @@ fn notice(app: &App, tk: &Tk) -> El {
     let summary = if super::stream::book_set_read(&consents[0].name) {
         super::thread::approval::book_question(app)
     } else {
-        consents[0].summary.clone()
+        consents[0].display_summary()
     };
     let review = t("assistant:consent.notice.review");
     row()
@@ -278,7 +278,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         .pending_consents
         .iter()
         .filter(|c| !app.assistant.announced.contains(&c.call_id))
-        .map(|c| c.summary.clone())
+        .map(|c| c.display_summary())
         .collect();
     let fresh_ids: Vec<String> = app
         .assistant

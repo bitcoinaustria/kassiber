@@ -1446,17 +1446,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         || match kind {
             "wallets" => t("assistant:consent.workbook.walletTitle"),
             "reference" => t("assistant:consent.workbook.linkTitle"),
-            "tool"
-                if r.name == "ui.wallets.groups.save"
-                    && r.arguments_preview.get("group").is_none() =>
-            {
-                format!(
-                    "{}. {}",
-                    t("connections:accountGroups.organize"),
-                    t("connections:accountGroups.compatibility")
-                )
-            }
-            _ => r.summary.clone(),
+            _ => r.display_summary(),
         },
         |n| n.title(),
     );

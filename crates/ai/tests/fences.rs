@@ -1800,6 +1800,7 @@ fn group_creation_consent_explains_the_database_upgrade_before_writing() {
             creating
         );
         assert_eq!(summary.contains("even after ungrouping"), creating);
+        assert_eq!(summary.contains("older Rust builds"), creating);
     }
     assert!(fake.writes.is_empty() && fake.reads.is_empty());
 }

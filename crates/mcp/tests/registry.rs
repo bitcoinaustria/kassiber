@@ -132,6 +132,7 @@ fn rust_only_tools_are_exposed_at_their_grant() {
             assert!(description.contains("only the user can enable groups"));
             assert!(description.contains("activates_group_schema"));
             assert!(description.contains("any book in this project database"));
+            assert!(description.contains("older Rust builds"));
         }
         assert_eq!(
             refusal_for(tool, "read", "restricted").is_some(),

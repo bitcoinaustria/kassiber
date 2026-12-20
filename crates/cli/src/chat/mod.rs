@@ -1158,9 +1158,9 @@ fn stream_turn(
                     let name = py_str(&Value::Str(name.clone()));
                     if needs_consent
                         && name != review::TOOL_NAME
-                        // Wait for the consent record describing the whole
-                        // answer's scope, even when the first call has no args.
-                        && !kassiber_ai::consent::book_set_read(&name)
+                        // Only the consent card describes what is being confirmed,
+                        // including the project-wide effect of the first group save.
+                        && !kassiber_ai::consent::explicit_confirmation(&name)
                         && !turn.consented.contains(&call_id)
                     {
                         decide_and_send_consent(
@@ -1750,7 +1750,7 @@ fn allow_command(arg: &str, allowed: &mut Vec<String>, io: &mut Io<'_>) {
     {
         io.write(
             Target::Out,
-            "Workbook ownership, private links and saving account groups require confirmation each time.\n",
+            "Workbook ownership, private links and saving or dissolving account groups require confirmation each time.\n",
         );
         matched.retain(|name| !kassiber_ai::consent::explicit_confirmation(name));
         if matched.is_empty() {
@@ -1790,7 +1790,7 @@ fn render_allowed(args: &Args, allowed: &[String], io: &mut Io<'_>) {
     if args.yes {
         io.write(
             Target::Out,
-            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership, private links and saving account groups.\n",
+            "Mutating tools are allowed for this session (--yes), except ui.review.apply, workbook ownership, private links and saving or dissolving account groups.\n",
         );
         return;
     }
@@ -2112,6 +2112,77 @@ mod tests {
     }
 
     #[test]
+    fn account_group_changes_wait_for_the_consent_summary_before_prompting() {
+        for (name, arguments) in [
+            ("ui.wallets.groups.save", dict([("label", s("Family"))])),
+            (
+                "ui.wallets.groups.dissolve",
+                dict([("group", s("existing"))]),
+            ),
+        ] {
+            let entry = kassiber_ai::get_tool(name).unwrap();
+            let summary = kassiber_ai::summary::summarize_tool_call(entry, &arguments).unwrap();
+            let summary = summary.as_str().unwrap();
+            if name == "ui.wallets.groups.save" {
+                assert!(summary.contains("any book in this project database"));
+            }
+            let (records, lines) = std::sync::mpsc::channel();
+            let emit = |kind, data| {
+                let record = dict([("request_id", s("turn")), ("kind", s(kind)), ("data", data)]);
+                records.send(Some(compact(&record) + "\n")).unwrap();
+            };
+            let mut call = dict([
+                ("call_id", s("change")),
+                ("name", s(name)),
+                ("needs_consent", Value::Bool(true)),
+                ("arguments", arguments.clone()),
+            ]);
+            emit("ai.chat.tool_call", call.clone());
+            set(&mut call, "summary", s(summary));
+            set(&mut call, "arguments_preview", arguments);
+            emit("ai.chat.tool_consent_required", call);
+            emit("ai.chat", Value::Null);
+
+            let (reader, writer) = std::io::pipe().unwrap();
+            let mut client =
+                DaemonClient::scripted(lines, Box::new(writer), Duration::from_secs(2), None);
+            let mut options = args();
+            options.yes = true;
+            let mut allowed = vec![name.to_owned()];
+            let mut turn = TurnState {
+                request_id: "turn".into(),
+                content: String::new(),
+                tool_calls: Vec::new(),
+                control: Vec::new(),
+                consented: Vec::new(),
+                session_allowed: Some(&mut allowed),
+            };
+            let mut streams = streams("y\n");
+            stream_turn(
+                &mut client,
+                &options,
+                &mut io(&mut streams, true, None),
+                &SHOW,
+                &mut turn,
+                None,
+            )
+            .unwrap();
+            drop(client);
+            let prompt = String::from_utf8(streams.stdout).unwrap();
+            let (before, after) = prompt.split_once("Confirm?").unwrap();
+            assert!(before.contains(summary), "{prompt}");
+            assert!(!after.contains("Confirm?") && !prompt.contains("[s] session"));
+            let mut requests = std::io::BufReader::new(reader).lines();
+            let request = kassiber_pytext::loads(&requests.next().unwrap().unwrap()).unwrap();
+            assert_eq!(get(&request, "kind"), Some(&s("ai.tool_call.consent")));
+            let args = get(&request, "args").unwrap();
+            assert_eq!(get(args, "decision"), Some(&s("allow_once")));
+            assert_eq!(get(args, "call_id"), Some(&s("change")));
+            assert!(requests.next().is_none());
+        }
+    }
+
+    #[test]
     fn private_confirmation_cannot_be_scripted() {
         let mut options = args();
         options.yes = true;
@@ -2119,6 +2190,7 @@ mod tests {
             "ui.profiles.snapshot",
             "ui.workspace.overview.snapshot",
             "ui.wallets.groups.save",
+            "ui.wallets.groups.dissolve",
             "ui.chat_files.wallets.apply",
             "ui.chat_files.reference.apply",
         ] {

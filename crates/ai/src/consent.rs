@@ -50,16 +50,17 @@ pub fn book_set_read(tool: &str) -> bool {
     crate::provenance::CROSS_BOOK_TOOLS.contains(&tool)
 }
 
-/// Sensitive disclosures, ownership and account group saves need an explicit answer.
+/// Sensitive disclosures, ownership and account group changes need an explicit answer.
 pub fn explicit_confirmation(tool: &str) -> bool {
     book_set_read(tool)
         || matches!(
             tool,
             "ui.chat_files.wallets.apply"
                 | "ui.chat_files.reference.apply"
-                // Creation can upgrade the entire project. A replacement can
-                // drop memberships. Neither inherits a standing chat grant.
+                // Creation can upgrade the project. Replacement and dissolution
+                // can remove memberships without an undo operation.
                 | "ui.wallets.groups.save"
+                | "ui.wallets.groups.dissolve"
                 | "ui.source_funds.evidence.inspect"
         )
 }
@@ -287,6 +288,7 @@ fn private_confirmations_never_inherit_permission() {
         "ui.workspace.overview.snapshot",
         "ui.source_funds.evidence.inspect",
         "ui.wallets.groups.save",
+        "ui.wallets.groups.dissolve",
         "ui.chat_files.wallets.apply",
         "ui.chat_files.reference.apply",
     ] {

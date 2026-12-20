@@ -46,7 +46,8 @@ executors, and result redaction, within the access the user grants.
     Agents can also edit [Bitcoin account groups](desktop.md#bitcoin-account-groups)
     in the pinned book once the user has saved the first group in Kassiber.
     That first save upgrades the entire project database and permanently
-    prevents older builds without group support from opening any of its books.
+    prevents older Rust builds without group support from opening any of its books.
+    The legacy Python app ignores groups.
     If `wallets_groups_options` returns `activates_group_schema=true`, ask the
     user to review compatibility in Kassiber. Even with the highest grant,
     `wallets_groups_save` returns `interaction_required` with

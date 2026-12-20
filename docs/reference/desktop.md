@@ -1576,11 +1576,14 @@ branches on the book's bound network. It excludes file imports, BTCPay
 sources and mapped settlement wallets, and refuses duplicate script sets.
 
 Saving the first group permanently upgrades the project database. Older
-versions without group support can no longer open **any book** in that
-database, even after you ungroup the accounts. Keep a backup from before
-the first save if you need to use an older version.
-The Assistant asks before each group save, even in Full access. The first
-save must happen in Kassiber before an external MCP client can edit groups.
+Rust builds without group support can no longer open **any book** in that
+database, even after you ungroup the accounts. The legacy Python app can
+open the database and ignores the groups. Keep a backup from before the
+first save if you need to use an older version.
+
+The Assistant asks each time you create, replace or dissolve a group, even
+in Full access. The first save must happen in Kassiber before an external
+MCP client can edit groups.
 
 If the book refreshes while you edit, choose **Reload**. The editor keeps
 your draft name and the accounts that are still available. Review the

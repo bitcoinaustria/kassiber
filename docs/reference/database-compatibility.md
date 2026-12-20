@@ -976,12 +976,13 @@ atomically. The schema and network-bound account identity hashes match the
 existing `bitcoin_accounts` format. A membership belongs to one wallet and
 cascades on wallet deletion. A network partition copies only selected wallets'
 memberships and includes them in its preview digest. Group edits leave the
-journal input version unchanged. Older builds without this optional schema
-refuse every book in the project database after first use, even after the
-last group is dissolved. The editor checks whether the table exists to
+journal input version unchanged. Older Rust builds without this optional
+schema refuse every book in the project database after first use, even
+after the last group is dissolved. The released Python app (v0.22.78)
+ignores the extra table and index. The editor checks whether the table exists to
 warn before the first save. A book-scoped MCP grant cannot enable this
 project-wide schema. The user can authorize the first save in the desktop
-editor or in the in-app Assistant.
+editor or through an individual confirmation in desktop or terminal chat.
 
 Some features keep their rows in tables a book gets only on first use
 (`crates/store/fixtures/optional-schema.json`, one key per group;
