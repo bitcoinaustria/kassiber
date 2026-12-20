@@ -193,7 +193,8 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("overflow-user-menu", |a| {
         long_book(a);
-        a.shell.toggle(crate::shell::Popup::UserMenu);
+        a.prefs.nav_collapsed = true;
+        a.shell.toggle(crate::shell::Popup::Books);
     }),
     ("overflow-network", |a| {
         long_book(a);

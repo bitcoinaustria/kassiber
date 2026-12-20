@@ -9,9 +9,6 @@ pub fn stats_title() -> String {
 pub fn grid_aria() -> String {
     t("overview:widgets.grid.gridAria")
 }
-pub fn edit() -> String {
-    t("overview:widgets.grid.edit")
-}
 pub fn edit_home() -> String {
     t("overview:widgets.grid.editHome")
 }

@@ -177,23 +177,29 @@ in `tooling` builds only, the checkout build above. A missing binary is a
 `daemon_binary_missing` error. The same `KASSIBER_BIN`
 override applies to installed-app CLI forwarding.
 
-The shell draws one 40pt title bar carrying the nav toggle, history buttons,
-book breadcrumb, alpha chip, and shell actions, over a flush side nav and an
-inset page panel (`src/shell/titlebar.rs`). On macOS the window uses an overlay
-title bar with the traffic lights in that row; only the bar's empty stretches
+The 40 pt title bar aligns the page title with the content beside the expanded
+sidebar. Navigation and history stay on the left. Refresh, notifications,
+privacy, network, lock and the optional side panel stay directly available.
+**More actions** offers the display currency and theme. On Overview it also
+offers layout editing and, for connected books outside the demo, adding a
+connection. Search stays at the top of the sidebar. Support and Extras scroll
+with the page links, keeping Settings and the book switcher at the bottom.
+Use the switcher to find a book, switch book sets, manage books or try a demo.
+In a narrow window the sidebar opens temporarily without changing its saved
+collapsed or expanded state.
+
+On macOS the traffic lights sit in the overlay title bar. Only the empty stretches
 move the window and take the double-click zoom, so its buttons keep their own
 presses. Full-window surfaces (dialogs, sheets, the lock screen) start below
 the bar so it stays reachable. In full screen the traffic lights are gone and
 the bar's controls move to the window's edge. On Windows the window has no
 native title bar: the same row moves the window and Rune draws the caption
 buttons at its trailing edge. Linux keeps its native decorated frame, and the
-row is an in-app toolbar. Screens outside the shell
-(setup, loading, the error boundary) and the lock and import-restore screens use
-the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen is one glass card about the book it opens, a little
-above centre with a small wordmark, the project catalog name or a generic
-heading, and the book's encryption status. Under
-that is one way in. A book saved for Touch ID leads with an Unlock with Touch ID
+row is an in-app toolbar. Welcome, setup and the lock screen extend the
+background behind the drag region. The lock screen shows a glass card about
+the book it opens. The card sits just above centre and shows a small wordmark,
+the project catalog name or a generic heading, and the book’s encryption
+status. A book saved for Touch ID leads with an Unlock with Touch ID
 button and a "Use passphrase instead" link; typing anything switches to the
 passphrase too. Otherwise the passphrase field (only the reveal button inside)
 sits over a full-width Unlock button, with "Use Touch ID instead" under it when
@@ -230,10 +236,10 @@ inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
 It is dimmed behind text and appears nowhere else, never behind book data. The
 lock shows the night side; a refused unlock dims it for a moment. When the books
 open, or setup finishes, the sun breaks over the limb behind the wordmark for
-0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
-sits low behind the step and rises a little with each step; the step's column
-stays clear of it from the top to just under its content. Light
-mode prints it in muted orange. The light is drawn locally from no book data,
+0.6 s and the app fades in. A brief sweep lights the horizon on entry.
+Occasional meteors cross the edges of Welcome and the lock screen. Setup keeps
+the form clear while the horizon rises a little between steps. Reduced motion
+skips the sweep and meteors. Light mode uses muted orange. The light is drawn locally from no book data,
 stays out of the accessibility tree, and redraws only while it moves. Under
 reduced motion the unlock is a short crossfade.
 
@@ -245,9 +251,9 @@ An unfocused window limits ambient motion to 30 frames per second until input
 resumes. Hidden windows stop drawing these animations. The pixel progress bar keeps
 its deliberate 12 steps per second.
 
-Setup opens on one primary action, creating books, under the wordmark and the
-headline. A language select beside the highlights sets the UI language, the
-same setting as Settings → Appearance, before setup starts.
+On Welcome, the options to create books, open existing books and try the
+demo sit under the wordmark. The language selector at the bottom uses the same
+setting as Settings → Appearance.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock
@@ -372,16 +378,17 @@ which include deleting a backend or a provider and forgetting remembered
 unlock, open with the dialog itself focused, so Enter never approves them.
 
 Screens share one spacing scale in `src/theme.rs` (page inset, gap between
-cards, gap between blocks, card padding). The title bar names the page and is
-its heading, so a page does not repeat its name or add an eyebrow line. A page
-shows a title only when the title bar does not already say it, such as a
-settings section or a wallet's name.
+cards, gap between blocks, card padding). The gutters grow in larger windows.
+The page reflows inside them when a side panel docks. The title bar serves as
+the page heading. Pages add a heading only for a more specific title,
+such as a settings section or a wallet’s name.
 
 Settings fills the window. **Back to app** returns to the previous page
 with its route, query and history intact. The section list and content
 scroll independently. Sections and nested forms share the same title
 position and content width. In Book settings, explanations sit beside
 the controls. The compact editor in Books stacks the fields.
+On narrow panes, settings rows stack their controls below their labels.
 
 In Settings, Cmd/Ctrl+F and Cmd/Ctrl+K focus the local search. Up and Down
 select a match. Enter opens the selected result, initially the first.
@@ -814,21 +821,16 @@ separate permissions. With full agent access, a request can share up to 20
 addresses, their activity and balances. Chat asks you to confirm each
 range. MCP follows the host's approval policy. Neither can export the CSV.
 
-Overview leads with one readiness pill that names what holds the book back
-(sources, stale journals, open review, custody gaps, missing prices) and opens
-where that is dealt with; stale journals it reprocesses in place. Then three
-tiles: BTC price, the bitcoin held and in how many wallets (observed, so it
-carries no status and opens Wallets), and what it is worth with its change
-against cost basis, both shown whichever currency the app displays. The
-latest transactions sit beside the activity chart once the page is about
-64rem wide (measured on the page, so a docked assistant counts), as many whole
-rows as fit the chart's height, and under it otherwise; the list never
-scrolls inside the page, and Show all opens Transactions. A row names its
-status only when it asks for something. Holdings by Source runs across the
-page below as a ranked list, largest first: each source with its rail's logo,
-its value (whole currency units in fiat) and its share of the bitcoin held.
-Past eight, the smallest fold into one Other sources row. Its header leaves an
-incomplete cost basis to the tile and the chart.
+Overview shows a readiness action when the book needs attention. It takes
+you to the issue or reprocesses stale journals in place. A new book offers
+its first connection here. When there is no action or sync status, the
+widgets start at the top of the page.
+
+Use **More actions** to edit the layout or open a widget's context menu
+to resize or remove it. The grid fits up to six columns and drops to a
+single column when two tiles cannot fit beside the dock. Resizing keeps
+the saved order and widget sizes. Figures adapt to the available space,
+including when amounts are hidden.
 
 Overview, Wallets, the book-set overview, and the Reports metric strip read the
 daemon's `fiat.completeness` block (see [the daemon reference](daemon.md)) instead of
