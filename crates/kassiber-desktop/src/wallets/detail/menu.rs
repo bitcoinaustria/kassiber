@@ -16,7 +16,7 @@ pub(crate) enum Action {
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
-    book: bool,
+    setup: bool,
     public_keys: bool,
     wallet: bool,
     sync_all: bool,
@@ -27,19 +27,16 @@ impl Availability {
     pub(crate) fn of(a: &App) -> Self {
         let d = &a.wallets.detail;
         let mut state = Self::default();
+        let setup_pending = a.wallets.add.deferred.is_some()
+            || a.wallets.list.attach.is_some()
+            || a.wallets.list.store_dialog.is_some();
         if a.locked
-            || a.switching()
+            || super::switching_book(a)
             || a.onboarding.identity.is_none()
             || a.onboarding.import_root_error.is_some()
-            || a.shell.switching_profile.is_some()
-            || a.pending
-                .values()
-                .any(|(_, kind, _)| kind == "ui.projects.select")
             || a.ov.add_open
-            || a.wallets.add.deferred.is_some()
+            || (setup_pending && a.route.path() == "/connections")
             || wallets::add::submitting(a)
-            || a.wallets.list.attach.is_some()
-            || a.wallets.list.store_dialog.is_some()
             || a.wallets.account_groups.editing()
             || wallets::bulk::reviewing(a)
             || a.wallets.sources.clear.is_some()
@@ -58,12 +55,14 @@ impl Availability {
         {
             return state;
         }
-        state.public_keys = !a.prefs.hide_sensitive();
+        // A setup waiting for the list must not block other pages or be
+        // overwritten by another command that opens the list.
+        state.public_keys = !setup_pending && !a.prefs.hide_sensitive();
         // Only Add goes through Settings' discard and navigation checks.
         if a.shell.settings_open {
             return state;
         }
-        state.book = true;
+        state.setup = !setup_pending;
         state.sync_all = !crate::shell::offline(a)
             && !a.busy.processing
             && !d.core_testing
@@ -81,8 +80,8 @@ impl Availability {
             && !a.busy.syncing
             && wallets::bulk::can_sync(&c)
             && !(super::actions::is_deprecated(a, &c) && super::retired_from_sync(&c))
-            // The refresh request names the wallet by label. A stale list
-            // must not redirect a click to a different wallet after a rename.
+            // The daemon also checks the ID in the final plan. Suppress the
+            // action here when the displayed data already disagrees.
             && super::wallet_detail(a, &c).is_some_and(|w| w["id"] == c.id && w["label"] == c.label)
             && !super::backend_required(a, &c)
             && super::exchange_kind(a, &c).is_none()
@@ -94,8 +93,8 @@ impl Availability {
         use Action::*;
         match action {
             Add => self.public_keys,
-            Setup => self.book && self.public_keys,
-            Import => self.book,
+            Setup => self.setup && self.public_keys,
+            Import => self.setup,
             SyncAll => self.sync_all,
             Sync => self.sync,
             Page(_) => self.wallet,
@@ -193,6 +192,7 @@ mod tests {
         let (kind, args) = &a.sent[0];
         assert_eq!(kind, "ui.wallets.sync");
         assert_eq!(args["wallet"], "Test");
+        assert_eq!(args["expected_wallet_id"], "w");
         assert_eq!(args["expected_scope"], a.expected_scope());
         assert_eq!(args["force_full"], false);
         assert!(args.get("all").is_none());
@@ -241,6 +241,41 @@ mod tests {
         super::super::select_tab(&mut a, Tab::Addresses);
         assert_eq!(a.wallets.detail.tab, Tab::Transactions);
         assert_eq!(a.sent.len(), 2);
+    }
+
+    #[test]
+    fn wallet_commands_wait_for_book_switches_started_outside_the_shell() {
+        for kind in [
+            "ui.profiles.switch",
+            "ui.projects.select",
+            "ui.projects.create",
+        ] {
+            let mut a = test_wallet();
+            let mut tx = Tx::default();
+            crate::app::tests::inject(&mut a, kind, "test.switch");
+            a.sent.clear();
+            fire(&mut a, &mut tx, "kassiber:wallet:sync");
+            shortcut(&mut a, 'r', false);
+            assert!(a.sent.is_empty(), "{kind}");
+            shortcut(&mut a, 'i', true);
+            assert!(!a.ov.add_open, "{kind}");
+            assert_eq!(a.route.path(), "/connections/w");
+        }
+    }
+
+    #[test]
+    fn a_deferred_setup_leaves_wallet_navigation_and_sync_available() {
+        let mut a = test_wallet();
+        a.wallets.add.deferred = Some("descriptor");
+        a.wallets.detail.tab = Tab::Details;
+        shortcut(&mut a, 'i', true);
+        assert!(!a.ov.add_open);
+        shortcut(&mut a, 't', true);
+        assert_eq!(a.wallets.detail.tab, Tab::Transactions);
+        shortcut(&mut a, 'r', false);
+        assert_eq!(a.sent.len(), 1);
+        assert_eq!(a.sent[0].0, "ui.freshness.run");
+        assert_eq!(a.wallets.add.deferred, Some("descriptor"));
     }
 
     #[test]

@@ -464,7 +464,11 @@ impl Daemon {
         let plan = if journals {
             None
         } else {
-            Some(book.freshness_plan(request)?)
+            let plan = book.freshness_plan(request)?;
+            if let ("ui.wallets.sync", Some(expected)) = (kind, get(args, "expected_wallet_id")) {
+                plan.require_wallet_id(expected)?;
+            }
+            Some(plan)
         };
         if kind == "ui.wallets.sync"
             && !plan

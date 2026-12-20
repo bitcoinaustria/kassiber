@@ -46,6 +46,19 @@ pub const DELETE_ACK: &str = "DELETE LOCAL DATA";
 pub const REVEAL_ACK: &str = "COPY LOCAL SECRET";
 pub const CLEAR_BACKEND: &str = "__kassiber_clear_backend__";
 
+/// Switches from the books pages can leave the previous wallet mounted
+/// until the daemon replies, without setting the shell's switch marker.
+fn switching_book(a: &App) -> bool {
+    a.switching()
+        || a.shell.switching_profile.is_some()
+        || a.pending.values().any(|(_, kind, _)| {
+            matches!(
+                kind.as_str(),
+                "ui.profiles.switch" | "ui.projects.select" | "ui.projects.create"
+            )
+        })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]

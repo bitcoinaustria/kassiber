@@ -1532,7 +1532,12 @@ and optionally drains due jobs. `ui.wallets.sync` now delegates to that same
 daemon-owned queue with `rates=false`; when a wallet is supplied it is
 source-scoped to that wallet, while a book/global refresh can enqueue the
 remaining wallet, rate, and journal jobs without duplicating the already queued
-source. `ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
+source. When the desktop syncs from a wallet page or its Wallet menu, it
+sends `expected_wallet_id` alongside `wallet`. The plan must select that
+single ID. A reassigned name or a name matching another wallet's ID
+returns `stale_context` before queueing work or contacting a backend.
+The worker revalidates the selection before execution.
+`ui.freshness.cancel`, `ui.freshness.pause`, and `ui.freshness.resume`
 mutate the job/source state. `ui.freshness.cancel` also accepts
 `target_request_id` to cancel an active or queued freshness request (including
 prefetch and direct-sync stages before a queue `job_id` exists), and when both

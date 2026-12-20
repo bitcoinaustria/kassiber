@@ -4,6 +4,50 @@
 use crate::live::{at, fetch, same, str_at, unpublished, Live};
 use crate::session::{assert_same_rows, field};
 
+#[test]
+fn wallet_sync_refuses_a_reassigned_or_ambiguous_label_before_fetch() {
+    for collision in [false, true] {
+        let live = Live::new(
+            "product",
+            "test_product_source_controls_remain_available_during_fetch",
+            "pause-ui.wallets.sync-esplora",
+            0,
+        );
+        if collision {
+            // The displayed wallet's label also names another wallet by ID.
+            live.execute(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+                 SELECT 'Cold',workspace_id,profile_id,'Second',kind,config_json,created_at
+                 FROM wallets WHERE id='a'",
+            );
+        }
+        let mut daemon = live.start(None);
+        let expected = if collision { "a" } else { "previous" };
+        let args = format!(
+            r#"{{"wallet":"Cold","expected_wallet_id":"{expected}","process_journals":false}}"#
+        );
+        daemon.send("ui.wallets.sync", "sync", Some(&args));
+        let reply = daemon.until("sync", Some("ui.wallets.sync"));
+        assert_eq!(str_at(&reply, &["error", "code"]), "stale_context");
+        assert_eq!(live.count("SELECT count(*) FROM freshness_jobs"), 0);
+        let writes = live.prepared.tape.with_extension("writes");
+        assert!(!writes.exists() || std::fs::read(&writes).unwrap().is_empty());
+        unpublished(&live);
+        if !collision {
+            daemon.send(
+                "ui.wallets.sync",
+                "retry",
+                Some(r#"{"wallet":"Cold","expected_wallet_id":"a","process_journals":false}"#),
+            );
+            let retry = daemon.until("retry", Some("ui.wallets.sync"));
+            assert_eq!(field(&retry, "kind"), "ui.wallets.sync");
+            assert!(!std::fs::read(&writes).unwrap().is_empty());
+        }
+        daemon.finish();
+        crate::live::no_extra_requests(&live);
+    }
+}
+
 pub fn test_product_source_controls_remain_available_during_fetch() {
     let param = "pause-ui.wallets.sync-esplora";
     let kind = "ui.wallets.sync";

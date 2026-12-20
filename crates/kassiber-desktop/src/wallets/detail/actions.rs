@@ -258,7 +258,11 @@ pub fn sync(app: &mut App, force_full: bool) {
 fn start_sync(app: &mut App, c: &Conn, force_full: bool) {
     app.wallets.detail.sync_error = None;
     app.wallets.detail.cert_problem = None;
-    let mut args = json!({"wallet": c.label, "force_full": force_full});
+    let mut args = json!({
+        "wallet": c.label,
+        "expected_wallet_id": c.id,
+        "force_full": force_full
+    });
     args["expected_scope"] = app.expected_scope();
     let tag = if force_full {
         "wallets.detail.sync_full"
