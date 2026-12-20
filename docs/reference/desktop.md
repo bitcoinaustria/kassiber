@@ -462,6 +462,10 @@ transfers. Refresh and Full rescan on the wallet page keep their usual
 local journal step. These actions require a daemon that checks the wallet
 ID. If the daemon stops, use **Refresh** on the wallet page to reconnect.
 Kassiber rechecks the book, wallet and offline setting before continuing.
+Before resuming a full rescan, it also checks the wallet's backend and
+birthday against the restarted daemon. If they changed, review the wallet
+and start the rescan again. Leaving the wallet or submitting an edit during
+the Bitcoin Core check cancels the pending rescan.
 If you selected an older daemon, restart with the bundled daemon.
 If the wallet name now refers to
 another wallet or matches multiple wallets, refresh the list and check the

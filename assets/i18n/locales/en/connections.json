@@ -628,6 +628,7 @@
       "backendRequiredTitle": "Offline — wallet sync is off",
       "backendRequiredBody": "Add a backend to sync this wallet. Kassiber will not add one automatically.",
       "checkedSyncRequired": "To verify the wallet ID before syncing, restart Kassiber with the daemon included with this version.",
+      "reconnectInterrupted": "Sync could not start. Check the selected wallet and its backend, then try again.",
       "addBackend": "Add backend",
       "rescanCoverageFailed": "Could not check whether Bitcoin Core can rescan this wallet.",
       "rescanBirthdayRequired": "Enter the wallet's real first-use date before rescanning with this pruned node.",

@@ -409,6 +409,13 @@ fn exit_fails_pending_and_the_next_request_respawns() {
 #[cfg(unix)]
 #[test]
 fn wallet_refresh_restarts_an_exited_daemon_before_checked_sync() {
+    for revision_first in [false, true] {
+        refresh_after_exit(revision_first);
+    }
+}
+
+#[cfg(unix)]
+fn refresh_after_exit(revision_first: bool) {
     use crate::{app::App, wallets::detail};
     let mut a = detail::menu::test_wallet();
     a.daemon = supervisor("checked");
@@ -436,6 +443,12 @@ fn wallet_refresh_restarts_an_exited_daemon_before_checked_sync() {
     assert!(!a.daemon.running());
 
     let scope = a.expected_scope();
+    let generation = a.book_generation;
+    if revision_first {
+        // A book refresh can have a revision request in flight before the
+        // wallet's offline check. The stub replies in request order.
+        a.refresh_reads();
+    }
     a.sent.clear();
     detail::sync_now(&mut a);
     assert_eq!(a.sent.len(), 1);
@@ -446,16 +459,20 @@ fn wallet_refresh_restarts_an_exited_daemon_before_checked_sync() {
             .any(|(tag, _, _)| *tag == "wallets.detail.reconnect")
     });
     assert!(a.daemon.running() && a.daemon_error.is_none());
+    if revision_first {
+        assert!(a.book_generation > generation);
+    }
     assert!(
         a.wallets.detail.syncing,
         "{:?}",
         a.wallets.detail.sync_error
     );
-    let (_, args) = a
+    let mut syncs = a
         .sent
         .iter()
-        .find(|(kind, _)| kind == "ui.wallets.sync_checked")
-        .unwrap();
+        .filter(|(kind, _)| kind == "ui.wallets.sync_checked");
+    let (_, args) = syncs.next().unwrap();
+    assert!(syncs.next().is_none());
     assert_eq!(args["expected_wallet_id"], "w");
     assert_eq!(args["expected_scope"], scope);
     assert_eq!(args["process_journals"], true);

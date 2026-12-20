@@ -325,7 +325,8 @@ pub struct State {
     /// Archive and restore requests in flight, each with its ticket.
     pub archives: Vec<archive::InFlight>,
     pub rollback: Option<Rollback>,
-    /// Dropped on navigation or a book change, before a sync has been sent.
+    /// A user request survives same-book refetches. Leaving the wallet or
+    /// resetting the book drops its ticket before any sync can be sent.
     reconnect: Option<Box<actions::Reconnect>>,
     /// `ui.wallets.sync_checked` in flight (menu sync, Refresh or Full rescan).
     pub syncing: bool,
@@ -333,8 +334,8 @@ pub struct State {
     pub sync_wallet: Option<String>,
     /// The pre-rescan Bitcoin Core coverage probe in flight.
     pub core_testing: bool,
-    /// The wallet that probe is for: its reply continues a rescan only for that wallet.
-    pub core_test_wallet: Option<String>,
+    /// Only the wallet and backend checked by the probe can use its result.
+    core_test_wallet: Option<Box<actions::SyncTarget>>,
     pub sync_error: Option<String>,
     /// An untrusted or changed backend certificate behind the last sync error: offers the
     /// explicit trust dialog for the wallet's backend.
@@ -476,7 +477,6 @@ pub fn count(n: f64) -> String {
 
 impl State {
     pub(super) fn invalidate_page_reads(&mut self) {
-        self.reconnect = None;
         self.page_reads.clear();
         self.tx_first = None;
         self.tx_fetch = None;
@@ -507,7 +507,6 @@ impl State {
             syncing: k.syncing,
             sync_wallet: k.sync_wallet,
             core_testing: k.core_testing,
-            core_test_wallet: k.core_test_wallet,
             dialogs: k.dialogs,
             asked: k.asked,
             archives: k.archives,
@@ -548,8 +547,8 @@ fn send_reads(app: &mut App, id: &str) {
 
 /// Drop all reads and cursors together before assigning another wallet id.
 fn reset_target(app: &mut App, id: &str) {
-    // A sync or probe still out keeps its flags and its wallet: its answer then lands on the
-    // wallet it was for, and nothing new starts before it.
+    // Keep an active sync bound to its wallet. A probe stays busy until its
+    // reply, but leaving its wallet cancels the rescan that would follow.
     let old = std::mem::take(&mut app.wallets.detail);
     app.wallets.detail = State {
         wallet: id.into(),
@@ -559,7 +558,6 @@ fn reset_target(app: &mut App, id: &str) {
         syncing: old.syncing,
         sync_wallet: old.sync_wallet,
         core_testing: old.core_testing,
-        core_test_wallet: old.core_test_wallet,
         dialogs: old.dialogs,
         asked: old.asked,
         archives: old.archives,

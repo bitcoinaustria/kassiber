@@ -222,7 +222,9 @@ mod tests {
     #[test]
     fn refresh_after_exit_rechecks_the_daemon_and_the_original_wallet() {
         use crate::app::tests::{answer, drop_answers};
-        for case in ["ready", "legacy", "switched", "left", "offline", "no_ready"] {
+        for case in [
+            "ready", "legacy", "switched", "left", "reset", "changed", "offline", "no_ready",
+        ] {
             let mut a = test_wallet();
             a.daemon_error = Some("exited".into());
             assert!(!MenuState::of(&a).enabled(Gate::Wallet(Action::Sync)));
@@ -247,6 +249,14 @@ mod tests {
             if case == "left" {
                 a.wallets.detail.leave();
             }
+            if case == "reset" {
+                a.reset_book_state();
+            }
+            if case == "changed" {
+                a.wallets.detail.wallets = super::super::Read::Ready(vec![
+                    json!({"id":"other","label":"Test","backend":{"name":"local"}}),
+                ]);
+            }
             answer(
                 &mut a,
                 &id,
@@ -263,6 +273,101 @@ mod tests {
                 assert_eq!(a.sent[1].1["expected_scope"], a.expected_scope());
             } else {
                 assert_eq!(a.sent.len(), 1, "{case}");
+                if matches!(case, "left" | "reset" | "changed") {
+                    assert_eq!(
+                        a.wallets.detail.sync_error.is_some(),
+                        case == "changed",
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reconnect_rescan_checks_the_live_backend_before_probing_core() {
+        use crate::app::tests::{answer, drop_answers};
+        for case in [
+            "same",
+            "reassigned",
+            "changed_during_probe",
+            "edit_pending",
+            "left",
+            "left_during_probe",
+        ] {
+            let mut a = test_wallet();
+            let mut row = json!({"id":"w","label":"Test","birthday":"2024-01-01",
+                "backend":{"name":"first", "kind":"bitcoinrpc"}});
+            a.wallets.detail.wallets = super::super::Read::Ready(vec![row.clone()]);
+            a.daemon_error = Some("exited".into());
+            super::super::actions::sync(&mut a, true);
+            let reply = |a: &mut App, kind: &str, data: serde_json::Value| {
+                let id = a
+                    .pending
+                    .iter()
+                    .find(|(_, (_, k, _))| k == kind)
+                    .unwrap()
+                    .0
+                    .clone();
+                drop_answers(a);
+                a.daemon_error = None;
+                answer(a, &id, kind, data);
+                a.pump();
+            };
+            reply(
+                &mut a,
+                "ui.network.offline",
+                json!({"offline":false,"environment_blocked":false}),
+            );
+            assert_eq!(a.sent[1].0, "ui.wallets.list");
+            assert_eq!(a.sent[1].1["expected_scope"], a.expected_scope());
+            if case == "reassigned" {
+                row["backend"]["name"] = json!("next");
+            }
+            if case == "left" {
+                a.wallets.detail.leave();
+            }
+            reply(&mut a, "ui.wallets.list", json!({"wallets":[row]}));
+            if matches!(case, "left" | "reassigned") {
+                assert_eq!(a.sent.len(), 2);
+                assert_eq!(a.wallets.detail.sync_error.is_some(), case == "reassigned");
+                continue;
+            }
+            assert_eq!(a.sent[2].0, "ui.backends.bitcoinrpc.test");
+            assert_eq!(a.sent[2].1["backend"], "first");
+            assert_eq!(a.sent[2].1["expected_scope"], a.expected_scope());
+            if case == "changed_during_probe" {
+                row["backend"]["name"] = json!("next");
+                a.wallets.detail.wallets = super::super::Read::Ready(vec![row]);
+            }
+            if case == "edit_pending" {
+                super::super::actions::open_edit(&mut a);
+                let edit = a.wallets.detail.edit.as_mut().unwrap();
+                edit.backend = "next".into();
+                edit.ack.text = super::super::CHANGE_ACK.into();
+                super::super::actions::submit_edit(&mut a);
+                assert_eq!(a.sent.last().unwrap().0, "ui.wallets.update");
+                assert_eq!(a.sent.last().unwrap().1["backend"], "next");
+            }
+            if case == "left_during_probe" {
+                a.wallets.detail.leave();
+            }
+            let before = a.sent.len();
+            reply(
+                &mut a,
+                "ui.backends.bitcoinrpc.test",
+                json!({"reachable":true,"pruned":false}),
+            );
+            if case == "same" {
+                assert_eq!(a.sent[3].0, "ui.wallets.sync_checked");
+                assert_eq!(a.sent[3].1["force_full"], true);
+            } else {
+                assert_eq!(a.sent.len(), before, "{case}");
+                assert_eq!(
+                    a.wallets.detail.sync_error.is_some(),
+                    case != "left_during_probe",
+                    "{case}"
+                );
             }
         }
     }

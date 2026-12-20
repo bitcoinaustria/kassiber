@@ -234,17 +234,52 @@ pub(super) struct Reconnect {
     ticket: crate::app::Ticket,
     mode: Sync,
     scope: Value,
+    target: SyncTarget,
+}
+
+pub(super) struct SyncTarget {
     wallet: String,
     label: String,
+    backend: Value,
+    birthday: Value,
+}
+
+impl SyncTarget {
+    fn new(c: &Conn, row: &Value) -> Self {
+        Self {
+            wallet: c.id.clone(),
+            label: c.label.clone(),
+            backend: row["backend"].clone(),
+            birthday: row["birthday"].clone(),
+        }
+    }
+
+    fn matches(&self, row: &Value) -> bool {
+        row["id"] == self.wallet
+            && row["label"] == self.label
+            && row["backend"] == self.backend
+            && row["birthday"] == self.birthday
+    }
+
+    fn current(&self, app: &App) -> bool {
+        super::current(app).is_some_and(|c| {
+            c.id == self.wallet
+                && c.label == self.label
+                && super::wallet_detail(app, &c).is_some_and(|row| self.matches(row))
+        })
+    }
 }
 
 fn after_reconnect(app: &mut App, r: &Reply) {
-    let Some(pending) = app.wallets.detail.reconnect.take() else {
+    let Some(mut pending) = app.wallets.detail.reconnect.take() else {
         return;
     };
     if !pending.ticket.answers(app)
         || pending.scope != app.expected_scope()
-        || !super::current(app).is_some_and(|c| c.id == pending.wallet && c.label == pending.label)
+        || app.locked
+        || super::switching_book(app)
+        || app.wallets.detail.wallet != pending.target.wallet
+        || crate::wallets::route_id(app).as_deref() != Some(pending.target.wallet.as_str())
     {
         return;
     }
@@ -252,12 +287,34 @@ fn after_reconnect(app: &mut App, r: &Reply) {
         app.wallets.detail.sync_error = Some(error.clone());
     } else if !supports_checked_sync(app) {
         app.wallets.detail.sync_error = Some(t("connections:detail.sync.checkedSyncRequired"));
-    } else if r.data["environment_blocked"] != false {
+    } else if r.kind == "ui.network.offline" && r.data["environment_blocked"] != false {
         app.wallets.detail.sync_error = Some(t("chrome:network.offlineMode.environment"));
-    } else if r.data["offline"] != false {
+    } else if r.kind == "ui.network.offline" && r.data["offline"] != false {
         app.wallets.detail.sync_error = Some(t("chrome:network.offlineMode.on"));
-    } else if super::menu::Availability::of(app).enabled(super::menu::Action::Sync) {
-        request_sync(app, pending.mode);
+    } else if !pending.target.current(app) {
+        app.wallets.detail.sync_error = Some(t("connections:detail.sync.reconnectInterrupted"));
+    } else if pending.mode == Sync::Rescan && r.kind == "ui.network.offline" {
+        // A rescan can probe Core by name before checked sync. Confirm the
+        // assignment with the replacement daemon before contacting that node.
+        pending.ticket = app.send_ticket(
+            "ui.wallets.list",
+            json!({"expected_scope": pending.scope}),
+            "wallets.detail.reconnect",
+        );
+        app.wallets.detail.reconnect = Some(pending);
+    } else {
+        // A revision can arrive before the offline reply in the same pump.
+        // Start the page's normal local re-reads before checking enablement.
+        super::follow_generation(app);
+        let confirmed = pending.mode != Sync::Rescan
+            || r.data["wallets"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| pending.target.matches(row)));
+        if confirmed && super::menu::Availability::of(app).enabled(super::menu::Action::Sync) {
+            request_sync(app, pending.mode);
+        } else {
+            app.wallets.detail.sync_error = Some(t("connections:detail.sync.reconnectInterrupted"));
+        }
     }
 }
 
@@ -295,6 +352,16 @@ fn request_sync(app: &mut App, mode: Sync) {
     {
         return;
     }
+    if app
+        .wallets
+        .detail
+        .asked
+        .iter()
+        .any(|a| a.wallet == c.id && changes_wallet(a.tag))
+    {
+        app.wallets.detail.sync_error = Some(t("connections:detail.sync.reconnectInterrupted"));
+        return;
+    }
     if app.daemon_error.is_some() && mode != Sync::WalletOnly {
         // A local read restarts the supervisor. Its reply follows the new
         // daemon.ready and confirms the book and offline policy before sync.
@@ -313,8 +380,7 @@ fn request_sync(app: &mut App, mode: Sync) {
             ticket,
             scope,
             mode,
-            wallet: c.id,
-            label: c.label,
+            target: SyncTarget::new(&c, super::wallet_detail(app, &c).unwrap_or(&Value::Null)),
         }));
         return;
     }
@@ -323,19 +389,19 @@ fn request_sync(app: &mut App, mode: Sync) {
         app.wallets.detail.cert_problem = None;
         return;
     }
-    let detail = super::wallet_detail(app, &c).cloned();
-    let backend = detail
-        .as_ref()
-        .and_then(|w| w.get("backend"))
-        .cloned()
-        .unwrap_or(Value::Null);
     if mode == Sync::Rescan
-        && s(&backend, "kind") == Some("bitcoinrpc")
-        && s(&backend, "name").is_some()
+        && let Some(row) = super::wallet_detail(app, &c)
+        && s(&row["backend"], "kind") == Some("bitcoinrpc")
+        && let Some(backend) = s(&row["backend"], "name")
     {
         // A rescan through Bitcoin Core first checks the node can cover the wallet's history.
-        let mut args = json!({"backend": s(&backend, "name")});
-        if let Some(b) = detail.as_ref().and_then(|w| s(w, "birthday")) {
+        let target = SyncTarget::new(&c, row);
+        if !target.matches(row) {
+            app.wallets.detail.sync_error = Some(t("connections:detail.sync.reconnectInterrupted"));
+            return;
+        }
+        let mut args = json!({"backend": backend, "expected_scope": app.expected_scope()});
+        if let Some(b) = s(row, "birthday") {
             args["birthday"] = json!(b);
         }
         if app
@@ -347,7 +413,7 @@ fn request_sync(app: &mut App, mode: Sync) {
             .is_some()
         {
             app.wallets.detail.core_testing = true;
-            app.wallets.detail.core_test_wallet = Some(app.wallets.detail.wallet.clone());
+            app.wallets.detail.core_test_wallet = Some(Box::new(target));
         }
         return;
     }
@@ -446,9 +512,24 @@ pub fn open_reveal(app: &mut App) {
     });
 }
 
+fn changes_wallet(tag: &str) -> bool {
+    matches!(tag, "wallets.detail.update" | "wallets.detail.delete")
+}
+
 /// Records a wallet write just sent from dialog opening `serial`.
 fn asked(app: &mut App, tag: &'static str, c: &Conn, next_label: String, serial: u64) {
-    app.wallets.detail.asked.push_back(super::Asked {
+    let d = &mut app.wallets.detail;
+    // The write may run before a rescan even if its reply arrives later.
+    // Retire the continuation now, while the page still shows the old row.
+    if changes_wallet(tag)
+        && d.wallet == c.id
+        && (d.reconnect.is_some() || d.core_test_wallet.is_some())
+    {
+        d.reconnect = None;
+        d.core_test_wallet = None;
+        d.sync_error = Some(t("connections:detail.sync.reconnectInterrupted"));
+    }
+    d.asked.push_back(super::Asked {
         tag,
         wallet: c.id.clone(),
         label: c.label.clone(),
@@ -929,7 +1010,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             // result starts nothing (an exact action, never carried to another wallet).
             let sent_for = app.wallets.detail.core_test_wallet.take();
             app.wallets.detail.core_testing = false;
-            if sent_for.as_deref() != Some(app.wallets.detail.wallet.as_str()) {
+            let Some(target) = sent_for.filter(|t| t.wallet == app.wallets.detail.wallet) else {
+                return;
+            };
+            if app.locked || super::switching_book(app) {
+                return;
+            }
+            if !target.current(app) || !supports_checked_sync(app) || crate::shell::offline(app) {
+                app.wallets.detail.sync_error =
+                    Some(t("connections:detail.sync.reconnectInterrupted"));
                 return;
             }
             let Some(c) = conn(app) else { return };
@@ -1259,7 +1348,12 @@ mod tests {
     fn a_rescan_probe_for_another_wallet_starts_nothing() {
         let mut app = crate::app::tests::quiet_app();
         app.wallets.detail.wallet = "b".into();
-        app.wallets.detail.core_test_wallet = Some("a".into());
+        app.wallets.detail.core_test_wallet = Some(Box::new(SyncTarget {
+            wallet: "a".into(),
+            label: "A".into(),
+            backend: Value::Null,
+            birthday: Value::Null,
+        }));
         let reply = Reply {
             kind: "ui.backends.bitcoinrpc.test".into(),
             data: serde_json::json!({"reachable": true, "pruned": false}),
