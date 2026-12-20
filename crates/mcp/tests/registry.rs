@@ -231,6 +231,13 @@ fn frozen_residuals(definition: &mut Value) {
         );
         *required = Value::List(vec![s("target_transaction")]);
     }
+    if name == "transactions_list" {
+        let description = at(definition, "description").unwrap();
+        assert!(
+            matches!(description, Value::Str(text) if text.as_str().unwrap().contains("UTC period"))
+        );
+        *description = s("Read a bounded list of recent transactions for the active profile.");
+    }
     if name == "transfers_list" {
         let Some(Value::Str(description)) = at(definition, "description") else {
             panic!("missing transfers description");
@@ -364,6 +371,40 @@ fn frozen_residuals(definition: &mut Value) {
         properties
     };
     match name.as_str() {
+        "transactions_list" => {
+            // The optional timeline and its cursor were added after Python froze.
+            // Check the new limits before comparing the ordinary list as before.
+            let timeline = field(properties, "timeline");
+            assert_eq!(field(timeline, "type"), &s("object"));
+            assert_eq!(field(timeline, "additionalProperties"), &Value::Bool(false));
+            let fields = field(timeline, "properties");
+            assert!(matches!(fields, Value::Dict(items) if items.len() == 5));
+            assert_eq!(
+                list(field(field(fields, "scale"), "enum")),
+                &[s("year"), s("month"), s("day")]
+            );
+            for key in ["snapshot", "wallet"] {
+                assert_eq!(field(field(fields, key), "type"), &s("string"));
+            }
+            let slots = field(fields, "slots");
+            assert_eq!(field(slots, "type"), &s("array"));
+            assert_eq!(field(field(slots, "items"), "type"), &s("string"));
+            assert_eq!(field(slots, "maxItems"), &Value::Int(20.into()));
+            let offset = field(fields, "offset");
+            assert_eq!(field(offset, "type"), &s("integer"));
+            assert_eq!(field(offset, "minimum"), &Value::Int(0.into()));
+            assert_eq!(field(field(properties, "cursor"), "type"), &s("string"));
+            let description = at(properties, "limit")
+                .and_then(|limit| at(limit, "description"))
+                .unwrap();
+            assert!(
+                matches!(description, Value::Str(text) if text.as_str().unwrap().contains("timeline"))
+            );
+            *description = s("Maximum number of transactions to return.");
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("timeline") && *k != Key::from("cursor"));
+            }
+        }
         "review_cases" => {
             // Live investigation filters were added after Python froze.
             assert_eq!(
