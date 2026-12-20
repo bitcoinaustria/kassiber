@@ -594,7 +594,31 @@ fn follow_generation(app: &mut App) -> bool {
 
 pub(super) fn export_open(app: &App) -> bool {
     let d = &app.wallets.detail;
-    d.output.is_some() || d.addresses.export.is_some()
+    d.output.is_some() || d.addresses.export.is_some() || addresses::exposure::modal(&d.addresses)
+}
+
+pub(crate) fn exposure_target(a: &App, id: &str) -> bool {
+    !a.locked
+        && !a.prefs.hide_sensitive()
+        && !switching_book(a)
+        && !a.shell.settings_open
+        && !a.ov.add_open
+        && !id.is_empty()
+        && !id.contains(['/', '?', '#'])
+        && super::conn::find(a, id).is_some_and(|c| addresses::supported(a, &c))
+}
+
+/// Open the report's wallet for this visit without changing the saved switch.
+pub(crate) fn open_exposure(a: &mut App, id: &str) {
+    if a.route.path() != crate::provenance::key_exposure::ROUTE || !exposure_target(a, id) {
+        return;
+    }
+    a.navigate(&format!("/connections/{id}"));
+    if let Some(c) = current(a).filter(|c| c.id == id) {
+        load(a, &c);
+        select_tab(a, Tab::Addresses);
+        addresses::exposure::enable_for_visit(a);
+    }
 }
 
 pub(super) fn select_tab(app: &mut App, tab: Tab) {
@@ -857,6 +881,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         "wallets.detail.txs" => txs::on_first(app, r),
         "wallets.detail.txs_more" => txs::on_more(app, r),
         addresses::TAG => addresses::reply(app, r),
+        addresses::exposure::TAG => addresses::exposure::reply(app, r),
         addresses::export::TAG => addresses::export::reply(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.archive" => archive::on_reply(app, r),
@@ -896,7 +921,7 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let d = &mut app.wallets.detail;
     if matches!(ev.key, Key::Escape) {
-        if d.addresses.export.take().is_some() {
+        if d.addresses.export.take().is_some() || addresses::exposure::dismiss(&mut d.addresses) {
             return true;
         } else if let Some(p) = d.date_picker.take() {
             tx.focus(p.key, true);
@@ -1007,6 +1032,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     };
     dialogs::mount(app, tk, layer, c);
     descriptor::dialog(app, tk, layer, c);
+    addresses::exposure::mount(app, tk, layer);
     addresses::export::mount(app, tk, layer);
     archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
@@ -1176,7 +1202,8 @@ fn open_by_label(a: &mut App, label: &str) {
 /// (`super::ScenePage`).
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
-    scene.starts_with("wallets-detail-long").then_some(SPENDING)
+    (scene.starts_with("wallets-detail-long") || scene == "wallets-detail-spending-exposure")
+        .then_some(SPENDING)
 }
 
 /// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
@@ -1398,6 +1425,10 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-spending-addresses", |a| {
         open_by_label(a, SPENDING);
         addresses::scene(a);
+    }),
+    ("wallets-detail-spending-exposure", |a| {
+        open_wallet(a, SPENDING);
+        addresses::exposure::scene(a);
     }),
     ("wallets-detail-spending-address-export", |a| {
         open_by_label(a, SPENDING);

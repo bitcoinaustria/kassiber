@@ -1298,6 +1298,11 @@ change addresses locally from the last successful BDK sync, including
 addresses outside the scanned range. It makes no backend request. Address
 pages stay in the open tab, outside the shared read cache. Closing the tab
 or hiding sensitive details discards the pages and pending export.
+The optional **Key exposure** column reads stored history for the selected
+wallet locally. The desktop saves only the display switch
+(`walletKeyExposure`, off by default). The assessment and filter stay in
+the tab and disappear with it. The browser does not show keys or add any
+report fields to CSV, chat or MCP.
 **Export CSV** writes a plaintext file only after you
 choose a new destination. Keep it private. It links up to 1,000 addresses
 to one wallet and includes their observed activity and local balances.

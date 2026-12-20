@@ -807,6 +807,14 @@ Scrolling loads 50 more entries on that branch. Copy takes the full address.
 An address beyond the scan horizon may already have been used. Browsing
 neither reserves addresses nor changes the sync range.
 
+Turn on **Key exposure** to check both branches against the wallet's
+[local report](key-exposure.md). The switch starts off and the desktop
+remembers it across wallets. Select a key icon to see the assessment and
+the recorded receive, spend and unspent counts. A dash means the report
+has no matching assessment. Filters apply to the rows already loaded in
+each list. While filtering, use **Load 50 more** on either list to extend
+that branch. Filters leave the CSV range and contents unchanged.
+
 **Export CSV** lets you choose either branch and any inclusive range of up
 to 1,000 addresses between indices 0 and 2147483647, including rows outside
 the current view. The file records the network, branch name and number, index,
@@ -1393,7 +1401,9 @@ one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
 default, kept for the session across pages and books; off re-reads with
 `taproot_hidden`). "Addresses by wallet" draws one square per funded address,
 most exposed kind and then largest amount first, at most 120 per wallet before
-a "+N more" toggle. Pressing a square opens and
+a "+N more" toggle. Select an active Bitcoin descriptor wallet's name
+to open its **Addresses** tab with key exposure visible for this visit.
+This shortcut leaves the saved switch unchanged. Pressing a square opens and
 scrolls to its row, clearing a filter that hides it. The address list shows
 funded addresses, most exposed first, 100 rows at a time, each as its colour,
 address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy

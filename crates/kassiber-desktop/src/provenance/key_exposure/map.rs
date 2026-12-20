@@ -357,6 +357,30 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
             .on_press(move |a: &mut App| toggle(a, &more_key)),
         );
     }
+    let mut name = row().w_full().center_y().gap(tk.r(0.25)).child(
+        text(label.clone())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .single_line()
+            .truncate()
+            .min_w(0.0)
+            .help_when_truncated(label.clone()),
+    );
+    if crate::wallets::detail::exposure_target(app, id) {
+        let wallet = id.to_owned();
+        let action = tr("keyExposure:explorer.open", &[("wallet", &label)]);
+        name = name
+            .key(format!("ke-wallet-open-{i}"))
+            .role("link")
+            .label(action.clone())
+            .help(action)
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .hover(tk.accent)
+            .focus_highlight(tk.accent)
+            .child(crate::ui::ic(&I::CHEVRON_RIGHT, tk.r(0.85), tk.muted_fg).a11y_hidden())
+            .on_press(move |a: &mut App| crate::wallets::detail::open_exposure(a, &wallet));
+    }
     row()
         .key(format!("ke-map-wallet-{i}"))
         .w_full()
@@ -369,15 +393,7 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
                 .w(tk.r(10.0))
                 .min_w(tk.r(10.0))
                 .gap(tk.r(0.0625))
-                .child(
-                    text(label.clone())
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0)
-                        .help_when_truncated(label),
-                )
+                .child(name)
                 .child(
                     text(tc("keyExposure:map.addresses", addresses.len(), &[]))
                         .font(tk.txs(400.0))
