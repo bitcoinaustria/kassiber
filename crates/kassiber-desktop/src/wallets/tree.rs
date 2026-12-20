@@ -104,7 +104,7 @@ fn open(a: &mut App, id: &str, parent: Option<&str>, keep_open: Option<String>) 
     }
     // Carry only the selected tab. Bind fresh detail reads to the new wallet
     // before the next frame, without opening a sync or a live node request.
-    let tab = a.wallets.detail.tab;
+    let tab = a.wallets.detail.tab.for_connection(&from);
     let node_tab = a.wallets.node.tab;
     a.navigate(&format!("/connections/{id}"));
     if super::route_id(a).as_deref() != Some(id) {
@@ -888,6 +888,16 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn switching_back_from_a_wallet_without_overview_keeps_transactions_visible() {
+        let mut a = book();
+        open(&mut a, "ledger", None, None);
+        assert_eq!(a.route.path(), "/connections/ledger");
+        open(&mut a, "w", None, None);
+        assert_eq!(a.route.path(), "/connections/w");
+        assert_eq!(a.wallets.detail.tab, detail::Tab::Transactions);
     }
 
     #[test]

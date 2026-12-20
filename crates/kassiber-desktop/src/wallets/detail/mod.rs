@@ -55,7 +55,7 @@ pub enum Tab {
 
 impl Tab {
     pub const ALL: [Tab; 4] = [Tab::Overview, Tab::Transactions, Tab::Coins, Tab::Details];
-    fn for_connection(self, c: &Conn) -> Self {
+    pub(super) fn for_connection(self, c: &Conn) -> Self {
         if self == Tab::Overview && !overview::active(c) {
             Tab::Transactions
         } else {
