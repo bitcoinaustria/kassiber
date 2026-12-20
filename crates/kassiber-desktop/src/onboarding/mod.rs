@@ -887,8 +887,14 @@ fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
         "kind": c.kind,
         "acknowledged": c.acknowledged,
     });
-    if c.kind != "local" && app.onboarding.form.ai.restrict {
-        args["agent_access"] = json!("restricted");
+    if c.kind != "local" {
+        // A retry can update a provider saved before a keychain failure.
+        let access = if app.onboarding.form.ai.restrict {
+            "restricted"
+        } else {
+            "full"
+        };
+        args["agent_access"] = json!(access);
     }
     if let Some(fmt) = c.api_format {
         args["api_format"] = json!(fmt);
@@ -2257,6 +2263,50 @@ mod folder_tests {
                     && args["agent_access"] == "restricted"
                     && args["acknowledged"] == true)
         );
+    }
+
+    #[test]
+    fn retry_after_keychain_failure_applies_the_revised_access_choice() {
+        use crate::settings::aiform::{Slot, scene_pick};
+
+        let mut app = at_review(
+            Folder::Known {
+                books: false,
+                encrypted: false,
+            },
+            DbMode::Plaintext,
+        );
+        scene_pick(&mut app, Slot::Onboarding, "api", "openai");
+        let ai = &mut app.onboarding.form.ai;
+        ai.api_key = TextEdit::new("test-key");
+        ai.remote_ack = true;
+        ai.restrict = true;
+        submit(&mut app);
+        created(&mut app);
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.create" && args["agent_access"] == "restricted"
+        }));
+        deliver(&mut app, TAG_AI, Value::Null, None);
+        assert_eq!(sent(&app, "ai.providers.set_api_key"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"internal_error","message":"keychain unavailable"})),
+        );
+
+        app.onboarding.form.ai.restrict = false;
+        submit(&mut app);
+        assert_eq!(sent(&app, "ai.providers.create"), 1);
+        deliver(
+            &mut app,
+            TAG_AI,
+            Value::Null,
+            Some(json!({"code":"conflict","message":"already exists"})),
+        );
+        assert!(app.sent.iter().any(|(kind, args)| {
+            kind == "ai.providers.update" && args["agent_access"] == "full"
+        }));
     }
 
     #[test]
