@@ -1438,6 +1438,56 @@ mod tests {
     }
 
     #[test]
+    fn headline_and_toggle_follow_the_booked_asset_and_preserve_fractional_sats() {
+        use crate::app::{Currency, Load, Privacy};
+        let mut rt = detail_window();
+        rt.state.overview = Load::Ready(crate::model::Snapshot {
+            price_eur: 110.,
+            ..Default::default()
+        });
+        for (code, unit, quoted) in [
+            ("BTC", "BTC", true),
+            ("LBTC", "L-BTC", true),
+            ("USDT", "USDT", false),
+        ] {
+            rt.update(|a, _| {
+                a.prefs.currency = Currency::Btc;
+                a.prefs.privacy = Privacy::Normal;
+                a.detail.open.as_mut().unwrap().record = Some(serde_json::json!({
+                    "id":"row","asset":code,"amountSat":-123456789.001,
+                    "rate":100,"eur":123.46,"fiatCurrency":"EUR"
+                }));
+            });
+            rt.frame(1. / 60.);
+            let amount = format!("1.23456789001 {unit}");
+            assert!(rt.accessibility_json().to_string().contains(&amount));
+            assert_eq!(rt.find("txd-value-now").is_some(), quoted);
+            assert_eq!(rt.find("txd-rate-change").is_some(), quoted);
+            rt.click("txd-amount-main");
+            rt.frame(1. / 60.);
+            assert!(rt.state.prefs.currency == Currency::Fiat);
+            let tree = rt.accessibility_json().to_string();
+            assert!(tree.contains(&amount));
+            if code != "BTC" {
+                assert!(tree.contains(&tr(
+                    "transactions:detailHeader.showAsset",
+                    &[("asset", unit)]
+                )));
+                assert!(!tree.contains(&t("chrome:currencyToggleText.showBitcoin")));
+            }
+            for mode in [Privacy::HideAmounts, Privacy::HideAll] {
+                rt.update(|a, _| a.prefs.privacy = mode);
+                rt.frame(1. / 60.);
+                let tree = rt.accessibility_json().to_string();
+                assert!(!tree.contains("1.23456789001"));
+                assert!(!tree.contains(&crate::format::fiat(123.46, "EUR")));
+                assert!(!tree.contains(&crate::format::fiat(110. * 1.23456789001, "EUR")));
+                assert!(rt.find("txd-rate-change").is_none());
+            }
+        }
+    }
+
+    #[test]
     fn stacked_legs_keep_their_own_height_before_the_next_list_and_totals() {
         use crate::txdetail::graph::{self, Entry, Payload};
         for (inputs, outputs) in [(34, 1), (1, 34)] {

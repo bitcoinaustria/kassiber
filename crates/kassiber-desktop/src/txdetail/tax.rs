@@ -72,7 +72,7 @@ pub fn narrative(app: &App, o: &Open, r: &Value) -> String {
             )],
         )
     };
-    let amount = draft::btc_amount(draft::amount_btc(r));
+    let amount = draft::row_amount(r);
     let date = s(r, "date");
     let key = match (draft::direction(r), counterparty.is_some()) {
         (Direction::Receive, true) => "transactions:tax.narrative.receivedFrom",

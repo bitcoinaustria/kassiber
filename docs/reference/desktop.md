@@ -605,10 +605,13 @@ confirmation without a network check. It cannot authorize a payment.
 
 In a narrow transaction panel, the tabs sit above the flow. **Details** starts
 with the graph. **Classify** puts the label and review status above tags and
-notes. **Pricing** selects the valuation source. The signed percentage beside
-the current value compares BTC rates in the same currency and disappears when
-amounts are masked. **Tax** groups the tax controls with the journal effect.
-**Linked** shows the movement's policy separately from the classification.
+notes. **Pricing** selects the valuation source. The headline, unit prices and
+currency toggle use the transaction's asset. Bitcoin and L-BTC can show the
+current value at the book's Bitcoin rate. Other assets show their recorded
+value only. The signed percentage compares Bitcoin rates in the same currency
+and disappears when amounts are masked. **Tax** groups the tax controls with
+the journal effect. **Linked** shows the movement's policy separately from
+the classification.
 Wide panels show the flow and editor side by side. The review checklist sits
 in the header's timeline.
 

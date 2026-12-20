@@ -53,19 +53,23 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, width: f32) -> El {
         && !o.draft.manual_price.is_empty()
     {
         tr(
-            "transactions:details.manualPerBtc",
+            "transactions:details.manualPerAsset",
             &[
                 ("price", &o.draft.manual_price),
                 ("currency", &o.draft.manual_currency),
+                ("asset", draft::asset(r)),
             ],
         )
     } else if let Some(rt) = f(r, "rate").filter(|x| *x != 0.0) {
         tr(
-            "transactions:details.perBtc",
-            &[(
-                "value",
-                &format::fiat(rt, &super::tax::row_currency(Some(app), r)),
-            )],
+            "transactions:details.perAsset",
+            &[
+                ("asset", draft::asset(r)),
+                (
+                    "value",
+                    &format::fiat(rt, &super::tax::row_currency(Some(app), r)),
+                ),
+            ],
         )
     } else {
         t("transactions:details.priceMissing")
@@ -886,6 +890,14 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                 .child(field_label(tk, label, None, false))
                 .child(input)
         };
+        let price_label = if hide {
+            t("transactions:pricing.unitPrice")
+        } else {
+            tr(
+                "transactions:pricing.pricePerAsset",
+                &[("asset", draft::asset(r))],
+            )
+        };
         let editor = col()
             .key("txd-manual")
             .w_full()
@@ -902,7 +914,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                         } else {
                             tr(
                                 "transactions:pricing.calculatedFromAmount",
-                                &[("amount", &draft::btc_amount(draft::amount_btc(r)))],
+                                &[("amount", &draft::row_amount(r))],
                             )
                         })
                         .font(tk.txs(400.))
@@ -935,9 +947,9 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                     )
                     .child(
                         labeled(
-                            &t("transactions:pricing.pricePerBtc"),
+                            &price_label,
                             field(
-                                &t("transactions:pricing.pricePerBtc"),
+                                &price_label,
                                 &app.detail.price,
                                 "txd-manual-price",
                                 Some(t("transactions:pricing.manualPricePlaceholder")),
@@ -988,11 +1000,14 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         .filter(|x| *x != 0.0)
         .map(|v| {
             tr(
-                "transactions:pricing.perBtc",
-                &[(
-                    "value",
-                    &format::fiat(v, &super::tax::row_currency(Some(app), r)),
-                )],
+                "transactions:details.perAsset",
+                &[
+                    ("asset", draft::asset(r)),
+                    (
+                        "value",
+                        &format::fiat(v, &super::tax::row_currency(Some(app), r)),
+                    ),
+                ],
             )
         })
         .unwrap_or_else(|| t("transactions:pricing.importedPriceNone"));
